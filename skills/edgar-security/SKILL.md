@@ -121,14 +121,16 @@ An extension is trusted code. These rules stop a mistake, or a hostile vendor an
 - Versions are exact. The root `package.json` catalog pins every shared version, and packages use `catalog:` or `workspace:*`. No `^`, `~`, `latest`, tags or git URLs.
 - `bun.lock` is committed. It changes only with the manifest change that needs it. Read a lockfile diff for new packages, new sources and changed integrity hashes.
 - Servers and CI install with `bun install --frozen-lockfile`, and with `--production` where dev tools are not needed.
-- No install scripts. The repository has no `trustedDependencies`. Adding one lets a package run code at install time, so it needs a security review that names the package and why.
+- No install scripts. `trustedDependencies` in the root `package.json` is `[]`, which also turns off Bun's default list of trusted packages. Adding a name lets that package run code at install time, so it needs a security review that names the package and why.
+- `bunfig.toml` sets `minimumReleaseAge` to 7 days, and Dependabot waits 7 days too. A version newer than that is taken only for an urgent security fix, with `--minimum-release-age=0`, named in the pull request.
+- The `audit` job in `.github/workflows/ci.yml` scans `bun.lock` with OSV-Scanner. GitHub's dependency graph does not read `bun.lock`, so Dependabot alerts do not cover these packages; this scan does. An entry in `osv-scanner.toml` needs a reason that says why the vulnerable code is not reached, and an `ignoreUntil` date.
 - A new dependency needs a reason the standard library or an existing dependency cannot do the job, plus its exact name on the registry (one letter off is a typosquat), maintainers, age, release history, install scripts, transitive count and license. The best new dependency is none.
 - A git URL, a tarball URL or another registry skips the registry's checks and the lockfile's integrity. Refuse it.
 - An outdated or vulnerable version is not a review finding; it is a dependency update with its own change.
 - Container images are pinned by digest, as `compose.yaml` pins the database image.
-- The repository has no CI workflows yet. When they are added:
+- The workflows in `.github/workflows/` follow these rules, and the `audit` job checks them with actionlint and zizmor on every pull request:
   - pin each `uses:` to a full 40-character commit SHA with a version comment, and each `container:` or `services:` image by digest; tags move;
-  - set `permissions: {}` at the top and grant per job; give `id-token: write` only to the one job that signs in to a cloud or registry;
+  - set read-only permissions at the top (`contents: read`, or `read-all` where a scanner needs it) and grant writes per job; give `id-token: write` only to the job that signs or publishes;
   - never pass `secrets: inherit` or `toJSON(secrets)`; keep deploy and publish secrets in an `environment:` with required reviewers;
   - never put a caller-controlled `${{ github.event.* }}` field (a title, body, branch name, comment or commit message) inside `run:` or a prompt; pass it through `env:` and quote `"$VAR"`;
   - under `pull_request_target`, `workflow_run` or `issue_comment`, never check out or run the pull request's head while the job holds secrets, and treat downloaded artifacts as untrusted;

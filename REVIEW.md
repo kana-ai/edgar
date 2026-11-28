@@ -58,7 +58,16 @@ Use this list when you review a pull request to EDGAR, as a person or as an agen
 - Commands in the docs were run, and their output is real.
 - Anything not built is marked "not yet built".
 
-## 9. The pull request
+## 9. Supply chain and CI
+
+- A change to `.github/`, `package.json`, `bun.lock`, `bunfig.toml`, `osv-scanner.toml`, `tools/release/`, `packages/runtime/host/`, `AGENTS.md` or `skills/` is needed for the problem the pull request names. Read every line of it.
+- A lockfile diff adds only the packages the manifest change needs, from the npm registry, with no git or tarball source.
+- `trustedDependencies` stays empty, and no `preinstall`, `install`, `postinstall` or `prepare` script is added.
+- Each new `uses:` is pinned to a full commit SHA with a version comment, and each image by digest. A job gets only the permissions it uses. No `pull_request_target`, and no `${{ github.event.* }}` text inside `run:`.
+- A new `osv-scanner.toml` entry has a reason and an `ignoreUntil` date.
+- A test fixture or binary file says what it holds and why it is there.
+
+## 10. The pull request
 
 - The commit subject says what changes for the user; the body says why.
 - Every commit is signed off (`Signed-off-by:`).
