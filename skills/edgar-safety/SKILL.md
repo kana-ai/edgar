@@ -97,6 +97,7 @@ Other guarantees to keep:
 
 - `[retention] days` is a whole number from 1 to 3650, or `"forever"` (`packages/configuration/src/schema/files.ts`).
 - The engine's retention pass starts a minute after boot and then runs daily (`packages/engine/src/scheduler/loop.ts`). It deletes at most 500 finished runs per transaction and 20 transactions per pass (`purgeExpired` in `scheduler/retention.ts`).
+- `[retention] slot_days` (1 to 3650, default 2) is how long a failed run keeps its slot. A worker with agent sessions runs the slot sweep a minute after boot and then hourly (`sweepSlots` in `apps/edgard/src/process/sweep.ts`): succeeded and cancelled runs lose their slot at once, failed runs after `slot_days`, a run-id folder with no run row after a day; a folder not named by a run id is never removed. At most 50 removes per pass, all through the slot service's `remove`.
 - It deletes only through `purge_finished_runs` (migration 0009), a `SECURITY DEFINER` function that sets a transaction-local flag so the append-only triggers let its deletes pass. Never delete run data any other way.
 
 ## Cleanup, fan-out and bounds

@@ -47,6 +47,7 @@ slots = 1
 
 [retention]
 days = 90
+slot_days = 2
 
 [limits]
 max_attempts = 3
@@ -122,9 +123,10 @@ Roles also decide trust. A work item whose author has an `operator` or `admin` r
 
 ### [retention]
 
-| Key    | Type                      | Default | Meaning                                                                                                                                                  |
-| ------ | ------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `days` | 1 to 3650, or `"forever"` | `90`    | How long finished runs, and everything they recorded, are kept. The engine reads it again on each retention pass, so a change applies without a restart. |
+| Key         | Type                      | Default | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ----------- | ------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `days`      | 1 to 3650, or `"forever"` | `90`    | How long finished runs, and everything they recorded, are kept. The engine reads it again on each retention pass, so a change applies without a restart.                                                                                                                                                                                                                                                                                                                                                        |
+| `slot_days` | 1 to 3650                 | `2`     | How many whole days a failed run keeps its slot, the checkout it worked in, so a person can retry it with its work in place. A worker with agent sessions sweeps slots a minute after it starts and then every hour: it removes the slot of a succeeded or cancelled run at once, of a failed run once it finished more than `slot_days` ago, and of a run retention deleted once the slot is a day old. It never removes the slot of a run still going or waiting. The sweep reads the key again on each pass. |
 
 ### [limits]
 

@@ -48,6 +48,7 @@ import {
   type Workflow,
 } from '@edgar/engine';
 import { resolveHostModule } from '@edgar/extensions';
+import { gitPort, slots } from '@edgar/runtime';
 import { cardWorkflows } from '../cards/ports';
 import type { SessionSettings } from '../configuration';
 import { syncAgents } from './agents';
@@ -63,6 +64,7 @@ import {
 import type { Logger } from './logger';
 import { openSocket, startReplies } from './replies';
 import { gitOptions, startSessions, type RunningSessions } from './sessions';
+import { sweepBounds, sweepLoop, sweepSlots } from './sweep';
 
 /** The engine as the daemon sees it: a health check and a stop. */
 export interface DaemonEngine {
@@ -109,6 +111,42 @@ async function loadMounts(
 async function retentionOf(root: string): Promise<Result<RetentionDays, Problems>> {
   const loaded = await loadWorkspace(root);
   return loaded.ok ? ok(loaded.value.file.retention.days) : loaded;
+}
+
+/**
+ * Rereads the workspace's `[retention] slot_days`, so a change to edgar.toml applies on the next sweep.
+ * @param root The workspace root.
+ * @returns The days a failed run keeps its slot, or the workspace's problems.
+ */
+async function slotDaysOf(root: string): Promise<Result<number, Problems>> {
+  const loaded = await loadWorkspace(root);
+  return loaded.ok ? ok(loaded.value.file.retention.slot_days) : loaded;
+}
+
+/**
+ * Sweeps the slots of finished runs when this worker runs agent sessions; a worker without them makes no slots, so it has none to sweep.
+ * @param root The workspace root, for slot_days.
+ * @param database The worker's database.
+ * @param context The logger and the session settings.
+ * @param signal Stops the sweep.
+ * @returns Once the signal aborted.
+ */
+async function sweepOf(
+  root: string,
+  database: Database,
+  context: EngineContext,
+  signal: AbortSignal,
+): Promise<void> {
+  const settings = context.sessions;
+  if (settings === undefined) return;
+  const service = slots({ slots: settings.slotsRoot, mirrors: settings.mirrorsRoot }, gitPort);
+  const options = {
+    folder: settings.slotsRoot,
+    slots: service,
+    slotDays: () => slotDaysOf(root),
+    limits: sweepBounds,
+  };
+  await sweepLoop(async () => sweepSlots(database, options), signal, context.logger);
 }
 
 /**
@@ -292,6 +330,7 @@ async function run(
   const watch = { forges: sources.forges, release, signal, limit: 50 };
   const watching = watchLoop(() => watchPulls(database, watch), signal, logger);
   const hearing = startReplies(sources.channel, { database, release, access, logger }, signal);
+  const sweeping = sweepOf(root, database, context, signal);
   const heartbeat = setInterval(() => {
     beat(database, engine.value, logger).then(undefined, context.fatal);
   }, heartbeatMilliseconds);
@@ -300,7 +339,7 @@ async function run(
     stop: async () => {
       clearInterval(heartbeat);
       controller.abort();
-      await Promise.all([engine.value.stopped, polling, watching, hearing]);
+      await Promise.all([engine.value.stopped, polling, watching, hearing, sweeping]);
     },
   });
 }
