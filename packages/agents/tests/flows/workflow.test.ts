@@ -2,6 +2,7 @@ import { callKey, ok, type ProviderError } from '@edgar/core';
 import { PullWatch, pullSignal, type Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { questionComment } from '../../src/flows/messages';
+import { Seen } from '../../src/flows/state';
 import { cardAgents, cardToPr, checksSeconds, mergeWaitSeconds } from '../../src/flows/workflow';
 import type { TreeFacts } from '../../src/flows/ports';
 import { base, drive, made, ports, run, world, type World } from './world';
@@ -282,22 +283,31 @@ describe('cardToPr', () => {
   test.each([
     'I think this is a no-op.',
     JSON.stringify({ decision: 'decline', reason: 'r', facts: [] }),
+    JSON.stringify({ decision: 'ask', reason: 'Which form? 1. Login 2. Signup', facts: [] }),
   ])(
-    'a triage reply that cannot be read goes back to triage once, and a second never starts work: it ends as nothing with the reason recorded (%#)',
+    'a triage reply that cannot be read goes back to triage once, and a second goes on to the plan with no question, since an assigned card means work (%#)',
     async (reply) => {
       const state = world();
       state.replies.triage = reply;
       const driven = await drive(flow(state), state, team);
-      expect(driven.reached.slice(-2)).toEqual(['triaged', 'ended']);
-      expect(driven.failure?.code).toBe('error_flow_declined');
-      expect(driven.failure?.message).toContain('The triage answer could not be read');
-      expect(state.log).toEqual([
+      expect(driven.failure).toBeUndefined();
+      expect(driven.reached.slice(0, 6)).toEqual([
+        'seen',
+        'triage',
+        'triaged',
+        'triage',
+        'triaged',
+        'plan',
+      ]);
+      expect(state.log.slice(0, 4)).toEqual([
         'owe:reaction:seen',
         'agent:triage',
         'agent:triage',
-        'owe:comment:declined',
+        'agent:plan',
       ]);
+      expect(state.asked).toEqual([]);
       expect(state.prompts[1]).toContain('Your last reply did not match the format');
+      expect(state.prompts[2]).toContain('The triage answer could not be read');
     },
   );
 
@@ -375,58 +385,25 @@ describe('cardToPr', () => {
     expect(state.drafts[0]?.body).toContain(summary);
   });
 
-  test('triage that asks owes its question on the card and parks on a person before any plan', async () => {
-    const state = world();
-    const reason = 'The card does not say which form submits twice. Which one? 1. Login 2. Signup';
-    state.replies.triage = JSON.stringify({ decision: 'ask', reason, facts: [] });
-    const driven = await drive(flow(state), state, team);
-    expect(driven.failure).toBeUndefined();
-    expect(driven.waiting).toBe('ask');
-    expect(driven.reached).toEqual(['seen', 'triage', 'triaged', 'ask']);
-    expect(state.log).not.toContain('agent:plan');
-    const question = `${reason}\n\n${answerWhere}`;
-    expect(state.asked).toEqual([
-      {
-        waitStep: 'ask',
-        prompt: question,
-        options: [
-          { optionId: 'work', label: 'Work on it' },
-          { optionId: 'stop', label: 'Stop' },
-        ],
-      },
-    ]);
-    expect(state.toSource).toEqual([`comment:question:${run}:ask:1`]);
-    expect(state.notified).toEqual([
-      { key: 'question:ask', notice: { kind: 'question', card: noticeCard, question } },
-    ]);
-    const ask = flow(state).steps.find((step) => step.name === 'ask');
-    expect(ask).toMatchObject({ kind: 'wait', on: 'person', timeoutSeconds: null });
-  });
-
-  test("a person's answer to triage's question goes to the planner, and the run goes on", async () => {
+  test("a run parked on triage's question before triage stopped asking still goes to the planner with the person's answer", async () => {
     const state = world();
     const reason = 'Which form submits twice? 1. Login 2. Signup';
-    state.replies.triage = JSON.stringify({ decision: 'ask', reason, facts: [] });
     state.answers.push({ text: 'The signup form.' });
-    const driven = await drive(flow(state), state, team);
+    const driven = await drive(parkedOnAsk(state), state, await askingOf(state, reason));
     expect(driven.failure).toBeUndefined();
-    expect(driven.reached.slice(0, 6)).toEqual([
-      'seen',
-      'triage',
-      'triaged',
-      'ask',
-      'asked',
-      'plan',
-    ]);
-    expect(state.prompts[1]).toContain(`${reason}\n\nA person answered: The signup form.`);
+    expect(driven.reached.slice(0, 3)).toEqual(['ask', 'asked', 'plan']);
+    expect(
+      state.prompts.some((prompt) =>
+        prompt.includes(`${reason}\n\nA person answered: The signup form.`),
+      ),
+    ).toBe(true);
     expect(state.log).toContain('forge:ready');
   });
 
-  test("stop on triage's question ends the run with nothing planned", async () => {
+  test('stop on a parked triage question ends the run with nothing planned', async () => {
     const state = world();
-    state.replies.triage = JSON.stringify({ decision: 'ask', reason: 'Which form?', facts: [] });
     state.answers.push({ answer: 'stop' });
-    const driven = await drive(flow(state), state, team);
+    const driven = await drive(parkedOnAsk(state), state, await askingOf(state, 'Which form?'));
     expect(driven.reached.slice(-2)).toEqual(['asked', 'ended']);
     expect(driven.failure?.code).toBe('error_flow_stopped');
     expect(state.log).not.toContain('agent:plan');
@@ -436,6 +413,33 @@ describe('cardToPr', () => {
     ]);
   });
 });
+
+/**
+ * The card workflow from its triage question on, as a run parked there before triage stopped asking resumes it.
+ * @param state The world.
+ * @returns The workflow, starting at the question.
+ */
+function parkedOnAsk(state: World): Workflow {
+  const whole = flow(state);
+  return {
+    ...whole,
+    steps: whole.steps.slice(whole.steps.findIndex((step) => step.name === 'ask')),
+  };
+}
+
+/**
+ * The state a run parked on triage's question holds: what triage saw, and the question.
+ * @param state The world.
+ * @param question The question that was asked.
+ * @returns The parked state.
+ */
+async function askingOf(state: World, question: string): Promise<unknown> {
+  const seenOnly = world();
+  seenOnly.replies.triage = JSON.stringify({ decision: 'nothing', reason: 'r', facts: [] });
+  await drive(flow(seenOnly), seenOnly, team);
+  state.log.length = 0;
+  return { ...Seen.parse(seenOnly.stored.get('triage')), question };
+}
 
 describe('fails on base', () => {
   test('a bug test that passes on the base commit sends the refusal back to the implementer', async () => {

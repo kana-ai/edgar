@@ -370,12 +370,12 @@ describe('the agents a fresh workspace holds', () => {
     expect(names).toContain('orchestrator');
   });
 
-  test('tells triage the reply the engine reads: the same three decisions, and unreadable means nothing', () => {
+  test('tells triage the reply the engine reads: the same decisions, and unreadable means work', () => {
     const triage = files.find((file) => file.path === 'agents/triage/AGENT.md')?.content ?? '';
     const shape = /\{"decision": ([^,]+), "reason"/.exec(triage)?.[1] ?? '';
     const decisions = [...shape.matchAll(/"(\w+)"/g)].map((match) => match[1]);
     expect(new Set(decisions)).toEqual(new Set(TriageAnswer.shape.decision.options));
-    expect(triage).toContain('counts as "nothing"');
+    expect(triage).toContain('counts as "work"');
   });
 
   test('runs the reviewer on codex, another vendor than the implementer', async () => {

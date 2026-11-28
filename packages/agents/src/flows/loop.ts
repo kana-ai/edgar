@@ -10,7 +10,6 @@ import {
   questionNotice,
   refusedQuestion,
   stoppedText,
-  triageQuestion,
   uncheckedQuestion,
   type NoticeItem,
 } from './messages';
@@ -355,11 +354,11 @@ export async function released(
 }
 
 /**
- * Reads triage's answer: "work" goes on to the plan; "ask" owes the question at the end of its reason and parks on a person; "nothing" tells the card why and ends the run. A reply that cannot be read goes back to triage once, and a second one counts as "nothing".
+ * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run; no person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "work".
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or question joins.
  * @param reply Triage's reply.
- * @returns The state the question waits with, the jump to the plan, the jump back to triage, or the jump that ends the run.
+ * @returns The jump to the plan, the jump back to triage, or the jump that ends the run.
  */
 export async function triaged(
   ports: CardPorts,
@@ -367,11 +366,10 @@ export async function triaged(
   reply: Reply,
 ): Promise<
   Result<
-    | z.infer<typeof Asking>
-    | Jump<
-        'plan' | 'ended' | 'triage',
-        z.infer<typeof Triaged> | z.infer<typeof Halt> | z.infer<typeof Seen>
-      >,
+    Jump<
+      'plan' | 'ended' | 'triage',
+      z.infer<typeof Triaged> | z.infer<typeof Halt> | z.infer<typeof Seen>
+    >,
     CallFailure
   >
 > {
@@ -388,17 +386,6 @@ export async function triaged(
   switch (decision) {
     case 'work':
       return ok(new Jump('plan', { ...seen, reason, replan: null }));
-    case 'ask': {
-      const prompt = triageQuestion(reason);
-      const options = optionsOf(AskOption.options);
-      await raise(ports, context, seen.input.item, {
-        waitStep: 'ask',
-        prompt,
-        options,
-        count: 1,
-      });
-      return ok({ ...seen, question: reason });
-    }
     case 'nothing': {
       const found = problem(errors, 'error_flow_declined', { step: 'triage', reason });
       const said = { event: 'declined', text: declinedText('triage', reason) };
@@ -412,6 +399,7 @@ export async function triaged(
 
 /**
  * Follows a person's answer to triage's question: work goes on to the plan with the question and the person's instruction in triage's reason; stop tells the card and ends the run.
+ * shortcut: triage no longer asks, so only a run parked on this question before it stopped asking reaches it; delete it with the `ask` wait when card.to-pr's stages are renumbered (plan W3.2), since that changes the fingerprint anyway.
  * @param ports The ports.
  * @param context The step's context.
  * @param answer The person's answer.

@@ -261,15 +261,6 @@ export function holdQuestion(riskReason: string): string {
 }
 
 /**
- * The question triage asks when one answer from a person is missing: its reason, which ends with the question and its options.
- * @param reason Triage's reason.
- * @returns The question, with where to answer.
- */
-export function triageQuestion(reason: string): string {
-  return `${reason.trim()}\n\n${answerWhere}`;
-}
-
-/**
  * The question the reviser asks when two readings of a comment would ship different code.
  * @param question The reviser's question.
  * @returns The question, with where to answer.
