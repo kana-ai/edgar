@@ -7,6 +7,9 @@ import {
 import { Buffer } from 'node:buffer';
 import type { Preset, PresetExtension, PresetProject } from '../presets/definition';
 
+/** One TOML value `edgar init` writes: a number, a text, or a list of texts. */
+type TomlValue = string | number | readonly string[];
+
 /** One file `edgar init` writes: its path under the workspace and its text; a private file holds secrets, so it is written with mode 0600 and never over an existing file, even with force. */
 export interface GeneratedFile {
   readonly path: string;
@@ -28,7 +31,37 @@ function toml(value: string): string {
 }
 
 /**
- * Writes the root `edgar.toml`.
+ * Writes a TOML table: its header, then one line per set key.
+ * @param header The table's name, such as limits.
+ * @param entry The table's keys and values.
+ * @returns The table's lines, then a blank line.
+ */
+function sectionOf(
+  header: string,
+  entry: Readonly<Record<string, TomlValue | undefined>>,
+): string[] {
+  const lines = Object.entries(entry).flatMap(([key, value]) =>
+    value === undefined ? [] : [`${key} = ${valueOf(value)}`],
+  );
+  return [`[${header}]`, ...lines, ''];
+}
+
+/**
+ * Writes the `[access]` section and one `[[access.grants]]` entry per grant, when the preset sets access rules.
+ * @param access The preset's access rules, if any.
+ * @returns The lines.
+ */
+function accessLines(access: Preset['access']): string[] {
+  if (access === undefined) return [];
+  const grants = access.grants.flatMap((grant) => [
+    ...tableOf('access.grants', grant).slice(1),
+    '',
+  ]);
+  return [...sectionOf('access', { default_role: access.default_role }), ...grants];
+}
+
+/**
+ * Writes the root `edgar.toml`: every run limit, with the preset's values over the defaults, and the access, workers, routing and agents sections the preset sets.
  * @param preset The preset.
  * @returns The file's text.
  */
@@ -40,21 +73,15 @@ function rootToml(preset: Preset): string {
     ...preset.projects.map((project) => `  ${toml(project.name)},`),
     ']',
     '',
-    '[database]',
-    `url_variable = ${toml(DEFAULT_DATABASE_URL_VARIABLE)}`,
-    '',
-    '[server]',
-    `port = ${DEFAULT_PORT}`,
-    '',
-    '[limits]',
-    ...Object.entries(DEFAULT_LIMITS).map(([key, value]) => `${key} = ${value}`),
-    '',
-    ...(preset.defaultRole === undefined
-      ? []
-      : ['[access]', `default_role = ${toml(preset.defaultRole)}`, '']),
+    ...sectionOf('database', { url_variable: DEFAULT_DATABASE_URL_VARIABLE }),
+    ...sectionOf('server', { port: DEFAULT_PORT }),
+    ...sectionOf('limits', preset.limits ?? DEFAULT_LIMITS),
+    ...accessLines(preset.access),
+    ...(preset.workers === undefined ? [] : sectionOf('workers', preset.workers)),
+    ...(preset.routing === undefined ? [] : sectionOf('routing', preset.routing)),
     ...(preset.skills === undefined || preset.skills.length === 0
       ? []
-      : ['[agents]', `skills = [${preset.skills.map(toml).join(', ')}]`, '']),
+      : sectionOf('agents', { skills: preset.skills })),
   ].join('\n');
 }
 
@@ -63,7 +90,7 @@ function rootToml(preset: Preset): string {
  * @param value The value.
  * @returns The TOML text.
  */
-function valueOf(value: string | number | readonly string[]): string {
+function valueOf(value: TomlValue): string {
   if (typeof value === 'number') return String(value);
   return typeof value === 'string' ? toml(value) : `[${value.map(toml).join(', ')}]`;
 }
@@ -74,10 +101,7 @@ function valueOf(value: string | number | readonly string[]): string {
  * @param entry The entry's keys and values.
  * @returns The entry's lines, after a blank line.
  */
-function tableOf(
-  header: string,
-  entry: Readonly<Record<string, string | number | readonly string[] | undefined>>,
-): string[] {
+function tableOf(header: string, entry: Readonly<Record<string, TomlValue | undefined>>): string[] {
   const lines = Object.entries(entry).flatMap(([key, value]) =>
     value === undefined ? [] : [`${key} = ${valueOf(value)}`],
   );
@@ -100,6 +124,7 @@ function projectToml(project: PresetProject): string {
   const feeders = (project.feeders ?? []).flatMap((feeder) => tableOf('feeders', feeder));
   const setup = (project.setup ?? []).flatMap((step) => tableOf('setup', step));
   const checks = (project.checks ?? []).flatMap((check) => tableOf('checks', check));
+  const aliases = project.routing?.aliases ?? [];
   return [
     '[project]',
     `name = ${toml(project.name)}`,
@@ -107,6 +132,7 @@ function projectToml(project: PresetProject): string {
     ...feeders,
     ...setup,
     ...checks,
+    ...(aliases.length === 0 ? [] : ['', '[routing]', `aliases = ${valueOf(aliases)}`]),
     '',
   ].join('\n');
 }

@@ -80,6 +80,11 @@ describe('edgarSelf', () => {
     expect(page.ok && page.value.items.map((item) => item.state)).toEqual(['open', 'closed']);
   });
 
+  test('takes a daily cap up to 1000, and refuses more or none', () => {
+    const cap = (dailyCap: number) => edgarSelf.definition.options.safeParse({ dailyCap }).success;
+    expect([cap(300), cap(1000), cap(1001), cap(0)]).toEqual([true, true, false, false]);
+  });
+
   test('reads nothing and says why when the host gives it no failures', async () => {
     const built = edgarSelf().logs?.({ environment: {}, fetch: async () => new Response(null) });
     if (built?.ok !== true) throw new Error('the logs source was not built');

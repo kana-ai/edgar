@@ -1,4 +1,12 @@
-import { fence, untrusted, upstreamId, type FeedItem } from '@edgar/core';
+import {
+  fence,
+  findingAuthor,
+  placeLabels,
+  untrusted,
+  upstreamId,
+  type FeedItem,
+  type Placement,
+} from '@edgar/core';
 import { z } from 'zod';
 
 /** One test of Vanta's test list, with the fields the feeder reads; the others are dropped. */
@@ -80,16 +88,32 @@ function resourcesOf(failing: Failing | undefined): string {
 }
 
 /**
- * Builds the work item of a Vanta test: its id names it, its last flip versions it, and every text Vanta wrote is fenced as data.
+ * Tells whether a resource belongs to an internal repository: its name is the repository, or starts with it and a character that cannot continue a repository name, as in acme/tools#12, case aside.
+ * @param entity The failing resource.
+ * @param repositories The internal repositories, as owner/name.
+ * @returns True when it is internal.
+ */
+export function internal(entity: Entity, repositories: readonly string[]): boolean {
+  const name = entity.displayName.trim().toLowerCase();
+  return repositories.some((repository) => {
+    const lowered = repository.toLowerCase();
+    return name.startsWith(lowered) && !/[a-z0-9._-]/.test(name.charAt(lowered.length));
+  });
+}
+
+/**
+ * Builds the work item of a Vanta test: its id names it, its last flip versions it, every text Vanta wrote is fenced as data, and its failing resources become routing labels.
  * @param test The test.
  * @param state open while it fails, closed once it passes.
  * @param failing The resources failing it, when they were read.
+ * @param placement The map of resources to projects and the default project.
  * @returns The feed item.
  */
 export function testItem(
   test: Test,
   state: FeedItem['state'],
   failing: Failing | undefined,
+  placement: Placement,
 ): FeedItem {
   const remediation = test.remediationStatusInfo;
   const due = remediation?.soonestRemediateByDate ?? 'none';
@@ -107,10 +131,16 @@ export function testItem(
   return {
     upstreamId: upstreamId.parse(test.id),
     version: changedAt(test),
-    author: { id: 'vanta', email: undefined },
+    author: { id: `${findingAuthor}vanta`, email: undefined },
     title: untrusted(`Vanta test failing: ${test.name}`),
     body: untrusted(body.join('\n')),
-    labels: ['compliance'],
+    labels: [
+      'compliance',
+      ...placeLabels(
+        (failing?.entities ?? []).map((entity) => entity.displayName),
+        placement,
+      ),
+    ],
     url: `https://app.vanta.com/tests/${encodeURIComponent(test.id)}`,
     state,
   };

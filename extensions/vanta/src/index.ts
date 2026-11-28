@@ -6,17 +6,39 @@ import { vantaFeeder } from './feeder/poll';
 export { session, type Session, type SessionContext } from './client/token';
 export { vantaFeeder, type VantaFeedContext } from './feeder/poll';
 
-/** Vanta: failing compliance tests as work items, with their failing resources, archived when they pass again. */
+/** A project name or alias a test routes to. */
+const projectName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80, 'keep a project name or alias to 80 characters');
+
+/** A repository as owner/name. */
+const repository = z
+  .string()
+  .max(140)
+  .regex(/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/, 'use owner/name, such as acme/tools');
+
+/** Vanta: failing compliance tests as work items, with their failing resources, archived when they pass again; each failing resource names the project the test routes to. */
 export const vanta = defineExtension({
   name: 'vanta',
   version: '0.1.0',
-  options: z.strictObject({}).prefault({}),
+  options: z
+    .strictObject({
+      assets: z
+        .record(z.string().trim().min(1).max(500), projectName)
+        .refine((map) => Object.keys(map).length <= 200, 'map at most 200 assets')
+        .default({}),
+      defaultProject: projectName.optional(),
+      internalRepositories: z.array(repository).max(50).default([]),
+    })
+    .prefault({}),
   environment: z.object({
     VANTA_CLIENT_ID: z.string().min(1).max(200),
     VANTA_CLIENT_SECRET: z.string().max(500).pipe(secret),
   }),
   hosts: ['api.vanta.com'],
-  feeder: ({ environment, fetch }) => {
+  feeder: ({ options, environment, fetch }) => {
     const reader = session({
       fetch,
       clientId: environment.VANTA_CLIENT_ID,
@@ -24,6 +46,11 @@ export const vanta = defineExtension({
       base: 'https://api.vanta.com',
       now: Date.now,
     });
-    return vantaFeeder({ session: reader, now: Date.now });
+    return vantaFeeder({
+      session: reader,
+      now: Date.now,
+      placement: { places: options.assets, defaultProject: options.defaultProject },
+      internalRepositories: options.internalRepositories,
+    });
   },
 });

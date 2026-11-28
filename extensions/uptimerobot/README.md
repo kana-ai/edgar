@@ -14,10 +14,11 @@ Put it in `UPTIMEROBOT_API_KEY`. Edgar sends it as a bearer token to the version
 ## Options
 
 ```ts
-uptimerobot();
+uptimerobot({ skip: ['/health-deep'], downAfterSeconds: 180 });
 ```
 
-There are no options.
+- `skip`: monitors never raised, each a monitor id or a text its name holds, case aside. At most 50. Defaults to none.
+- `downAfterSeconds`: how long a monitor must be down before it is raised, 0 to 86400. Defaults to 0.
 
 ## Variables
 
@@ -42,6 +43,7 @@ The next page comes from the `cursor` of `nextLink`. Edgar never follows the lin
 
 ## Incidents
 
+- A skipped monitor is never raised. An outage younger than `downAfterSeconds` is left for a later poll, so a blip shorter than the delay never becomes a work item.
 - One open incident per monitor. A monitor that comes back up and goes down again within 60 minutes reopens the same work item, so a flapping monitor never makes one item per blip.
 - After 60 minutes up, the next outage is a new incident.
 - Each item is written by the incident author (`logs:uptimerobot`), as the log feeders' items are. By default it starts a read-only run. Set `trust = "team"` on the feeder in the project file to let its incidents open pull requests; it never lifts an item a person wrote.

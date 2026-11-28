@@ -18,10 +18,20 @@ Edgar exchanges the two for an access token with the OAuth client credentials gr
 ## Options
 
 ```ts
-aikido({ region: 'eu' });
+aikido({
+  region: 'eu',
+  locations: { 'shared-frontend': 'web' },
+  defaultProject: 'api',
+  minSeverity: 'medium',
+  maxPerPoll: 10,
+});
 ```
 
 - `region`: where the Aikido account lives: `eu`, `us`, `au` or `me`. Defaults to `eu`.
+- `locations`: a map from a place (repository, image or cloud, case aside, or its last path segment) to a project name or alias, at most 200. Defaults to none.
+- `defaultProject`: the project a finding falls back to when no label or text routes it. Defaults to none.
+- `minSeverity`: the least severity raised, `low`, `medium`, `high` or `critical`. Defaults to `low`, every finding.
+- `maxPerPoll`: the most new groups raised in one poll, 1 to 500, worst first. Defaults to no cap.
 
 ## Variables
 
@@ -49,10 +59,14 @@ From the public API reference at apidocs.aikido.dev:
 - An item's version is the newest `actionable_at` of its issues, so a group that changes or opens again becomes a new version.
 - The position remembers the open groups of the last poll. A group missing from a full read is archived. A read that stops at the page bound, or has an issue that does not parse, archives nothing.
 - Every place is vendor text. It is fenced as untrusted data before an agent sees it.
+- Each item is labelled `svc:<project>` for every place, mapped through `locations` or else by its last path segment, and `default:<project>` when `defaultProject` is set. The engine routes a shared mount's items by these labels.
+- Issues below `minSeverity` are left out before grouping, so a group that falls below the floor is archived like a closed one.
+- With `maxPerPoll`, every group the last poll raised is kept up to date, and new groups are raised worst first up to the cap. The rest are raised by later polls.
 
 ## Limits
 
 - At most 2,000 open issues are read per poll, and each answer is cut at 8 MiB.
 - The position follows at most 150 open groups. A group past that bound is still raised, but it is not archived when it closes.
 - Aikido allows 20 calls a minute per workspace. A rate limit's `Retry-After` holds every call until it passes; other failures back off with the feed.
-- An Aikido item has no person as author, so it starts a read-only run unless the project's access rules say otherwise.
+- An Aikido item is written by `finding:aikido` and the feeder is machine-written, so it starts a read-only run unless its feeder entry sets `trust = "team"`. The finding text stays fenced as untrusted data either way.
+- Closing a finding in Aikido once its fix merges is not yet built.

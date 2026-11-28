@@ -33,6 +33,9 @@ export const incidentAuthor = 'logs:';
 /** The start of the author id of every security alert a feeder makes, such as `dependabot:acme/api`; trust reads it like an incident's. */
 export const alertAuthor = 'dependabot:';
 
+/** The start of the author id of every finding a scanner feeder makes, such as `finding:aikido`; trust reads it like an incident's. */
+export const findingAuthor = 'finding:';
+
 /** How an incident feeder turns log lines into work: its source name, the severity floor, the daily cap, the quiet window, where its items link to, and whether a quiet incident gets a closed version. */
 export interface IncidentOptions {
   readonly source: string;

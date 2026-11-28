@@ -11,7 +11,7 @@ export const errors = {
     kind: 'invalid',
     description:
       'Feeder #{feeder} sets trust = "team", but its mount #{mount} reads no logs and no machine-written items, so its items are written by people and must earn trust one by one.',
-    fix: 'Remove trust = "team" from feeder #{feeder}, or point the feeder at a machine-written mount such as edgar-self, uptimerobot, docker, google-cloud-logging or a github mount with feed = "dependabot".',
+    fix: 'Remove trust = "team" from feeder #{feeder}, or point the feeder at a machine-written mount such as edgar-self, uptimerobot, aikido, vanta, docker, google-cloud-logging or a github mount with feed = "dependabot".',
   },
   error_run_not_found: {
     kind: 'not_found',

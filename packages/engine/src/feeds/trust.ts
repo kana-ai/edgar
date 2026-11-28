@@ -1,5 +1,6 @@
 import {
   alertAuthor,
+  findingAuthor,
   incidentAuthor,
   type FeedComment,
   type FeedItem,
@@ -36,8 +37,8 @@ const numericId = /^[1-9][0-9]{0,15}$/;
 
 const acting: ReadonlySet<string> = new Set(['operator', 'admin']);
 
-/** The starts of the author ids only a machine writes: log incidents and security alerts. */
-const machineAuthors = [incidentAuthor, alertAuthor] as const;
+/** The starts of the author ids only a machine writes: log incidents, security alerts and scanner findings. */
+const machineAuthors = [incidentAuthor, alertAuthor, findingAuthor] as const;
 
 /**
  * The emails an author is known by: the verified email, and on a GitHub feed the email whose grant holds the author's numeric id; never a display name.

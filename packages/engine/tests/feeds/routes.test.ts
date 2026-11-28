@@ -51,6 +51,40 @@ describe('routeOf', () => {
     });
   });
 
+  test('falls to the project a default: label names before the workspace default, by name or alias', () => {
+    expect(routeOf(item(['default:deploy'], 'Something fails'), routing)).toEqual({
+      project: 'deploy',
+      rule: 'item-default',
+    });
+    expect(routeOf(item(['Default:Backend'], 'Something fails'), withoutDefault)).toEqual({
+      project: 'api',
+      rule: 'item-default',
+    });
+  });
+
+  test('lets a label and the text win over a default: label, and ignores one naming no project', () => {
+    expect(routeOf(item(['web', 'default:deploy']), routing)).toEqual({
+      project: 'web',
+      rule: 'label',
+    });
+    expect(routeOf(item(['default:deploy'], 'web fails'), routing)).toEqual({
+      project: 'web',
+      rule: 'text',
+    });
+    expect(routeOf(item(['default:docs'], 'Something fails'), routing)).toEqual({
+      project: 'api',
+      rule: 'default',
+    });
+  });
+
+  test('falls to a default: label when the labels name two projects, flagged as a conflict', () => {
+    expect(routeOf(item(['web', 'deploy', 'default:deploy']), routing)).toEqual({
+      project: 'deploy',
+      rule: 'item-default',
+      conflict: true,
+    });
+  });
+
   test('falls to the default project when the text names two projects or none', () => {
     expect(routeOf(item([], 'web and deploy both fail'), routing)).toEqual({
       project: 'api',

@@ -85,7 +85,7 @@ describe('the root edgar.toml', () => {
   test('writes the default role only when the preset sets one', () => {
     const rootOf = (preset: Preset) =>
       workspaceFiles(preset).find((file) => file.path === 'edgar.toml')?.content ?? '';
-    const admin = rootOf({ ...starterPreset, defaultRole: 'admin' });
+    const admin = rootOf({ ...starterPreset, access: { default_role: 'admin', grants: [] } });
     const parsed = parseTomlFile('edgar.toml', admin, WorkspaceFile);
     expect(parsed.ok && parsed.value.access.default_role).toBe('admin');
     expect(rootOf(starterPreset)).not.toContain('[access]');
@@ -258,6 +258,65 @@ describe('a workspace that opts in to google-iap', () => {
       ok: true,
       value: { extensions: [{ mountId: 'google-iap', variables: ['GOOGLE_IAP_AUDIENCE'] }] },
     });
+  });
+});
+
+const routedPreset = parsePresetFile(
+  'team.toml',
+  [
+    '[workspace]\nname = "team"\nextensions = ["github", "linear"]',
+    '[access]\ndefault_role = "none"',
+    '[[access.grants]]\nemail = "lead@example.com"\nrole = "admin"',
+    '[[access.grants]]\nemail = "ada@example.com"\nrole = "operator"\nproject = "web"\ngithub_id = 583231',
+    '[workers]\nslots = 8\n[limits]\nmax_attempts = 10\nprs_per_hour = 1000\nchat_answer_usd = 2.5',
+    '[routing]\ndefault_project = "api"',
+    '[[projects]]\nname = "api"\nrepositories = ["https://github.com/example/api"]',
+    'feeders = [{ mount = "linear", workflow = "card.to-pr" }]',
+    '[projects.routing]\naliases = ["public-api", "gateway"]',
+    '[[projects]]\nname = "web"\nrepositories = ["https://github.com/example/web"]',
+    'feeders = [{ mount = "linear", workflow = "card.to-pr" }]\n',
+  ].join('\n'),
+);
+
+describe('a preset with access, workers, limits and routing', () => {
+  test('writes them into edgar.toml files that load as one workspace with the same values', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'edgar-init-'));
+    folders.push(root);
+    await writeWorkspace(root, routedPreset.ok ? workspaceFiles(routedPreset.value) : [], {
+      force: false,
+    });
+    const workspace = await loadWorkspace(root);
+    expect(workspace).toMatchObject({
+      ok: true,
+      value: {
+        file: {
+          access: {
+            default_role: 'none',
+            grants: [
+              { email: 'lead@example.com', role: 'admin' },
+              { email: 'ada@example.com', role: 'operator', project: 'web', github_id: 583231 },
+            ],
+          },
+          workers: { processes: 'auto', slots: 8 },
+          limits: { max_attempts: 10, prs_per_hour: 1000, prs_per_day: 40, chat_answer_usd: 2.5 },
+          routing: { default_project: 'api' },
+        },
+        projects: [
+          { file: { project: { name: 'api' }, routing: { aliases: ['public-api', 'gateway'] } } },
+          { file: { project: { name: 'web' }, routing: { aliases: [] } } },
+        ],
+      },
+    });
+  });
+
+  test('writes no [routing] or [workers] for a preset that sets none', () => {
+    const root = files.find((file) => file.path === 'edgar.toml')?.content ?? '';
+    const project = files.find((file) => file.path.startsWith('projects/'))?.content ?? '';
+    expect([
+      root.includes('[routing]'),
+      root.includes('[workers]'),
+      project.includes('[routing]'),
+    ]).toEqual([false, false, false]);
   });
 });
 

@@ -1,4 +1,12 @@
-import { fence, untrusted, upstreamId, type FeedItem } from '@edgar/core';
+import {
+  fence,
+  findingAuthor,
+  placeLabels,
+  untrusted,
+  upstreamId,
+  type FeedItem,
+  type Placement,
+} from '@edgar/core';
 import { z } from 'zod';
 
 /**
@@ -37,6 +45,47 @@ export type Issue = z.output<typeof Issue>;
 /** The most issues of one group the body lists. */
 const listedLimit = 20;
 
+/** Aikido's severities, least first. */
+export const severities = ['low', 'medium', 'high', 'critical'] as const;
+
+/** One of Aikido's severities. */
+export type Severity = (typeof severities)[number];
+
+/**
+ * Ranks a severity Aikido sends; one it may add later ranks as low.
+ * @param severity The severity text.
+ * @returns Its place in `severities`.
+ */
+function rankOf(severity: string): number {
+  return Math.max(
+    severities.findIndex((known) => known === severity.toLowerCase()),
+    0,
+  );
+}
+
+/**
+ * Tells whether an issue is at least as severe as a floor.
+ * @param issue The issue.
+ * @param floor The least severity kept.
+ * @returns True when it is kept.
+ */
+export function meets(issue: Issue, floor: Severity): boolean {
+  return rankOf(issue.severity) >= rankOf(floor);
+}
+
+/**
+ * Lists the places of a group's issues: their repositories, images and clouds.
+ * @param issues The issues.
+ * @returns The places Aikido named.
+ */
+function placesOf(issues: readonly Issue[]): readonly string[] {
+  return issues.flatMap((issue) =>
+    [issue.code_repo_name, issue.container_repo_name, issue.cloud_name].flatMap(
+      (place) => place ?? [],
+    ),
+  );
+}
+
 /**
  * Says where one issue is: its repository, image or cloud, its file and line, its package, its fix and its CVE.
  * @param issue The issue.
@@ -61,13 +110,19 @@ function whereOf(issue: Issue): string {
 }
 
 /**
- * Builds the work item of one open Aikido issue group: its worst issue names it, its newest actionable change versions it, and every place Aikido found it is fenced as data.
+ * Builds the work item of one open Aikido issue group: its worst issue names it, its newest actionable change versions it, every place Aikido found it is fenced as data, and its places become routing labels.
  * @param id The issue group id.
  * @param issues The group's open issues, at least one.
  * @param app The web address of the account's region.
+ * @param placement The map of places to projects and the default project.
  * @returns The feed item.
  */
-export function openItem(id: number, issues: readonly Issue[], app: string): FeedItem {
+export function openItem(
+  id: number,
+  issues: readonly Issue[],
+  app: string,
+  placement: Placement,
+): FeedItem {
   const worst = issues.reduce((top, issue) =>
     issue.severity_score > top.severity_score ? issue : top,
   );
@@ -88,10 +143,10 @@ export function openItem(id: number, issues: readonly Issue[], app: string): Fee
   return {
     upstreamId: upstreamId.parse(String(id)),
     version: new Date(changed * 1000).toISOString(),
-    author: { id: 'aikido', email: undefined },
+    author: { id: `${findingAuthor}aikido`, email: undefined },
     title: untrusted(`${worst.severity} ${worst.type}: ${headline}`),
     body: untrusted(body.join('\n')),
-    labels: ['security', worst.severity, worst.type],
+    labels: ['security', worst.severity, worst.type, ...placeLabels(placesOf(issues), placement)],
     url: `${app}/issues/${id}/detail`,
     state: 'open',
   };
@@ -108,7 +163,7 @@ export function closedItem(id: number, seen: string, app: string): FeedItem {
   return {
     upstreamId: upstreamId.parse(String(id)),
     version: seen,
-    author: { id: 'aikido', email: undefined },
+    author: { id: `${findingAuthor}aikido`, email: undefined },
     title: untrusted(`Aikido issue group ${id}`),
     body: untrusted(
       `Aikido issue group ${id} is no longer open: it was fixed, ignored or snoozed.`,

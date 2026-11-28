@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { alertAuthor, incidentAuthor, untrusted, upstreamId, type FeedItem } from '@edgar/core';
+import {
+  alertAuthor,
+  findingAuthor,
+  incidentAuthor,
+  untrusted,
+  upstreamId,
+  type FeedItem,
+} from '@edgar/core';
 import { commentIntake, intake, trustOf, type TrustRules } from '../../src/feeds/trust';
 
 const rules: TrustRules = {
@@ -146,6 +153,19 @@ describe('incidents from a feeder the workspace marks as its own', () => {
     const alert = item({ id: `${alertAuthor}acme/api`, email: undefined });
     expect(trustOf(alert, { ...rules, teamIncidents: true })).toBe('team');
     expect(trustOf(alert, rules)).toBe('outside');
+  });
+
+  test('lift a scanner finding like an incident, only when the feeder entry trusts it', () => {
+    const finding = item({ id: `${findingAuthor}aikido`, email: undefined });
+    expect([trustOf(finding, { ...rules, teamIncidents: true }), trustOf(finding, rules)]).toEqual([
+      'team',
+      'outside',
+    ]);
+  });
+
+  test('never lift an author that only names a scanner without the finding prefix', () => {
+    const named = item({ id: 'aikido', email: undefined });
+    expect(trustOf(named, { ...rules, teamIncidents: true })).toBe('outside');
   });
 });
 

@@ -3,7 +3,13 @@ import { err, feedPosition, ok, type ProviderError } from '@edgar/core';
 import { z } from 'zod';
 import type { Answer } from '../../src/client/rest';
 import type { Session } from '../../src/client/token';
-import { entityLimit, overlapMilliseconds, pageSize, vantaFeeder } from '../../src/feeder/poll';
+import {
+  entityLimit,
+  overlapMilliseconds,
+  pageSize,
+  vantaFeeder,
+  type VantaFeedContext,
+} from '../../src/feeder/poll';
 
 const signal = new AbortController().signal;
 const now = Date.parse('2026-11-28T10:00:00Z');
@@ -84,9 +90,14 @@ function isFailure(value: unknown): value is ProviderError {
  * Polls once with the given answers.
  * @param answers The bodies or failures, in order.
  * @param position The saved position.
+ * @param mount The mount's routing and internal repositories, if any.
  * @returns The result and the paths and queries sent.
  */
-async function poll(answers: readonly unknown[], position: unknown = null) {
+async function poll(
+  answers: readonly unknown[],
+  position: unknown = null,
+  mount: Pick<VantaFeedContext, 'placement' | 'internalRepositories'> = {},
+) {
   const queries: string[] = [];
   const queue = [...answers];
   const reader: Session = {
@@ -99,7 +110,10 @@ async function poll(answers: readonly unknown[], position: unknown = null) {
     },
   };
   const saved = position === null ? null : feedPosition.parse(JSON.stringify(position));
-  const result = await vantaFeeder({ session: reader, now: () => now }).poll(saved, signal);
+  const result = await vantaFeeder({ session: reader, now: () => now, ...mount }).poll(
+    saved,
+    signal,
+  );
   return { result, queries };
 }
 
@@ -111,6 +125,23 @@ const Position = z.object({
 
 const since = '2026-11-28T08:00:00.000Z';
 
+/** A later sweep's position, which reads failing resources. */
+const fresh = { since, started: null, cursor: null };
+
+/**
+ * Builds one failing resource with a display name.
+ * @param displayName Its name.
+ * @returns The resource as Vanta sends it.
+ */
+function entityOf(displayName: string) {
+  return {
+    id: `id-${displayName}`,
+    entityStatus: 'FAILING',
+    displayName,
+    responseType: 'Repository',
+  };
+}
+
 describe('vantaFeeder', () => {
   test('takes every failing test as history in the first sweep, without reading resources', async () => {
     const passing = vantaTest({ id: 'mfa-on-accounts', status: 'OK' });
@@ -121,7 +152,7 @@ describe('vantaFeeder', () => {
     expect(result.value.items[0]).toMatchObject({
       upstreamId: 'aws-account-access-removed-on-termination',
       version: '2026-11-28T09:00:00.000Z',
-      author: { id: 'vanta' },
+      author: { id: 'finding:vanta' },
       labels: ['compliance'],
       url: 'https://app.vanta.com/tests/aws-account-access-removed-on-termination',
       state: 'open',
@@ -151,6 +182,47 @@ describe('vantaFeeder', () => {
     expect(body).toContain(
       'Status NEEDS_ATTENTION, remediation OVERDUE, remediate by 2026-12-01T00:00:00.000Z.',
     );
+  });
+
+  test('is machine-written, so a feeder entry may trust its tests', () => {
+    const answer: Answer = { json: null, headers: new Headers(), bytes: 0 };
+    const reader: Session = { get: async () => ok(answer) };
+    expect(vantaFeeder({ session: reader, now: () => now }).machine).toBe(true);
+  });
+
+  test('labels a test with the projects its failing resources map to, and with the default project', async () => {
+    const images = page([
+      { ...entityOf('registry/images/payments'), responseType: 'Container image' },
+      entityOf('acme/web'),
+    ]);
+    const placement = { places: { payments: 'api' }, defaultProject: 'infra' };
+    const { result } = await poll([page([vantaTest()]), images], fresh, { placement });
+    expect(result.ok && result.value.items.map((item) => item.labels)).toEqual([
+      ['compliance', 'svc:api', 'svc:web', 'default:infra'],
+    ]);
+  });
+
+  test('labels a test whose resources were not read with the default project only', async () => {
+    const { result } = await poll([page([vantaTest()])], null, {
+      placement: { places: {}, defaultProject: 'infra' },
+    });
+    expect(result.ok && result.value.items.map((item) => item.labels)).toEqual([
+      ['compliance', 'default:infra'],
+    ]);
+  });
+
+  test('leaves resources of internal repositories out, and raises no test that fails only on them', async () => {
+    const internalRepositories = ['Acme/Tools'];
+    const mixed = page([entityOf('acme/tools#12 Bump a library'), entityOf('acme/tools-web#3')]);
+    const only = page([entityOf('acme/tools'), entityOf('acme/tools#7')]);
+    const kept = await poll([page([vantaTest()]), mixed], fresh, { internalRepositories });
+    const dropped = await poll([page([vantaTest()]), only], fresh, { internalRepositories });
+    expect([
+      kept.result.ok && kept.result.value.items.map((item) => item.body.includes('acme/tools#12')),
+      kept.result.ok &&
+        kept.result.value.items.map((item) => item.body.includes('acme/tools-web#3')),
+      dropped.result.ok && dropped.result.value.items.length,
+    ]).toEqual([[false], [true], 0]);
   });
 
   test('archives a test that passes again, and skips one that flipped before the sweep', async () => {

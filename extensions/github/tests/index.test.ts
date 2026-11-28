@@ -18,6 +18,15 @@ describe('github', () => {
     expect(built?.ok === true && built.value.machine).toBe(machine);
   });
 
+  test('takes up to 25 repositories on one mount, and refuses more', () => {
+    const repos = (count: number) =>
+      Array.from({ length: count }, (_, index) => `acme/repo-${index}`);
+    expect([
+      github.definition.options.safeParse({ repos: repos(25) }).success,
+      github.definition.options.safeParse({ repos: repos(26) }).success,
+    ]).toEqual([true, false]);
+  });
+
   test('refuses a label on a mount that feeds Dependabot alerts', () => {
     const parsed = github.definition.options.safeParse({ feed: 'dependabot', label: 'edgar' });
     expect(parsed.success).toBe(false);

@@ -34,8 +34,8 @@ export interface GithubFeedContext {
 /** A repository as `owner/name`; a name of only dots is refused. */
 export const repositoryPattern = /^[A-Za-z0-9-]{1,39}\/(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/;
 
-/** The most repositories one feeder polls, so its position stays within the engine's bound. */
-export const maximumRepositories = 5;
+/** The most repositories one feeder polls; with the longest names and ETags its position stays within the engine's 16 KiB bound. */
+export const maximumRepositories = 25;
 
 /** The longest ETag kept; a longer one is dropped so the position stays within its bound. */
 export const maximumEtag = 100;

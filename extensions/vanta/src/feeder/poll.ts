@@ -7,6 +7,7 @@ import {
   type FeedItem,
   type FeedPosition,
   type Feeder,
+  type Placement,
   type PollPage,
   type ProviderError,
   type Result,
@@ -15,12 +16,14 @@ import { z } from 'zod';
 import { badAnswer, notSent, type Call } from '../client/mapping';
 import type { Session } from '../client/token';
 import { errors } from '../error';
-import { changedAt, Entity, stateOf, Test, testItem, type Failing } from './item';
+import { changedAt, Entity, internal, stateOf, Test, testItem, type Failing } from './item';
 
-/** What the Vanta feeder is built from: its session and the clock. */
+/** What the Vanta feeder is built from: its session, the clock and, when the mount sets them, how resources route and which repositories are internal. */
 export interface VantaFeedContext {
   readonly session: Session;
   readonly now: () => number;
+  readonly placement?: Placement;
+  readonly internalRepositories?: readonly string[];
 }
 
 /** The tests asked for in one page. */
@@ -114,7 +117,19 @@ async function failingOf(
 }
 
 /**
- * Builds the items of the tests that changed, reading the failing resources of newly failing tests up to the bound; the first sweep reads none, since its items are history.
+ * Leaves the resources of internal repositories out of what a test fails on.
+ * @param failing The resources read.
+ * @param repositories The internal repositories.
+ * @returns The other resources, or undefined when every resource read was internal, so the test is not raised.
+ */
+function outsideOf(failing: Failing, repositories: readonly string[]): Failing | undefined {
+  const entities = failing.entities.filter((entity) => !internal(entity, repositories));
+  const onlyInternal = entities.length === 0 && failing.entities.length > 0 && !failing.more;
+  return onlyInternal ? undefined : { entities, more: failing.more };
+}
+
+/**
+ * Builds the items of the tests that changed, reading the failing resources of newly failing tests up to the bound; the first sweep reads none, since its items are history; a test that fails only on internal repositories is not raised.
  * @param context The session.
  * @param tests The tests that changed.
  * @param history Whether this is the first sweep.
@@ -128,6 +143,7 @@ async function itemsOf(
   signal: AbortSignal,
 ): Promise<Result<readonly FeedItem[], ProviderError>> {
   const items: FeedItem[] = [];
+  const placement = context.placement ?? { places: {} };
   let reads = 0;
   for (const { test, state } of tests) {
     let failing: Failing | undefined;
@@ -135,9 +151,10 @@ async function itemsOf(
       reads += 1;
       const read = await failingOf(context, test, signal);
       if (!read.ok) return read;
-      failing = read.value;
+      failing = outsideOf(read.value, context.internalRepositories ?? []);
+      if (failing === undefined) continue;
     }
-    items.push(testItem(test, state, failing));
+    items.push(testItem(test, state, failing, placement));
   }
   return ok(items);
 }
@@ -189,10 +206,10 @@ async function pollPage(
 }
 
 /**
- * Builds the Vanta feeder: it sweeps every test, page by page, and turns each flip into a work item, open while the test fails and archived once it passes.
- * @param context The session and the clock.
+ * Builds the Vanta feeder: it sweeps every test, page by page, and turns each flip into a machine-written work item, open while the test fails and archived once it passes.
+ * @param context The session, the clock and the mount's routing and internal repositories.
  * @returns The feeder.
  */
 export function vantaFeeder(context: VantaFeedContext): Feeder {
-  return { poll: (position, signal) => pollPage(context, position, signal) };
+  return { machine: true, poll: (position, signal) => pollPage(context, position, signal) };
 }

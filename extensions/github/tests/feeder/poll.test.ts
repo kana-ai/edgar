@@ -120,6 +120,38 @@ const sinceAfterSweep = new Date(
 ).toISOString();
 
 describe('githubFeeder', () => {
+  test('sweeps 25 repositories with the longest names and ETags within the position bound', async () => {
+    const repos = Array.from(
+      { length: 25 },
+      (_, index) => `${'o'.repeat(39)}/${'r'.repeat(98)}${String(index).padStart(2, '0')}`,
+    );
+    const etag = `W/"${'e'.repeat(maximumEtag - 4)}"`;
+    const fetch: Fetcher = async (url) =>
+      new URL(url).pathname.endsWith('/issues/comments')
+        ? noComments()
+        : answer(200, [issueAt(1, stamp(0))], { 'content-type': 'application/json', etag });
+    const feeder = githubFeeder({
+      options: { repos },
+      environment: { GITHUB_TOKEN: new Secret('ghp_token') },
+      fetch,
+    });
+    let at: FeedPosition | null = null;
+    let complete = false;
+    for (let poll = 0; poll < 50; poll += 1) {
+      const result = await feeder.poll(at, signal);
+      if (!result.ok) throw new Error(result.error.code);
+      at = result.value.next;
+      complete = result.value.complete;
+    }
+    const kept = z
+      .object({ repos: z.array(z.object({ etag: z.string().nullable() })) })
+      .parse(JSON.parse(at ?? '{}'));
+    expect({ complete, etags: kept.repos.filter((sweep) => sweep.etag === etag).length }).toEqual({
+      complete: true,
+      etags: 25,
+    });
+  });
+
   test('maps the captured page to feed items, dropping pull requests', async () => {
     const { feeder } = feederWith([await fixture('issues'), noComments()]);
     const result = await feeder.poll(null, signal);

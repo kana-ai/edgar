@@ -70,12 +70,12 @@ function duplicateNames(projects: readonly Routed[]): readonly Problem[] {
 
 /**
  * Checks routing across the workspace's files: the default project is listed, no name routes to two projects, and every feeder mount that several projects share has a [routing] section to share it by.
- * @param file The root edgar.toml.
+ * @param file The root edgar.toml, or only its [routing] section, as a preset holds it.
  * @param projects The workspace's projects.
  * @returns Every problem found.
  */
 export function routingProblems(
-  file: WorkspaceFile,
+  file: Pick<WorkspaceFile, 'routing'>,
   projects: readonly Routed[],
 ): readonly Problem[] {
   const listed = new Set(projects.map((project) => project.file.project.name));
