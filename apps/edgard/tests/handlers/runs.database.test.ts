@@ -160,15 +160,29 @@ describe('runsList', () => {
     ]).toEqual([[byAda], [], [byAda], [linear, otherRepository]]);
   });
 
-  test('never lists a run a Chat message started, nor counts it', async () => {
+  test('never lists a run a Chat message started, nor counts it, yet reads it by id', async () => {
     const chats = await seedProject(database, 'chat');
-    const work = await seedRun(database, chats, { created_at: at(40), trigger_key: 'answer:c-1' });
-    await seedRun(database, chats, { created_at: at(41), trigger_key: 'answer:ui:m-1' });
-    const page = await list(routes.runsList.input.parse({ project: 'chat' }), admin);
-    expect(page).toMatchObject({
-      ok: true,
-      value: { runs: [{ runId: work }], total: 1, counts: { all: 1 } },
+    const about = { ticket: 'acme/sym-go-workers#20' };
+    const card = await seedRun(database, chats, { ...about, created_at: at(40) });
+    const answer = { ...about, workflow: 'card.answer' };
+    const comment = await seedRun(database, chats, {
+      ...answer,
+      created_at: at(41),
+      trigger_key: 'answer:c-1',
     });
+    const chat = await seedRun(database, chats, {
+      ...answer,
+      created_at: at(42),
+      trigger_key: 'answer:ui:m-1',
+    });
+    const page = await list(routes.runsList.input.parse({ project: 'chat' }), admin);
+    expect([page, await get({ runId: chat }, admin)]).toMatchObject([
+      {
+        ok: true,
+        value: { runs: [{ runId: comment }, { runId: card }], total: 2, counts: { all: 2 } },
+      },
+      { ok: true, value: { runId: chat, ticket: about.ticket } },
+    ]);
   });
 
   test('counts every run the query matches and what each tab matches without its state or group', async () => {
