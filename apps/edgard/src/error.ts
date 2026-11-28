@@ -277,6 +277,11 @@ export const errors = {
     description: 'Message id #{message} is already used by another message.',
     fix: 'Send the message again; the web app picks a new id for each message.',
   },
+  error_slots_unreadable: {
+    kind: 'unavailable',
+    description: 'The slots folder #{folder} cannot be read: #{reason}.',
+    fix: 'Give the service user read and write access to EDGAR_SLOTS_ROOT.',
+  },
   error_check_refused: {
     kind: 'unavailable',
     description: 'The session launcher refused to start check #{check}.',

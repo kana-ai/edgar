@@ -45,7 +45,10 @@ export type AccessSection = z.infer<typeof AccessSection>;
 /** How many days finished runs are kept when edgar.toml names no retention. */
 export const DEFAULT_RETENTION_DAYS = 90;
 
-/** `[retention]`: how long finished runs and everything they recorded are kept, in whole days, or "forever". */
+/** How many days a failed run keeps its slot when edgar.toml names none, so a person can retry it the next day with its work in place. */
+const DEFAULT_SLOT_DAYS = 2;
+
+/** `[retention]`: how long finished runs and everything they recorded are kept, in whole days, or "forever"; and how many whole days a failed run keeps its slot, the checkout it worked in. */
 export const RetentionSection = z.strictObject({
   days: z
     .union(
@@ -59,6 +62,11 @@ export const RetentionSection = z.strictObject({
       'use a whole number of days from 1 to 3650, or "forever"',
     )
     .default(DEFAULT_RETENTION_DAYS),
+  slot_days: z
+    .int('set slot_days to a whole number of days')
+    .min(1, "keep a failed run's slot at least 1 day; set slot_days to 1 or more")
+    .max(3650, "keep a failed run's slot at most 3650 days; set slot_days to 3650 or less")
+    .default(DEFAULT_SLOT_DAYS),
 });
 /** `[retention]`, parsed. */
 export type RetentionSection = z.infer<typeof RetentionSection>;
@@ -140,7 +148,10 @@ export const WorkspaceFile = z.strictObject({
       slots: z.int().min(1).max(16).default(1),
     })
     .default({ processes: 'auto', slots: 1 }),
-  retention: RetentionSection.default({ days: DEFAULT_RETENTION_DAYS }),
+  retention: RetentionSection.default({
+    days: DEFAULT_RETENTION_DAYS,
+    slot_days: DEFAULT_SLOT_DAYS,
+  }),
   limits: LimitsSection.default(DEFAULT_LIMITS),
   agents: z
     .strictObject({ skills: z.array(skillName).max(32).default([]) })

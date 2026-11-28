@@ -237,7 +237,7 @@ async function copyTests(
 
 /**
  * Builds the port that runs one test against the base commit's code with the change's test files kept: a copy of the base is made from the mirror as a slot of its own and readied like one, the tests are copied in, the test runs there in a session unit, and the copy is removed.
- * shortcut: a worker that dies mid-proof leaves the copy in the slots folder until it is cleaned by hand.
+ * A worker that dies mid-proof leaves the copy in the slots folder, where the slot sweep removes it once it is a day old.
  * @param context The checks context.
  * @returns The port.
  */

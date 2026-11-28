@@ -183,11 +183,17 @@ describe('[workers] in the workspace file', () => {
 describe('[retention] in a workspace file', () => {
   const workspace = '[workspace]\nname = "team"\n';
 
-  test('keep finished runs 90 days when the section is absent', () => {
+  test('keep finished runs 90 days and failed run slots 2 days when the section is absent', () => {
     expect(parseTomlFile('edgar.toml', workspace, WorkspaceFile)).toMatchObject({
       ok: true,
-      value: { retention: { days: 90 } },
+      value: { retention: { days: 90, slot_days: 2 } },
     });
+  });
+
+  test('keep failed run slots 2 days when only days is set', () => {
+    expect(
+      parseTomlFile('edgar.toml', `${workspace}[retention]\ndays = 30\n`, WorkspaceFile),
+    ).toMatchObject({ ok: true, value: { retention: { days: 30, slot_days: 2 } } });
   });
 
   test.each([
@@ -202,11 +208,24 @@ describe('[retention] in a workspace file', () => {
   });
 
   test.each([
+    ['one day', 'slot_days = 1', 1],
+    ['ten years', 'slot_days = 3650', 3650],
+  ])('keep failed run slots %s', (_case, line, slotDays) => {
+    expect(
+      parseTomlFile('edgar.toml', `${workspace}[retention]\n${line}\n`, WorkspaceFile),
+    ).toMatchObject({ ok: true, value: { retention: { slot_days: slotDays } } });
+  });
+
+  test.each([
     ['zero days', 'days = 0', 'error_invalid_value'],
     ['more than ten years', 'days = 3651', 'error_invalid_value'],
     ['a fraction of a day', 'days = 1.5', 'error_invalid_value'],
     ['another word', 'days = "never"', 'error_invalid_value'],
     ['an unknown key', 'days = 30\nhours = 2', 'error_unknown_key'],
+    ['zero slot days', 'slot_days = 0', 'error_invalid_value'],
+    ['more than ten years of slot days', 'slot_days = 3651', 'error_invalid_value'],
+    ['a fraction of a slot day', 'slot_days = 0.5', 'error_invalid_value'],
+    ['slot days as a word', 'slot_days = "forever"', 'error_invalid_value'],
   ])('refuse %s with a fix', (_case, line, code) => {
     const parsed = parseTomlFile('edgar.toml', `${workspace}[retention]\n${line}\n`, WorkspaceFile);
     expect(parsed).toMatchObject({ ok: false, error: [{ code }] });
