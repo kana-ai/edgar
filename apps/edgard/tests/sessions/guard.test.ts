@@ -67,6 +67,7 @@ describe('policyOf', () => {
     ['shell', 'chown nobody file'],
     ['shell.readonly', 'ssh example.com'],
     ['shell.scratch', 'git reset --hard'],
+    ['shell', 'git clean -fd'],
   ] as const)('denies %s call %p by a rule, and says why', async (tool, command) => {
     const answer = await judge(
       { ...unattended, policy: policyOf(['fs.read', tool]) },
@@ -83,6 +84,7 @@ describe('policyOf', () => {
     ['git remote add up x', 'git remote'],
     ['git config user.name x', 'git config'],
     ['git reset --hard HEAD~1', 'git reset'],
+    ['git clean -fdx', 'git clean'],
     ['git rebase main', 'git rebase'],
     ['git merge other', 'git merge'],
     ['git tag v1', 'git tag'],
