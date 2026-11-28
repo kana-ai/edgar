@@ -375,7 +375,8 @@ export function pullsReady(input: RunInput, plan: Plan, pull: NoticePull): Queue
 }
 
 /**
- * The Slack notice for a question: the first for a wait is posted, a repeat goes into its thread as asked again.
+ * The Slack notice for a question: every question for a wait is posted to the channel, since a reply in the first one's thread that names nobody reaches nobody.
+ * shortcut: the flow does not know who answered the last question, so a repeat is never a thread reply naming them; upgrade when answers carry their author (plan W6.5).
  * @param item The card the question is about.
  * @param waitStep The wait the question is for.
  * @param count How many questions for that wait were asked, this one included.
@@ -389,10 +390,8 @@ export function questionNotice(
   question: string,
 ): { readonly notice: QueuedNotice; readonly key: string } {
   const first = `question:${waitStep}`;
-  if (count <= 1) return { key: first, notice: { kind: 'question', card: cardOf(item), question } };
-  const update = { kind: 'asked_again', question, by: undefined } as const;
   return {
-    key: `${first}:${count}`,
-    notice: { kind: 'question_update', question: first, update },
+    key: count <= 1 ? first : `${first}:${count}`,
+    notice: { kind: 'question', card: cardOf(item), question },
   };
 }

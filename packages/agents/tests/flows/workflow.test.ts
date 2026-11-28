@@ -790,14 +790,7 @@ describe('review loop', () => {
     const question = first ?? '';
     expect(state.notified.slice(0, 2)).toEqual([
       { key: 'question:park', notice: { kind: 'question', card: noticeCard, question } },
-      {
-        key: 'question:park:2',
-        notice: {
-          kind: 'question_update',
-          question: 'question:park',
-          update: { kind: 'asked_again', question, by: undefined },
-        },
-      },
+      { key: 'question:park:2', notice: { kind: 'question', card: noticeCard, question } },
     ]);
     expect(
       comments(state)
