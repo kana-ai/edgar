@@ -61,10 +61,7 @@ describe('summaryOf', () => {
       'It asks a question.',
     ]);
     const ask = { decision: 'ask', reason: 'Which branch? work or stop', facts: [] };
-    expect(summaryOf(agent('triage', ask))?.lines).toEqual([
-      'Asked a person one question first.',
-      'Which branch? work or stop',
-    ]);
+    expect(summaryOf(agent('triage', ask))).toBeUndefined();
   });
 
   test('plan shows its title, type and risk as lines, and its paths and tests as items', () => {

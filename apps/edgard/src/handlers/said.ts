@@ -83,13 +83,12 @@ function said(lines: readonly string[], items: readonly Item[] = []): Summary {
 /** What each triage decision says on the run page. */
 const decided = {
   work: 'Decided to work on it.',
-  ask: 'Asked a person one question first.',
   nothing: 'Decided to change nothing.',
 } as const satisfies Record<z.output<typeof TriageAnswer>['decision'], string>;
 
 /**
  * Reads triage's answer.
- * shortcut: a run triaged before "ask" and "nothing" existed stored "decline", which no longer parses, so its triage panel shows no summary; add a reading of it only if those runs are still opened.
+ * shortcut: a run triaged before "nothing" existed stored "decline", and one triaged before triage stopped asking may have stored "ask"; neither parses now, so its triage panel shows no summary; add a reading of them only if those runs are still opened.
  * @param answer The decoded reply.
  * @returns The decision and its reason, or undefined for another shape.
  */
