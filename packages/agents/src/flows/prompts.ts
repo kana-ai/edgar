@@ -101,9 +101,9 @@ export function reasked(step: string, reask: Reask | undefined, prompt: string):
  */
 export function triagePrompt(state: z.infer<typeof Seen>): string {
   return [
-    'This card was assigned to Edgar, so Edgar works on it: "work" is the default. Decide "ask" only when one answer from a person is missing before any work can start, and end the reason with that one question; decide "nothing" only when the card asks for no code change at all. Say why.',
+    'This card was assigned to Edgar, so Edgar works on it: "work" is the default, and no person is asked first. Decide "nothing" only when the card asks for no code change at all. Say why.',
     voice,
-    'Reply with one JSON object: {"decision": "work" | "ask" | "nothing", "reason": string, "facts": []}. A reply that cannot be read counts as "nothing".',
+    'Reply with one JSON object: {"decision": "work" | "nothing", "reason": string, "facts": []}. A reply that cannot be read counts as "work".',
     card(state),
   ].join('\n\n');
 }

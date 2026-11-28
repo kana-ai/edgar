@@ -10,11 +10,11 @@ describe('parseTriage', () => {
     expect(parseTriage(answer)).toEqual({ ...answer, issues: [] });
   });
 
-  test('a malformed answer never becomes work: it is nothing, with the issue paths and never the values', () => {
+  test('a malformed answer means work, as an assigned card does, with the issue paths and never the values', () => {
     const verdict = parseTriage({ decision: 'hidden-value', reason: '', facts: [{ kind: 'x' }] });
-    expect(verdict.decision).toBe('nothing');
+    expect(verdict.decision).toBe('work');
     expect(verdict.reason).toStartWith('The triage answer could not be read (');
-    expect(verdict.reason).toEndWith('), so Edgar changes nothing on this card.');
+    expect(verdict.reason).toEndWith('), so Edgar works on the card as it was assigned.');
     expect(verdict.facts).toEqual([]);
     expect(verdict.issues.map((issue) => issue.path).toSorted()).toEqual([
       'decision',
@@ -26,18 +26,18 @@ describe('parseTriage', () => {
 
   test('an unknown key and a non-object answer are malformed too', () => {
     const extra = parseTriage({ decision: 'work', reason: 'r', facts: [], secret: 'hidden-key' });
-    expect(extra.decision).toBe('nothing');
+    expect(extra.decision).toBe('work');
     expect(extra.issues).toEqual([{ path: 'the top level', code: 'unrecognized_keys' }]);
     expect(JSON.stringify(extra)).not.toContain('hidden-key');
     const bare = parseTriage('work');
-    expect(bare.decision).toBe('nothing');
+    expect(bare.decision).toBe('work');
     expect(bare.issues).toEqual([{ path: 'the top level', code: 'invalid_type' }]);
     expect(bare.reason).toBe(
-      'The triage answer could not be read (the top level), so Edgar changes nothing on this card.',
+      'The triage answer could not be read (the top level), so Edgar works on the card as it was assigned.',
     );
   });
 
-  test.each(['ask', 'nothing'] as const)('%p keeps its reason', (decision) => {
+  test.each(['work', 'nothing'] as const)('%p keeps its reason', (decision) => {
     const answer = {
       decision,
       reason: 'Which form should it submit? 1. Login 2. Signup',
@@ -46,13 +46,13 @@ describe('parseTriage', () => {
     expect(parseTriage(answer)).toEqual({ ...answer, issues: [] });
   });
 
-  test('the old decline is not part of the reply: it is unreadable, so nothing', () => {
+  test.each(['decline', 'ask'])('%p is not a decision: it is unreadable, so work', (decision) => {
     const verdict = parseTriage({
-      decision: 'decline',
+      decision,
       reason: 'It asks for a meeting.',
       facts: [],
     });
-    expect(verdict.decision).toBe('nothing');
+    expect(verdict.decision).toBe('work');
     expect(verdict.issues).toEqual([{ path: 'decision', code: 'invalid_value' }]);
   });
 });
