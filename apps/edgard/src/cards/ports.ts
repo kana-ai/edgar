@@ -32,7 +32,7 @@ import type { SessionSettings } from '../configuration';
 import { errors } from '../error';
 import type { Logger } from '../process/logger';
 import { repositoryNameOf, repositoryOf } from '../process/sessions';
-import { hostEffects } from '../sessions/host';
+import { hostEffects, releaseSlot } from '../sessions/host';
 import { readOf, scanOf, slotOf, treeOf, type CheckoutContext } from './checkout';
 import { checksOf, onBaseOf } from './checks';
 import { prepareOf, setupOf } from './setup';
@@ -146,7 +146,11 @@ export function cardPorts(context: CardContext): CardPorts {
     facts: () => (facts ??= readHostFacts()),
     logger: context.logger,
   };
-  const slotService = slots({ slots: settings.slotsRoot, mirrors: settings.mirrorsRoot }, git);
+  const slotService = slots(
+    { slots: settings.slotsRoot, mirrors: settings.mirrorsRoot },
+    git,
+    releaseSlot,
+  );
   const checkout: CheckoutContext = {
     slots: slotService,
     git,

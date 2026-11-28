@@ -81,6 +81,7 @@ export {
   inputSha256,
   launchTurn,
   processTurn,
+  removeSlot,
   spawnProcess,
   splitLines,
   stopUnit,

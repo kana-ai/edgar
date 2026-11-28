@@ -161,13 +161,17 @@ async function withHome(git: GitPort, slot: SlotHandle): Promise<Result<SlotHand
   return made;
 }
 
+/** Removes a run's slot in place of the git port, on a host where plain folder removal cannot. */
+type Release = (runId: RunId) => Promise<void>;
+
 /**
  * Builds the slot service over a git port: create is idempotent per run id, remove is idempotent, a lost slot is one typed error.
  * @param folders Where slots and mirrors live.
  * @param git The git port.
+ * @param release Removes a run's slot when plain folder removal cannot, as on a host whose sessions write as agent users; the git port removes it otherwise.
  * @returns The service.
  */
-export function slots(folders: SlotFolders, git: GitPort): Slots {
+export function slots(folders: SlotFolders, git: GitPort, release?: Release): Slots {
   const inFlight = new Map<string, Promise<Result<string, Problem>>>();
   const pathOf = (runId: RunId): string => join(folders.slots, runId);
   const fetchMirror = (repository: Repository): Promise<Result<string, Problem>> => {
@@ -214,5 +218,5 @@ export function slots(folders: SlotFolders, git: GitPort): Slots {
         : await checkout(git, { runId, path }, commit.value);
     return placed.ok ? withHome(git, placed.value) : placed;
   };
-  return { create, check, remove: (runId) => git.remove(pathOf(runId)), fetchMirror };
+  return { create, check, remove: release ?? ((runId) => git.remove(pathOf(runId))), fetchMirror };
 }

@@ -1,4 +1,12 @@
-import { err, fromThrowing, ok, type Problem, type ProviderError, type Result } from '@edgar/core';
+import {
+  err,
+  fromThrowing,
+  ok,
+  type Problem,
+  type ProviderError,
+  type Result,
+  type RunId,
+} from '@edgar/core';
 import { launcher, unitPrefix, type SessionUnit } from '../sandbox/unit';
 import { createHash } from 'node:crypto';
 import { binaryMissing, failedOutcome, sandboxRefused } from './failure';
@@ -187,6 +195,18 @@ export type RunCommand = (argv: readonly string[]) => Promise<number>;
  */
 export async function stopUnit(run: RunCommand, name: string): Promise<void> {
   await run(['sudo', '-n', launcher, 'stop', name.slice(unitPrefix.length)]);
+}
+
+/**
+ * Removes a finished run's slot through the root launcher: an agent user owns what its sessions wrote there, so edgard's own user cannot delete it; the launcher removes only that run's folder under its slot root, and a slot already gone counts as removed.
+ * @param run Runs the command.
+ * @param runId The run the slot belongs to.
+ * @returns Once the slot is gone; rejects when the launcher could not remove it, as a plain folder remove rejects.
+ */
+export async function removeSlot(run: RunCommand, runId: RunId): Promise<void> {
+  const code = await run(['sudo', '-n', launcher, 'remove', runId]);
+  if (code !== 0)
+    throw new Error(`the session launcher could not remove the slot of ${runId}: exit ${code}`);
 }
 
 /** How a session's processes reach its systemd unit. */

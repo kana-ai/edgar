@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { err, ok, problem } from '@edgar/core';
+import { err, ok, problem, runId } from '@edgar/core';
 import { errors } from '../../src/error';
 import { runtimeFailure } from '../../src/port/failure';
 import {
   launchTurn,
   processTurn,
+  removeSlot,
   unitProcesses,
   type ProcessHandle,
   type UnitWiring,
@@ -151,5 +152,23 @@ describe('session processes on a systemd unit', () => {
     ))
       events.push(event);
     expect(events).toEqual([{ type: 'turn.ended', outcome: 'budget_stopped', failure }]);
+  });
+});
+
+describe('removeSlot', () => {
+  test('asks the launcher to remove the run slot, and rejects when it cannot', async () => {
+    const slotRun = runId.parse('0190f5e2-7c1a-7000-8000-000000000001');
+    const ran: string[] = [];
+    const runWith = (code: number) => async (argv: readonly string[]) => {
+      ran.push(argv.join(' '));
+      return code;
+    };
+    await removeSlot(runWith(0), slotRun);
+    const refused = await removeSlot(runWith(64), slotRun).then(
+      () => 'removed',
+      () => 'refused',
+    );
+    const call = `sudo -n /usr/local/sbin/edgar-session-run remove ${slotRun}`;
+    expect([ran, refused]).toEqual([[call, call], 'refused']);
   });
 });

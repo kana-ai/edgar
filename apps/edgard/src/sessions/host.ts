@@ -8,9 +8,11 @@ import {
   type Problem,
   type ProviderError,
   type Result,
+  type RunId,
 } from '@edgar/core';
 import {
   enforceable,
+  removeSlot,
   sessionEnvironment,
   sessionUnit,
   spawnProcess,
@@ -331,3 +333,12 @@ export const hostEffects: HostEffects = {
   capture: captureCommand,
   read: readCommand,
 };
+
+/**
+ * Removes a run's slot through the session launcher, which can delete what the run's agent users wrote there; every slot service of a worker with sessions removes slots this way.
+ * @param runId The run the slot belongs to.
+ * @returns Once the slot is gone; rejects when the launcher could not remove it.
+ */
+export function releaseSlot(runId: RunId): Promise<void> {
+  return removeSlot(hostEffects.run, runId);
+}
