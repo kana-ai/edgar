@@ -32,9 +32,20 @@ No release has been published yet. This is what exists in the code today.
 - An error catalog per package, with a code, a kind and a fix for every failure.
 - Releases: a pushed `v<major>.<minor>.<patch>` tag runs the CI checks, builds Linux x64 and arm64 tarballs, and publishes a GitHub Release with that version's changelog notes, SHA-256 checksums and build provenance. [Releasing](docs/operating/releasing.md) says how to cut one.
 - A `linear` mount with `assigned: 'me'` takes only the cards assigned to the Linear user of its key, in any team. A team member who mentions that user asking for work makes EDGAR assign the card to itself, through an owed write sent once.
-- `[routing]` in `edgar.toml`, with `default_project`, and `[routing] aliases` in a project file let several projects read one feeder mount. Each item starts one run in one project: a label naming a project wins, then one project name in the text, then the default project. An item nothing routes starts no run and is logged. EDGAR refuses a shared mount without `[routing]`, an unknown default project and a name two projects answer to.
+- `[routing]` in `edgar.toml`, with `default_project`, and `[routing] aliases` in a project file let several projects read one feeder mount. Each item starts one run in one project: a label naming a project wins, then one project name in the text, then a `default:<project>` label the feeder set, then the default project. An item nothing routes starts no run and is logged. EDGAR refuses a shared mount without `[routing]`, an unknown default project and a name two projects answer to.
+
+- A preset file for `edgar init --preset` can carry `[access]` with grants, `[workers]`, `[limits]`, `[routing]` and per-project `[projects.routing] aliases`. `edgar init` writes them into `edgar.toml` and the project files, and checks them, routing across projects included, as it checks a hand-written workspace.
+- `aikido` options `locations`, `defaultProject`, `minSeverity` and `maxPerPoll`: each finding is labelled with the project of each place it names, so one mount can feed several projects; findings below the floor are left out; new groups are raised worst first up to the cap.
+- `vanta` options `assets`, `defaultProject` and `internalRepositories`: each test is labelled with the project of each failing resource, and resources of internal repositories are left out.
+- `uptimerobot` options `skip` (monitor ids or name parts never raised) and `downAfterSeconds` (how long a monitor must be down before it is raised).
+- `aikido` and `vanta` feeders are machine-written, with authors `finding:aikido` and `finding:vanta`, so a feeder entry may set `trust = "team"` to let their findings start runs that open pull requests. The finding text stays fenced as untrusted data.
+- Dependabot alerts carry the label `svc:<repository name>`, so a github mount several projects read routes each alert to its project.
 
 ### Changed
+
+- A `github` mount takes up to 25 repositories, up from 5. Migration `0022_wide_positions` lets a feed position hold 16 KiB, up from 2 KiB.
+- `edgar-self` takes a `dailyCap` up to 1000, up from 100.
+- A preset's `workspace.default_role` is now a short form of `[access] default_role`; a preset that sets both is refused.
 
 - A session whose agent names a skill the workspace does not hold fails at start with `error_session_skill_missing`, instead of starting without that skill.
 - The default role for a signed-in person is now `none`. A workspace sets `[access] default_role` to grant more.
@@ -51,3 +62,4 @@ No release has been published yet. This is what exists in the code today.
 - The `docker` and `google-cloud-logging` extensions are not in the built-in list, so a workspace cannot import them.
 - A run's money cap cannot be set from the workspace yet.
 - No installer, no upgrade command, no npm packages and no container image. No release has been published yet.
+- `aikido` and `vanta` do not close a finding upstream once its fix merges: EDGAR has no write path to either vendor.

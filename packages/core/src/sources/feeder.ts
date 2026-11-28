@@ -13,8 +13,8 @@ export const upstreamId = branded(z.string().min(1).max(300), 'UpstreamId');
 /** Where a feed resumes; opaque to the engine, written and read only by the extension that made it. */
 export type FeedPosition = Brand<string, 'FeedPosition'>;
 
-/** Parses a feed position. */
-export const feedPosition = branded(z.string().min(1).max(2048), 'FeedPosition');
+/** Parses a feed position: at most 16 KiB of text, the bound the database keeps. */
+export const feedPosition = branded(z.string().min(1).max(16_384), 'FeedPosition');
 
 /** Whether an author is a member of the team or someone outside it, decided from a stable author id. */
 export type Trust = 'team' | 'outside';

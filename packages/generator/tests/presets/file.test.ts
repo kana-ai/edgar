@@ -61,7 +61,7 @@ describe('parsePresetFile', () => {
     const text = '[workspace]\nname = "team"\nextensions = ["github"]\ndefault_role = "admin"\n';
     expect(parsePresetFile('team.toml', text)).toMatchObject({
       ok: true,
-      value: { defaultRole: 'admin' },
+      value: { access: { default_role: 'admin', grants: [] } },
     });
     const owner = '[workspace]\nname = "team"\nextensions = ["github"]\ndefault_role = "owner"\n';
     expect(parsePresetFile('team.toml', owner)).toMatchObject({
@@ -69,6 +69,84 @@ describe('parsePresetFile', () => {
       error: [{ code: 'error_invalid_value' }],
     });
   });
+
+  test('reads [access], [workers], [limits], [routing] and project aliases as edgar.toml holds them', () => {
+    const text = [
+      '[workspace]\nname = "team"\nextensions = ["github", "linear"]\n',
+      '[access]\ndefault_role = "none"',
+      '[[access.grants]]\nemail = "Lead@Example.com"\nrole = "admin"',
+      '[workers]\nslots = 4\n[limits]\nmax_attempts = 10\n[routing]\ndefault_project = "api"',
+      '[[projects]]\nname = "api"\nrepositories = ["https://github.com/example/api"]',
+      'feeders = [{ mount = "linear", workflow = "card.to-pr" }]',
+      '[projects.routing]\naliases = ["public-api"]',
+      '[[projects]]\nname = "web"\nrepositories = ["https://github.com/example/web"]',
+      'feeders = [{ mount = "linear", workflow = "card.to-pr" }]\n',
+    ].join('\n');
+    expect(parsePresetFile('team.toml', text)).toMatchObject({
+      ok: true,
+      value: {
+        access: { default_role: 'none', grants: [{ email: 'lead@example.com', role: 'admin' }] },
+        workers: { processes: 'auto', slots: 4 },
+        limits: { max_attempts: 10, prs_per_day: 40 },
+        routing: { default_project: 'api' },
+        projects: [{ name: 'api', routing: { aliases: ['public-api'] } }, { name: 'web' }],
+      },
+    });
+  });
+
+  test.each([
+    [
+      'a default role set twice',
+      '[workspace]\nname = "team"\nextensions = ["github"]\ndefault_role = "viewer"\n[access]\ndefault_role = "admin"\n',
+      'error_invalid_value',
+    ],
+    [
+      'a limit over its ceiling',
+      '[workspace]\nname = "team"\nextensions = ["github", "linear"]\n[limits]\nprs_per_hour = 5000\n',
+      'error_invalid_value',
+    ],
+    [
+      'too many worker slots',
+      '[workspace]\nname = "team"\nextensions = ["github", "linear"]\n[workers]\nslots = 64\n',
+      'error_invalid_value',
+    ],
+    [
+      'a grant with no email',
+      '[workspace]\nname = "team"\nextensions = ["github", "linear"]\n[[access.grants]]\nrole = "admin"\n',
+      'error_invalid_value',
+    ],
+    [
+      'an unknown key in [routing]',
+      '[workspace]\nname = "team"\nextensions = ["github", "linear"]\n[routing]\nfallback = "api"\n',
+      'error_unknown_key',
+    ],
+  ])('refuses %s', (_case, text, code) => {
+    expect(parsePresetFile('team.toml', text)).toMatchObject({ ok: false, error: [{ code }] });
+  });
+
+  test.each([
+    ['two projects on one mount with no [routing]', '', '', 'error_routing_missing'],
+    [
+      'a default project that is not listed',
+      '[routing]\ndefault_project = "docs"\n',
+      '',
+      'error_routing_project_unknown',
+    ],
+    [
+      'an alias another project is named',
+      '[routing]\n',
+      '[projects.routing]\naliases = ["web"]\n',
+      'error_routing_alias_duplicate',
+    ],
+  ])(
+    'checks routing across projects as a workspace does: refuses %s',
+    (_case, routing, aliases, code) => {
+      const project = (name: string, extra: string) =>
+        `[[projects]]\nname = "${name}"\nrepositories = ["https://github.com/example/${name}"]\nfeeders = [{ mount = "linear", workflow = "card.to-pr" }]\n${extra}`;
+      const text = `[workspace]\nname = "team"\nextensions = ["github", "linear"]\n${routing}${project('api', aliases)}${project('web', '')}`;
+      expect(parsePresetFile('team.toml', text)).toMatchObject({ ok: false, error: [{ code }] });
+    },
+  );
 
   test.each([
     [

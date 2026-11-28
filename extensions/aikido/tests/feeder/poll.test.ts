@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { feedPosition, ok, err, type ProviderError } from '@edgar/core';
-import { aikidoFeeder, pageSize } from '../../src/feeder/poll';
+import { aikidoFeeder, pageSize, type AikidoFeedContext } from '../../src/feeder/poll';
 import type { Session } from '../../src/client/token';
 import type { Answer } from '../../src/client/rest';
 
@@ -72,11 +72,16 @@ function isFailure(value: unknown): value is ProviderError {
  * Polls once with the given answers.
  * @param answers The bodies or failures, in order.
  * @param position The saved position.
+ * @param mount The mount's routing, floor and cap, if any.
  * @returns The result and the queries sent.
  */
-async function poll(answers: readonly unknown[], position: string | null = null) {
+async function poll(
+  answers: readonly unknown[],
+  position: string | null = null,
+  mount: Pick<AikidoFeedContext, 'placement' | 'minSeverity' | 'maxPerPoll'> = {},
+) {
   const { reader, queries } = sessionOf(answers);
-  const feeder = aikidoFeeder({ session: reader, app, now: () => now });
+  const feeder = aikidoFeeder({ session: reader, app, now: () => now, ...mount });
   const result = await feeder.poll(position === null ? null : feedPosition.parse(position), signal);
   return { result, queries };
 }
@@ -113,9 +118,9 @@ describe('aikidoFeeder', () => {
     expect(first).toMatchObject({
       upstreamId: '24',
       version: new Date(1795100000 * 1000).toISOString(),
-      author: { id: 'aikido' },
+      author: { id: 'finding:aikido' },
       title: 'critical open_source: lodash',
-      labels: ['security', 'critical', 'open_source'],
+      labels: ['security', 'critical', 'open_source', 'svc:api', 'svc:web'],
       url: 'https://app.aikido.dev/issues/24/detail',
       state: 'open',
     });
@@ -127,6 +132,60 @@ describe('aikidoFeeder', () => {
     expect(second?.body).toContain('- acme/api src/db.ts:42');
     expect(JSON.parse(result.value.next)).toEqual({ open: [24, 31] });
     expect(result.value.complete).toBe(true);
+  });
+
+  test('is machine-written, so a feeder entry may trust its findings', () => {
+    expect(aikidoFeeder({ session: sessionOf([]).reader, app, now: () => now }).machine).toBe(true);
+  });
+
+  test('labels a group with the projects its places map to, and with the default project', async () => {
+    const placement = { places: { 'shared-frontend': 'web' }, defaultProject: 'api' };
+    const { result } = await poll(
+      [
+        [
+          issue({ code_repo_name: 'acme/shared-frontend' }),
+          issue({ id: 3001, group_id: 40, code_repo_name: null, container_repo_name: null }),
+        ],
+      ],
+      null,
+      { placement },
+    );
+    expect(result.ok && result.value.items.map((item) => item.labels.slice(3))).toEqual([
+      ['svc:web', 'default:api'],
+      ['default:api'],
+    ]);
+  });
+
+  test('drops issues below the severity floor, and archives a group that fell below it', async () => {
+    const { result } = await poll(
+      [[issue({ severity: 'low', severity_score: 20 }), issue({ id: 2001, group_id: 31 })]],
+      JSON.stringify({ open: [24] }),
+      { minSeverity: 'medium' },
+    );
+    expect(
+      result.ok && result.value.items.map((item) => [String(item.upstreamId), item.state]),
+    ).toEqual([
+      ['31', 'open'],
+      ['24', 'closed'],
+    ]);
+  });
+
+  test('raises known groups and then new groups worst first up to the cap, leaving the rest for the next poll', async () => {
+    const issues = [
+      issue({ id: 1, group_id: 1, severity_score: 10 }),
+      issue({ id: 2, group_id: 2, severity_score: 90 }),
+      issue({ id: 3, group_id: 3, severity_score: 50 }),
+      issue({ id: 4, group_id: 4, severity_score: 5 }),
+    ];
+    const first = await poll([issues], JSON.stringify({ open: [4] }), { maxPerPoll: 2 });
+    if (!first.result.ok) throw new Error(first.result.error.code);
+    const second = await poll([issues], first.result.value.next, { maxPerPoll: 2 });
+    if (!second.result.ok) throw new Error(second.result.error.code);
+    expect([
+      first.result.value.items.map((item) => item.upstreamId),
+      second.result.value.items.map((item) => item.upstreamId),
+      JSON.parse(second.result.value.next),
+    ]).toEqual([['4', '2', '3'], ['2', '3', '4', '1'], { open: [2, 3, 4, 1] }]);
   });
 
   test('archives a group the last poll saw open that is open no more', async () => {

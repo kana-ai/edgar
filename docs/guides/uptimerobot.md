@@ -15,7 +15,14 @@ uptimerobot();
 
 ## Options
 
-None.
+| Option             | Default | Meaning                                                                                                                                                      |
+| ------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `skip`             | `[]`    | Monitors never raised: a monitor id, or a text its name holds, case aside, such as `/health-deep` for a check another feeder already reports. At most 50.    |
+| `downAfterSeconds` | `0`     | How long a monitor must be down before it is raised, 0 to 86400. A shorter outage is never raised; a longer one is raised on the first poll after the delay. |
+
+```ts
+uptimerobot({ skip: ['/health-deep'], downAfterSeconds: 180 });
+```
 
 ## Environment
 

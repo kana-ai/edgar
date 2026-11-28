@@ -17,10 +17,16 @@ Edgar exchanges them for a token with the OAuth client credentials grant and kee
 ## Options
 
 ```ts
-vanta();
+vanta({
+  assets: { 'registry/images/payments': 'api' },
+  defaultProject: 'infra',
+  internalRepositories: ['acme/tools'],
+});
 ```
 
-There are no options.
+- `assets`: a map from a failing resource's name (case aside, or its last path segment) to a project name or alias, at most 200. Defaults to none.
+- `defaultProject`: the project a test falls back to when no label or text routes it. Defaults to none.
+- `internalRepositories`: repositories, as `owner/name`, whose resources are left out; a test that fails only on them is not raised. At most 50. Defaults to none.
 
 ## Variables
 
@@ -51,10 +57,13 @@ From the Vanta developer documentation at developer.vanta.com:
 - An item's version is the test's latest flip, so a test that fails again becomes a new version of the same item.
 - For each newly failing test it reads the first 20 failing resources, for at most 10 tests a poll.
 - The test's name, description, failure text, remediation text and resources are vendor text. Each is fenced as untrusted data.
+- Each item is labelled `svc:<project>` for every failing resource read, mapped through `assets` or else by its last path segment, and `default:<project>` when `defaultProject` is set.
+- A resource whose name is an internal repository, or starts with it and a character such as `#`, `/` or a space, is left out. A test whose resources read were all internal, with no more to read, is not raised.
 
 ## Limits
 
 - Each answer is cut at 8 MiB.
 - Vanta allows 50 calls a minute and sends no `Retry-After`; a rate limit backs off with the feed, and a `Retry-After`, when sent, holds every call until it passes.
-- A Vanta item has no person as author, so it starts a read-only run unless the project's access rules say otherwise.
+- A Vanta item is written by `finding:vanta` and the feeder is machine-written, so it starts a read-only run unless its feeder entry sets `trust = "team"`.
+- Closing a finding in Vanta once its fix merges is not yet built; the extension only reads.
 - Vanta Gov accounts are not served; not yet built.

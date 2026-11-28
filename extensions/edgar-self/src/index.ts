@@ -10,7 +10,7 @@ export const edgarSelf = defineExtension({
   version: '0.1.0',
   options: z
     .strictObject({
-      dailyCap: z.int().min(1).max(100).default(5),
+      dailyCap: z.int().min(1).max(1000).default(5),
     })
     .prefault({}),
   environment: z.object({}),

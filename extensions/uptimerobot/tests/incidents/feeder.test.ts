@@ -2,7 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import { err, feedPosition, ok, type Logger, type ProviderError } from '@edgar/core';
 import { z } from 'zod';
 import type { Answer, Session } from '../../src/client/rest';
-import { trackedLimit, uptimeFeeder, windowMinutes } from '../../src/incidents/feeder';
+import {
+  trackedLimit,
+  uptimeFeeder,
+  windowMinutes,
+  type UptimeFeedContext,
+} from '../../src/incidents/feeder';
 
 const signal = new AbortController().signal;
 const now = Date.parse('2026-11-28T10:00:00Z');
@@ -60,11 +65,13 @@ function isFailure(value: unknown): value is ProviderError {
  * Polls once with the given answers.
  * @param answers The bodies or failures, in order.
  * @param open The followed monitors of the saved position, if any.
+ * @param mount The monitors the mount skips and its down delay, if any.
  * @returns The result, the queries sent and the warnings logged.
  */
 async function poll(
   answers: readonly unknown[],
   open: readonly (readonly number[])[] | null = null,
+  mount: Pick<UptimeFeedContext, 'skip' | 'downAfterSeconds'> = {},
 ) {
   const queries: string[] = [];
   const warnings: unknown[] = [];
@@ -86,7 +93,10 @@ async function poll(
     error: () => undefined,
   };
   const saved = open === null ? null : feedPosition.parse(JSON.stringify({ open }));
-  const result = await uptimeFeeder({ session: reader, now: () => now, log }).poll(saved, signal);
+  const result = await uptimeFeeder({ session: reader, now: () => now, log, ...mount }).poll(
+    saved,
+    signal,
+  );
   return { result, queries, warnings };
 }
 
@@ -106,6 +116,34 @@ function followed(next: string) {
 const opened = seconds('2026-11-28T09:40:00.000Z');
 
 describe('uptimeFeeder', () => {
+  test('never raises a monitor the mount skips, by id or by a part of its name, case aside', async () => {
+    const named = {
+      ...incident(800123458),
+      monitor: { id: 800123458, friendlyName: 'API /Workers_Check' },
+    };
+    const { result } = await poll([page([incident(800123456), incident(800123457), named])], null, {
+      skip: ['800123456', '/workers_check'],
+    });
+    expect(result.ok && result.value.items.map((item) => String(item.upstreamId))).toEqual([
+      `800123457-${opened}`,
+    ]);
+    expect(result.ok && followed(result.value.next).map(([monitor]) => monitor)).toEqual([
+      800123457,
+    ]);
+  });
+
+  test('raises an outage only once it has lasted the down delay', async () => {
+    const young = incident(800123457, '2026-11-28T09:58:00.000Z');
+    const { result } = await poll([page([incident(800123456), young])], null, {
+      downAfterSeconds: 180,
+    });
+    expect(result.ok && result.value.items.map((item) => String(item.upstreamId))).toEqual([
+      `800123456-${opened}`,
+    ]);
+    const later = await poll([page([young])], null, { downAfterSeconds: 60 });
+    expect(later.result.ok && later.result.value.items).toHaveLength(1);
+  });
+
   test('opens one incident per monitor that is down, written by the incident author', async () => {
     const { result, queries } = await poll([page([incident(800123456), incident(800123457)])]);
     expect(queries).toEqual(['/incidents?status=open&type=Downtime&limit=200']);

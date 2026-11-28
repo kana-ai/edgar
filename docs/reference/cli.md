@@ -90,19 +90,45 @@ A preset file is a TOML file for `edgar init --preset`:
 [workspace]
 name = "acme"
 extensions = ["github", "linear", "claude-code"]
-default_role = "viewer" # optional
+
+[access] # optional, as in edgar.toml
+default_role = "none"
+
+[[access.grants]]
+email = "lead@example.com"
+role = "admin"
+
+[workers] # optional
+slots = 4
+
+[limits] # optional; unset limits keep their defaults
+max_attempts = 5
+
+[routing] # needed when two projects read one mount
+default_project = "api"
 
 [options.github] # optional, per extension
-repos = ["acme/api"]
+repos = ["acme/api", "acme/web"]
 
 [[projects]]
 name = "api"
 repositories = ["https://github.com/acme/api"]
+feeders = [{ mount = "linear", workflow = "card.to-pr" }]
+
+[projects.routing] # optional
+aliases = ["public-api"]
+
+[[projects]]
+name = "web"
+repositories = ["https://github.com/acme/web"]
+feeders = [{ mount = "linear", workflow = "card.to-pr" }]
 ```
 
-`extensions` lists built-in extension names: `github`, `linear`, `slack`, `claude-code`, `claude-sdk`, `codex`, `google-iap`, `edgar-self`. Options are checked against each extension's schema.
+`extensions` lists built-in extension names: `github`, `linear`, `slack`, `claude-code`, `claude-sdk`, `codex`, `google-iap`, `edgar-self`, `aikido`, `vanta`, `uptimerobot`. Options are checked against each extension's schema.
 
-A project can also carry `branch`, `ci`, `feeders`, `setup` and `checks`, in the same shape as a [project edgar.toml](configuration.md). `edgar init` writes them into `projects/<name>/edgar.toml`.
+`[access]`, `[workers]`, `[limits]` and `[routing]` have the same keys and checks as in the [root edgar.toml](configuration.md#edgartoml), and `edgar init` writes them there. `workspace.default_role` is a short form of `[access] default_role`; set it in one place only.
+
+A project can also carry `branch`, `ci`, `feeders`, `setup`, `checks` and `[projects.routing] aliases`, in the same shape as a [project edgar.toml](configuration.md). `edgar init` writes them into `projects/<name>/edgar.toml`. Routing is checked across the projects as a hand-written workspace is: two projects on one mount need `[routing]` (`error_routing_missing`), the default project must be a project of the preset (`error_routing_project_unknown`), and no name may belong to two projects (`error_routing_alias_duplicate`).
 
 ## API commands
 

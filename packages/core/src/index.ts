@@ -78,6 +78,7 @@ export type {
   ChatOption,
 } from './sources/chat';
 export { fence, untrusted, type Fenced, type UntrustedText } from './sources/fence';
+export { defaultLabel, placeLabels, projectLabel, type Placement } from './sources/routing';
 export {
   type CheckRun,
   type CheckVerdict,
@@ -164,6 +165,7 @@ export {
 export { fingerprint, template } from './logs/fingerprint';
 export {
   alertAuthor,
+  findingAuthor,
   incidentAuthor,
   incidentFeeder,
   type IncidentOptions,

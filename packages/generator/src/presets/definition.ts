@@ -1,4 +1,4 @@
-import type { ProjectFile, Role } from '@edgar/configuration';
+import type { AccessSection, ProjectFile, WorkspaceFile } from '@edgar/configuration';
 import type { BuiltInExtension } from '@edgar/extensions';
 
 /** A repository a project works on; without a branch it uses the default branch, and without ci it has CI. */
@@ -8,13 +8,14 @@ export interface PresetRepository {
   readonly ci?: boolean;
 }
 
-/** A project `edgar init` writes, with the feeders, setup steps and checks its edgar.toml carries; none unless set. */
+/** A project `edgar init` writes, with the feeders, setup steps, checks and routing aliases its edgar.toml carries; none unless set. */
 export interface PresetProject {
   readonly name: string;
   readonly repositories: readonly PresetRepository[];
   readonly feeders?: ProjectFile['feeders'];
   readonly setup?: ProjectFile['setup'];
   readonly checks?: ProjectFile['checks'];
+  readonly routing?: ProjectFile['routing'];
 }
 
 /** An extension `edgar init` mounts, and the call written into edgar.config.ts. */
@@ -23,10 +24,13 @@ export interface PresetExtension {
   readonly call: string;
 }
 
-/** What `edgar init` writes: a workspace name, its projects, its extensions and, when set, the role of an email with no grant and the skills every agent loads. */
+/** What `edgar init` writes: a workspace name, its projects, its extensions and, when set, its access rules, workers, run limits, routing and the skills every agent loads. */
 export interface Preset {
   readonly workspace: string;
-  readonly defaultRole?: Role;
+  readonly access?: AccessSection;
+  readonly workers?: WorkspaceFile['workers'];
+  readonly limits?: WorkspaceFile['limits'];
+  readonly routing?: NonNullable<WorkspaceFile['routing']>;
   readonly skills?: readonly string[];
   readonly projects: readonly PresetProject[];
   readonly extensions: readonly PresetExtension[];

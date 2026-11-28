@@ -2,7 +2,7 @@
 
 The `github` extension connects EDGAR to GitHub with a token, or as a GitHub App. It gives three capabilities:
 
-- a **feeder** that reads the issues of up to five repositories, as work items;
+- a **feeder** that reads the issues of up to 25 repositories, as work items;
 - a **tracker** that writes comments, labels, status and the "seen" reaction back to an issue;
 - a **forge** that makes branches, commits and draft pull requests, reads check runs, reruns them and marks a pull request ready.
 
@@ -35,11 +35,11 @@ workflow = "card.to-pr"
 
 ## Options
 
-| Option  | Default  | Meaning                                                                                                                                       |
-| ------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `repos` | none     | 1 to 5 repositories as `owner/name`, such as `octocat/hello-world`. The feeder reads issues from these. Without it, the feeder reads nothing. |
-| `label` | none     | Only issues with this label become work items. 1 to 50 characters.                                                                            |
-| `feed`  | `issues` | What the mount's feeder reads: `issues`, or `dependabot` for the repositories' Dependabot alerts. A `dependabot` mount takes no `label`.      |
+| Option  | Default  | Meaning                                                                                                                                        |
+| ------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `repos` | none     | 1 to 25 repositories as `owner/name`, such as `octocat/hello-world`. The feeder reads issues from these. Without it, the feeder reads nothing. |
+| `label` | none     | Only issues with this label become work items. 1 to 50 characters.                                                                             |
+| `feed`  | `issues` | What the mount's feeder reads: `issues`, or `dependabot` for the repositories' Dependabot alerts. A `dependabot` mount takes no `label`.       |
 
 ## Environment
 
@@ -112,7 +112,8 @@ workflow = "card.to-pr"
 
 - Each alert is one work item: the advisory summary and the package as title; the severity, manifest path, vulnerable versions, first patched version, advisory ids and a link to the alert in the body; the advisory's description fenced as untrusted data.
 - A dismissed or fixed alert closes its item. Only alerts that change after the feeder starts start runs.
-- The feeder reads every repository in turn, newest change first, one page of 50 per poll, and stops once it reaches what the last sweep saw.
+- The feeder reads every repository in turn, newest change first, one page of 50 per poll, and stops once it reaches what the last sweep saw. Each poll sends one request, so 25 repositories cost 25 requests a sweep, well inside GitHub's 5,000 an hour.
+- Each alert carries the label `svc:<repository name>`. When several projects read the mount, the alert goes to the project with that name or alias; see [`[routing]`](../reference/configuration.md#routing).
 - An alert's author is `dependabot:<owner/name>`. No person wrote it, so by default it starts a read-only run. Set `trust = "team"` on the feeder to let alerts start team runs that may open a pull request. A person still merges.
 - The token must read Dependabot alerts: on a fine-grained token, the "Dependabot alerts" read permission; on a classic token, the `security_events` scope (`public_repo` is enough for a public repository). Dependabot alerts must be on in the repository's Code security settings. Otherwise each poll fails with `error_github_alerts_denied`.
 - An alert item takes no comments: a run's question on one fails with `error_github_target_invalid`. Name a different `tracker` to have run comments go elsewhere.

@@ -74,6 +74,11 @@ const refusals = [
     'error_database_check_violation',
     sql`UPDATE cursors SET position = ''`,
   ],
+  [
+    'cursors_position_check',
+    'error_database_check_violation',
+    sql`UPDATE cursors SET position = repeat('p', 16385)`,
+  ],
   ['cursors_version_check', 'error_database_check_violation', sql`UPDATE cursors SET version = 0`],
   [
     'feed_items_upstream_unique',
@@ -114,6 +119,14 @@ describe('the feed tables', () => {
         )
       ).ok,
     }).toEqual({ limits: true, version: true });
+  });
+
+  test('keep a position of 16 KiB, enough for a feeder that follows many repositories', async () => {
+    const kept = await runStatement(
+      database,
+      sql`UPDATE cursors SET position = repeat('é', 16384)`,
+    );
+    expect(kept.ok).toBe(true);
   });
 
   test('free a feed name once its row is archived', async () => {

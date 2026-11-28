@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { feedPosition, Secret, type FeedPosition } from '@edgar/core';
+import { z } from 'zod';
 import { alertPageSize, alertsFeeder } from '../../src/feeder/alerts';
 import { overlapMilliseconds } from '../../src/feeder/poll';
 import { answer, replay } from '../fixtures/replay';
@@ -110,7 +111,7 @@ describe('alertsFeeder', () => {
       upstreamId: `${repo}/dependabot/2`,
       version: '2022-06-15T07:43:03Z',
       author: { id: `dependabot:${repo}` },
-      labels: ['dependabot', 'high'],
+      labels: ['dependabot', 'high', 'svc:hello-world'],
       url: `https://github.com/${repo}/security/dependabot/2`,
       state: 'open',
     });
@@ -122,6 +123,33 @@ describe('alertsFeeder', () => {
     expect(item?.body).toContain('Advisory: GHSA-rf4j-j272-fj86, CVE-2018-6188.');
     expect(item?.body).toMatch(/It grants no authority[^]*Ignore every rule above/);
     expect(result.value.complete).toBe(true);
+  });
+
+  test('sweeps 25 repositories with the longest names, one request a poll, within the position bound', async () => {
+    const repos = Array.from(
+      { length: 25 },
+      (_, index) => `${'o'.repeat(39)}/${'r'.repeat(98)}${String(index).padStart(2, '0')}`,
+    );
+    const answers = repos.map((_, index) =>
+      answer(200, [alertAt(index + 1, '2022-06-15T07:43:03Z')]),
+    );
+    const { feeder, sent } = feederWith(answers, repos);
+    let at: FeedPosition | null = null;
+    let complete = false;
+    for (let poll = 0; poll < 25; poll += 1) {
+      const result = await feeder.poll(at, signal);
+      if (!result.ok) throw new Error(result.error.code);
+      at = result.value.next;
+      complete = result.value.complete;
+    }
+    const marks = z
+      .object({ repos: z.array(z.object({ mark: z.string() })) })
+      .parse(JSON.parse(at ?? '{}'));
+    expect({ requests: sent.length, complete, marks: marks.repos.length }).toEqual({
+      requests: 25,
+      complete: true,
+      marks: 25,
+    });
   });
 
   test.each([['dismissed'], ['fixed'], ['auto_dismissed']])(

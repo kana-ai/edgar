@@ -22,11 +22,19 @@ import type { Session } from '../client/rest';
 import { errors } from '../error';
 import { pageLimit, readPage, type Incident } from './page';
 
-/** What the UptimeRobot feeder is built from: its session, the clock and a logger. */
+/** What the UptimeRobot feeder is built from: its session, the clock, a logger and, when the mount sets them, the monitors it never raises and how long a monitor must stay down before it is raised. */
 export interface UptimeFeedContext {
   readonly session: Session;
   readonly now: () => number;
   readonly log: Logger;
+  readonly skip?: readonly string[];
+  readonly downAfterSeconds?: number;
+}
+
+/** Which outages one poll raises: the monitors it never raises and when an outage counts, in unix seconds. */
+interface Raising {
+  readonly skip: readonly string[];
+  readonly latest: number;
 }
 
 /** How long a monitor that came back up keeps its incident open to a new outage, so a flapping monitor stays one work item. */
@@ -177,19 +185,34 @@ function upItem(monitor: number, followed: Followed): FeedItem {
 }
 
 /**
- * Opens or reopens the incident of each monitor that is down: a monitor already down stays as it is, one back up within the window reopens its incident, any other starts a new incident while the position has room.
+ * Tells whether a monitor is one the mount never raises: its id, or a text its name holds, case aside.
+ * @param incident The incident.
+ * @param skip The ids and name parts to skip.
+ * @returns True when it is skipped.
+ */
+function skipped(incident: Incident, skip: readonly string[]): boolean {
+  const name = (incident.monitor.friendlyName ?? '').toLowerCase();
+  return skip.some(
+    (entry) => entry === String(incident.monitor.id) || name.includes(entry.toLowerCase()),
+  );
+}
+
+/**
+ * Opens or reopens the incident of each monitor that is down: a skipped monitor and an outage younger than the delay are left for now, a monitor already down stays as it is, one back up within the window reopens its incident, any other starts a new incident while the position has room.
  * @param followed The followed monitors, changed in place.
  * @param incidents The open downtime incidents.
+ * @param raising The monitors to skip and the latest start that counts.
  * @returns The items to send, and how many monitors found no room.
  */
-function raise(followed: Map<number, Followed>, incidents: readonly Incident[]) {
+function raise(followed: Map<number, Followed>, incidents: readonly Incident[], raising: Raising) {
   const items: FeedItem[] = [];
   let dropped = 0;
   for (const incident of incidents) {
     const monitor = incident.monitor.id;
     const started = Math.floor(Date.parse(incident.startedAt) / 1000);
     const known = followed.get(monitor);
-    if (known?.resolved === 0) continue;
+    if (known?.resolved === 0 || started > raising.latest || skipped(incident, raising.skip))
+      continue;
     if (known !== undefined && started - known.resolved < windowSeconds) {
       const version = new Date(Math.max(started, known.resolved + 1) * 1000).toISOString();
       [known.resolved, known.count] = [0, known.count + 1];
@@ -231,7 +254,7 @@ function resolve(
 }
 
 /**
- * Reads the open downtime incidents and keeps one work item per monitor: opened when it goes down, resolved when it comes back up, reopened when it flaps within the window; a partial read resolves nothing.
+ * Reads the open downtime incidents and keeps one work item per monitor: opened once it has been down for the delay, resolved when it comes back up, reopened when it flaps within the window; a skipped monitor is never raised, and a partial read resolves nothing.
  * @param context The session, the clock and the logger.
  * @param position Where the last poll ended.
  * @param signal Cancels the calls.
@@ -247,9 +270,10 @@ async function pollMonitors(
   const read = await readDown(context, signal);
   if (!read.ok) return read;
   const followed = at.value;
-  const raised = raise(followed, read.value.incidents);
-  const down = new Set(read.value.incidents.map((incident) => incident.monitor.id));
   const now = Math.floor(context.now() / 1000);
+  const raising = { skip: context.skip ?? [], latest: now - (context.downAfterSeconds ?? 0) };
+  const raised = raise(followed, read.value.incidents, raising);
+  const down = new Set(read.value.incidents.map((incident) => incident.monitor.id));
   const resolved = read.value.whole ? resolve(followed, down, now) : [];
   if (raised.dropped > 0)
     context.log.warn('uptimerobot monitors over the followed limit were not raised', {

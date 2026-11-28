@@ -11,9 +11,9 @@ Turns EDGAR's own failed runs into incidents, so EDGAR can triage and fix itself
 
 ## Options
 
-| Option     | Default | What it is                              |
-| ---------- | ------- | --------------------------------------- |
-| `dailyCap` | `5`     | The most new incidents a day, 1 to 100. |
+| Option     | Default | What it is                               |
+| ---------- | ------- | ---------------------------------------- |
+| `dailyCap` | `5`     | The most new incidents a day, 1 to 1000. |
 
 ## Variables
 

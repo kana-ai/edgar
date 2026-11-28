@@ -28,9 +28,9 @@ workflow = "card.to-pr"
 
 ## Options
 
-| Option     | Default | Meaning                                 |
-| ---------- | ------- | --------------------------------------- |
-| `dailyCap` | `5`     | The most new incidents a day, 1 to 100. |
+| Option     | Default | Meaning                                  |
+| ---------- | ------- | ---------------------------------------- |
+| `dailyCap` | `5`     | The most new incidents a day, 1 to 1000. |
 
 ## Environment
 

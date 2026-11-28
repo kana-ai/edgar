@@ -8,8 +8,11 @@ describe('source values', () => {
     expect(upstreamId.safeParse('owner/repo#12').success).toBe(true);
   });
 
-  it('bounds a feed position', () => {
-    expect(feedPosition.safeParse('x'.repeat(2049)).success).toBe(false);
+  it('bounds a feed position at 16 KiB, the bound the database keeps', () => {
+    expect([
+      feedPosition.safeParse('x'.repeat(16_384)).success,
+      feedPosition.safeParse('x'.repeat(16_385)).success,
+    ]).toEqual([true, false]);
   });
 
   it('derives the same operation id for the same row and version, and another for the next version', () => {
