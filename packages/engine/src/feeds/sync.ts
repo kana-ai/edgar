@@ -1,0 +1,139 @@
+import { isDeepStrictEqual } from 'node:util';
+import type { ProjectId } from '@edgar/core';
+import { jsonb, type DatabaseTransaction } from '@edgar/database';
+import { sql } from 'kysely';
+import { z } from 'zod';
+
+/** A `[[feeders]]` entry of a project file, defaults filled. */
+export interface FeederEntry {
+  readonly mount: string;
+  readonly name: string;
+  readonly poll_seconds: number;
+  readonly workflow: string;
+  readonly tracker: string;
+  readonly trust?: 'authors' | 'team';
+  readonly mentions?: readonly string[] | undefined;
+}
+
+/** One project's feeders, keyed by the project's row id. */
+export interface ProjectFeeders {
+  readonly projectId: ProjectId;
+  readonly feeders: readonly FeederEntry[];
+}
+
+/** What a sync changed. */
+export interface FeedSync {
+  readonly created: number;
+  readonly updated: number;
+  readonly archived: number;
+}
+
+/** The settings a feed row holds: the workflow its items start, the mount write-back goes to, team when its incidents count as the team's, and the handles or words that make a comment a question for Edgar when they differ from the default; never a secret. */
+export const feedSettings = z.strictObject({
+  workflow: z.string().min(1).max(100),
+  tracker: z.string().min(1).max(63),
+  trust: z.literal('team').optional(),
+  mentions: z.array(z.string().min(1).max(100)).min(1).max(10).optional(),
+});
+
+/** The settings a feed row holds. */
+export type FeedSettings = z.infer<typeof feedSettings>;
+
+interface Wanted {
+  readonly projectId: ProjectId;
+  readonly entry: FeederEntry;
+}
+
+/**
+ * The settings row of a feeder entry.
+ * @param entry The entry.
+ * @returns Its workflow, its tracker, its trust only when it is team, and its mentions only when it names some.
+ */
+function settingsOf(entry: FeederEntry): FeedSettings {
+  return {
+    workflow: entry.workflow,
+    tracker: entry.tracker,
+    ...(entry.trust === 'team' ? { trust: 'team' } : {}),
+    ...(entry.mentions === undefined || entry.mentions.length === 0
+      ? {}
+      : { mentions: [...entry.mentions] }),
+  };
+}
+
+/**
+ * Inserts a feed and its cursor, due at once.
+ * @param open The sync's transaction.
+ * @param wanted The project and its feeder entry.
+ * @returns Once both rows exist.
+ */
+async function createFeed(open: DatabaseTransaction, wanted: Wanted): Promise<void> {
+  const feed = await open
+    .insertInto('feeds')
+    .values({
+      project_id: wanted.projectId,
+      extension: wanted.entry.mount,
+      name: wanted.entry.name,
+      settings: jsonb(settingsOf(wanted.entry)),
+      poll_seconds: wanted.entry.poll_seconds,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  await open.insertInto('cursors').values({ feed_id: feed.id, position: null }).execute();
+}
+
+/**
+ * Makes the feeds match the loaded workspace: new feeders get a feed, changed settings are rewritten, and a feeder that left or changed its mount has its feed archived with its cursor due never; a renamed feeder is a new feed.
+ * @param open The reload's transaction.
+ * @param projects Every project of the workspace with its feeders.
+ * @returns How many feeds were created, updated and archived.
+ */
+export async function syncFeeds(
+  open: DatabaseTransaction,
+  projects: readonly ProjectFeeders[],
+): Promise<FeedSync> {
+  const wanted = new Map<string, Wanted>(
+    projects.flatMap((project) =>
+      project.feeders.map((entry) => [
+        `${project.projectId} ${entry.name}`,
+        { projectId: project.projectId, entry },
+      ]),
+    ),
+  );
+  const active = await open
+    .selectFrom('feeds')
+    .select(['id', 'project_id', 'extension', 'name', 'settings', 'poll_seconds'])
+    .where('archived_at', 'is', null)
+    .forNoKeyUpdate()
+    .execute();
+  const tally = { created: 0, updated: 0, archived: 0 };
+  for (const row of active) {
+    const key = `${row.project_id} ${row.name}`;
+    const want = wanted.get(key);
+    if (want === undefined || want.entry.mount !== row.extension) {
+      await open
+        .updateTable('feeds')
+        .set({ archived_at: sql<Date>`now()` })
+        .where('id', '=', row.id)
+        .execute();
+      await open
+        .updateTable('cursors')
+        .set({ due_at: sql<Date>`'infinity'` })
+        .where('feed_id', '=', row.id)
+        .execute();
+      tally.archived += 1;
+      continue;
+    }
+    wanted.delete(key);
+    const settings = settingsOf(want.entry);
+    if (row.poll_seconds === want.entry.poll_seconds && isDeepStrictEqual(row.settings, settings))
+      continue;
+    await open
+      .updateTable('feeds')
+      .set({ settings: jsonb(settings), poll_seconds: want.entry.poll_seconds })
+      .where('id', '=', row.id)
+      .execute();
+    tally.updated += 1;
+  }
+  for (const want of wanted.values()) await createFeed(open, want);
+  return { ...tally, created: wanted.size };
+}

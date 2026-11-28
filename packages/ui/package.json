@@ -1,0 +1,82 @@
+{
+  "name": "@edgar/ui",
+  "private": true,
+  "homepage": "https://github.com/kana-ai/edgar/tree/main/packages/ui#readme",
+  "bugs": "https://github.com/kana-ai/edgar/issues",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kana-ai/edgar.git",
+    "directory": "packages/ui"
+  },
+  "type": "module",
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "imports": {
+    "#ui/*": "./src/*.ts",
+    "#storybook/*": "./.storybook/*.ts"
+  },
+  "exports": {
+    "./button": "./src/button/index.ts",
+    "./data-display": "./src/data-display/index.ts",
+    "./feedback": "./src/feedback/index.ts",
+    "./field": "./src/field/index.ts",
+    "./icon": "./src/icon/index.ts",
+    "./navigation": "./src/navigation/index.ts",
+    "./screens": "./src/screens/index.ts",
+    "./shell": "./src/shell/index.ts",
+    "./styling": "./src/styling/index.ts",
+    "./surfaces": "./src/surfaces/index.ts",
+    "./timeline": "./src/timeline/index.ts",
+    "./styles.css": "./src/theme/styles.css"
+  },
+  "scripts": {
+    "check": "tsrs --noEmit -p tsconfig.json",
+    "test": "bun test",
+    "storybook": "storybook dev -p 6006",
+    "storybook:build": "storybook build",
+    "test:stories": "vitest run --project=storybook"
+  },
+  "dependencies": {
+    "@base-ui/react": "catalog:",
+    "@hugeicons/core-free-icons": "catalog:",
+    "@hugeicons/react": "catalog:",
+    "clsx": "catalog:",
+    "tailwind-merge": "catalog:"
+  },
+  "devDependencies": {
+    "@edgar/typescript-config": "workspace:*",
+    "@fontsource/inter": "catalog:",
+    "@fontsource/jetbrains-mono": "catalog:",
+    "@happy-dom/global-registrator": "catalog:",
+    "@storybook/addon-a11y": "catalog:",
+    "@storybook/addon-docs": "catalog:",
+    "@storybook/addon-links": "catalog:",
+    "@storybook/addon-vitest": "catalog:",
+    "@storybook/react-vite": "catalog:",
+    "@tailwindcss/vite": "catalog:",
+    "@testing-library/dom": "catalog:",
+    "@testing-library/jest-dom": "catalog:",
+    "@testing-library/react": "catalog:",
+    "@types/bun": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitejs/plugin-react": "catalog:",
+    "@vitest/browser": "catalog:",
+    "@vitest/browser-playwright": "catalog:",
+    "playwright": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "storybook": "catalog:",
+    "storybook-addon-pseudo-states": "catalog:",
+    "tailwindcss": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tailwindcss": "^4.0.0"
+  }
+}

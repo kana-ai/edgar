@@ -1,0 +1,9 @@
+{"type":"thread.started","thread_id":"00000000-0000-4000-8000-000000000026"}
+{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Model metadata for `gpt-5.4-nano` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."}}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_1","type":"reasoning","text":"**Executing a command**\n\nI need to use a tool to execute a command for reading a file. It seems straightforward because there are no required approvals involved; I just want to read \"note.txt.\" I should make sure that I'm following the correct procedures for this command and handling any potential issues that might arise from accessing the file. Let’s get this going smoothly!"}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"Got it—I'll read `note.txt` and then reply with just its first word."}}
+{"type":"item.started","item":{"id":"item_3","type":"command_execution","command":"/bin/zsh -lc 'cat note.txt'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_3","type":"command_execution","command":"/bin/zsh -lc 'cat note.txt'","aggregated_output":"banana split\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_4","type":"agent_message","text":"banana"}}
+{"type":"turn.completed","usage":{"input_tokens":24052,"cached_input_tokens":11648,"cache_write_input_tokens":0,"output_tokens":84,"reasoning_output_tokens":18}}

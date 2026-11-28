@@ -1,0 +1,7 @@
+[workspace]
+name = "acme"
+projects = ["web"]
+
+[[access.grants]]
+email = "ada@example.com"
+role = "admin"

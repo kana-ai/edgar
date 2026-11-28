@@ -1,0 +1,7 @@
+{
+  "extends": "@edgar/typescript-config/react.json",
+  "compilerOptions": {
+    "types": ["bun"]
+  },
+  "include": ["src", "tests"]
+}

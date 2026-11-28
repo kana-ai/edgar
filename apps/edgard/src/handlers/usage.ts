@@ -1,0 +1,239 @@
+import type { OutputOf } from '@edgar/contracts';
+import { ok } from '@edgar/core';
+import { read, type Database } from '@edgar/database';
+import type { Handler, ParsedOf } from '../http/pipeline';
+import { definitionsOf } from './agents';
+import { visibleProjects, type Visible } from './projects';
+import { cents } from './runs';
+
+/** How a usage window is grouped. */
+export type Grouping = ParsedOf<'usage'>['by'];
+
+/** The spend and tokens of one day, project, agent, runtime, run, step and model, the finest grain the query reads. */
+export interface UsageCell {
+  readonly day: string;
+  readonly project: string;
+  readonly agent: string | null;
+  readonly runtime: string;
+  readonly run: string;
+  readonly step: string;
+  readonly model: string;
+  readonly microUsd: number;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+}
+
+/** The running totals of one group of cells. */
+interface Group {
+  readonly key: string;
+  readonly project: string | null;
+  micro: number;
+  input: number;
+  output: number;
+  readonly runs: Set<string>;
+  readonly runtimes: Set<string>;
+  readonly steps: Set<string>;
+}
+
+const dayMilliseconds = 86_400_000;
+
+/** The key and project of a cell's group, for each grouping; spend without an agent groups under `(no agent)`. */
+const groupOf = {
+  day: (cell) => ({ key: cell.day, project: null }),
+  project: (cell) => ({ key: cell.project, project: cell.project }),
+  agent: (cell) => ({ key: cell.agent ?? '(no agent)', project: cell.project }),
+  runtime: (cell) => ({ key: cell.runtime, project: null }),
+  run: (cell) => ({ key: cell.run, project: cell.project }),
+  step: (cell) => ({ key: cell.step, project: null }),
+  model: (cell) => ({ key: cell.model, project: null }),
+} as const satisfies Record<
+  Grouping,
+  (cell: UsageCell) => { readonly key: string; readonly project: string | null }
+>;
+
+/** The page of rows asked for: how many, after which place. */
+export interface UsagePage {
+  readonly limit: number;
+  readonly cursor?: string | undefined;
+}
+
+/** Above any spend a window can hold, so a run's place sorts the costliest first. */
+const spendCeiling = 9_000_000_000_000_000;
+
+/**
+ * Names a group by its key and project, the order most groupings list in.
+ * @param group The group.
+ * @returns Its name.
+ */
+function nameOf(group: Pick<Group, 'key' | 'project'>): string {
+  return `${group.key} ${group.project ?? ''}`;
+}
+
+/**
+ * Gives a group its place in the list as text that sorts in list order: runs by spend, the costliest first, every other grouping by name. A cursor is the place of the last row shown.
+ * @param group The group.
+ * @param by The grouping.
+ * @returns The place.
+ */
+function placeOf(group: Group, by: Grouping): string {
+  if (by !== 'run') return nameOf(group);
+  return `${String(spendCeiling - group.micro).padStart(16, '0')} ${nameOf(group)}`;
+}
+
+/**
+ * Orders the groups by their places and keeps one page after the cursor.
+ * @param groups The groups.
+ * @param by The grouping.
+ * @param page The page asked for.
+ * @returns The page's groups and the place to continue from, null on the last page.
+ */
+function pageOf(groups: readonly Group[], by: Grouping, page: UsagePage) {
+  const placed = groups
+    .map((group) => ({ group, place: placeOf(group, by) }))
+    .filter(({ place }) => page.cursor === undefined || place > page.cursor)
+    .toSorted((left, right) => (left.place < right.place ? -1 : 1));
+  const shown = placed.slice(0, page.limit);
+  const last = shown.at(-1);
+  const more = placed.length > page.limit && last !== undefined;
+  return { shown: shown.map(({ group }) => group), nextCursor: more ? last.place : null };
+}
+
+/**
+ * Adds cells into their groups.
+ * @param cells The cells of the window.
+ * @param by The grouping.
+ * @returns The groups, unordered.
+ */
+function groupsOf(cells: readonly UsageCell[], by: Grouping): readonly Group[] {
+  const groups = new Map<string, Group>();
+  for (const cell of cells) {
+    const { key, project } = groupOf[by](cell);
+    const name = nameOf({ key, project });
+    const group = groups.get(name) ?? {
+      key,
+      project,
+      micro: 0,
+      input: 0,
+      output: 0,
+      runs: new Set(),
+      runtimes: new Set(),
+      steps: new Set(),
+    };
+    group.micro += cell.microUsd;
+    group.input += cell.inputTokens;
+    group.output += cell.outputTokens;
+    group.runs.add(cell.run);
+    group.runtimes.add(cell.runtime);
+    group.steps.add(cell.step);
+    groups.set(name, group);
+  }
+  return [...groups.values()];
+}
+
+/**
+ * Folds cells into one page of the rows of a grouping, each with how many runs spent in it and on which runtimes and steps; cents are rounded down per row and for the total, which with the count covers the whole window.
+ * @param cells The cells of the window.
+ * @param by The grouping.
+ * @param page The page asked for.
+ * @returns The usage answer.
+ */
+export function usageOf(
+  cells: readonly UsageCell[],
+  by: Grouping,
+  page: UsagePage,
+): OutputOf<'usage'> {
+  const groups = groupsOf(cells, by);
+  const { shown, nextCursor } = pageOf(groups, by, page);
+  return {
+    rows: shown.map((group) => ({
+      key: group.key.slice(0, 120),
+      project: group.project,
+      cents: cents(group.micro),
+      inputTokens: group.input,
+      outputTokens: group.output,
+      runs: group.runs.size,
+      runtimes: [...group.runtimes].toSorted().slice(0, 10),
+      steps: [...group.steps].toSorted().slice(0, 20),
+    })),
+    count: groups.length,
+    totalCents: cents(cells.reduce((total, cell) => total + cell.microUsd, 0)),
+    nextCursor,
+  };
+}
+
+/**
+ * Reads the usage of visible projects in a window as cells of one UTC day, project, agent, runtime, run, step and model.
+ * @param database The typed database.
+ * @param visible The visible projects, at least one.
+ * @param window The first and last day, both counted.
+ * @returns The cells, or the database failure.
+ */
+async function cellsOf(database: Database, visible: Visible, window: ParsedOf<'usage'>) {
+  const from = new Date(`${window.from}T00:00:00Z`);
+  const until = new Date(Date.parse(`${window.to}T00:00:00Z`) + dayMilliseconds);
+  return read(database, (reader) =>
+    reader
+      .selectFrom('usage')
+      .innerJoin('sessions', 'sessions.id', 'usage.session_id')
+      .innerJoin('steps', 'steps.id', 'sessions.step_id')
+      .leftJoin(definitionsOf, (join) =>
+        join.onRef('agent.definition_sha256', '=', 'sessions.definition_sha256'),
+      )
+      .where('usage.project_id', 'in', [...visible.keys()])
+      .where('usage.recorded_at', '>=', from)
+      .where('usage.recorded_at', '<', until)
+      .select((select) => [
+        select.cast<string>(select.cast('usage.recorded_at', 'date'), 'text').as('day'),
+        'usage.project_id',
+        'agent.name as agent',
+        'sessions.runtime',
+        'usage.run_id',
+        'steps.name as step',
+        'usage.model',
+        select.cast<number>(select.fn.sum('usage.cost_micro_usd'), 'bigint').as('micro'),
+        select.cast<number>(select.fn.sum('usage.input_tokens'), 'bigint').as('input'),
+        select.cast<number>(select.fn.sum('usage.output_tokens'), 'bigint').as('output'),
+      ])
+      .groupBy((group) => [
+        group.cast(group.cast('usage.recorded_at', 'date'), 'text'),
+        'usage.project_id',
+        'agent.name',
+        'sessions.runtime',
+        'usage.run_id',
+        'steps.name',
+        'usage.model',
+      ])
+      .execute(),
+  );
+}
+
+/**
+ * Builds the handler that reads one page of spend and tokens for a window of visible projects, grouped by day, project, agent, runtime, run, step or model.
+ * shortcut: every cell of the window is read and grouped before the page is cut; group and page in SQL when a window holds more than a few thousand cells.
+ * @param dependencies The database.
+ * @returns The handler.
+ */
+export function createUsage(dependencies: { readonly database: Database }): Handler<'usage'> {
+  const { database } = dependencies;
+  return async (input, context) => {
+    const visible = await visibleProjects(database, context.scope);
+    if (!visible.ok) return visible;
+    if (visible.value.size === 0)
+      return ok({ rows: [], count: 0, totalCents: 0, nextCursor: null });
+    const cells = await cellsOf(database, visible.value, input);
+    if (!cells.ok) return cells;
+    const shaped = cells.value.map((cell) => ({
+      day: cell.day,
+      project: visible.value.get(cell.project_id) ?? '',
+      agent: cell.agent,
+      runtime: cell.runtime,
+      run: cell.run_id,
+      step: cell.step,
+      model: cell.model,
+      microUsd: cell.micro,
+      inputTokens: cell.input,
+      outputTokens: cell.output,
+    }));
+    return ok(usageOf(shaped, input.by, input));
+  };
+}

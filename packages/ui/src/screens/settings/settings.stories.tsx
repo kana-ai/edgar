@@ -1,0 +1,702 @@
+import { useState } from 'react';
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
+import type { Meta, StoryObj } from '#storybook/index';
+import { createToastStore, type ToastInput, Toaster } from '#ui/feedback/index';
+import type { ConfigChange } from '#ui/screens/config-edit/index';
+import {
+  CHANNEL_MINE,
+  CHANNEL_ROLLED_BACK,
+  HOURS_CHANGE,
+  HOURS_EFFECT,
+  HOURS_SAVED,
+  HOURS_SAVING,
+  PER_RUN_REFUSED,
+  SETTINGS,
+  SETTINGS_AT_LIMIT,
+  SETTINGS_CHECKS,
+  SETTINGS_CONFLICT,
+  SETTINGS_FILE_PROBLEM,
+  SETTINGS_KEY_BROKEN,
+  SETTINGS_KEY_LIMITED,
+  SETTINGS_KEYS_ADMIN,
+  SETTINGS_KEYS_EMPTY,
+  SETTINGS_KEYS_FAILED,
+  SETTINGS_NEAR_LIMIT,
+  SETTINGS_PAUSED,
+  SETTINGS_SAVED,
+  SETTINGS_VIEWER,
+  settingsChange,
+  storyNav,
+} from '#ui/screens/fixtures/index';
+import type { ConfirmationOutcome } from '#ui/surfaces/index';
+import type { SettingsScreenProps } from './settings-props';
+import { SettingsScreen } from './settings-screen';
+import type { SettingsData, SettingsPage } from './types';
+
+const loaded = (value: SettingsData): SettingsScreenProps['settings'] => ({
+  state: 'loaded',
+  result: { ok: true, value },
+});
+
+const WHERE = {
+  general: 'General',
+  members: 'Members',
+  budgets: 'Budgets',
+  keys: 'Model keys',
+  reminders: 'Reminders',
+  pause: 'Pause new work',
+  files: 'Files',
+} as const satisfies Record<SettingsPage, string>;
+
+const saving = (change: ConfigChange): ConfigChange => ({
+  ...change,
+  state: {
+    kind: 'saving',
+    steps: [
+      { label: '1. Check the new value', mark: 'done', note: 'passed' },
+      { label: `2. Write ${change.file}`, mark: 'go' },
+      { label: '3. Run edgar doctor', mark: 'todo' },
+      { label: '4. Reload settings', mark: 'todo' },
+    ],
+  },
+});
+
+type StoryProps = SettingsScreenProps & { toast?: ToastInput | undefined };
+
+/** Keeps the page, the open change and file drafts in the story, as the app would. */
+const Stateful = ({ toast, ...args }: StoryProps) => {
+  const [page, setPage] = useState(args.page);
+  const [change, setChange] = useState(args.change);
+  const [conflict, setConflict] = useState(args.conflict);
+  const [settings, setSettings] = useState(args.settings);
+  const [store] = useState(() => {
+    /* A clock that never moves keeps the toast on screen for as long as the story is open. */
+    const s = createToastStore(() => 0);
+    if (toast !== undefined) s.show(toast);
+    return s;
+  });
+  const setFile = (name: string, draft: string | undefined) => {
+    if (settings.state !== 'loaded' || !settings.result.ok) return;
+    const data = settings.result.value;
+    setSettings(
+      loaded({
+        ...data,
+        files: data.files.map((file) =>
+          file.name === name ? { name, language: file.language, saved: file.saved, draft } : file,
+        ),
+      }),
+    );
+  };
+  return (
+    <>
+      <SettingsScreen
+        {...args}
+        page={page}
+        change={change}
+        conflict={conflict}
+        settings={settings}
+        onPage={(next) => {
+          setPage(next);
+          args.onPage(next);
+        }}
+        onEdit={(key, value) => {
+          setChange(
+            settingsChange(
+              key,
+              value,
+              WHERE[page],
+              { kind: 'editing' },
+              key === 'workspace.working_hours' ? HOURS_EFFECT : undefined,
+            ),
+          );
+          args.onEdit(key, value);
+        }}
+        onSave={() => {
+          if (change !== undefined) setChange(saving(change));
+          args.onSave();
+        }}
+        onDiscard={() => {
+          setChange(undefined);
+          args.onDiscard();
+        }}
+        onFix={() => {
+          setChange(undefined);
+          args.onFix();
+        }}
+        onCloseChange={() => {
+          setChange(undefined);
+          args.onCloseChange();
+        }}
+        onKeepEditing={() => {
+          setConflict(undefined);
+          args.onKeepEditing();
+        }}
+        onOverwrite={() => {
+          setConflict(undefined);
+          if (change !== undefined) setChange(saving(change));
+          args.onOverwrite();
+        }}
+        onReloadTheirs={() => {
+          setConflict(undefined);
+          setChange(undefined);
+          args.onReloadTheirs();
+        }}
+        onFileChange={(name, text) => {
+          setFile(name, text);
+          args.onFileChange(name, text);
+        }}
+        onFileDiscard={(name) => {
+          setFile(name, undefined);
+          args.onFileDiscard(name);
+        }}
+      />
+      <Toaster store={store} />
+    </>
+  );
+};
+
+const done = (): ConfirmationOutcome => ({ ok: true });
+
+const meta = {
+  title: 'Screens/Settings',
+  component: Stateful,
+  parameters: { layout: 'fullscreen' },
+  args: {
+    nav: storyNav(),
+    waitingCount: 4,
+    accountName: 'Ada Park',
+    settings: loaded(SETTINGS),
+    page: 'general',
+    onPage: fn<SettingsScreenProps['onPage']>(),
+    onEdit: fn<SettingsScreenProps['onEdit']>(),
+    onSave: fn<SettingsScreenProps['onSave']>(),
+    onDiscard: fn<SettingsScreenProps['onDiscard']>(),
+    onFix: fn<SettingsScreenProps['onFix']>(),
+    onCloseChange: fn<SettingsScreenProps['onCloseChange']>(),
+    onCopy: fn<SettingsScreenProps['onCopy']>(),
+    onKeepEditing: fn<SettingsScreenProps['onKeepEditing']>(),
+    onOverwrite: fn<SettingsScreenProps['onOverwrite']>(),
+    onReloadTheirs: fn<SettingsScreenProps['onReloadTheirs']>(),
+    onRoleChange: fn<SettingsScreenProps['onRoleChange']>(),
+    onInvite: fn(done),
+    onRemove: fn(done),
+    onCancelInvite: fn<SettingsScreenProps['onCancelInvite']>(),
+    onTestKey: fn(async (): Promise<void> => undefined),
+    onAddKey: fn(done),
+    onRemoveKey: fn(done),
+    onPause: fn(done),
+    onResume: fn<SettingsScreenProps['onResume']>(),
+    onFileChange: fn<SettingsScreenProps['onFileChange']>(),
+    onFileSave: fn<SettingsScreenProps['onFileSave']>(),
+    onFileDiscard: fn<SettingsScreenProps['onFileDiscard']>(),
+    onRetry: fn<SettingsScreenProps['onRetry']>(),
+  },
+} satisfies Meta<typeof Stateful>;
+
+export default meta;
+
+type Story = StoryObj<typeof meta>;
+
+const body = (canvasElement: HTMLElement) => within(canvasElement.ownerDocument.body);
+
+const panelOf = async (canvasElement: HTMLElement) => {
+  const panel = await within(canvasElement).findByRole('complementary', { name: 'Unsaved change' });
+  /* The panel fades in, so wait for it to arrive. */
+  await waitFor(() => expect(panel).toBeVisible());
+  return within(panel);
+};
+
+const dialogOf = async (canvasElement: HTMLElement) => {
+  const dialog = await body(canvasElement).findByRole('alertdialog');
+  await waitFor(() => expect(dialog).toBeVisible());
+  return within(dialog);
+};
+
+export const Light: Story = {
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
+    await userEvent.click(canvas.getByRole('combobox', { name: 'Working hours' }));
+    await userEvent.click(
+      await body(canvasElement).findByRole('option', { name: 'Mon–Fri, 08:30–17:30' }),
+    );
+    await expect(args.onEdit).toHaveBeenCalledWith(
+      'workspace.working_hours',
+      'Mon-Fri 08:30-17:30',
+    );
+    await waitFor(() => expect(body(canvasElement).queryByRole('listbox')).toBeNull());
+    await expect((await panelOf(canvasElement)).getByText('1 change, not saved')).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+    await expect(args.onDiscard).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(
+        within(canvasElement).queryByRole('complementary', { name: 'Unsaved change' }),
+      ).toBeNull(),
+    );
+    await userEvent.click(canvas.getByRole('button', { name: /^Members/ }));
+    await expect(args.onPage).toHaveBeenCalledWith('members');
+    await expect(canvas.getByText('4 members · 1 invite')).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'General' }));
+    await expect(canvas.getByRole('button', { name: 'General' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+  },
+};
+
+export const GeneralDark: Story = {
+  name: 'General, dark',
+  globals: { colorScheme: 'dark' },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole('button', { name: 'edgar.toml · edgar.config.ts' }));
+    await expect(args.onPage).toHaveBeenCalledWith('files');
+    await expect(canvas.getByRole('tab', { name: 'edgar.toml' })).toBeVisible();
+  },
+};
+
+export const Editing: Story = {
+  name: 'Editing, change shown first',
+  args: { change: HOURS_CHANGE },
+  play: async ({ args, canvasElement }) => {
+    const panel = await panelOf(canvasElement);
+    await expect(panel.getByText('1 change, not saved')).toBeVisible();
+    await expect(panel.getByText(HOURS_EFFECT)).toBeVisible();
+    await userEvent.click(panel.getByRole('button', { name: 'Copy: Same as' }));
+    await expect(args.onCopy).toHaveBeenCalledWith(HOURS_CHANGE.command);
+    await userEvent.keyboard('{Meta>}s{/Meta}');
+    await expect(args.onSave).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(panel.getByRole('button', { name: /Save/ })).toHaveAttribute('aria-busy', 'true'),
+    );
+  },
+};
+
+export const Saving: Story = {
+  globals: { colorScheme: 'dark' },
+  args: { change: HOURS_SAVING },
+  play: async ({ canvasElement }) => {
+    const panel = await panelOf(canvasElement);
+    await expect(panel.getByRole('button', { name: /Save/ })).toHaveAttribute('aria-busy', 'true');
+    await expect(panel.getByRole('button', { name: /Discard/ })).toBeDisabled();
+    await expect(panel.getByText('7 of 11')).toBeVisible();
+  },
+};
+
+export const Saved: Story = {
+  args: {
+    settings: loaded(SETTINGS_SAVED),
+    change: HOURS_SAVED,
+    toast: { id: 'saved', kind: 'done', title: 'Saved edgar.toml · 11 of 11 checks passed' },
+  },
+  play: async ({ args, canvasElement }) => {
+    const toast = await body(canvasElement).findByText('Saved edgar.toml · 11 of 11 checks passed');
+    await waitFor(() => expect(toast).toBeVisible());
+    const panel = await panelOf(canvasElement);
+    await userEvent.click(panel.getByRole('button', { name: 'Close' }));
+    await expect(args.onCloseChange).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(
+        within(canvasElement).queryByRole('complementary', { name: 'Unsaved change' }),
+      ).toBeNull(),
+    );
+  },
+};
+
+export const Refused: Story = {
+  globals: { colorScheme: 'dark' },
+  args: { page: 'budgets', change: PER_RUN_REFUSED },
+  play: async ({ args, canvasElement }) => {
+    const panel = await panelOf(canvasElement);
+    await expect(panel.getByText('Nothing was written.')).toBeVisible();
+    await userEvent.click(panel.getByRole('button', { name: 'Use $12' }));
+    await expect(args.onFix).toHaveBeenCalledTimes(1);
+  },
+};
+
+export const DoctorFailed: Story = {
+  name: 'Doctor failed after writing',
+  args: { page: 'reminders', change: CHANNEL_ROLLED_BACK },
+  play: async ({ args, canvasElement }) => {
+    const panel = await panelOf(canvasElement);
+    await expect(panel.getByText('The old file is back.')).toBeVisible();
+    await userEvent.click(panel.getByRole('button', { name: 'Save again' }));
+    await expect(args.onSave).toHaveBeenCalledTimes(1);
+  },
+};
+
+export const ChangedOnDisk: Story = {
+  name: 'Changed on disk meanwhile',
+  globals: { colorScheme: 'dark' },
+  args: { page: 'reminders', change: CHANNEL_MINE, conflict: SETTINGS_CONFLICT },
+  play: async ({ args, canvasElement }) => {
+    const dialog = await dialogOf(canvasElement);
+    await expect(dialog.getByText('On disk now')).toBeVisible();
+    await userEvent.click(dialog.getByRole('button', { name: 'Reload theirs' }));
+    await expect(args.onReloadTheirs).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(body(canvasElement).queryByRole('alertdialog')).toBeNull());
+  },
+};
+
+export const EditingFile: Story = {
+  name: 'Editing edgar.toml directly',
+  args: { page: 'files', settings: loaded(SETTINGS_FILE_PROBLEM) },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText(/budgets\.monthly must be a number/)).toBeVisible();
+    await expect(canvas.getByRole('button', { name: /^Save/ })).toBeDisabled();
+    await userEvent.click(canvas.getByRole('button', { name: 'Discard' }));
+    await expect(args.onFileDiscard).toHaveBeenCalledWith('edgar.toml');
+    await expect(canvas.getByText('Matches the file on disk')).toBeVisible();
+  },
+};
+
+export const Reminders: Story = {
+  globals: { colorScheme: 'dark' },
+  args: { page: 'reminders' },
+  play: async ({ args, canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('switch', { name: 'Email reminders' }));
+    await expect(args.onEdit).toHaveBeenCalledWith('reminders.email', 'false');
+    await panelOf(canvasElement);
+  },
+};
+
+export const Members: Story = {
+  name: 'Members and roles',
+  args: { page: 'members' },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole('combobox', { name: 'Role for Theo Grant' }));
+    await userEvent.click(await body(canvasElement).findByRole('option', { name: /^Operator/ }));
+    await expect(args.onRoleChange).toHaveBeenCalledWith('theo', 'operator');
+    await waitFor(() => expect(body(canvasElement).queryByRole('listbox')).toBeNull());
+    await userEvent.type(canvas.getByRole('textbox', { name: 'Search members' }), 'lena');
+    await expect(canvas.queryByText('Sam Ortiz')).toBeNull();
+    await expect(canvas.getByText('Lena Roy')).toBeVisible();
+  },
+};
+
+export const Invite: Story = {
+  name: 'Invite people',
+  globals: { colorScheme: 'dark' },
+  args: { page: 'members', initialDialog: { kind: 'invite' } },
+  play: async ({ args, canvasElement }) => {
+    const dialog = await dialogOf(canvasElement);
+    await userEvent.type(
+      dialog.getByRole('textbox', { name: 'Email addresses' }),
+      'priya@acme.dev, omar@acme.dev',
+    );
+    await userEvent.click(dialog.getByRole('radio', { name: /^Viewer/ }));
+    await userEvent.click(dialog.getByRole('button', { name: 'Send 2 invites' }));
+    await expect(args.onInvite).toHaveBeenCalledWith(['priya@acme.dev', 'omar@acme.dev'], 'viewer');
+  },
+};
+
+export const Remove: Story = {
+  name: 'Remove a member, confirm',
+  args: { page: 'members', initialDialog: { kind: 'remove', memberId: 'lena' } },
+  play: async ({ args, canvasElement }) => {
+    const dialog = await dialogOf(canvasElement);
+    await expect(dialog.getByRole('heading', { name: 'Remove Lena Roy?' })).toBeVisible();
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove Lena' }));
+    await expect(args.onRemove).toHaveBeenCalledWith('lena');
+  },
+};
+
+export const LastAdmin: Story = {
+  name: 'The last Admin',
+  globals: { colorScheme: 'dark' },
+  args: { page: 'members', openOwnRole: true },
+  play: async ({ canvasElement }) => {
+    const list = await body(canvasElement).findByRole('listbox');
+    await expect(within(list).getByRole('option', { name: /^Viewer/ })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    await expect(body(canvasElement).getByText(/You are the only Admin/)).toBeVisible();
+  },
+};
+
+export const NearLimit: Story = {
+  name: 'Budgets, near the limit',
+  args: { page: 'budgets', settings: loaded(SETTINGS_NEAR_LIMIT) },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText('Today’s spend is $138.40 of $150.')).toBeVisible();
+    const daily = canvas.getByRole('textbox', { name: 'Daily limit, US dollars' });
+    await userEvent.clear(daily);
+    await userEvent.type(daily, '250');
+    await expect(args.onEdit).toHaveBeenLastCalledWith('budgets.daily', '250');
+  },
+};
+
+export const AtLimit: Story = {
+  name: 'Budgets, at the limit',
+  globals: { colorScheme: 'dark' },
+  args: { page: 'budgets', settings: loaded(SETTINGS_AT_LIMIT) },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText('PLAT-420')).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Raise the daily limit' }));
+    await expect(canvas.getByRole('textbox', { name: 'Daily limit, US dollars' })).toHaveFocus();
+  },
+};
+
+export const Keys: Story = {
+  name: 'Model keys, test and remove',
+  args: { page: 'keys' },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText('Subscription · lent to teammates')).toBeVisible();
+    await expect(canvas.getByText('Works · checked 10:02')).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Test: OpenAI API key' }));
+    await expect(args.onTestKey).toHaveBeenCalledWith('cred_openai');
+    await userEvent.click(canvas.getByRole('button', { name: 'Remove: Anthropic subscription' }));
+    const dialog = await dialogOf(canvasElement);
+    await expect(
+      dialog.getByRole('heading', { name: 'Remove the Anthropic subscription?' }),
+    ).toBeVisible();
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove key' }));
+    await expect(args.onRemoveKey).toHaveBeenCalledWith('cred_anthropic');
+    await waitFor(() => expect(body(canvasElement).queryByRole('alertdialog')).toBeNull());
+  },
+};
+
+export const KeysEmpty: Story = {
+  name: 'Model keys, none yet',
+  globals: { colorScheme: 'dark' },
+  args: { page: 'keys', settings: loaded(SETTINGS_KEYS_EMPTY) },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('heading', { name: 'No model keys yet' })).toBeVisible();
+    await expect(canvas.getByRole('img', { name: 'A padlock with no key in it' })).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Add a model key' }));
+    const dialog = await dialogOf(canvasElement);
+    await expect(dialog.getByRole('heading', { name: 'Add a model key' })).toBeVisible();
+  },
+};
+
+export const KeyLimited: Story = {
+  name: 'Model keys, limited',
+  args: { page: 'keys', settings: loaded(SETTINGS_KEY_LIMITED) },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('Limited until 16:00')).toBeVisible();
+  },
+};
+
+export const KeyBroken: Story = {
+  name: 'Model keys, refused by the provider',
+  globals: { colorScheme: 'dark' },
+  args: { page: 'keys', settings: loaded(SETTINGS_KEY_BROKEN) },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText('Refused')).toBeVisible();
+    await expect(canvas.getByText(/OpenAI refused this key at its last check/)).toBeVisible();
+    const again = canvas.getByRole('button', { name: 'Test again: OpenAI API key' });
+    await userEvent.click(again);
+    await expect(args.onTestKey).toHaveBeenCalledWith('cred_openai');
+  },
+};
+
+export const AddKey: Story = {
+  name: 'Model keys, adding',
+  args: { page: 'keys', initialDialog: { kind: 'addKey' } },
+  play: async ({ args, canvasElement }) => {
+    const dialog = await dialogOf(canvasElement);
+    await userEvent.click(dialog.getByRole('button', { name: 'Check and add' }));
+    await expect(await dialog.findByText('Paste the key first.')).toBeVisible();
+    await userEvent.click(dialog.getByRole('combobox', { name: 'Provider' }));
+    await userEvent.click(await body(canvasElement).findByRole('option', { name: 'OpenAI' }));
+    await waitFor(() => expect(body(canvasElement).queryByRole('listbox')).toBeNull());
+    await userEvent.click(dialog.getByRole('combobox', { name: 'Kind' }));
+    await expect(
+      await body(canvasElement).findByRole('option', { name: /^Subscription/ }),
+    ).toHaveAttribute('aria-disabled', 'true');
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(body(canvasElement).queryByRole('listbox')).toBeNull());
+    const field = dialog.getByLabelText('Key');
+    await expect(field).toHaveAttribute('type', 'password');
+    await expect(field).toHaveAttribute('autocomplete', 'off');
+    await userEvent.type(field, 'sk-test-12345678');
+    await userEvent.click(dialog.getByRole('switch', { name: 'Lend to teammates' }));
+    await userEvent.click(dialog.getByRole('button', { name: 'Check and add' }));
+    await expect(args.onAddKey).toHaveBeenCalledWith({
+      provider: 'openai',
+      kind: 'api_key',
+      value: 'sk-test-12345678',
+      lent: true,
+    });
+    await waitFor(() => expect(body(canvasElement).queryByRole('alertdialog')).toBeNull());
+  },
+};
+
+export const AddKeyRefused: Story = {
+  name: 'Model keys, add refused',
+  globals: { colorScheme: 'dark' },
+  args: {
+    page: 'keys',
+    initialDialog: { kind: 'addKey' },
+    onAddKey: fn((): ConfirmationOutcome => ({
+      ok: false,
+      message: 'The provider anthropic refused the credential with HTTP 401.',
+    })),
+  },
+  play: async ({ canvasElement }) => {
+    const dialog = await dialogOf(canvasElement);
+    const field = dialog.getByLabelText('Key');
+    await userEvent.type(field, 'sk-ant-wrong-key');
+    await userEvent.click(dialog.getByRole('button', { name: 'Check and add' }));
+    await expect(await dialog.findByText(/refused the credential with HTTP 401/)).toBeVisible();
+    await expect(field).toHaveValue('');
+  },
+};
+
+export const KeysAdmin: Story = {
+  name: 'Model keys, an Admin sees every member’s',
+  args: { page: 'keys', settings: loaded(SETTINGS_KEYS_ADMIN) },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText('API key · sam@acme.dev · lent to teammates')).toBeVisible();
+    await expect(canvas.queryByRole('button', { name: 'Test: Anthropic API key' })).toBeNull();
+    await expect(
+      canvas.getByRole('button', { name: 'Test: Anthropic subscription' }),
+    ).toBeVisible();
+  },
+};
+
+export const KeysViewer: Story = {
+  name: 'Model keys, a Viewer adds their own',
+  globals: { colorScheme: 'dark' },
+  args: {
+    page: 'keys',
+    pages: ['keys'],
+    accountName: 'Theo Grant',
+    readOnly: true,
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const nav = within(canvas.getByRole('navigation', { name: 'Settings' }));
+    await expect(nav.getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Model keys',
+    ]);
+    await expect(canvas.queryByText(/Only Admins can change settings/)).toBeNull();
+    await expect(canvas.getByRole('button', { name: 'Add a model key' })).toBeVisible();
+  },
+};
+
+export const KeysFailed: Story = {
+  name: 'Model keys, load failed',
+  args: { page: 'keys', settings: loaded(SETTINGS_KEYS_FAILED) },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('heading', { name: 'Keys didn’t load' })).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Try again' }));
+    await expect(args.onRetry).toHaveBeenCalledTimes(1);
+  },
+};
+
+export const Pause: Story = {
+  name: 'Pause new work, confirm',
+  args: { page: 'pause', initialDialog: { kind: 'pause' } },
+  play: async ({ args, canvasElement }) => {
+    const dialog = await dialogOf(canvasElement);
+    await userEvent.type(
+      dialog.getByRole('textbox', { name: 'Why (optional)' }),
+      'Moving the database tonight',
+    );
+    await userEvent.click(dialog.getByRole('button', { name: 'Pause new work' }));
+    await expect(args.onPause).toHaveBeenCalledWith('Moving the database tonight');
+  },
+};
+
+export const Paused: Story = {
+  name: 'New work paused',
+  globals: { colorScheme: 'dark' },
+  args: { page: 'pause', settings: loaded(SETTINGS_PAUSED) },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('button', { name: /Pause new work.*paused/ })).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Resume' }));
+    await expect(args.onResume).toHaveBeenCalledTimes(1);
+  },
+};
+
+export const Checks: Story = {
+  name: 'General, checks to look at',
+  args: { page: 'general', settings: loaded(SETTINGS_CHECKS) },
+  play: async ({ canvasElement }) => {
+    const checks = within(within(canvasElement).getByRole('region', { name: 'Checks' }));
+    await expect(checks.getByText('12 to look at')).toBeVisible();
+    await userEvent.click(checks.getByRole('button', { name: 'Show 12, Projects' }));
+    await expect(checks.getByText('10 of 12')).toBeVisible();
+    await expect(checks.queryByText(/projects\/admin/)).toBeNull();
+    await userEvent.click(checks.getByRole('button', { name: 'Load more' }));
+    await expect(checks.getByText(/projects\/admin/)).toBeVisible();
+    await expect(checks.queryByText('10 of 12')).toBeNull();
+    await expect(checks.getByText('6 passed · 2 skipped')).toBeVisible();
+    await expect(checks.queryByText(/EDGAR_URL not set/)).toBeNull();
+    await userEvent.click(checks.getByRole('button', { name: 'Show 8, Environment' }));
+    await expect(checks.getByText('EDGAR_URL not set')).toBeVisible();
+    await expect(checks.getByRole('button', { name: 'Hide, Environment' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+  },
+};
+
+export const Viewer: Story = {
+  name: 'Viewer, read only',
+  args: {
+    page: 'budgets',
+    accountName: 'Theo Grant',
+    readOnly: true,
+    settings: loaded(SETTINGS_VIEWER),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText(/Only Admins can change settings/)).toBeVisible();
+    await expect(canvas.queryByRole('textbox')).toBeNull();
+    await expect(canvas.getByText('$150')).toBeVisible();
+  },
+};
+
+export const Loading: Story = {
+  globals: { colorScheme: 'dark' },
+  args: { settings: { state: 'loading' } },
+  play: async ({ canvasElement }) => {
+    await expect(
+      within(canvasElement).getByRole('status', { name: 'Loading settings' }),
+    ).toBeVisible();
+  },
+};
+
+export const LoadFailed: Story = {
+  name: 'Load failed',
+  args: { settings: { state: 'loaded', result: { ok: false, error: 'unavailable' } } },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('heading', { name: 'Settings didn’t load' })).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Try again' }));
+    await expect(args.onRetry).toHaveBeenCalledTimes(1);
+  },
+};
+
+export const Narrow: Story = {
+  name: 'Narrow window, 1180',
+  globals: { colorScheme: 'dark' },
+  args: { page: 'members' },
+  decorators: [
+    (Story) => (
+      <div style={{ width: 1180 }}>
+        <Story />
+      </div>
+    ),
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await waitFor(() =>
+      expect(canvas.queryByRole('columnheader', { name: 'Added by' })).toBeNull(),
+    );
+    await expect(canvas.getByRole('columnheader', { name: 'Role' })).toBeVisible();
+  },
+};

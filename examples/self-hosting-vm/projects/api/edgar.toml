@@ -1,0 +1,13 @@
+[project]
+name = "api"
+
+[[repositories]]
+url = "https://github.com/acme/api"
+
+[[feeders]]
+mount = "linear"
+workflow = "card.to-pr"
+
+[[checks]]
+name = "unit-tests"
+run = "bun test"

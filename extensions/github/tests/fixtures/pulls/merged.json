@@ -1,0 +1,39 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "etag": "\"e7a83e8858c74f6922ed2e3809eeb2ec995ae681d1eb9faf8f66dd84e929256f\"",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4961",
+    "x-ratelimit-reset": "1795840320",
+    "x-ratelimit-resource": "core",
+    "x-github-api-version-selected": "2022-11-28"
+  },
+  "body": {
+    "url": "https://api.github.com/repos/octocat/Spoon-Knife/pulls/2677",
+    "id": 19323754,
+    "node_id": "MDExOlB1bGxSZXF1ZXN0MTkzMjM3NTQ=",
+    "html_url": "https://github.com/octocat/Spoon-Knife/pull/2677",
+    "number": 2677,
+    "state": "closed",
+    "locked": false,
+    "title": "Fix the stylesheet",
+    "user": {
+      "login": "example-user",
+      "id": 1000001,
+      "node_id": "MDQ6VXNlcjEwMDAwMDE=",
+      "avatar_url": "https://avatars.githubusercontent.com/u/1000001?v=4",
+      "html_url": "https://github.com/example-user",
+      "type": "User",
+      "site_admin": false
+    },
+    "body": "Small change, please review.",
+    "created_at": "2014-08-05T05:56:05Z",
+    "updated_at": "2026-11-26T18:26:48Z",
+    "closed_at": "2021-01-07T12:04:20Z",
+    "merged_at": "2021-01-07T12:04:20Z",
+    "merge_commit_sha": "d0dd1f61b33d64e29d8bc1372a94ef6a2fee76a9",
+    "draft": false,
+    "merged": true
+  }
+}

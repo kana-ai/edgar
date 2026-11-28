@@ -1,0 +1,175 @@
+import { describe, expect, test } from 'bun:test';
+import { marker, operationId, Secret } from '@edgar/core';
+import { recordId, skewMilliseconds } from '../../src/issues/find';
+import { linearTracker } from '../../src/issues/write';
+import { answer, captured, fixture, owed, replay } from '../fixtures/replay';
+
+const signal = new AbortController().signal;
+
+const operation = operationId('row-1', 1);
+
+/**
+ * Builds a tracker over a fake fetcher.
+ * @param answers The fetcher's answers.
+ * @returns The tracker and what it sent.
+ */
+function trackerWith(answers: readonly (Response | Error)[]) {
+  const fake = replay(answers);
+  return {
+    tracker: linearTracker({
+      environment: { LINEAR_API_KEY: new Secret('lin_api_key') },
+      fetch: fake.fetch,
+    }),
+    sent: fake.sent,
+  };
+}
+
+describe('recordId', () => {
+  test('derives the same version 4 UUID from the same operation id', () => {
+    expect(recordId(operation)).toBe(recordId(operation));
+    expect(recordId(operation)).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    expect(recordId(operation)).not.toBe(recordId(operationId('row-1', 2)));
+  });
+});
+
+describe('linearTracker.find', () => {
+  test('says a comment is absent when no comment since the write was queued carries it', async () => {
+    const { tracker, sent } = trackerWith([await fixture('comments')]);
+    const result = await tracker.find(owed(`comment:${operation}`, 'x'), signal);
+    expect(result).toEqual({ ok: true, value: 'absent' });
+    const since = new Date(Date.parse('2026-11-20T10:00:00.000Z') - skewMilliseconds).toISOString();
+    expect(sent[0]?.body).toMatchObject({
+      variables: { since, comment: recordId(operation), marker: marker(operation) },
+    });
+  });
+
+  test('says a comment is present when one carries the marker', async () => {
+    const body = JSON.stringify((await captured('comments')).body).replace(
+      'Looks good, thanks.',
+      `Done.\\n\\n${marker(operation)}`,
+    );
+    const { tracker } = trackerWith([answer(200, JSON.parse(body))]);
+    expect(await tracker.find(owed(`comment:${operation}`, 'x'), signal)).toEqual({
+      ok: true,
+      value: 'present',
+    });
+  });
+
+  test.each([
+    [true, 'present'],
+    [false, 'absent'],
+  ] as const)(
+    'counts a marker only on a comment by the key user, isMe %p: %s',
+    async (isMe, expected) => {
+      const found = answer(200, {
+        data: {
+          issue: {
+            comments: {
+              nodes: [{ id: 'c-1', body: `Done.\n\n${marker(operation)}`, user: { isMe } }],
+            },
+          },
+        },
+      });
+      const { tracker, sent } = trackerWith([found]);
+      expect(await tracker.find(owed(`comment:${operation}`, 'x'), signal)).toEqual({
+        ok: true,
+        value: expected,
+      });
+      expect(JSON.stringify(sent[0]?.body)).toContain('isMe: { eq: true }');
+    },
+  );
+
+  test('says a comment is present when one has the derived record id', async () => {
+    const found = answer(200, {
+      data: {
+        issue: { comments: { nodes: [{ id: recordId(operation), body: 'Done.', user: null }] } },
+      },
+    });
+    const { tracker } = trackerWith([found]);
+    expect(await tracker.find(owed(`comment:${operation}`, 'x'), signal)).toEqual({
+      ok: true,
+      value: 'present',
+    });
+  });
+
+  test('passes a failed read-back through', async () => {
+    const { tracker } = trackerWith([await fixture('errors/limited')]);
+    const result = await tracker.find(owed(`comment:${operation}`, 'x'), signal);
+    expect(result).toMatchObject({ ok: false, error: { code: 'error_linear_rate_limited' } });
+  });
+
+  test('maps a read-back answer of the wrong shape to a bad answer', async () => {
+    const { tracker } = trackerWith([answer(200, { data: { issue: null } })]);
+    const result = await tracker.find(owed('status', 'Done'), signal);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: 'error_linear_bad_answer', operation: 'find.status' },
+    });
+  });
+
+  test.each([
+    ['done', 'present'],
+    ['In Progress', 'absent'],
+  ] as const)('compares the status with %s: %s', async (name, expected) => {
+    const { tracker } = trackerWith([
+      answer(200, { data: { issue: { state: { name: 'Done' } } } }),
+    ]);
+    expect(await tracker.find(owed('status', name), signal)).toEqual({ ok: true, value: expected });
+  });
+
+  test.each([
+    ['["bug","edgar"]', 'present'],
+    ['["edgar"]', 'absent'],
+  ] as const)('compares the labels with %s: %s', async (desired, expected) => {
+    const labels = answer(200, {
+      data: { issue: { labels: { nodes: [{ name: 'edgar' }, { name: 'bug' }] } } },
+    });
+    const { tracker } = trackerWith([labels]);
+    expect(await tracker.find(owed('labels', desired), signal)).toEqual({
+      ok: true,
+      value: expected,
+    });
+  });
+
+  test('refuses to read back labels that are not a JSON array', async () => {
+    const { tracker, sent } = trackerWith([]);
+    expect(await tracker.find(owed('labels', '{}'), signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_linear_desired_invalid' },
+    });
+    expect(sent).toHaveLength(0);
+  });
+
+  test.each([
+    [[{ id: 'r-9', emoji: 'eyes', user: { id: 'me' } }], 'present'],
+    [[{ id: 'r-9', emoji: 'eyes', user: { id: 'someone' } }], 'absent'],
+    [[{ id: recordId(operationId('row-1', 1)), emoji: 'eyes', user: null }], 'present'],
+  ] as const)('finds the seen reaction in %j: %s', async (reactions, expected) => {
+    const seen = answer(200, { data: { viewer: { id: 'me' }, issue: { reactions } } });
+    const { tracker } = trackerWith([seen]);
+    expect(await tracker.find(owed('reaction:seen', ''), signal)).toEqual({
+      ok: true,
+      value: expected,
+    });
+  });
+});
+
+describe('linearTracker.find of the assignee', () => {
+  test.each([
+    [{ id: 'me-1' }, 'present'],
+    [{ id: 'someone' }, 'absent'],
+    [null, 'absent'],
+  ] as const)('reads back assignee %j: %s', async (assignee, expected) => {
+    const found = answer(200, { data: { viewer: { id: 'me-1' }, issue: { assignee } } });
+    const { tracker, sent } = trackerWith([found]);
+    expect(await tracker.find(owed('assignee', 'self'), signal)).toEqual({
+      ok: true,
+      value: expected,
+    });
+    expect(sent[0]?.body).toMatchObject({
+      variables: { id: '5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c01' },
+    });
+  });
+});

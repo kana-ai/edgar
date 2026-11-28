@@ -1,0 +1,646 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { callKey, err, ok, type CallFailure, type StepId } from '@edgar/core';
+import { transaction, type DatabaseTransaction } from '@edgar/database';
+import { race } from '@edgar/database/harness';
+import { sql } from 'kysely';
+import { z } from 'zod';
+import { defaultRetryPolicy, type RetryPolicy } from '../../src/budget/budget';
+import {
+  defineLocalStep,
+  defineRemoteStep,
+  defineWaitStep,
+  Jump,
+  type Step,
+} from '../../src/steps/define';
+import { reap } from '../../src/scheduler/reaper';
+import { executeStep, insertStep } from '../../src/steps/execute';
+import type { Execution, StepRow } from '../../src/steps/settle';
+import { newLeaseToken, type Fence } from '../../src/store/leases';
+import { sendSignal } from '../../src/store/signals';
+import { claimRun, release, runningRun, startRun } from '../seed';
+import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
+
+const fresh: { current?: FreshDatabase } = {};
+
+/**
+ * The test database, once beforeAll made it.
+ * @returns The fresh database.
+ */
+function database(): FreshDatabase['database'] {
+  if (fresh.current === undefined) throw new Error('beforeAll did not run');
+  return fresh.current.database;
+}
+
+beforeAll(async () => {
+  fresh.current = await freshDatabase();
+});
+
+afterAll(async () => {
+  await fresh.current?.drop();
+});
+
+/**
+ * The execution of a held run.
+ * @param fence The holder's fence.
+ * @returns The execution.
+ */
+function execution(fence: Fence): Execution {
+  return {
+    database: database(),
+    fence,
+    release,
+    signal: new AbortController().signal,
+    deadline: new Date(Date.now() + 3_600_000),
+    random: () => 0.5,
+    leaseUntil: () => Date.now() + 30_000,
+  };
+}
+
+/**
+ * Creates a step row for a held run and reads it back as the executor does.
+ * @param fence The holder's fence.
+ * @param definition The step definition.
+ * @returns The step row.
+ */
+async function stepOf(fence: Fence, definition: Step<unknown, unknown>): Promise<StepRow> {
+  const inserted = await transaction(database(), (open) =>
+    insertStep(open, {
+      base: { runId: fence.runId, actor: { kind: 'holder', fence }, release },
+      definition,
+      seq: 0,
+      iteration: 0,
+      input: 'issue-7',
+    }),
+  );
+  const id: StepId = inserted.ok ? inserted.value : fail();
+  return readStep(id);
+}
+
+/**
+ * Reads a step row as the executor does.
+ * @param id The step.
+ * @returns The step row.
+ */
+async function readStep(id: StepId): Promise<StepRow> {
+  const row = await database()
+    .selectFrom('steps')
+    .select(['status', 'attempt', 'call_key', 'input'])
+    .where('id', '=', id)
+    .executeTakeFirstOrThrow();
+  return {
+    id,
+    status: row.status,
+    attempt: row.attempt,
+    callKey: row.call_key === null ? null : callKey.parse(row.call_key),
+    input: row.input,
+  };
+}
+
+/**
+ * The journal of a run, as event types.
+ * @param fence The holder's fence.
+ * @returns The event types in order.
+ */
+async function journal(fence: Fence): Promise<readonly string[]> {
+  const rows = await database()
+    .selectFrom('step_events')
+    .select('type')
+    .where('run_id', '=', fence.runId)
+    .orderBy('n')
+    .execute();
+  return rows.map((row) => row.type);
+}
+
+/**
+ * Stops a test whose setup is broken.
+ * @returns Never.
+ */
+function fail(): never {
+  throw new Error('the step could not be created');
+}
+
+const noAnswer: CallFailure = {
+  kind: 'unavailable',
+  retry: 'temporary',
+  progress: 'sent_without_answer',
+};
+
+describe('executeStep', () => {
+  test('commits the intent before the call is made', async () => {
+    const fence = await runningRun(database());
+    const seen: { status?: string; possiblySent?: boolean } = {};
+    const comment = defineRemoteStep({
+      name: 'comment',
+      stage: 0,
+      kind: 'remote',
+      delivery: 'idempotent',
+      retry: defaultRetryPolicy,
+      input: z.string(),
+      output: z.string(),
+      target: (input) => input,
+      call: async () => {
+        const row = await database()
+          .selectFrom('steps')
+          .select(['status', 'possibly_sent'])
+          .where('run_id', '=', fence.runId)
+          .executeTakeFirstOrThrow();
+        seen.status = row.status;
+        seen.possiblySent = row.possibly_sent;
+        return ok('posted');
+      },
+    });
+    const outcome = await executeStep(execution(fence), comment, await stepOf(fence, comment));
+    expect(seen).toEqual({ status: 'running', possiblySent: true });
+    expect(outcome).toEqual(ok({ step: 'succeeded', run: 'running' }));
+    expect((await journal(fence)).slice(-2)).toEqual(['step_intent', 'step_succeeded']);
+  });
+
+  test('clears possibly_sent with step_unsent when the call never left', async () => {
+    const fence = await runningRun(database());
+    const label = defineRemoteStep({
+      name: 'label',
+      stage: 0,
+      kind: 'remote',
+      delivery: 'idempotent',
+      retry: defaultRetryPolicy,
+      input: z.string(),
+      output: z.string(),
+      target: (input) => input,
+      call: async () => err({ kind: 'conflict', retry: 'temporary', progress: 'not_sent' }),
+    });
+    const row = await stepOf(fence, label);
+    const outcome = await executeStep(execution(fence), label, row);
+    const after = await database()
+      .selectFrom('steps')
+      .select(['status', 'possibly_sent', 'attempt'])
+      .where('id', '=', row.id)
+      .executeTakeFirstOrThrow();
+    expect(outcome).toEqual(ok({ step: 'pending', run: 'pending' }));
+    expect(after).toEqual({ status: 'pending', possibly_sent: false, attempt: 1 });
+    expect((await journal(fence)).slice(-3)).toEqual(['step_intent', 'step_unsent', 'step_retry']);
+  });
+
+  test('looks up a lookup step whose call got no answer, and records what the lookup found', async () => {
+    const fence = await runningRun(database());
+    const comment = defineRemoteStep({
+      name: 'comment',
+      stage: 0,
+      kind: 'remote',
+      delivery: 'lookup',
+      retry: defaultRetryPolicy,
+      input: z.string(),
+      output: z.string(),
+      target: (input) => input,
+      call: async () => err(noAnswer),
+      lookup: async () => ok('posted'),
+    });
+    const row = await stepOf(fence, comment);
+    const outcome = await executeStep(execution(fence), comment, row);
+    const after = await database()
+      .selectFrom('steps')
+      .select(['status', 'output'])
+      .where('id', '=', row.id)
+      .executeTakeFirstOrThrow();
+    expect(outcome).toEqual(ok({ step: 'succeeded', run: 'running' }));
+    expect(after).toEqual({ status: 'succeeded', output: 'posted' });
+    expect((await journal(fence)).slice(-3)).toEqual([
+      'step_intent',
+      'step_unknown',
+      'step_looked_up',
+    ]);
+  });
+
+  test('runs a local step inside its outcome commit, so a failure rolls its writes back', async () => {
+    const fence = await runningRun(database());
+    const rename = (title: string, result: 'ok' | 'fail') =>
+      defineLocalStep({
+        name: `rename-${result}`,
+        stage: 0,
+        kind: 'local',
+        input: z.string(),
+        output: z.string(),
+        run: async (context) => {
+          await context.transaction
+            .updateTable('runs')
+            .set({ title })
+            .where('id', '=', context.runId)
+            .execute();
+          return result === 'ok'
+            ? ok(title)
+            : err({ kind: 'invalid', retry: 'permanent', progress: 'refused' });
+        },
+      });
+    const failing = rename('Failed title', 'fail');
+    const failed = await executeStep(execution(fence), failing, await stepOf(fence, failing));
+    const run = await database()
+      .selectFrom('runs')
+      .select(['title', 'status'])
+      .where('id', '=', fence.runId)
+      .executeTakeFirstOrThrow();
+    expect(failed).toEqual(ok({ step: 'failed', run: 'failed' }));
+    expect(run).toEqual({ title: 'Test run', status: 'failed' });
+    expect((await journal(fence)).slice(-3)).toEqual(['step_started', 'step_failed', 'run_failed']);
+  });
+
+  test('commits a local step and its writes together', async () => {
+    const fence = await runningRun(database());
+    const rename = defineLocalStep({
+      name: 'rename',
+      stage: 0,
+      kind: 'local',
+      input: z.string(),
+      output: z.string(),
+      run: async (context, input) => {
+        await context.transaction
+          .updateTable('runs')
+          .set({ title: input })
+          .where('id', '=', context.runId)
+          .execute();
+        return ok(input);
+      },
+    });
+    const done = await executeStep(execution(fence), rename, await stepOf(fence, rename));
+    const run = await database()
+      .selectFrom('runs')
+      .select('title')
+      .where('id', '=', fence.runId)
+      .executeTakeFirstOrThrow();
+    expect(done).toEqual(ok({ step: 'succeeded', run: 'running' }));
+    expect(run.title).toBe('issue-7');
+  });
+
+  test('releases the lease and sets wake_at when a wait starts', async () => {
+    const fence = await runningRun(database());
+    const approve = defineWaitStep({
+      name: 'approve',
+      stage: 0,
+      kind: 'wait',
+      on: 'person',
+      timeoutSeconds: 600,
+      input: z.string(),
+      output: z.unknown(),
+    });
+    const waited = await executeStep(execution(fence), approve, await stepOf(fence, approve));
+    const run = await database()
+      .selectFrom('runs')
+      .select(['status', 'waiting_on', 'wake_at'])
+      .where('id', '=', fence.runId)
+      .executeTakeFirstOrThrow();
+    const lease = await database()
+      .selectFrom('leases')
+      .select('epoch')
+      .where('subject_id', '=', fence.runId)
+      .executeTakeFirst();
+    expect(waited).toEqual(ok({ step: 'waiting', run: 'waiting' }));
+    expect(run).toMatchObject({ status: 'waiting', waiting_on: 'person' });
+    expect(run.wake_at?.getTime()).toBeGreaterThan(Date.now());
+    expect(lease).toBeUndefined();
+  });
+
+  test('finishes a wait step with a signal sent before the step started', async () => {
+    const fence = await runningRun(database());
+    await transaction(database(), (open) =>
+      sendSignal(open, {
+        runId: fence.runId,
+        name: 'go',
+        dedupeKey: 'early',
+        payload: { go: true },
+        sender: { kind: 'member', id: 'someone' },
+        release,
+      }),
+    );
+    const go = defineWaitStep({
+      name: 'go-ahead',
+      stage: 0,
+      kind: 'wait',
+      on: 'signal',
+      signal: 'go',
+      timeoutSeconds: 600,
+      input: z.string(),
+      output: z.unknown(),
+    });
+    const row = await stepOf(fence, go);
+    const outcome = await executeStep(execution(fence), go, row);
+    const after = await database()
+      .selectFrom('steps')
+      .select(['status', 'output'])
+      .where('id', '=', row.id)
+      .executeTakeFirstOrThrow();
+    expect(outcome).toEqual(ok({ step: 'succeeded', run: 'running' }));
+    expect(after).toEqual({ status: 'succeeded', output: { go: true } });
+  });
+
+  test('refuses a kept signal its wait cannot read and keeps waiting, then takes a readable answer under the same dedupe key', async () => {
+    const fence = await runningRun(database());
+    const answer = (payload: { readonly [key: string]: string }) =>
+      transaction(database(), (open) =>
+        sendSignal(open, {
+          runId: fence.runId,
+          name: 'blocked',
+          dedupeKey: 'question:blocked',
+          payload,
+          sender: { kind: 'member', id: 'someone' },
+          release,
+        }),
+      );
+    await answer({ text: 'Use GO 1.27.2 instead' });
+    const blocked = defineWaitStep({
+      name: 'blocked',
+      stage: 0,
+      kind: 'wait',
+      on: 'person',
+      timeoutSeconds: null,
+      input: z.string(),
+      output: z.strictObject({ answer: z.enum(['one_more_round', 'stop']) }),
+    });
+    const row = await stepOf(fence, blocked);
+    const waited = await executeStep(execution(fence), blocked, row);
+    const signals = () =>
+      database()
+        .selectFrom('signals')
+        .select(['status', 'consumed_by'])
+        .where('run_id', '=', fence.runId)
+        .orderBy('created_at')
+        .execute();
+    const run = () =>
+      database()
+        .selectFrom('runs')
+        .select(['status', 'failure'])
+        .where('id', '=', fence.runId)
+        .executeTakeFirstOrThrow();
+    expect(waited).toEqual(ok({ step: 'waiting', run: 'waiting' }));
+    expect(await run()).toEqual({ status: 'waiting', failure: null });
+    expect(await signals()).toEqual([{ status: 'refused', consumed_by: null }]);
+    expect(await answer({ answer: 'one_more_round' })).toMatchObject({
+      ok: true,
+      value: { repeated: false },
+    });
+    expect((await run()).status).toBe('pending');
+    const again = await claimRun(database(), fence.runId);
+    await startRun(database(), again);
+    const taken = await executeStep(execution(again), blocked, await readStep(row.id));
+    const step = await database()
+      .selectFrom('steps')
+      .select(['status', 'output'])
+      .where('id', '=', row.id)
+      .executeTakeFirstOrThrow();
+    expect(taken).toEqual(ok({ step: 'succeeded', run: 'running' }));
+    expect(step).toEqual({ status: 'succeeded', output: { answer: 'one_more_round' } });
+    expect(await signals()).toEqual([
+      { status: 'refused', consumed_by: null },
+      { status: 'consumed', consumed_by: row.id },
+    ]);
+  });
+
+  test('never calls a lookup step once the lease ran out under a stopped holder', async () => {
+    const fence = await runningRun(database());
+    const calls: string[] = [];
+    const comment = defineRemoteStep({
+      name: 'late-comment',
+      stage: 0,
+      kind: 'remote',
+      delivery: 'lookup',
+      retry: defaultRetryPolicy,
+      input: z.string(),
+      output: z.string(),
+      target: (input) => input,
+      call: async () => {
+        calls.push('call');
+        return ok('posted');
+      },
+      lookup: async () => {
+        calls.push('lookup');
+        return ok('absent');
+      },
+    });
+    const stopped = { ...execution(fence), leaseUntil: () => Date.now() - 1 };
+    const outcome = await executeStep(stopped, comment, await stepOf(fence, comment));
+    expect(outcome).toMatchObject({ ok: false, error: { code: 'error_lease_lost' } });
+    expect(calls).toEqual([]);
+  });
+
+  test('fails a lookup step whose effect is absent once it has no attempt left', async () => {
+    const fence = await runningRun(database());
+    const once = defineRemoteStep({
+      name: 'once',
+      stage: 0,
+      kind: 'remote',
+      delivery: 'lookup',
+      retry: { attempts: 1, baseSeconds: 1, capSeconds: 1 },
+      input: z.string(),
+      output: z.string(),
+      target: (input) => input,
+      call: async () => err(noAnswer),
+      lookup: async () => ok('absent'),
+    });
+    const outcome = await executeStep(execution(fence), once, await stepOf(fence, once));
+    expect(outcome).toEqual(ok({ step: 'failed', run: 'failed' }));
+  });
+
+  test('refuses to create a step for a holder whose fence is stale', async () => {
+    const fence = await runningRun(database());
+    const forged = { ...fence, token: newLeaseToken() };
+    const rename = defineLocalStep({
+      name: 'forged',
+      stage: 0,
+      kind: 'local',
+      input: z.string(),
+      output: z.string(),
+      run: async (_context, input) => ok(input),
+    });
+    const inserted = await transaction(database(), (open) =>
+      insertStep(open, {
+        base: { runId: fence.runId, actor: { kind: 'holder', fence: forged }, release },
+        definition: rename,
+        seq: 0,
+        iteration: 0,
+        input: 'x',
+      }),
+    );
+    const rows = await database()
+      .selectFrom('steps')
+      .select('id')
+      .where('run_id', '=', fence.runId)
+      .execute();
+    expect(inserted).toMatchObject({ ok: false, error: { code: 'error_run_moved' } });
+    expect(rows).toEqual([]);
+  });
+
+  test('refuses the intent of a remote step once a cancel was asked, and never calls it', async () => {
+    const fence = await runningRun(database());
+    const calls: string[] = [];
+    const comment = defineRemoteStep({
+      name: 'asked-to-stop',
+      stage: 0,
+      kind: 'remote',
+      delivery: 'idempotent',
+      retry: defaultRetryPolicy,
+      input: z.string(),
+      output: z.string(),
+      target: (input) => input,
+      call: async () => {
+        calls.push('call');
+        return ok('posted');
+      },
+    });
+    const row = await stepOf(fence, comment);
+    await database()
+      .updateTable('runs')
+      .set({ cancel_requested_at: new Date() })
+      .where('id', '=', fence.runId)
+      .execute();
+    const outcome = await executeStep(execution(fence), comment, row);
+    expect(outcome).toMatchObject({ ok: false, error: { code: 'error_run_cancel_requested' } });
+    expect(calls).toEqual([]);
+  });
+
+  test('requeues the run after a temporary lookup failure, with the step left unknown', async () => {
+    const fence = await runningRun(database());
+    const step = lookupStep('lookup-requeue', defaultRetryPolicy, noAnswer);
+    const outcome = await executeStep(execution(fence), step, await stepOf(fence, step));
+    const run = await database()
+      .selectFrom('runs')
+      .select(['status', 'ready_at'])
+      .where('id', '=', fence.runId)
+      .executeTakeFirstOrThrow();
+    expect(outcome).toEqual(ok({ step: 'unknown', run: 'pending' }));
+    expect(run.status).toBe('pending');
+    expect(run.ready_at.getTime()).toBeGreaterThan(Date.now());
+    expect((await journal(fence)).at(-1)).toBe('run_requeued');
+  });
+
+  test('parks the run for a person once its lookups are spent or its deadline is near', async () => {
+    const spentFence = await runningRun(database());
+    const spent = lookupStep(
+      'lookup-spent',
+      { attempts: 1, baseSeconds: 1, capSeconds: 1 },
+      noAnswer,
+    );
+    const lateFence = await runningRun(database());
+    const late = lookupStep('lookup-late', defaultRetryPolicy, noAnswer);
+    const outcomes = [
+      await executeStep(execution(spentFence), spent, await stepOf(spentFence, spent)),
+      await executeStep(
+        { ...execution(lateFence), deadline: new Date(Date.now() + 100) },
+        late,
+        await stepOf(lateFence, late),
+      ),
+    ];
+    const runs = await database()
+      .selectFrom('runs')
+      .select(['status', 'park_reason'])
+      .where('id', 'in', [spentFence.runId, lateFence.runId])
+      .execute();
+    expect(outcomes).toEqual([
+      ok({ step: 'unknown', run: 'parked' }),
+      ok({ step: 'unknown', run: 'parked' }),
+    ]);
+    expect(runs).toEqual([
+      { status: 'parked', park_reason: 'outcome_unknown' },
+      { status: 'parked', park_reason: 'outcome_unknown' },
+    ]);
+  });
+
+  test('parks the run at once when the lookup fails for good', async () => {
+    const fence = await runningRun(database());
+    const step = lookupStep('lookup-permanent', defaultRetryPolicy, {
+      kind: 'unavailable',
+      retry: 'permanent',
+      progress: 'refused',
+    });
+    const outcome = await executeStep(execution(fence), step, await stepOf(fence, step));
+    expect(outcome).toEqual(ok({ step: 'unknown', run: 'parked' }));
+    expect((await journal(fence)).at(-1)).toBe('run_parked');
+  });
+});
+
+/**
+ * A lookup step whose call gets no answer and whose lookup fails.
+ * @param name The step's name.
+ * @param retry Its retry policy.
+ * @param failure What its lookup returns.
+ * @returns The step.
+ */
+function lookupStep(
+  name: string,
+  retry: RetryPolicy,
+  failure: CallFailure,
+): Step<unknown, unknown> {
+  return defineRemoteStep({
+    name,
+    stage: 0,
+    kind: 'remote',
+    delivery: 'lookup',
+    retry,
+    input: z.string(),
+    output: z.string(),
+    target: (input) => input,
+    call: async () => err(noAnswer),
+    lookup: async () => err(failure),
+  });
+}
+
+/**
+ * Hands a held run to a new holder, as a reaper and a claim do after its lease lapsed.
+ * @param fence The old holder's fence.
+ * @returns The new holder's fence.
+ */
+async function takeOver(fence: Fence): Promise<Fence> {
+  await database()
+    .updateTable('leases')
+    .set({ expires_at: sql<Date>`now() - interval '1 second'` })
+    .where('subject_id', '=', fence.runId)
+    .execute();
+  const reaped = await reap(database(), { release, limit: 50, random: () => 0.5 });
+  if (!reaped.ok) throw new Error('the reaper failed', { cause: reaped.error });
+  await database()
+    .updateTable('runs')
+    .set({ ready_at: sql<Date>`now()` })
+    .where('id', '=', fence.runId)
+    .execute();
+  const taken = await claimRun(database(), fence.runId);
+  await startRun(database(), taken);
+  return taken;
+}
+
+describe('a looped step', () => {
+  test('lets only the current holder of two racing ones create its next iteration', async () => {
+    const fence = await runningRun(database());
+    const review = defineLocalStep({
+      name: 'review',
+      stage: 0,
+      kind: 'local',
+      jumps: ['review'],
+      input: z.string(),
+      output: z.string(),
+      run: async (_context, input) => ok(new Jump('review', input)),
+    });
+    const first = await executeStep(execution(fence), review, await stepOf(fence, review));
+    const taken = await takeOver(fence);
+    const insert =
+      (holder: Fence) => async (open: DatabaseTransaction, meet: () => Promise<void>) => {
+        await meet();
+        return insertStep(open, {
+          base: { runId: holder.runId, actor: { kind: 'holder', fence: holder }, release },
+          definition: review,
+          seq: 1,
+          iteration: 1,
+          input: 'issue-7',
+        });
+      };
+    const [stale, current] = await race(database(), insert(fence), insert(taken));
+    const rows = await database()
+      .selectFrom('steps')
+      .select(['iteration', 'jump_to'])
+      .where('run_id', '=', fence.runId)
+      .orderBy('seq')
+      .execute();
+    expect(first).toEqual(ok({ step: 'succeeded', run: 'running' }));
+    expect(stale).toMatchObject({ ok: false, error: { code: 'error_run_moved' } });
+    expect(current.ok).toBe(true);
+    expect(rows).toEqual([
+      { iteration: 0, jump_to: 'review' },
+      { iteration: 1, jump_to: null },
+    ]);
+  });
+});

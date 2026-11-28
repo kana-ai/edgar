@@ -1,0 +1,46 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4990",
+    "x-ratelimit-reset": "1795840320",
+    "x-ratelimit-resource": "core",
+    "x-github-api-version-selected": "2022-11-28"
+  },
+  "body": {
+    "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+    "node_id": "C_kwDOABCDEF",
+    "url": "https://api.github.com/repos/octo/example/git/commits/6dcb09b5b57875f334f61aebed695e2e4193db5e",
+    "html_url": "https://github.com/octo/example/commit/6dcb09b5b57875f334f61aebed695e2e4193db5e",
+    "author": {
+      "name": "Example Bot",
+      "email": "bot@example.com",
+      "date": "2026-11-20T10:00:00Z"
+    },
+    "committer": {
+      "name": "Example Bot",
+      "email": "bot@example.com",
+      "date": "2026-11-20T10:00:00Z"
+    },
+    "tree": {
+      "sha": "9fb037999f264ba9a7fc6274d15fa3ae2ab98312",
+      "url": "https://api.github.com/repos/octo/example/git/trees/9fb037999f264ba9a7fc6274d15fa3ae2ab98312"
+    },
+    "message": "Start the greeting",
+    "parents": [
+      {
+        "sha": "aa218f56b14c9653891f9e74264a383fa43fefbd",
+        "url": "https://api.github.com/repos/octo/example/git/commits/aa218f56b14c9653891f9e74264a383fa43fefbd",
+        "html_url": "https://github.com/octo/example/commit/aa218f56b14c9653891f9e74264a383fa43fefbd"
+      }
+    ],
+    "verification": {
+      "verified": false,
+      "reason": "unsigned",
+      "signature": null,
+      "payload": null,
+      "verified_at": null
+    }
+  }
+}

@@ -1,0 +1,35 @@
+name: Bug
+description: Something in EDGAR does not work as the docs say.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search open issues first. Do not report a security problem here: follow SECURITY.md.
+        Remove tokens, hosts, and private card or log text from everything you paste.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: The commands or actions that show the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected and what happened
+      description: Paste the error code and its fix line if EDGAR printed one.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release, such as v0.1.0, or the commit you run.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system, Bun version, and the extensions and runtime you mount.

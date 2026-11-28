@@ -1,0 +1,231 @@
+import { routes } from '@edgar/contracts';
+import { jsonb } from '@edgar/database';
+import { freshDatabase } from '@edgar/database/harness';
+import { afterAll, describe, expect, test } from 'bun:test';
+import { createQuestionsAnswer } from '../../src/handlers/answers';
+import { contextOf, seedProject, seedRun, seedStep } from './seed';
+
+const fresh = await freshDatabase();
+const database = fresh.database;
+
+afterAll(async () => {
+  await fresh.drop();
+});
+
+const answer = createQuestionsAnswer({ database, release: 'test-release' });
+const alpha = await seedProject(database, 'alpha');
+const beta = await seedProject(database, 'beta');
+const operator = await contextOf('operator@example.com', {
+  default_role: 'none',
+  grants: [{ email: 'operator@example.com', role: 'operator', project: 'alpha' }],
+});
+const viewer = await contextOf('viewer@example.com', {
+  default_role: 'none',
+  grants: [{ email: 'viewer@example.com', role: 'viewer', project: 'alpha' }],
+});
+
+/**
+ * Seeds a run that waits on a person at a question step.
+ * @param project The project id.
+ * @returns The run and question ids.
+ */
+async function asking(project: string) {
+  const run = await seedRun(database, project, {
+    status: 'waiting',
+    waiting_on: 'person',
+    started_at: new Date(),
+  });
+  await database.updateTable('runs').set({ wait_signal: 'review' }).where('id', '=', run).execute();
+  const question = await seedStep(database, run, {
+    name: 'ask',
+    seq: 0,
+    stage: 0,
+    kind: 'wait',
+    status: 'waiting',
+    started_at: new Date(),
+  });
+  return { run, question };
+}
+
+/**
+ * Seeds a card.to-pr run that waits on a person at one of its waits, with the question that wait asked.
+ * @param waitStep The wait step.
+ * @param options The options the question offers.
+ * @returns The run and question ids.
+ */
+async function cardAsking(waitStep: string, options: readonly string[]) {
+  const run = await seedRun(database, alpha, {
+    status: 'waiting',
+    waiting_on: 'person',
+    started_at: new Date(),
+  });
+  await database
+    .updateTable('runs')
+    .set({ workflow: 'card.to-pr', wait_signal: waitStep })
+    .where('id', '=', run)
+    .execute();
+  const question = await seedStep(database, run, {
+    name: waitStep,
+    seq: 0,
+    stage: 4,
+    kind: 'wait',
+    status: 'waiting',
+    started_at: new Date(),
+  });
+  await database
+    .insertInto('questions')
+    .values({
+      run_id: run,
+      wait_step: waitStep,
+      prompt: 'Should I try one more round, or stop?',
+      options: jsonb(options.map((optionId) => ({ optionId, label: optionId.replace('_', ' ') }))),
+    })
+    .execute();
+  return { run, question };
+}
+
+/**
+ * Reads the payloads of a run's kept signals.
+ * @param run The run.
+ * @returns The payloads, oldest first.
+ */
+async function payloads(run: string) {
+  const rows = await database
+    .selectFrom('signals')
+    .select('payload')
+    .where('run_id', '=', run)
+    .orderBy('created_at')
+    .execute();
+  return rows.map((row) => row.payload);
+}
+
+describe('questionsAnswer', () => {
+  test('keeps an instruction alone on a wait that can go on, and an option with an instruction beside it', async () => {
+    const blocked = await cardAsking('blocked', ['one_more_round', 'stop']);
+    const alone = await answer(
+      routes.questionsAnswer.input.parse({
+        questionId: blocked.question,
+        text: 'Use GO 1.27.2 instead',
+      }),
+      operator,
+    );
+    const park = await cardAsking('park', ['one_more_round', 'ship', 'stop']);
+    const beside = await answer(
+      routes.questionsAnswer.input.parse({
+        questionId: park.question,
+        optionId: 'one_more_round',
+        text: 'Keep the public API',
+      }),
+      operator,
+    );
+    expect([alone.ok, beside.ok]).toEqual([true, true]);
+    expect(await payloads(blocked.run)).toEqual([{ text: 'Use GO 1.27.2 instead' }]);
+    expect(await payloads(park.run)).toEqual([
+      { answer: 'one_more_round', text: 'Keep the public API' },
+    ]);
+  });
+
+  test('refuses an answer the waiting step cannot read, naming the options, and keeps nothing', async () => {
+    const { run, question } = await cardAsking('hold', ['ship', 'stop']);
+    const refused = await answer(
+      routes.questionsAnswer.input.parse({ questionId: question, text: 'Open it anyway' }),
+      operator,
+    );
+    const status = await database
+      .selectFrom('runs')
+      .select('status')
+      .where('id', '=', run)
+      .executeTakeFirstOrThrow();
+    expect(refused.ok ? 'ok' : [refused.error.code, refused.error.kind]).toEqual([
+      'error_answer_unreadable',
+      'invalid',
+    ]);
+    expect(refused.ok ? '' : refused.error.message).toContain('"ship", "stop"');
+    expect(await payloads(run)).toEqual([]);
+    expect(status.status).toBe('waiting');
+    const shipped = await answer(
+      routes.questionsAnswer.input.parse({ questionId: question, optionId: 'ship', text: 'Fine' }),
+      operator,
+    );
+    expect(shipped.ok).toBe(true);
+    expect(await payloads(run)).toEqual([{ answer: 'ship', text: 'Fine' }]);
+  });
+
+  test('answers with a signal on the wait signal, which wakes the run', async () => {
+    const { run, question } = await asking(alpha);
+    const input = routes.questionsAnswer.input.parse({ questionId: question, optionId: 'ship' });
+    const done = await answer(input, operator);
+    const after = await database
+      .selectFrom('runs')
+      .select(['status', 'event_count'])
+      .where('id', '=', run)
+      .executeTakeFirstOrThrow();
+    const signals = await database
+      .selectFrom('signals')
+      .select(['name', 'dedupe_key', 'payload'])
+      .where('run_id', '=', run)
+      .execute();
+    expect(done).toEqual({ ok: true, value: { runId: run, version: after.event_count } });
+    expect(after.status).toBe('pending');
+    expect(signals).toEqual([
+      { name: 'review', dedupe_key: `question:${question}`, payload: { answer: 'ship' } },
+    ]);
+  });
+
+  test('refuses an option the question does not offer, then takes one it does', async () => {
+    const { run, question } = await asking(alpha);
+    await database
+      .insertInto('questions')
+      .values({
+        run_id: run,
+        wait_step: 'ask',
+        prompt: 'Ship it?',
+        options: jsonb([{ optionId: 'ship', label: 'Ship' }]),
+      })
+      .execute();
+    const pick = (optionId: string) =>
+      answer(routes.questionsAnswer.input.parse({ questionId: question, optionId }), operator);
+    const refused = await pick('stop');
+    const kept = await database
+      .selectFrom('signals')
+      .select('id')
+      .where('run_id', '=', run)
+      .execute();
+    expect([refused.ok ? 'ok' : refused.error.code, kept.length]).toEqual([
+      'error_answer_option_unknown',
+      0,
+    ]);
+    expect((await pick('ship')).ok).toBe(true);
+  });
+
+  test('refuses an answered question, a viewer, an unknown question and a hidden one', async () => {
+    const open = await asking(alpha);
+    const hidden = await asking(beta);
+    const text = (questionId: string) =>
+      routes.questionsAnswer.input.parse({ questionId, text: 'Go ahead.' });
+    const earlier = await seedStep(database, open.run, {
+      name: 'earlier',
+      seq: 1,
+      stage: 0,
+      kind: 'wait',
+      status: 'succeeded',
+      started_at: new Date(),
+      finished_at: new Date(),
+    });
+    const passed = await answer(text(earlier), operator);
+    await answer(text(open.question), operator);
+    const refused = [
+      await answer(text(open.question), operator),
+      await answer(text((await asking(alpha)).question), viewer),
+      await answer(text(crypto.randomUUID()), operator),
+      await answer(text(hidden.question), operator),
+    ];
+    expect([passed, ...refused].map((result) => (result.ok ? 'ok' : result.error.code))).toEqual([
+      'error_question_closed',
+      'error_question_closed',
+      'error_access_denied',
+      'error_question_not_found',
+      'error_question_not_found',
+    ]);
+  });
+});

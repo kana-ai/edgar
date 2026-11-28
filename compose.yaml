@@ -1,0 +1,23 @@
+name: edgar
+
+services:
+  database:
+    image: paradedb/paradedb:0.27.0-pg18@sha256:37607fa963841e46b8a2461faf4fe3535dce9bb8019bc2dde7f207729d571ca3
+    init: true
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: edgar
+      POSTGRES_PASSWORD: ${EDGAR_DATABASE_PASSWORD:-edgar}
+      POSTGRES_DB: edgar
+    ports:
+      - 127.0.0.1:54329:5432
+    volumes:
+      - database:/var/lib/postgresql
+    healthcheck:
+      test: [CMD-SHELL, exec pg_isready -h 127.0.0.1 -U edgar -d edgar -t 2]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  database:

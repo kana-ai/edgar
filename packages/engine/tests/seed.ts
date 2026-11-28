@@ -1,0 +1,202 @@
+import {
+  microUsd,
+  ok,
+  projectId,
+  stepId,
+  workerId,
+  type ProjectId,
+  type RunId,
+  type StepId,
+  type WorkerId,
+} from '@edgar/core';
+import { transaction, type Database, type StepsTable } from '@edgar/database';
+import { sql, type Insertable } from 'kysely';
+import { commit } from '../src/store/guard';
+import type { Fence } from '../src/store/leases';
+import { z } from 'zod';
+import { claimRuns, type ClaimedRun } from '../src/store/claim';
+import { createRun } from '../src/store/runs';
+import { defineLocalStep, defineWorkflow, type Workflow } from '../src/steps/define';
+
+/** The release every test writes as. */
+export const release = 'test-release';
+
+const workflow = defineWorkflow({
+  name: 'test.flow',
+  steps: [
+    defineLocalStep({
+      name: 'prepare',
+      stage: 0,
+      kind: 'local',
+      input: z.unknown(),
+      output: z.unknown(),
+      run: async () => ok(null),
+    }),
+  ],
+});
+
+/**
+ * The workflow test runs are created with.
+ * @returns The checked test workflow.
+ */
+export function testWorkflow(): Workflow {
+  if (!workflow.ok) throw new Error('the test workflow is invalid');
+  return workflow.value;
+}
+
+/**
+ * Inserts a project with a unique slug.
+ * @param database The test database.
+ * @returns The project id.
+ */
+export async function seedProject(database: Database): Promise<ProjectId> {
+  const slug = `project-${crypto.randomUUID().slice(0, 8)}`;
+  const row = await database
+    .insertInto('projects')
+    .values({ slug, name: slug, path: `projects/${slug}`, config_digest: 'digest' })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return projectId.parse(row.id);
+}
+
+/**
+ * Inserts a worker row.
+ * @param database The test database.
+ * @returns The worker id.
+ */
+export async function seedWorker(database: Database): Promise<WorkerId> {
+  const row = await database
+    .insertInto('workers')
+    .values({ release, pid: 1, slots: 4 })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return workerId.parse(row.id);
+}
+
+/**
+ * Creates a pending run of the test workflow.
+ * @param database The test database.
+ * @param project The project.
+ * @param triggerKey The trigger key, unique per project unless the test wants a repeat.
+ * @returns The run id.
+ */
+export async function seedRun(
+  database: Database,
+  project: ProjectId,
+  triggerKey: string = crypto.randomUUID(),
+): Promise<RunId> {
+  const created = await transaction(database, async (open) =>
+    ok(
+      await createRun(open, {
+        projectId: project,
+        workflow: testWorkflow(),
+        release,
+        triggerKey,
+        title: 'Test run',
+        ticket: null,
+        requestedBy: null,
+        budget: microUsd.parse(1_000_000),
+        deadline: new Date(Date.now() + 3_600_000),
+        settings: { budget: 1 },
+        input: { ticket: triggerKey },
+        actor: { kind: 'engine', id: 'test' },
+      }),
+    ),
+  );
+  if (!created.ok) throw new Error('seeding a run failed', { cause: created.error });
+  return created.value.runId;
+}
+
+/**
+ * Claims every ready run of the test workflow for a worker.
+ * @param database The test database.
+ * @param worker The claiming worker.
+ * @param free How many runs it may claim.
+ * @returns The claimed runs.
+ */
+async function claim(
+  database: Database,
+  worker: WorkerId,
+  free: number = 10,
+): Promise<readonly ClaimedRun[]> {
+  const claimed = await transaction(database, async (open) =>
+    ok(
+      await claimRuns(open, {
+        workerId: worker,
+        free,
+        after: null,
+        workflows: [testWorkflow()],
+        release,
+      }),
+    ),
+  );
+  if (!claimed.ok) throw new Error('claiming failed', { cause: claimed.error });
+  return claimed.value;
+}
+
+/**
+ * Starts a claimed run as its holder.
+ * @param database The test database.
+ * @param fence The holder's fence.
+ * @returns Once the run is running.
+ */
+export async function startRun(database: Database, fence: Fence): Promise<void> {
+  const started = await transaction(database, (open) =>
+    commit(open, {
+      runId: fence.runId,
+      actor: { kind: 'holder', fence },
+      release,
+      run: { from: 'claimed', to: 'running' },
+      event: { type: 'run_started', data: {} },
+    }),
+  );
+  if (!started.ok) throw new Error('starting the run failed', { cause: started.error });
+}
+
+/**
+ * Inserts a step row for a run.
+ * @param database The test database.
+ * @param values The step columns beyond the run.
+ * @returns The step id.
+ */
+export async function seedStep(
+  database: Database,
+  values: Omit<Insertable<StepsTable>, 'seq' | 'stage' | 'display' | 'max_attempts'> &
+    Partial<Pick<Insertable<StepsTable>, 'max_attempts'>>,
+): Promise<StepId> {
+  const row = await database
+    .insertInto('steps')
+    .values({ seq: 0, stage: 0, display: 'tool', max_attempts: 3, ...values })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return stepId.parse(row.id);
+}
+
+/**
+ * Claims one seeded run, holding back every other pending run so only it is ready.
+ * @param database The test database.
+ * @param run The run to claim.
+ * @returns The holder's fence.
+ */
+export async function claimRun(database: Database, run: RunId): Promise<Fence> {
+  await database
+    .updateTable('runs')
+    .set({ ready_at: sql<Date>`now() + interval '1 day'` })
+    .where('status', '=', 'pending')
+    .where('id', '<>', run)
+    .execute();
+  const [claimed] = await claim(database, await seedWorker(database), 1);
+  if (claimed?.fence.runId !== run) throw new Error('the seeded run was not the one claimed');
+  return claimed.fence;
+}
+
+/**
+ * Seeds a run, claims it and starts it.
+ * @param database The test database.
+ * @returns The holder's fence.
+ */
+export async function runningRun(database: Database): Promise<Fence> {
+  const fence = await claimRun(database, await seedRun(database, await seedProject(database)));
+  await startRun(database, fence);
+  return fence;
+}

@@ -1,0 +1,107 @@
+import type { SettingsDialog, SettingsScreenProps } from '#ui/screens/settings/settings-props';
+import type { SettingsData } from '#ui/screens/settings/types';
+import { BudgetsSection } from './budgets-section';
+import { FilesSection } from './files-section';
+import { GeneralSection } from './general-section';
+import { KeysSection } from './keys-section';
+import { MembersSection } from './members/members-section';
+import { PauseSection } from './pause-section';
+import { RemindersSection } from './reminders-section';
+import type { Editing } from './settings-rows';
+
+/** The open settings page, with the editing state every row reads. */
+export const SettingsPageView = ({
+  props,
+  data,
+  narrow,
+  setDialog,
+}: {
+  props: SettingsScreenProps;
+  data: SettingsData;
+  narrow: boolean;
+  setDialog: (dialog: SettingsDialog) => void;
+}) => {
+  const editing: Editing = {
+    readOnly: props.readOnly === true,
+    admin: data.members.find((member) => member.role === 'admin')?.name ?? 'an Admin',
+    change: props.change,
+    justChanged: data.justChanged,
+    onEdit: props.onEdit,
+  };
+  switch (props.page) {
+    case 'general':
+      return (
+        <GeneralSection
+          data={data.general}
+          editing={editing}
+          checksMore={props.checksMore}
+          onOpenFiles={() => {
+            props.onPage('files');
+          }}
+        />
+      );
+    case 'members':
+      return (
+        <MembersSection
+          members={data.members}
+          invites={data.invites}
+          editing={editing}
+          narrow={narrow}
+          openOwnRole={props.openOwnRole}
+          more={props.membersMore}
+          onRoleChange={props.onRoleChange}
+          onInvite={() => {
+            setDialog({ kind: 'invite' });
+          }}
+          onRemove={(memberId) => {
+            setDialog({ kind: 'remove', memberId });
+          }}
+          onCancelInvite={props.onCancelInvite}
+        />
+      );
+    case 'budgets':
+      return <BudgetsSection data={data.budgets} editing={editing} />;
+    case 'keys':
+      return (
+        <KeysSection
+          keys={data.keys}
+          editing={editing}
+          onTest={props.onTestKey}
+          onRemove={(keyId) => {
+            setDialog({ kind: 'removeKey', keyId });
+          }}
+          onAdd={() => {
+            setDialog({ kind: 'addKey' });
+          }}
+          onRetry={props.onRetry}
+        />
+      );
+    case 'reminders':
+      return <RemindersSection data={data.reminders} general={data.general} editing={editing} />;
+    case 'pause':
+      return (
+        <PauseSection
+          data={data.pause}
+          editing={editing}
+          onPause={() => {
+            setDialog({ kind: 'pause' });
+          }}
+          onResume={props.onResume}
+        />
+      );
+    case 'files':
+      return (
+        <FilesSection
+          files={data.files}
+          written={data.filesWritten}
+          editing={editing}
+          onChange={props.onFileChange}
+          onSave={props.onFileSave}
+          onDiscard={props.onFileDiscard}
+        />
+      );
+    default:
+      props.page satisfies never;
+      throw new Error('unreachable');
+  }
+};

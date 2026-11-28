@@ -1,0 +1,199 @@
+import {
+  err,
+  ok,
+  problem,
+  type CallKey,
+  type Problem,
+  type Result,
+  type StepId,
+} from '@edgar/core';
+import { jsonb, type Database, type DatabaseTransaction, type JsonValue } from '@edgar/database';
+import { sql } from 'kysely';
+import { z } from 'zod';
+import { errors } from '../error';
+import type { RunStatus } from '../machine/run';
+import type { StepStatus } from '../machine/step';
+import { commit, failureJson, type Actor, type FailureFacts, type Intent } from '../store/guard';
+import { unfinishedStep } from '../store/cancel';
+import { releaseLease, type Fence } from '../store/leases';
+import type { AgentPort } from './agent';
+
+/** Everything a holder needs to run one step of its run; `leaseUntil` is when, by this process's clock, its lease runs out, and `agents` reaches the runtimes for agent steps. */
+export interface Execution {
+  readonly database: Database;
+  readonly fence: Fence;
+  readonly release: string;
+  readonly signal: AbortSignal;
+  readonly deadline: Date;
+  readonly random: () => number;
+  readonly leaseUntil: () => number;
+  readonly agents?: AgentPort;
+}
+
+/** A step row as the executor reads it. */
+export interface StepRow {
+  readonly id: StepId;
+  readonly status: StepStatus;
+  readonly attempt: number;
+  readonly callKey: CallKey | null;
+  readonly input: JsonValue;
+}
+
+/** Where a step left itself and its run; a run that is no longer running means the holder stops. */
+export interface StepOutcome {
+  readonly step: StepStatus;
+  readonly run: RunStatus;
+}
+
+/** The fields every commit of one execution shares. */
+export interface CommitBase {
+  readonly runId: Fence['runId'];
+  readonly actor: Actor;
+  readonly release: string;
+}
+
+/**
+ * The run, holder actor and release every commit of an execution carries.
+ * @param execution The execution.
+ * @returns The shared commit fields.
+ */
+export function commitBase(execution: Execution): CommitBase {
+  return {
+    runId: execution.fence.runId,
+    actor: { kind: 'holder', fence: execution.fence },
+    release: execution.release,
+  };
+}
+
+/**
+ * Checks a step's output against its schema and JSON, so the stored row can be read back.
+ * @param schema The step's output schema.
+ * @param step The step name, for the problem.
+ * @param value What the step returned.
+ * @returns The JSON output, or error_step_output_invalid.
+ */
+export function outputJson(
+  schema: z.ZodType,
+  step: string,
+  value: unknown,
+): Result<JsonValue, Problem> {
+  const checked = schema.safeParse(value);
+  const parsed = checked.success ? z.json().safeParse(checked.data) : undefined;
+  return parsed?.success === true
+    ? ok(parsed.data)
+    : err(problem(errors, 'error_step_output_invalid', { step }));
+}
+
+/**
+ * Commits a move that leaves the run, and releases the lease in the same transaction.
+ * @param open The transaction.
+ * @param execution The execution.
+ * @param intent The commit that moves the run off running.
+ * @returns Nothing, or the refusal that rolls back.
+ */
+export async function leave(
+  open: DatabaseTransaction,
+  execution: Execution,
+  intent: Intent<'running'>,
+): Promise<Result<void, Problem>> {
+  const moved = await commit(open, intent);
+  if (!moved.ok) return moved;
+  return releaseLease(open, execution.fence);
+}
+
+/**
+ * Fails a step and its run, and releases the lease; a pending step is started first so the journal shows both moves.
+ * @param open The transaction.
+ * @param execution The execution.
+ * @param step The step and the state it is in.
+ * @param failure What went wrong.
+ * @returns The failed outcome, or the refusal that rolls back.
+ */
+export async function failStep(
+  open: DatabaseTransaction,
+  execution: Execution,
+  step: { readonly id: StepId; readonly from: 'pending' | 'running' | 'unknown' | 'waiting' },
+  failure: FailureFacts,
+): Promise<Result<StepOutcome, Problem>> {
+  const base = commitBase(execution);
+  const json = failureJson(failure);
+  if (step.from === 'pending') {
+    const started = await commit(open, {
+      ...base,
+      run: { from: 'running' },
+      step: { id: step.id, from: 'pending', to: 'running' },
+      event: { type: 'step_started', data: {} },
+    });
+    if (!started.ok) return started;
+  }
+  const from = step.from === 'pending' ? 'running' : step.from;
+  const stepFailed = await commit(open, {
+    ...base,
+    run: { from: 'running' },
+    step: { id: step.id, from, to: 'failed', set: { failure: jsonb(json) } },
+    event: { type: 'step_failed', data: json },
+  });
+  if (!stepFailed.ok) return stepFailed;
+  const left = await leave(open, execution, {
+    ...base,
+    run: { from: 'running', to: 'failed', set: { failure: jsonb(json) } },
+    event: { type: 'run_failed', data: json },
+  });
+  return left.ok ? ok({ step: 'failed', run: 'failed' }) : left;
+}
+
+/**
+ * Cancels a held run after a member's cancel, with its unfinished step, and releases the lease; `possibly_sent` stays, so the UI says an effect may have landed.
+ * @param open The transaction.
+ * @param execution The execution.
+ * @returns The cancelled outcome, or the refusal that rolls back.
+ */
+export async function cancelHeld(
+  open: DatabaseTransaction,
+  execution: Execution,
+): Promise<Result<StepOutcome, Problem>> {
+  const step = await unfinishedStep(open, execution.fence.runId);
+  const left = await leave(open, execution, {
+    ...commitBase(execution),
+    run: { from: 'running', to: 'cancelled', set: { waiting_on: null, wait_signal: null } },
+    ...(step === undefined ? {} : { step: { ...step, to: 'cancelled' } }),
+    event: { type: 'run_cancelled', data: step === undefined ? {} : { step: step.id } },
+  });
+  return left.ok ? ok({ step: 'cancelled', run: 'cancelled' }) : left;
+}
+
+/**
+ * Sends the step and its run back to the queue after a backoff, unless a cancel was asked; a requeue gives back the attempt it did not spend.
+ * @param open The outcome transaction.
+ * @param execution The execution.
+ * @param row The step row, running.
+ * @param decision The retry or requeue.
+ * @returns The pending outcome, or a refusal.
+ */
+export async function backOff(
+  open: DatabaseTransaction,
+  execution: Execution,
+  row: StepRow,
+  decision: { readonly do: 'retry' | 'requeue'; readonly afterSeconds: number },
+): Promise<Result<StepOutcome, Problem>> {
+  const left = await leave(open, execution, {
+    ...commitBase(execution),
+    run: {
+      from: 'running',
+      to: 'pending',
+      set: { ready_at: sql<Date>`now() + make_interval(secs => ${decision.afterSeconds})` },
+    },
+    step: {
+      id: row.id,
+      from: 'running',
+      to: 'pending',
+      set: decision.do === 'requeue' ? { attempt: row.attempt - 1 } : {},
+    },
+    event: {
+      type: decision.do === 'retry' ? 'step_retry' : 'run_requeued',
+      data: { afterSeconds: decision.afterSeconds },
+    },
+    unlessCancelled: true,
+  });
+  return left.ok ? ok({ step: 'pending', run: 'pending' }) : left;
+}

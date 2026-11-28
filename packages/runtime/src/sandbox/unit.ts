@@ -1,0 +1,161 @@
+import { err, ok, problem, type Problem, type Result, type SessionId } from '@edgar/core';
+import { join } from 'node:path';
+import { errors } from '../error';
+import type { SlotAccess } from '../port/types';
+
+/** The first user of the agent pool; the launcher runs each session as a free pool user, so sessions never share a uid, and none can read edgard's shared secrets. */
+export const agentUser = 'edgar-agent-1';
+
+/** The slice every session unit runs in. */
+export const sessionSlice = 'edgar-sessions.slice';
+
+/** The unit name prefix the host launcher gives every session unit. */
+export const unitPrefix = 'edgar-session-';
+
+/** Every unit property the host launcher sets on a session unit; a host that cannot enforce one is refused. */
+export const unitProperties = [
+  'User',
+  'ProtectSystem',
+  'ReadWritePaths',
+  'ReadOnlyPaths',
+  'PrivateTmp',
+  'ProtectHome',
+  'NoNewPrivileges',
+  'ProtectProc',
+  'ProcSubset',
+  'IPAddressAllow',
+  'IPAddressDeny',
+  'MemoryMax',
+  'TasksMax',
+  'RuntimeMaxSec',
+] as const;
+
+/** One unit property. */
+export type UnitProperty = (typeof unitProperties)[number];
+
+/** The resource limits of one session. */
+export interface UnitLimits {
+  readonly memoryMaxBytes: number;
+  readonly tasksMax: number;
+  readonly runtimeMaxSeconds: number;
+}
+
+/** The root-owned launcher that builds a session unit; edgard reaches it through sudo and passes checked values, never unit properties. */
+export const launcher = '/usr/local/sbin/edgar-session-run';
+
+/** A plain absolute path: no spaces, quotes or characters a unit property would read specially. */
+const plainPath = /^\/[A-Za-z0-9._/-]+$/;
+
+/** What a session unit runs and where; `sessionRoot` is the launcher's SESSION_ROOT, where the environment file goes; `cache`, a project's folder under the launcher's CACHE_ROOT, is the one extra folder a setup step may write. */
+export interface UnitSpec {
+  readonly sessionId: SessionId;
+  readonly slot: string;
+  readonly cache?: string;
+  readonly sessionRoot: string;
+  readonly access: SlotAccess;
+  readonly limits: UnitLimits;
+  readonly environment: Readonly<Record<string, string>>;
+  readonly command: readonly string[];
+}
+
+/** The environment of a session unit: the text the caller writes at `path` with mode 600 before it spawns the launcher. */
+export interface EnvironmentFile {
+  readonly path: string;
+  readonly text: string;
+}
+
+/** A built unit: the launcher argv, which never holds a variable's value, and the environment file it reads. */
+export interface SessionUnit {
+  readonly name: string;
+  readonly argv: readonly string[];
+  readonly environmentFile: EnvironmentFile;
+}
+
+/**
+ * Checks the values that go into unit properties.
+ * @param spec The unit spec.
+ * @returns The first problem, or undefined.
+ */
+function invalid(spec: UnitSpec): Problem | undefined {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(spec.sessionId))
+    return problem(errors, 'error_sandbox_invalid', {
+      reason: 'the session id is not a lowercase uuid',
+      field: 'sessionId',
+    });
+  const limits = Object.entries(spec.limits).find(
+    ([, value]) => !Number.isSafeInteger(value) || value <= 0,
+  );
+  if (limits !== undefined)
+    return problem(errors, 'error_sandbox_invalid', {
+      reason: 'a limit is not a positive whole number',
+      field: limits[0],
+    });
+  const path = (['slot', 'sessionRoot', 'cache'] as const).find((field) => {
+    const value = spec[field];
+    return value !== undefined && !plainPath.test(value);
+  });
+  if (path !== undefined)
+    return problem(errors, 'error_sandbox_invalid', {
+      reason: `the ${path} is not a plain absolute path`,
+      field: path,
+    });
+  if (spec.command.length === 0)
+    return problem(errors, 'error_sandbox_invalid', {
+      reason: 'there is no command',
+      field: 'command',
+    });
+  const name = Object.keys(spec.environment).find((key) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key));
+  if (name !== undefined)
+    return problem(errors, 'error_sandbox_invalid', {
+      reason: `${name} is not a variable name`,
+      field: 'environment',
+    });
+  const broken = Object.entries(spec.environment).find(([, value]) => /[\n\r\0]/.test(value));
+  if (broken !== undefined)
+    return problem(errors, 'error_sandbox_invalid', {
+      reason: `the value of ${broken[0]} holds a line break`,
+      field: 'environment',
+    });
+  return undefined;
+}
+
+/**
+ * Builds the launcher call of one session's transient unit and its environment file, with the extra writable cache folder when the spec has one; each `$` of the command is doubled, since systemd-run expands `${NAME}` in a command line and would blank a shell's `${dir##*-}`, and reads `$$` back as `$`; the argv names no user, as the launcher runs the unit as a free agent pool user that only it chooses and grants the slot, with every other process hidden; a policy the host cannot enforce is refused, never weakened.
+ * @param spec What the unit runs and where.
+ * @param enforceable The properties this host enforces.
+ * @returns The unit name, the sudo argv and the environment file, or why it cannot be built.
+ */
+export function sessionUnit(
+  spec: UnitSpec,
+  enforceable: ReadonlySet<UnitProperty>,
+): Result<SessionUnit, Problem> {
+  const bad = invalid(spec);
+  if (bad !== undefined) return err(bad);
+  const missing = unitProperties.find((property) => !enforceable.has(property));
+  if (missing !== undefined)
+    return err(problem(errors, 'error_sandbox_unenforceable', { property: missing }));
+  const limits = spec.limits;
+  const argv = [
+    'sudo',
+    '-n',
+    launcher,
+    spec.sessionId,
+    spec.access === 'read-write' ? 'rw' : 'ro',
+    spec.slot,
+    String(limits.memoryMaxBytes),
+    String(limits.tasksMax),
+    String(limits.runtimeMaxSeconds),
+    ...(spec.cache === undefined ? [] : ['--cache', spec.cache]),
+    '--',
+    ...spec.command.map((part) => part.replaceAll('$', () => '$$')),
+  ];
+  const text = Object.entries(spec.environment)
+    .toSorted(([left], [right]) => (left < right ? -1 : 1))
+    .map(([variable, value]) => `${variable}="${value.replaceAll(/["\\`$]/g, '\\$&')}"\n`)
+    .join('');
+  return ok({
+    name: `${unitPrefix}${spec.sessionId}`,
+    argv,
+    environmentFile: { path: join(spec.sessionRoot, `${spec.sessionId}.env`), text },
+  });
+}

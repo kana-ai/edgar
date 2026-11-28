@@ -1,0 +1,210 @@
+import { describe, expect, test } from 'bun:test';
+import { feedPosition, ok, err, type ProviderError } from '@edgar/core';
+import { aikidoFeeder, pageSize } from '../../src/feeder/poll';
+import type { Session } from '../../src/client/token';
+import type { Answer } from '../../src/client/rest';
+
+const signal = new AbortController().signal;
+const now = Date.parse('2026-11-28T10:00:00Z');
+const app = 'https://app.aikido.dev';
+
+/**
+ * Builds one issue of Aikido's documented export, with fake ids and names.
+ * @param extra Fields to override.
+ * @returns The issue as Aikido sends it.
+ */
+function issue(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: 1001,
+    group_id: 24,
+    attack_surface: 'backend',
+    status: 'open',
+    severity: 'high',
+    severity_score: 70,
+    type: 'open_source',
+    rule: null,
+    rule_id: null,
+    affected_package: 'lodash',
+    affected_file: 'package-lock.json',
+    cve_id: 'CVE-2026-12345',
+    first_detected_at: 1795000000,
+    actionable_at: 1795000000,
+    code_repo_id: 7,
+    code_repo_name: 'acme/api',
+    code_repo_branch_name: 'main',
+    start_line: null,
+    installed_version: '4.17.20',
+    patched_versions: ['4.17.21'],
+    ignored_at: null,
+    closed_at: null,
+    snooze_until: null,
+    exploitability: null,
+    ...extra,
+  };
+}
+
+/** A fake session that answers each read with the next JSON body or failure, and records the queries. */
+function sessionOf(answers: readonly unknown[]) {
+  const queries: string[] = [];
+  const queue = [...answers];
+  const reader: Session = {
+    get: async (_call, path, query) => {
+      queries.push(`${path}?${query.toString()}`);
+      const next = queue.shift();
+      if (isFailure(next)) return err(next);
+      const answer: Answer = { json: next, headers: new Headers(), bytes: 0 };
+      return ok(answer);
+    },
+  };
+  return { reader, queries };
+}
+
+/**
+ * Tells a queued failure from a queued body.
+ * @param value The queued value.
+ * @returns True for a provider error.
+ */
+function isFailure(value: unknown): value is ProviderError {
+  return typeof value === 'object' && value !== null && 'provider' in value;
+}
+
+/**
+ * Polls once with the given answers.
+ * @param answers The bodies or failures, in order.
+ * @param position The saved position.
+ * @returns The result and the queries sent.
+ */
+async function poll(answers: readonly unknown[], position: string | null = null) {
+  const { reader, queries } = sessionOf(answers);
+  const feeder = aikidoFeeder({ session: reader, app, now: () => now });
+  const result = await feeder.poll(position === null ? null : feedPosition.parse(position), signal);
+  return { result, queries };
+}
+
+describe('aikidoFeeder', () => {
+  test('reads the open issues and makes one work item per issue group, with places fenced', async () => {
+    const { result, queries } = await poll([
+      [
+        issue(),
+        issue({
+          id: 1002,
+          code_repo_name: 'acme/web',
+          severity: 'critical',
+          severity_score: 95,
+          actionable_at: 1795100000,
+        }),
+        issue({
+          id: 2001,
+          group_id: 31,
+          type: 'sast',
+          rule: 'SQL injection',
+          affected_package: null,
+          affected_file: 'src/db.ts',
+          start_line: 42,
+          cve_id: null,
+        }),
+      ],
+    ]);
+    expect(queries).toEqual([
+      `/api/public/v1/issues/export?format=json&filter_status=open&per_page=${pageSize}&page=0`,
+    ]);
+    if (!result.ok) throw new Error(result.error.code);
+    const [first, second] = result.value.items;
+    expect(first).toMatchObject({
+      upstreamId: '24',
+      version: new Date(1795100000 * 1000).toISOString(),
+      author: { id: 'aikido' },
+      title: 'critical open_source: lodash',
+      labels: ['security', 'critical', 'open_source'],
+      url: 'https://app.aikido.dev/issues/24/detail',
+      state: 'open',
+    });
+    expect(first?.body).toContain('<<<data-');
+    expect(first?.body).toContain(
+      '- acme/web package-lock.json lodash at 4.17.20 fixed in 4.17.21 CVE-2026-12345',
+    );
+    expect(second).toMatchObject({ upstreamId: '31', title: 'high sast: SQL injection' });
+    expect(second?.body).toContain('- acme/api src/db.ts:42');
+    expect(JSON.parse(result.value.next)).toEqual({ open: [24, 31] });
+    expect(result.value.complete).toBe(true);
+  });
+
+  test('archives a group the last poll saw open that is open no more', async () => {
+    const { result } = await poll([[issue()]], JSON.stringify({ open: [24, 99] }));
+    if (!result.ok) throw new Error(result.error.code);
+    expect(
+      result.value.items.map((item) => [String(item.upstreamId), item.state, item.version]),
+    ).toEqual([
+      ['24', 'open', new Date(1795000000 * 1000).toISOString()],
+      ['99', 'closed', new Date(now).toISOString()],
+    ]);
+    expect(JSON.parse(result.value.next)).toEqual({ open: [24] });
+  });
+
+  test('reads the next page while a page is full, and archives once every page is read', async () => {
+    const full = Array.from({ length: pageSize }, (_unused, index) =>
+      issue({ id: index + 1, group_id: index + 1 }),
+    );
+    const { result, queries } = await poll([full, []], JSON.stringify({ open: [9999] }));
+    expect(queries).toHaveLength(2);
+    expect(queries[1]).toEndWith('page=1');
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.items.at(-1)).toMatchObject({ upstreamId: '9999', state: 'closed' });
+    expect(result.value.next.split(',')).toHaveLength(150);
+  });
+
+  test('archives nothing when the read stops at the page bound', async () => {
+    const full = Array.from({ length: pageSize }, () => issue());
+    const { result, queries } = await poll(
+      [full, full, full, full],
+      JSON.stringify({ open: [99] }),
+    );
+    expect(queries).toHaveLength(4);
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.items.map((item) => item.state)).toEqual(['open']);
+    expect(JSON.parse(result.value.next)).toEqual({ open: [99, 24] });
+  });
+
+  test('archives nothing when an issue does not parse', async () => {
+    const { result } = await poll([[issue(), { id: 'x' }]], JSON.stringify({ open: [99] }));
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.items.map((item) => [String(item.upstreamId), item.state])).toEqual([
+      ['24', 'open'],
+    ]);
+  });
+
+  test('maps an answer that is not a list to a bad answer', async () => {
+    const { result } = await poll([{ issues: [] }]);
+    expect(result).toMatchObject({ ok: false, error: { code: 'error_aikido_bad_answer' } });
+  });
+
+  test('passes a session failure through', async () => {
+    const limited: ProviderError = {
+      code: 'error_aikido_rate_limited',
+      kind: 'rate_limited',
+      message: 'limited',
+      fix: 'wait',
+      retry: 'temporary',
+      progress: 'refused',
+      provider: 'aikido',
+      operation: 'issues.export',
+      vendorCode: undefined,
+      target: undefined,
+      cause: undefined,
+    };
+    const { result } = await poll([limited]);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: 'error_aikido_rate_limited', retry: 'temporary' },
+    });
+  });
+
+  test('refuses a position it did not write without calling Aikido', async () => {
+    const { result, queries } = await poll([], '{"open":"all"}');
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: 'error_aikido_position_invalid', progress: 'not_sent' },
+    });
+    expect(queries).toHaveLength(0);
+  });
+});

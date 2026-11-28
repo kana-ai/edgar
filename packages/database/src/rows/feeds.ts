@@ -1,0 +1,42 @@
+import { projectId, runId } from '@edgar/core';
+import { z } from 'zod';
+import { feedStatuses, feedTrusts } from '../../tables';
+import { integer, jsonValue, timestamp } from './parse';
+
+/** A row of `feeds`. */
+export const feedRow = z.strictObject({
+  id: z.uuid(),
+  project_id: projectId,
+  extension: z.string(),
+  name: z.string(),
+  settings: jsonValue,
+  status: z.enum(feedStatuses),
+  poll_seconds: integer,
+  created_at: timestamp,
+  archived_at: timestamp.nullable(),
+});
+
+/** A row of `cursors`. */
+export const cursorRow = z.strictObject({
+  feed_id: z.uuid(),
+  position: z.string().nullable(),
+  version: integer,
+  advanced_at: timestamp,
+  due_at: timestamp,
+  failures: integer,
+  last_failure: jsonValue.nullable(),
+});
+
+/** A row of `feed_items`. */
+export const feedItemRow = z.strictObject({
+  id: z.uuid(),
+  feed_id: z.uuid(),
+  upstream_id: z.string(),
+  upstream_version: z.string(),
+  author_id: z.string(),
+  trust: z.enum(feedTrusts),
+  title: z.string(),
+  body: z.string(),
+  run_id: runId.nullable(),
+  received_at: timestamp,
+});

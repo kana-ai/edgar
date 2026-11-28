@@ -1,0 +1,15 @@
+{
+  "status": 201,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4990",
+    "x-ratelimit-reset": "1795840320",
+    "x-ratelimit-resource": "core",
+    "x-github-api-version-selected": "2022-11-28"
+  },
+  "body": {
+    "url": "https://api.github.com/repos/octo/example/git/blobs/3a0f86fb8db8eea7ccbb9a95f325ddbedfb25e15",
+    "sha": "3a0f86fb8db8eea7ccbb9a95f325ddbedfb25e15"
+  }
+}

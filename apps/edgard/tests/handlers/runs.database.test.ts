@@ -1,0 +1,329 @@
+import { routes } from '@edgar/contracts';
+import { freshDatabase } from '@edgar/database/harness';
+import { afterAll, describe, expect, test } from 'bun:test';
+import { createRunsGet, createRunsList } from '../../src/handlers/runs';
+import { contextOf, seedProject, seedRun, seedStep, unreachableDatabase } from './seed';
+
+const fresh = await freshDatabase();
+const database = fresh.database;
+const unreachable = unreachableDatabase();
+
+afterAll(async () => {
+  await unreachable.destroy();
+  await fresh.drop();
+});
+
+const at = (minutes: number): Date =>
+  new Date(Date.parse('2026-01-01T10:00:00Z') + minutes * 60_000);
+const alpha = await seedProject(database, 'alpha');
+const beta = await seedProject(database, 'beta');
+const ada = await database
+  .insertInto('members')
+  .values({ identity: 'subject-ada', email: 'ada@example.com', display_name: 'Ada' })
+  .returning('id')
+  .executeTakeFirstOrThrow();
+const oldest = await seedRun(database, alpha, {
+  created_at: at(0),
+  ticket: 'WEB-1',
+  status: 'succeeded',
+  started_at: at(0),
+  finished_at: at(1),
+});
+const asking = await seedRun(database, alpha, {
+  created_at: at(1),
+  status: 'waiting',
+  waiting_on: 'person',
+  wake_at: at(60),
+  started_at: at(1),
+  requested_by: ada.id,
+});
+const plain = await seedRun(database, alpha, { created_at: at(2) });
+const ticketed = await seedRun(database, alpha, { created_at: at(2), ticket: 'WEB-1' });
+const twins = [plain, ticketed].toSorted((left, right) => right.localeCompare(left));
+const hidden = await seedRun(database, beta, { created_at: at(3) });
+
+const viewer = await contextOf('viewer@example.com', {
+  default_role: 'none',
+  grants: [{ email: 'viewer@example.com', role: 'viewer', project: 'alpha' }],
+});
+const admin = await contextOf('admin@example.com', { default_role: 'admin' });
+const list = createRunsList({ database });
+const get = createRunsGet({ database });
+
+/**
+ * Lists runs and returns their ids and the next cursor, checked against the route's schema.
+ * @param query The raw query.
+ * @param context Who asks.
+ * @returns The ids and cursor.
+ */
+async function idsOf(query: Record<string, unknown>, context = viewer) {
+  const page = await list(routes.runsList.input.parse(query), context);
+  if (!page.ok) throw new Error(`the list failed: ${page.error.code}`);
+  const parsed = routes.runsList.output.parse(page.value);
+  return { ids: parsed.runs.map((run) => run.runId), nextCursor: parsed.nextCursor };
+}
+
+describe('runsList', () => {
+  test('lists visible runs newest first, by id within one instant', async () => {
+    expect(await idsOf({})).toEqual({ ids: [...twins, asking, oldest], nextCursor: null });
+  });
+
+  test('pages with the cursor without gaps or repeats', async () => {
+    const first = await idsOf({ limit: 2 });
+    const second = await idsOf({ limit: 2, cursor: first.nextCursor });
+    expect([first.ids, second]).toEqual([twins, { ids: [asking, oldest], nextCursor: null }]);
+  });
+
+  test('filters by state, ticket and project', async () => {
+    expect([
+      (await idsOf({ state: 'waiting' })).ids,
+      (await idsOf({ ticket: 'WEB-1' })).ids,
+      (await idsOf({ project: 'beta' })).ids,
+      (await idsOf({ project: 'beta' }, admin)).ids,
+    ]).toEqual([[asking], [ticketed, oldest], [], [hidden]]);
+  });
+
+  test('groups open runs by phase: a person wait, work in progress, and the queue', async () => {
+    const gamma = await seedProject(database, 'gamma');
+    const person = await seedRun(database, gamma, {
+      created_at: at(10),
+      status: 'waiting',
+      waiting_on: 'person',
+      started_at: at(10),
+    });
+    const merge = await seedRun(database, gamma, {
+      created_at: at(11),
+      status: 'waiting',
+      waiting_on: 'signal',
+      wake_at: at(90),
+      started_at: at(11),
+    });
+    const claimed = await seedRun(database, gamma, { created_at: at(12), status: 'claimed' });
+    const running = await seedRun(database, gamma, {
+      created_at: at(13),
+      status: 'running',
+      started_at: at(13),
+    });
+    const queued = await seedRun(database, gamma, { created_at: at(14), status: 'pending' });
+    await seedRun(database, gamma, {
+      created_at: at(15),
+      status: 'succeeded',
+      finished_at: at(16),
+    });
+    expect([
+      (await idsOf({ project: 'gamma', phase: 'waiting' }, admin)).ids,
+      (await idsOf({ project: 'gamma', phase: 'running' }, admin)).ids,
+      (await idsOf({ project: 'gamma', phase: 'queued' }, admin)).ids,
+    ]).toEqual([[person], [running, claimed, merge], [queued]]);
+  });
+
+  test('lists only the runs the signed-in member started', async () => {
+    const delta = await seedProject(database, 'delta');
+    const member = await database
+      .insertInto('members')
+      .values({
+        id: '0195f0a0-0000-7000-8000-000000000001',
+        identity: 'subject-admin',
+        email: 'admin@example.com',
+        display_name: '',
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    const mine = await seedRun(database, delta, { created_at: at(20), requested_by: member.id });
+    await seedRun(database, delta, { created_at: at(21), requested_by: ada.id });
+    await seedRun(database, delta, { created_at: at(22) });
+    expect(await idsOf({ project: 'delta', startedBy: 'me' }, admin)).toEqual({
+      ids: [mine],
+      nextCursor: null,
+    });
+  });
+
+  test('filters by a member by email, a repository named in the ticket, and a start time', async () => {
+    const epsilon = await seedProject(database, 'epsilon');
+    const byAda = await seedRun(database, epsilon, {
+      created_at: at(30),
+      ticket: 'acme/web#12',
+      requested_by: ada.id,
+    });
+    const otherRepository = await seedRun(database, epsilon, {
+      created_at: at(31),
+      ticket: 'acme/web-old#3',
+    });
+    const linear = await seedRun(database, epsilon, { created_at: at(32), ticket: 'WEB-9' });
+    const query = (filters: Record<string, unknown>) =>
+      idsOf({ project: 'epsilon', ...filters }, admin);
+    expect([
+      (await query({ startedBy: 'ada@example.com' })).ids,
+      (await query({ startedBy: 'nobody@example.com' })).ids,
+      (await query({ repository: 'acme/web' })).ids,
+      (await query({ since: at(31).toISOString() })).ids,
+    ]).toEqual([[byAda], [], [byAda], [linear, otherRepository]]);
+  });
+
+  test('never lists a run a Chat message started, nor counts it', async () => {
+    const chats = await seedProject(database, 'chat');
+    const work = await seedRun(database, chats, { created_at: at(40), trigger_key: 'answer:c-1' });
+    await seedRun(database, chats, { created_at: at(41), trigger_key: 'answer:ui:m-1' });
+    const page = await list(routes.runsList.input.parse({ project: 'chat' }), admin);
+    expect(page).toMatchObject({
+      ok: true,
+      value: { runs: [{ runId: work }], total: 1, counts: { all: 1 } },
+    });
+  });
+
+  test('counts every run the query matches and what each tab matches without its state or group', async () => {
+    const eta = await seedProject(database, 'eta');
+    await seedRun(database, eta, { created_at: at(50), status: 'pending' });
+    await seedRun(database, eta, {
+      created_at: at(51),
+      status: 'failed',
+      failure: { code: 'error_x' },
+      finished_at: at(52),
+    });
+    await seedRun(database, eta, {
+      created_at: at(53),
+      status: 'waiting',
+      waiting_on: 'person',
+      started_at: at(53),
+    });
+    await seedRun(database, eta, { created_at: at(54), status: 'running', started_at: at(54) });
+    const page = await list(
+      routes.runsList.input.parse({ project: 'eta', state: 'failed' }),
+      admin,
+    );
+    expect(page).toMatchObject({
+      ok: true,
+      value: {
+        total: 1,
+        counts: { all: 4, queued: 1, running: 1, waiting: 1, failed: 1 },
+      },
+    });
+  });
+
+  test('skips the runs an offset names, so a page is reached by its number', async () => {
+    expect(await idsOf({ limit: 2, offset: 2 })).toEqual({
+      ids: [asking, oldest],
+      nextCursor: null,
+    });
+  });
+
+  test('sends when each run was created and started', async () => {
+    const page = await list(routes.runsList.input.parse({ state: 'succeeded' }), viewer);
+    expect(page).toMatchObject({
+      ok: true,
+      value: {
+        runs: [{ runId: oldest, createdAt: at(0).toISOString(), startedAt: at(0).toISOString() }],
+      },
+    });
+  });
+
+  test('names every visible project, so a filter can offer them', async () => {
+    const page = await list(routes.runsList.input.parse({ project: 'beta' }), viewer);
+    expect(page).toMatchObject({ ok: true, value: { runs: [], projects: ['alpha'] } });
+  });
+
+  test('names the requester and the question a person wait needs', async () => {
+    const page = await list(routes.runsList.input.parse({ state: 'waiting' }), viewer);
+    expect(page).toMatchObject({ ok: true, value: { runs: [{ who: 'Ada', needs: 'question' }] } });
+  });
+
+  test('refuses a cursor no page gave', async () => {
+    const page = await list(routes.runsList.input.parse({ cursor: '42' }), viewer);
+    expect(page).toMatchObject({ ok: false, error: { code: 'error_cursor_invalid' } });
+  });
+
+  test('passes a database failure through', async () => {
+    const page = await createRunsList({ database: unreachable })(
+      routes.runsList.input.parse({}),
+      viewer,
+    );
+    expect(page).toMatchObject({ ok: false, error: { code: 'error_database_unavailable' } });
+  });
+});
+
+describe('runsGet', () => {
+  test('reads a visible run with its header facts', async () => {
+    const found = await get({ runId: asking }, viewer);
+    if (!found.ok) throw new Error(`the read failed: ${found.error.code}`);
+    expect(routes.runsGet.output.parse(found.value)).toMatchObject({
+      runId: asking,
+      state: 'waiting',
+      project: 'alpha',
+      who: 'Ada',
+      question: null,
+      approval: null,
+    });
+  });
+
+  test('shows the newest question asked for the step the run waits at, keyed by that step', async () => {
+    const zeta = await seedProject(database, 'zeta');
+    const parked = await seedRun(database, zeta, {
+      status: 'waiting',
+      waiting_on: 'person',
+      started_at: at(5),
+    });
+    const park = await seedStep(database, parked, {
+      name: 'park',
+      seq: 0,
+      stage: 0,
+      kind: 'wait',
+      status: 'waiting',
+      started_at: at(6),
+    });
+    const options = [
+      { optionId: 'one_more_round', label: 'One more round' },
+      { optionId: 'stop', label: 'Stop' },
+    ];
+    await database
+      .insertInto('questions')
+      .values([
+        {
+          run_id: parked,
+          wait_step: 'park',
+          prompt: 'Older?',
+          options: JSON.stringify([]),
+          asked_at: at(1),
+        },
+        {
+          run_id: parked,
+          wait_step: 'blocked',
+          prompt: 'Other wait?',
+          options: JSON.stringify([]),
+          asked_at: at(4),
+        },
+        {
+          run_id: parked,
+          wait_step: 'park',
+          prompt: 'Keep going?',
+          options: JSON.stringify(options),
+          asked_at: at(3),
+        },
+      ])
+      .execute();
+    const found = await get({ runId: parked }, admin);
+    if (!found.ok) throw new Error(`the read failed: ${found.error.code}`);
+    expect(routes.runsGet.output.parse(found.value).question).toEqual({
+      questionId: park,
+      prompt: 'Keep going?',
+      options,
+      recommendation: null,
+    });
+  });
+
+  test('answers not found for a run in a project the member cannot see, or no run', async () => {
+    expect([
+      await get({ runId: hidden }, viewer),
+      await get({ runId: crypto.randomUUID() }, viewer),
+      (await get({ runId: hidden }, admin)).ok,
+    ]).toMatchObject([
+      { ok: false, error: { code: 'error_run_not_found', kind: 'not_found' } },
+      { ok: false, error: { code: 'error_run_not_found' } },
+      true,
+    ]);
+  });
+
+  test('passes a database failure through', async () => {
+    const found = await createRunsGet({ database: unreachable })({ runId: asking }, viewer);
+    expect(found).toMatchObject({ ok: false, error: { code: 'error_database_unavailable' } });
+  });
+});

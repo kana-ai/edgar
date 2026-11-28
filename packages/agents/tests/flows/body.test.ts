@@ -1,0 +1,291 @@
+import { untrusted } from '@edgar/core';
+import { describe, expect, test } from 'bun:test';
+import { pullText, pullTitle, type BodyInput } from '../../src/flows/body';
+import type { RoundFacts } from '../../src/flows/review';
+
+const doubleSubmit = { id: 'f1', path: 'src/button.ts', summary: 'Double submit on Enter.' };
+const styling = { id: 'f2', path: 'src/button.css', summary: 'The colour is off.' };
+
+/**
+ * Builds one review round with defaults for what a case does not care about.
+ * @param round The round number.
+ * @param facts The facts that differ from the defaults.
+ * @returns The round's facts.
+ */
+function round(round: number, facts: Partial<RoundFacts> = {}): RoundFacts {
+  return {
+    round,
+    changedPaths: ['src/button.ts', 'tests/button.test.ts'],
+    diffLines: 20,
+    fingerprint: { kind: 'computed', value: `tree-${round}` },
+    upheld: [],
+    dropped: [],
+    reReviewed: true,
+    unreviewed: null,
+    ...facts,
+  };
+}
+
+const input: BodyInput = {
+  plan: {
+    title: 'Stop the button from submitting twice',
+    type: 'bug-fix',
+    paths: ['src/button.ts', 'src/form.ts'],
+    tests: ['the button submits once'],
+    risk: 'low',
+    riskReason: "Only the button's click handler changes",
+    summary:
+      'Stop the button from submitting twice.\n\nThe handler now ignores a second click while a request is in flight.',
+  },
+  cardTitle: untrusted('The save button submits the form twice'),
+  verify: {
+    verdict: 'passed',
+    checks: [{ name: 'test', verdict: 'passed', exitCode: 0, problem: undefined }],
+  },
+  ci: { kind: 'running' },
+  proof: 'fails_on_base',
+  rounds: [
+    round(1, {
+      upheld: [doubleSubmit],
+      dropped: [{ finding: styling, reason: 'Not reproduced.' }],
+    }),
+    round(2),
+  ],
+  untested: [],
+  closes: null,
+};
+
+const rendered = [
+  '## Why',
+  'This change answers the request `The save button submits the form twice`.',
+  '',
+  '## What changed',
+  'Stop the button from submitting twice.',
+  '',
+  'The handler now ignores a second click while a request is in flight.',
+  '',
+  '- `src/button.ts`',
+  '- `tests/button.test.ts`',
+  '',
+  '## How it was checked',
+  '- `test`: passed',
+  '',
+  'The fault was reproduced before the change and is gone after it.',
+  '',
+  "Edgar marks this pull request ready for review only after the repository's CI passes.",
+  '',
+  '## Code review',
+  'Fixed after review:',
+  '- `src/button.ts`: Double submit on Enter.',
+  '',
+  'Set aside by a second reading, not fixed:',
+  '- `src/button.css`: The colour is off.',
+  '',
+  '## Risk',
+  "Low: Only the button's click handler changes.",
+  '',
+  '## What a reviewer should look at',
+  '- The new test: the button submits once',
+].join('\n');
+
+describe('pullText', () => {
+  test('renders why, the files changed once, the checks, the review, the risk and the tests', () => {
+    expect(pullText(input)).toEqual({
+      title: 'Stop the button from submitting twice',
+      body: rendered,
+    });
+  });
+
+  test('lists what the verifier found untested under Not verified, before the risk, and leaves the section out when empty', () => {
+    const untested = [
+      { what: 'The retry after a timeout', why: 'No test makes the request time out' },
+    ];
+    const { body } = pullText({ ...input, untested });
+    expect(body).toContain(
+      '## Not verified\n- The retry after a timeout: No test makes the request time out.\n\n## Risk',
+    );
+    expect(pullText(input).body).not.toContain('Not verified');
+  });
+
+  test('lists the files the last round changed, never the planned paths', () => {
+    const { body } = pullText(input);
+    expect(body).not.toContain('src/form.ts');
+    expect(body.split('`src/button.ts`').length - 1).toBe(2);
+  });
+
+  test('claims the fault is gone only when the base proof failed and the checks passed', () => {
+    const sentence = 'The fault was reproduced before the change and is gone after it.';
+    expect(pullText({ ...input, proof: 'not_a_bug' }).body).not.toContain(sentence);
+    expect(pullText({ ...input, verify: { verdict: 'no_checks', checks: [] } }).body).not.toContain(
+      sentence,
+    );
+  });
+
+  test('a review that found nothing says so, and open findings shipped as they are are named', () => {
+    const clean = pullText({ ...input, rounds: [round(1)] }).body;
+    expect(clean).toContain('## Code review\nThe review found nothing to fix.\n\n## Risk');
+    const shipped = pullText({
+      ...input,
+      rounds: [
+        round(1, { upheld: [doubleSubmit] }),
+        round(2, { upheld: [doubleSubmit], dropped: [{ finding: styling, reason: 'No.' }] }),
+      ],
+    }).body;
+    expect(shipped).toContain(
+      [
+        '## Code review',
+        'Fixed after review:',
+        '- `src/button.ts`: Double submit on Enter.',
+        '',
+        "Still open, shipped as it is at a person's request:",
+        '- `src/button.ts`: Double submit on Enter.',
+        '',
+        'Set aside by a second reading, not fixed:',
+        '- `src/button.css`: The colour is off.',
+      ].join('\n'),
+    );
+  });
+
+  test('a change no review read says so plainly, never that the review found nothing, and never quotes why', () => {
+    const { body } = pullText({
+      ...input,
+      rounds: [round(1, { unreviewed: 'The internal-review guide was unavailable.' })],
+    });
+    expect(body).toContain(
+      '## Code review\nNo review read this change: the review could not run, and a person opened it as it is.\n\n## Risk',
+    );
+    expect(body).not.toContain('The review found nothing to fix.');
+    expect(body).not.toContain('internal-review');
+  });
+
+  test('a last review that could not read the final version says an earlier round reviewed an earlier one', () => {
+    const { body } = pullText({
+      ...input,
+      rounds: [
+        round(1, { upheld: [doubleSubmit] }),
+        round(2, { unreviewed: 'The review guides were missing.' }),
+      ],
+    });
+    expect(body).toContain(
+      [
+        '## Code review',
+        'The last review could not run on the final version, and a person opened it as it is; an earlier round reviewed an earlier version.',
+        'Fixed after review:',
+        '- `src/button.ts`: Double submit on Enter.',
+      ].join('\n'),
+    );
+    expect(body).not.toContain('No review read this change');
+    expect(body).not.toContain('guides');
+  });
+
+  test('a review whose findings were all set aside never says it found nothing, and names each one', () => {
+    const dropped = [
+      { finding: styling, reason: 'No.' },
+      { finding: doubleSubmit, reason: 'No.' },
+    ];
+    const { body } = pullText({ ...input, rounds: [round(1, { dropped })] });
+    expect(body).toContain(
+      [
+        '## Code review',
+        'Nothing was fixed after review.',
+        '',
+        'Set aside by a second reading, not fixed:',
+        '- `src/button.css`: The colour is off.',
+        '- `src/button.ts`: Double submit on Enter.',
+      ].join('\n'),
+    );
+    expect(body).not.toContain('found nothing');
+  });
+
+  test('says plainly when the repository has no CI and readiness rests on Edgar checks', () => {
+    const { body } = pullText({
+      ...input,
+      ci: { kind: 'ready', basis: 'edgar_verify', flaky: [], baseFailing: [] },
+    });
+    expect(body).toContain('This repository has no CI.');
+    expect(pullText({ ...input, ci: { kind: 'none' } }).body).toContain(
+      'This repository has no CI.',
+    );
+    expect(pullText(input).body).not.toContain('no CI');
+  });
+
+  test('with no CI and no checks, never points at checks listed above', () => {
+    const { body } = pullText({
+      ...input,
+      verify: { verdict: 'no_checks', checks: [] },
+      ci: { kind: 'none' },
+    });
+    expect(body).toContain(
+      'This repository has no CI, and Edgar ran no checks, so nothing ran this change.',
+    );
+    expect(body).not.toContain('listed above');
+  });
+
+  test('closes the issue the change answers when it is in the same repository, and only then', () => {
+    expect(pullText({ ...input, closes: 18 }).body).toContain(
+      'This change answers the request `The save button submits the form twice`.\n\nCloses #18.\n\n## What changed',
+    );
+    expect(pullText(input).body).not.toContain('Closes');
+  });
+
+  test('names flaky and already failing checks when CI was accepted with them', () => {
+    const { body } = pullText({
+      ...input,
+      ci: { kind: 'ready', basis: 'forge', flaky: ['lint'], baseFailing: ['deploy'] },
+    });
+    expect(body).toContain('- `lint` failed, then passed on a rerun.');
+    expect(body).toContain('- `deploy` fails on the base commit too.');
+  });
+
+  test('internal text is dropped without a trace, and tracker URLs and card ids go with it', () => {
+    const title = untrusted(
+      'ABC-123 run 0f8fad5b-d9cb-469f-a165-70867728950e at /srv/edgar/runs <!-- edgar:op=1 --> see https://linear.app/acme/issue/ABC-123/save',
+    );
+    const summary = 'Fix ABC-123 seen in /Users/me/repo.';
+    const { body } = pullText({ ...input, cardTitle: title, plan: { ...input.plan, summary } });
+    expect(body).toContain('This change answers the request `run at see`.');
+    expect(body).toContain('## What changed\nFix seen in\n');
+    expect(body).not.toContain('[removed]');
+    expect(body).not.toContain('<!--');
+  });
+
+  test('the plain word linear and security advisory ids stay', () => {
+    const cardTitle = untrusted('Linear search is slow, see CVE-2024-3094 and GHSA-8r8j-xvfj-36f9');
+    expect(pullText({ ...input, cardTitle }).body).toContain(
+      '`Linear search is slow, see CVE-2024-3094 and GHSA-8r8j-xvfj-36f9`',
+    );
+  });
+
+  test('a mention in the summary cannot notify anyone', () => {
+    const { body } = pullText({ ...input, plan: { ...input.plan, summary: 'Thanks @someone.' } });
+    expect(body).toContain('`@someone`');
+  });
+
+  test('standard names that look like card ids stay', () => {
+    const { body } = pullText({ ...input, cardTitle: untrusted('Read UTF-8 and SHA-256 names') });
+    expect(body).toContain('UTF-8 and SHA-256');
+  });
+
+  test('a verify with no checks says that none ran', () => {
+    const { body } = pullText({ ...input, verify: { verdict: 'no_checks', checks: [] } });
+    expect(body).toContain('Edgar ran no checks: the project lists none.');
+  });
+
+  test('a plan with no tests has no reviewer section', () => {
+    const { body } = pullText({ ...input, plan: { ...input.plan, tests: [] } });
+    expect(body.endsWith("## Risk\nLow: Only the button's click handler changes.")).toBe(true);
+  });
+});
+
+describe('pullTitle', () => {
+  test('drops a type prefix and cuts a long title at a word, within 72 characters', () => {
+    expect(pullTitle({ ...input.plan, title: 'fix(button): Stop double submits' })).toBe(
+      'Stop double submits',
+    );
+    const long =
+      'Stop the save button on the settings page from sending the same form twice when clicked fast';
+    const title = pullTitle({ ...input.plan, title: long });
+    expect(title).toBe('Stop the save button on the settings page from sending the same form');
+    expect(title.length).toBeLessThanOrEqual(72);
+  });
+});

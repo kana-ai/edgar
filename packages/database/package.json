@@ -1,0 +1,38 @@
+{
+  "name": "@edgar/database",
+  "private": true,
+  "homepage": "https://github.com/kana-ai/edgar/tree/main/packages/database#readme",
+  "bugs": "https://github.com/kana-ai/edgar/issues",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kana-ai/edgar.git",
+    "directory": "packages/database"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./harness": "./src/harness/index.ts"
+  },
+  "scripts": {
+    "check": "tsrs --noEmit -p tsconfig.json",
+    "test": "bun test --randomize",
+    "test:database": "bun test --randomize --timeout=30000 --path-ignore-patterns='**/node_modules/**' .database.test",
+    "database:migrate": "kysely migrate:latest --no-outdated-check",
+    "database:types": "bun src/migrate/drift.ts --write",
+    "database:drift": "bun src/migrate/drift.ts"
+  },
+  "dependencies": {
+    "@edgar/core": "workspace:*",
+    "kysely": "catalog:",
+    "pg": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@edgar/typescript-config": "workspace:*",
+    "@types/bun": "catalog:",
+    "@types/pg": "catalog:",
+    "kysely-codegen": "catalog:",
+    "kysely-ctl": "catalog:"
+  }
+}

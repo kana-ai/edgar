@@ -1,0 +1,412 @@
+import {
+  err,
+  callKey,
+  ok,
+  runId,
+  type CallFailure,
+  type CheckRun,
+  type CommitRequest,
+  type DraftRequest,
+  type Forge,
+  type OwedWrite,
+  type ProviderError,
+  type PullRequest,
+  type Result,
+} from '@edgar/core';
+import type { Tables } from '@edgar/database';
+import { Jump, type QueuedNotice, type Step, type Workflow } from '@edgar/engine';
+import {
+  DummyDriver,
+  Kysely,
+  PostgresAdapter,
+  PostgresIntrospector,
+  PostgresQueryCompiler,
+} from 'kysely';
+import type {
+  AskedQuestion,
+  CardPorts,
+  PullPace,
+  RunLimits,
+  TreeFacts,
+} from '../../src/flows/ports';
+import type { RevisePorts } from '../../src/flows/revise';
+import type { ThreadReply } from '../../src/flows/thread';
+import type { ProjectFacts } from '../../src/flows/state';
+import type { CheckExit } from '../../src/flows/verify';
+
+/** The run every flow test drives. */
+export const run = runId.parse('01900000-0000-7000-8000-000000000001');
+
+/** The base commit and the commit the forge makes. */
+export const base = 'a'.repeat(40);
+export const made = 'b'.repeat(40);
+
+/** The pull request the fake forge opens. */
+const pullUrl = 'https://example.com/octo/example/pull/7';
+
+/** A forge failure the fakes give where a test expects no call. */
+const unexpected: ProviderError = {
+  code: 'error_unexpected',
+  kind: 'internal',
+  message: 'unexpected call',
+  fix: 'none',
+  retry: 'permanent',
+  progress: 'refused',
+  provider: 'fake',
+  operation: 'fake',
+  vendorCode: undefined,
+  target: undefined,
+  cause: undefined,
+};
+
+/** A database that never connects: local steps get a real transaction type and never query it. */
+const database = new Kysely<Tables>({
+  dialect: {
+    createAdapter: () => new PostgresAdapter(),
+    createDriver: () => new DummyDriver(),
+    createIntrospector: (db) => new PostgresIntrospector(db),
+    createQueryCompiler: () => new PostgresQueryCompiler(),
+  },
+});
+
+/** Everything the fakes answer with and record; a test changes what it cares about. */
+export interface World {
+  project: ProjectFacts;
+  replies: Record<string, string>;
+  closed: { readonly number: number; readonly state: 'merged' | 'closed'; readonly url: string };
+  onBase: CheckExit;
+  verifyExit: CheckExit;
+  tree: TreeFacts;
+  scan: Result<undefined, { readonly reason: string }>;
+  checks: CheckRun[][];
+  commit: Result<{ readonly sha: string }, ProviderError>;
+  heads: Map<string, string>;
+  open: PullRequest | undefined;
+  drift:
+    | { readonly from: string; readonly configuration: ProjectFacts['configuration'] }
+    | undefined;
+  readonly stored: Map<string, unknown>;
+  readonly effects: Record<string, ((state: World) => void)[]>;
+  readonly answers: unknown[];
+  readonly owed: OwedWrite[];
+  readonly toSource: string[];
+  readonly asked: AskedQuestion[];
+  readonly notified: { readonly key: string; readonly notice: QueuedNotice }[];
+  readonly log: string[];
+  readonly commits: CommitRequest[];
+  readonly drafts: DraftRequest[];
+  readonly prompts: string[];
+  parent: unknown;
+  logTail: Result<string, ProviderError>;
+  readonly threads: ThreadReply[];
+  readonly replied: Map<string, ThreadReply>;
+  limits: RunLimits;
+  paces: PullPace[];
+  now: Date;
+}
+
+/**
+ * Builds a team member's bug card run with everything going well.
+ * @returns The world.
+ */
+export function world(): World {
+  return {
+    project: {
+      mount: 'github',
+      repository: 'octo/example',
+      defaultBranch: 'main',
+      checks: [{ name: 'unit', run: 'bun test' }],
+      ci: 'expected',
+      configuration: { checks: ['unit'] },
+    },
+    replies: {
+      triage: JSON.stringify({ decision: 'work', reason: 'The button submits twice.', facts: [] }),
+      plan: JSON.stringify({
+        title: 'Submit the form once per click',
+        type: 'bug-fix',
+        paths: ['src/button.ts'],
+        tests: ['submits once'],
+        risk: 'low',
+        riskReason: "Only the button's click handler changes",
+        summary: 'Submit the form once per click.',
+      }),
+      implement: JSON.stringify({ test: { name: 'button', run: 'bun test tests/button.test.ts' } }),
+      review: JSON.stringify({
+        findings: [{ id: 'f1', path: 'src/button.ts', summary: 'Double submit on Enter.' }],
+      }),
+      bounce: JSON.stringify({
+        upheld: [],
+        dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
+      }),
+      fix: JSON.stringify({ changed: 'Ignored the second submit.' }),
+      vet: JSON.stringify({
+        untested: [],
+        risk: 'low',
+        riskReason: 'The new test covers the only path that changed',
+        verdict: 'ship',
+      }),
+    },
+    closed: { number: 7, state: 'merged', url: pullUrl },
+    onBase: { exitCode: 1, timedOut: false },
+    verifyExit: { exitCode: 0, timedOut: false },
+    tree: {
+      recorded: ['src/button.ts', 'tests/button.test.ts'],
+      changed: ['src/button.ts', 'tests/button.test.ts'],
+      diffLines: 20,
+      fingerprint: { kind: 'computed', value: 'tree-1' },
+      text: 'diff --git a/src/button.ts b/src/button.ts\n+  if (busy) return;\n',
+    },
+    scan: ok(undefined),
+    checks: [
+      [{ id: '1', name: 'build', verdict: 'pending' }],
+      [{ id: '1', name: 'build', verdict: 'passed' }],
+    ],
+    commit: ok({ sha: made }),
+    heads: new Map([['main', base]]),
+    open: undefined,
+    drift: undefined,
+    stored: new Map(),
+    effects: {},
+    answers: [],
+    owed: [],
+    toSource: [],
+    asked: [],
+    notified: [],
+    log: [],
+    commits: [],
+    drafts: [],
+    prompts: [],
+    parent: undefined,
+    logTail: ok('error: unused variable x'),
+    threads: [],
+    replied: new Map(),
+    limits: {
+      maxAttempts: 3,
+      maxRepairs: 3,
+      ciWaitMinutes: 30,
+      prsPerHour: 10,
+      prsPerDay: 40,
+      reviewPasses: 3,
+    },
+    paces: [{ lastHour: 0, lastDay: 0, deadline: new Date('2026-01-03T03:04:05Z') }],
+    now: new Date('2026-01-02T03:04:05Z'),
+  };
+}
+
+/**
+ * Logs a call and answers it.
+ * @param state The world.
+ * @param entry The log entry.
+ * @param value The answer.
+ * @returns The answer, as a value.
+ */
+async function logged<T>(state: World, entry: string, value: T): Promise<Result<T, ProviderError>> {
+  state.log.push(entry);
+  return ok(value);
+}
+
+/**
+ * Answers the next batch of checks: each read takes one batch until the last, which stays.
+ * @param state The world.
+ * @returns The checks.
+ */
+function nextChecks(state: World): CheckRun[] {
+  return (state.checks.length > 1 ? state.checks.shift() : state.checks[0]) ?? [];
+}
+
+/**
+ * A forge that answers from the world and logs each call.
+ * @param state The world.
+ * @returns The forge.
+ */
+function forge(state: World): Forge {
+  return {
+    head: async (_repository, branch) =>
+      logged(state, `forge:head:${branch}`, state.heads.get(branch)),
+    branch: async (_repository, branch, sha) => {
+      state.heads.set(branch, sha);
+      return logged(state, 'forge:branch', undefined);
+    },
+    commit: async (request) => {
+      state.log.push('forge:commit');
+      state.commits.push(request);
+      if (state.commit.ok) state.heads.set(request.branch, state.commit.value.sha);
+      return state.commit;
+    },
+    pull: async () => err(unexpected),
+    findPull: async () => logged(state, 'forge:findPull', state.open),
+    openDraft: async (request) => {
+      state.drafts.push(request);
+      const opened = {
+        number: 7,
+        url: pullUrl,
+        head: request.head,
+        headSha: made,
+        draft: true,
+        state: 'open',
+      } as const;
+      state.open = opened;
+      return logged(state, 'forge:openDraft', opened);
+    },
+    checks: async (_repository, sha) =>
+      logged(state, `forge:checks:${sha === base ? 'base' : 'head'}`, nextChecks(state)),
+    rerun: async (_repository, check) => logged(state, `forge:rerun:${check}`, undefined),
+    ready: async () => logged(state, 'forge:ready', undefined),
+  };
+}
+
+/**
+ * The ports, faked over the world.
+ * @param state The world.
+ * @returns The ports.
+ */
+export function ports(state: World): CardPorts {
+  return {
+    stored: async (_context, step) =>
+      state.stored.has(step) ? ok(state.stored.get(step)) : err(unexpected),
+    project: async () =>
+      ok(
+        state.drift !== undefined && state.stored.has(state.drift.from)
+          ? { ...state.project, configuration: state.drift.configuration }
+          : state.project,
+      ),
+    owe: async (_context, write, to) => {
+      state.log.push(`owe:${write.slot}`);
+      state.owed.push(write);
+      if (to === 'source') state.toSource.push(write.slot);
+    },
+    ask: async (_context, question) => {
+      state.asked.push(question);
+    },
+    notify: async (_context, notice, key) => {
+      state.notified.push({ key, notice });
+    },
+    forges: new Map([['github', forge(state)]]),
+    limits: state.limits,
+    pace: async () => {
+      state.log.push('pace');
+      const pace = state.paces.length > 1 ? state.paces.shift() : state.paces[0];
+      if (pace === undefined) throw new Error('the world has no pull request pace');
+      return pace;
+    },
+    slot: async (_context, _repository, at) => {
+      state.log.push(`slot:${at}`);
+      return ok(`/slots/${run}`);
+    },
+    checks: () => async () => ok(state.verifyExit),
+    onBase: async () => {
+      state.log.push('base:test');
+      return ok(state.onBase);
+    },
+    tree: async () => ok(state.tree),
+    read: async (_slot, path) => ok(new TextEncoder().encode(`contents of ${path}`)),
+    scan: async () => {
+      state.log.push('scan');
+      return state.scan;
+    },
+    now: () => state.now,
+  };
+}
+
+/** Where a driven run ended: the steps it reached, the failure that stopped it, and the person wait it parked on. */
+export interface Driven {
+  readonly reached: readonly string[];
+  readonly waiting: string | undefined;
+  readonly failure:
+    | (CallFailure & { readonly code?: string; readonly message?: string })
+    | undefined;
+}
+
+/**
+ * Runs one step the way the engine would; a later is answered by running the call again.
+ * @param state The world.
+ * @param step The step.
+ * @param input The parsed input.
+ * @returns The step's result.
+ */
+async function runStep(
+  state: World,
+  step: Step<unknown, unknown>,
+  input: unknown,
+): Promise<Result<unknown, CallFailure>> {
+  const context = { runId: run, step: step.name };
+  const signal = new AbortController().signal;
+  switch (step.kind) {
+    case 'local':
+      return database
+        .transaction()
+        .execute((transaction) => step.run({ ...context, transaction }, input));
+    case 'remote': {
+      const key = callKey.parse(`${step.target(input).length}`.padStart(64, 'c'));
+      const first = await step.call(context, input, key, signal);
+      return !first.ok && first.error.retry === 'temporary'
+        ? step.call(context, input, key, signal)
+        : first;
+    }
+    case 'agent':
+      state.effects[step.name]?.shift()?.(state);
+      state.log.push(`agent:${step.name}`);
+      state.prompts.push(step.task(input).prompt);
+      return ok({ text: state.replies[step.name] ?? '' });
+    case 'wait':
+      return ok(step.on === 'person' ? state.answers.shift() : state.closed);
+    default:
+      step satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
+/**
+ * Drives a run through a workflow's steps the way the engine does: each input stored as JSON, a jump followed to its target, and a person wait with no answer left parked.
+ * @param workflow The workflow.
+ * @param state The world.
+ * @param input The run input.
+ * @returns Where the run ended.
+ */
+export async function drive(workflow: Workflow, state: World, input: unknown): Promise<Driven> {
+  const reached: string[] = [];
+  const names = workflow.steps.map((step) => step.name);
+  let index = 0;
+  let value: unknown = input;
+  while (index < workflow.steps.length) {
+    const step = workflow.steps[index];
+    if (step === undefined || reached.length > 300) throw new Error('the run did not end');
+    const parsed = step.input.safeParse(value);
+    if (!parsed.success) throw new Error(`step ${step.name} got an input it does not take`);
+    state.stored.set(step.name, value);
+    reached.push(step.name);
+    if (step.kind === 'wait' && step.on === 'person' && state.answers.length === 0)
+      return { reached, failure: undefined, waiting: step.name };
+    const result = await runStep(state, step, parsed.data);
+    if (!result.ok) return { reached, failure: result.error, waiting: undefined };
+    const jump: Jump<string, unknown> | undefined =
+      result.value instanceof Jump ? result.value : undefined;
+    const output = step.output.safeParse(jump === undefined ? result.value : jump.output);
+    if (!output.success)
+      throw new Error(`step ${step.name} returned an output it does not declare`);
+    value = JSON.parse(JSON.stringify(output.data));
+    index = jump === undefined ? index + 1 : names.indexOf(jump.goto);
+  }
+  return { reached, failure: undefined, waiting: undefined };
+}
+
+/**
+ * The ports of the thread workflows, faked over the world: a reply is kept once per key, as the outbox keeps an owed write once.
+ * @param state The world.
+ * @returns The ports.
+ */
+export function threadPorts(state: World): RevisePorts {
+  return {
+    ...ports(state),
+    comment: async (_context, reply) => {
+      state.log.push(`reply:${reply.key}`);
+      state.threads.push(reply);
+      if (!state.replied.has(reply.key)) state.replied.set(reply.key, reply);
+    },
+    parent: async () => (state.parent === undefined ? err(unexpected) : ok(state.parent)),
+    logTail: async (_repository, check) => {
+      state.log.push(`forge:log:${check.name}`);
+      return state.logTail;
+    },
+  };
+}

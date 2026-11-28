@@ -1,0 +1,333 @@
+import { localEmail } from '@edgar/access';
+import { AccessSection } from '@edgar/configuration';
+import { err, memberId, ok, type Authentication, type Problem } from '@edgar/core';
+import { describe, expect, it } from 'bun:test';
+import { createPipeline, type Handlers } from '../../src/http/pipeline';
+import { createLimiter } from '../../src/http/rate';
+
+const member = memberId.parse('0195f0a0-0000-7000-8000-000000000001');
+const runId = '0195f0a0-0000-7000-8000-0000000000aa';
+const accepting: Authentication = async () =>
+  ok({ subject: 'subject-1', email: 'one@example.com' });
+const refusing: Authentication = async () =>
+  err({ code: 'error_test_signature', kind: 'unauthenticated', message: 'bad key 123', fix: 'x' });
+
+const account = { email: 'one@example.com', role: 'viewer', waitingOnYou: 0 } as const;
+
+/**
+ * Builds a pipeline for one test and records what it logged.
+ * @param options The handlers, the default role, the authentication and the request limit.
+ * @returns The pipeline and its log lines.
+ */
+function setup(
+  options: {
+    readonly handlers?: Handlers;
+    readonly role?: 'viewer' | 'admin';
+    readonly authentication?: Authentication;
+    readonly limit?: number;
+    readonly memberLimit?: number;
+    readonly failureLimit?: number;
+    readonly local?: boolean;
+  } = {},
+) {
+  const lines: { level: string; message: string; fields: unknown }[] = [];
+  const refusals: Problem[] = [];
+  const pipeline = createPipeline({
+    access: {
+      authentications: [options.authentication ?? accepting],
+      members: async () => ok(member),
+      access: AccessSection.parse({ default_role: options.role ?? 'viewer' }),
+      refused: (refusal) => {
+        refusals.push(refusal);
+      },
+    },
+    handlers: options.handlers ?? { account: async () => ok(account) },
+    limits: {
+      failures: createLimiter({
+        limit: options.failureLimit ?? 100,
+        windowMs: 60_000,
+        now: () => 0,
+      }),
+      member: createLimiter({
+        limit: options.memberLimit ?? options.limit ?? 100,
+        windowMs: 60_000,
+        now: () => 0,
+      }),
+    },
+    log: {
+      log: (level, message, fields) => {
+        lines.push({ level, message, fields });
+      },
+    },
+    maxBodyBytes: 1024,
+    ...(options.local === true ? { local: true } : {}),
+  });
+  return { pipeline, lines, refusals };
+}
+
+/**
+ * Sends a request and reads its status and body.
+ * @param pipeline The pipeline.
+ * @param path The path and query.
+ * @param init The request options.
+ * @returns The status, the cache header and the JSON body.
+ */
+async function send(
+  pipeline: (request: Request, address: string) => Promise<Response>,
+  path: string,
+  init: RequestInit = {},
+) {
+  const headers = new Headers(init.headers);
+  if (init.body !== undefined && !headers.has('content-type')) {
+    headers.set('content-type', 'application/json');
+  }
+  const request = new Request(`http://localhost${path}`, { ...init, headers });
+  const response = await pipeline(request, '127.0.0.1');
+  const body: unknown = await response.json();
+  return { status: response.status, cache: response.headers.get('cache-control'), body };
+}
+
+describe('the API pipeline', () => {
+  it('answers an accepted read with the outcome, never cached', async () => {
+    const { pipeline } = setup();
+    expect(await send(pipeline, '/v1/account')).toEqual({
+      status: 200,
+      cache: 'no-store',
+      body: { ok: true, value: account },
+    });
+  });
+
+  it('refuses an unknown route with not_found', async () => {
+    const answer = await send(setup().pipeline, '/v1/nothing');
+    expect(answer.status).toBe(404);
+    expect(answer.body).toMatchObject({ ok: false, error: { code: 'not_found' } });
+  });
+
+  it('refuses a failed sign-in with a generic body and logs the detail', async () => {
+    const { pipeline, refusals } = setup({ authentication: refusing });
+    const answer = await send(pipeline, '/v1/account');
+    expect(answer.status).toBe(401);
+    expect(answer.body).toMatchObject({ error: { code: 'not_authenticated' } });
+    expect(JSON.stringify(answer.body)).not.toContain('123');
+    expect(refusals.map((refusal) => refusal.code)).toEqual(['error_test_signature']);
+  });
+
+  it('refuses an admin route to a viewer before any handler runs', async () => {
+    let ran = false;
+    const { pipeline } = setup({
+      handlers: {
+        settings: async () => {
+          ran = true;
+          return err({ code: 'error_test_unused', kind: 'internal', message: 'm', fix: 'f' });
+        },
+      },
+    });
+    const answer = await send(pipeline, '/v1/settings');
+    expect(answer.status).toBe(403);
+    expect(answer.body).toMatchObject({ error: { code: 'not_permitted' } });
+    expect(ran).toBe(false);
+  });
+
+  it('refuses input outside the strict schema with invalid_input naming the field', async () => {
+    const answer = await send(setup().pipeline, '/v1/account?extra=1');
+    expect(answer.status).toBe(400);
+    expect(answer.body).toMatchObject({ error: { code: 'invalid_input' } });
+  });
+
+  it('refuses a body over the cap and a body that is not a JSON object', async () => {
+    const { pipeline } = setup();
+    const post = (body: string) =>
+      send(pipeline, `/v1/runs/${runId}/cancellations`, { method: 'POST', body });
+    expect((await post('x'.repeat(2000))).status).toBe(400);
+    expect((await post('[1]')).body).toMatchObject({ error: { code: 'invalid_input' } });
+    expect((await post('{')).body).toMatchObject({ error: { code: 'invalid_input' } });
+  });
+
+  it('answers unavailable for a route this build does not serve', async () => {
+    const answer = await send(setup().pipeline, '/v1/runs');
+    expect(answer.status).toBe(503);
+    expect(answer.body).toMatchObject({ error: { code: 'unavailable' } });
+  });
+
+  it('refuses the request past the rate limit', async () => {
+    const { pipeline } = setup({ limit: 1 });
+    await send(pipeline, '/v1/account');
+    const answer = await send(pipeline, '/v1/account');
+    expect(answer.status).toBe(429);
+    expect(answer.body).toMatchObject({ error: { code: 'rate_limited' } });
+  });
+
+  it('maps a handler problem to its refusal, and a _stale code to stale', async () => {
+    const stale = {
+      code: 'error_run_stale',
+      kind: 'conflict',
+      message: 'moved',
+      fix: 'reload',
+    } as const;
+    const missing = {
+      code: 'error_run_missing',
+      kind: 'not_found',
+      message: 'gone',
+      fix: 'list',
+    } as const;
+    const { pipeline } = setup({
+      role: 'admin',
+      handlers: { runsCancel: async () => err(stale), runsGet: async () => err(missing) },
+    });
+    const cancel = await send(pipeline, `/v1/runs/${runId}/cancellations`, {
+      method: 'POST',
+      body: JSON.stringify({ expectedVersion: 1 }),
+    });
+    expect(cancel.status).toBe(409);
+    expect(cancel.body).toMatchObject({ error: { code: 'stale' } });
+    const get = await send(pipeline, `/v1/runs/${runId}`);
+    expect(get.status).toBe(404);
+  });
+
+  it('refuses a cross-site POST and a body that is not declared JSON, before any handler runs', async () => {
+    let called = 0;
+    const { pipeline } = setup({
+      role: 'admin',
+      handlers: {
+        runsCancel: async () => {
+          called += 1;
+          return err({ code: 'error_run_stale', kind: 'conflict', message: 'm', fix: 'f' });
+        },
+      },
+    });
+    const path = `/v1/runs/${runId}/cancellations`;
+    const body = JSON.stringify({ expectedVersion: 1 });
+    const crossSite = await send(pipeline, path, {
+      method: 'POST',
+      body,
+      headers: { 'content-type': 'application/json', 'sec-fetch-site': 'cross-site' },
+    });
+    expect(crossSite).toMatchObject({ status: 403, body: { error: { code: 'not_permitted' } } });
+    const plain = await send(pipeline, path, {
+      method: 'POST',
+      body,
+      headers: { 'content-type': 'text/plain' },
+    });
+    expect(plain).toMatchObject({ status: 400, body: { error: { code: 'invalid_input' } } });
+    expect(called).toBe(0);
+  });
+
+  it('answers a database failure as a logged internal error, never with its operator text', async () => {
+    const failure = {
+      code: 'error_database_unreachable',
+      kind: 'unavailable',
+      message: 'The database refused the connection on db.internal:5432.',
+      fix: 'Start it with docker compose up -d database.',
+    } as const;
+    const { pipeline, lines } = setup({ handlers: { account: async () => err(failure) } });
+    const answer = await send(pipeline, '/v1/account');
+    expect(answer.status).toBe(500);
+    expect(JSON.stringify(answer.body)).not.toContain('db.internal');
+    expect(JSON.stringify(answer.body)).not.toContain('docker');
+    expect(lines.map((line) => `${line.level} ${line.message}`)).toContain(
+      'error error_database_unreachable',
+    );
+  });
+
+  it('limits each member on their own, so one busy member does not lock out the address', async () => {
+    const { pipeline } = setup({ limit: 100, memberLimit: 1 });
+    expect((await send(pipeline, '/v1/account')).status).toBe(200);
+    const second = await send(pipeline, '/v1/account');
+    expect(second).toMatchObject({ status: 429, body: { error: { code: 'rate_limited' } } });
+  });
+
+  it('charges signed-in requests to the member, never to the shared address', async () => {
+    const { pipeline } = setup({ failureLimit: 1, memberLimit: 100 });
+    const statuses = [];
+    for (const _ of [1, 2, 3]) statuses.push((await send(pipeline, '/v1/account')).status);
+    expect(statuses).toEqual([200, 200, 200]);
+  });
+
+  it('refuses an address past its failed sign-ins before trying the sign-in again', async () => {
+    let tried = 0;
+    const counting: Authentication = async (headers) => {
+      tried += 1;
+      return refusing(headers);
+    };
+    const { pipeline } = setup({ failureLimit: 1, authentication: counting });
+    expect((await send(pipeline, '/v1/account')).status).toBe(401);
+    expect((await send(pipeline, '/v1/account')).status).toBe(429);
+    expect(tried).toBe(1);
+  });
+
+  it('answers the local socket as the local principal without any sign-in', async () => {
+    const { pipeline } = setup({
+      local: true,
+      authentication: refusing,
+      handlers: {
+        account: async (_input, context) => ok({ ...account, email: context.scope.email }),
+      },
+    });
+    const answer = await send(pipeline, '/v1/account');
+    expect(answer).toMatchObject({ status: 200, body: { ok: true, value: { email: localEmail } } });
+  });
+
+  it('refuses the local principal an answer or an approval before any handler runs', async () => {
+    let called = 0;
+    const count = async () => {
+      called += 1;
+      return err({ code: 'error_test_unused', kind: 'internal', message: 'm', fix: 'f' } as const);
+    };
+    const { pipeline } = setup({
+      local: true,
+      handlers: { questionsAnswer: count, approvalsDecide: count },
+    });
+    const id = '0195f0a0-0000-7000-8000-0000000000bb';
+    const paths = [`/v1/questions/${id}/answers`, `/v1/approvals/${id}/decisions`];
+    const answers = await Promise.all(
+      paths.map((path) => send(pipeline, path, { method: 'POST', body: '{}' })),
+    );
+    expect(answers.map((answer) => answer.status)).toEqual([403, 403]);
+    expect(called).toBe(0);
+  });
+
+  it('hides an internal problem behind an error id the log holds', async () => {
+    const broken = {
+      code: 'error_database_corrupt_row',
+      kind: 'internal',
+      message: 'row 9',
+      fix: 'x',
+    } as const;
+    const { pipeline, lines } = setup({ handlers: { account: async () => err(broken) } });
+    const answer = await send(pipeline, '/v1/account');
+    expect(answer.status).toBe(500);
+    expect(JSON.stringify(answer.body)).not.toContain('row 9');
+    const errorId = lines[0]?.fields;
+    expect(answer.body).toMatchObject({ error: { code: 'unavailable' } });
+    expect(errorId).toMatchObject({ route: 'account' });
+  });
+
+  it('logs a handler refusal by route and code, without its sentence', async () => {
+    const refusal = {
+      code: 'error_run_not_found',
+      kind: 'not_found',
+      message: 'Run for one@example.com is not here.',
+      fix: 'x',
+    } as const;
+    const { pipeline, lines } = setup({ handlers: { account: async () => err(refusal) } });
+    const answer = await send(pipeline, '/v1/account');
+    expect(answer.status).toBe(404);
+    expect(lines).toEqual([
+      {
+        level: 'info',
+        message: 'refused',
+        fields: { route: 'account', code: 'error_run_not_found' },
+      },
+    ]);
+    expect(JSON.stringify(lines)).not.toContain('one@example.com');
+  });
+
+  it('refuses to send a value outside the output schema', async () => {
+    const leaky = { ...account, token: 'secret-value' };
+    const { pipeline, lines } = setup({ handlers: { account: async () => ok(leaky) } });
+    const answer = await send(pipeline, '/v1/account');
+    expect(answer.status).toBe(500);
+    expect(JSON.stringify(answer.body)).not.toContain('secret-value');
+    expect(lines.map((line) => line.message)).toEqual(['error_output_contract']);
+  });
+});

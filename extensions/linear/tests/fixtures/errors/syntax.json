@@ -1,0 +1,28 @@
+{
+  "status": 400,
+  "headers": {
+    "content-type": "application/json; charset=utf-8"
+  },
+  "body": {
+    "errors": [
+      {
+        "message": "Syntax Error: Expected Name, found <EOF>.",
+        "locations": [
+          {
+            "line": 1,
+            "column": 12
+          }
+        ],
+        "extensions": {
+          "http": {
+            "status": 400,
+            "headers": {}
+          },
+          "code": "GRAPHQL_PARSE_FAILED",
+          "type": "graphql error",
+          "userError": true
+        }
+      }
+    ]
+  }
+}

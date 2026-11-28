@@ -1,0 +1,34 @@
+{
+  "name": "@edgar/engine",
+  "private": true,
+  "homepage": "https://github.com/kana-ai/edgar/tree/main/packages/engine#readme",
+  "bugs": "https://github.com/kana-ai/edgar/issues",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kana-ai/edgar.git",
+    "directory": "packages/engine"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check": "tsrs --noEmit -p tsconfig.json",
+    "test": "bun test --randomize",
+    "test:database": "bun test --randomize --timeout=30000 --path-ignore-patterns='**/node_modules/**' .database.test"
+  },
+  "dependencies": {
+    "@edgar/core": "workspace:*",
+    "@edgar/database": "workspace:*",
+    "@edgar/runtime": "workspace:*",
+    "kysely": "catalog:",
+    "pg": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@edgar/typescript-config": "workspace:*",
+    "@types/bun": "catalog:",
+    "@types/pg": "catalog:"
+  }
+}

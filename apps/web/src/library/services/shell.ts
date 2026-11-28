@@ -1,0 +1,90 @@
+import { Identifier, type Client, type Outcome, type RunListItem } from '@edgar/contracts';
+
+/** What the frame around every screen shows: who is signed in and how much waits on them. */
+export type Shell = {
+  readonly waitingCount: number;
+  readonly accountName: string;
+  readonly email: string;
+  readonly viewer: boolean;
+};
+
+/** Who the sidebar's account button and menu name: the account, and its workspace role when edgard read it. */
+export type Account = { readonly name: string; readonly detail?: string | undefined };
+
+/** The words each workspace role shows under the account in its menu. */
+const roleWords = { admin: 'Admin', operator: 'Operator', viewer: 'Viewer' } as const;
+
+/** A run the command menu found: what it opens, matches and shows. */
+export type RunHit = Pick<RunListItem, 'runId' | 'ticket' | 'title'>;
+
+/** The header IAP adds to each request with the person it signed in, as `accounts.google.com:<email>`. */
+const emailHeader = 'x-goog-authenticated-user-email';
+
+/**
+ * Reads the signed-in person for the frame.
+ * @param client The client for this request.
+ * @returns The frame's facts, or why edgard refused.
+ */
+export async function shellOf(client: Client): Promise<Outcome<Shell>> {
+  const account = await client.call('account', {});
+  if (!account.ok) return account;
+  const { email, role, waitingOnYou } = account.value;
+  return {
+    ok: true,
+    value: { waitingCount: waitingOnYou, accountName: email, email, viewer: role === 'viewer' },
+  };
+}
+
+/**
+ * Names the person IAP signed in for this request, for a frame whose account edgard refused.
+ * @param incoming The page request's headers.
+ * @returns Their email, or "Not signed in" when IAP named nobody.
+ */
+export function signedInOf(incoming: Pick<Headers, 'get'>): string {
+  const vouched = incoming.get(emailHeader);
+  if (vouched === null || vouched === '') return 'Not signed in';
+  return vouched.slice(vouched.indexOf(':') + 1);
+}
+
+/**
+ * Names the signed-in person at the foot of the sidebar on every page, with their workspace role for the account menu.
+ * @param client The client for this request.
+ * @param incoming The page request's headers.
+ * @returns The account's email and role, or who the request names when edgard refuses.
+ */
+export async function accountOf(client: Client, incoming: Pick<Headers, 'get'>): Promise<Account> {
+  const account = await client.call('account', {});
+  if (!account.ok) return { name: signedInOf(incoming) };
+  return { name: account.value.email, detail: roleWords[account.value.role] };
+}
+
+/**
+ * Finds runs for the command menu: one run by its id, or the runs of a ticket as typed and in capitals.
+ * shortcut: a ticket matches only whole, and a refusal finds nothing; search part of a ticket or a title once runsList takes free text.
+ * @param client The client for this request.
+ * @param query The typed text.
+ * @returns The runs found, each once.
+ */
+export async function findRuns(client: Client, query: string): Promise<readonly RunHit[]> {
+  const wanted = query.trim();
+  if (wanted === '') return [];
+  if (Identifier.safeParse(wanted).success) {
+    const run = await client.call('runsGet', { runId: wanted });
+    return run.ok ? [hitOf(run.value)] : [];
+  }
+  const tickets = [...new Set([wanted, wanted.toUpperCase()])];
+  const pages = await Promise.all(
+    tickets.map(async (ticket) => client.call('runsList', { ticket, limit: 10 })),
+  );
+  const runs = pages.flatMap((page) => (page.ok ? page.value.runs : []));
+  return [...new Map(runs.map((run) => [run.runId, hitOf(run)])).values()];
+}
+
+/**
+ * Keeps what the command menu needs of a run.
+ * @param run The run as edgard sent it.
+ * @returns Its id, ticket and title.
+ */
+function hitOf({ runId, ticket, title }: RunHit): RunHit {
+  return { runId, ticket, title };
+}

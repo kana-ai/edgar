@@ -1,0 +1,184 @@
+import { describe, expect, test } from 'bun:test';
+import { FetchRefused, Secret } from '@edgar/core';
+import { apiVersion, githubApi, issueAddress, maximumBytes, rest } from '../../src/client/rest';
+import { fixedCredential } from '../../src/client/token';
+import { answer, fixture, replay } from '../fixtures/replay';
+
+/**
+ * Sends one call through a fake fetcher.
+ * @param answers The fetcher's answers.
+ * @param extra The method, body and ETag.
+ * @returns The result and what was sent.
+ */
+async function call(
+  answers: readonly (Response | Error)[],
+  extra: { readonly method?: 'GET' | 'POST'; readonly body?: unknown; readonly etag?: string } = {},
+) {
+  const fake = replay(answers);
+  const result = await rest(
+    {
+      fetch: fake.fetch,
+      token: fixedCredential(new Secret('ghp_token')),
+      method: 'GET',
+      path: '/repos/octocat/Hello-World/issues',
+      operation: 'issues.list',
+      target: 'octocat/Hello-World',
+      ...extra,
+    },
+    new AbortController().signal,
+  );
+  return { result, sent: fake.sent };
+}
+
+describe('rest', () => {
+  test('calls the API host once with the bearer token, the pinned version, the user agent and no redirects', async () => {
+    const { result, sent } = await call([await fixture('issues')]);
+    expect(result).toMatchObject({ ok: true, value: { status: 200 } });
+    expect(result.ok ? result.value.etag : null).toMatch(/^"/);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      url: `${githubApi}/repos/octocat/Hello-World/issues`,
+      init: { method: 'GET', redirect: 'manual' },
+    });
+    expect([
+      sent[0]?.headers.get('authorization'),
+      sent[0]?.headers.get('x-github-api-version'),
+      sent[0]?.headers.get('user-agent'),
+      sent[0]?.headers.get('if-none-match'),
+    ]).toEqual(['Bearer ghp_token', apiVersion, 'edgar', null]);
+    expect(githubApi).toBe('https://api.github.com');
+  });
+
+  test('sends the cached ETag and turns a 304 into an answer with no body', async () => {
+    const { result, sent } = await call([await fixture('unchanged')], { etag: '"abc"' });
+    expect(sent[0]?.headers.get('if-none-match')).toBe('"abc"');
+    expect(result).toMatchObject({ ok: true, value: { status: 304, body: undefined } });
+  });
+
+  test('sends a JSON body for a write', async () => {
+    const { sent } = await call([answer(201, { id: 1 })], { method: 'POST', body: { body: 'hi' } });
+    expect(sent[0]?.body).toEqual({ body: 'hi' });
+    expect(sent[0]?.headers.get('content-type')).toBe('application/json');
+  });
+
+  test('reads an empty success body as no body', async () => {
+    const { result } = await call([new Response(null, { status: 204 })]);
+    expect(result).toMatchObject({ ok: true, value: { status: 204, body: undefined } });
+  });
+
+  test.each([
+    ['GET', 'temporary'],
+    ['POST', 'permanent'],
+  ] as const)(
+    'maps a lost answer to %s unavailable, sent without answer: %s',
+    async (method, retry) => {
+      const { result } = await call([new TypeError('network down')], { method });
+      expect(result).toMatchObject({
+        ok: false,
+        error: { code: 'error_github_unavailable', progress: 'sent_without_answer', retry },
+      });
+    },
+  );
+
+  test.each([
+    ['GET', 'temporary'],
+    ['POST', 'permanent'],
+  ] as const)(
+    'maps a body read cut off after a 2xx, for %p, to unavailable sent without answer: %s',
+    async (how, retry) => {
+      const cut = new ReadableStream({
+        pull: (controller) => controller.error(new DOMException('timed out', 'TimeoutError')),
+      });
+      const { result } = await call([new Response(cut, { status: 200 })], { method: how });
+      expect(result).toMatchObject({
+        ok: false,
+        error: { code: 'error_github_unavailable', progress: 'sent_without_answer', retry },
+      });
+    },
+  );
+
+  test('maps a fetch the host refused to a permanent, unsent refusal', async () => {
+    const refused = new FetchRefused(
+      'fetch refused: https://example.com is not a declared https host',
+    );
+    const { result } = await call([refused]);
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        code: 'error_github_fetch_refused',
+        retry: 'permanent',
+        progress: 'not_sent',
+        cause: refused,
+      },
+    });
+  });
+
+  test.each([
+    ['GET', 'issues.list'],
+    ['POST', 'comment.create'],
+  ] as const)(
+    'maps a redirect on a %s to a permanent refusal that names the redirect, never the token',
+    async (method, operation) => {
+      const moved = answer(301, null, { location: 'https://api.github.com/repositories/1/issues' });
+      const fake = replay([moved]);
+      const result = await rest(
+        {
+          fetch: fake.fetch,
+          token: fixedCredential(new Secret('ghp_token')),
+          method,
+          path: '/repos/octocat/Hello-World/issues',
+          operation,
+          target: 'octocat/Hello-World',
+        },
+        new AbortController().signal,
+      );
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          code: 'error_github_redirected',
+          kind: 'rejected',
+          retry: 'permanent',
+          progress: 'refused',
+          vendorCode: '301',
+        },
+      });
+      expect(JSON.stringify(result)).not.toContain('ghp_token');
+    },
+  );
+
+  test('refuses a body over the size cap', async () => {
+    const { result } = await call([new Response('x'.repeat(maximumBytes + 1), { status: 200 })]);
+    expect(result).toMatchObject({ ok: false, error: { code: 'error_github_bad_answer' } });
+  });
+
+  test('maps a success body that is not JSON to a bad answer', async () => {
+    const { result } = await call([new Response('<html>', { status: 200 })]);
+    expect(result).toMatchObject({ ok: false, error: { code: 'error_github_bad_answer' } });
+  });
+});
+
+describe('issueAddress', () => {
+  test('parses owner/name#number into the issue path', () => {
+    expect(issueAddress('octocat/Hello-World#566', 'x')).toEqual({
+      ok: true,
+      value: {
+        repo: 'octocat/Hello-World',
+        number: 566,
+        path: '/repos/octocat/Hello-World/issues/566',
+      },
+    });
+  });
+
+  test.each([
+    'octocat/..#1',
+    '../x#1',
+    'octocat/Hello-World#0',
+    'octocat/Hello-World',
+    'a/b#1/comments',
+  ])('refuses %s', (target) => {
+    expect(issueAddress(target, 'x')).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_target_invalid', progress: 'not_sent' },
+    });
+  });
+});

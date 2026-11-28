@@ -1,0 +1,90 @@
+/** What a rule does with a call that matches it. */
+export type Effect = 'allow' | 'ask' | 'deny';
+
+/** One permission rule: an effect on a tool, optionally narrowed by its leading arguments, and why it exists, which a refused agent is told. */
+export interface Rule {
+  readonly effect: Effect;
+  readonly tool: string;
+  readonly args?: readonly string[];
+  readonly reason?: string;
+}
+
+/** A session's permission rules; deny beats ask beats allow, and a call no allow covers is denied. */
+export interface PermissionPolicy {
+  readonly version: number;
+  readonly rules: readonly Rule[];
+}
+
+/** A tool call as the guard reads it: the tool and its words, a shell command already lexed. */
+export interface ParsedCall {
+  readonly tool: string;
+  readonly args: readonly string[];
+}
+
+const strictness = { allow: 0, ask: 1, deny: 2 } as const satisfies Record<Effect, number>;
+
+/**
+ * Tells whether a rule covers a call: an allow needs its words as the call's leading words, an ask or deny needs its first word first and the rest anywhere.
+ * @param rule The rule.
+ * @param call The call.
+ * @returns Whether the rule matches.
+ */
+function matches(rule: Rule, call: ParsedCall): boolean {
+  if (rule.tool !== call.tool) return false;
+  const words = rule.args ?? [];
+  if (rule.effect === 'allow') return words.every((word, index) => call.args[index] === word);
+  const [first, ...rest] = words;
+  if (first !== undefined && call.args[0] !== first) return false;
+  return rest.every((word) => call.args.includes(word));
+}
+
+/**
+ * Picks the stricter of two effects.
+ * @param left One effect.
+ * @param right The other.
+ * @returns The one that refuses more.
+ */
+export function stricter(left: Effect, right: Effect): Effect {
+  return strictness[left] >= strictness[right] ? left : right;
+}
+
+/**
+ * Decides a call: deny beats ask beats allow, and a call no allow covers is denied, so an unknown tool is refused and an ask only narrows an allow.
+ * @param policy The session's rules.
+ * @param call The call.
+ * @returns The effect.
+ */
+export function decide(policy: PermissionPolicy, call: ParsedCall): Effect {
+  const effects = policy.rules.filter((rule) => matches(rule, call)).map((rule) => rule.effect);
+  if (!effects.includes('allow')) return 'deny';
+  return effects.reduce(stricter);
+}
+
+/**
+ * Finds the first deny rule that covers a call, so a refusal can name it.
+ * @param policy The session's rules.
+ * @param call The call.
+ * @returns The deny rule, or undefined when none covers the call.
+ */
+export function denyingRule(policy: PermissionPolicy, call: ParsedCall): Rule | undefined {
+  return policy.rules.find((rule) => rule.effect === 'deny' && matches(rule, call));
+}
+
+/**
+ * Derives a child's rules: every deny and ask of the parent, the denies and asks it adds, and only the delegated allows the parent itself covers.
+ * @param parent The delegating session's rules.
+ * @param delegated The rules the parent passes on.
+ * @returns The child's rules, never looser than the parent's.
+ */
+export function deriveChild(
+  parent: PermissionPolicy,
+  delegated: readonly Rule[],
+): PermissionPolicy {
+  const kept = parent.rules.filter((rule) => rule.effect !== 'allow');
+  const passed = delegated.filter(
+    (rule) =>
+      rule.effect !== 'allow' ||
+      decide(parent, { tool: rule.tool, args: rule.args ?? [] }) !== 'deny',
+  );
+  return { version: parent.version, rules: [...kept, ...passed] };
+}

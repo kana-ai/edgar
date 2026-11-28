@@ -1,0 +1,93 @@
+'use client';
+
+import {
+  UsageScreen,
+  type ExportGrain,
+  type Remote,
+  type UsageData,
+  type UsagePanel,
+  type UsageTab,
+} from '@edgar/ui/screens';
+import { useRouter } from 'next/navigation';
+import { useState } from 'react';
+import { useScreenNav } from '#web/components/shell/navigation';
+import { useShell } from '#web/components/shell/provider';
+import { sizeOf, usageHref } from '#web/library/rules/address';
+import { csvOf } from '#web/library/services/usage';
+
+/** Usage's data, the run behind each ticket shown, and the frame's facts. */
+export type UsageViewProps = {
+  readonly usage: Remote<UsageData, 'unavailable'>;
+  readonly runIds: Readonly<Record<string, string>>;
+  readonly waitingCount: number;
+};
+
+/**
+ * Saves the days or the steps of the page as a CSV file in the browser.
+ * @param usage Usage's data.
+ * @param grain Days or steps.
+ */
+function download(usage: Remote<UsageData, 'unavailable'>, grain: ExportGrain): void {
+  if (usage.state === 'loading' || !usage.result.ok) return;
+  const data = usage.result.value;
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([csvOf(data, grain)], { type: 'text/csv' }));
+  link.download = data.export.file;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+/**
+ * Usage wired to the router: the tab, the open panel and the export live here, a run opens its Run page.
+ * shortcut: the window is this month across every project, since the usage route takes no project; add a project filter when it does. edgar.toml sets no spending limit (its [limits] cap attempts, rounds, CI and pull requests, not money), so the screen has no limit to raise; a run waiting under the pull request limit shows on its Run page, not here.
+ * @param props Usage's data.
+ * @returns The Usage screen.
+ */
+export function UsageView(props: UsageViewProps) {
+  const nav = useScreenNav();
+  const { accountName } = useShell();
+  const router = useRouter();
+  const [tab, setTab] = useState<UsageTab>('run');
+  const [panel, setPanel] = useState<UsagePanel | undefined>(undefined);
+  const [exporting, setExporting] = useState(false);
+  return (
+    <UsageScreen
+      nav={nav}
+      waitingCount={props.waitingCount}
+      accountName={accountName}
+      canChangeLimits={false}
+      usage={props.usage}
+      tab={tab}
+      onTabChange={setTab}
+      panel={panel}
+      onPanel={setPanel}
+      exporting={exporting}
+      onExportingChange={setExporting}
+      onExport={(grain) => {
+        download(props.usage, grain);
+        setExporting(false);
+      }}
+      onReconnect={() => {
+        router.refresh();
+      }}
+      onRetry={() => {
+        router.refresh();
+      }}
+      onSetup={() => {
+        router.push('/integrations');
+      }}
+      onOpenRun={(ticket) => {
+        const runId = props.runIds[ticket];
+        if (runId !== undefined) router.push(`/runs/${encodeURIComponent(runId)}`);
+      }}
+      onRunsPage={(page, size) => {
+        router.push(usageHref({ page, size: sizeOf(String(size)) }));
+      }}
+      onStopRun={() => undefined}
+      onAddToRun={() => undefined}
+      onRaiseLimit={() => {
+        router.push('/settings');
+      }}
+    />
+  );
+}

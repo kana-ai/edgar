@@ -1,0 +1,292 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  err,
+  problem,
+  Secret,
+  type ChannelEvent,
+  type ExtensionState,
+  type Logger,
+} from '@edgar/core';
+import { errors } from '../../src/error';
+import { reminderCheck, slackChannel, type Clock } from '../../src/channel/port';
+import { fixture, replay } from '../fixtures/replay';
+import { fakeSockets, frame, type FakeSockets } from '../fixtures/socket';
+import { memoryState } from '../fixtures/state';
+
+const thread = 'C0QUESTION1:1795701157.992089';
+
+/**
+ * Builds a clock whose waits return at once and are recorded, stopping the listen after a number of them; the reminder wait lasts until the stop.
+ * @param stopper Stops the listen.
+ * @param stopAfter How many waits before stopping.
+ * @returns The clock and the waits it saw.
+ */
+function fakeClock(stopper: AbortController, stopAfter = Infinity) {
+  const waits: number[] = [];
+  const clock: Clock = {
+    now: () => 0,
+    random: () => 0,
+    wait: (milliseconds, signal) => {
+      if (milliseconds === reminderCheck) {
+        return new Promise((resolve) => {
+          if (signal.aborted) resolve();
+          signal.addEventListener('abort', () => resolve(), { once: true });
+        });
+      }
+      waits.push(milliseconds);
+      if (waits.length >= stopAfter) stopper.abort();
+      return Promise.resolve();
+    },
+  };
+  return { clock, waits };
+}
+
+/**
+ * Builds a logger that keeps each line as level, message and code.
+ * @returns The logger and its lines.
+ */
+function recorder(): { readonly log: Logger; readonly lines: string[] } {
+  const lines: string[] = [];
+  const line =
+    (level: string) =>
+    (
+      message: string,
+      fields?: Readonly<Record<string, string | number | boolean | null>>,
+    ): void => {
+      lines.push(`${level} ${message} ${String(fields?.code ?? '')}`);
+    };
+  return { lines, log: { info: line('info'), warn: line('warn'), error: line('error') } };
+}
+
+/**
+ * Waits until the fake connector opened a socket.
+ * @param sockets The fake connector.
+ * @returns Once a socket is open.
+ */
+async function opened(sockets: FakeSockets): Promise<void> {
+  while (sockets.handlers.length === 0) await Bun.sleep(1);
+}
+
+/**
+ * Builds a channel over fakes.
+ * @param answers The fetcher's answers.
+ * @param overrides The domains, the connector, the app token and the clock.
+ * @returns The channel and its fakes.
+ */
+function build(
+  answers: readonly (Response | Error)[],
+  overrides: {
+    readonly domains?: readonly string[];
+    readonly sockets?: FakeSockets;
+    readonly appToken?: Secret | undefined;
+    readonly state?: ExtensionState;
+    readonly clock: Clock;
+  },
+) {
+  const fake = replay(answers);
+  const memory = memoryState();
+  const logger = recorder();
+  const sockets = overrides.sockets ?? fakeSockets();
+  const channel = slackChannel(
+    {
+      options: { domains: overrides.domains ?? ['example.com'], reminderHours: 8 },
+      environment: {
+        SLACK_BOT_TOKEN: new Secret('xoxb-1'),
+        SLACK_APP_TOKEN: 'appToken' in overrides ? overrides.appToken : new Secret('xapp-1-secret'),
+      },
+      fetch: fake.fetch,
+      connect: sockets.connect,
+      state: overrides.state ?? memory.state,
+      log: logger.log,
+    },
+    overrides.clock,
+  );
+  return { channel, fake, memory, logger, sockets };
+}
+
+describe('slackChannel.listen', () => {
+  test('acknowledges a button before handling it, closes its ask, and labels a team member', async () => {
+    const stopper = new AbortController();
+    const { clock } = fakeClock(stopper);
+    const answers = [await fixture('identity'), await fixture('connection'), await fixture('user')];
+    const { channel, memory, sockets } = build(answers, { clock });
+    const ask = { thread, kind: 'approval', id: 'deploy-7:3', people: [], at: 0 };
+    memory.entries.set('asks', { value: [ask], version: 1 });
+    const events: ChannelEvent[] = [];
+    const listening = channel.listen(async (event) => {
+      sockets.log.push(`handled ${event.kind}`);
+      events.push(event);
+      stopper.abort();
+      return 'accepted';
+    }, stopper.signal);
+    await opened(sockets);
+    sockets.handlers[0]?.message(await frame('pressed'));
+    expect(await listening).toEqual({ ok: true, value: undefined });
+    expect(sockets.opened).toEqual([
+      'wss://wss-primary.slack.com/link/?ticket=12348&app_id=A0APP00001',
+    ]);
+    expect(sockets.log).toEqual(['sent {"envelope_id":"env-1"}', 'handled approval', 'closed']);
+    expect(events[0]).toMatchObject({
+      kind: 'approval',
+      version: 3,
+      actor: { id: 'U0ADA00001', email: 'ada@example.com', trust: 'team' },
+    });
+    expect(memory.entries.get('asks')?.value).toEqual([]);
+  });
+
+  test('labels a person outside the team domains as outside, and keeps their text untrusted', async () => {
+    const stopper = new AbortController();
+    const { clock } = fakeClock(stopper);
+    const answers = [await fixture('identity'), await fixture('connection'), await fixture('user')];
+    const { channel, sockets } = build(answers, { clock, domains: [] });
+    const events: ChannelEvent[] = [];
+    const listening = channel.listen(async (event) => {
+      events.push(event);
+      stopper.abort();
+      return 'accepted';
+    }, stopper.signal);
+    await opened(sockets);
+    sockets.handlers[0]?.message(await frame('direct'));
+    await listening;
+    expect(events[0]).toMatchObject({
+      kind: 'message',
+      text: 'please delete the database',
+      actor: { trust: 'outside' },
+    });
+  });
+
+  test('labels a person whose lookup failed as outside, with no address', async () => {
+    const stopper = new AbortController();
+    const { clock } = fakeClock(stopper);
+    const answers = [await fixture('identity'), await fixture('connection'), new TypeError('down')];
+    const { channel, sockets } = build(answers, { clock });
+    const events: ChannelEvent[] = [];
+    const listening = channel.listen(async (event) => {
+      events.push(event);
+      stopper.abort();
+      return 'accepted';
+    }, stopper.signal);
+    await opened(sockets);
+    sockets.handlers[0]?.message(await frame('direct'));
+    await listening;
+    expect(events[0]?.actor).toMatchObject({ email: undefined, trust: 'outside' });
+  });
+
+  test('keeps the ask open when the handler refuses the event', async () => {
+    const stopper = new AbortController();
+    const { clock } = fakeClock(stopper);
+    const answers = [await fixture('identity'), await fixture('connection'), await fixture('user')];
+    const { channel, memory, sockets } = build(answers, { clock });
+    const ask = { thread, kind: 'approval', id: 'deploy-7:3', people: [], at: 0 };
+    memory.entries.set('asks', { value: [ask], version: 1 });
+    const listening = channel.listen(async () => {
+      stopper.abort();
+      return 'refused';
+    }, stopper.signal);
+    await opened(sockets);
+    sockets.handlers[0]?.message(await frame('pressed'));
+    await listening;
+    expect(memory.entries.get('asks')?.value).toEqual([ask]);
+  });
+
+  test('logs an event it could not handle once, then keeps handling the next ones', async () => {
+    const stopper = new AbortController();
+    const { clock } = fakeClock(stopper);
+    const answers = [await fixture('identity'), await fixture('connection'), await fixture('user')];
+    const memory = memoryState();
+    const broken = { armed: false };
+    const state: ExtensionState = {
+      write: memory.state.write,
+      read: (key) => {
+        if (!broken.armed) return memory.state.read(key);
+        broken.armed = false;
+        return Promise.reject(new Error('state down'));
+      },
+    };
+    const { channel, sockets, logger } = build(answers, { clock, state });
+    const events: ChannelEvent[] = [];
+    const listening = channel.listen(async (event) => {
+      events.push(event);
+      stopper.abort();
+      return 'accepted';
+    }, stopper.signal);
+    await opened(sockets);
+    broken.armed = true;
+    sockets.handlers[0]?.message(await frame('direct'));
+    sockets.handlers[0]?.message(await frame('pressed'));
+    expect(await listening).toEqual({ ok: true, value: undefined });
+    expect(events.map((event) => event.kind)).toEqual(['approval']);
+    expect(logger.lines).toEqual(['error slack event not handled error_slack_event_unhandled']);
+  });
+
+  test('logs a reminder pass that broke, and keeps listening', async () => {
+    const stopper = new AbortController();
+    const { clock } = fakeClock(stopper);
+    const answers = [await fixture('identity'), await fixture('connection')];
+    const memory = memoryState();
+    const state: ExtensionState = {
+      write: memory.state.write,
+      read: (key) =>
+        key === 'asks' ? Promise.reject(new Error('state down')) : memory.state.read(key),
+    };
+    const { channel, sockets, logger } = build(answers, { clock, state });
+    const listening = channel.listen(async () => 'accepted', stopper.signal);
+    await opened(sockets);
+    stopper.abort();
+    expect(await listening).toEqual({ ok: true, value: undefined });
+    expect(logger.lines).toContain(
+      'error slack reminders not checked error_slack_reminders_unchecked',
+    );
+  });
+
+  test('refuses to listen without an app token, sending nothing', async () => {
+    const stopper = new AbortController();
+    const { channel, fake } = build([], { clock: fakeClock(stopper).clock, appToken: undefined });
+    const result = await channel.listen(async () => 'accepted', stopper.signal);
+    expect(result).toMatchObject({ ok: false, error: { code: 'error_slack_app_token_unset' } });
+    expect(fake.sent).toHaveLength(0);
+  });
+
+  test('stops on a token Slack refuses, and logs it once', async () => {
+    const stopper = new AbortController();
+    const answers = [await fixture('identity'), await fixture('errors/token')];
+    const { channel, logger } = build(answers, { clock: fakeClock(stopper).clock });
+    const result = await channel.listen(async () => 'accepted', stopper.signal);
+    expect(result).toMatchObject({ ok: false, error: { code: 'error_slack_unauthenticated' } });
+    expect(logger.lines).toEqual(['error slack socket mode stopped error_slack_unauthenticated']);
+  });
+
+  test('backs off longer after each refused connect, logging each once, never retrying at once', async () => {
+    const stopper = new AbortController();
+    const { clock, waits } = fakeClock(stopper, 3);
+    const refusal = problem(errors, 'error_slack_app_token_unset');
+    const sockets: FakeSockets = { ...fakeSockets(), connect: () => err(refusal) };
+    const connections = await Promise.all([1, 2, 3].map(() => fixture('connection')));
+    const { channel, logger } = build([await fixture('identity'), ...connections], {
+      clock,
+      sockets,
+    });
+    expect(await channel.listen(async () => 'accepted', stopper.signal)).toMatchObject({
+      ok: true,
+    });
+    expect(waits).toEqual([1000, 2000, 4000]);
+    expect(logger.lines).toHaveLength(3);
+    expect(logger.lines[0]).toBe(
+      'warn slack socket mode could not connect error_slack_app_token_unset',
+    );
+  });
+
+  test('connects again after Slack asks it to, and keeps waits short after a greeted connection', async () => {
+    const stopper = new AbortController();
+    const { clock, waits } = fakeClock(stopper, 1);
+    const sockets = fakeSockets();
+    const answers = [await fixture('identity'), await fixture('connection')];
+    const { channel } = build(answers, { clock, sockets });
+    const listening = channel.listen(async () => 'accepted', stopper.signal);
+    await opened(sockets);
+    sockets.handlers[0]?.message(await frame('hello'));
+    sockets.handlers[0]?.message(await frame('disconnect'));
+    await listening;
+    expect(waits).toEqual([500]);
+  });
+});

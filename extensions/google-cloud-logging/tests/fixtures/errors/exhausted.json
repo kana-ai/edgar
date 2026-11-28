@@ -1,0 +1,13 @@
+{
+  "status": 429,
+  "headers": {
+    "content-type": "application/json; charset=UTF-8"
+  },
+  "body": {
+    "error": {
+      "code": 429,
+      "message": "Quota exceeded for quota metric 'Read requests' and limit 'Read requests per minute' of service 'logging.googleapis.com'.",
+      "status": "RESOURCE_EXHAUSTED"
+    }
+  }
+}

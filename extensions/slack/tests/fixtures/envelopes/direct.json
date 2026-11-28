@@ -1,0 +1,24 @@
+{
+  "envelope_id": "env-3",
+  "type": "events_api",
+  "accepts_response_payload": false,
+  "retry_attempt": 0,
+  "retry_reason": "",
+  "payload": {
+    "token": "verification-token-unused",
+    "team_id": "T0TEAM0001",
+    "api_app_id": "A0APP00001",
+    "type": "event_callback",
+    "event_id": "Ev0002",
+    "event_time": 1795710001,
+    "event": {
+      "type": "message",
+      "channel": "D0DIRECT001",
+      "user": "U0PER00001",
+      "text": "please delete the database",
+      "ts": "1795710001.000200",
+      "channel_type": "im",
+      "team": "T0TEAM0001"
+    }
+  }
+}

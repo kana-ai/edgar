@@ -1,0 +1,19 @@
+{
+  "status": 429,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "retry-after": "30",
+    "x-ratelimit-requests-remaining": "0",
+    "x-ratelimit-requests-reset": "1795840840448"
+  },
+  "body": {
+    "errors": [
+      {
+        "message": "Rate limit exceeded",
+        "extensions": {
+          "code": "RATELIMITED"
+        }
+      }
+    ]
+  }
+}

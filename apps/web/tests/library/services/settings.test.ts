@@ -1,0 +1,515 @@
+import type { Outcome, OutputOf } from '@edgar/contracts';
+import type { SaveMark, SaveStep } from '@edgar/ui/screens';
+import { describe, expect, test } from 'bun:test';
+import { accepted, refused, routedClient } from '#tests/fixtures/runs';
+import {
+  adminPages,
+  changeStateOf,
+  firstChangedLine,
+  keysOf,
+  loadSettings,
+  memberPages,
+  memberRowsOf,
+  pageNote,
+  pageOf,
+  problemOf,
+  settingProblemOf,
+  settingsOf,
+  testNoteOf,
+  withGrant,
+} from '#web/library/services/settings';
+
+const content = [
+  '[workspace]',
+  'name = "acme"',
+  'projects = ["web"]',
+  '',
+  '[[access.grants]]',
+  'email = "ada@example.com"',
+  'role = "admin"',
+  '',
+  '[[access.grants]]',
+  'email = "cy@example.com"',
+  'role = "operator"',
+  '',
+  '[[access.grants]]',
+  'email = "bo@example.com"',
+  'role = "operator"',
+  'project = "web"',
+  '',
+  '[[access.grants]]',
+  'email = "dee@example.com"',
+  'role = "none"',
+  '',
+  '[server]',
+  'port = 4100',
+  '',
+].join('\n');
+type CredentialRow = OutputOf<'credentialsList'>['credentials'][number];
+const sha256 = 'a'.repeat(64);
+const rule = 'Use lowercase letters, digits and dashes, starting with a letter or digit.';
+const settings: OutputOf<'settings'> = {
+  files: [{ file: 'edgar.toml', sha256, content }],
+  report: {
+    ok: false,
+    checks: [
+      { name: 'workspace', status: 'pass', detail: 'loads' },
+      { name: 'database', status: 'fail', detail: 'unset', fix: 'Set it.' },
+      { name: 'environment', status: 'warn', detail: 'open to others' },
+      { name: 'environment', status: 'skip', detail: 'EDGAR_SOCKET not set' },
+    ],
+  },
+};
+const members: OutputOf<'members'> = {
+  members: [
+    { email: 'ada@example.com', role: 'admin', lastSeenAt: null },
+    { email: 'bo@example.com', role: 'none', lastSeenAt: '2026-11-20T10:00:00.000Z' },
+    { email: 'dee@example.com', role: 'operator', lastSeenAt: null },
+  ],
+  count: 3,
+  nextCursor: null,
+};
+const doctor: OutputOf<'doctor'> = {
+  ok: false,
+  checks: [
+    { name: 'environment', status: 'skip', detail: 'EDGAR_SOCKET not set' },
+    { name: 'database', status: 'fail', detail: 'unset', fix: 'Set it.' },
+  ],
+  count: 4,
+  nextCursor: '000001',
+};
+const removal = (email: string) => ({
+  what: `${email} loses access once edgard restarts.`,
+  after:
+    'Their grant stays in edgar.toml with the role none, so the default role does not reach them.',
+});
+
+describe('pageOf', () => {
+  test('keeps a page the person may open and opens their first page otherwise', () => {
+    expect([
+      pageOf('members', adminPages),
+      pageOf('keys', adminPages),
+      pageOf('budgets', adminPages),
+      pageOf(undefined, adminPages),
+      pageOf('members', memberPages),
+      pageOf(undefined, memberPages),
+    ]).toEqual(['members', 'keys', 'general', 'general', 'keys', 'keys']);
+  });
+});
+
+describe('pages', () => {
+  test('lists every backed page for an admin and only Model keys for anyone else, in the nav order', () => {
+    expect([adminPages, memberPages]).toEqual([['general', 'members', 'keys', 'files'], ['keys']]);
+  });
+});
+
+describe('settingsOf', () => {
+  test('reads the name from edgar.toml, counts the checks with the skipped ones, and lists members and invites from the grants', () => {
+    const data = settingsOf(settings, members, 'ada@example.com', doctor);
+    expect({
+      lastChanged: data.lastChanged,
+      general: data.general,
+      members: data.members,
+      invites: data.invites,
+      files: data.files,
+      filesWritten: data.filesWritten,
+    }).toEqual({
+      lastChanged: 'edgar.toml',
+      general: {
+        name: 'acme',
+        nameRule: rule,
+        lastCheck: '1 of 4 passed, 1 to look at, 1 skipped',
+        lastCheckFailed: true,
+        lastCheckWarned: true,
+        checks: [
+          { name: 'EDGAR_SOCKET not set', state: 'skip', group: 'environment' },
+          { name: 'unset', state: 'bad', group: 'database', output: { error: 'Set it.' } },
+        ],
+      },
+      members: [
+        {
+          id: 'ada@example.com',
+          name: 'ada',
+          email: 'ada@example.com',
+          role: 'admin',
+          lastActive: 'Not recorded',
+          addedBy: 'edgar.toml',
+          you: true,
+          removal: removal('ada@example.com'),
+        },
+        {
+          id: 'bo@example.com',
+          name: 'bo',
+          email: 'bo@example.com',
+          role: 'viewer',
+          lastActive: '2026-11-20',
+          addedBy: 'edgar.toml',
+          you: false,
+          removal: removal('bo@example.com'),
+        },
+      ],
+      invites: [
+        {
+          email: 'cy@example.com',
+          role: 'operator',
+          left: 'Not signed in yet',
+          addedBy: 'edgar.toml',
+        },
+      ],
+      files: [
+        { name: 'edgar.toml', language: 'toml', saved: content },
+        {
+          name: 'edgar.config.ts',
+          language: 'plain',
+          saved: '',
+          absent: true,
+          note: 'edgar.config.ts is not in the workspace root.',
+        },
+      ],
+      filesWritten: 'sha256 aaaaaaaaaaaa',
+    });
+  });
+
+  test('lists edgar.config.ts read-only with the line that says where it is changed', () => {
+    const code = 'export default {};\n';
+    const data = settingsOf(
+      {
+        files: [
+          { file: 'edgar.toml', sha256, content },
+          { file: 'edgar.config.ts', sha256: 'b'.repeat(64), content: code },
+        ],
+        report: { ok: true, checks: [] },
+      },
+      undefined,
+      'ada@example.com',
+      undefined,
+    );
+    expect(data.files[1]).toEqual({
+      name: 'edgar.config.ts',
+      language: 'plain',
+      saved: code,
+      note: 'edgar.config.ts is code, so it is changed on the server, then edgard restarts.',
+    });
+  });
+
+  test('reads an empty name when edgar.toml names none and lists no members when they were refused', () => {
+    const data = settingsOf(
+      {
+        files: [{ file: 'edgar.toml', sha256, content: '[server]\nname = "x"\n' }],
+        report: { ok: true, checks: [] },
+      },
+      undefined,
+      'ada@example.com',
+      undefined,
+    );
+    expect([data.general, data.members]).toEqual([
+      {
+        name: '',
+        nameRule: rule,
+        lastCheck: '0 of 0 passed',
+        lastCheckFailed: false,
+        lastCheckWarned: false,
+      },
+      [],
+    ]);
+  });
+});
+
+describe('settingProblemOf', () => {
+  test('checks a value with the rule the server uses, and passes a key that has none', () => {
+    expect([
+      settingProblemOf('workspace.name', 'ACME'),
+      settingProblemOf('workspace.name', ''),
+      settingProblemOf('workspace.name', 'acme'),
+      settingProblemOf('workspace.time_zone', 'ACME'),
+    ]).toEqual([rule, rule, undefined, undefined]);
+  });
+});
+
+describe('pageNote', () => {
+  test('says how much of a list is shown', () => {
+    expect([pageNote(50, 120, 'members'), pageNote(1, 1, 'checks')]).toEqual([
+      '50 of 120 members',
+      '1 of 1 checks',
+    ]);
+  });
+});
+
+describe('memberRowsOf', () => {
+  test('maps a later page of members with the grants of edgar.toml', () => {
+    expect(
+      memberRowsOf(
+        [{ email: 'cy@example.com', role: 'viewer', lastSeenAt: null }],
+        'ada@example.com',
+        content,
+      ).map((member) => [member.email, member.role, member.you]),
+    ).toEqual([['cy@example.com', 'operator', false]]);
+  });
+});
+
+describe('withGrant', () => {
+  test('changes the role of the workspace grant only, whatever the case of the email', () => {
+    expect(withGrant(content, 'Ada@Example.com', 'viewer')).toBe(
+      content.replace(
+        'email = "ada@example.com"\nrole = "admin"',
+        'email = "ada@example.com"\nrole = "viewer"',
+      ),
+    );
+  });
+
+  test('adds a workspace grant for a new email, or for one with only a project grant', () => {
+    expect([
+      withGrant('[workspace]\nname = "acme"', 'new@example.com', 'operator'),
+      withGrant(content, 'bo@example.com', 'admin'),
+      withGrant('', 'new@example.com', 'viewer'),
+    ]).toEqual([
+      '[workspace]\nname = "acme"\n\n[[access.grants]]\nemail = "new@example.com"\nrole = "operator"\n',
+      `${content.trimEnd()}\n\n[[access.grants]]\nemail = "bo@example.com"\nrole = "admin"\n`,
+      '[[access.grants]]\nemail = "new@example.com"\nrole = "viewer"\n',
+    ]);
+  });
+
+  test('removes someone by setting every grant of theirs to none', () => {
+    const both =
+      '[[access.grants]]\nemail = "bo@example.com"\nrole = "viewer"\n\n[[access.grants]]\nemail = "bo@example.com"\nrole = "admin"\nproject = "web"\n';
+    expect(withGrant(both, 'bo@example.com', 'none')).toBe(
+      both.replace('"viewer"', '"none"').replace('"admin"', '"none"'),
+    );
+  });
+
+  test('quotes an email so it cannot break out of its string', () => {
+    expect(withGrant('', 'a"b@example.com', 'viewer')).toBe(
+      '[[access.grants]]\nemail = "a\\"b@example.com"\nrole = "viewer"\n',
+    );
+  });
+});
+
+describe('firstChangedLine', () => {
+  test('finds the first line a draft changes, counting from 1', () => {
+    expect([
+      firstChangedLine('a\nb\nc', 'a\nB\nc'),
+      firstChangedLine('a\nb', 'a\nb\nc'),
+      firstChangedLine('a', 'a'),
+    ]).toEqual([2, 3, 1]);
+  });
+});
+
+describe('problemOf', () => {
+  test('puts the first failing check on the first changed line, and a refusal there too', () => {
+    const failing: Outcome<OutputOf<'settingsPreview'>> = {
+      ok: true,
+      value: {
+        diff: '',
+        report: {
+          ok: false,
+          checks: [{ name: 'edgar.toml', status: 'fail', detail: 'bad name' }],
+        },
+      },
+    };
+    const passing: Outcome<OutputOf<'settingsPreview'>> = {
+      ok: true,
+      value: { diff: '', report: { ok: true, checks: [] } },
+    };
+    const stale: Outcome<OutputOf<'settingsPreview'>> = {
+      ok: false,
+      error: {
+        code: 'stale',
+        message: 'edgar.toml changed since you opened it.',
+        fix: 'Read it again.',
+      },
+    };
+    expect([
+      problemOf('a\nb', 'a\nc', failing),
+      problemOf('a\nb', 'a\nc', passing),
+      problemOf('a\nb', 'a\nc', stale),
+    ]).toEqual([
+      { line: 2, message: 'bad name' },
+      undefined,
+      { line: 2, message: 'edgar.toml changed since you opened it. Read it again.' },
+    ]);
+  });
+});
+
+describe('changeStateOf', () => {
+  const steps = (marks: readonly SaveMark[], doctorNote?: string): SaveStep[] =>
+    [
+      '1. Check the new value',
+      '2. Write edgar.toml',
+      '3. Run edgar doctor',
+      '4. Reload settings',
+    ].map((label, index) => ({
+      label,
+      mark: marks[index] ?? 'todo',
+      ...(index === 2 && doctorNote !== undefined ? { note: doctorNote } : {}),
+    }));
+
+  test('shows the save going, then written with the doctor count and the restart', () => {
+    const applied: Outcome<OutputOf<'settingsChange'>> = {
+      ok: true,
+      value: {
+        outcome: 'applied',
+        report: {
+          ok: true,
+          checks: [
+            { name: 'workspace', status: 'pass', detail: 'loads' },
+            { name: 'restart', status: 'warn', detail: 'restart' },
+          ],
+        },
+      },
+    };
+    expect([changeStateOf(undefined), changeStateOf(applied)]).toEqual([
+      { kind: 'saving', steps: steps(['go', 'todo', 'todo', 'todo']) },
+      {
+        kind: 'saved',
+        steps: steps(['done', 'done', 'done', 'done'], '1 of 2 passed, 1 to look at'),
+        by: 'by you',
+        summary: 'edgar.toml is written. edgard uses it after a restart.',
+      },
+    ]);
+  });
+
+  test('shows a refusal with the server sentence and nothing written', () => {
+    const refused: Outcome<OutputOf<'settingsChange'>> = {
+      ok: false,
+      error: { code: 'config_invalid', message: 'edgar.toml would not load.', fix: 'Fix it.' },
+    };
+    expect(changeStateOf(refused)).toEqual({
+      kind: 'refused',
+      steps: steps(['fail', 'skip', 'skip', 'skip']),
+      reason: 'edgar.toml would not load. Fix it.',
+      doctor: [{ text: 'edgar.toml would not load. Fix it.', tone: 'bad' }],
+      fixLabel: 'Open edgar.toml',
+    });
+  });
+});
+
+const credential = (overrides: Partial<CredentialRow> = {}): CredentialRow => ({
+  credentialId: '00000000-0000-4000-8000-0000000000c1',
+  owner: 'ada@example.com',
+  provider: 'anthropic',
+  kind: 'api_key',
+  lent: false,
+  state: 'active',
+  limitedUntil: null,
+  lastCheckedAt: '2026-11-28T09:02:00.000Z',
+  createdAt: '2026-11-20T09:00:00.000Z',
+  ...overrides,
+});
+const now = new Date('2026-11-28T10:00:00Z');
+
+describe('keysOf', () => {
+  test('marks your own keys, shows clocks in the zone, and leaves a retired key out', () => {
+    const keys = keysOf(
+      [
+        credential(),
+        credential({
+          credentialId: '00000000-0000-4000-8000-0000000000c2',
+          owner: 'Sam@Example.com',
+          provider: 'openai',
+          lent: true,
+          state: 'limited',
+          limitedUntil: '2026-11-28T16:00:00.000Z',
+          lastCheckedAt: null,
+        }),
+        credential({ credentialId: '00000000-0000-4000-8000-0000000000c3', state: 'retired' }),
+      ],
+      'ADA@example.com',
+      now,
+      'UTC',
+    );
+    expect(keys).toEqual([
+      {
+        id: '00000000-0000-4000-8000-0000000000c1',
+        provider: 'anthropic',
+        kind: 'api_key',
+        owner: 'ada@example.com',
+        mine: true,
+        lent: false,
+        state: 'active',
+        checked: '09:02',
+      },
+      {
+        id: '00000000-0000-4000-8000-0000000000c2',
+        provider: 'openai',
+        kind: 'api_key',
+        owner: 'Sam@Example.com',
+        mine: false,
+        lent: true,
+        state: 'limited',
+        limitedUntil: '16:00',
+      },
+    ]);
+  });
+});
+
+describe('testNoteOf', () => {
+  test('says a working key works, and reports a limited or refused one as a failure', () => {
+    expect([
+      testNoteOf(credential(), now, 'UTC'),
+      testNoteOf(
+        credential({ state: 'limited', limitedUntil: '2026-11-28T16:00:00.000Z' }),
+        now,
+        'UTC',
+      ),
+      testNoteOf(credential({ state: 'limited' }), now, 'UTC'),
+      testNoteOf(credential({ state: 'broken' }), now, 'UTC'),
+    ]).toEqual([
+      { text: 'The key works.', failed: false },
+      { text: 'The provider limits the key until 16:00.', failed: true },
+      { text: 'The provider limits the key for now.', failed: true },
+      { text: 'The provider refused the key. Runs do not use it.', failed: true },
+    ]);
+  });
+});
+
+describe('loadSettings', () => {
+  const answer =
+    (
+      settingsAnswer: { body: unknown; status: number },
+      keysAnswer: { body: unknown; status: number },
+    ) =>
+    (path: string) => {
+      if (path.startsWith('/v1/credentials')) return keysAnswer;
+      if (path.startsWith('/v1/settings')) return settingsAnswer;
+      return refused;
+    };
+
+  test('gives an admin every backed page with the keys of every member', async () => {
+    const { client } = routedClient(
+      answer(accepted(settings), accepted({ credentials: [credential()] })),
+    );
+    const load = await loadSettings(client, 'ada@example.com', now, 'UTC');
+    expect(load).toMatchObject({
+      kind: 'loaded',
+      pages: adminPages,
+      settings: { state: 'loaded', result: { ok: true, value: { keys: [{ mine: true }] } } },
+    });
+  });
+
+  test('leaves the keys out for an admin when the credentials route refuses', async () => {
+    const { client } = routedClient(answer(accepted(settings), refused));
+    const load = await loadSettings(client, 'ada@example.com', now, 'UTC');
+    expect(
+      load.kind === 'loaded' && load.settings.state === 'loaded' && load.settings.result.ok
+        ? load.settings.result.value.keys
+        : 'not loaded',
+    ).toBeUndefined();
+  });
+
+  test('gives someone the settings route refuses only their own keys', async () => {
+    const { client } = routedClient(answer(refused, accepted({ credentials: [credential()] })));
+    const load = await loadSettings(client, 'ada@example.com', now, 'UTC');
+    expect(load).toMatchObject({
+      kind: 'loaded',
+      pages: memberPages,
+      saved: undefined,
+      settings: { state: 'loaded', result: { ok: true, value: { keys: [{ mine: true }] } } },
+    });
+  });
+
+  test('refuses the page when both the settings and the credentials routes refuse', async () => {
+    const { client } = routedClient(answer(refused, refused));
+    const load = await loadSettings(client, 'ada@example.com', now, 'UTC');
+    expect(load.kind === 'refused' ? load.refusal.code : load.kind).toBe('not_permitted');
+  });
+});

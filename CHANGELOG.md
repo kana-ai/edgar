@@ -1,0 +1,52 @@
+# Changelog
+
+This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions will follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once a first release is made.
+
+## [Unreleased]
+
+No release has been published yet. This is what exists in the code today.
+
+### Fixed
+
+- Retrying a run from a stage it first entered by a jump (for example a run a person stopped, whose last stage holds only its end step) is refused with `error_run_stage_unreached`, instead of starting a run that fails at once because the stage's first step gets the wrong input.
+
+### Added
+
+- `edgar`, the command line: `init`, `doctor`, `run demo`, `events`, `guard`, `inspect tools`, and one command per API route (runs, answers, approvals, members, configuration, memories).
+- `edgard`, the server, with the roles `serve` (HTTP API, `/mcp`, `/health`, an optional Unix socket) and `work` (the engine), or both in one process.
+- A durable engine on Postgres: recorded steps, retries, crash recovery that parks a run after repeated crashes, an outbox for outside writes, owed writes back to trackers, and retention.
+- Two database roles: the owner runs migrations, and `edgar_application` does everything else. `edgard work` gives the application role its login.
+- Agent sessions on Linux: each runs as a pool user in a locked-down systemd unit with no network but the model proxy. The proxy holds the provider keys, meters spend against a per-session cap, and refuses unpriced models. Every tool call goes through the guard.
+- `AGENT.md` and `SKILL.md` files for permanent agents and skills.
+- An `AGENT.md` can set `effort`: `low`, `medium`, `high`, `xhigh` or `max`. The `claude-code`, `claude-sdk` and `codex` runtimes pass it to the model, and an agent without it keeps the runtime's default. The agents `edgar init` writes set it: `max` for planner, implementer and reviewer, `high` for bouncer and fixer, and `medium` for triage.
+- Access: roles `viewer`, `operator` and `admin`, per-project grants, team runs and read-only outside runs, and rate limits.
+- A project's `[[feeders]]` entry can set `trust = "team"`, so the incidents a log feeder makes start team runs that may open a pull request. `edgard` refuses it on a mount with no logs.
+- The `card.to-pr` workflow runs on a worker that has agent sessions.
+- Every agent can use EDGAR's own skills, and `[agents] skills` in `edgar.toml` names skills every agent loads. A workspace skill may not be named `edgar` or `edgar-*`.
+- The model proxy refuses a request over 32 MiB.
+- A `github` mount can sign in as a GitHub App with `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_PRIVATE_KEY`, instead of `GITHUB_TOKEN`. Installation tokens are renewed before they expire, and Git fetches get a valid one each time.
+- `defineExtension` and `defineConfig` in `@edgar/core`, with a guarded fetcher limited to declared hosts, and secrets that never print.
+- Built-in extensions: `github` (feeder, tracker, forge), `linear` (feeder, tracker), `slack` (notifier), `claude-code`, `claude-sdk` and `codex` (runtimes), `google-iap` (sign-in), `aikido` and `vanta` (feeders), `uptimerobot` (feeder, logs), and `edgar-self` (Edgar's own failures as incidents). A `github` mount with `feed = "dependabot"` feeds Dependabot alerts.
+- A web console for runs, questions and approvals.
+- An error catalog per package, with a code, a kind and a fix for every failure.
+- Releases: a pushed `v<major>.<minor>.<patch>` tag runs the CI checks, builds Linux x64 and arm64 tarballs, and publishes a GitHub Release with that version's changelog notes, SHA-256 checksums and build provenance. [Releasing](docs/operating/releasing.md) says how to cut one.
+- A `linear` mount with `assigned: 'me'` takes only the cards assigned to the Linear user of its key, in any team. A team member who mentions that user asking for work makes EDGAR assign the card to itself, through an owed write sent once.
+- `[routing]` in `edgar.toml`, with `default_project`, and `[routing] aliases` in a project file let several projects read one feeder mount. Each item starts one run in one project: a label naming a project wins, then one project name in the text, then the default project. An item nothing routes starts no run and is logged. EDGAR refuses a shared mount without `[routing]`, an unknown default project and a name two projects answer to.
+
+### Changed
+
+- A session whose agent names a skill the workspace does not hold fails at start with `error_session_skill_missing`, instead of starting without that skill.
+- The default role for a signed-in person is now `none`. A workspace sets `[access] default_role` to grant more.
+- A code-writing agent's shell calls are allowed instead of asked of a reviewer model, so an unattended run can build and test with the repository's own commands. Deny rules refuse git writes, network tools, package installs and privilege tools, and the sandbox stays the boundary.
+- The guard reads here-documents, lets any session write its private `/tmp`, and tells the agent why it refused a call: the matched rule, the call no rule allows, or the reviewer's caution. A reviewer answer inside a markdown code fence is read.
+- The model proxy sends Codex requests on a member's ChatGPT plan first and OpenAI API keys only as a last resort: every member's stored ChatGPT login, then stored API keys, and `OPENAI_API_KEY` last. `edgar credentials add --provider openai --kind subscription` stores the `auth.json` of `codex login`, keeping only its tokens and account. A request on a ChatGPT login goes to the ChatGPT backend. The proxy renews the access token before it expires or after a 401, one renewal per login at a time, and saves the rotated tokens before it uses them; a login OpenAI refuses to renew is marked broken and the next credential answers. Migration `0021_chatgpt_logins` allows OpenAI subscriptions and lets the application role save a credential's sealed value.
+- The model proxy sends Claude subscription tokens before API keys: every member's stored subscription token, lent or not, then the workspace's `CLAUDE_CODE_OAUTH_TOKEN` and the new `CLAUDE_CODE_OAUTH_TOKENS` list, then stored API keys, and `ANTHROPIC_API_KEY` last. A request moves past every rate-limited or refused credential, each once, instead of trying only one more.
+
+### Not yet built
+
+- A worker without the session variables loads only `edgar.demo`, so it does not poll feeders that name `card.to-pr`.
+- `edgard` does not use the `channel`, `logs`, `tools`, `skills`, `screens` or `routes` slots of extensions. Slack answers do not reach EDGAR yet.
+- `edgard` does not write back to a tracker on the same mount a feeder reads.
+- The `docker` and `google-cloud-logging` extensions are not in the built-in list, so a workspace cannot import them.
+- A run's money cap cannot be set from the workspace yet.
+- No installer, no upgrade command, no npm packages and no container image. No release has been published yet.

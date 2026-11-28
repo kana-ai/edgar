@@ -1,0 +1,21 @@
+import { describe, expect, it } from 'bun:test';
+import { feedPosition, upstreamId } from '../../src/sources/feeder';
+import { operationId } from '../../src/sources/tracker';
+
+describe('source values', () => {
+  it('refuses an empty upstream id', () => {
+    expect(upstreamId.safeParse('').success).toBe(false);
+    expect(upstreamId.safeParse('owner/repo#12').success).toBe(true);
+  });
+
+  it('bounds a feed position', () => {
+    expect(feedPosition.safeParse('x'.repeat(2049)).success).toBe(false);
+  });
+
+  it('derives the same operation id for the same row and version, and another for the next version', () => {
+    const row = '0b6f2f63-0f50-4a3c-9a43-4f1d27f6d1a1';
+    expect(operationId(row, 1)).toBe(operationId(row, 1));
+    expect(operationId(row, 1)).not.toBe(operationId(row, 2));
+    expect(operationId(row, 1)).toMatch(/^[0-9a-f]{32}$/);
+  });
+});

@@ -1,0 +1,467 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+import { ProjectFile } from '@edgar/configuration';
+import { err, ok, runId as runIdSchema, upstreamId, type OwedWrite, type RunId } from '@edgar/core';
+import { jsonb, transaction, type JsonValue } from '@edgar/database';
+import type { LocalContext } from '@edgar/engine';
+import { freshDatabase } from '@edgar/database/harness';
+import {
+  askOf,
+  commentOf,
+  notifyOf,
+  oweOf,
+  paceOf,
+  parentOf,
+  projectOf,
+  storedOf,
+} from '../../src/cards/records';
+import { seedProject, seedRun, seedStep } from '../handlers/seed';
+
+const fresh = await freshDatabase();
+
+afterAll(async () => {
+  await fresh.drop();
+});
+
+const web = {
+  folder: '/w/projects/web',
+  file: ProjectFile.parse({
+    project: { name: 'web' },
+    repositories: [{ url: 'https://github.com/octo/web.git' }],
+    checks: [{ name: 'unit', run: 'bun test' }],
+  }),
+};
+
+const projects = new Map<string, Promise<string>>();
+
+/**
+ * Inserts a run of a project, inserting the project the first time its slug is named.
+ * @param slug The project's slug.
+ * @returns The run id.
+ */
+async function runOf(slug: string): Promise<RunId> {
+  const project = projects.get(slug) ?? seedProject(fresh.database, slug);
+  projects.set(slug, project);
+  return runIdSchema.parse(await seedRun(fresh.database, await project));
+}
+
+/**
+ * Inserts a step row with its stored input.
+ * @param run The run.
+ * @param columns The step's name, order, iteration and input.
+ * @returns Once inserted.
+ */
+async function stepOf(
+  run: RunId,
+  columns: {
+    readonly name: string;
+    readonly seq: number;
+    readonly iteration: number;
+    readonly input: JsonValue;
+  },
+): Promise<void> {
+  await fresh.database
+    .insertInto('steps')
+    .values({
+      run_id: run,
+      name: columns.name,
+      seq: columns.seq,
+      iteration: columns.iteration,
+      stage: 0,
+      kind: 'agent',
+      display: 'model',
+      max_attempts: 3,
+      input: jsonb(columns.input),
+    })
+    .execute();
+}
+
+describe('the stored port', () => {
+  test('reads the input of the latest iteration of an earlier step', async () => {
+    const run = await runOf('stored');
+    await stepOf(run, { name: 'review', seq: 4, iteration: 0, input: { round: 1 } });
+    await stepOf(run, { name: 'review', seq: 9, iteration: 1, input: { round: 2 } });
+    expect(await storedOf(fresh.database)({ runId: run, step: 'reviewed' }, 'review')).toEqual({
+      ok: true,
+      value: { round: 2 },
+    });
+  });
+
+  test('refuses a step the run never stored, for good', async () => {
+    const run = await runOf('unstored');
+    expect(await storedOf(fresh.database)({ runId: run, step: 'triaged' }, 'triage')).toMatchObject(
+      {
+        ok: false,
+        error: { code: 'error_step_input_missing', retry: 'permanent' },
+      },
+    );
+  });
+
+  test("reads in a local step's own transaction", async () => {
+    const run = await runOf('local');
+    const read = await transaction(fresh.database, async (open) => {
+      await open
+        .insertInto('steps')
+        .values({
+          run_id: run,
+          name: 'plan',
+          seq: 1,
+          stage: 1,
+          kind: 'agent',
+          display: 'model',
+          max_attempts: 3,
+          input: jsonb({ planned: true }),
+        })
+        .execute();
+      const local: LocalContext = { runId: run, step: 'planned', transaction: open };
+      return ok(await storedOf(fresh.database)(local, 'plan'));
+    });
+    expect(read).toEqual({ ok: true, value: { ok: true, value: { planned: true } } });
+  });
+});
+
+describe('the project port', () => {
+  test("reads the run's project as the workspace configures it, on the one forge", async () => {
+    const run = await runOf('web');
+    const project = projectOf({ database: fresh.database, projects: [web], forges: ['github'] });
+    expect(await project({ runId: run, step: 'seen' })).toEqual({
+      ok: true,
+      value: {
+        mount: 'github',
+        repository: 'octo/web',
+        defaultBranch: 'main',
+        checks: [{ name: 'unit', run: 'bun test' }],
+        ci: 'expected',
+        configuration: {
+          repository: { url: 'https://github.com/octo/web.git', branch: null },
+          checks: [{ name: 'unit', run: 'bun test' }],
+        },
+      },
+    });
+  });
+
+  test('reads a repository with CI turned off as having no CI', async () => {
+    const run = await runOf('web');
+    const quiet = {
+      ...web,
+      file: ProjectFile.parse({
+        project: { name: 'web' },
+        repositories: [{ url: 'https://github.com/octo/web.git', ci: false }],
+      }),
+    };
+    const project = projectOf({ database: fresh.database, projects: [quiet], forges: ['github'] });
+    expect(await project({ runId: run, step: 'seen' })).toMatchObject({
+      ok: true,
+      value: { ci: 'none', checks: [] },
+    });
+  });
+
+  test('refuses a workspace with no forge or two', async () => {
+    const run = await runOf('web');
+    for (const forges of [[], ['github', 'gitlab']])
+      expect(
+        await projectOf({ database: fresh.database, projects: [web], forges })({
+          runId: run,
+          step: 'seen',
+        }),
+      ).toMatchObject({ ok: false, error: { code: 'error_forge_unresolved', retry: 'permanent' } });
+  });
+
+  test('refuses a run whose project the workspace no longer has', async () => {
+    const run = await runOf('gone');
+    const project = projectOf({ database: fresh.database, projects: [web], forges: ['github'] });
+    expect(await project({ runId: run, step: 'seen' })).toMatchObject({
+      ok: false,
+      error: { code: 'error_run_not_found' },
+    });
+  });
+});
+
+describe('the notify port', () => {
+  test("queues a notice for people in the step's transaction, once per key", async () => {
+    const run = await runOf('notifying');
+    const notice = {
+      kind: 'question' as const,
+      card: { id: 'ENG-412', url: undefined, title: 'Invoices dated Jan 31', source: 'linear' },
+      question: 'Should I try once more, or stop?',
+    };
+    for (const _attempt of [1, 2])
+      await transaction(fresh.database, async (open) => {
+        await notifyOf()(
+          { runId: run, step: 'checked', transaction: open },
+          notice,
+          'question:blocked',
+        );
+        return ok(undefined);
+      });
+    const rows = await fresh.database
+      .selectFrom('outbox')
+      .select(['subscriber', 'dedupe_key'])
+      .where('run_id', '=', run)
+      .execute();
+    expect(rows).toEqual([{ subscriber: 'notifier', dedupe_key: `${run}:question:blocked` }]);
+  });
+});
+
+describe('the ask port', () => {
+  test("records the question in the step's transaction, with no recommendation", async () => {
+    const run = await runOf('asking');
+    const question = {
+      waitStep: 'park',
+      prompt: 'The review loop is stuck. What next?',
+      options: [
+        { optionId: 'one_more_round', label: 'One more round' },
+        { optionId: 'stop', label: 'Stop' },
+      ],
+    };
+    await transaction(fresh.database, async (open) => {
+      await askOf()({ runId: run, step: 'decided', transaction: open }, question);
+      return ok(undefined);
+    });
+    const rows = await fresh.database
+      .selectFrom('questions')
+      .select(['wait_step', 'prompt', 'options', 'recommendation'])
+      .where('run_id', '=', run)
+      .execute();
+    expect(rows).toEqual([
+      {
+        wait_step: 'park',
+        prompt: 'The review loop is stuck. What next?',
+        options: question.options,
+        recommendation: null,
+      },
+    ]);
+  });
+
+  test('records nothing when the step rolls back', async () => {
+    const run = await runOf('rolled');
+    const question = { waitStep: 'blocked', prompt: 'Try again?', options: [] };
+    await transaction(fresh.database, async (open) => {
+      await askOf()({ runId: run, step: 'checked', transaction: open }, question);
+      return err('rolled back');
+    });
+    const rows = await fresh.database
+      .selectFrom('questions')
+      .select('id')
+      .where('run_id', '=', run)
+      .execute();
+    expect(rows).toEqual([]);
+  });
+});
+
+describe('the owe port', () => {
+  const write: OwedWrite = {
+    operationId: 'f'.repeat(32),
+    target: upstreamId.parse('WEB-1'),
+    slot: 'reaction:seen',
+    desired: 'eyes',
+    queuedAt: new Date('2026-01-01T00:00:00Z'),
+  };
+
+  /**
+   * Owes the write for a run whose settings name a tracker, and reads back what was owed.
+   * @param settings The run's settings.
+   * @returns The run's owed writes.
+   */
+  async function owedFor(settings: JsonValue, to?: 'source'): Promise<readonly unknown[]> {
+    const run = await runOf('owing');
+    await fresh.database
+      .updateTable('runs')
+      .set({ settings: jsonb(settings) })
+      .where('id', '=', run)
+      .execute();
+    await transaction(fresh.database, async (open) => {
+      await oweOf()({ runId: run, step: 'seen', transaction: open }, write, to);
+      return ok(undefined);
+    });
+    return fresh.database
+      .selectFrom('owed_writes')
+      .select(['extension', 'target', 'slot', 'desired', 'run_id'])
+      .where('run_id', '=', run)
+      .execute();
+  }
+
+  test("owes the write to the run's tracker in the step's transaction", async () => {
+    const owed = await owedFor({ mode: 'feeder_team', feed: 'cards', tracker: 'linear' });
+    expect(owed).toMatchObject([
+      { extension: 'linear', target: 'WEB-1', slot: 'reaction:seen', desired: 'eyes' },
+    ]);
+  });
+
+  test('owes nothing for a run that writes back nowhere', async () => {
+    expect(await owedFor({ mode: 'feeder_team', feed: 'cards', tracker: 'none' })).toEqual([]);
+    expect(await owedFor({ mode: 'manual' })).toEqual([]);
+  });
+
+  test("owes a write to the source on the mount of the run's feed, whatever its tracker", async () => {
+    await runOf('owing');
+    const project = await projects.get('owing');
+    if (project === undefined) throw new Error('runOf did not seed the project');
+    await fresh.database
+      .insertInto('feeds')
+      .values({
+        project_id: project,
+        extension: 'github',
+        name: 'issues',
+        settings: jsonb({}),
+        poll_seconds: 60,
+      })
+      .execute();
+    const settings = { mode: 'feeder_team', feed: 'issues', tracker: 'none' };
+    expect(await owedFor(settings, 'source')).toMatchObject([
+      { extension: 'github', target: 'WEB-1', slot: 'reaction:seen' },
+    ]);
+    expect(await owedFor({ ...settings, tracker: 'linear' }, 'source')).toMatchObject([
+      { extension: 'github' },
+    ]);
+    expect(await owedFor({ ...settings, feed: 'gone' }, 'source')).toEqual([]);
+    expect(await owedFor({ mode: 'manual' }, 'source')).toEqual([]);
+  });
+});
+
+describe('the comment port', () => {
+  /**
+   * Owes a reply in a run's step transaction, as many times as asked.
+   * @param key The reply's key.
+   * @param texts The reply's text each time it is owed.
+   * @param mount The mount the comment was written on.
+   * @returns The run's owed writes.
+   */
+  async function replied(
+    key: string,
+    texts: readonly string[],
+    mount = 'linear-cards',
+  ): Promise<readonly unknown[]> {
+    const run = await runOf('replying');
+    for (const text of texts)
+      await transaction(fresh.database, async (open) => {
+        await commentOf()(
+          { runId: run, step: 'answered', transaction: open },
+          {
+            key,
+            item: {
+              mount,
+              upstreamId: upstreamId.parse('WEB-1'),
+              url: 'https://linear.app/team/issue/WEB-1',
+            },
+            parentId: 'c-1',
+            text,
+            queuedAt: new Date('2026-11-28T00:00:00Z'),
+          },
+        );
+        return ok(undefined);
+      });
+    return fresh.database
+      .selectFrom('owed_writes')
+      .select(['extension', 'target', 'slot', 'desired', 'parent_id', 'version'])
+      .where('run_id', '=', run)
+      .execute();
+  }
+
+  test("owes the reply on the comment's own item, under the comment it answers", async () => {
+    expect(await replied('reply:c-2', ['Yes.'])).toEqual([
+      {
+        extension: 'linear-cards',
+        target: 'WEB-1',
+        slot: 'comment:reply:c-2',
+        desired: 'Yes.',
+        parent_id: 'c-1',
+        version: 1,
+      },
+    ]);
+  });
+
+  test('owes nothing for a chat message, whose answer the run itself keeps', async () => {
+    expect(await replied('reply:ui:m-1', ['Yes.'], 'ui')).toEqual([]);
+  });
+
+  test('keeps one reply when the same key is owed again', async () => {
+    expect(await replied('reply:c-3', ['Yes.', 'Yes, on main.'])).toEqual([
+      {
+        extension: 'linear-cards',
+        target: 'WEB-1',
+        slot: 'comment:reply:c-3',
+        desired: 'Yes, on main.',
+        parent_id: 'c-1',
+        version: 2,
+      },
+    ]);
+  });
+});
+
+describe('the parent port', () => {
+  test("reads the revised run's stored opened input", async () => {
+    const parent = await runOf('revising');
+    const child = await runOf('revising');
+    await stepOf(parent, {
+      name: 'opened',
+      seq: 12,
+      iteration: 0,
+      input: { branch: 'edgar/web-1' },
+    });
+    expect(await parentOf(fresh.database)({ runId: child, step: 'taken' }, parent)).toEqual({
+      ok: true,
+      value: { branch: 'edgar/web-1' },
+    });
+  });
+
+  test('refuses a run that never opened a pull request, or is not a run id, for good', async () => {
+    const parent = await runOf('revising');
+    const child = await runOf('revising');
+    const read = parentOf(fresh.database);
+    expect([
+      await read({ runId: child, step: 'taken' }, parent),
+      await read({ runId: child, step: 'taken' }, 'run-1'),
+    ]).toMatchObject([
+      { ok: false, error: { code: 'error_step_input_missing', retry: 'permanent' } },
+      { ok: false, error: { code: 'error_step_input_missing', retry: 'permanent' } },
+    ]);
+  });
+});
+
+describe('the pace port', () => {
+  /**
+   * Seeds a card run whose draft step succeeded some minutes ago.
+   * @param minutes How long ago the draft finished.
+   * @param workflow The run's workflow.
+   * @returns The run id.
+   */
+  async function drafted(minutes: number, workflow = 'card.to-pr'): Promise<string> {
+    const project = projects.get('pace') ?? seedProject(fresh.database, 'pace');
+    projects.set('pace', project);
+    const run = await seedRun(fresh.database, await project);
+    await fresh.database.updateTable('runs').set({ workflow }).where('id', '=', run).execute();
+    const at = new Date(Date.now() - minutes * 60_000);
+    await seedStep(fresh.database, run, {
+      name: 'draft',
+      seq: 0,
+      stage: 6,
+      kind: 'local',
+      display: 'tool',
+      status: 'succeeded',
+      started_at: at,
+      finished_at: at,
+    });
+    return run;
+  }
+
+  test('counts the drafts card runs opened in the last hour and day, and reads the run deadline', async () => {
+    await drafted(10);
+    await drafted(50);
+    await drafted(120);
+    await drafted(60 * 25);
+    await drafted(5, 'card.revise');
+    const asking = await runOf('pace-asking');
+    const deadline = await fresh.database
+      .selectFrom('runs')
+      .select('deadline_at')
+      .where('id', '=', asking)
+      .executeTakeFirstOrThrow();
+    const counted = await transaction(fresh.database, async (open) =>
+      ok(await paceOf()({ runId: asking, step: 'pace', transaction: open })),
+    );
+    expect(counted).toEqual({
+      ok: true,
+      value: { lastHour: 2, lastDay: 3, deadline: deadline.deadline_at },
+    });
+  });
+});

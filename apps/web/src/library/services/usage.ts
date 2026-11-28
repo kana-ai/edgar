@@ -1,0 +1,362 @@
+import type { Client, Outcome, OutputOf } from '@edgar/contracts';
+import { formatCents } from '@edgar/ui/data-display';
+import type {
+  Budget,
+  DayCost,
+  ExportGrain,
+  ModelCost,
+  Remote,
+  RunCost,
+  StageCost,
+  UsageChart,
+  UsageData,
+} from '@edgar/ui/screens';
+import type { UsagePaging } from '#web/library/rules/address';
+import { dayOf } from '#web/library/rules/format';
+import { remoteOf } from '#web/library/rules/outcome';
+import { starterOf, ticketOf } from '#web/library/rules/runs';
+
+type Page = OutputOf<'usage'>;
+type Row = Page['rows'][number];
+type Run = OutputOf<'runsGet'>;
+
+/** The days Usage covers: the first of this month to today, in the shown zone. */
+export type UsageWindow = { readonly first: string; readonly today: string };
+
+/** The four pages Usage reads for the window: by day, run, step and model. */
+export type UsageAnswers = {
+  readonly days: Page;
+  readonly runs: Page;
+  readonly steps: Page;
+  readonly models: Page;
+};
+
+/** Usage's data, and the run behind each ticket the runs table names. */
+export type UsageShown = {
+  readonly data: UsageData;
+  readonly runIds: Readonly<Record<string, string>>;
+};
+
+/** Usage for the page, and the run behind each ticket shown. */
+export type UsageLoad = {
+  readonly usage: Remote<UsageData, 'unavailable'>;
+  readonly runIds: Readonly<Record<string, string>>;
+};
+
+const fullPage = 200;
+const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
+const short = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
+const weekday = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short' });
+const long = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'long' });
+
+/**
+ * Reads a calendar day as noon UTC, so its labels never slip a day.
+ * @param day The day as `YYYY-MM-DD`.
+ * @returns The moment.
+ */
+function noonOf(day: string): Date {
+  return new Date(`${day}T12:00:00Z`);
+}
+
+/**
+ * Finds this month so far in a zone.
+ * @param now The moment the page is drawn.
+ * @param zone The zone days are counted in.
+ * @returns The first of the month and today.
+ */
+export function windowOf(now: Date, zone: string): UsageWindow {
+  const today = dayOf(now, zone);
+  return { first: `${today.slice(0, 8)}01`, today };
+}
+
+/**
+ * Lists every day of the window, today included, with its spend, none where nothing was spent.
+ * @param window The window.
+ * @param days The spend by day.
+ * @returns The days, oldest first.
+ */
+function daysOf(window: UsageWindow, days: Page): readonly DayCost[] {
+  const spent = new Map(days.rows.map((entry) => [entry.key, entry.cents]));
+  const count = Number(window.today.slice(8));
+  return Array.from({ length: count }, (_unused, index) => {
+    const key = `${window.first.slice(0, 8)}${String(index + 1).padStart(2, '0')}`;
+    const moment = noonOf(key);
+    const label = short.format(moment);
+    return {
+      key,
+      label,
+      long: `${long.format(moment)}, ${label}`,
+      cents: spent.get(key) ?? 0,
+      estimateCents: 0,
+    };
+  });
+}
+
+/**
+ * Draws the spend per day with a round top and a tick halfway.
+ * @param days The days of the window.
+ * @returns The chart; no limit line, since the workspace sets no daily limit.
+ */
+function chartOf(days: readonly DayCost[]): UsageChart {
+  const highest = Math.max(100, ...days.map((day) => day.cents));
+  const step = 10 ** Math.floor(Math.log10(highest));
+  const max = Math.ceil(highest / step) * step;
+  return {
+    caption: 'Spend per day, US dollars',
+    bars: days.map((day) => ({
+      key: day.key,
+      label: `${weekday.format(noonOf(day.key))}, ${day.label}`,
+      value: day.cents,
+    })),
+    axis: days.flatMap((day, index) => (index % 7 === 0 ? [{ index, label: day.label }] : [])),
+    max,
+    ticks: [0, max / 2, max],
+    limit: false,
+    drill: false,
+  };
+}
+
+/**
+ * Writes a group's tokens the way the tables read them.
+ * @param entry The row.
+ * @returns Tokens in and out, compact.
+ */
+function tokensOf(entry: Row) {
+  return {
+    tokensIn: compact.format(entry.inputTokens),
+    tokensOut: compact.format(entry.outputTokens),
+  };
+}
+
+/**
+ * Names each run on the page by its short ticket, or by the start of its id when it has none or shares it with another run on the page.
+ * @param rows The run rows, costliest first.
+ * @param runs The runs read for them.
+ * @returns The table rows and the run behind each name.
+ */
+function runsOf(
+  rows: readonly Row[],
+  runs: readonly Run[],
+): { readonly table: readonly RunCost[]; readonly runIds: UsageShown['runIds'] } {
+  const named: Record<string, string> = {};
+  const table = rows.flatMap((entry) => {
+    const run = runs.find((candidate) => candidate.runId === entry.key);
+    if (run === undefined) return [];
+    const link = ticketOf(run.ticket, run.ticketUrl);
+    const shared = link.label === '' || link.label in named;
+    const ticket = shared ? run.runId.slice(0, 8) : link.label;
+    named[ticket] = run.runId;
+    const { tokensIn, tokensOut } = tokensOf(entry);
+    return [
+      {
+        ticket,
+        href: shared ? undefined : link.href,
+        title: run.title,
+        startedBy: starterOf(run.who),
+        status: { state: run.state },
+        tokens: `${tokensIn} / ${tokensOut}`,
+        cents: entry.cents,
+        estimate: run.state === 'running' || run.state === 'claimed',
+        overLimit: run.budgetCents !== null && run.costCents >= run.budgetCents,
+      },
+    ];
+  });
+  return { table, runIds: named };
+}
+
+/**
+ * Carries today, the month and the per-run limit into the budget row.
+ * shortcut: edgar.toml sets no daily or monthly limit, and the kit's budget has no way to say so, so both limits are infinite and their meters stay empty; give the kit's Budget an optional limit when workspace limits exist.
+ * @param window The window.
+ * @param days The days of the window.
+ * @param total The month's spend.
+ * @param runs The runs read, whose newest budget is the per-run limit.
+ * @returns The budget.
+ */
+function budgetOf(
+  window: UsageWindow,
+  days: readonly DayCost[],
+  total: number,
+  runs: readonly Run[],
+): Budget {
+  const [year, month] = [Number(window.today.slice(0, 4)), Number(window.today.slice(5, 7))];
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return {
+    todayCents: days.at(-1)?.cents ?? 0,
+    todayEstimateCents: 0,
+    monthCents: total,
+    dailyLimitCents: null,
+    monthlyLimitCents: null,
+    runLimitCents: runs.find((run) => run.budgetCents !== null)?.budgetCents ?? null,
+    dayOfMonth: days.length,
+    daysInMonth,
+    monthEnd: short.format(
+      noonOf(`${window.today.slice(0, 8)}${String(daysInMonth).padStart(2, '0')}`),
+    ),
+  };
+}
+
+/**
+ * Maps a step row onto the stages table and a model row onto the models table.
+ * @param answers The pages read.
+ * @returns The two tables.
+ */
+function breakdownOf(answers: UsageAnswers): {
+  readonly stages: readonly StageCost[];
+  readonly models: readonly ModelCost[];
+} {
+  return {
+    stages: answers.steps.rows.map((entry) => ({
+      name: entry.key,
+      runsOn: entry.runtimes.join(', '),
+      runs: String(entry.runs),
+      ...tokensOf(entry),
+      cents: entry.cents,
+    })),
+    models: answers.models.rows.map((entry) => ({
+      name: entry.key,
+      runtime: entry.runtimes.join(', '),
+      usedFor: entry.steps.join(', '),
+      ...tokensOf(entry),
+      perRun: formatCents(Math.round(entry.cents / Math.max(entry.runs, 1))),
+      cents: entry.cents,
+    })),
+  };
+}
+
+/**
+ * Maps this month's pages and one page of runs onto the Usage screen.
+ * shortcut: the steps and models tables page through their first 50 groups only, and a drilled day lists no runs, since no route groups by day and run; read further pages when a workspace has more.
+ * @param window The window.
+ * @param answers The pages by day, step and model, and the runs of the page shown.
+ * @param runs The runs read for the run rows.
+ * @param paging The page of runs shown and its size.
+ * @returns The screen's data and the run behind each ticket.
+ */
+export function usageOf(
+  window: UsageWindow,
+  answers: UsageAnswers,
+  runs: readonly Run[],
+  paging: UsagePaging,
+): UsageShown {
+  const days = daysOf(window, answers.days);
+  const { table, runIds } = runsOf(answers.runs.rows, runs);
+  const { stages, models } = breakdownOf(answers);
+  const total = answers.days.totalCents;
+  const count = answers.runs.count;
+  const data: UsageData = {
+    range: 'This month',
+    summary: `${formatCents(total)} · ${count} ${count === 1 ? 'run' : 'runs'}`,
+    runCount: count,
+    budget: budgetOf(window, days, total, runs),
+    chart: chartOf(days),
+    meta: {
+      run: `${count} ${count === 1 ? 'run' : 'runs'}`,
+      stage: `${stages.length} of ${answers.steps.count} steps`,
+      model: `${models.length} of ${answers.models.count} models`,
+      day: `${days.length} days`,
+    },
+    runs: {
+      kind: 'top',
+      rows: table,
+      page: { index: paging.page, size: paging.size, total: count },
+    },
+    stages,
+    models,
+    days,
+    dayRuns: {},
+    export: {
+      period: `This month, ${days[0]?.label ?? ''} to ${days.at(-1)?.label ?? ''}, all projects`,
+      stageRows: stages.length,
+      dayRows: days.length,
+      columns: 'day or step, runs on, runs, tokens in, tokens out, cents',
+      liveStages: 0,
+      file: `edgar-usage-${window.today.slice(0, 7)}.csv`,
+    },
+  };
+  return { data, runIds };
+}
+
+/**
+ * Writes the days or the steps of the page as CSV, the export Usage offers.
+ * @param data Usage's data.
+ * @param grain Days or steps.
+ * @returns The CSV text with its header.
+ */
+export function csvOf(data: UsageData, grain: ExportGrain): string {
+  const lines =
+    grain === 'day'
+      ? ['day,cents', ...data.days.map((day) => `${day.key},${day.cents}`)]
+      : [
+          'step,runs on,runs,tokens in,tokens out,cents',
+          ...data.stages.map((stage) =>
+            [stage.name, stage.runsOn, stage.runs, stage.tokensIn, stage.tokensOut, stage.cents]
+              .map((cell) => (String(cell).includes(',') ? `"${cell}"` : String(cell)))
+              .join(','),
+          ),
+        ];
+  return `${lines.join('\n')}\n`;
+}
+
+/**
+ * Reads the window's spend by run, costliest first, page after page until the page shown is in hand, then keeps only that page.
+ * @param client The client for this request.
+ * @param span The window.
+ * @param paging The page shown and its size.
+ * @returns The page of runs with the window's count and total, or the refusal.
+ */
+async function runPageOf(
+  client: Client,
+  span: { readonly from: string; readonly to: string },
+  paging: UsagePaging,
+): Promise<Outcome<Page>> {
+  const start = (paging.page - 1) * paging.size;
+  const first = await client.call('usage', { ...span, by: 'run', limit: fullPage });
+  if (!first.ok) return first;
+  let rows = first.value.rows;
+  let cursor = first.value.nextCursor;
+  while (cursor !== null && rows.length < start + paging.size) {
+    const next = await client.call('usage', { ...span, by: 'run', limit: fullPage, cursor });
+    if (!next.ok) return next;
+    rows = [...rows, ...next.value.rows];
+    cursor = next.value.nextCursor;
+  }
+  return { ok: true, value: { ...first.value, rows: rows.slice(start, start + paging.size) } };
+}
+
+/**
+ * Reads this month's usage by day, step and model, one page of runs by spend, and each run on that page, for the Usage screen.
+ * @param client The client for this request.
+ * @param now The moment the page is drawn.
+ * @param zone The zone days are counted in.
+ * @param paging The page of runs shown and its size.
+ * @returns The screen's data and the run behind each ticket.
+ */
+export async function loadUsage(
+  client: Client,
+  now: Date,
+  zone: string,
+  paging: UsagePaging,
+): Promise<UsageLoad> {
+  const window = windowOf(now, zone);
+  const span = { from: window.first, to: window.today };
+  const [days, runs, steps, models] = await Promise.all([
+    client.call('usage', { ...span, by: 'day', limit: 31 }),
+    runPageOf(client, span, paging),
+    client.call('usage', { ...span, by: 'step', limit: 50 }),
+    client.call('usage', { ...span, by: 'model', limit: 50 }),
+  ]);
+  if (!days.ok || !runs.ok || !steps.ok || !models.ok) {
+    return { usage: { state: 'loaded', result: { ok: false, error: 'unavailable' } }, runIds: {} };
+  }
+  const read = await Promise.all(
+    runs.value.rows.map(async (entry) => client.call('runsGet', { runId: entry.key })),
+  );
+  const shown = usageOf(
+    window,
+    { days: days.value, runs: runs.value, steps: steps.value, models: models.value },
+    read.flatMap((run) => (run.ok ? [run.value] : [])),
+    paging,
+  );
+  return { usage: remoteOf({ ok: true, value: shown.data }), runIds: shown.runIds };
+}

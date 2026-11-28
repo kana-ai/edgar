@@ -1,0 +1,376 @@
+import {
+  err,
+  ok,
+  problem,
+  recordedPaths,
+  untrusted,
+  type CallFailure,
+  type CommitFile,
+  type Forge,
+  type Result,
+} from '@edgar/core';
+import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
+import type { z } from 'zod';
+import { errors } from '../error';
+import { pullText } from './body';
+import { pullsLimitedText } from './messages';
+import type { CardPorts, SlotFacts } from './ports';
+import { carried, current, halted, teamOnly } from './steps';
+import {
+  Branched,
+  Committed,
+  Drafted,
+  stop,
+  type Halt,
+  type ProjectFacts,
+  type RunInput,
+  type Stop,
+  type Vetted,
+} from './state';
+
+/**
+ * Finds the project's forge.
+ * @param ports The ports.
+ * @param mount The forge's mount id.
+ * @returns The forge, or a stop when none is mounted there.
+ */
+export function forgeOf(ports: CardPorts, mount: string): Result<Forge, Stop> {
+  const forge = ports.forges.get(mount);
+  return forge === undefined
+    ? err(stop(problem(errors, 'error_forge_unknown', { mount })))
+    : ok(forge);
+}
+
+/**
+ * The branch a run pushes to; one per run, so nothing else moves it.
+ * @param context The step's context.
+ * @returns "edgar/" and the run id.
+ */
+function branchOf(context: StepContext): string {
+  return `edgar/${context.runId}`;
+}
+
+/**
+ * The issue a run's card is, when it is an issue of the repository the pull request goes to, so the merge closes it.
+ * shortcut: matches the forge's `/<repository>/issues/<number>` path, as GitHub's feeder writes it; a forge with another issue path gets no "Closes" line until its feeder says which issue a card is.
+ * @param url The card's address.
+ * @param repository The pull request's repository.
+ * @returns The issue number, or null.
+ */
+function closesOf(url: string, repository: string): number | null {
+  const path = URL.parse(url)?.pathname ?? '';
+  const match = /^\/(.+)\/issues\/(\d+)$/.exec(path);
+  if (match === null || match[1]?.toLowerCase() !== repository.toLowerCase()) return null;
+  return Number(match[2]);
+}
+
+/**
+ * The title and body of the run's pull request; what changed is the verifier's account of the diff, or the plan's summary when it gave none; the body says when readiness rests on Edgar's verify and lists what the verifier found untested.
+ * @param state A vetted state.
+ * @returns The title and body.
+ */
+function textOf(state: z.infer<typeof Vetted>): {
+  readonly title: string;
+  readonly body: string;
+} {
+  const checks = state.verify.checks.map((check) => ({ ...check, problem: undefined }));
+  const summary = state.vetting.changed ?? state.plan.summary;
+  return pullText({
+    plan: { ...state.plan, summary },
+    cardTitle: untrusted(state.input.item.title),
+    verify: { verdict: state.verify.verdict, checks },
+    ci: state.project.ci === 'none' ? { kind: 'none' } : { kind: 'running' },
+    proof: state.proof,
+    rounds: state.rounds,
+    untested: state.vetting.untested,
+    closes: closesOf(state.input.item.url, state.project.repository),
+  });
+}
+
+/**
+ * Creates the run's branch at the base commit, after checking the author and the frozen inputs.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The vetted state.
+ * @param signal Stops the call.
+ * @returns The state with the branch, or the failure.
+ */
+export async function branched(
+  ports: CardPorts,
+  context: StepContext,
+  state: z.infer<typeof Vetted>,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Branched>, CallFailure>> {
+  const team = teamOnly(state);
+  if (!team.ok) return team;
+  const project = await current(ports, context, state);
+  if (!project.ok) return project;
+  const forge = forgeOf(ports, state.project.mount);
+  if (!forge.ok) return forge;
+  const branch = branchOf(context);
+  const made = await forge.value.branch(state.project.repository, branch, state.slot.base, signal);
+  return made.ok ? ok({ ...state, branch }) : made;
+}
+
+/**
+ * Looks up a branch call whose answer was lost: the branch exists, or it does not.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param signal Stops the read.
+ * @returns The state with the branch, absent, or the failure.
+ */
+export async function branchFound(
+  ports: CardPorts,
+  context: StepContext,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Branched> | 'absent', CallFailure>> {
+  const state = await carried(ports, context, context.step, Branched.omit({ branch: true }));
+  if (!state.ok) return state;
+  const forge = forgeOf(ports, state.value.project.mount);
+  if (!forge.ok) return forge;
+  const branch = branchOf(context);
+  const head = await forge.value.head(state.value.project.repository, branch, signal);
+  if (!head.ok) return head;
+  return head.value === undefined ? ok('absent') : ok({ ...state.value, branch });
+}
+
+/** What a push to a branch needs: who asked, the project, the checkout and the branch. */
+export interface PushTarget {
+  readonly input: { readonly trust: RunInput['trust'] };
+  readonly project: ProjectFacts;
+  readonly slot: SlotFacts;
+  readonly branch: string;
+}
+
+/**
+ * Lists the files to commit: only paths recorded before the checks ran, scanned for credentials first, read from the slot.
+ * @param ports The ports.
+ * @param slot The checkout.
+ * @param signal Stops the reads and the scan.
+ * @returns The files, or the stop.
+ */
+async function filesOf(
+  ports: CardPorts,
+  slot: SlotFacts,
+  signal: AbortSignal,
+): Promise<Result<readonly CommitFile[], CallFailure>> {
+  const tree = await ports.tree(slot, signal);
+  if (!tree.ok) return tree;
+  const paths = recordedPaths({ root: slot.path, paths: tree.value.recorded }, tree.value.changed);
+  if (!paths.ok)
+    return err(stop(problem(errors, 'error_paths_unrecorded', { paths: paths.error.join(', ') })));
+  const scanned = await ports.scan(slot, paths.value, signal);
+  if (!scanned.ok) return err(stop(problem(errors, 'error_scan_refused', scanned.error)));
+  const files: CommitFile[] = [];
+  for (const path of paths.value) {
+    const contents = await ports.read(slot, path);
+    if (!contents.ok) return contents;
+    files.push({ path, contents: contents.value });
+  }
+  return ok(files);
+}
+
+/**
+ * Commits the recorded paths on a branch with the checkout's commit as the expected head, after the credential scan; a branch that moved is a conflict that ends the run.
+ * @param ports The ports.
+ * @param target Who asked, the project, the checkout and the branch.
+ * @param message The commit message.
+ * @param signal Stops the call.
+ * @returns The new head, or the failure.
+ */
+export async function pushed(
+  ports: CardPorts,
+  target: PushTarget,
+  message: string,
+  signal: AbortSignal,
+): Promise<Result<string, CallFailure>> {
+  const team = teamOnly(target);
+  if (!team.ok) return team;
+  const forge = forgeOf(ports, target.project.mount);
+  if (!forge.ok) return forge;
+  const files = await filesOf(ports, target.slot, signal);
+  if (!files.ok) return files;
+  const made = await forge.value.commit(
+    {
+      repository: target.project.repository,
+      branch: target.branch,
+      expectedHead: target.slot.base,
+      message,
+      files: files.value,
+    },
+    signal,
+  );
+  return made.ok ? ok(made.value.sha) : made;
+}
+
+/**
+ * Looks up a push whose answer was lost: the branch moved off the checkout's commit, which only this run does, or it did not.
+ * @param ports The ports.
+ * @param target The project, the checkout and the branch.
+ * @param signal Stops the read.
+ * @returns The new head, absent, or the failure.
+ */
+export async function pushFound(
+  ports: CardPorts,
+  target: PushTarget,
+  signal: AbortSignal,
+): Promise<Result<{ readonly head: string } | 'absent', CallFailure>> {
+  const forge = forgeOf(ports, target.project.mount);
+  if (!forge.ok) return forge;
+  const head = await forge.value.head(target.project.repository, target.branch, signal);
+  if (!head.ok) return head;
+  if (head.value === undefined || head.value === target.slot.base) return ok('absent');
+  return ok({ head: head.value });
+}
+
+/**
+ * Commits the recorded paths on the run's branch with the base as the expected head; a branch that moved is a conflict that ends the run.
+ * @param ports The ports.
+ * @param state The branched state.
+ * @param signal Stops the call.
+ * @returns The state with the new head, or the failure.
+ */
+export async function committed(
+  ports: CardPorts,
+  state: z.infer<typeof Branched>,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Committed>, CallFailure>> {
+  const head = await pushed(ports, state, textOf(state).title, signal);
+  return head.ok ? ok({ ...state, head: head.value }) : head;
+}
+
+/**
+ * Looks up a commit call whose answer was lost: the branch moved off the base, which only this run does, or it did not.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param signal Stops the read.
+ * @returns The state with the head, absent, or the failure.
+ */
+export async function commitFound(
+  ports: CardPorts,
+  context: StepContext,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Committed> | 'absent', CallFailure>> {
+  const state = await carried(ports, context, context.step, Branched);
+  if (!state.ok) return state;
+  const head = await pushFound(ports, state.value, signal);
+  if (!head.ok) return head;
+  return head.value === 'absent' ? ok('absent') : ok({ ...state.value, head: head.value.head });
+}
+
+/**
+ * The CI progress of a pull request just opened or found, waiting from now.
+ * @param ports The ports, for the time.
+ * @returns The progress.
+ */
+function fresh(ports: Pick<CardPorts, 'now'>): z.infer<typeof Drafted>['ci'] {
+  const startedAt = ports.now().toISOString();
+  return { startedAt, reruns: {}, base: null, baseRerun: false, ready: null, stopped: null };
+}
+
+/** How long a run over the pull request limit waits before it counts again. */
+export const paceSeconds = 300;
+
+/**
+ * Counts the pull requests Edgar opened across the workspace in the last hour and day: under both `prs_per_hour` and `prs_per_day` goes on to the draft; over either waits and counts again, unless the wait would pass the run's deadline, which tells the card why and ends the run.
+ * shortcut: two runs that count at the same moment may both open, one over the limit; take a lock across the count and the draft if a limit must be exact.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the count and the comment join.
+ * @param state The committed state.
+ * @returns A jump to the draft, the state the wait holds, or the jump that ends the run.
+ */
+export async function paced(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Committed>,
+): Promise<
+  Result<
+    | z.infer<typeof Committed>
+    | Jump<'draft' | 'ended', z.infer<typeof Committed> | z.infer<typeof Halt>>,
+    CallFailure
+  >
+> {
+  const pace = await ports.pace(context);
+  const { prsPerHour, prsPerDay } = ports.limits;
+  if (pace.lastHour < prsPerHour && pace.lastDay < prsPerDay) return ok(new Jump('draft', state));
+  if (ports.now().getTime() + paceSeconds * 1000 < pace.deadline.getTime()) return ok(state);
+  const counts = { hour: pace.lastHour, day: pace.lastDay };
+  const found = problem(errors, 'error_pulls_limited', counts);
+  const said = { event: 'pulls_limited', text: pullsLimitedText(counts) };
+  return ok(await halted(ports, context, state, said, found));
+}
+
+/**
+ * After the wait, counts again.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @returns The jump back to the count with the state the wait held, or the failure.
+ */
+export async function repaced(
+  ports: CardPorts,
+  context: LocalContext,
+): Promise<Result<Jump<'pace', z.infer<typeof Committed>>, CallFailure>> {
+  const state = await carried(ports, context, 'pace-wait', Committed);
+  return state.ok ? ok(new Jump('pace', state.value)) : state;
+}
+
+/**
+ * Opens the draft pull request, or takes the open one from the run's branch, so a crash never opens a second.
+ * @param ports The ports.
+ * @param state The committed state.
+ * @param signal Stops the calls.
+ * @returns The state with the pull request, or the failure.
+ */
+export async function drafted(
+  ports: CardPorts,
+  state: z.infer<typeof Committed>,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Drafted>, CallFailure>> {
+  const team = teamOnly(state);
+  if (!team.ok) return team;
+  const forge = forgeOf(ports, state.project.mount);
+  if (!forge.ok) return forge;
+  const { repository, defaultBranch } = state.project;
+  const found = await forge.value.findPull(repository, state.branch, signal);
+  if (!found.ok) return found;
+  const opened =
+    found.value === undefined
+      ? await forge.value.openDraft(
+          { repository, head: state.branch, base: defaultBranch, ...textOf(state) },
+          signal,
+        )
+      : ok(found.value);
+  if (!opened.ok) return opened;
+  const pull = { number: opened.value.number, url: opened.value.url };
+  return ok({ ...state, pull, ci: fresh(ports) });
+}
+
+/**
+ * Looks up a draft call whose answer was lost: an open pull request from the run's branch, or none.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param signal Stops the read.
+ * @returns The state with the pull request, absent, or the failure.
+ */
+export async function draftFound(
+  ports: CardPorts,
+  context: StepContext,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Drafted> | 'absent', CallFailure>> {
+  const state = await carried(ports, context, context.step, Committed);
+  if (!state.ok) return state;
+  const forge = forgeOf(ports, state.value.project.mount);
+  if (!forge.ok) return forge;
+  const found = await forge.value.findPull(
+    state.value.project.repository,
+    state.value.branch,
+    signal,
+  );
+  if (!found.ok) return found;
+  if (found.value === undefined) return ok('absent');
+  return ok({
+    ...state.value,
+    pull: { number: found.value.number, url: found.value.url },
+    ci: fresh(ports),
+  });
+}

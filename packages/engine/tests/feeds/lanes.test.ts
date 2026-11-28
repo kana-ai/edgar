@@ -1,0 +1,169 @@
+import { describe, expect, test } from 'bun:test';
+import { ok, runId, type OwedWrite as TrackerWrite, type Tracker } from '@edgar/core';
+import type { OwedWrite } from '../../src/delivery/owed';
+import { trackerMounts, trackerTarget } from '../../src/feeds/lanes';
+
+const signal = new AbortController().signal;
+
+/**
+ * Builds a claimed owed write.
+ * @param overrides The fields that differ from a good comment.
+ * @returns The write.
+ */
+function owed(overrides: Partial<OwedWrite> = {}): OwedWrite {
+  return {
+    id: '019ac8a0-0000-7000-8000-000000000001',
+    extension: 'cards',
+    target: 'card-1',
+    slot: 'comment:summary',
+    desired: 'Done.',
+    version: 1,
+    runId: runId.parse('019ac8a0-0000-7000-8000-000000000002'),
+    attempts: 1,
+    possiblySent: false,
+    lease: { epoch: 1, tokenHash: Buffer.alloc(32) },
+    ...overrides,
+  };
+}
+
+const calls: string[] = [];
+
+const tracker: Tracker = {
+  write: async (write) => {
+    calls.push(`write ${write.slot}`);
+    return ok({ remoteId: 'comment-1' });
+  },
+  find: async (write) => {
+    calls.push(`find ${write.slot}`);
+    return ok('absent');
+  },
+};
+
+const target = trackerTarget(new Map([['cards', tracker]]));
+
+describe('trackerTarget', () => {
+  test('refuses a write no tracker serves as permanent and never sent, naming its mount and slot', async () => {
+    const refused = await target.write(owed({ extension: 'team-cards' }), signal);
+    expect(refused).toMatchObject({
+      ok: false,
+      error: {
+        code: 'error_owed_unroutable',
+        kind: 'not_found',
+        retry: 'permanent',
+        progress: 'not_sent',
+      },
+    });
+    expect(!refused.ok && 'message' in refused.error && refused.error.message).toContain(
+      'team-cards',
+    );
+    expect(await target.find(owed({ extension: 'team-cards' }), signal)).toMatchObject({
+      ok: false,
+      error: { kind: 'not_found' },
+    });
+  });
+
+  test.each([
+    ['a slot no tracker writes', { slot: 'title' }],
+    ['a comment slot without an id', { slot: 'comment:' }],
+    ['a value that is not text', { desired: { state: 'done' } }],
+    ['an empty card id', { target: '' }],
+  ] as const)('refuses %s as invalid before any call', async (_case, overrides) => {
+    calls.length = 0;
+    const refused = {
+      ok: false,
+      error: {
+        code: 'error_owed_unwritable',
+        kind: 'invalid',
+        retry: 'permanent',
+        progress: 'not_sent',
+      },
+    };
+    expect([
+      await target.write(owed(overrides), signal),
+      await target.find(owed(overrides), signal),
+    ]).toMatchObject([refused, refused]);
+    expect(calls).toEqual([]);
+  });
+
+  test('reads back from five minutes before the row was first owed, so a clock ahead of the tracker misses nothing', async () => {
+    const seen: Date[] = [];
+    const recording = trackerTarget(
+      new Map([
+        [
+          'cards',
+          {
+            ...tracker,
+            find: async (write) => {
+              seen.push(write.queuedAt);
+              return ok('absent' as const);
+            },
+          },
+        ],
+      ]),
+    );
+    await recording.find(owed(), signal);
+    expect(seen.map((at) => at.getTime())).toEqual([0x019ac8a00000 - 5 * 60 * 1000]);
+  });
+
+  test('passes the comment a reply answers, under a reply slot keyed by the comment id', async () => {
+    const seen: TrackerWrite[] = [];
+    const recording = trackerTarget(
+      new Map([
+        [
+          'cards',
+          {
+            ...tracker,
+            write: async (write) => {
+              seen.push(write);
+              return ok({ remoteId: 'comment-2' });
+            },
+          },
+        ],
+      ]),
+    );
+    const reply = owed({
+      slot: 'comment:reply:5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c01',
+      parentId: 'c-1',
+    });
+    expect(await recording.write(reply, signal)).toEqual(ok(undefined));
+    await recording.write(owed(), signal);
+    expect(seen.map((write) => [write.slot, write.parentId, 'parentId' in write])).toEqual([
+      ['comment:reply:5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c01', 'c-1', true],
+      ['comment:summary', undefined, false],
+    ]);
+  });
+
+  test('routes nothing to a tracker under the "none" mount', async () => {
+    const routed = trackerTarget(new Map([['none', tracker]]));
+    expect(await routed.write(owed({ extension: 'none' }), signal)).toMatchObject({
+      ok: false,
+      error: { kind: 'not_found' },
+    });
+  });
+
+  test('passes an assignee write to the tracker of its mount', async () => {
+    calls.length = 0;
+    expect(await target.write(owed({ slot: 'assignee', desired: 'self' }), signal)).toEqual(
+      ok(undefined),
+    );
+    expect(calls).toEqual(['write assignee']);
+  });
+
+  test('passes the write when the tracker took it, with its remote id dropped', async () => {
+    calls.length = 0;
+    expect(await target.write(owed({ slot: 'status' }), signal)).toEqual(ok(undefined));
+    expect(calls).toEqual(['write status']);
+  });
+});
+
+describe('trackerMounts', () => {
+  test('lists each mount a feed writes back to once, leaving out "none"', () => {
+    expect([
+      ...trackerMounts([
+        { workflow: 'test.flow', tracker: 'none' },
+        { workflow: 'test.flow', tracker: 'private-cards' },
+        { workflow: 'other.flow', tracker: 'private-cards' },
+      ]),
+    ]).toEqual(['private-cards']);
+  });
+});

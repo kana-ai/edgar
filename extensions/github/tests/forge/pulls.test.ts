@@ -1,0 +1,144 @@
+import { Secret } from '@edgar/core';
+import { describe, expect, test } from 'bun:test';
+import { findPull, openDraft, pull, ready } from '../../src/forge/pulls';
+import { answer, fixture, replay } from '../fixtures/replay';
+
+const token = 'ghp_forge_token_never_logged';
+
+const signal = new AbortController().signal;
+
+/**
+ * Builds a forge context over a fake fetcher.
+ * @param answers The fetcher's answers, in order.
+ * @returns The context and what the fetcher received.
+ */
+function contextWith(answers: readonly (Response | Error)[]) {
+  const fake = replay(answers);
+  return {
+    context: { environment: { GITHUB_TOKEN: new Secret(token) }, fetch: fake.fetch },
+    sent: fake.sent,
+  };
+}
+
+const draft = {
+  number: 42,
+  url: 'https://github.com/octo/example/pull/42',
+  head: 'edgar/run-1',
+  headSha: '7638417db6d59f3c431d3e1f261cc637155684cd',
+  draft: true,
+  state: 'open',
+} as const;
+
+describe('pull', () => {
+  test.each([
+    ['open', 43, 'open', 'edgar/run-2'],
+    ['closed', 44, 'closed', 'edgar/run-3'],
+    ['merged', 45, 'merged', 'edgar/run-4'],
+  ] as const)('reads the captured %s pull request', async (name, number, state, head) => {
+    const { context, sent } = contextWith([await fixture(`forge/pulls/${name}`)]);
+    expect(await pull(context, 'octo/example', number, signal)).toMatchObject({
+      ok: true,
+      value: { number, state, head, draft: false },
+    });
+    expect(new URL(sent[0]?.url ?? '').pathname).toBe(`/repos/octo/example/pulls/${number}`);
+  });
+
+  test('maps a missing pull request to a permanent not found', async () => {
+    const { context } = contextWith([await fixture('errors/missing')]);
+    expect(await pull(context, 'octo/example', 9, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_not_found', retry: 'permanent' },
+    });
+  });
+
+  test('refuses a pull number that is not positive without a request', async () => {
+    const { context, sent } = contextWith([]);
+    expect(await pull(context, 'octo/example', 0, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_name_invalid' },
+    });
+    expect(sent).toHaveLength(0);
+  });
+});
+
+describe('findPull', () => {
+  test('finds the open pull request from the head branch, so a retry after a crash opens no second one', async () => {
+    const { context, sent } = contextWith([await fixture('forge/pulls/listed')]);
+    expect(await findPull(context, 'octo/example', 'edgar/run-1', signal)).toEqual({
+      ok: true,
+      value: draft,
+    });
+    const url = new URL(sent[0]?.url ?? '');
+    expect(url.pathname).toBe('/repos/octo/example/pulls');
+    expect([url.searchParams.get('head'), url.searchParams.get('state')]).toEqual([
+      'octo:edgar/run-1',
+      'open',
+    ]);
+  });
+
+  test('reads no open pull request as none', async () => {
+    const { context } = contextWith([answer(200, [])]);
+    expect(await findPull(context, 'octo/example', 'edgar/run-1', signal)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+  });
+});
+
+describe('openDraft', () => {
+  const request = {
+    repository: 'octo/example',
+    head: 'edgar/run-1',
+    base: 'main',
+    title: 'Fix the greeting',
+    body: 'Edgar opened this draft.',
+  } as const;
+
+  test('opens a draft pull request', async () => {
+    const { context, sent } = contextWith([await fixture('forge/pulls/draft')]);
+    expect(await openDraft(context, request, signal)).toEqual({ ok: true, value: draft });
+    expect(sent[0]).toMatchObject({
+      init: { method: 'POST' },
+      body: {
+        title: 'Fix the greeting',
+        head: 'edgar/run-1',
+        base: 'main',
+        body: 'Edgar opened this draft.',
+        draft: true,
+      },
+    });
+  });
+
+  test('maps a pull request that already exists to a permanent conflict', async () => {
+    const { context } = contextWith([await fixture('forge/pulls/duplicate')]);
+    expect(await openDraft(context, request, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_conflict', retry: 'permanent', vendorCode: 'custom' },
+    });
+  });
+});
+
+describe('ready', () => {
+  test('marks a draft ready by its node id', async () => {
+    const { context, sent } = contextWith([
+      await fixture('forge/pulls/draft'),
+      await fixture('forge/pulls/ready'),
+    ]);
+    expect(await ready(context, 'octo/example', 42, signal)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(sent[1]?.body).toMatchObject({
+      variables: { input: { pullRequestId: 'PR_kwDOAAAAAA42' } },
+    });
+  });
+
+  test('takes a pull request already ready as success, with no mutation', async () => {
+    const { context, sent } = contextWith([await fixture('forge/pulls/open')]);
+    expect(await ready(context, 'octo/example', 43, signal)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(sent).toHaveLength(1);
+  });
+});

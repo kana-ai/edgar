@@ -1,0 +1,74 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=UTF-8"
+  },
+  "body": {
+    "entries": [
+      {
+        "textPayload": "Error: connect ECONNREFUSED 10.0.0.5:5432",
+        "insertId": "6745a1b2000c3d4e5f6a7b8c",
+        "resource": {
+          "type": "cloud_run_revision",
+          "labels": {
+            "service_name": "checkout",
+            "revision_name": "checkout-00042-abc",
+            "location": "europe-west1",
+            "project_id": "shop-prod-381"
+          }
+        },
+        "timestamp": "2026-11-28T05:00:01.123456789Z",
+        "severity": "ERROR",
+        "labels": {
+          "instanceId": "00bf4bf02d"
+        },
+        "logName": "projects/shop-prod-381/logs/run.googleapis.com%2Fstderr",
+        "receiveTimestamp": "2026-11-28T05:00:01.300000000Z"
+      },
+      {
+        "jsonPayload": {
+          "message": "payment provider timed out after 30000 ms",
+          "orderId": "A-1009"
+        },
+        "insertId": "6745a1b2000c3d4e5f6a7b8d",
+        "resource": {
+          "type": "k8s_container",
+          "labels": {
+            "container_name": "payments",
+            "namespace_name": "default",
+            "cluster_name": "prod",
+            "project_id": "shop-prod-381"
+          }
+        },
+        "timestamp": "2026-11-28T05:00:02Z",
+        "severity": "CRITICAL",
+        "logName": "projects/shop-prod-381/logs/stdout",
+        "receiveTimestamp": "2026-11-28T05:00:02.200Z"
+      },
+      {
+        "protoPayload": {
+          "@type": "type.googleapis.com/google.cloud.audit.AuditLog",
+          "methodName": "storage.objects.delete",
+          "resourceName": "projects/_/buckets/shop-assets/objects/logo.png",
+          "status": {
+            "code": 7,
+            "message": "PERMISSION_DENIED"
+          }
+        },
+        "insertId": "-x2k9e8d1abc",
+        "resource": {
+          "type": "gcs_bucket",
+          "labels": {
+            "bucket_name": "shop-assets",
+            "project_id": "shop-prod-381"
+          }
+        },
+        "timestamp": "2026-11-28T05:00:02Z",
+        "severity": "ERROR",
+        "logName": "projects/shop-prod-381/logs/cloudaudit.googleapis.com%2Factivity",
+        "receiveTimestamp": "2026-11-28T05:00:03Z"
+      }
+    ],
+    "nextPageToken": "EAA4suKu3qnLwbtrSg"
+  }
+}

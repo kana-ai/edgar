@@ -1,0 +1,127 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  firstOf,
+  firstPage,
+  homeAddressOf,
+  homeHref,
+  runsAddressOf,
+  runsHref,
+  usageHref,
+  usagePagingOf,
+  withFilter,
+  type RunsAddress,
+} from '#web/library/rules/address';
+
+/**
+ * Reads an address back the way the Runs page does.
+ * @param href The path with its query.
+ * @returns The address.
+ */
+function readBack(href: string): RunsAddress {
+  return runsAddressOf(Object.fromEntries(new URL(href, 'http://web.test').searchParams));
+}
+
+describe('runsHref', () => {
+  test('keeps default and empty values out of the address', () => {
+    expect(runsHref({ tab: 'all', ticket: '', page: 1, size: 20 })).toBe('/runs');
+    expect(runsHref({ tab: 'failed', ticket: 'OCT-12', page: 3, size: 50 })).toBe(
+      '/runs?tab=failed&ticket=OCT-12&page=3&size=50',
+    );
+  });
+
+  test('every filter goes into the address and reads back the same', () => {
+    const address = {
+      tab: 'running',
+      ticket: 'OCT-12',
+      project: 'payments',
+      startedBy: 'lena+ops@example.com',
+      stage: 'running',
+      repository: 'acme/web',
+      when: '7d',
+      page: 4,
+      size: 100,
+    } as const satisfies RunsAddress;
+    expect(readBack(runsHref(address))).toEqual(address);
+    expect(readBack(runsHref({ tab: 'all', ticket: '', startedBy: 'me', ...firstPage }))).toEqual({
+      tab: 'all',
+      ticket: '',
+      startedBy: 'me',
+      page: 1,
+      size: 20,
+    });
+  });
+});
+
+describe('runsAddressOf', () => {
+  test('drops a filter value the run list would refuse', () => {
+    expect(
+      runsAddressOf({
+        project: 'Not A Slug',
+        startedBy: 'someone',
+        stage: 'done',
+        repository: 'no-slash',
+        when: 'forever',
+      }),
+    ).toEqual({ tab: 'all', ticket: '', page: 1, size: 20 });
+  });
+
+  test('reads a whole page number from 1 and an offered size, else the first page of 20', () => {
+    expect(runsAddressOf({ page: '3', size: '50' })).toMatchObject({ page: 3, size: 50 });
+    for (const [page, size] of [
+      ['0', '25'],
+      ['-2', 'all'],
+      ['1.5', '1000'],
+      ['two', undefined],
+    ] as const) {
+      expect(runsAddressOf({ page, size })).toMatchObject({ page: 1, size: 20 });
+    }
+  });
+});
+
+describe('withFilter', () => {
+  test('sets one filter and clears another, leaving the rest', () => {
+    const set = withFilter({ project: 'payments' }, 'when', '30d');
+    expect(set).toEqual({ project: 'payments', when: '30d' });
+    expect(withFilter(set, 'project', undefined)).toEqual({ when: '30d' });
+  });
+});
+
+describe('usagePagingOf and usageHref', () => {
+  test('starts on the first page of twenty and keeps the defaults out of the address', () => {
+    expect([usagePagingOf({}), usageHref({ page: 1, size: 20 })]).toEqual([
+      { page: 1, size: 20 },
+      '/usage',
+    ]);
+  });
+
+  test('reads a page and an offered size back, and drops a size not offered', () => {
+    expect([
+      usagePagingOf({ page: '3', size: '50' }),
+      usagePagingOf({ page: '0', size: '40' }),
+      usageHref({ page: 3, size: 50 }),
+    ]).toEqual([{ page: 3, size: 50 }, { page: 1, size: 20 }, '/usage?page=3&size=50']);
+  });
+});
+
+describe('homeAddressOf and homeHref', () => {
+  test('keeps the project and the selected run, and drops a project the run list refuses', () => {
+    expect(homeHref({})).toBe('/');
+    expect(homeHref({ project: 'payments', run: 'r 1' })).toBe('/?project=payments&run=r+1');
+    expect(homeAddressOf({ project: 'payments', run: 'r1' })).toEqual({
+      project: 'payments',
+      run: 'r1',
+    });
+    expect(homeAddressOf({ project: 'Not a slug!' })).toEqual({
+      project: undefined,
+      run: undefined,
+    });
+  });
+});
+
+describe('firstOf', () => {
+  test('reads a single value, the first of a repeated one, and nothing', () => {
+    expect(firstOf('a')).toBe('a');
+    expect(firstOf(['b', 'c'])).toBe('b');
+    expect(firstOf(undefined)).toBeUndefined();
+  });
+});

@@ -1,0 +1,63 @@
+import { z } from 'zod';
+import type { ProviderError } from '../errors/provider';
+import { branded, type Brand } from '../ids/brand';
+import type { Result } from '../result/value';
+import type { UntrustedText } from './fence';
+
+/** The id of an item upstream, such as a Linear issue id or `owner/repo#123`. */
+export type UpstreamId = Brand<string, 'UpstreamId'>;
+
+/** Parses an upstream id. */
+export const upstreamId = branded(z.string().min(1).max(300), 'UpstreamId');
+
+/** Where a feed resumes; opaque to the engine, written and read only by the extension that made it. */
+export type FeedPosition = Brand<string, 'FeedPosition'>;
+
+/** Parses a feed position. */
+export const feedPosition = branded(z.string().min(1).max(2048), 'FeedPosition');
+
+/** Whether an author is a member of the team or someone outside it, decided from a stable author id. */
+export type Trust = 'team' | 'outside';
+
+/** One item a feeder read: a card or an issue, with its text kept untrusted; `assignedToEdgar` is set when the tracker assigned it to Edgar's own account. */
+export interface FeedItem {
+  readonly upstreamId: UpstreamId;
+  readonly version: string;
+  readonly author: { readonly id: string; readonly email: string | undefined };
+  readonly title: UntrustedText;
+  readonly body: UntrustedText;
+  readonly labels: readonly string[];
+  readonly url: string;
+  readonly state: 'open' | 'closed' | 'merged';
+  readonly assignedToEdgar?: boolean;
+}
+
+/** One comment a feeder read on a card or on a pull request, with its text kept untrusted: `on` is the upstream id of what it was posted on and `onUrl` that item's web address, so a run's card or pull request can be matched; `createdAt` keeps a new feed from acting on old comments, `source` says whether it is on a card or a pull request, and `adopt` is set when it mentions Edgar's own account asking for work on a card not yet assigned to it, so the engine owes the card's assignee to Edgar. */
+export interface FeedComment {
+  readonly commentId: string;
+  readonly on: UpstreamId;
+  readonly onUrl: string;
+  readonly author: { readonly id: string; readonly email: string | undefined };
+  readonly body: UntrustedText;
+  readonly url: string;
+  readonly createdAt: string;
+  readonly source: 'card' | 'pull';
+  readonly adopt?: boolean;
+}
+
+/** One page of a poll: the items and comments, where to resume, and whether the feeder is caught up. */
+export interface PollPage {
+  readonly items: readonly FeedItem[];
+  readonly comments?: readonly FeedComment[];
+  readonly next: FeedPosition;
+  readonly complete: boolean;
+}
+
+/** Reads new and changed items from one source, one page per call; `machine` is true when a machine writes every item it reads, such as a log incident or a security alert, so a feeder entry may set trust = "team". */
+export interface Feeder {
+  readonly machine?: boolean;
+  readonly poll: (
+    position: FeedPosition | null,
+    signal: AbortSignal,
+  ) => Promise<Result<PollPage, ProviderError>>;
+}

@@ -1,0 +1,96 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8"
+  },
+  "body": {
+    "data": {
+      "viewer": {
+        "id": "9a4d2c71-5e3b-4f80-b6a2-1d7c8e9f0a31"
+      },
+      "issues": {
+        "nodes": [
+          {
+            "id": "5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c01",
+            "title": "Export fails on an empty list",
+            "description": "Steps: open an empty list and press export.\n\nExpected a file, got an error.",
+            "url": "https://linear.app/example/issue/ENG-101/export-fails-on-an-empty-list",
+            "updatedAt": "2026-11-20T10:00:03.571Z",
+            "state": {
+              "type": "started"
+            },
+            "creator": {
+              "id": "0c9e2a51-3b7d-4e8f-a1c6-5d2b8f0e7a11",
+              "email": "ada@example.com"
+            },
+            "assignee": {
+              "id": "3e8a1f20-6b4c-4d9e-8f17-2c5a9b0d6e21",
+              "email": "grace@example.com"
+            },
+            "labels": {
+              "nodes": [
+                {
+                  "name": "edgar"
+                },
+                {
+                  "name": "bug"
+                }
+              ]
+            }
+          },
+          {
+            "id": "5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c02",
+            "title": "Add a dark theme to settings",
+            "description": null,
+            "url": "https://linear.app/example/issue/ENG-102/add-a-dark-theme-to-settings",
+            "updatedAt": "2026-11-20T09:58:29.497Z",
+            "state": {
+              "type": "unstarted"
+            },
+            "creator": {
+              "id": "0c9e2a51-3b7d-4e8f-a1c6-5d2b8f0e7a12",
+              "email": "alan@example.com"
+            },
+            "assignee": null,
+            "labels": {
+              "nodes": [
+                {
+                  "name": "edgar"
+                }
+              ]
+            }
+          },
+          {
+            "id": "5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c03",
+            "title": "Rename the sync button",
+            "description": "The button says Sync twice.",
+            "url": "https://linear.app/example/issue/ENG-103/rename-the-sync-button",
+            "updatedAt": "2026-11-20T09:37:52.901Z",
+            "state": {
+              "type": "canceled"
+            },
+            "creator": {
+              "id": "0c9e2a51-3b7d-4e8f-a1c6-5d2b8f0e7a11",
+              "email": "ada@example.com"
+            },
+            "assignee": {
+              "id": "9a4d2c71-5e3b-4f80-b6a2-1d7c8e9f0a31",
+              "email": "bot@example.com"
+            },
+            "labels": {
+              "nodes": [
+                {
+                  "name": "edgar"
+                }
+              ]
+            }
+          }
+        ],
+        "pageInfo": {
+          "hasNextPage": true,
+          "endCursor": "7d3c1b9e-2f4a-4c8d-b6e5-91a0f2c3d4e5"
+        }
+      }
+    }
+  }
+}

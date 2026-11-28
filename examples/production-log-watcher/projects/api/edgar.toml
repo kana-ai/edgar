@@ -1,0 +1,9 @@
+[project]
+name = "api"
+
+[[repositories]]
+url = "https://github.com/acme/api"
+
+[[checks]]
+name = "unit-tests"
+run = "bun test"

@@ -1,0 +1,170 @@
+import { resolveMember, rolesOf } from '@edgar/access';
+import { loadRegistry } from '@edgar/agents';
+import { loadConfiguration, type Workspace } from '@edgar/configuration';
+import {
+  err,
+  ok,
+  type Authentication,
+  type Environment,
+  type ExtensionMount,
+  type MountContext,
+  type Problem,
+  type Problems,
+  type Result,
+} from '@edgar/core';
+import { createDatabase, defaultSessionLimits } from '@edgar/database';
+import { databaseURLs, runDoctor } from '@edgar/doctor';
+import { resolveHostModule } from '@edgar/extensions';
+import { parseConfiguration } from '../configuration';
+import { createHandlers, type HandlerDependencies } from '../handlers';
+import type { Logger } from '../process/logger';
+import { createMcp } from './mcp';
+import { createPipeline } from './pipeline';
+import { createLimiter } from './rate';
+
+/** The API and tool endpoints of one listener. */
+interface Endpoints {
+  readonly api: (request: Request, address: string) => Promise<Response>;
+  readonly mcp: (request: Request, address: string) => Promise<Response>;
+}
+
+/** The API of a running edgard: the endpoints behind sign-in, the same endpoints for the local socket, and how to close what they hold. */
+export interface Api {
+  readonly endpoints: Endpoints;
+  readonly local: Endpoints;
+  readonly stop: () => Promise<void>;
+}
+
+/** Loads the code configuration; replaced in tests. */
+export type LoadMounts = (
+  root: string,
+  environment: Environment,
+) => Promise<Result<readonly ExtensionMount[], Problems>>;
+
+/**
+ * Loads the mounted extensions of a workspace's `edgar.config.ts`.
+ * @param root The workspace root.
+ * @param environment The workspace's variables.
+ * @returns The mounts, or the configuration's problems.
+ */
+async function loadMounts(
+  root: string,
+  environment: Environment,
+): Promise<Result<readonly ExtensionMount[], Problems>> {
+  const loaded = await loadConfiguration(root, environment, resolveHostModule);
+  return loaded.ok ? ok(loaded.value.mounts) : loaded;
+}
+
+/**
+ * Builds the authentication capability of every mount that provides one.
+ * @param mounts The mounted extensions.
+ * @param context The host context they are built with.
+ * @returns The authentications in mount order, or every capability that failed to build.
+ */
+export function authenticationsOf(
+  mounts: readonly ExtensionMount[],
+  context: MountContext,
+): Result<readonly Authentication[], Problems> {
+  const built = mounts.flatMap((mount) => mount.authentication?.(context) ?? []);
+  const problems: Problem[] = built.flatMap((result) => (result.ok ? [] : [result.error]));
+  if (problems.length > 0) return err(problems);
+  return ok(built.flatMap((result) => (result.ok ? [result.value] : [])));
+}
+
+/**
+ * Builds what the settings, doctor, extensions, agent and credential handlers read: the workspace root, its mounts, the doctor run on the same workspace, its agent registry with the skills edgar.toml forces, the key that seals members' credentials, the fetch that tests them, and the cap of one Chat answer from `[limits]`.
+ * shortcut: the doctor gets the merged workspace variables, so a .env variable reads as coming from the process; pass the process's own variables when startApi takes them.
+ * @param workspace The loaded workspace.
+ * @param environment The workspace's variables.
+ * @param mounts The mounted extensions.
+ * @returns The workspace part of the handler dependencies.
+ */
+function workspaceDependencies(
+  workspace: Workspace,
+  environment: Environment,
+  mounts: readonly ExtensionMount[],
+): Pick<
+  HandlerDependencies,
+  | 'root'
+  | 'mounts'
+  | 'runDoctor'
+  | 'loadAgents'
+  | 'forcedSkills'
+  | 'secretKey'
+  | 'upstream'
+  | 'chatAnswerUsd'
+> {
+  const forced = workspace.file.agents.skills;
+  return {
+    root: workspace.root,
+    mounts,
+    runDoctor: () => runDoctor(workspace.root, environment, resolveHostModule),
+    loadAgents: () => loadRegistry(workspace.root, { forced }),
+    forcedSkills: forced,
+    secretKey: environment['EDGAR_SECRET_KEY'],
+    upstream: (url, init) => fetch(url, init),
+    chatAnswerUsd: workspace.file.limits.chat_answer_usd,
+  };
+}
+
+/**
+ * Starts the API on a workspace: its database, the sign-in of its mounted extensions, the read handlers, `/v1` and `/mcp`.
+ * @param workspace The loaded workspace, or undefined when it did not load.
+ * @param environment The workspace's variables.
+ * @param logger Where refusals and internal errors are logged.
+ * @param runsRoot The runs folder the run file handlers read from, when the sessions are configured.
+ * @param load Loads the mounted extensions.
+ * @returns The API, undefined when the workspace or its database URL is missing (the health checks say why), or the configuration's problems.
+ */
+export async function startApi(
+  workspace: Workspace | undefined,
+  environment: Environment,
+  logger: Logger,
+  runsRoot?: string,
+  load: LoadMounts = loadMounts,
+): Promise<Result<Api | undefined, Problems>> {
+  if (workspace === undefined) return ok(undefined);
+  const urls = databaseURLs(workspace, environment);
+  if (!urls.ok) return ok(undefined);
+  const mounts = await load(workspace.root, environment);
+  if (!mounts.ok) return mounts;
+  const context = {
+    environment,
+    fetch: (target: string, init: RequestInit) => fetch(target, init),
+  };
+  const authentications = authenticationsOf(mounts.value, context);
+  if (!authentications.ok) return authentications;
+  const configuration = parseConfiguration(environment);
+  if (!configuration.ok) return configuration;
+  const database = createDatabase({ url: urls.value.application, ...defaultSessionLimits });
+  const access = workspace.file.access;
+  const options = {
+    access: {
+      authentications: authentications.value,
+      members: (identity: Parameters<typeof resolveMember>[1]) => resolveMember(database, identity),
+      access,
+      refused: (refusal: Problem) => {
+        logger.log('warn', 'refused', { code: refusal.code });
+      },
+    },
+    handlers: createHandlers({
+      database,
+      release: configuration.value.release,
+      rolesOf: (email) => rolesOf(access, email),
+      ...(runsRoot === undefined ? {} : { runsRoot }),
+      ...workspaceDependencies(workspace, environment, mounts.value),
+    }),
+    limits: {
+      failures: createLimiter({ limit: 60, windowMs: 60_000 }),
+      member: createLimiter({ limit: 600, windowMs: 60_000 }),
+    },
+    log: logger,
+    maxBodyBytes: 64 * 1024,
+  };
+  const local = { ...options, local: true };
+  return ok({
+    endpoints: { api: createPipeline(options), mcp: createMcp({ ...options, version: '2' }) },
+    local: { api: createPipeline(local), mcp: createMcp({ ...local, version: '2' }) },
+    stop: () => database.destroy(),
+  });
+}

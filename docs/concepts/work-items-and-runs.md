@@ -1,0 +1,90 @@
+# Work items and runs
+
+This page gives you the model in five minutes: the words, the path of a work item, and where a person decides.
+
+## The words
+
+| Word          | What it is                                                                         | Where it lives                                   |
+| ------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------ |
+| **Workspace** | The folder that holds your settings. One EDGAR serves one workspace.               | `edgar.toml`, `edgar.config.ts`, `.env`          |
+| **Project**   | One product in the workspace: its repositories, feeders and checks.                | `projects/<name>/edgar.toml`                     |
+| **Work item** | A tracker card, an issue, a scanner finding or an incident.                        | Your tracker or your logs                        |
+| **Feeder**    | The part of an extension that reads new work items from one source.                | An extension, named in `[[feeders]]`             |
+| **Run**       | One work item going through one workflow.                                          | The `runs` table in Postgres                     |
+| **Workflow**  | The list of steps a run goes through, such as `card.to-pr`.                        | Code, in `packages/agents` and `packages/engine` |
+| **Step**      | One unit of work in a workflow. It is local, remote, agent or wait.                | Code                                             |
+| **Agent**     | A permanent agent with its instructions, model and runtime.                        | `agents/<name>/AGENT.md`                         |
+| **Session**   | One sandboxed run of a coding agent, for one agent step.                           | A systemd unit on the worker                     |
+| **Extension** | A package that adds a feeder, a tracker, a forge, a runtime or other capabilities. | Mounted in `edgar.config.ts`                     |
+
+The [glossary](../reference/glossary.md) defines every other term.
+
+## Agents and skills
+
+An agent is a Markdown file, `agents/<name>/AGENT.md`: its runtime, its model and how hard it reasons (`effort`), its tools, its skills and its instructions. A skill is `skills/<name>/SKILL.md`: instructions an agent loads when it names the skill.
+
+- EDGAR ships its own skills, `edgar` and `edgar-*`, from the `skills/` folder of this repository. Every workspace can use them without copying them. Those names are kept for EDGAR: a workspace skill named `edgar` or `edgar-*` is refused with `error_skill_reserved`.
+- `[agents] skills` in `edgar.toml` lists skills every agent loads, first in its list and once each.
+- An agent holds at most 32 skills, counting those. See [Configuration](../reference/configuration.md#agents-and-skills).
+- Before a session starts, EDGAR copies each of the agent's skill folders, `SKILL.md` and every file beside it, into the session's home in the slot. The session's instructions list each skill with the path of its `SKILL.md` and tell the agent to read them all before it starts. A link inside a skill folder that leads outside that folder stops the session with `error_skill_link_outside`, and a skill the agent names that the workspace does not hold stops it with `error_session_skill_missing`.
+
+## A workspace is a folder
+
+```text
+edgar-workspace/
+├── edgar.toml                    # The workspace name and projects; every other section has a default
+├── edgar.config.ts               # The extensions you mount, with their options
+├── .env                          # Your secrets; never committed
+├── .env.example                  # The same names with no values; safe to commit
+├── projects/<name>/edgar.toml    # One project: repositories, feeders, checks
+├── agents/<name>/AGENT.md        # A permanent agent
+├── skills/<name>/SKILL.md        # A skill any agent can use
+└── .edgar/                       # EDGAR's private files; never committed
+```
+
+`edgar init` writes this folder. `edgar doctor` reads it and names each problem with its fix. Every key is in [Configuration](../reference/configuration.md).
+
+## The path of a work item
+
+1. A **feeder** polls its source every `poll_seconds` and returns a page of items. Each item has an upstream id, a version, an author, a title, a body, labels, a URL and a state. The title and body are marked as untrusted text.
+2. **Intake** decides what to do with each item: start a team run, start a read-only run, or drop it. See [Trust](#trust).
+3. The engine **creates a run** once per project and item. A repeat of the same item finds the run that exists instead of making a second one.
+4. A **worker** claims the run, takes a lease on it, and runs its steps one by one. Each step's result is stored before the next step starts.
+5. When the run needs a person, it **waits**: for an answer to a question, or for a person to merge the pull request.
+6. The run ends as `succeeded`, `failed` or `cancelled`. A run that keeps crashing ends as `parked`, for a person to look at.
+
+## Run states
+
+| State       | Meaning                                                                                                 |
+| ----------- | ------------------------------------------------------------------------------------------------------- |
+| `pending`   | Waiting in the queue for a worker.                                                                      |
+| `claimed`   | A worker took it and holds its lease.                                                                   |
+| `running`   | A step is running.                                                                                      |
+| `waiting`   | Waiting for a person, a signal or a time.                                                               |
+| `succeeded` | Done.                                                                                                   |
+| `failed`    | A step failed for good.                                                                                 |
+| `cancelled` | A person stopped it.                                                                                    |
+| `parked`    | It crashed or lost its lease too many times. A person can retry it or send it back to an earlier stage. |
+
+## Trust
+
+EDGAR treats a work item's text as data, never as instructions. It also decides how far a run may go from who wrote the item:
+
+- An author whose email has an `operator` or `admin` role in the project, in `[access]`, starts a **team run**.
+- Any other author, a `viewer` included, starts a **read-only run**. A read-only run may answer with a plan on the item, but it never checks out code, pushes or opens a pull request.
+- An item the tracker assigned to EDGAR's own account starts a **team run**, whoever wrote it: assigning a card to EDGAR is how the team hands it work. On Linear, EDGAR's account is the user that owns `LINEAR_API_KEY`, so anyone who can assign issues in the teams it reads can start a team run.
+- An incident from a log feeder or from `edgar-self`, or a Dependabot alert from a github mount with `feed = "dependabot"`, whose `[[feeders]]` entry sets `trust = "team"` starts a **team run**: a machine wrote it about your own services or code. This never applies to an item a person wrote.
+- An item written by EDGAR's own accounts, or carrying EDGAR's hidden marker, is **dropped**, so EDGAR never wakes itself.
+
+On a GitHub feed, EDGAR also matches the author's numeric GitHub id against `github_id` in the grants. It never trusts a display name.
+
+## Where a person decides
+
+- A person merges every pull request. The `card.to-pr` workflow ends when the pull request is merged or closed, and waits up to 14 days for that.
+- When a loop stops making progress, the run waits for a person with no time limit. Nothing gives up silently.
+- Answering a question and deciding an approval always need a signed-in person. The local service account may not do either.
+- `edgar runs stop`, `edgar runs retry` and `edgar runs return` let an operator move a run by hand.
+
+## What survives a crash
+
+Every state change is one database transaction with a journal line. A worker holds each run under a lease that it renews. When a worker dies, its lease runs out, and the reaper puts the run back in the queue. Another worker takes it from the last stored step. See [Workflows](workflows.md#how-a-step-survives-a-crash).

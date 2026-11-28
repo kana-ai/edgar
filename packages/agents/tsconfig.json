@@ -1,0 +1,7 @@
+{
+  "extends": "@edgar/typescript-config/base.json",
+  "compilerOptions": {
+    "types": ["bun"]
+  },
+  "include": ["src", "tests"]
+}

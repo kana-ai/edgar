@@ -1,0 +1,174 @@
+import { describe, expect, test } from 'bun:test';
+import { alertAuthor, incidentAuthor, untrusted, upstreamId, type FeedItem } from '@edgar/core';
+import { commentIntake, intake, trustOf, type TrustRules } from '../../src/feeds/trust';
+
+const rules: TrustRules = {
+  project: 'web',
+  kind: 'github',
+  bots: ['edgar-bot@example.com', '9000'],
+  grants: [
+    { email: 'lead@example.com', role: 'admin' },
+    { email: 'coder@example.com', role: 'operator', github_id: 583231 },
+    { email: 'gone@example.com', role: 'none', github_id: 777 },
+    { email: 'other@example.com', role: 'viewer', project: 'api' },
+    { email: 'split@example.com', role: 'viewer' },
+    { email: 'split@example.com', role: 'none', project: 'web' },
+    { email: 'watcher@example.com', role: 'viewer' },
+    { email: 'revoked@example.com', role: 'admin', github_id: 1 },
+    { email: 'revoked@example.com', role: 'none', project: 'web' },
+    { email: 'promoted@example.com', role: 'viewer', github_id: 2 },
+    { email: 'promoted@example.com', role: 'operator', project: 'web' },
+  ],
+};
+
+/**
+ * Builds a feed item by one author.
+ * @param author The author's stable id and verified email.
+ * @param body The body text.
+ * @returns The item.
+ */
+function item(author: FeedItem['author'], body: string = 'Please fix the login page.'): FeedItem {
+  return {
+    upstreamId: upstreamId.parse('card-1'),
+    version: '2026-11-28T00:00:00.000Z',
+    author,
+    title: untrusted('Login is broken'),
+    body: untrusted(body),
+    labels: [],
+    url: 'https://tracker.example.com/card-1',
+    state: 'open',
+  };
+}
+
+describe('a card assigned to Edgar', () => {
+  test.each([
+    ['an author nobody granted', { id: 'u-2', email: 'stranger@example.com' }],
+    ['a viewer', { id: 'u-3', email: 'watcher@example.com' }],
+    ['an author with no email', { id: 'u-4', email: undefined }],
+  ])('starts a team run for %s', (_case, author) => {
+    const assigned: FeedItem = { ...item(author), assignedToEdgar: true };
+    expect([trustOf(assigned, rules), intake(assigned, rules)]).toEqual(['team', 'team']);
+  });
+
+  test('is still dropped when Edgar wrote it, or it carries the lineage marker', () => {
+    const own: FeedItem = { ...item({ id: '9000', email: undefined }), assignedToEdgar: true };
+    const marked: FeedItem = {
+      ...item({ id: 'u-2', email: undefined }, '<!-- edgar:run=1 -->'),
+      assignedToEdgar: true,
+    };
+    expect([intake(own, rules), intake(marked, rules)]).toEqual(['dropped', 'dropped']);
+  });
+
+  test('without the flag, an author nobody granted stays outside', () => {
+    const unassigned: FeedItem = {
+      ...item({ id: 'u-2', email: undefined }),
+      assignedToEdgar: false,
+    };
+    expect(trustOf(unassigned, rules)).toBe('outside');
+  });
+});
+
+describe('trustOf', () => {
+  test.each([
+    ['a verified email with a grant', { id: 'u-1', email: 'lead@example.com' }, 'team'],
+    ['a verified email in another case', { id: 'u-1', email: 'Lead@Example.com' }, 'team'],
+    ['a numeric GitHub id equal to a grant', { id: '583231', email: undefined }, 'team'],
+    ['an email nobody granted', { id: 'u-2', email: 'stranger@example.com' }, 'outside'],
+    ['a GitHub id nobody granted', { id: '583232', email: undefined }, 'outside'],
+    ['a grant whose role is none', { id: '777', email: undefined }, 'outside'],
+    ['a grant for another project only', { id: 'u-3', email: 'other@example.com' }, 'outside'],
+    [
+      'a project grant of none over a workspace grant',
+      { id: 'u-4', email: 'split@example.com' },
+      'outside',
+    ],
+    ['a login that only looks like an id', { id: 'octocat', email: undefined }, 'outside'],
+    [
+      'a viewer, who gets only a read-only run',
+      { id: 'u-5', email: 'watcher@example.com' },
+      'outside',
+    ],
+    [
+      'a GitHub id whose email holds none in this project',
+      { id: '1', email: undefined },
+      'outside',
+    ],
+    ['a GitHub id whose email operates this project', { id: '2', email: undefined }, 'team'],
+  ] as const)('finds %s %s', (_case, author, expected) => {
+    expect(trustOf(item(author), rules)).toBe(expected);
+  });
+
+  test('matches a GitHub id only on a GitHub feed', () => {
+    expect(trustOf(item({ id: '583231', email: undefined }), { ...rules, kind: 'linear' })).toBe(
+      'outside',
+    );
+  });
+});
+
+describe('intake', () => {
+  test('drops the items of Edgar own accounts, by email or by id', () => {
+    expect([
+      intake(item({ id: 'u-9', email: 'edgar-bot@example.com' }), rules),
+      intake(item({ id: '9000', email: undefined }), rules),
+    ]).toEqual(['dropped', 'dropped']);
+  });
+
+  test('drops an item carrying the lineage marker, even from a team author, so Edgar never wakes itself', () => {
+    const body = 'Done.\n<!-- edgar:op=0123456789abcdef0123456789abcdef -->';
+    expect(intake(item({ id: 'u-1', email: 'lead@example.com' }, body), rules)).toBe('dropped');
+  });
+
+  test('passes the trust of everyone else through', () => {
+    expect([
+      intake(item({ id: 'u-1', email: 'lead@example.com' }), rules),
+      intake(item({ id: 'u-2', email: 'stranger@example.com' }), rules),
+    ]).toEqual(['team', 'outside']);
+  });
+});
+
+describe('incidents from a feeder the workspace marks as its own', () => {
+  const incident = item({ id: `${incidentAuthor}docker`, email: undefined });
+
+  test('start a team run when the feeder entry trusts its incidents', () => {
+    expect(trustOf(incident, { ...rules, teamIncidents: true })).toBe('team');
+  });
+
+  test('stay outside when the feeder entry does not say so', () => {
+    expect(trustOf(incident, rules)).toBe('outside');
+  });
+
+  test('never lift a person who is not on the team', () => {
+    const stranger = item({ id: 'u-2', email: 'stranger@example.com' });
+    expect(trustOf(stranger, { ...rules, teamIncidents: true })).toBe('outside');
+  });
+
+  test('lift a Dependabot alert like an incident, only when the feeder entry trusts it', () => {
+    const alert = item({ id: `${alertAuthor}acme/api`, email: undefined });
+    expect(trustOf(alert, { ...rules, teamIncidents: true })).toBe('team');
+    expect(trustOf(alert, rules)).toBe('outside');
+  });
+});
+
+describe('commentIntake', () => {
+  const comment = (author: FeedItem['author'], body = 'Rename the flag.') =>
+    ({
+      commentId: '1',
+      on: upstreamId.parse('acme/app#7'),
+      onUrl: 'https://github.com/acme/app/pull/7',
+      author,
+      body: untrusted(body),
+      url: 'https://github.com/acme/app/pull/7#issuecomment-1',
+      createdAt: '2026-11-28T00:00:00.000Z',
+      source: 'pull',
+    }) as const;
+
+  test('drops Edgar by id, email or lineage marker, and reads anyone else by grant', () => {
+    expect([
+      commentIntake(comment({ id: '9000', email: undefined }), rules),
+      commentIntake(comment({ id: 'u-9', email: 'Edgar-Bot@example.com' }), rules),
+      commentIntake(comment({ id: '583231', email: undefined }, 'ok <!-- edgar:op=1 -->'), rules),
+      commentIntake(comment({ id: '583231', email: undefined }), rules),
+      commentIntake(comment({ id: 'u-3', email: 'watcher@example.com' }), rules),
+    ]).toEqual(['dropped', 'dropped', 'dropped', 'team', 'outside']);
+  });
+});

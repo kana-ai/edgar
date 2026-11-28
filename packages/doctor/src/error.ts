@@ -1,0 +1,77 @@
+import type { ErrorCatalog } from '@edgar/core';
+
+/** Every failure the doctor reports on its own, by code. */
+export const errors = {
+  error_environment_variable_invalid: {
+    kind: 'invalid',
+    description: '#{variable} from #{source} is not valid.',
+    fix: 'Change #{variable}: #{reason}.',
+  },
+  error_environment_file_shared: {
+    kind: 'invalid',
+    description:
+      'The workspace .env file has mode #{mode}, so other users of this machine can read it.',
+    fix: 'Run chmod 600 .env in the workspace folder.',
+  },
+  error_environment_file_unreadable: {
+    kind: 'unavailable',
+    description: 'Cannot read the workspace .env file: #{reason}',
+    fix: 'Make .env readable by the user that runs Edgar.',
+  },
+  error_environment_unread: {
+    kind: 'invalid',
+    description: 'The workspace .env file sets #{variables}, which nothing reads.',
+    fix: 'Remove them or fix their spelling; to give a mount its own name, map it with { environment: { ... } } in edgar.config.ts.',
+  },
+  error_database_application_url_unset: {
+    kind: 'invalid',
+    description: '#{variable} is not set, so the server has no database role of its own.',
+    fix: 'Give the edgar_application role a login and set #{variable} to its URL; the owner URL is only for migrations.',
+  },
+  error_database_application_url_owner: {
+    kind: 'invalid',
+    description:
+      '#{variable} signs in as the same role as #{owner}, so the application grants never apply.',
+    fix: 'Set #{variable} to the URL of the edgar_application role, never the owner.',
+  },
+  error_database_url_unset: {
+    kind: 'invalid',
+    description: '#{variable} is not set.',
+    fix: 'Copy .env.example to .env in the workspace and set #{variable} to the ParadeDB URL.',
+  },
+  error_access_admits_everyone: {
+    kind: 'invalid',
+    description:
+      'google-iap is mounted with no domains while [access] makes every signed-in person an Admin.',
+    fix: 'Set googleIap({ domains: [...] }) in edgar.config.ts, or set [access] default_role to viewer or none in edgar.toml.',
+  },
+  error_access_host_exposed: {
+    kind: 'invalid',
+    description:
+      'EDGAR_HOST is #{host}, not a loopback address, so edgard also answers on that network.',
+    fix: 'Keep it only if the IAP load balancer reaches edgard there; a request that skips the load balancer is refused with 401.',
+  },
+  error_connection_budget_exceeded: {
+    kind: 'invalid',
+    description:
+      'The workers and the API may open #{budget} database connections, but the server allows #{allowed} to ordinary roles.',
+    fix: 'Lower [workers] processes or slots in edgar.toml, or raise max_connections above #{max} on the database server.',
+  },
+  error_connection_limits_unreadable: {
+    kind: 'internal',
+    description: 'The database answered SHOW max_connections with something that is not a count.',
+    fix: 'Check that the database is Postgres; run SHOW max_connections in psql.',
+  },
+  error_project_checks_missing: {
+    kind: 'invalid',
+    description:
+      'Project #{project} has repositories but no [[checks]], so its pull requests open with no test run first.',
+    fix: 'Add a [[checks]] entry with a name and a run command to projects/#{project}/edgar.toml.',
+  },
+  error_project_unverifiable: {
+    kind: 'invalid',
+    description:
+      'Project #{project} has CI turned off and no [[checks]], so its runs open draft pull requests that are never marked ready.',
+    fix: 'Add a [[checks]] entry to projects/#{project}/edgar.toml, or turn its repository CI back on.',
+  },
+} as const satisfies ErrorCatalog;

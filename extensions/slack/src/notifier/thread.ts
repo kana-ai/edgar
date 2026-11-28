@@ -1,0 +1,68 @@
+import { err, ok, problem, type Notice, type ProviderError, type Result } from '@edgar/core';
+import { notSent } from '../client/mapping';
+import { errors } from '../error';
+
+/** A Slack channel id: a public (C) or private (G) channel. */
+export const channelPattern = /^[CG][A-Z0-9]{8,12}$/;
+
+const threadPattern = /^([CG][A-Z0-9]{8,12}):([0-9]{10}\.[0-9]{6})$/;
+
+/** The channels a mount posts in: announcements to requests, questions to questions. */
+export interface Channels {
+  readonly requests?: string | undefined;
+  readonly questions?: string | undefined;
+}
+
+/** Where a notice goes: a channel, and the timestamp of the message it replies under for an update. */
+export interface Place {
+  readonly channel: string;
+  readonly parent: string | undefined;
+}
+
+const optionOf = {
+  pulls_ready: 'requests',
+  review_done: 'requests',
+  question: 'questions',
+  question_update: 'questions',
+  ask: 'questions',
+} as const satisfies Record<Notice['kind'], keyof Channels>;
+
+/**
+ * Writes the thread a post returns: its channel and its timestamp.
+ * @param channel The channel.
+ * @param ts The message's timestamp.
+ * @returns The thread, as channel:timestamp.
+ */
+export function threadOf(channel: string, ts: string): string {
+  return `${channel}:${ts}`;
+}
+
+/**
+ * Finds where a notice goes: the mount's channel for its kind, or the thread an update names, checked strictly.
+ * @param notice The notice.
+ * @param channels The mount's channels.
+ * @param operation The Slack method that needs it, for the failure.
+ * @returns The place, or why nothing can be sent.
+ */
+export function placeOf(
+  notice: Notice,
+  channels: Channels,
+  operation: string,
+): Result<Place, ProviderError> {
+  const thread =
+    notice.kind === 'question_update' || notice.kind === 'ask' ? notice.thread : undefined;
+  if (thread !== undefined) {
+    const match = threadPattern.exec(thread);
+    const [channel, parent] = [match?.[1], match?.[2]];
+    if (channel !== undefined && parent !== undefined) return ok({ channel, parent });
+    const found = problem(errors, 'error_slack_thread_invalid', {
+      thread: JSON.stringify(thread.slice(0, 80)),
+    });
+    return err(notSent(found, { operation, target: undefined, read: false }));
+  }
+  const option = optionOf[notice.kind];
+  const channel = channels[option];
+  if (channel !== undefined) return ok({ channel, parent: undefined });
+  const found = problem(errors, 'error_slack_channel_unset', { option, notice: notice.kind });
+  return err(notSent(found, { operation, target: undefined, read: false }));
+}

@@ -1,0 +1,42 @@
+import { describe, expect, test } from 'bun:test';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { HistoryPanel } from '#ui/screens/actions/index';
+import { BILLING_HISTORY } from '#ui/screens/fixtures/index';
+
+const runs = Array.from({ length: 20 }, () => BILLING_HISTORY)
+  .flat()
+  .map((run, i) => ({ ...run, id: `R-${i}` }));
+
+describe('HistoryPanel', () => {
+  test('more runs than a page shows one page and a pager that moves to the next', () => {
+    render(
+      <HistoryPanel
+        ticket="API-29"
+        title="60 runs"
+        note="Every run of this ticket, newest first."
+        runs={runs}
+        onClose={() => undefined}
+      />,
+    );
+    const list = screen.getByRole('list', { name: 'Runs of this ticket' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(20);
+    expect(screen.getByText('1–20 of 60 runs')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(within(list).getAllByRole('listitem')).toHaveLength(20);
+    expect(within(list).getByText('R-20')).toBeInTheDocument();
+  });
+
+  test('a ticket with no run left shows its note and no pager', () => {
+    render(
+      <HistoryPanel
+        ticket="API-29"
+        title="0 runs"
+        note="No runs of this ticket are left to show."
+        runs={[]}
+        onClose={() => undefined}
+      />,
+    );
+    expect(screen.getByText('No runs of this ticket are left to show.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Next page' })).toBeNull();
+  });
+});

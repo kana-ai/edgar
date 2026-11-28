@@ -1,0 +1,328 @@
+import { loadRegistry } from '@edgar/agents';
+import type { Project, Workspace } from '@edgar/configuration';
+import {
+  describeThrown,
+  err,
+  fromThrowing,
+  ok,
+  problem,
+  type Environment,
+  type Fetcher,
+  type ExtensionMount,
+  type Problem,
+  type Problems,
+  type Result,
+  type RunId,
+} from '@edgar/core';
+import { transaction, type Database } from '@edgar/database';
+import { gitCredential } from '@edgar/extension-github';
+import type { AgentPort } from '@edgar/engine';
+import {
+  credentialSecrets,
+  defineRuntime,
+  gitPortFor,
+  readHostFacts,
+  slots,
+  startGuard,
+  startProxy,
+  type GitPortOptions,
+  type Repository,
+  type RuntimeAdapter,
+  type UnitLimits,
+  registryTunnel,
+  sealingKey,
+  startTunnel,
+} from '@edgar/runtime';
+import { chmodSync } from 'node:fs';
+import type { SessionSettings } from '../configuration';
+import { errors } from '../error';
+import { hostEffects, type HostDependencies } from '../sessions/host';
+import { goModCache, projectCaches } from '../cards/toolchains';
+import { judgedReviewer } from '../sessions/judge';
+import { createAgentPort } from '../sessions/port';
+import {
+  startModelProxy,
+  vendorEnvironment,
+  type MemberKeys,
+  type ModelProxy,
+} from '../sessions/proxy';
+import type { Logger } from './logger';
+
+/** What one session unit may use on the host. */
+const unitLimits: UnitLimits = {
+  memoryMaxBytes: 6 * 1024 ** 3,
+  tasksMax: 1024,
+  runtimeMaxSeconds: 14_400,
+};
+
+/** Edgar's own runtime until a worker configures its model: every session on it is refused with a typed problem. */
+const unconfiguredEdgar: RuntimeAdapter = defineRuntime({
+  name: 'edgar',
+  capabilities: { resume: false, preToolHook: true, osSandboxOnly: false },
+  create: () => err(problem(errors, 'error_session_runtime_unconfigured', { agent: 'edgar' })),
+});
+
+/** What the sessions of a worker are built from. */
+export interface SessionContext {
+  readonly workspace: Workspace;
+  readonly environment: Environment;
+  readonly database: Database;
+  readonly mounts: readonly ExtensionMount[];
+  readonly logger: Logger;
+}
+
+/** A worker's agent sessions: the port the engine opens them through, and a stop that closes them and the proxy. */
+export interface RunningSessions {
+  readonly agents: AgentPort;
+  readonly registryProxyUrl: string;
+  readonly stop: () => Promise<void>;
+}
+
+/**
+ * Names a repository by the path of its URL, without a trailing .git.
+ * @param url The repository's https URL.
+ * @returns Its name, such as owner/name.
+ */
+export function repositoryNameOf(url: string): string {
+  return new URL(url).pathname.replace(/^\/+/, '').replace(/\.git$/, '');
+}
+
+/**
+ * Finds the repository a run works on: the first repository of its project in the workspace, with the project's name.
+ * @param database The worker's database.
+ * @param projects The workspace's projects.
+ * @returns A lookup by run, refusing a run whose project the workspace no longer has.
+ */
+export function repositoryOf(
+  database: Database,
+  projects: readonly Project[],
+): (
+  runId: RunId,
+) => Promise<
+  Result<
+    { readonly repository: Repository; readonly base?: string; readonly project: string },
+    Problem
+  >
+> {
+  return async (runId) => {
+    const found = await transaction(database, async (open) =>
+      ok(
+        await open
+          .selectFrom('runs')
+          .innerJoin('projects', 'projects.id', 'runs.project_id')
+          .select('projects.slug')
+          .where('runs.id', '=', runId)
+          .executeTakeFirst(),
+      ),
+    );
+    if (!found.ok) return found;
+    const project = projects.find((entry) => entry.file.project.name === found.value?.slug);
+    const first = project?.file.repositories[0];
+    if (project === undefined || first === undefined)
+      return err(problem(errors, 'error_run_not_found', { run: runId }));
+    const repository = { name: repositoryNameOf(first.url), url: first.url };
+    const name = project.file.project.name;
+    return ok(
+      first.branch === undefined
+        ? { repository, project: name }
+        : { repository, base: first.branch, project: name },
+    );
+  };
+}
+
+/**
+ * Reads a run's spend so far, which the proxy holds a session's calls under.
+ * @param database The worker's database.
+ * @returns A lookup by run.
+ */
+export function spendOf(database: Database): (runId: RunId) => Promise<Result<number, Problem>> {
+  return async (runId) => {
+    const row = await transaction(database, async (open) =>
+      ok(
+        await open
+          .selectFrom('runs')
+          .select('spent_micro_usd')
+          .where('id', '=', runId)
+          .executeTakeFirst(),
+      ),
+    );
+    if (!row.ok) return row;
+    return row.value === undefined
+      ? err(problem(errors, 'error_run_not_found', { run: runId }))
+      : ok(row.value.spent_micro_usd);
+  };
+}
+
+/**
+ * Reads the models with a price in force; the proxy refuses a call to any other.
+ * shortcut: read once when the worker starts, so a new price applies after a restart; reread it per call if prices start changing while workers run.
+ * @param database The worker's database.
+ * @returns The priced models.
+ */
+export async function pricedModels(
+  database: Database,
+): Promise<Result<ReadonlySet<string>, Problem>> {
+  const rows = await transaction(database, async (open) =>
+    ok(
+      await open
+        .selectFrom('prices')
+        .select('model')
+        .distinct()
+        .where('effective_at', '<=', new Date())
+        .execute(),
+    ),
+  );
+  return rows.ok ? ok(new Set(rows.value.map((row) => row.model))) : rows;
+}
+
+/**
+ * Gives git the workspace's GitHub sign-in for private mirrors, through its credential helper only: GITHUB_TOKEN, or an installation token of the GitHub App, asked for at each fetch so it is never stale.
+ * shortcut: one forge host from the github variables; take the credentials from the forge extension when a second forge lands.
+ * @param environment The workspace's variables.
+ * @param fetch The fetcher an installation token is asked for through.
+ * @returns The git port's options.
+ */
+export function gitOptions(environment: Environment, fetch: Fetcher): GitPortOptions {
+  const credential = gitCredential(environment, fetch);
+  return credential === undefined
+    ? {}
+    : {
+        credentials: { host: 'github.com', username: 'x-access-token', token: credential.current },
+      };
+}
+
+/**
+ * Opens member credentials when EDGAR_SECRET_KEY is set: the key, and every stored value, so the proxy redacts them from the start; a value that cannot be decrypted is logged and skipped.
+ * @param context The workspace's variables, the database and the logger.
+ * @returns The member keys, undefined when the key is not set, or why the key or the values cannot be read.
+ */
+async function memberKeysOf(
+  context: SessionContext,
+): Promise<Result<MemberKeys | undefined, Problem>> {
+  const text = context.environment['EDGAR_SECRET_KEY'];
+  if (text === undefined || text === '') return ok(undefined);
+  const key = sealingKey(text);
+  if (!key.ok) return key;
+  const values = await credentialSecrets(context.database, key.value, (failure) => {
+    context.logger.log('warn', 'credential unreadable', { code: failure.code });
+  });
+  if (!values.ok) return values;
+  return ok({ database: context.database, key: key.value, seen: new Set(values.value) });
+}
+
+/**
+ * Starts the worker's model proxy: the priced models, member credentials when EDGAR_SECRET_KEY is set, and the workspace keys.
+ * @param settings The proxy's port.
+ * @param context The workspace's variables, the database, the mounts and the logger.
+ * @param send The upstream the proxy sends through.
+ * @returns The proxy, or why the prices or the member credentials cannot be read.
+ */
+async function modelProxyOf(
+  settings: SessionSettings,
+  context: SessionContext,
+  send: (url: string, init: RequestInit) => Promise<Response>,
+): Promise<Result<ModelProxy, Problem>> {
+  const models = await pricedModels(context.database);
+  if (!models.ok) return models;
+  const members = await memberKeysOf(context);
+  if (!members.ok) return members;
+  return ok(
+    startModelProxy({
+      ...(members.value === undefined ? {} : { members: members.value }),
+      environment: vendorEnvironment(context.mounts, context.environment),
+      spendOf: spendOf(context.database),
+      upstream: send,
+      priced: (model) => models.value.has(model),
+      logger: context.logger,
+      serve: (options, port) => {
+        const server = startProxy(options, port);
+        return { port: server.port ?? port, stop: () => server.stop() };
+      },
+      port: settings.proxyPort,
+    }),
+  );
+}
+
+/**
+ * Lets the agent's user reach a guard socket; the guard folder itself stays closed to everyone else.
+ * @param socket The socket's path.
+ * @returns Nothing, or why it could not be shared.
+ */
+function shareSocket(socket: string): Result<void, string> {
+  return fromThrowing(() => {
+    chmodSync(socket, 0o666);
+  }, describeThrown);
+}
+
+/**
+ * Reads the host's facts and builds what a session unit is made from on it.
+ * @param settings The session root, the guard command and the session PATH.
+ * @param registryProxyUrl The registry tunnel the units reach package registries through.
+ * @returns The host dependencies, without the proxy.
+ */
+async function hostOf(
+  settings: SessionSettings,
+  registryProxyUrl: string,
+): Promise<Omit<HostDependencies, 'proxy'>> {
+  return {
+    facts: await readHostFacts(),
+    sessionRoot: settings.sessionRoot,
+    searchPath: settings.searchPath,
+    registryProxyUrl,
+    goModCache:
+      settings.toolchains === undefined ? undefined : goModCache(settings.toolchains.cacheRoot),
+    projectCaches:
+      settings.toolchains === undefined ? undefined : projectCaches(settings.toolchains.cacheRoot),
+    limits: unitLimits,
+    cli: settings.cli,
+    effects: hostEffects,
+  };
+}
+
+/**
+ * Starts a worker's agent sessions: the registry, the model proxy, git with the forge token, the slots, the guard and its judge.
+ * @param settings Where sessions live and the guard command.
+ * @param context The workspace, its variables, the database, the mounts and the logger.
+ * @returns The sessions, or why they cannot start.
+ */
+export async function startSessions(
+  settings: SessionSettings,
+  context: SessionContext,
+): Promise<Result<RunningSessions, Problems>> {
+  const { workspace, environment, database, mounts, logger } = context;
+  const registry = await loadRegistry(workspace.root, { forced: workspace.file.agents.skills });
+  if (!registry.ok) return registry;
+  const send = (url: string, init: RequestInit) => fetch(url, init);
+  const started = await modelProxyOf(settings, context, send);
+  if (!started.ok) return err([started.error]);
+  const proxy = started.value;
+  const tunnel = startTunnel(registryTunnel, 0);
+  const registryProxyUrl = `http://127.0.0.1:${tunnel.port}`;
+  const folders = { slots: settings.slotsRoot, mirrors: settings.mirrorsRoot };
+  const port = createAgentPort({
+    registry: registry.value,
+    mounts,
+    edgar: unconfiguredEdgar,
+    slots: slots(folders, gitPortFor(gitOptions(environment, send))),
+    repositoryOf: repositoryOf(database, workspace.projects),
+    listen: startGuard,
+    reviewer: judgedReviewer(proxy, send, proxy.secrets()),
+    guardRoot: settings.guardRoot,
+    share: shareSocket,
+    proxy,
+    host: await hostOf(settings, registryProxyUrl),
+    workspace: { workspace: workspace.file.workspace.name },
+    runsRoot: settings.runsRoot,
+    logger,
+  });
+  logger.log('info', 'sessions ready', { proxy: proxy.baseUrl('anthropic') });
+  return ok({
+    agents: port.port,
+    registryProxyUrl,
+    stop: async () => {
+      await port.dispose();
+      await proxy.stop();
+      tunnel.stop(true);
+    },
+  });
+}

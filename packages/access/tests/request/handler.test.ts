@@ -1,0 +1,148 @@
+import { AccessSection, ProjectName } from '@edgar/configuration';
+import { err, memberId, ok, problem, type Authentication, type Problem } from '@edgar/core';
+import { errors as databaseErrors } from '@edgar/database';
+import { describe, expect, test } from 'bun:test';
+import { errors } from '../../src/error';
+import { authorize } from '../../src/scope/authorize';
+import { withAccess, type AccessDependencies } from '../../src/request/handler';
+
+const member = memberId.parse('0195f0a0-0000-7000-8000-000000000001');
+const forged = problem(databaseErrors, 'error_database_unavailable');
+const identity = { subject: 'subject-1', email: 'one@example.com' };
+const taken = problem(errors, 'error_access_email_taken', { email: 'one@example.com' });
+const corrupt = {
+  code: 'error_database_corrupt_row',
+  kind: 'internal',
+  message: 'row x',
+  fix: 'y',
+} as const;
+
+const accepting: Authentication = async () => ok(identity);
+const refusing: Authentication = async () =>
+  err({ code: 'error_iap_signature_invalid', kind: 'unauthenticated', message: 'bad', fix: 'x' });
+
+/**
+ * Builds the dependencies of one test and records what was refused.
+ * @param overrides The dependencies that differ from an accepting setup.
+ * @returns The dependencies and the refusal log.
+ */
+function setup(overrides: Partial<AccessDependencies> = {}) {
+  const refusals: Problem[] = [];
+  const dependencies: AccessDependencies = {
+    authentications: [accepting],
+    members: async () => ok(member),
+    access: AccessSection.parse({ default_role: 'admin' }),
+    refused: (refusal) => {
+      refusals.push(refusal);
+    },
+    ...overrides,
+  };
+  const handler = withAccess(dependencies, async (_request, scope) =>
+    Response.json({
+      member: scope.key,
+      retry: authorize(scope, 'run.retry', ProjectName.parse('web')).ok,
+    }),
+  );
+  return { handler, refusals };
+}
+
+const request = new Request('http://localhost/v1/runs');
+
+describe('withAccess', () => {
+  test('marks a response with immutable headers no-store by building a new one', async () => {
+    const dependencies: AccessDependencies = {
+      authentications: [accepting],
+      members: async () => ok(member),
+      access: AccessSection.parse({ default_role: 'admin' }),
+      refused: () => undefined,
+    };
+    const redirecting = withAccess(dependencies, async () =>
+      Response.redirect('http://localhost/x'),
+    );
+    const response = await redirecting(request);
+    expect([response.status, response.headers.get('cache-control')]).toEqual([302, 'no-store']);
+  });
+
+  test('runs the handler for a signed-in member, an admin by the default role, and marks it no-store', async () => {
+    const response = await setup().handler(request);
+    expect([response.status, response.headers.get('cache-control'), await response.json()]).toEqual(
+      [200, 'no-store', { member, retry: true }],
+    );
+  });
+
+  test('refuses an identity on a reserved domain before resolving any member', async () => {
+    let resolved = 0;
+    const reserved: Authentication = async () =>
+      ok({ subject: 's-2', email: 'local@edgar.invalid' });
+    const { handler, refusals } = setup({
+      authentications: [reserved],
+      members: async () => {
+        resolved += 1;
+        return ok(member);
+      },
+    });
+    const response = await handler(new Request('http://localhost/v1/account'));
+    expect(response.status).not.toBe(200);
+    expect(resolved).toBe(0);
+    expect(refusals.map((refusal) => refusal.code)).toEqual(['error_access_reserved_email']);
+  });
+
+  test('answers 401 with a generic body and logs which check failed', async () => {
+    const { handler, refusals } = setup({ authentications: [refusing] });
+    const response = await handler(request);
+    expect({
+      status: response.status,
+      body: await response.json(),
+      logged: refusals.map((entry) => entry.code),
+    }).toMatchObject({
+      status: 401,
+      body: { code: 'error_access_unauthenticated' },
+      logged: ['error_iap_signature_invalid'],
+    });
+  });
+
+  test.each([
+    [
+      'no authentication is mounted',
+      { authentications: [] },
+      401,
+      { code: 'error_access_unauthenticated' },
+    ],
+    [
+      'the first refuses and the next accepts',
+      { authentications: [refusing, accepting] },
+      200,
+      { member },
+    ],
+    [
+      'the member store is down',
+      { members: async () => err(forged) },
+      503,
+      { code: 'error_access_unavailable' },
+    ],
+    [
+      'the email belongs to another account',
+      { members: async () => err(taken) },
+      403,
+      { code: 'error_access_refused' },
+    ],
+    [
+      'a stored row is corrupt',
+      { members: async () => err(corrupt) },
+      503,
+      { code: 'error_access_unavailable', message: 'Access cannot be checked right now.' },
+    ],
+    [
+      '[access] gives no role',
+      { access: AccessSection.parse({ default_role: 'none' }) },
+      403,
+      { code: 'error_access_no_role' },
+    ],
+  ])('when %s', async (_case, overrides: Partial<AccessDependencies>, status, body: object) => {
+    const response = await setup(overrides).handler(request);
+    expect({ status: response.status, body: await response.json() }).toMatchObject({
+      status,
+      body,
+    });
+  });
+});

@@ -1,0 +1,305 @@
+import { routes } from '@edgar/contracts';
+import { jsonb } from '@edgar/database';
+import { freshDatabase } from '@edgar/database/harness';
+import { afterAll, describe, expect, test } from 'bun:test';
+import {
+  createRunsCancel,
+  createRunsRetry,
+  createRunsReturn,
+  createWritesResend,
+} from '../../src/handlers/actions';
+import { contextOf, seedProject, seedRun, seedStep } from './seed';
+
+const fresh = await freshDatabase();
+const database = fresh.database;
+
+afterAll(async () => {
+  await fresh.drop();
+});
+
+const dependencies = { database, release: 'test-release' };
+const cancel = createRunsCancel(dependencies);
+const retry = createRunsRetry(dependencies);
+const sendBack = createRunsReturn(dependencies);
+const alpha = await seedProject(database, 'alpha');
+const beta = await seedProject(database, 'beta');
+const operator = await contextOf('operator@example.com', {
+  default_role: 'none',
+  grants: [{ email: 'operator@example.com', role: 'operator', project: 'alpha' }],
+});
+const viewer = await contextOf('viewer@example.com', {
+  default_role: 'none',
+  grants: [{ email: 'viewer@example.com', role: 'viewer', project: 'alpha' }],
+});
+const finished = { started_at: new Date(), finished_at: new Date() };
+await database
+  .insertInto('members')
+  .values({
+    id: '0195f0a0-0000-7000-8000-000000000001',
+    identity: 'subject-operator',
+    email: 'operator@example.com',
+    display_name: 'Operator',
+  })
+  .execute();
+
+/**
+ * Reads a run's state, version and retry columns.
+ * @param id The run.
+ * @returns The columns.
+ */
+async function runOf(id: string) {
+  return database
+    .selectFrom('runs')
+    .select(['status', 'event_count', 'retry_of', 'retry_from_stage', 'input'])
+    .where('id', '=', id)
+    .executeTakeFirstOrThrow();
+}
+
+/**
+ * Seeds a run of alpha that went through stage 0 into stage 1 and parked there.
+ * @returns The run id.
+ */
+async function parkedRun(): Promise<string> {
+  const run = await seedRun(database, alpha, { status: 'parked', park_reason: 'crash_budget' });
+  await seedStep(database, run, {
+    name: 'plan',
+    seq: 0,
+    stage: 0,
+    status: 'succeeded',
+    ...finished,
+  });
+  await seedStep(database, run, { name: 'review', seq: 1, stage: 1 });
+  return run;
+}
+
+describe('runsCancel', () => {
+  test('cancels a pending run through the engine and answers its new version', async () => {
+    const run = await seedRun(database, alpha);
+    const input = routes.runsCancel.input.parse({ runId: run, expectedVersion: 0, reason: 'dup' });
+    const done = await cancel(input, operator);
+    const after = await runOf(run);
+    expect(after.status).toBe('cancelled');
+    expect(done).toEqual({ ok: true, value: { runId: run, version: after.event_count } });
+    expect(after.event_count).toBeGreaterThan(0);
+  });
+
+  test('refuses a stale version, a viewer and a hidden run, leaving each run pending', async () => {
+    const run = await seedRun(database, alpha);
+    const hidden = await seedRun(database, beta);
+    const refused = [
+      await cancel(routes.runsCancel.input.parse({ runId: run, expectedVersion: 3 }), operator),
+      await cancel(routes.runsCancel.input.parse({ runId: run, expectedVersion: 0 }), viewer),
+      await cancel(routes.runsCancel.input.parse({ runId: hidden, expectedVersion: 0 }), operator),
+    ];
+    expect(refused.map((result) => (result.ok ? 'ok' : result.error.code))).toEqual([
+      'error_run_stale',
+      'error_access_denied',
+      'error_run_not_found',
+    ]);
+    expect([(await runOf(run)).status, (await runOf(hidden)).status]).toEqual([
+      'pending',
+      'pending',
+    ]);
+  });
+});
+
+describe('runsReturn', () => {
+  test('sends a parked run back to a stage it reached, without shipping or failing it', async () => {
+    const run = await parkedRun();
+    const input = routes.runsReturn.input.parse({ runId: run, expectedVersion: 0, toStage: 1 });
+    const done = await sendBack(input, operator);
+    const after = await runOf(run);
+    expect(done).toEqual({ ok: true, value: { runId: run, version: after.event_count } });
+    expect(after.status).toBe('pending');
+  });
+
+  test('refuses a running run with the engine code', async () => {
+    const run = await seedRun(database, alpha, {
+      status: 'running',
+      ...finished,
+      finished_at: null,
+    });
+    const input = routes.runsReturn.input.parse({ runId: run, expectedVersion: 0, toStage: 1 });
+    const refused = await sendBack(input, operator);
+    expect(refused.ok ? 'ok' : refused.error.code).toBe('error_run_not_parked');
+  });
+});
+
+describe('runsRetry', () => {
+  test('starts a cancelled run again from a stage, once for repeats of the same retry', async () => {
+    const run = await parkedRun();
+    await database
+      .updateTable('steps')
+      .set({ input: JSON.stringify({ plan: 'kept' }) })
+      .where('run_id', '=', run)
+      .where('name', '=', 'review')
+      .execute();
+    await database
+      .updateTable('runs')
+      .set({ status: 'cancelled', park_reason: null, finished_at: new Date() })
+      .where('id', '=', run)
+      .execute();
+    const input = routes.runsRetry.input.parse({ runId: run, expectedVersion: 0, fromStage: 2 });
+    const first = await retry(input, operator);
+    const again = await retry(input, operator);
+    const created = first.ok ? first.value.runId : '';
+    expect(again).toEqual(first);
+    expect(created).not.toBe(run);
+    expect(await runOf(created)).toMatchObject({
+      status: 'pending',
+      retry_of: run,
+      retry_from_stage: 1,
+      input: { plan: 'kept' },
+    });
+  });
+
+  test('leaves a parked run alone, and refuses a stage the run never reached', async () => {
+    const parked = await parkedRun();
+    const cancelled = await seedRun(database, alpha, { status: 'cancelled', ...finished });
+    const refused = [
+      await retry(routes.runsRetry.input.parse({ runId: parked, expectedVersion: 0 }), operator),
+      await retry(
+        routes.runsRetry.input.parse({ runId: cancelled, expectedVersion: 0, fromStage: 3 }),
+        operator,
+      ),
+    ];
+    expect(refused.map((result) => (result.ok ? 'ok' : result.error.code))).toEqual([
+      'error_run_not_retryable',
+      'error_run_stage_unreached',
+    ]);
+    expect((await runOf(parked)).status).toBe('parked');
+  });
+
+  test('refuses a stage the run first entered by a jump, whose first step there is not the one a retry starts with', async () => {
+    const run = await seedRun(database, alpha, { status: 'cancelled', ...finished });
+    await seedStep(database, run, {
+      name: 'seen',
+      seq: 0,
+      stage: 0,
+      status: 'succeeded',
+      ...finished,
+    });
+    await seedStep(database, run, {
+      name: 'unblocked',
+      seq: 1,
+      stage: 1,
+      kind: 'local',
+      status: 'succeeded',
+      ...finished,
+    });
+    await seedStep(database, run, {
+      name: 'ended',
+      seq: 2,
+      stage: 3,
+      status: 'cancelled',
+      ...finished,
+    });
+    await database
+      .updateTable('steps')
+      .set({ jump_to: 'ended' })
+      .where('run_id', '=', run)
+      .where('name', '=', 'unblocked')
+      .execute();
+    const refused = await retry(
+      routes.runsRetry.input.parse({ runId: run, expectedVersion: 0, fromStage: 4 }),
+      operator,
+    );
+    const started = await retry(
+      routes.runsRetry.input.parse({ runId: run, expectedVersion: 0, fromStage: 2 }),
+      operator,
+    );
+    expect(refused.ok ? 'ok' : refused.error.code).toBe('error_run_stage_unreached');
+    expect(started.ok).toBe(true);
+  });
+});
+
+describe('writesResend', () => {
+  const resend = createWritesResend(dependencies);
+
+  /**
+   * Seeds a failed comment write of a run.
+   * @param run The run, or null for a write of no run.
+   * @returns The write's id.
+   */
+  async function failedWrite(run: string | null): Promise<string> {
+    const row = await database
+      .insertInto('owed_writes')
+      .values({
+        extension: 'github',
+        target: `octo/example#${Math.floor(Math.random() * 1_000_000)}`,
+        slot: 'comment:opened',
+        desired: jsonb('Opened.'),
+        run_id: run,
+        status: 'failed',
+        attempts: 1,
+        last_failure: jsonb({ code: null, kind: 'not_found', message: null }),
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    return row.id;
+  }
+
+  /**
+   * Reads a write's status, attempts and whether it may have landed.
+   * @param id The write.
+   * @returns The columns.
+   */
+  async function writeOf(id: string) {
+    return database
+      .selectFrom('owed_writes')
+      .select(['status', 'attempts', 'possibly_sent', 'version'])
+      .where('id', '=', id)
+      .executeTakeFirstOrThrow();
+  }
+
+  test('owes a failed write again under its id and version, marked to be read back first; a repeat finds it owed', async () => {
+    const write = await failedWrite(
+      await seedRun(database, alpha, { status: 'cancelled', ...finished }),
+    );
+    const input = routes.writesResend.input.parse({ writeId: write });
+    expect(await resend(input, operator)).toEqual({
+      ok: true,
+      value: { writeId: write, status: 'owed' },
+    });
+    expect(await writeOf(write)).toEqual({
+      status: 'owed',
+      attempts: 0,
+      possibly_sent: true,
+      version: 1,
+    });
+    expect(await resend(input, operator)).toEqual({
+      ok: true,
+      value: { writeId: write, status: 'owed' },
+    });
+  });
+
+  test('refuses a viewer, a write in a project the member cannot see, a write of no run and an unknown id', async () => {
+    const own = await failedWrite(
+      await seedRun(database, alpha, { status: 'cancelled', ...finished }),
+    );
+    const hidden = await failedWrite(
+      await seedRun(database, beta, { status: 'cancelled', ...finished }),
+    );
+    const loose = await failedWrite(null);
+    const ask = (writeId: string) => routes.writesResend.input.parse({ writeId });
+    expect(await resend(ask(own), viewer)).toMatchObject({
+      ok: false,
+      error: { code: 'error_access_denied' },
+    });
+    expect(await resend(ask(hidden), operator)).toMatchObject({
+      ok: false,
+      error: { code: 'error_write_not_found' },
+    });
+    expect(await resend(ask(loose), operator)).toMatchObject({
+      ok: false,
+      error: { code: 'error_access_denied' },
+    });
+    expect(await resend(ask(crypto.randomUUID()), operator)).toMatchObject({
+      ok: false,
+      error: { code: 'error_write_not_found' },
+    });
+    expect((await writeOf(own)).status).toBe('failed');
+    expect((await writeOf(hidden)).status).toBe('failed');
+    expect((await writeOf(loose)).status).toBe('failed');
+  });
+});

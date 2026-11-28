@@ -1,0 +1,10 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8"
+  },
+  "body": {
+    "ok": true,
+    "url": "wss://wss-primary.slack.com/link/?ticket=12348&app_id=A0APP00001"
+  }
+}

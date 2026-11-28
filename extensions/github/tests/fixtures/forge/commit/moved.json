@@ -1,0 +1,29 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4990",
+    "x-ratelimit-reset": "1795840320",
+    "x-ratelimit-resource": "graphql",
+    "x-github-api-version-selected": "2022-11-28"
+  },
+  "body": {
+    "data": {
+      "createCommitOnBranch": null
+    },
+    "errors": [
+      {
+        "type": "STALE_DATA",
+        "path": ["createCommitOnBranch"],
+        "locations": [
+          {
+            "line": 2,
+            "column": 3
+          }
+        ],
+        "message": "Expected branch to point to \"6dcb09b5b57875f334f61aebed695e2e4193db5e\" but it did not. Pull and try again."
+      }
+    ]
+  }
+}

@@ -1,0 +1,106 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4990",
+    "x-ratelimit-reset": "1795840320",
+    "x-ratelimit-resource": "core",
+    "x-github-api-version-selected": "2022-11-28"
+  },
+  "body": {
+    "total_count": 3,
+    "check_runs": [
+      {
+        "id": 4001,
+        "name": "build",
+        "node_id": "CR_kwDO4001",
+        "head_sha": "7638417db6d59f3c431d3e1f261cc637155684cd",
+        "external_id": "",
+        "url": "https://api.github.com/repos/octo/example/check-runs/4001",
+        "html_url": "https://github.com/octo/example/runs/4001",
+        "details_url": "https://example.com/ci/4001",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-11-20T10:01:00Z",
+        "completed_at": "2026-11-20T10:05:00Z",
+        "output": {
+          "title": null,
+          "summary": null,
+          "text": null,
+          "annotations_count": 0,
+          "annotations_url": "https://api.github.com/repos/octo/example/check-runs/4001/annotations"
+        },
+        "check_suite": {
+          "id": 5000000
+        },
+        "app": {
+          "id": 15368,
+          "slug": "github-actions",
+          "name": "GitHub Actions"
+        },
+        "pull_requests": []
+      },
+      {
+        "id": 4002,
+        "name": "test",
+        "node_id": "CR_kwDO4002",
+        "head_sha": "7638417db6d59f3c431d3e1f261cc637155684cd",
+        "external_id": "",
+        "url": "https://api.github.com/repos/octo/example/check-runs/4002",
+        "html_url": "https://github.com/octo/example/runs/4002",
+        "details_url": "https://example.com/ci/4002",
+        "status": "in_progress",
+        "conclusion": null,
+        "started_at": "2026-11-20T10:01:00Z",
+        "completed_at": null,
+        "output": {
+          "title": null,
+          "summary": null,
+          "text": null,
+          "annotations_count": 0,
+          "annotations_url": "https://api.github.com/repos/octo/example/check-runs/4002/annotations"
+        },
+        "check_suite": {
+          "id": 5000000
+        },
+        "app": {
+          "id": 15368,
+          "slug": "github-actions",
+          "name": "GitHub Actions"
+        },
+        "pull_requests": []
+      },
+      {
+        "id": 4003,
+        "name": "lint",
+        "node_id": "CR_kwDO4003",
+        "head_sha": "7638417db6d59f3c431d3e1f261cc637155684cd",
+        "external_id": "",
+        "url": "https://api.github.com/repos/octo/example/check-runs/4003",
+        "html_url": "https://github.com/octo/example/runs/4003",
+        "details_url": "https://example.com/ci/4003",
+        "status": "completed",
+        "conclusion": "failure",
+        "started_at": "2026-11-20T10:01:00Z",
+        "completed_at": "2026-11-20T10:05:00Z",
+        "output": {
+          "title": null,
+          "summary": null,
+          "text": null,
+          "annotations_count": 0,
+          "annotations_url": "https://api.github.com/repos/octo/example/check-runs/4003/annotations"
+        },
+        "check_suite": {
+          "id": 5000000
+        },
+        "app": {
+          "id": 15368,
+          "slug": "github-actions",
+          "name": "GitHub Actions"
+        },
+        "pull_requests": []
+      }
+    ]
+  }
+}

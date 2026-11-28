@@ -1,0 +1,73 @@
+import { describe, expect, test } from 'bun:test';
+import { checksOf, VerifyOutput } from '../../src/handlers/checks';
+
+describe('checksOf', () => {
+  test('splits the checks that did not pass from those that did, with no duration or log stored', () => {
+    const output = VerifyOutput.parse({
+      slot: { path: '/srv/slots/a', base: 'a'.repeat(40) },
+      verify: {
+        verdict: 'passed',
+        checks: [
+          { name: 'lint', verdict: 'passed', exitCode: 0 },
+          { name: 'test', verdict: 'failed', exitCode: 1 },
+          { name: 'types', verdict: 'unavailable', exitCode: null },
+        ],
+      },
+    });
+    expect(checksOf(output)).toEqual({
+      failed: [
+        { id: '2', name: 'test', durationSeconds: 0 },
+        { id: '3', name: 'types', durationSeconds: 0 },
+      ],
+      passed: [{ id: '1', name: 'lint', durationSeconds: 0 }],
+    });
+  });
+
+  test('shows a refused verify as one failed check with the refusal, key shapes redacted', () => {
+    const key = `ghp_${'r'.repeat(36)}`;
+    const output = VerifyOutput.parse({
+      refusal: { code: 'error_verify_failed', message: `test failed near ${key}` },
+    });
+    expect(checksOf(output)).toEqual({
+      failed: [
+        { id: 'verify', name: 'verify', durationSeconds: 0, error: 'test failed near [redacted]' },
+      ],
+      passed: [],
+    });
+  });
+
+  test("lists the project's checks with no result as not run", () => {
+    const output = VerifyOutput.parse({
+      verify: { verdict: 'passed', checks: [{ name: 'lint', verdict: 'passed', exitCode: 0 }] },
+    });
+    expect(checksOf(output, ['lint', 'test'])).toEqual({
+      failed: [],
+      passed: [{ id: '1', name: 'lint', durationSeconds: 0 }],
+      notRun: [{ id: 'listed-2', name: 'test' }],
+    });
+    expect(checksOf(undefined, ['lint'])).toEqual({
+      failed: [],
+      passed: [],
+      notRun: [{ id: 'listed-1', name: 'lint' }],
+    });
+  });
+
+  test('says when the project lists no checks', () => {
+    const none = VerifyOutput.parse({ verify: { verdict: 'no_checks', checks: [] } });
+    expect([checksOf(none), checksOf(undefined, [])]).toEqual([
+      { failed: [], passed: [], listed: false },
+      { failed: [], passed: [], listed: false },
+    ]);
+    expect(checksOf(undefined)).toEqual({ failed: [], passed: [] });
+  });
+
+  test('refuses an output whose checks have another shape', () => {
+    const parsed = VerifyOutput.safeParse({
+      verify: {
+        verdict: 'passed',
+        checks: [{ name: 'lint', verdict: 'ok', exitCode: 0, log: '' }],
+      },
+    });
+    expect(parsed.success).toBe(false);
+  });
+});

@@ -1,0 +1,155 @@
+import { describe, expect, test } from 'bun:test';
+import { err, ok, problem } from '@edgar/core';
+import { errors } from '../../src/error';
+import { runtimeFailure } from '../../src/port/failure';
+import {
+  launchTurn,
+  processTurn,
+  unitProcesses,
+  type ProcessHandle,
+  type UnitWiring,
+} from '../../src/port/process';
+import type { RuntimeEvent } from '../../src/port/types';
+
+const name = 'edgar-session-00000000-0000-4000-8000-000000000001';
+
+/**
+ * Builds a process whose stdout never ends.
+ * @param killed Where its own kill is recorded.
+ * @returns The process.
+ */
+function hanging(killed: string[]): ProcessHandle {
+  return {
+    lines: (async function* () {
+      yield '{"type":"system"}';
+      await new Promise(() => undefined);
+    })(),
+    stderr: Promise.resolve(''),
+    exited: new Promise(() => undefined),
+    kill: () => {
+      killed.push('client');
+      return Promise.resolve();
+    },
+  };
+}
+
+/**
+ * Builds unit wiring over fakes.
+ * @param ran Where systemctl calls are recorded.
+ * @param overrides Wiring to replace.
+ * @returns The wiring.
+ */
+function wiring(ran: string[], overrides: Partial<UnitWiring> = {}): UnitWiring {
+  return {
+    runtime: 'claude-code',
+    name,
+    unitOf: (command) =>
+      ok({
+        name,
+        argv: ['sudo', '-n', '/usr/local/sbin/edgar-session-run', '--', ...command],
+        environmentFile: { path: `/srv/sessions/${name}.env`, text: '' },
+      }),
+    spawn: () => ok(hanging(ran)),
+    run: (argv) => {
+      ran.push(argv.join(' '));
+      return Promise.resolve(0);
+    },
+    ...overrides,
+  };
+}
+
+/**
+ * Collects a turn, aborting after the first line was read.
+ * @param events The turn.
+ * @param controller Aborted once the turn started.
+ * @returns The events.
+ */
+async function collect(
+  events: AsyncIterable<RuntimeEvent>,
+  controller: AbortController,
+): Promise<RuntimeEvent[]> {
+  const seen: RuntimeEvent[] = [];
+  setTimeout(() => {
+    controller.abort();
+  }, 10);
+  for await (const event of events) seen.push(event);
+  return seen;
+}
+
+describe('session processes on a systemd unit', () => {
+  test('a cancel kills the client, then the whole unit through the launcher', async () => {
+    const ran: string[] = [];
+    const controller = new AbortController();
+    const processes = unitProcesses(wiring(ran));
+    const events = await collect(
+      launchTurn(
+        processes,
+        ['claude', '-p'],
+        () => ({ events: [], ended: null }),
+        () => {
+          throw new Error('unreachable');
+        },
+        controller.signal,
+      ),
+      controller,
+    );
+    expect(events).toEqual([{ type: 'turn.ended', outcome: 'cancelled' }]);
+    expect(ran).toEqual([
+      'client',
+      `sudo -n /usr/local/sbin/edgar-session-run stop 00000000-0000-4000-8000-000000000001`,
+    ]);
+  });
+
+  test('disposal stops the unit even with no turn running', async () => {
+    const ran: string[] = [];
+    await unitProcesses(wiring(ran)).stop();
+    expect(ran).toEqual([
+      `sudo -n /usr/local/sbin/edgar-session-run stop 00000000-0000-4000-8000-000000000001`,
+    ]);
+  });
+
+  test('a unit the host cannot enforce refuses the launch and spawns nothing', () => {
+    const spawned: string[] = [];
+    const processes = unitProcesses(
+      wiring([], {
+        unitOf: () =>
+          err(problem(errors, 'error_sandbox_unenforceable', { property: 'IPAddressDeny' })),
+        spawn: (unit) => {
+          spawned.push(unit.name);
+          return ok(hanging([]));
+        },
+      }),
+    );
+    expect(processes.launch(['claude'])).toMatchObject({
+      ok: false,
+      error: { code: 'error_sandbox_unenforceable', progress: 'not_sent' },
+    });
+    expect(spawned).toEqual([]);
+  });
+
+  test('a turn the proxy refused at the cap ends budget_stopped', async () => {
+    const failure = runtimeFailure('error_runtime_budget_stopped', {
+      runtime: 'claude-code',
+      operation: 'turn',
+      retry: 'permanent',
+      progress: 'refused',
+      vendorCode: undefined,
+      cause: undefined,
+    });
+    const handle: ProcessHandle = {
+      ...hanging([]),
+      lines: (async function* () {
+        yield '{"type":"result"}';
+      })(),
+    };
+    const events: RuntimeEvent[] = [];
+    for await (const event of processTurn(
+      handle,
+      () => ({ events: [], ended: { outcome: 'failed', failure } }),
+      () => failure,
+      AbortSignal.timeout(1_000),
+    ))
+      events.push(event);
+    expect(events).toEqual([{ type: 'turn.ended', outcome: 'budget_stopped', failure }]);
+  });
+});

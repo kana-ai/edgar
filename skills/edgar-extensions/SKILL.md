@@ -1,0 +1,187 @@
+---
+name: edgar-extensions
+description: "Load when you write, change or review an EDGAR extension under extensions/: options, environment and secrets, hosts, the context, each slot's port contract (feeder, tracker, forge, notifier, channel, logs, authentication, runtime, tools, routes), mapping tables, fixtures, README and registration."
+---
+
+# EDGAR extensions
+
+Everything outside EDGAR's core comes from an extension: trackers, forges, chat, log sources, sign-in and coding-agent runtimes. An extension is a TypeScript package that calls `defineExtension` from `@edgar/core`, and a workspace mounts it in `edgar.config.ts`.
+
+Judge in this order: correctness, then security, then data safety, then performance, then simplicity. Egress, secrets and the rules an extension must never break are in `edgar-security`; read them first. The mapping-table rules and test rules are in `edgar-engineering`. Delivery and crash rules for writes are in `edgar-safety`.
+
+## When to use
+
+- Adding an extension, or a slot, tool, route or screen to one.
+- Changing how an extension calls its vendor, maps its errors or pages its data.
+- Reviewing any change under `extensions/` or `packages/extensions/`.
+
+## Procedure
+
+1. **Read two siblings first:** `extensions/github` (REST, feeder, tracker, forge) and `extensions/linear` (GraphQL, feeder, tracker). For chat read `extensions/slack`; for logs read `extensions/docker` and `extensions/google-cloud-logging`.
+2. **Read the vendor's documentation** for every call you make: its error shapes, rate limit headers, pagination and idempotency.
+3. **Write the error catalog** (`src/error.ts`) and the mapping table (`src/client/mapping.ts`) before any slot.
+4. **Save fixtures** of the documented responses you map, with fake values, under `tests/fixtures/`.
+5. **Write each slot's tests first,** against a replaying fake fetcher, then the slot.
+6. **Write the README** (below).
+7. **Register it** if it ships with EDGAR (below).
+8. **Run the review list** at the end of this skill, and the checks in `edgar-engineering`.
+
+## Anatomy
+
+```text
+extensions/<name>/
+  package.json        private, "@edgar/extension-<name>", catalog: versions
+  tsconfig.json       extends @edgar/typescript-config/base.json
+  README.md
+  src/
+    index.ts          defineExtension and the public exports
+    error.ts          the error catalog, codes error_<name>_*
+    client/           mapping.ts and the transport (rest.ts or graphql.ts)
+    <slot folders>    such as feeder/, tracker/, forge/, notifier/, channel/, logs/
+  tests/              mirrors src/, with fixtures/
+```
+
+The definition (`packages/core/src/extension/types.ts`):
+
+- `name` and `version`. The name is also the default mount id.
+- `options`: a zod schema the workspace's options must pass. Use `z.strictObject` and `.default({})` or `.prefault({})`, so a mount with no options works.
+- `environment`: a `z.object` of the variables it reads. Parse each token with `secret` (`z.string().max(500).pipe(secret)` in `extensions/github/src/index.ts`).
+- `hosts`: the exact https hostnames it may fetch, or `*.` and a name for one label. At most 32, no IP addresses.
+- The slots it fills, and nothing else.
+
+`defineExtension` checks hosts, tools, skills, screens and routes at once and throws `BrokenDefinition` when one breaks a rule (`packages/core/src/extension/checks.ts`): that is a bug in the extension.
+
+## Mounting and variable names
+
+```ts
+export default defineConfig({
+  extensions: [
+    github({ repos: ['acme/api'] }),
+    github(
+      { repos: ['acme/oss'] },
+      { id: 'oss', environment: { GITHUB_TOKEN: 'OSS_GITHUB_TOKEN' } },
+    ),
+  ],
+});
+```
+
+- The second argument names the mount (`id`) and maps each of the extension's variables to the name the host reads it under (`MountArgument`). A map entry must name a declared variable, and its new name must be upper snake case (`variableMapReasons` in `packages/core/src/extension/define.ts`).
+- A project's `[[feeders]]` names a mount by its id.
+- Options and variables are parsed when the configuration loads. A problem names the variable as the host reads it, never its value.
+
+## The context
+
+Each capability builder gets a `CapabilityContext`:
+
+- `mountId`, the parsed `options` and the parsed `environment`.
+- `fetch`: `guardedFetch` over the declared hosts. It throws `FetchRefused` for any other URL, and never follows a redirect.
+- `connect`: opens a websocket, only `wss` to a declared host; a refusal is `error_extension_socket_refused`.
+- `state`: the mount's own key-value store. `read(key)` returns the value and its version; `write(key, value, expectedVersion)` replaces it only at that version (`null` for a new key). Outside edgard every call answers `error_extension_state_unavailable`.
+- `log`: `info`, `warn` and `error` with plain values only, so it cannot print a `Secret`.
+
+A capability is built once per host context. A builder that throws becomes `error_capability_invalid`. The configuration check that `edgar doctor` runs builds each capability and checks it against its port (`capabilityProblems`, called from `packages/configuration/src/extensions/check.ts`).
+
+## Slot contracts
+
+Every port method takes an `AbortSignal` and returns a `Result` whose error is a `ProviderError`. Honour the signal; never throw for an expected failure.
+
+**feeder** (`packages/core/src/sources/feeder.ts`): `poll(position, signal)` returns one `PollPage`: `items`, the `next` position, and `complete` when caught up.
+
+- The position is opaque, at most 2048 characters, written and read only by this extension. A position that does not parse is a catalog problem such as `error_github_position_invalid`, not a crash.
+- Each `FeedItem` has a stable `upstreamId`, a `version` that changes when the item changes, the `author` by a stable id (and email only when the vendor verifies it), `title` and `body` through `untrusted()`, `labels`, `url` and `state`. When several projects read one mount, the engine routes each item to one project by its `labels` and text (`packages/engine/src/feeds/routes.ts`), so keep labels as the vendor names them.
+- A `FeedComment` sets `adopt` when it asks EDGAR's own account to take a card not yet assigned to it. The engine then owes an `assignee` write to the same mount, for a team member's comment only.
+- A log source becomes a feeder through `incidentFeeder` (`packages/core/src/logs/incidents.ts`), as Docker and Google Cloud Logging do.
+
+**tracker** (`sources/tracker.ts`): `write(owed, signal)` sets one slot (`comment:<name>`, `status`, `labels`, `reaction:seen` or `assignee`, whose desired value `self` means EDGAR's own account) to its desired value and returns the `remoteId`. `find(owed, signal)` answers `present` or `absent` for a write whose answer was lost. A comment carries `marker(owed.operationId)`, and `find` counts only markers on comments written by EDGAR's own account.
+
+**forge** (`sources/forge.ts`): `head`, `branch`, `commit`, `pull`, `findPull`, `openDraft`, `checks`, `rerun` and `ready`. A branch that already points at the commit is success; a commit refuses a moved head as a conflict; a pull request is merged only when the forge says so; `openDraft` always opens a draft; a check with no conclusion is `pending` and one the forge could not report is `unavailable`, never `passed`. There is no merge method.
+
+**notifier** (`sources/notifier.ts`): `post(delivery, signal)` posts one `Notice` and returns its `thread`; `find(delivery, signal)` returns the thread, or `absent`, counting only EDGAR's own posts that carry the operation id. Handle every `Notice` kind with an exhaustive switch.
+
+**channel** (`sources/chat.ts`): `listen(handler, signal)` hears answers, approvals and messages until the signal aborts, reconnects by itself, and ends early only on a failure a retry cannot fix. The handler must not reject. Free text is `UntrustedText`, and each `ChatActor` carries `trust`.
+
+**logs** (`packages/core/src/logs/entry.ts`): `read(query)` returns a `LogPage`: `entries`, a `cursor` (opaque, at most 1024 characters), `gaps`, `bytes` and `complete`. Honour `limit`, `maxBytes` and the signal; never take more than `readBytes` in one read; report every skipped part as a `Gap` with a `GapReason`. Entry text is `UntrustedText`.
+
+**authentication**: a function from request headers to `Result<VerifiedIdentity, Problem>`. Declare its `hosts`; with none it keeps the host's unguarded fetcher.
+
+**runtime**: a coding-agent adapter made with `defineRuntime` (`packages/runtime/src/port/adapter.ts`), as `extensions/claude-code`, `claude-sdk` and `codex` do.
+
+**tools**, **routes**, **skills**, **screens** (`packages/core/src/extension/capabilities.ts`):
+
+- A tool has a snake_case `name` (at most 48), a `description`, a strict `input` schema and `run(input, context)`. Agents see it as `<mountId>__<name>`; its input is parsed before it runs.
+- A route has a `method` (GET or POST), a `path` of `/noun` or `/:nameId` segments, a least `role`, strict `input`, an `output` schema and `handle`. edgard mounts it under the mount's `x/<mountId>/` prefix, parses its input, and parses its output before answering.
+- A skill is `{ name, path }`, a folder relative to the package. A screen is `{ id, label, icon, role }`, with a Hugeicons icon name ending in `Icon`.
+
+## Mapping tables and fixtures
+
+- One table per vendor in `src/client/mapping.ts`, with the rules in `edgar-engineering` (Provider wrappers). Copy the shape of `githubFailure`, `unanswered`, `badAnswer` and `notSent`.
+- The transport sends each call once, with a timeout, `redirect: 'manual'`, a pinned API version header where the vendor has one, and a byte cap on the body (`rest` and `boundedText` in `extensions/github/src/client/rest.ts`). A 3xx maps to a `redirected` row; a `FetchRefused` maps to `not_sent`.
+- Fixtures are the vendor's documented response shapes (status, headers and body) for each row you map, saved under `tests/fixtures/` with fake ids and tokens, and replayed by a fake fetcher (`tests/fixtures/replay.ts`).
+- Test every row, the `unexpected` fallback, a timeout, a body over the cap, and a refused host.
+
+## README
+
+Each extension has a `README.md` in plain English, as `extensions/docker/README.md` does. It says:
+
+- what the extension does, and which slots it fills;
+- the token it needs, its scopes and where to make it, never a real value;
+- every option, with its default;
+- every variable, and that a mount can rename it;
+- the hosts it calls, and why each one;
+- its limits: pages, byte caps, rate limits and what it never does.
+
+## Registering a built-in
+
+A workspace can import a built-in extension without installing it. To ship one:
+
+1. Add `"@edgar/extension-<name>": "workspace:*"` to `packages/extensions/package.json`.
+2. In `packages/extensions/src/registry/builtin.ts`, add the name to `builtInNames` and an entry `{ importFrom, exportName, definition }` to `builtInExtensions`. The `satisfies Record<BuiltInName, BuiltInExtension>` makes the compiler refuse a missing entry.
+3. Decide whether `edgar init --preset starter` mounts it: `optIn` in `packages/generator/src/presets/starter.ts` lists the built-ins it leaves out.
+4. Run `bun install` at the root, and update the table in `docs/concepts/extensions.md`.
+
+## Good versus bad
+
+A slot that reads outside text:
+
+```ts
+title: untrusted(issue.title),
+body: untrusted(issue.body ?? ''),
+```
+
+```ts
+title: issue.title,
+body: issue.body,
+```
+
+A position:
+
+```ts
+const position = Position.safeParse(JSON.parse(raw));
+if (!position.success) return err(notSent(problem(errors, 'error_github_position_invalid'), call));
+```
+
+```ts
+const position = JSON.parse(raw) as Position;
+```
+
+A paged read:
+
+- Good: stop at the page limit or the byte cap, return `complete: false` with the next position, and name any skipped part as a gap.
+- Bad: loop until the vendor says there is no next page, holding every page in memory.
+
+## Review list
+
+- [ ] The definition declares only the slots it fills, a strict options schema with a default, and every token through `secret`.
+- [ ] Every host is declared, exact or one label under `*.`, and nothing reaches the network but `context.fetch` and `context.connect`.
+- [ ] No `process.env`, child process, `eval` or computed `import()`.
+- [ ] Each port method honours its signal, returns a `ProviderError`, and follows its contract above.
+- [ ] Outside text is `untrusted()` from the moment it is read.
+- [ ] One mapping table with an `unexpected` fallback; only listed rows are `temporary`; a write that may have landed is not retried.
+- [ ] Every mapped row, the fallback, a timeout, a body over the cap and a refused host have tests with documented fixtures.
+- [ ] Positions and cursors are opaque, bounded and parsed back with a catalog problem on failure.
+- [ ] The README covers the token, options, variables, hosts and limits.
+- [ ] A built-in is registered in `builtin.ts` and `packages/extensions/package.json`.
+
+## Output shape
+
+For a new or changed extension: the slots it fills, its hosts, its variables, the files created or changed, the rows of its mapping table, the tests added (count), and each check with its exact command and pass or fail. For a review: findings in the `edgar-engineering` review shape, with security findings in the `edgar-security` shape.

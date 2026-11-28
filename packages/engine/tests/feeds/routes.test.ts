@@ -1,0 +1,98 @@
+import { describe, expect, test } from 'bun:test';
+import { leadOf, routeOf, type Routing } from '../../src/feeds/routes';
+
+const routing: Routing = {
+  projects: [
+    { name: 'api', names: ['api', 'backend'] },
+    { name: 'web', names: ['web'] },
+    { name: 'deploy', names: ['deploy'] },
+  ],
+  defaultProject: 'api',
+};
+
+const withoutDefault: Routing = { projects: routing.projects };
+
+/**
+ * Builds the routable part of an item.
+ * @param labels The labels.
+ * @param text The title; the body is empty.
+ * @returns The item.
+ */
+function item(labels: readonly string[], text: string = 'A card') {
+  return { labels, title: text, body: '' };
+}
+
+describe('routeOf', () => {
+  test.each([
+    ['a label equal to a project name', ['web'], 'web'],
+    ['a label with the svc: prefix, case aside', ['SVC:Deploy'], 'deploy'],
+    ['a label equal to an alias', ['backend'], 'api'],
+  ])('routes by %s', (_case, labels, project) => {
+    expect(routeOf(item(labels), routing)).toEqual({ project, rule: 'label' });
+  });
+
+  test('lets a label win over a name in the text', () => {
+    expect(routeOf(item(['web'], 'deploy is broken'), routing)).toEqual({
+      project: 'web',
+      rule: 'label',
+    });
+  });
+
+  test('routes by the one project name in the title or body, standing alone', () => {
+    expect(
+      routeOf({ labels: ['bug'], title: 'Broken', body: 'The deploy job fails.' }, routing),
+    ).toEqual({
+      project: 'deploy',
+      rule: 'text',
+    });
+    expect(routeOf(item([], 'webhooks fail'), withoutDefault)).toEqual({
+      project: undefined,
+      rule: 'nowhere',
+    });
+  });
+
+  test('falls to the default project when the text names two projects or none', () => {
+    expect(routeOf(item([], 'web and deploy both fail'), routing)).toEqual({
+      project: 'api',
+      rule: 'default',
+    });
+    expect(routeOf(item([], 'Something fails'), routing)).toEqual({
+      project: 'api',
+      rule: 'default',
+    });
+  });
+
+  test('refuses to guess between two labelled projects: the default takes it, flagged as a conflict', () => {
+    expect(routeOf(item(['web', 'deploy'], 'web fails'), routing)).toEqual({
+      project: 'api',
+      rule: 'default',
+      conflict: true,
+    });
+    expect(routeOf(item(['web', 'deploy']), withoutDefault)).toEqual({
+      project: undefined,
+      rule: 'nowhere',
+      conflict: true,
+    });
+  });
+
+  test('routes nowhere when nothing decides and no default feeds from the mount', () => {
+    const elsewhere = { ...withoutDefault, defaultProject: 'docs' };
+    expect(routeOf(item([], 'Something fails'), elsewhere)).toEqual({
+      project: undefined,
+      rule: 'nowhere',
+    });
+  });
+
+  test('routes to the only project when one feeds from the mount', () => {
+    const only = { projects: [{ name: 'web', names: ['web'] }] };
+    expect(routeOf(item([], 'Something fails'), only)).toEqual({ project: 'web', rule: 'only' });
+  });
+});
+
+describe('leadOf', () => {
+  test('is the default project when it feeds from the mount, else the first', () => {
+    expect(leadOf({ ...routing, defaultProject: 'deploy' })).toBe('deploy');
+    expect(leadOf({ ...routing, defaultProject: 'docs' })).toBe('api');
+    expect(leadOf({ projects: [] })).toBeUndefined();
+  });
+});

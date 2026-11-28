@@ -1,0 +1,133 @@
+import {
+  alertAuthor,
+  incidentAuthor,
+  type FeedComment,
+  type FeedItem,
+  type Trust,
+} from '@edgar/core';
+
+/** A grant of `[access]` as trust reads it: its email, role, the project it is limited to, and the numeric GitHub id. */
+export interface TrustGrant {
+  readonly email: string;
+  readonly role: string;
+  readonly project?: string | undefined;
+  readonly github_id?: number | undefined;
+}
+
+/** What intake decides from: the workspace grants, the project of the feed, the extension its feeder comes from, such as github, the author ids and emails of Edgar's own accounts, and whether the feed's incidents count as the team's. */
+export interface TrustRules {
+  readonly grants: readonly TrustGrant[];
+  readonly project: string;
+  readonly kind: string;
+  readonly bots: readonly string[];
+  readonly teamIncidents?: boolean;
+}
+
+/** Who wrote an item or a comment: a stable author id, and the verified email when the source shares it. */
+type Author = FeedItem['author'];
+
+/** What intake does with an item: start a team run, start a read-only run, or drop it. */
+export type Intake = Trust | 'dropped';
+
+/** The start of the hidden marker Edgar's own writes carry; an item whose body holds it never wakes a run. */
+export const lineageMarker = '<!-- edgar:';
+
+const numericId = /^[1-9][0-9]{0,15}$/;
+
+const acting: ReadonlySet<string> = new Set(['operator', 'admin']);
+
+/** The starts of the author ids only a machine writes: log incidents and security alerts. */
+const machineAuthors = [incidentAuthor, alertAuthor] as const;
+
+/**
+ * The emails an author is known by: the verified email, and on a GitHub feed the email whose grant holds the author's numeric id; never a display name.
+ * @param author The author.
+ * @param rules The grants and the feeder's extension.
+ * @returns The distinct emails, lowercased.
+ */
+function emailsOf(author: Author, rules: TrustRules): readonly string[] {
+  const github =
+    rules.kind === 'github' && numericId.test(author.id) ? Number(author.id) : undefined;
+  const linked =
+    github === undefined
+      ? undefined
+      : rules.grants.find((grant) => grant.github_id === github)?.email;
+  const emails = [author.email?.toLowerCase(), linked];
+  return [...new Set(emails.filter((email) => email !== undefined))];
+}
+
+/**
+ * Reads the role of one email in the project as access does: its project grant, else its workspace grant, else none; an email with no grant at all has no role.
+ * @param email The email.
+ * @param rules The grants and the project.
+ * @returns The role, or undefined when no grant names the email.
+ */
+function roleOf(email: string, rules: TrustRules): string | undefined {
+  const own = rules.grants.filter((grant) => grant.email === email);
+  if (own.length === 0) return undefined;
+  const held =
+    own.find((grant) => grant.project === rules.project) ??
+    own.find((grant) => grant.project === undefined);
+  return held?.role ?? 'none';
+}
+
+/**
+ * Decides whether an item's author is on the team: a card assigned to Edgar's own account, an incident or alert of a feed whose machine items count as the team's, or an author with a grant whose every granted email is an operator or admin in this project; a viewer gets a read-only run.
+ * @param item The item.
+ * @param rules The grants, the project and the feeder's extension.
+ * @returns team or outside.
+ */
+export function trustOf(item: FeedItem, rules: TrustRules): Trust {
+  if (item.assignedToEdgar === true) return 'team';
+  if (
+    rules.teamIncidents === true &&
+    machineAuthors.some((start) => item.author.id.startsWith(start))
+  )
+    return 'team';
+  return authorTrust(item.author, rules);
+}
+
+/**
+ * Decides whether an author is on the team: they have a grant, and every granted email of theirs is an operator or admin in this project.
+ * @param author The author.
+ * @param rules The grants, the project and the feeder's extension.
+ * @returns team or outside.
+ */
+function authorTrust(author: Author, rules: TrustRules): Trust {
+  const roles = emailsOf(author, rules).flatMap((email) => roleOf(email, rules) ?? []);
+  return roles.length > 0 && roles.every((role) => acting.has(role)) ? 'team' : 'outside';
+}
+
+/**
+ * Tells whether an author is one of Edgar's own accounts, by author id or email.
+ * @param author The author.
+ * @param rules Edgar's own accounts.
+ * @returns True for Edgar's own writing.
+ */
+function ownAuthor(author: Author, rules: TrustRules): boolean {
+  const own = new Set(rules.bots.map((bot) => bot.toLowerCase()));
+  const email = author.email?.toLowerCase();
+  return own.has(author.id.toLowerCase()) || (email !== undefined && own.has(email));
+}
+
+/**
+ * Decides what intake does with an item: Edgar's own items and items carrying its lineage marker are dropped, so Edgar never wakes itself.
+ * @param item The item.
+ * @param rules The grants, the project and Edgar's own accounts.
+ * @returns team, outside, or dropped.
+ */
+export function intake(item: FeedItem, rules: TrustRules): Intake {
+  if (ownAuthor(item.author, rules) || item.body.includes(lineageMarker)) return 'dropped';
+  return trustOf(item, rules);
+}
+
+/**
+ * Decides what intake does with a comment: Edgar's own comments, by author or lineage marker, are dropped; anyone else is team or outside by the same grant check as an item's author, with no card assignment or incident shortcut.
+ * @param comment The comment.
+ * @param rules The grants, the project and Edgar's own accounts.
+ * @returns team, outside, or dropped.
+ */
+export function commentIntake(comment: FeedComment, rules: TrustRules): Intake {
+  if (ownAuthor(comment.author, rules) || comment.body.includes(lineageMarker)) return 'dropped';
+  return authorTrust(comment.author, rules);
+}

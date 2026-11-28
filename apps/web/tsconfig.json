@@ -1,0 +1,12 @@
+{
+  "extends": "@edgar/typescript-config/react.json",
+  "compilerOptions": {
+    "types": ["bun"],
+    "paths": {
+      "#web/*": ["./src/*"],
+      "#ui/*": ["../../packages/ui/src/*"],
+      "#tests/*": ["./tests/*"]
+    }
+  },
+  "include": ["src", "tests", "next.config.ts"]
+}

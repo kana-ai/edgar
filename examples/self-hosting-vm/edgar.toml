@@ -1,0 +1,24 @@
+[workspace]
+name = "acme"
+projects = ["api"]
+
+[server]
+port = 4100
+
+[access]
+default_role = "viewer"
+
+[[access.grants]]
+email = "ada@example.com"
+role = "admin"
+
+[[access.grants]]
+email = "grace@example.com"
+role = "operator"
+
+[workers]
+processes = 2
+slots = 2
+
+[retention]
+days = 180

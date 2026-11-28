@@ -1,0 +1,13 @@
+{
+  "status": 400,
+  "headers": {
+    "content-type": "application/json; charset=UTF-8"
+  },
+  "body": {
+    "error": {
+      "code": 400,
+      "message": "Unparseable filter: syntax error at line 1, column 9, token 'AND'",
+      "status": "INVALID_ARGUMENT"
+    }
+  }
+}

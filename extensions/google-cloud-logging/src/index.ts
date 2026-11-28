@@ -1,0 +1,48 @@
+import { defineExtension, incidentFeeder, secret, severity } from '@edgar/core';
+import { z } from 'zod';
+import { tokenSource } from './auth/token';
+import { cloudSource } from './logs/source';
+
+export { signAssertion, tokenSource, type TokenSource } from './auth/token';
+export { cloudSource, type CloudContext, type CloudOptions } from './logs/source';
+
+/** How long a kind of error stays one incident after it was last seen. */
+const windowMinutes = 60;
+
+/** Google Cloud Logging: the log entries of one project, read with a service account key, as evidence and as incidents. */
+export const googleCloudLogging = defineExtension({
+  name: 'google-cloud-logging',
+  version: '0.1.0',
+  options: z.strictObject({
+    projectId: z.string().regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/, 'use a Google Cloud project id'),
+    filter: z.string().min(1).max(2000).optional(),
+    minSeverity: severity.default('error'),
+    dailyCap: z.int().min(1).max(1000).default(10),
+  }),
+  environment: z.object({ GOOGLE_APPLICATION_CREDENTIALS_JSON: secret }),
+  hosts: ['logging.googleapis.com', 'oauth2.googleapis.com'],
+  logs: ({ options, environment, fetch }) =>
+    cloudSource({
+      options,
+      fetch,
+      tokens: tokenSource(environment.GOOGLE_APPLICATION_CREDENTIALS_JSON, fetch, Date.now),
+      now: Date.now,
+    }),
+  feeder: ({ options, environment, fetch, log }) =>
+    incidentFeeder(
+      cloudSource({
+        options,
+        fetch,
+        tokens: tokenSource(environment.GOOGLE_APPLICATION_CREDENTIALS_JSON, fetch, Date.now),
+        now: Date.now,
+      }),
+      {
+        source: 'google-cloud-logging',
+        minSeverity: options.minSeverity,
+        dailyCap: options.dailyCap,
+        windowMinutes,
+        log,
+        link: `https://console.cloud.google.com/logs/query?project=${options.projectId}`,
+      },
+    ),
+});

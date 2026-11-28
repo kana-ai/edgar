@@ -1,0 +1,24 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8"
+  },
+  "body": {
+    "ok": true,
+    "channel": "C0123456789",
+    "ts": "1795794471.929239",
+    "message": {
+      "type": "message",
+      "text": "hello",
+      "user": "U0BOT00001",
+      "bot_id": "B0BOT00001",
+      "ts": "1795794471.929239",
+      "metadata": {
+        "event_type": "edgar_notice",
+        "event_payload": {
+          "op": "op-1"
+        }
+      }
+    }
+  }
+}

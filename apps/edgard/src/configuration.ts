@@ -1,0 +1,183 @@
+import { err, ok, problem, type Environment, type Problems, type Result } from '@edgar/core';
+import { dirname, join, resolve } from 'node:path';
+import { z } from 'zod';
+import { errors } from './error';
+
+/** An absolute path with no spaces or characters a unit property or shell would read specially. */
+const absolutePath = z.string().regex(/^\/[A-Za-z0-9._/-]{1,200}$/, 'use an absolute path');
+
+/** The variables that turn on agent sessions; all of them, or none. */
+const sessionVariables = [
+  'EDGAR_SESSION_ROOT',
+  'EDGAR_SLOTS_ROOT',
+  'EDGAR_MIRRORS_ROOT',
+  'EDGAR_RUNS_ROOT',
+  'EDGAR_GUARD_ROOT',
+  'EDGAR_CLI',
+] as const;
+
+const Variables = z.object({
+  EDGAR_WORKSPACE: z.string().min(1).default('.'),
+  EDGAR_HOST: z.union([z.ipv4(), z.ipv6(), z.literal('localhost')]).default('127.0.0.1'),
+  EDGAR_PORT: z.coerce.number().int().min(1).max(65_535).optional(),
+  EDGAR_SOCKET: z
+    .string()
+    .regex(/^\/[A-Za-z0-9._/-]{1,99}$/, 'use an absolute path of at most 100 characters')
+    .optional(),
+  EDGAR_SESSION_ROOT: absolutePath.optional(),
+  EDGAR_SLOTS_ROOT: absolutePath.optional(),
+  EDGAR_MIRRORS_ROOT: absolutePath.optional(),
+  EDGAR_RUNS_ROOT: absolutePath.optional(),
+  EDGAR_GUARD_ROOT: absolutePath.optional(),
+  EDGAR_CLI: z
+    .string()
+    .regex(
+      /^\/[A-Za-z0-9._/-]+( \/[A-Za-z0-9._/-]+)*$/,
+      'use absolute paths separated by one space',
+    )
+    .optional(),
+  EDGAR_CACHE_ROOT: absolutePath.optional(),
+  EDGAR_GO: absolutePath.optional(),
+  EDGAR_PROXY_PORT: z.coerce.number().int().min(0).max(65_535).default(0),
+  EDGAR_SESSION_PATH: z
+    .string()
+    .regex(
+      /^\/[A-Za-z0-9._/-]+(:\/[A-Za-z0-9._/-]+)*$/,
+      'use absolute folders separated by a colon',
+    )
+    .default('/usr/local/bin:/usr/bin:/bin'),
+  EDGAR_RELEASE: z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/)
+    .default('development'),
+});
+
+/** Where Edgar keeps the toolchains and modules it fetches for projects, and the host's go, which fetches the version each project asks for. */
+export interface Toolchains {
+  readonly cacheRoot: string;
+  readonly go: string;
+}
+
+/** Where a worker's agent sessions live, the command its guard runs, the model proxy's port, the only PATH sessions see, where the runtime binaries are found, and the toolchain cache when there is one. */
+export interface SessionSettings {
+  readonly sessionRoot: string;
+  readonly slotsRoot: string;
+  readonly mirrorsRoot: string;
+  readonly runsRoot: string;
+  readonly guardRoot: string;
+  readonly cli: readonly string[];
+  readonly proxyPort: number;
+  readonly searchPath: string;
+  readonly toolchains?: Toolchains;
+}
+
+/** edgard's settings, parsed once at start. */
+export interface Configuration {
+  readonly root: string;
+  readonly hostname: string;
+  readonly port: number | undefined;
+  readonly release: string;
+  readonly socket: string | undefined;
+  readonly sessions: SessionSettings | undefined;
+}
+
+/**
+ * Finds the edgar binary beside a compiled edgard, the guard command of a built release.
+ * @param moduleUrl This module's URL, under /$bunfs/ inside a compiled binary.
+ * @param executable The running executable's path.
+ * @returns The edgar binary in the same folder, or undefined when edgard runs from source.
+ */
+export function releaseCli(moduleUrl: string, executable: string): string | undefined {
+  return moduleUrl.startsWith('file:///$bunfs/') ? join(dirname(executable), 'edgar') : undefined;
+}
+
+/**
+ * Reads the session settings: none when no session variable is set, and a problem per missing one when only some are.
+ * @param data The parsed variables.
+ * @param defaultCli The guard command when EDGAR_CLI is unset.
+ * @returns The settings, undefined, or the missing variables.
+ */
+function sessionsOf(
+  data: z.output<typeof Variables>,
+  defaultCli: readonly string[] | undefined,
+): Result<SessionSettings | undefined, Problems> {
+  const given = sessionVariables.filter((name) => data[name] !== undefined);
+  if (given.length === 0) return ok(undefined);
+  if ((data.EDGAR_CACHE_ROOT === undefined) !== (data.EDGAR_GO === undefined))
+    return err([
+      problem(errors, 'error_configuration_invalid', {
+        variable: data.EDGAR_GO === undefined ? 'EDGAR_GO' : 'EDGAR_CACHE_ROOT',
+        reason: 'set EDGAR_CACHE_ROOT and EDGAR_GO together, or neither',
+      }),
+    ]);
+  const { EDGAR_SESSION_ROOT, EDGAR_SLOTS_ROOT, EDGAR_MIRRORS_ROOT } = data;
+  const { EDGAR_RUNS_ROOT, EDGAR_GUARD_ROOT } = data;
+  const cli = data.EDGAR_CLI === undefined ? defaultCli : data.EDGAR_CLI.split(' ');
+  const missing = sessionVariables.filter(
+    (name) => data[name] === undefined && (name !== 'EDGAR_CLI' || cli === undefined),
+  );
+  if (
+    EDGAR_SESSION_ROOT === undefined ||
+    EDGAR_SLOTS_ROOT === undefined ||
+    EDGAR_MIRRORS_ROOT === undefined ||
+    EDGAR_RUNS_ROOT === undefined ||
+    EDGAR_GUARD_ROOT === undefined ||
+    cli === undefined
+  )
+    return err(
+      missing.map((variable) =>
+        problem(errors, 'error_configuration_invalid', {
+          variable,
+          reason: 'set every session variable, or none of them',
+        }),
+      ),
+    );
+  return ok({
+    sessionRoot: EDGAR_SESSION_ROOT,
+    slotsRoot: EDGAR_SLOTS_ROOT,
+    mirrorsRoot: EDGAR_MIRRORS_ROOT,
+    runsRoot: EDGAR_RUNS_ROOT,
+    guardRoot: EDGAR_GUARD_ROOT,
+    cli,
+    proxyPort: data.EDGAR_PROXY_PORT,
+    searchPath: data.EDGAR_SESSION_PATH,
+    ...(data.EDGAR_CACHE_ROOT === undefined || data.EDGAR_GO === undefined
+      ? {}
+      : { toolchains: { cacheRoot: data.EDGAR_CACHE_ROOT, go: data.EDGAR_GO } }),
+  });
+}
+
+/**
+ * Parses edgard's variables at the boundary.
+ * @param environment The process's variables.
+ * @param defaultCli The guard command when EDGAR_CLI is unset: the edgar binary beside a compiled edgard.
+ * @returns The frozen settings, or one problem per bad variable.
+ */
+export function parseConfiguration(
+  environment: Environment,
+  defaultCli: string | undefined = releaseCli(import.meta.url, process.execPath),
+): Result<Configuration, Problems> {
+  const parsed = Variables.safeParse(environment);
+  if (!parsed.success) {
+    return err(
+      parsed.error.issues.map((issue) =>
+        problem(errors, 'error_configuration_invalid', {
+          variable: String(issue.path[0] ?? 'environment'),
+          reason: issue.message,
+        }),
+      ),
+    );
+  }
+  const sessions = sessionsOf(parsed.data, defaultCli === undefined ? undefined : [defaultCli]);
+  if (!sessions.ok) return sessions;
+  return ok(
+    Object.freeze({
+      root: resolve(parsed.data.EDGAR_WORKSPACE),
+      hostname: parsed.data.EDGAR_HOST,
+      port: parsed.data.EDGAR_PORT,
+      release: parsed.data.EDGAR_RELEASE,
+      socket: parsed.data.EDGAR_SOCKET,
+      sessions: sessions.value,
+    }),
+  );
+}

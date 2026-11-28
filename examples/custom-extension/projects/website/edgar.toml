@@ -1,0 +1,10 @@
+[project]
+name = "website"
+
+[[repositories]]
+url = "https://github.com/acme/website"
+
+[[feeders]]
+mount = "status-page"
+workflow = "card.to-pr"
+poll_seconds = 300

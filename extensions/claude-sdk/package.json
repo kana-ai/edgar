@@ -1,0 +1,31 @@
+{
+  "name": "@edgar/extension-claude-sdk",
+  "private": true,
+  "homepage": "https://github.com/kana-ai/edgar/tree/main/extensions/claude-sdk#readme",
+  "bugs": "https://github.com/kana-ai/edgar/issues",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kana-ai/edgar.git",
+    "directory": "extensions/claude-sdk"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check": "tsrs --noEmit -p tsconfig.json",
+    "test": "bun test --randomize"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "catalog:",
+    "@edgar/core": "workspace:*",
+    "@edgar/extension-claude-code": "workspace:*",
+    "@edgar/runtime": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@edgar/typescript-config": "workspace:*",
+    "@types/bun": "catalog:"
+  }
+}

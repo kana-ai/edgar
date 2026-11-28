@@ -1,0 +1,225 @@
+import { err, fromThrowing, ok, type Problem, type ProviderError, type Result } from '@edgar/core';
+import { launcher, unitPrefix, type SessionUnit } from '../sandbox/unit';
+import { createHash } from 'node:crypto';
+import { binaryMissing, failedOutcome, sandboxRefused } from './failure';
+import type { RuntimeEvent, TurnOutcome } from './types';
+
+/** A running session process: its stdout lines, its stderr, its exit code, and a kill for its whole group. */
+export interface ProcessHandle {
+  readonly lines: AsyncIterable<string>;
+  readonly stderr: Promise<string>;
+  readonly exited: Promise<number>;
+  readonly kill: () => Promise<void>;
+}
+
+/** Starts one session process; edgard wires it to the session's systemd unit, tests to a recorded stream. */
+export type Launch = (command: readonly string[]) => Result<ProcessHandle, ProviderError>;
+
+/** The processes of one session: launch one per turn; stop kills the session's whole process group. */
+export interface SessionProcesses {
+  readonly launch: Launch;
+  readonly stop: () => Promise<void>;
+}
+
+/** What one stdout line meant: the events it carries and, on the last line, how the turn ended. */
+export interface LineRead {
+  readonly events: readonly RuntimeEvent[];
+  readonly ended: { readonly outcome: TurnOutcome; readonly failure?: ProviderError } | null;
+}
+
+/**
+ * Hashes a tool input for the journal.
+ * @param input The input.
+ * @returns The sha256 in hex.
+ */
+export function inputSha256(input: unknown): string {
+  return createHash('sha256').update(JSON.stringify(input)).digest('hex');
+}
+
+/**
+ * Resolves when a signal aborts.
+ * @param signal The signal.
+ * @returns A promise of `stopped`.
+ */
+export function stopped(signal: AbortSignal): Promise<'stopped'> {
+  const { promise, resolve } = Promise.withResolvers<'stopped'>();
+  if (signal.aborted) resolve('stopped');
+  signal.addEventListener('abort', () => resolve('stopped'), { once: true });
+  return promise;
+}
+
+/**
+ * Splits a byte stream into lines.
+ * @param stream The stream.
+ * @returns The lines, without their newline.
+ */
+export async function* splitLines(stream: ReadableStream<Uint8Array>): AsyncGenerator<string> {
+  const decoder = new TextDecoder();
+  let pending = '';
+  for await (const chunk of stream) {
+    const parts = (pending + decoder.decode(chunk, { stream: true })).split('\n');
+    pending = parts.pop() ?? '';
+    yield* parts;
+  }
+  if (pending !== '') yield pending;
+}
+
+/**
+ * Spawns a session process with exactly the given environment, in its own process group.
+ * @param runtime The runtime, for the failure.
+ * @param argv The command, the systemd-run wrapper included.
+ * @param environment The whole environment.
+ * @returns The process, or `error_runtime_binary_missing` when the program cannot be started.
+ */
+export function spawnProcess(
+  runtime: string,
+  argv: readonly string[],
+  environment: Readonly<Record<string, string>>,
+): Result<ProcessHandle, ProviderError> {
+  const spawned = fromThrowing(
+    () =>
+      Bun.spawn([...argv], {
+        env: { ...environment },
+        stdin: 'ignore',
+        stdout: 'pipe',
+        stderr: 'pipe',
+        detached: true,
+      }),
+    (thrown) => binaryMissing(runtime, argv[0] ?? '', thrown),
+  );
+  if (!spawned.ok) return err(spawned.error);
+  const child = spawned.value;
+  return ok({
+    lines: splitLines(child.stdout),
+    stderr: new Response(child.stderr).text(),
+    exited: child.exited,
+    kill: () => {
+      fromThrowing(
+        () => process.kill(-child.pid, 'SIGKILL'),
+        () => undefined,
+      );
+      return Promise.resolve();
+    },
+  });
+}
+
+/**
+ * Starts one turn's process and drives it; a cancelled or failed launch still ends the turn exactly once.
+ * @param processes The session's processes.
+ * @param command The turn's command.
+ * @param read Reads one stdout line.
+ * @param failureOf Classifies an exit without an end line.
+ * @param signal Cancels the turn.
+ * @returns The events.
+ */
+export async function* launchTurn(
+  processes: SessionProcesses,
+  command: readonly string[],
+  read: (line: string) => LineRead,
+  failureOf: (stderr: string) => ProviderError,
+  signal: AbortSignal,
+): AsyncGenerator<RuntimeEvent> {
+  if (signal.aborted) {
+    yield { type: 'turn.ended', outcome: 'cancelled' };
+    return;
+  }
+  const launched = processes.launch(command);
+  if (!launched.ok) {
+    yield { type: 'turn.ended', outcome: 'failed', failure: launched.error };
+    return;
+  }
+  yield* processTurn(launched.value, read, failureOf, signal);
+}
+
+/**
+ * Drives one turn of a CLI runtime: reads lines into events until the end line, the exit, or a cancel; exactly one `turn.ended`, last.
+ * @param handle The process.
+ * @param read Reads one stdout line.
+ * @param failureOf Classifies an exit without an end line from the process's stderr.
+ * @param signal Cancels the turn and kills the process.
+ * @returns The events.
+ */
+export async function* processTurn(
+  handle: ProcessHandle,
+  read: (line: string) => LineRead,
+  failureOf: (stderr: string) => ProviderError,
+  signal: AbortSignal,
+): AsyncGenerator<RuntimeEvent> {
+  const lines = handle.lines[Symbol.asyncIterator]();
+  const cancelled = stopped(signal);
+  for (;;) {
+    const next = signal.aborted ? 'stopped' : await Promise.race([lines.next(), cancelled]);
+    if (next === 'stopped') {
+      await handle.kill();
+      yield { type: 'turn.ended', outcome: 'cancelled' };
+      return;
+    }
+    const meaning = next.done ? null : read(next.value);
+    if (meaning !== null) yield* meaning.events;
+    const ended = meaning?.ended ?? null;
+    if (ended !== null) {
+      const failure = ended.failure;
+      yield failure === undefined
+        ? { type: 'turn.ended', outcome: ended.outcome }
+        : { type: 'turn.ended', outcome: failedOutcome(failure), failure };
+      return;
+    }
+    if (next.done) {
+      const failure = failureOf(await handle.stderr);
+      yield {
+        type: 'turn.ended',
+        outcome: signal.aborted ? 'cancelled' : failedOutcome(failure),
+        failure,
+      };
+      return;
+    }
+  }
+}
+
+/** Runs one host command, such as systemctl, and resolves its exit code; injected so unit tests stay in process. */
+export type RunCommand = (argv: readonly string[]) => Promise<number>;
+
+/**
+ * Kills every process of a session unit through the root launcher, which checks the id and treats a unit already gone as stopped; the code is not read, as a failed kill leaves nothing more to try.
+ * @param run Runs the command.
+ * @param name The unit name.
+ * @returns Nothing.
+ */
+export async function stopUnit(run: RunCommand, name: string): Promise<void> {
+  await run(['sudo', '-n', launcher, 'stop', name.slice(unitPrefix.length)]);
+}
+
+/** How a session's processes reach its systemd unit. */
+export interface UnitWiring {
+  readonly runtime: string;
+  readonly name: string;
+  readonly unitOf: (command: readonly string[]) => Result<SessionUnit, Problem>;
+  readonly spawn: (unit: SessionUnit) => Result<ProcessHandle, ProviderError>;
+  readonly run: RunCommand;
+}
+
+/**
+ * Builds a session's processes on its systemd unit: each turn runs inside the unit, and a cancel or a disposal kills the unit, not only the client that started it.
+ * @param wiring The unit builder, the spawner and the systemctl runner.
+ * @returns The processes.
+ */
+export function unitProcesses(wiring: UnitWiring): SessionProcesses {
+  const stop = (): Promise<void> => stopUnit(wiring.run, wiring.name);
+  return {
+    launch: (command) => {
+      const unit = wiring.unitOf(command);
+      if (!unit.ok) return err(sandboxRefused(wiring.runtime, unit.error));
+      const spawned = wiring.spawn(unit.value);
+      if (!spawned.ok) return spawned;
+      const handle = spawned.value;
+      return ok({
+        ...handle,
+        kill: async () => {
+          await handle.kill();
+          await stop();
+        },
+      });
+    },
+    stop,
+  };
+}

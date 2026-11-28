@@ -1,0 +1,28 @@
+import { describe, expect, test } from 'bun:test';
+import type { MountContext } from '@edgar/core';
+import { github } from '../src/index';
+
+const context: MountContext = {
+  environment: { GITHUB_TOKEN: 'ghp_token' },
+  fetch: async () => new Response(null),
+};
+
+describe('github', () => {
+  test.each([
+    [undefined, undefined],
+    ['issues', undefined],
+    ['dependabot', true],
+  ] as const)('builds the feeder that feed = %s names', (feed, machine) => {
+    const options = feed === undefined ? { repos: ['acme/api'] } : { repos: ['acme/api'], feed };
+    const built = github(options).feeder?.(context);
+    expect(built?.ok === true && built.value.machine).toBe(machine);
+  });
+
+  test('refuses a label on a mount that feeds Dependabot alerts', () => {
+    const parsed = github.definition.options.safeParse({ feed: 'dependabot', label: 'edgar' });
+    expect(parsed.success).toBe(false);
+    expect(github.definition.options.safeParse({ feed: 'issues', label: 'edgar' }).success).toBe(
+      true,
+    );
+  });
+});

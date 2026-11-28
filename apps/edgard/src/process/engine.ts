@@ -1,0 +1,455 @@
+import { triageCap } from '@edgar/agents';
+import {
+  loadConfiguration,
+  loadWorkspace,
+  routesOf,
+  type AccessSection,
+  type MountRouting,
+  type Workspace,
+} from '@edgar/configuration';
+import {
+  err,
+  ok,
+  Secret,
+  type Environment,
+  type ExtensionMount,
+  type CallFailure,
+  type Notifier,
+  type Problem,
+  type Problems,
+  type Result,
+} from '@edgar/core';
+import {
+  createDatabase,
+  defaultSessionLimits,
+  migrateToLatest,
+  openMigrationDatabase,
+  provisionApplicationLogin,
+  transaction,
+  type Database,
+  type DatabaseURL,
+} from '@edgar/database';
+import { databaseURLs, workerPoolSize, type Check } from '@edgar/doctor';
+import {
+  builtInDelivery,
+  builtInWorkflows,
+  deliverNotice,
+  failureLog,
+  notifierSubscriber,
+  pollFeed,
+  watchPulls,
+  startEngine,
+  type AgentPort,
+  type Engine,
+  type OutboxMessage,
+  type OutboxSent,
+  type RetentionDays,
+  type StageCap,
+  type Workflow,
+} from '@edgar/engine';
+import { resolveHostModule } from '@edgar/extensions';
+import { cardWorkflows } from '../cards/ports';
+import type { SessionSettings } from '../configuration';
+import { syncAgents } from './agents';
+import {
+  ownFailures,
+  pollBounds,
+  pollLoop,
+  sourcesOf,
+  syncProjectFeeds,
+  watchLoop,
+  type Sources,
+} from './feeds';
+import type { Logger } from './logger';
+import { openSocket, startReplies } from './replies';
+import { gitOptions, startSessions, type RunningSessions } from './sessions';
+
+/** The engine as the daemon sees it: a health check and a stop. */
+export interface DaemonEngine {
+  readonly check: () => Check;
+  readonly stop: () => Promise<void>;
+}
+
+/** Loads the mounted extensions of a workspace; replaced in tests. */
+type LoadMounts = (
+  root: string,
+  environment: Environment,
+) => Promise<Result<readonly ExtensionMount[], Problems>>;
+
+/** Where the engine logs, where a bug in a timer goes, how mounts load (tests replace it), and where agent sessions live, when this worker runs them. */
+export interface EngineContext {
+  readonly logger: Logger;
+  readonly fatal: (thrown: unknown) => void;
+  readonly load?: LoadMounts;
+  readonly sessions?: SessionSettings | undefined;
+}
+
+/** How often a worker logs its heartbeat and, while every pass is healthy, stamps its row in `workers`. */
+const heartbeatMilliseconds = 30_000;
+
+/**
+ * Loads the mounted extensions of a workspace's `edgar.config.ts`.
+ * @param root The workspace root.
+ * @param environment The workspace's variables.
+ * @returns The mounts, or the configuration's problems.
+ */
+async function loadMounts(
+  root: string,
+  environment: Environment,
+): Promise<Result<readonly ExtensionMount[], Problems>> {
+  const loaded = await loadConfiguration(root, environment, resolveHostModule);
+  return loaded.ok ? ok(loaded.value.mounts) : loaded;
+}
+
+/**
+ * Rereads the workspace's retention setting, so a change to edgar.toml applies on the next retention pass.
+ * @param root The workspace root.
+ * @returns The retention, or the workspace's problems.
+ */
+async function retentionOf(root: string): Promise<Result<RetentionDays, Problems>> {
+  const loaded = await loadWorkspace(root);
+  return loaded.ok ? ok(loaded.value.file.retention.days) : loaded;
+}
+
+/**
+ * An engine that never started, because the workspace or its database URL is missing; the database check says why.
+ * @param detail Why it did not start.
+ * @returns The engine whose check fails.
+ */
+function notStarted(detail: string): DaemonEngine {
+  return {
+    check: () => ({ name: 'engine', status: 'fail', detail }),
+    stop: () => Promise.resolve(),
+  };
+}
+
+/**
+ * Migrates the database to the latest schema as its owner, then gives edgar_application its login from the application URL; racing workers wait on the migrator's advisory lock.
+ * @param urls The owner's and the application's database URLs.
+ * @param logger Where the migration is logged.
+ * @returns Nothing, or the migration or login failure.
+ */
+async function migrate(
+  urls: { readonly owner: DatabaseURL; readonly application: DatabaseURL },
+  logger: Logger,
+): Promise<Result<void, Problem>> {
+  const migration = openMigrationDatabase(urls.owner);
+  const migrated = await migrateToLatest(migration);
+  const login = migrated.ok
+    ? await provisionApplicationLogin(migration, new Secret(urls.application))
+    : ok(undefined);
+  await migration.destroy();
+  if (!migrated.ok) return err(migrated.error);
+  if (!login.ok) return login;
+  logger.log('info', 'migrated', { applied: migrated.value });
+  return ok(undefined);
+}
+
+/**
+ * Logs one heartbeat, and stamps the worker's row while every pass is healthy, so `workers.heartbeat_at` shows which workers are alive and well.
+ * @param database The worker's database.
+ * @param engine The running engine.
+ * @param logger Where the heartbeat is logged.
+ * @returns Once logged and stamped.
+ */
+export async function beat(
+  database: Database,
+  engine: Pick<Engine, 'workerId' | 'lagging'>,
+  logger: Logger,
+): Promise<void> {
+  const lagging = engine.lagging();
+  logger.log('info', 'heartbeat', { worker: engine.workerId, lagging });
+  if (lagging.length > 0) return;
+  const stamped = await transaction(database, async (open) =>
+    ok(
+      await open
+        .updateTable('workers')
+        .set({ heartbeat_at: new Date() })
+        .where('id', '=', engine.workerId)
+        .execute(),
+    ),
+  );
+  if (!stamped.ok)
+    logger.log('warn', 'heartbeat not stamped', {
+      worker: engine.workerId,
+      code: stamped.error.code,
+    });
+}
+
+/**
+ * Builds the feed sources from the mounts and syncs the permanent agents and the feeds before the engine claims anything.
+ * @param workspace The loaded workspace.
+ * @param environment The workspace's variables.
+ * @param database The worker's database.
+ * @param context The logger and the mount loader.
+ * @returns The sources, or the first failure.
+ */
+async function prepare(
+  workspace: Workspace,
+  environment: Environment,
+  database: Database,
+  context: { readonly logger: Logger; readonly load: LoadMounts },
+): Promise<
+  Result<{ readonly sources: Sources; readonly mounts: readonly ExtensionMount[] }, Problems>
+> {
+  const mounts = await context.load(workspace.root, environment);
+  if (!mounts.ok) return mounts;
+  const host = {
+    environment,
+    fetch: (target: string, init: RequestInit) => fetch(target, init),
+    socket: openSocket,
+    failures: ownFailures(mounts.value, (mountId) => failureLog(database, mountId)),
+  };
+  const sources = sourcesOf(mounts.value, host, workspace.projects);
+  if (!sources.ok) return sources;
+  if (sources.value.refused.length > 0)
+    context.logger.log('warn', 'team trackers take comments only', {
+      mounts: sources.value.refused,
+    });
+  const agents = await syncAgents(workspace, database, context.logger);
+  if (!agents.ok) return err([agents.error]);
+  const feeds = await syncProjectFeeds(database, workspace.projects, context.logger);
+  return feeds.ok ? ok({ sources: sources.value, mounts: mounts.value }) : err([feeds.error]);
+}
+
+/**
+ * Routes a claimed outbox message: a notice to the mounted notifier, which skips it when none is mounted, and every other message to the built-in delivery.
+ * @param database The worker's database, where a notice's thread is kept.
+ * @param notifier The mounted notifier, if any.
+ * @returns The engine's delivery.
+ */
+export function deliveryOf(
+  database: Database,
+  notifier: Notifier | undefined,
+): (message: OutboxMessage, signal: AbortSignal) => Promise<Result<OutboxSent, CallFailure>> {
+  return (message, signal) =>
+    message.subscriber === notifierSubscriber
+      ? deliverNotice(database, notifier, message, signal)
+      : builtInDelivery(message);
+}
+
+/**
+ * Reports the engine's health from the passes that have not succeeded lately.
+ * @param engine The running engine.
+ * @returns The engine check.
+ */
+function engineCheck(engine: Pick<Engine, 'lagging'>): Check {
+  const lagging = engine.lagging();
+  return lagging.length === 0
+    ? { name: 'engine', status: 'pass', detail: 'every pass succeeded lately' }
+    : { name: 'engine', status: 'fail', detail: `lagging: ${lagging.join(', ')}` };
+}
+
+/** What the engine of a worker runs on: its database, URL, release, slots, sources, `[access]`, agent port, workflows, triage cap and the routing of each shared feeder mount. */
+interface RunOptions {
+  readonly database: Database;
+  readonly url: DatabaseURL;
+  readonly root: string;
+  readonly release: string;
+  readonly slots: number;
+  readonly sources: Sources;
+  readonly access: AccessSection;
+  readonly agents: AgentPort | undefined;
+  readonly workflows: readonly Workflow[];
+  readonly cap: StageCap;
+  readonly routes: ReadonlyMap<string, MountRouting>;
+}
+
+/**
+ * Starts the engine, the feed poll loop, the pull watch and the hearing of replies on a prepared database, with a heartbeat.
+ * @param options The engine's database, URL, release, slots, sources, `[access]` and triage cap.
+ * @param context Where the engine logs, and where a bug goes.
+ * @returns The engine, or the database failure that kept it from starting.
+ */
+async function run(
+  options: RunOptions,
+  context: EngineContext,
+): Promise<Result<DaemonEngine, Problems>> {
+  const { database, url, root, release, slots, sources, access, agents, workflows, cap } = options;
+  const { routes } = options;
+  const { logger } = context;
+  const controller = new AbortController();
+  const signal = controller.signal;
+  const engine = await startEngine({
+    database,
+    url,
+    release,
+    workflows,
+    slots,
+    deliver: deliveryOf(database, sources.notifier),
+    owed: sources.owed,
+    signal,
+    log: logger.log,
+    retention: () => retentionOf(root),
+    cap,
+    ...(agents === undefined ? {} : { agents }),
+  });
+  if (!engine.ok) return err([engine.error]);
+  logger.log('info', 'engine started', { worker: engine.value.workerId, release, slots });
+  const feeds = { ...pollBounds, feeders: sources.feeders, workflows, release, signal };
+  const polled = { ...feeds, access: { grants: access.grants, bots: [] }, routes };
+  const polling = pollLoop(() => pollFeed(database, polled), signal, logger);
+  const watch = { forges: sources.forges, release, signal, limit: 50 };
+  const watching = watchLoop(() => watchPulls(database, watch), signal, logger);
+  const hearing = startReplies(sources.channel, { database, release, access, logger }, signal);
+  const heartbeat = setInterval(() => {
+    beat(database, engine.value, logger).then(undefined, context.fatal);
+  }, heartbeatMilliseconds);
+  return ok({
+    check: () => engineCheck(engine.value),
+    stop: async () => {
+      clearInterval(heartbeat);
+      controller.abort();
+      await Promise.all([engine.value.stopped, polling, watching, hearing]);
+    },
+  });
+}
+
+/** What a worker's engine starts from once its database is migrated. */
+interface Launch {
+  readonly workspace: Workspace;
+  readonly environment: Environment;
+  readonly database: Database;
+  readonly url: DatabaseURL;
+  readonly release: string;
+}
+
+/**
+ * Starts this worker's agent sessions when it has session settings; without them the engine runs every step but agent steps.
+ * @param input The workspace, its variables and the database.
+ * @param mounts The mounted extensions, which provide the runtimes.
+ * @param context The logger and the session settings.
+ * @returns The sessions, undefined when this worker runs none, or why they cannot start.
+ */
+async function sessionsOf(
+  input: Launch,
+  mounts: readonly ExtensionMount[],
+  context: EngineContext,
+): Promise<Result<RunningSessions | undefined, Problems>> {
+  if (context.sessions === undefined) {
+    context.logger.log('info', 'sessions off', {});
+    return ok(undefined);
+  }
+  const { workspace, environment, database } = input;
+  const logger = context.logger;
+  return startSessions(context.sessions, { workspace, environment, database, mounts, logger });
+}
+
+/**
+ * Lists the workflows this worker runs: the built-in ones, and card.to-pr, card.revise and card.answer when it runs agent sessions, since their agent steps need them.
+ * @param input The workspace, its variables and the database.
+ * @param sources The forges the card workflow pushes through.
+ * @param sessions The running sessions, whose registry tunnel the card's checks use.
+ * @param context The logger and the session settings.
+ * @returns The workflows, or why a card workflow cannot be built.
+ */
+function workflowsOf(
+  input: Launch,
+  sources: Sources,
+  sessions: RunningSessions | undefined,
+  context: EngineContext,
+): Result<readonly Workflow[], Problem> {
+  const { workspace, environment, database } = input;
+  const builtIn = builtInWorkflows(database);
+  if (context.sessions === undefined || sessions === undefined) return ok(builtIn);
+  const cards = cardWorkflows({
+    database,
+    workspace,
+    environment,
+    settings: context.sessions,
+    forges: sources.forges,
+    git: gitOptions(environment, (target: string, init: RequestInit) => fetch(target, init)),
+    logger: context.logger,
+    registryProxyUrl: sessions.registryProxyUrl,
+  });
+  return cards.ok ? ok([...builtIn, ...cards.value]) : cards;
+}
+
+/**
+ * Prepares the feeds and agents, starts the sessions and runs the engine; a failure stops what already started.
+ * @param input The workspace, its variables, the database, its URL and the release.
+ * @param context Where the engine logs, where a bug goes, the mount loader and the session settings.
+ * @returns The engine, or the failures the supervisor restarts on.
+ */
+async function launch(
+  input: Launch,
+  context: EngineContext,
+): Promise<Result<DaemonEngine, Problems>> {
+  const { workspace, environment, database } = input;
+  const load = context.load ?? loadMounts;
+  const prepared = await prepare(workspace, environment, database, {
+    logger: context.logger,
+    load,
+  });
+  if (!prepared.ok) return prepared;
+  const sessions = await sessionsOf(input, prepared.value.mounts, context);
+  if (!sessions.ok) return sessions;
+  const workflows = workflowsOf(input, prepared.value.sources, sessions.value, context);
+  if (!workflows.ok) {
+    await sessions.value?.stop();
+    return err([workflows.error]);
+  }
+  const started = await run(
+    {
+      database,
+      url: input.url,
+      root: workspace.root,
+      release: input.release,
+      slots: workspace.file.workers.slots,
+      sources: prepared.value.sources,
+      access: workspace.file.access,
+      agents: sessions.value?.agents,
+      workflows: workflows.value,
+      cap: triageCap(workspace.file.limits.triage_concurrency),
+      routes: routesOf(workspace.file, workspace.projects),
+    },
+    context,
+  );
+  if (!started.ok) {
+    await sessions.value?.stop();
+    return started;
+  }
+  return ok({
+    check: started.value.check,
+    stop: async () => {
+      await started.value.stop();
+      await sessions.value?.stop();
+    },
+  });
+}
+
+/**
+ * Migrates the workspace's database, syncs its agents and feeds, registers this process as a worker and starts the engine and the feed poll loop.
+ * @param workspace The loaded workspace, or undefined when it did not load.
+ * @param environment The workspace's variables.
+ * @param release The release this process runs.
+ * @param context Where the engine logs, where a bug goes, and the mount loader.
+ * @returns The engine, or the failures the supervisor restarts on.
+ */
+export async function startDaemonEngine(
+  workspace: Workspace | undefined,
+  environment: Environment,
+  release: string,
+  context: EngineContext,
+): Promise<Result<DaemonEngine, Problems>> {
+  if (workspace === undefined) return ok(notStarted('the workspace did not load'));
+  const urls = databaseURLs(workspace, environment);
+  if (!urls.ok) return ok(notStarted(urls.error.map((found) => found.code).join(', ')));
+  const migrated = await migrate(urls.value, context.logger);
+  if (!migrated.ok) return err([migrated.error]);
+  const poolSize = workerPoolSize(workspace.file.workers.slots);
+  const url = urls.value.application;
+  const database = createDatabase({ ...defaultSessionLimits, url, poolSize });
+  const started = await launch({ workspace, environment, database, url, release }, context);
+  if (!started.ok) {
+    await database.destroy();
+    return started;
+  }
+  return ok({
+    check: started.value.check,
+    stop: async () => {
+      await started.value.stop();
+      await database.destroy();
+    },
+  });
+}

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "workspaces": {
+    ".": {
+      "entry": ["examples/*/edgar.config.ts"],
+      "ignoreDependencies": ["zod"]
+    },
+    "packages/ui": {
+      "entry": ["src/*/index.ts"]
+    },
+    "packages/database": {
+      "entry": ["kysely.config.ts", "tables/drift.ts", "migrations/*.ts", "tests/**/*.test.ts"],
+      "ignoreDependencies": ["kysely-codegen"]
+    }
+  }
+}

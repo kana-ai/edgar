@@ -1,0 +1,325 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+import { err, ok, problem, runId as runIdSchema, type Problem, type Result } from '@edgar/core';
+import { errors as runtimeErrors, type GitPort, type Slots } from '@edgar/runtime';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { z } from 'zod';
+import {
+  readOf,
+  recordChanges,
+  scanOf,
+  slotOf,
+  treeOf,
+  type CheckoutContext,
+} from '../../src/cards/checkout';
+
+/** The changes file as these tests read it back. */
+const Written = z.object({
+  files: z.array(
+    z.object({
+      path: z.string(),
+      added: z.int(),
+      removed: z.int(),
+      lines: z.array(z.object({ kind: z.string(), number: z.int(), text: z.string() })),
+    }),
+  ),
+});
+
+const root = await mkdtemp(join(tmpdir(), 'edgar-checkout-'));
+
+afterAll(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+const run = runIdSchema.parse('0195f0a0-0000-7000-8000-0000000000a1');
+const base = 'a'.repeat(40);
+const slot = { path: join(root, 'slots', run), base };
+const repository = { name: 'octo/web', url: 'https://github.com/octo/web.git' };
+
+const diff = [
+  'diff --git a/gone.txt b/gone.txt',
+  'deleted file mode 100644',
+  'index 587be6b..0000000',
+  '--- a/gone.txt',
+  '+++ /dev/null',
+  '@@ -1 +0,0 @@',
+  '-x',
+  'diff --git a/keep.txt b/keep.txt',
+  'index 422c2b7..7be73ce 100644',
+  '--- a/keep.txt',
+  '+++ b/keep.txt',
+  '@@ -1,2 +1,3 @@',
+  ' a',
+  '-b',
+  '+B',
+  '+c',
+  'diff --git "a/caf\\303\\251 menu.txt" "b/caf\\303\\251 menu.txt"',
+  'new file mode 100644',
+  'index 0000000..07f33c4',
+  '--- /dev/null',
+  '+++ "b/caf\\303\\251 menu.txt"',
+  '@@ -0,0 +1,2 @@',
+  '+--- a/not a header',
+  '+file',
+  '',
+].join('\n');
+
+/**
+ * Builds a git port that answers each verb from a table and logs every call.
+ * @param answers The output of each verb; a verb not listed prints nothing.
+ * @returns The port and its calls.
+ */
+function gitWith(answers: Readonly<Record<string, Result<string, Problem>>> = {}): {
+  readonly git: GitPort;
+  readonly calls: string[][];
+} {
+  const calls: string[][] = [];
+  const git: GitPort = {
+    run: async (args) => {
+      calls.push([...args]);
+      const verb = args.find((arg) => arg === 'add' || arg === 'diff') ?? '';
+      return answers[verb] ?? ok('');
+    },
+    exists: async () => false,
+    remove: async () => undefined,
+    folder: async () => ok(undefined),
+  };
+  return { git, calls };
+}
+
+/**
+ * Builds a slot service that records what it was asked and answers a fixed outcome.
+ * @param outcome What create answers.
+ * @returns The service and its log.
+ */
+function slotsWith(outcome: Result<string, Problem>): {
+  readonly slots: Slots;
+  readonly log: string[];
+} {
+  const log: string[] = [];
+  const slots: Slots = {
+    create: async (runId, wanted, at) => {
+      log.push(`create ${runId} ${wanted.name} ${at ?? ''}`);
+      return outcome.ok ? ok({ runId, path: outcome.value }) : outcome;
+    },
+    check: async (runId) => ok({ runId, path: slot.path }),
+    remove: async (runId) => {
+      log.push(`remove ${runId}`);
+    },
+    fetchMirror: async () => ok(''),
+  };
+  return { slots, log };
+}
+
+/**
+ * Builds a checkout context over fakes.
+ * @param overrides The parts that differ.
+ * @returns The context.
+ */
+function contextWith(overrides: Partial<CheckoutContext> = {}): CheckoutContext {
+  return {
+    slots: slotsWith(ok(slot.path)).slots,
+    git: gitWith({ diff: ok(diff) }).git,
+    repositoryOf: async () => ok({ repository, project: 'web' }),
+    runsRoot: join(root, 'runs'),
+    ...overrides,
+  };
+}
+
+const step = { runId: run, step: 'slot' };
+const signal = new AbortController().signal;
+
+describe('the slot port', () => {
+  test("makes the run's checkout at the base commit and answers its folder", async () => {
+    const made = slotsWith(ok(slot.path));
+    const port = slotOf(contextWith({ slots: made.slots }));
+    expect(await port(step, 'octo/web', base, signal)).toEqual({ ok: true, value: slot.path });
+    expect(made.log).toEqual([`create ${run} octo/web ${base}`]);
+  });
+
+  test("readies the new slot of the run's project before answering it, and nothing when git failed", async () => {
+    const prepared: string[] = [];
+    const prepare = async (path: string, project: string, given: AbortSignal): Promise<void> => {
+      prepared.push(`${path} ${project} ${String(given === signal)}`);
+    };
+    const port = slotOf(contextWith({ prepare }));
+    expect(await port(step, 'octo/web', base, signal)).toEqual({ ok: true, value: slot.path });
+    expect(prepared).toEqual([`${slot.path} web true`]);
+    const failed = problem(runtimeErrors, 'error_git_failed', { operation: 'fetch', target: 'x' });
+    await slotOf(contextWith({ prepare, slots: slotsWith(err(failed)).slots }))(
+      step,
+      'octo/web',
+      base,
+      signal,
+    );
+    expect(prepared).toEqual([`${slot.path} web true`]);
+  });
+
+  test('refuses a run whose project now names another repository first', async () => {
+    const port = slotOf(contextWith());
+    expect(await port(step, 'octo/api', base, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_checkout_repository_changed', retry: 'permanent' },
+    });
+  });
+
+  test('retries a git failure, which leaves no half-made slot, and not a lost run', async () => {
+    const failed = problem(runtimeErrors, 'error_git_failed', {
+      operation: 'fetch',
+      target: 'octo/web',
+    });
+    const gitPort = slotOf(contextWith({ slots: slotsWith(err(failed)).slots }));
+    expect(await gitPort(step, 'octo/web', base, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_git_failed', retry: 'temporary' },
+    });
+    const lost = problem(runtimeErrors, 'error_slot_home_failed', { path: slot.path });
+    const lostPort = slotOf(contextWith({ slots: slotsWith(err(lost)).slots }));
+    expect(await lostPort(step, 'octo/web', base, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_slot_home_failed', retry: 'permanent' },
+    });
+  });
+});
+
+describe('the tree port', () => {
+  test('reads changed paths, diff lines and a fingerprint, with every change recorded before any check', async () => {
+    const fresh = { path: join(root, 'slots', '0195f0a0-0000-7000-8000-0000000000a2'), base };
+    const answers = gitWith({ diff: ok(diff) });
+    const tree = await treeOf(contextWith({ git: answers.git }))(fresh, signal);
+    expect(tree.ok && tree.value.changed).toEqual(['gone.txt', 'keep.txt', 'café menu.txt']);
+    expect(tree.ok && tree.value.recorded).toEqual(['gone.txt', 'keep.txt', 'café menu.txt']);
+    expect(tree.ok && tree.value.diffLines).toBe(6);
+    expect(tree.ok && tree.value.fingerprint.kind).toBe('computed');
+    expect(tree.ok && tree.value.text).toContain('diff --git');
+    expect(
+      answers.calls.map((call) => call.find((arg) => arg === 'add' || arg === 'diff')),
+    ).toEqual(['add', 'diff']);
+    expect(answers.calls[1]).toContain(base);
+    expect(answers.calls[1]).toContain('--no-textconv');
+  });
+
+  test('keeps the paths recorded before the checks, and changes the fingerprint with the tree', async () => {
+    const context = contextWith();
+    expect(await recordChanges(context, slot)).toEqual({ ok: true, value: undefined });
+    const written = Written.parse(
+      JSON.parse(await readFile(join(root, 'runs', run, 'changes.json'), 'utf8')),
+    );
+    expect(written.files[1]).toEqual({
+      path: 'keep.txt',
+      added: 2,
+      removed: 1,
+      lines: [
+        { kind: 'context', number: 1, text: 'a' },
+        { kind: 'remove', number: 2, text: 'b' },
+        { kind: 'add', number: 2, text: 'B' },
+        { kind: 'add', number: 3, text: 'c' },
+      ],
+    });
+    const later = `${diff}diff --git a/built.js b/built.js\nnew file mode 100644\n--- /dev/null\n+++ b/built.js\n@@ -0,0 +1 @@\n+out\n`;
+    const before = await treeOf(context)(slot, signal);
+    const after = await treeOf(contextWith({ git: gitWith({ diff: ok(later) }).git }))(
+      slot,
+      signal,
+    );
+    expect(after.ok && after.value.recorded).toEqual(['gone.txt', 'keep.txt', 'café menu.txt']);
+    expect(after.ok && after.value.changed).toContain('built.js');
+    expect(before.ok && after.ok && before.value.fingerprint).not.toEqual(
+      after.ok && after.value.fingerprint,
+    );
+  });
+
+  test('refuses a changes file that is not the shape it wrote', async () => {
+    const other = '0195f0a0-0000-7000-8000-0000000000a3';
+    await mkdir(join(root, 'runs', other), { recursive: true });
+    await writeFile(join(root, 'runs', other, 'changes.json'), '{"files": "all"}');
+    const tree = await treeOf(contextWith())({ path: join(root, 'slots', other), base }, signal);
+    expect(tree).toMatchObject({ ok: false, error: { code: 'error_changes_unreadable' } });
+  });
+
+  test('passes a git failure on as one to retry', async () => {
+    const failed = problem(runtimeErrors, 'error_git_failed', { operation: 'diff', target: '.' });
+    const tree = await treeOf(contextWith({ git: gitWith({ diff: err(failed) }).git }))(
+      slot,
+      signal,
+    );
+    expect(tree).toMatchObject({
+      ok: false,
+      error: { code: 'error_git_failed', retry: 'temporary' },
+    });
+  });
+});
+
+describe('the read port', () => {
+  const folder = { path: join(root, 'read'), base };
+
+  test('reads a file, and answers null for one the change deleted', async () => {
+    await mkdir(join(folder.path, 'src'), { recursive: true });
+    await writeFile(join(folder.path, 'src', 'kept.ts'), 'export {};\n');
+    expect(await readOf()(folder, 'src/kept.ts')).toEqual({
+      ok: true,
+      value: new TextEncoder().encode('export {};\n'),
+    });
+    expect(await readOf()(folder, 'src/deleted.ts')).toEqual({ ok: true, value: null });
+  });
+
+  test('refuses a path outside the checkout, under .git, or through a link', async () => {
+    await mkdir(join(folder.path, '.git'), { recursive: true });
+    await mkdir(join(folder.path, 'src'), { recursive: true });
+    await writeFile(join(root, 'secret.env'), 'TOKEN=1\n');
+    await symlink(join(root, 'secret.env'), join(folder.path, 'linked.env'));
+    await symlink(root, join(folder.path, 'outside'));
+    for (const path of [
+      '../secret.env',
+      '/etc/passwd',
+      '.git/config',
+      'linked.env',
+      'outside/secret.env',
+      'src',
+    ])
+      expect(await readOf()(folder, path)).toMatchObject({
+        ok: false,
+        error: { code: 'error_checkout_path_refused', retry: 'permanent' },
+      });
+  });
+});
+
+describe('the scan port', () => {
+  test('passes a clean diff of the given paths', async () => {
+    const answers = gitWith({ diff: ok(diff) });
+    expect(await scanOf(contextWith({ git: answers.git }), [])(slot, ['keep.txt'], signal)).toEqual(
+      {
+        ok: true,
+        value: undefined,
+      },
+    );
+    expect(answers.calls[1]?.slice(-2)).toEqual(['--', 'keep.txt']);
+  });
+
+  test('refuses a key shape or a stored value, naming the file and line but never the value', async () => {
+    const token = `ghp_${'a'.repeat(36)}`;
+    const leaking = `${diff}diff --git a/env.ts b/env.ts\n--- /dev/null\n+++ b/env.ts\n@@ -0,0 +1,2 @@\n+ok\n+const key = '${token}';\n`;
+    const scanned = await scanOf(contextWith({ git: gitWith({ diff: ok(leaking) }).git }), [])(
+      slot,
+      ['env.ts'],
+      signal,
+    );
+    expect(scanned).toEqual({ ok: false, error: { reason: 'secrets in env.ts:2 (github)' } });
+    const storing = `${diff}diff --git a/notes.md b/notes.md\n--- /dev/null\n+++ b/notes.md\n@@ -0,0 +1 @@\n+the password is stored-secret-value\n`;
+    const stored = await scanOf(contextWith({ git: gitWith({ diff: ok(storing) }).git }), [
+      'stored-secret-value',
+    ])(slot, ['notes.md'], signal);
+    expect(stored).toEqual({ ok: false, error: { reason: 'secrets in notes.md:1 (stored)' } });
+  });
+
+  test('refuses when the diff cannot be read', async () => {
+    const failed = problem(runtimeErrors, 'error_git_failed', { operation: 'diff', target: '.' });
+    const scanned = await scanOf(contextWith({ git: gitWith({ diff: err(failed) }).git }), [])(
+      slot,
+      ['keep.txt'],
+      signal,
+    );
+    expect(scanned).toEqual({ ok: false, error: { reason: 'unreadable' } });
+  });
+});

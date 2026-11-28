@@ -1,0 +1,134 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+import { WorkspaceFile } from '@edgar/configuration';
+import { ok, type Forge } from '@edgar/core';
+import {
+  cardPorts,
+  cardWorkflows,
+  revisePorts,
+  secretsOf,
+  type CardContext,
+} from '../../src/cards/ports';
+import { unreachableDatabase } from '../handlers/seed';
+
+const database = unreachableDatabase();
+
+afterAll(async () => {
+  await database.destroy();
+});
+
+const context: CardContext = {
+  database,
+  workspace: {
+    root: '/w',
+    file: WorkspaceFile.parse({ workspace: { name: 'team' } }),
+    projects: [],
+  },
+  environment: {},
+  settings: {
+    sessionRoot: '/srv/sessions',
+    slotsRoot: '/srv/slots',
+    mirrorsRoot: '/srv/mirrors',
+    runsRoot: '/srv/runs',
+    guardRoot: '/srv/guard',
+    cli: ['/usr/local/bin/edgar'],
+    proxyPort: 0,
+    searchPath: '/usr/bin:/bin',
+  },
+  forges: new Map<string, Forge>(),
+  git: {},
+  registryProxyUrl: 'http://127.0.0.1:7002',
+  logger: { log: () => undefined },
+};
+
+const signal = new AbortController().signal;
+
+/**
+ * Builds a forge whose every call is a test bug, with the log read given.
+ * @param log The forge's log read, or none.
+ * @returns The forge.
+ */
+function forgeWith(log: Forge['log']): Forge {
+  const unused = async (): Promise<never> => {
+    throw new Error('the test called an unused forge call');
+  };
+  const forge: Forge = {
+    head: unused,
+    branch: unused,
+    commit: unused,
+    pull: unused,
+    findPull: unused,
+    openDraft: unused,
+    checks: unused,
+    rerun: unused,
+    ready: unused,
+  };
+  return log === undefined ? forge : { ...forge, log };
+}
+
+describe('the card ports', () => {
+  test('builds the card.to-pr, card.revise and card.answer workflows from what the worker holds', () => {
+    const workflows = cardWorkflows(context);
+    expect(workflows.ok && workflows.value.map((workflow) => workflow.name)).toEqual([
+      'card.to-pr',
+      'card.revise',
+      'card.answer',
+    ]);
+  });
+
+  test("reads a failing check's log through the one forge that reads logs", async () => {
+    const asked: string[] = [];
+    const forge = forgeWith(async (repository, check) => {
+      asked.push(`${repository} ${check}`);
+      return ok('lint failed');
+    });
+    const ports = revisePorts({ ...context, forges: new Map([['github', forge]]) });
+    const check = { id: '4003', name: 'lint', verdict: 'failed' } as const;
+    expect(await ports.logTail('octo/web', check, signal)).toEqual(ok('lint failed'));
+    expect(asked).toEqual(['octo/web 4003']);
+  });
+
+  test('refuses a log read when no forge reads logs', async () => {
+    const ports = revisePorts({ ...context, forges: new Map([['github', forgeWith(undefined)]]) });
+    const check = { id: '4003', name: 'lint', verdict: 'failed' } as const;
+    expect(await ports.logTail('octo/web', check, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_forge_unresolved', retry: 'permanent', progress: 'not_sent' },
+    });
+  });
+
+  test('reads the run limits from [limits], with the defaults when it is absent', () => {
+    expect(cardPorts(context).limits).toEqual({
+      maxAttempts: 3,
+      maxRepairs: 3,
+      ciWaitMinutes: 30,
+      prsPerHour: 10,
+      prsPerDay: 40,
+      reviewPasses: 3,
+    });
+    const file = WorkspaceFile.parse({
+      workspace: { name: 'team' },
+      limits: { prs_per_hour: 2, review_passes: 5, ci_wait_minutes: 45 },
+    });
+    const limited = cardPorts({ ...context, workspace: { ...context.workspace, file } });
+    expect(limited.limits).toMatchObject({ prsPerHour: 2, reviewPasses: 5, ciWaitMinutes: 45 });
+  });
+
+  test('hands the forges through and tells the time', () => {
+    const ports = cardPorts(context);
+    expect(ports.forges).toBe(context.forges);
+    expect(ports.now()).toBeInstanceOf(Date);
+  });
+
+  test('scans for the values of secret variables only', () => {
+    expect(
+      secretsOf({
+        GITHUB_TOKEN: 'ghs-123456789',
+        EDGAR_APPLICATION_DATABASE_URL: 'postgres://user:pass@host/edgar',
+        ANTHROPIC_API_KEY: 'sk-ant-123',
+        EMPTY_SECRET: '',
+        EDGAR_SESSION_PATH: '/usr/local/bin',
+        UNSET_TOKEN: undefined,
+      }),
+    ).toEqual(['ghs-123456789', 'postgres://user:pass@host/edgar', 'sk-ant-123']);
+  });
+});

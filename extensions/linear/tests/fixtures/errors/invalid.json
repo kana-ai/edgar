@@ -1,0 +1,28 @@
+{
+  "status": 400,
+  "headers": {
+    "content-type": "application/json; charset=utf-8"
+  },
+  "body": {
+    "errors": [
+      {
+        "message": "Cannot query field \"notAField\" on type \"Issue\".",
+        "locations": [
+          {
+            "line": 1,
+            "column": 20
+          }
+        ],
+        "extensions": {
+          "http": {
+            "status": 400,
+            "headers": {}
+          },
+          "code": "GRAPHQL_VALIDATION_FAILED",
+          "type": "graphql error",
+          "userError": true
+        }
+      }
+    ]
+  }
+}

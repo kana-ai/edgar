@@ -1,0 +1,108 @@
+import {
+  err,
+  ok,
+  operationId,
+  problem,
+  upstreamId,
+  type CallFailure,
+  type OwedWrite as TrackerWrite,
+  type Slot,
+  type Tracker,
+} from '@edgar/core';
+import type { OwedTarget, OwedWrite } from '../delivery/owed';
+import { errors } from '../error';
+import { unroutableWrite } from '../workflows/builtin';
+import type { FeedSettings } from './sync';
+
+/** The tracker a feed names when it writes back nowhere; it is never a mount. */
+const noTracker = 'none';
+
+/**
+ * The failure of an owed write whose card, slot or value a tracker cannot take.
+ * @param write The owed write.
+ * @returns A permanent, unsent failure naming its slot and card.
+ */
+function unwritable(write: OwedWrite): CallFailure {
+  const found = problem(errors, 'error_owed_unwritable', {
+    slot: write.slot,
+    target: write.target,
+  });
+  return { ...found, retry: 'permanent', progress: 'not_sent' };
+}
+
+const fixedSlots: ReadonlySet<string> = new Set(['status', 'labels', 'reaction:seen', 'assignee']);
+
+/** How far before a row was first owed a read-back starts, so a worker clock ahead of the tracker's misses nothing. */
+const clockMarginMilliseconds = 5 * 60 * 1000;
+
+/**
+ * Checks a slot name against the slots a tracker writes.
+ * @param slot The owed write's slot.
+ * @returns Whether it is status, labels, reaction:seen, assignee, or a comment with an id, such as reply:<comment id>.
+ */
+function isSlot(slot: string): slot is Slot {
+  return fixedSlots.has(slot) || /^comment:[A-Za-z0-9_:-]{1,300}$/.test(slot);
+}
+
+/**
+ * The time a read-back starts: when the row was first owed, read from its uuidv7 id, less a clock margin; no version of it was queued earlier, so a read-back from then misses nothing.
+ * @param id The owed write's row id.
+ * @returns The time in its first 48 bits, less the margin.
+ */
+function owedSince(id: string): Date {
+  return new Date(
+    Number.parseInt(id.replaceAll('-', '').slice(0, 12), 16) - clockMarginMilliseconds,
+  );
+}
+
+/**
+ * Turns a claimed owed write into the write a tracker takes, with the operation id derived from its row and version, and the comment a reply answers.
+ * @param write The claimed owed write.
+ * @returns The tracker write, or undefined when its card, slot or text value does not fit.
+ */
+function trackerWrite(write: OwedWrite): TrackerWrite | undefined {
+  const target = upstreamId.safeParse(write.target);
+  if (!target.success || !isSlot(write.slot) || typeof write.desired !== 'string') return undefined;
+  return {
+    operationId: operationId(write.id, write.version),
+    target: target.data,
+    slot: write.slot,
+    desired: write.desired,
+    queuedAt: owedSince(write.id),
+    ...(write.parentId === undefined ? {} : { parentId: write.parentId }),
+  };
+}
+
+/**
+ * The mounts feeds write back to, built in this one place from their settings.
+ * @param settings The settings of the feeds.
+ * @returns Each tracker mount once, leaving out "none".
+ */
+export function trackerMounts(settings: readonly FeedSettings[]): ReadonlySet<string> {
+  return new Set(settings.map((entry) => entry.tracker).filter((mount) => mount !== noTracker));
+}
+
+/**
+ * Adapts trackers to the owed-write target, so write-back goes through the one drain: each card is the row's target, a possibly sent row is read back before any resend, and a resend keeps its operation id.
+ * @param built The trackers by mount id; a team tracker's caller passes it only the writes Edgar may make there; a "none" mount is left out.
+ * @returns The owed-write target.
+ */
+export function trackerTarget(built: ReadonlyMap<string, Tracker>): OwedTarget {
+  const trackers = new Map([...built].filter(([mount]) => mount !== noTracker));
+  return {
+    find: async (write, signal) => {
+      const tracker = trackers.get(write.extension);
+      if (tracker === undefined) return err(unroutableWrite(write));
+      const operation = trackerWrite(write);
+      return operation === undefined ? err(unwritable(write)) : tracker.find(operation, signal);
+    },
+    write: async (write, signal) => {
+      const tracker = trackers.get(write.extension);
+      if (tracker === undefined) return err(unroutableWrite(write));
+      const operation = trackerWrite(write);
+      if (operation === undefined) return err(unwritable(write));
+      const written = await tracker.write(operation, signal);
+      return written.ok ? ok(undefined) : err(written.error);
+    },
+  };
+}

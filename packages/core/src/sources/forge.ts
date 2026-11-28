@@ -1,0 +1,109 @@
+import type { ProviderError } from '../errors/provider';
+import type { Result } from '../result/value';
+
+/** A repository on a forge, as "owner/name". */
+export type RepositoryName = `${string}/${string}`;
+
+/** One file of a commit: its path inside the repository and its new bytes, or null to delete it. */
+export interface CommitFile {
+  readonly path: string;
+  readonly contents: Uint8Array | null;
+}
+
+/** A commit Edgar asks the forge to make on a branch, refused when the branch moved since `expectedHead`. */
+export interface CommitRequest {
+  readonly repository: RepositoryName;
+  readonly branch: string;
+  readonly expectedHead: string;
+  readonly message: string;
+  readonly files: readonly CommitFile[];
+}
+
+/** A pull request as the forge reports it. */
+export interface PullRequest {
+  readonly number: number;
+  readonly url: string;
+  readonly head: string;
+  readonly headSha: string;
+  readonly draft: boolean;
+  readonly state: 'open' | 'closed' | 'merged';
+}
+
+/** What Edgar asks the forge to open: always a draft, from a branch Edgar pushed, into the base branch. */
+export interface DraftRequest {
+  readonly repository: RepositoryName;
+  readonly head: string;
+  readonly base: string;
+  readonly title: string;
+  readonly body: string;
+}
+
+/** A check's verdict; a check with no conclusion yet is pending, and one the forge could not report is unavailable, never passed. */
+export type CheckVerdict = 'passed' | 'failed' | 'pending' | 'unavailable';
+
+/** One check run on a commit. */
+export interface CheckRun {
+  readonly id: string;
+  readonly name: string;
+  readonly verdict: CheckVerdict;
+}
+
+/** Pushes, opens draft pull requests and reads checks; Edgar never merges; a person always does. */
+export interface Forge {
+  /** The commit a branch points at, or undefined when there is no such branch; how a lost answer is looked up. */
+  readonly head: (
+    repository: RepositoryName,
+    branch: string,
+    signal: AbortSignal,
+  ) => Promise<Result<string | undefined, ProviderError>>;
+  /** Creates a branch at a commit; an existing branch at that commit is success, at another commit a conflict. */
+  readonly branch: (
+    repository: RepositoryName,
+    branch: string,
+    sha: string,
+    signal: AbortSignal,
+  ) => Promise<Result<void, ProviderError>>;
+  /** Commits files on a branch with the expected head; a moved branch is a conflict. */
+  readonly commit: (
+    request: CommitRequest,
+    signal: AbortSignal,
+  ) => Promise<Result<{ readonly sha: string }, ProviderError>>;
+  /** A pull request by number, with its state on the forge's own word: merged only when the forge says it was merged. */
+  readonly pull: (
+    repository: RepositoryName,
+    pull: number,
+    signal: AbortSignal,
+  ) => Promise<Result<PullRequest, ProviderError>>;
+  /** The open pull request from a head branch, so a retry after a crash opens no second one. */
+  readonly findPull: (
+    repository: RepositoryName,
+    head: string,
+    signal: AbortSignal,
+  ) => Promise<Result<PullRequest | undefined, ProviderError>>;
+  readonly openDraft: (
+    request: DraftRequest,
+    signal: AbortSignal,
+  ) => Promise<Result<PullRequest, ProviderError>>;
+  readonly checks: (
+    repository: RepositoryName,
+    sha: string,
+    signal: AbortSignal,
+  ) => Promise<Result<readonly CheckRun[], ProviderError>>;
+  readonly rerun: (
+    repository: RepositoryName,
+    check: string,
+    signal: AbortSignal,
+  ) => Promise<Result<void, ProviderError>>;
+  /** The text a check run reports about itself, such as its failing lines; optional, since not every forge serves it. */
+  readonly log?: (
+    repository: RepositoryName,
+    check: string,
+    signal: AbortSignal,
+  ) => Promise<Result<string, ProviderError>>;
+  /** Marks a draft ready for review; a pull request already ready is success. */
+  readonly ready: (
+    repository: RepositoryName,
+    pull: number,
+    signal: AbortSignal,
+  ) => Promise<Result<void, ProviderError>>;
+}

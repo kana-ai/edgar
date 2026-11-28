@@ -1,0 +1,472 @@
+import type { AgentDefinition, Registry, SkillCatalog } from '@edgar/agents';
+import {
+  err,
+  ok,
+  problem,
+  type ExtensionMount,
+  type Problem,
+  type ProviderError,
+  type Result,
+  type RunId,
+} from '@edgar/core';
+import type { AgentPort, AgentRequest, OpenedSession } from '@edgar/engine';
+import {
+  buildPrefix,
+  redactor,
+  runtimeOf,
+  type Asker,
+  type PermissionPolicy,
+  type Repository,
+  type Runtime,
+  type RuntimeAdapter,
+  type RuntimeName,
+  type SessionHandle,
+  type SessionSpec,
+  type Slots,
+} from '@edgar/runtime';
+import { join } from 'node:path';
+import { errors } from '../error';
+import type { Logger } from '../process/logger';
+import { accessOf, askerOf, openGuard, policyOf, type Listen } from './guard';
+import { runtimeHost, type HostDependencies } from './host';
+import type { ModelProxy } from './proxy';
+
+/**
+ * Turns an agent's model alias into the model id the vendor's CLI sends, so the proxy's exact model check and the price lookup see the same name the call carries.
+ * shortcut: only the two Anthropic aliases agents use today; move this to a model catalog beside the prices when another vendor needs aliases.
+ * @param alias The agent's model, an alias or already an id.
+ * @returns The model id.
+ */
+export function modelOf(alias: string): string {
+  return modelIds.get(alias) ?? alias;
+}
+
+const modelIds: ReadonlyMap<string, string> = new Map([
+  ['opus', 'claude-opus-5-5'],
+  ['sonnet', 'claude-sonnet-5-5'],
+  ['fable', 'claude-fable-5-2'],
+  ['haiku', 'claude-haiku-5-5'],
+]);
+
+/** What the agent port is built from; every outside effect is injected. */
+export interface PortDependencies {
+  readonly registry: Registry;
+  readonly mounts: readonly ExtensionMount[];
+  readonly edgar: RuntimeAdapter;
+  readonly slots: Pick<Slots, 'create'>;
+  readonly repositoryOf: (
+    runId: RunId,
+  ) => Promise<
+    Result<
+      { readonly repository: Repository; readonly base?: string; readonly project: string },
+      Problem
+    >
+  >;
+  readonly listen: Listen;
+  readonly reviewer: ReviewerFactory | undefined;
+  readonly guardRoot: string;
+  readonly share: (socket: string) => Result<void, string>;
+  readonly proxy: Omit<ModelProxy, 'stop'>;
+  readonly host: Omit<HostDependencies, 'proxy'>;
+  readonly workspace: Readonly<Record<string, string>>;
+  readonly runsRoot: string;
+  readonly logger: Logger;
+}
+
+/** One session's reviewer of guard asks, and its dispose, which ends what it holds such as its own proxy token. */
+interface SessionReviewer {
+  readonly ask: Asker;
+  readonly dispose: () => Promise<void>;
+}
+
+/** Builds the reviewer of one session from its request. */
+export type ReviewerFactory = (request: AgentRequest) => SessionReviewer;
+
+/** The agent port and a dispose that closes every session still open. */
+export interface SessionPort {
+  readonly port: AgentPort;
+  readonly dispose: () => Promise<void>;
+}
+
+/** The port's own state: each runtime built once, and the sessions still open. */
+interface PortState {
+  readonly runtimes: Map<RuntimeName, Runtime>;
+  readonly live: Set<SessionHandle>;
+}
+
+/** What a session is opened from once its agent, runtime, slot and project are known. */
+interface Prepared {
+  readonly request: AgentRequest;
+  readonly definition: AgentDefinition;
+  readonly runtime: Runtime;
+  readonly slot: string;
+  readonly project: string;
+}
+
+/**
+ * Turns a problem found before any session started into the port's failure.
+ * @param cause The problem.
+ * @param operation The step of opening that failed.
+ * @param target What it failed on.
+ * @returns The permanent, unsent failure.
+ */
+function refused(cause: Problem, operation: string, target: string): ProviderError {
+  return {
+    ...cause,
+    retry: 'permanent',
+    progress: 'not_sent',
+    provider: 'edgard',
+    operation,
+    vendorCode: undefined,
+    target,
+    cause: undefined,
+  };
+}
+
+/**
+ * Picks an agent's runtime: the mounted adapter of that name, else the built-in one for `edgar`; each is built once on its host.
+ * @param dependencies The mounts, the built-in runtime and the host.
+ * @param runtimes The runtimes built so far.
+ * @param definition The agent.
+ * @returns The runtime, or `error_session_runtime_missing` or the adapter's refusal.
+ */
+function runtimeFor(
+  dependencies: PortDependencies,
+  runtimes: Map<RuntimeName, Runtime>,
+  definition: AgentDefinition,
+): Result<Runtime, ProviderError> {
+  const name = definition.frontmatter.runtime;
+  const built = runtimes.get(name);
+  if (built !== undefined) return ok(built);
+  const mounted = dependencies.mounts.flatMap((mount) => {
+    const adapter = runtimeOf(mount.runtime);
+    return adapter.ok && adapter.value.name === name ? [adapter.value] : [];
+  });
+  const adapter = mounted[0] ?? (name === 'edgar' ? dependencies.edgar : undefined);
+  if (adapter === undefined)
+    return err(
+      refused(
+        problem(errors, 'error_session_runtime_missing', {
+          agent: definition.frontmatter.name,
+          runtime: name,
+        }),
+        'runtime',
+        name,
+      ),
+    );
+  const created = adapter.create(
+    runtimeHost({ ...dependencies.host, proxy: dependencies.proxy }, name),
+  );
+  if (!created.ok) return err(refused(created.error, 'runtime', name));
+  runtimes.set(name, created.value);
+  return ok(created.value);
+}
+
+/**
+ * Borrows the run's slot, at the repository and base commit the workflow chose; the run owns the slot, so a failed open leaves it.
+ * @param dependencies The repository resolver and the slots.
+ * @param runId The run.
+ * @returns The slot path and the run's project, or why the slot could not be made.
+ */
+async function slotFor(
+  dependencies: PortDependencies,
+  runId: RunId,
+): Promise<Result<{ readonly path: string; readonly project: string }, ProviderError>> {
+  const target = await dependencies.repositoryOf(runId);
+  if (!target.ok) return err(refused(target.error, 'slot', runId));
+  const { repository, base, project } = target.value;
+  const slot = await dependencies.slots.create(runId, repository, base);
+  return slot.ok
+    ? ok({ path: slot.value.path, project })
+    : err(refused(slot.error, 'slot', repository.name));
+}
+
+/**
+ * The folder in a slot's session home that holds the copies of the session's skills.
+ * @param slot The slot.
+ * @returns The folder.
+ */
+function skillsFolder(slot: string): string {
+  return join(slot, '.git', 'edgar-home', 'skills');
+}
+
+/**
+ * Picks the skills an agent names from the registry.
+ * @param registry The registry.
+ * @param definition The agent.
+ * @returns The agent's skills.
+ */
+function skillsOf(registry: Registry, definition: AgentDefinition): SkillCatalog {
+  return registry.skills.filter((skill) => definition.frontmatter.skills.includes(skill.name));
+}
+
+/**
+ * Copies an agent's skills, each whole folder, into its slot's session home before the session starts, one at a time, so the session can read each SKILL.md and the files beside it; each copy replaces the last. A skill the agent names that the registry does not hold refuses the session before any copy, so it never starts without a guide its instructions name.
+ * @param registry The registry.
+ * @param definition The agent.
+ * @param slot The slot.
+ * @returns Nothing, or `error_session_skill_missing`, or the first copy that failed.
+ */
+async function placeSkills(
+  registry: Registry,
+  definition: AgentDefinition,
+  slot: string,
+): Promise<Result<void, ProviderError>> {
+  const skills = skillsOf(registry, definition);
+  const held = new Set<string>(skills.map((skill) => skill.name));
+  const missing = definition.frontmatter.skills.filter((name) => !held.has(name)).join(', ');
+  if (missing !== '')
+    return err(
+      refused(
+        problem(errors, 'error_session_skill_missing', {
+          agent: definition.frontmatter.name,
+          skills: missing,
+        }),
+        'skills',
+        missing,
+      ),
+    );
+  const folder = skillsFolder(slot);
+  for (const skill of skills) {
+    const copied = await skill.copy(folder);
+    if (!copied.ok) return err(refused(copied.error, 'skills', skill.name));
+  }
+  return ok(undefined);
+}
+
+/**
+ * Builds what a runtime needs to start a session; each skill is listed with the path of its copy in the slot.
+ * @param dependencies The registry and workspace facts.
+ * @param prepared The request, the agent and the slot.
+ * @param guard The session's guard socket and policy.
+ * @returns The spec.
+ */
+function specOf(
+  dependencies: PortDependencies,
+  prepared: Prepared,
+  guard: { readonly socket: string; readonly policy: PermissionPolicy },
+): SessionSpec {
+  const { request, definition } = prepared;
+  const front = definition.frontmatter;
+  const folder = skillsFolder(prepared.slot);
+  const skills = skillsOf(dependencies.registry, definition).map((skill) => ({
+    name: skill.name,
+    description: skill.description,
+    path: join(folder, skill.name),
+  }));
+  return {
+    sessionId: request.sessionId,
+    runId: request.runId,
+    stepId: request.stepId,
+    parent: null,
+    agent: {
+      name: front.name,
+      model: modelOf(front.model),
+      ...(front.effort === undefined ? {} : { effort: front.effort }),
+      definitionSha256: definition.definitionSha256,
+    },
+    access: accessOf(front.tools),
+    prefix: buildPrefix({
+      instructions: definition.instructions,
+      skills,
+      tools: front.tools,
+      facts: dependencies.workspace,
+    }),
+    tools: front.tools,
+    policy: guard.policy,
+    slot: prepared.slot,
+    project: prepared.project,
+    guardSocket: guard.socket,
+    budget: { sessionCapMicroUsd: request.capMicroUsd, runCapMicroUsd: null },
+    deadline: request.deadline,
+    resume: request.resume,
+  };
+}
+
+/**
+ * Wraps a started session so disposing it disposes the session, then the guard, then revokes the token, once.
+ * @param session The runtime's session.
+ * @param close Stops the guard and revokes the token.
+ * @param live The sessions still open.
+ * @returns The handle the engine holds.
+ */
+function closing(
+  session: SessionHandle,
+  close: () => Promise<void>,
+  live: Set<SessionHandle>,
+): SessionHandle {
+  let closed: Promise<void> | undefined;
+  const dispose = async (): Promise<void> => {
+    await session[Symbol.asyncDispose]();
+    await close();
+    live.delete(handle);
+  };
+  const handle: SessionHandle = {
+    id: session.id,
+    turn: (input, signal) => session.turn(input, signal),
+    [Symbol.asyncDispose]: async () => {
+      closed ??= dispose();
+      await closed;
+    },
+  };
+  live.add(handle);
+  return handle;
+}
+
+/**
+ * Opens a session's guard on a socket of its own in the guard folder, never in the slot or the session's home, where a session could swap it for a fake guard; the name is new on each open, so a socket a crash left never blocks a resume, and the socket is shared with the agent user only after it is bound, since the folder guards it.
+ * @param dependencies The session root, the guard starter, the reviewer and the logger.
+ * @param sessionId The session.
+ * @param policy The session's permission policy.
+ * @returns The socket and a stop, or `error_session_guard_unavailable`.
+ */
+async function guardFor(
+  dependencies: PortDependencies,
+  sessionId: string,
+  policy: PermissionPolicy,
+  ask: Asker,
+): Promise<Result<{ readonly socket: string; readonly stop: () => Promise<void> }, ProviderError>> {
+  const { logger } = dependencies;
+  const name = `${sessionId}.${crypto.randomUUID().slice(0, 8)}.sock`;
+  const socket = join(dependencies.guardRoot, name);
+  const guard = openGuard(dependencies.listen, { socket, policy, ask, logger, sessionId });
+  if (!guard.ok) return err(refused(guard.error, 'guard', socket));
+  const stop = async (): Promise<void> => {
+    await guard.value[Symbol.asyncDispose]();
+  };
+  const shared = dependencies.share(socket);
+  if (shared.ok) return ok({ socket, stop });
+  await stop();
+  const reason = `it could not be shared with the agent user: ${shared.error}`;
+  return err(
+    refused(
+      problem(errors, 'error_session_guard_unavailable', { socket, reason }),
+      'guard',
+      socket,
+    ),
+  );
+}
+
+/**
+ * Opens the session's guard and proxy token and starts the runtime; a failure stops what was made, newest first.
+ * @param dependencies The port's dependencies.
+ * @param state The open sessions.
+ * @param prepared The request, the agent, the runtime and the slot.
+ * @param signal Cancels the start.
+ * @returns The opened session, or the first failure.
+ */
+async function startSession(
+  dependencies: PortDependencies,
+  state: PortState,
+  prepared: Prepared,
+  signal: AbortSignal,
+): Promise<Result<OpenedSession, ProviderError>> {
+  const { request, definition, runtime } = prepared;
+  const { proxy } = dependencies;
+  const front = definition.frontmatter;
+  const policy = policyOf(front.tools);
+  const reviewer = dependencies.reviewer?.(request);
+  const ask = askerOf(reviewer?.ask, dependencies.logger, request.sessionId);
+  const guard = await guardFor(dependencies, request.sessionId, policy, ask);
+  if (!guard.ok) {
+    await reviewer?.dispose();
+    return guard;
+  }
+  const { socket, stop: stopListening } = guard.value;
+  const stopGuard = async (): Promise<void> => {
+    await stopListening();
+    await reviewer?.dispose();
+  };
+  const { runId, sessionId, capMicroUsd, record } = request;
+  const model = modelOf(front.model);
+  const token = await proxy.register({ runId, sessionId, model, capMicroUsd, record });
+  if (!token.ok) {
+    await stopGuard();
+    return err(refused(token.error, 'proxy', sessionId));
+  }
+  const spec = specOf(dependencies, prepared, { socket, policy });
+  const started = await runtime.start(spec, signal);
+  if (!started.ok) {
+    proxy.revoke(token.value);
+    await stopGuard();
+    return started;
+  }
+  const close = async (): Promise<void> => {
+    await stopGuard();
+    proxy.revoke(token.value);
+  };
+  return ok({
+    runtime: runtime.name,
+    resumes: runtime.capabilities.resume,
+    model,
+    prefixSha256: spec.prefix.sha256,
+    definitionSha256: definition.definitionSha256,
+    handle: closing(started.value, close, state.live),
+    runFolder: join(dependencies.runsRoot, runId),
+    redact: (value) => redactor([...proxy.secrets(), token.value])(value),
+  });
+}
+
+/**
+ * Opens one agent session: the agent's definition, its runtime, the run's slot and the copies of its skills, then the guard, the proxy token and the runtime session.
+ * @param dependencies The port's dependencies.
+ * @param state The runtimes built and the open sessions.
+ * @param request The step's request.
+ * @param signal Cancels the start.
+ * @returns The opened session, or the first failure, with what it made stopped.
+ */
+async function open(
+  dependencies: PortDependencies,
+  state: PortState,
+  request: AgentRequest,
+  signal: AbortSignal,
+): Promise<Result<OpenedSession, ProviderError>> {
+  const definition = dependencies.registry.agents.find(
+    (agent) => agent.frontmatter.name === request.agent,
+  );
+  if (definition === undefined)
+    return err(
+      refused(
+        problem(errors, 'error_session_agent_unknown', { agent: request.agent }),
+        'agent',
+        request.agent,
+      ),
+    );
+  const runtime = runtimeFor(dependencies, state.runtimes, definition);
+  if (!runtime.ok) return runtime;
+  const slot = await slotFor(dependencies, request.runId);
+  if (!slot.ok) return slot;
+  const placed = await placeSkills(dependencies.registry, definition, slot.value.path);
+  if (!placed.ok) return placed;
+  return startSession(
+    dependencies,
+    state,
+    {
+      request,
+      definition,
+      runtime: runtime.value,
+      slot: slot.value.path,
+      project: slot.value.project,
+    },
+    signal,
+  );
+}
+
+/**
+ * Builds the host side of agent sessions: each engine agent step becomes a guarded, sandboxed runtime session with its own proxy token.
+ * @param dependencies The registry, mounts, built-in runtime, slots, repository resolver, guard, reviewer, proxy, host, workspace facts, runs folder and logger.
+ * @returns The port, and a dispose that closes every session still open.
+ */
+export function createAgentPort(dependencies: PortDependencies): SessionPort {
+  const state: PortState = { runtimes: new Map(), live: new Set() };
+  return {
+    port: { open: (request, signal) => open(dependencies, state, request, signal) },
+    dispose: async () => {
+      await Promise.all(
+        [...state.live].map(async (handle) => {
+          await handle[Symbol.asyncDispose]();
+        }),
+      );
+    },
+  };
+}

@@ -1,0 +1,181 @@
+import {
+  err,
+  ok,
+  problem,
+  type CallFailure,
+  type Notice,
+  type Notifier,
+  type QuestionUpdate,
+  type Result,
+  type RunId,
+} from '@edgar/core';
+import { read, type Database, type DatabaseTransaction } from '@edgar/database';
+import { z } from 'zod';
+import { defaultRetryPolicy } from '../budget/budget';
+import { errors } from '../error';
+import { enqueue, type OutboxMessage, type OutboxSent } from './outbox';
+
+/** The outbox subscriber that posts notices for people through the notifier extension. */
+export const notifierSubscriber = 'notifier';
+
+/** A notice as a run queues it; an update names its question by the question's dedupe key, since only the question's post learns the thread. */
+export type QueuedNotice =
+  | Extract<Notice, { readonly kind: 'pulls_ready' | 'review_done' | 'question' }>
+  | {
+      readonly kind: 'question_update';
+      readonly question: string;
+      readonly update: QuestionUpdate;
+    };
+
+/**
+ * Keeps a parsed value as it is, so an optional field comes out as a key that may hold undefined.
+ * @param value The parsed value.
+ * @returns The same value.
+ */
+function same<T>(value: T): T {
+  return value;
+}
+
+const card = z.strictObject({
+  id: z.string(),
+  url: z.string().optional().transform(same),
+  title: z.string(),
+  source: z.string().optional().transform(same),
+});
+const person = z.strictObject({ name: z.string(), email: z.string().optional().transform(same) });
+const pull = z.strictObject({
+  repository: z.templateLiteral([z.string(), '/', z.string()]),
+  number: z.int(),
+  url: z.string(),
+  title: z.string(),
+});
+const risk = z.strictObject({
+  level: z.enum(['low', 'moderate', 'high']).optional().transform(same),
+  reasons: z.array(z.string()),
+  notices: z.array(z.string()),
+});
+const announced = {
+  card: card.optional().transform(same),
+  summary: z.string(),
+  behalf: person.optional().transform(same),
+  pulls: z.array(pull),
+  risk: risk.optional().transform(same),
+};
+const update = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('asked_again'),
+    question: z.string(),
+    by: person.optional().transform(same),
+  }),
+  z.strictObject({ kind: z.literal('answered'), by: person }),
+  z.strictObject({ kind: z.literal('taken'), by: person }),
+  z.strictObject({
+    kind: z.literal('ended'),
+    outcome: z.enum(['closed', 'cancelled', 'duplicate', 'deleted']),
+  }),
+  z.strictObject({ kind: z.literal('moved_on') }),
+]);
+const queuedNotice: z.ZodType<QueuedNotice> = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('pulls_ready'),
+    change: z
+      .enum(['bug_fix', 'improvement', 'security_fix', 'performance_fix'])
+      .optional()
+      .transform(same),
+    source: z.string().optional().transform(same),
+    ...announced,
+  }),
+  z.strictObject({ kind: z.literal('review_done'), ...announced }),
+  z.strictObject({ kind: z.literal('question'), card, question: z.string() }),
+  z.strictObject({ kind: z.literal('question_update'), question: z.string(), update }),
+]);
+
+/**
+ * Queues a notice in the transaction of the fact behind it; a repeat of the same dedupe key is kept once.
+ * @param open The caller's transaction.
+ * @param queued The run it belongs to, its dedupe key and the notice.
+ * @returns Once the notice is stored.
+ */
+export async function enqueueNotice(
+  open: DatabaseTransaction,
+  queued: {
+    readonly runId: RunId | null;
+    readonly dedupeKey: string;
+    readonly notice: QueuedNotice;
+  },
+): Promise<void> {
+  await enqueue(open, {
+    subscriber: notifierSubscriber,
+    runId: queued.runId,
+    dedupeKey: queued.dedupeKey,
+    payload: z.json().parse(JSON.parse(JSON.stringify(queued.notice))),
+    maxAttempts: defaultRetryPolicy.attempts,
+  });
+}
+
+/**
+ * A permanent failure of a notice nothing can be sent for.
+ * @param failure Why, as an engine problem.
+ * @returns The call failure.
+ */
+function unsendable(failure: ReturnType<typeof problem>): CallFailure {
+  return { ...failure, retry: 'permanent', progress: 'not_sent' };
+}
+
+/**
+ * Turns a queued notice into the one the notifier posts: an update gets the thread its question's post opened.
+ * @param database The typed database.
+ * @param queued The queued notice.
+ * @returns The notice, error_notice_thread_missing when the question has no thread, or the database failure.
+ */
+async function noticeOf(
+  database: Database,
+  queued: QueuedNotice,
+): Promise<Result<Notice, CallFailure>> {
+  if (queued.kind !== 'question_update') return ok(queued);
+  const question = await read(database, (reader) =>
+    reader
+      .selectFrom('outbox')
+      .select('thread')
+      .where('subscriber', '=', notifierSubscriber)
+      .where('dedupe_key', '=', queued.question)
+      .executeTakeFirst(),
+  );
+  if (!question.ok) return question;
+  const thread = question.value?.thread ?? null;
+  if (thread === null)
+    return err(
+      unsendable(problem(errors, 'error_notice_thread_missing', { question: queued.question })),
+    );
+  return ok({ kind: 'question_update', thread, update: queued.update });
+}
+
+/**
+ * Delivers one notice once: with no notifier it is skipped; a retried row first asks the notifier whether its operation id was already posted, so a crash between the post and the settle never posts twice.
+ * @param database The typed database.
+ * @param notifier The notifier extension, or undefined when none is mounted.
+ * @param message The claimed outbox message, whose id is the operation id.
+ * @param signal Cancels the call.
+ * @returns The thread the post opened or found, skipped, or why it failed.
+ */
+export async function deliverNotice(
+  database: Database,
+  notifier: Notifier | undefined,
+  message: OutboxMessage,
+  signal: AbortSignal,
+): Promise<Result<OutboxSent, CallFailure>> {
+  if (notifier === undefined) return ok('skipped');
+  const queued = queuedNotice.safeParse(message.payload);
+  if (!queued.success)
+    return err(unsendable(problem(errors, 'error_notice_invalid', { row: message.id })));
+  const notice = await noticeOf(database, queued.data);
+  if (!notice.ok) return notice;
+  const delivery = { operationId: message.id, notice: notice.value };
+  if (message.attempts > 1) {
+    const found = await notifier.find(delivery, signal);
+    if (!found.ok) return found;
+    if (found.value !== 'absent') return ok({ thread: found.value.thread });
+  }
+  const posted = await notifier.post(delivery, signal);
+  return posted.ok ? ok({ thread: posted.value.thread }) : posted;
+}

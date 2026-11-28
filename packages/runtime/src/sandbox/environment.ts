@@ -1,0 +1,88 @@
+import { join } from 'node:path';
+
+/** The only PATH a session sees. */
+export const sessionPath = '/usr/local/bin:/usr/bin:/bin';
+
+/** What a session's environment is built from; nothing of edgard's own environment is read. */
+export interface EnvironmentInput {
+  readonly slot: string;
+  readonly anthropicBaseUrl: string;
+  readonly openaiBaseUrl: string;
+  readonly sessionToken: string;
+  /** The registry tunnel's URL; without it the session reaches no registry. */
+  readonly registryProxyUrl?: string;
+  /** The Go module cache Edgar filled on the host for this slot; with it Go works offline. */
+  readonly goModCache?: string | undefined;
+  /** The project's cache folder, which setup steps fill and sessions read. */
+  readonly projectCache?: string | undefined;
+}
+
+/**
+ * The variables that let git read a slot: sessions run as a pool user, and git refuses a repository another user owns unless it is named safe, so the slot, and only the slot, is named safe for the command.
+ * @param slot The slot.
+ * @returns The variables.
+ */
+export function slotTrust(slot: string): Readonly<Record<string, string>> {
+  return { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: slot };
+}
+
+/**
+ * The folder in a slot's home that holds the toolchains Edgar prepared for that slot; it comes first on every session's PATH.
+ * @param slot The slot.
+ * @returns The folder.
+ */
+export function toolchainFolder(slot: string): string {
+  return join(slot, '.git', 'edgar-home', 'bin');
+}
+
+/**
+ * The variables that send package managers through the registry tunnel: HTTPS through it and the loopback model proxy around it. Go needs more than the tunnel allows, since the Go proxy serves its downloads from a storage host the tunnel refuses; so with a cache Edgar filled on the host, Go reads only that cache, verifies modules by go.sum, and uses the toolchain on PATH without switching. With no cache, Go asks the Go proxy and its checksum database only.
+ * @param proxyUrl The registry tunnel's URL.
+ * @param goModCache The Go module cache Edgar filled on the host, if any.
+ * @returns The variables.
+ */
+export function registryEnvironment(
+  proxyUrl: string,
+  goModCache?: string,
+): Readonly<Record<string, string>> {
+  const local = '127.0.0.1,localhost';
+  return {
+    HTTPS_PROXY: proxyUrl,
+    https_proxy: proxyUrl,
+    NO_PROXY: local,
+    no_proxy: local,
+    GOSUMDB: 'sum.golang.org',
+    ...(goModCache === undefined
+      ? { GOPROXY: 'https://proxy.golang.org,off', GOFLAGS: '-mod=mod' }
+      : {
+          GOMODCACHE: goModCache,
+          GOPROXY: 'off',
+          GOTOOLCHAIN: 'local',
+          GOFLAGS: '-mod=mod -buildvcs=false',
+        }),
+  };
+}
+
+/**
+ * Builds a session's environment from nothing: a fixed PATH, HOME inside the slot's git folder so it never shows in a diff, the proxy base URLs, the session token in place of every API key, the registry tunnel when there is one, and the project's cache folder as EDGAR_PROJECT_CACHE when there is one.
+ * @param input The slot, the proxy URLs, the session token and the registry tunnel's URL.
+ * @returns The variables, and no others.
+ */
+export function sessionEnvironment(input: EnvironmentInput): Readonly<Record<string, string>> {
+  return {
+    PATH: sessionPath,
+    HOME: join(input.slot, '.git', 'edgar-home'),
+    LANG: 'C.UTF-8',
+    TZ: 'UTC',
+    EDGAR_AUTOMATED: '1',
+    ANTHROPIC_BASE_URL: input.anthropicBaseUrl,
+    OPENAI_BASE_URL: input.openaiBaseUrl,
+    ANTHROPIC_API_KEY: input.sessionToken,
+    OPENAI_API_KEY: input.sessionToken,
+    ...(input.slot === '' ? {} : slotTrust(input.slot)),
+    ...(input.registryProxyUrl === undefined
+      ? {}
+      : registryEnvironment(input.registryProxyUrl, input.goModCache)),
+    ...(input.projectCache === undefined ? {} : { EDGAR_PROJECT_CACHE: input.projectCache }),
+  };
+}

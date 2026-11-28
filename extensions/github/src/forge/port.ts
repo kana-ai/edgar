@@ -1,0 +1,26 @@
+import type { Forge } from '@edgar/core';
+import { checks, log, rerun } from './checks';
+import { commit } from './commit';
+import { findPull, openDraft, pull, ready } from './pulls';
+import { branch, head } from './refs';
+import type { GithubForgeContext } from './request';
+
+/**
+ * Builds the GitHub forge: branches, commits, draft pull requests, checks and what a check reports, every name checked before a request.
+ * @param context The token and the host's fetcher.
+ * @returns The forge.
+ */
+export function githubForge(context: GithubForgeContext): Forge {
+  return {
+    head: (repository, name, signal) => head(context, repository, name, signal),
+    branch: (repository, name, sha, signal) => branch(context, repository, name, sha, signal),
+    commit: (request, signal) => commit(context, request, signal),
+    pull: (repository, number, signal) => pull(context, repository, number, signal),
+    findPull: (repository, name, signal) => findPull(context, repository, name, signal),
+    openDraft: (request, signal) => openDraft(context, request, signal),
+    checks: (repository, sha, signal) => checks(context, repository, sha, signal),
+    rerun: (repository, check, signal) => rerun(context, repository, check, signal),
+    log: (repository, check, signal) => log(context, repository, check, signal),
+    ready: (repository, number, signal) => ready(context, repository, number, signal),
+  };
+}

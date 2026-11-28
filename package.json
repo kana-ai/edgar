@@ -1,0 +1,90 @@
+{
+  "name": "@edgar/platform",
+  "private": true,
+  "homepage": "https://github.com/kana-ai/edgar#readme",
+  "bugs": "https://github.com/kana-ai/edgar/issues",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kana-ai/edgar.git"
+  },
+  "workspaces": {
+    "packages": [
+      "apps/*",
+      "packages/*",
+      "extensions/*",
+      "tools/*"
+    ],
+    "catalog": {
+      "@anthropic-ai/claude-agent-sdk": "0.3.332",
+      "@base-ui/react": "1.9.0",
+      "@fontsource/inter": "5.3.0",
+      "@fontsource/jetbrains-mono": "5.3.0",
+      "@happy-dom/global-registrator": "21.0.4",
+      "@hugeicons/core-free-icons": "4.4.0",
+      "@hugeicons/react": "1.1.10",
+      "@storybook/addon-a11y": "10.6.7",
+      "@storybook/addon-docs": "10.6.7",
+      "@storybook/addon-links": "10.6.7",
+      "@storybook/addon-vitest": "10.6.7",
+      "@storybook/react-vite": "10.6.7",
+      "@tailwindcss/postcss": "4.3.5",
+      "@tailwindcss/vite": "4.3.5",
+      "@testing-library/dom": "10.4.2",
+      "@testing-library/jest-dom": "8.0.0",
+      "@testing-library/react": "16.3.3",
+      "@types/bun": "1.4.5",
+      "@types/node": "26.6.11",
+      "@types/pg": "8.20.4",
+      "@types/react": "19.2.18",
+      "@types/react-dom": "19.3.0",
+      "@vitejs/plugin-react": "6.3.0",
+      "@vitest/browser": "5.1.0",
+      "@vitest/browser-playwright": "5.1.0",
+      "clsx": "2.1.1",
+      "knip": "6.45.1",
+      "kysely": "0.29.9",
+      "kysely-codegen": "0.19.0",
+      "kysely-ctl": "0.22.0",
+      "next": "16.4.6",
+      "oxfmt": "0.79.0",
+      "oxlint": "1.94.0",
+      "pg": "8.22.0",
+      "playwright": "1.65.1",
+      "react": "19.2.9",
+      "react-dom": "19.2.9",
+      "storybook": "10.6.7",
+      "storybook-addon-pseudo-states": "10.6.7",
+      "tailwind-merge": "3.7.1",
+      "tailwindcss": "4.3.5",
+      "tsrs": "7.1.0-beta.tsrs5",
+      "turbo": "2.11.11",
+      "typescript": "7.0.2",
+      "vite": "8.3.8",
+      "vitest": "5.1.0",
+      "zod": "4.6.7"
+    }
+  },
+  "type": "module",
+  "scripts": {
+    "edgar": "bun apps/cli/src/main.ts",
+    "edgard": "bun apps/edgard/src/main.ts",
+    "release": "bun tools/release/src/main.ts",
+    "check": "turbo run check repository:check",
+    "format": "turbo run format repository:format",
+    "test": "turbo run test",
+    "repository:check": "oxfmt --check . && oxlint --type-aware --type-check --deny-warnings && knip",
+    "repository:format": "oxfmt ."
+  },
+  "devDependencies": {
+    "knip": "catalog:",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "tsrs": "catalog:",
+    "turbo": "catalog:"
+  },
+  "engines": {
+    "node": ">=24.11.0 <25"
+  },
+  "packageManager": "bun@1.4.5"
+}

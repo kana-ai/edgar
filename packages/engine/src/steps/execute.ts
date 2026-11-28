@@ -1,0 +1,296 @@
+import { err, ok, problem, stepId, type Problem, type Result, type StepId } from '@edgar/core';
+import { jsonb, transaction, type DatabaseTransaction, type JsonValue } from '@edgar/database';
+import { sql } from 'kysely';
+import { errors } from '../error';
+import { recover } from '../machine/recover';
+import { commit, type FailureFacts } from '../store/guard';
+import { consumeSignal, refuseSignal } from '../store/signals';
+import {
+  deriveCallKey,
+  isJump,
+  waitSignal,
+  type LocalStep,
+  type Step,
+  type WaitStep,
+} from './define';
+import { runAgent } from './agent';
+import { runRemote } from './remote';
+import {
+  commitBase,
+  type CommitBase,
+  failStep,
+  leave,
+  outputJson,
+  type Execution,
+  type StepOutcome,
+  type StepRow,
+} from './settle';
+
+/** A local step's own failure, kept apart from refusals so it is recorded after the rollback. */
+interface LocalFailure {
+  readonly failure: FailureFacts;
+}
+
+/**
+ * The UI kind stored with a step at creation.
+ * @param definition The step definition.
+ * @returns model, tool, commit or hidden.
+ */
+function displayOf(definition: Step<unknown, unknown>): 'model' | 'tool' | 'commit' | 'hidden' {
+  switch (definition.kind) {
+    case 'local':
+      return definition.show === true ? 'tool' : 'hidden';
+    case 'remote':
+      return definition.display ?? 'tool';
+    case 'agent':
+      return 'model';
+    case 'wait':
+      return 'tool';
+    default:
+      definition satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
+/**
+ * Creates the row of a step about to run under the holder's fence, with its call key from trusted lineage for a remote step.
+ * @param open The holder's transaction.
+ * @param step The holder's commit fields, the definition, position, iteration and input.
+ * @returns The step id, or error_step_input_invalid when the input does not match the step's schema.
+ */
+export async function insertStep(
+  open: DatabaseTransaction,
+  step: {
+    readonly base: CommitBase;
+    readonly definition: Step<unknown, unknown>;
+    readonly seq: number;
+    readonly iteration: number;
+    readonly input: JsonValue;
+  },
+): Promise<Result<StepId, Problem>> {
+  const { definition, seq, iteration } = step;
+  const runId = step.base.runId;
+  const input = definition.input.safeParse(step.input);
+  if (!input.success)
+    return err(problem(errors, 'error_step_input_invalid', { step: definition.name }));
+  const fenced = await commit(open, {
+    ...step.base,
+    run: { from: 'running' },
+    event: { type: 'step_started', data: { step: definition.name, seq, iteration } },
+    unlessCancelled: true,
+  });
+  if (!fenced.ok) return fenced;
+  const remote = definition.kind === 'remote' ? definition : undefined;
+  const row = await open
+    .insertInto('steps')
+    .values({
+      run_id: runId,
+      name: definition.name,
+      seq,
+      iteration,
+      stage: definition.stage,
+      kind: definition.kind,
+      display: displayOf(definition),
+      max_attempts:
+        definition.kind === 'remote' || definition.kind === 'agent' ? definition.retry.attempts : 1,
+      delivery: remote?.delivery ?? null,
+      call_key:
+        remote === undefined
+          ? null
+          : deriveCallKey(runId, { name: definition.name, iteration }, remote.target(input.data)),
+      input: jsonb(step.input),
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return ok(stepId.parse(row.id));
+}
+
+/**
+ * Runs one step of a held run as recovery decides: run it, send again with the same key, look it up, resume an agent's session, keep waiting, or nothing.
+ * @param execution The holder's execution.
+ * @param definition The step definition.
+ * @param row The step row.
+ * @returns Where the step and run ended up, or a refusal that tells the holder to stop.
+ */
+export async function executeStep(
+  execution: Execution,
+  definition: Step<unknown, unknown>,
+  row: StepRow,
+): Promise<Result<StepOutcome, Problem>> {
+  const recovery = recover({
+    kind: definition.kind,
+    status: row.status,
+    delivery: definition.kind === 'remote' ? definition.delivery : null,
+  });
+  if (recovery === 'done') return ok({ step: row.status, run: 'running' });
+  switch (definition.kind) {
+    case 'local':
+      return runLocal(execution, definition, row);
+    case 'remote':
+      return runRemote(execution, definition, row, recovery);
+    case 'wait':
+      return runWait(execution, definition, row);
+    case 'agent':
+      return runAgent(execution, definition, row);
+    default:
+      definition satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
+/**
+ * Runs a local step inside its outcome commit, recording the step it jumps to when it returns a jump; a failure rolls its writes back and is recorded in a second transaction.
+ * @param execution The execution.
+ * @param definition The step definition.
+ * @param row The step row, pending.
+ * @returns Where the step and run ended up, or a refusal.
+ */
+async function runLocal(
+  execution: Execution,
+  definition: LocalStep<unknown, unknown, string>,
+  row: StepRow,
+): Promise<Result<StepOutcome, Problem>> {
+  const input = definition.input.safeParse(row.input);
+  const done = await transaction(
+    execution.database,
+    async (open): Promise<Result<StepOutcome, Problem | LocalFailure>> => {
+      if (!input.success)
+        return err({
+          failure: problem(errors, 'error_step_input_invalid', { step: definition.name }),
+        });
+      const result = await definition.run(
+        { runId: execution.fence.runId, step: definition.name, transaction: open },
+        input.data,
+      );
+      if (!result.ok) return err({ failure: result.error });
+      const jump = isJump(result.value) ? result.value : undefined;
+      const value = jump === undefined ? result.value : jump.output;
+      const output = outputJson(definition.output, definition.name, value);
+      if (!output.ok) return err({ failure: output.error });
+      const committed = await commit(open, {
+        ...commitBase(execution),
+        run: { from: 'running' },
+        step: {
+          id: row.id,
+          from: 'pending',
+          to: 'succeeded',
+          set: {
+            output: jsonb(output.value),
+            jump_to: jump?.goto ?? null,
+            started_at: sql<Date>`now()`,
+          },
+        },
+        event: { type: 'step_succeeded', data: jump === undefined ? {} : { goto: jump.goto } },
+        unlessCancelled: true,
+      });
+      return committed.ok ? ok<StepOutcome>({ step: 'succeeded', run: 'running' }) : committed;
+    },
+  );
+  if (done.ok) return done;
+  const error = done.error;
+  if (!('failure' in error)) return err(error);
+  const failure = error.failure;
+  return transaction(execution.database, (open) =>
+    failStep(open, execution, { id: row.id, from: 'pending' }, failure),
+  );
+}
+
+/**
+ * Takes the earliest kept signal of a name the wait step can read; each one its output schema refuses is marked refused, so a bad answer never fails the run.
+ * @param open The holder's transaction, which holds the run's lock.
+ * @param execution The execution.
+ * @param wait The step row, the signal name and the wait's output schema.
+ * @returns The readable signal, or undefined when none is kept.
+ */
+async function readableSignal(
+  open: DatabaseTransaction,
+  execution: Execution,
+  wait: {
+    readonly row: StepRow;
+    readonly name: string;
+    readonly output: WaitStep<unknown, unknown>['output'];
+  },
+): Promise<{ readonly signalId: string; readonly payload: JsonValue } | undefined> {
+  const { row, name, output } = wait;
+  for (;;) {
+    const signal = await consumeSignal(open, {
+      runId: execution.fence.runId,
+      name,
+      stepId: row.id,
+    });
+    if (signal === undefined || output.safeParse(signal.payload).success) return signal;
+    await refuseSignal(open, signal.signalId);
+  }
+}
+
+/**
+ * Locks the run, as a sender does, then finishes the wait step with the earliest kept signal of its name it can read.
+ * @param open The holder's transaction.
+ * @param execution The execution.
+ * @param definition The wait step.
+ * @param wait The step row, pending or waiting, and the signal name it waits for.
+ * @returns The succeeded outcome or a refusal, or undefined when no readable signal is kept.
+ */
+async function consumeKept(
+  open: DatabaseTransaction,
+  execution: Execution,
+  definition: WaitStep<unknown, unknown>,
+  wait: { readonly row: StepRow; readonly name: string },
+): Promise<Result<StepOutcome, Problem> | undefined> {
+  const { row, name } = wait;
+  await open
+    .selectFrom('runs')
+    .select('id')
+    .where('id', '=', execution.fence.runId)
+    .forUpdate()
+    .execute();
+  const signal = await readableSignal(open, execution, { row, name, output: definition.output });
+  if (signal === undefined) return undefined;
+  const consumed = await commit(open, {
+    ...commitBase(execution),
+    run: { from: 'running' },
+    step: { id: row.id, from: row.status, to: 'succeeded', set: { output: jsonb(signal.payload) } },
+    event: { type: 'signal_consumed', data: { signal: signal.signalId } },
+  });
+  return consumed.ok ? ok<StepOutcome>({ step: 'succeeded', run: 'running' }) : consumed;
+}
+
+/**
+ * Starts a wait or resumes one: with the run locked first, a kept signal of the wait's name that its output schema reads finishes it on either entry, and one it cannot read is refused; otherwise the run waits until its limit, capped by the run's deadline, or with no limit for a person wait without one.
+ * @param execution The execution.
+ * @param definition The step definition.
+ * @param row The step row, pending or waiting.
+ * @returns Where the step and run ended up, or a refusal.
+ */
+async function runWait(
+  execution: Execution,
+  definition: WaitStep<unknown, unknown>,
+  row: StepRow,
+): Promise<Result<StepOutcome, Problem>> {
+  const name = waitSignal(definition);
+  return transaction(execution.database, async (open): Promise<Result<StepOutcome, Problem>> => {
+    const consumed =
+      name === null ? undefined : await consumeKept(open, execution, definition, { row, name });
+    if (consumed !== undefined) return consumed;
+    const limit =
+      definition.timeoutSeconds === null
+        ? null
+        : sql<Date>`least(now() + make_interval(secs => ${definition.timeoutSeconds}), deadline_at)`;
+    const left = await leave(open, execution, {
+      ...commitBase(execution),
+      run: {
+        from: 'running',
+        to: 'waiting',
+        set: {
+          waiting_on: definition.on,
+          wait_signal: name,
+          wake_at: row.status === 'waiting' ? sql<Date>`coalesce(wake_at, ${limit})` : limit,
+        },
+      },
+      ...(row.status === 'pending' ? { step: { id: row.id, from: 'pending', to: 'waiting' } } : {}),
+      event: { type: 'run_waiting', data: { on: definition.on } },
+      unlessCancelled: true,
+    });
+    return left.ok ? ok<StepOutcome>({ step: 'waiting', run: 'waiting' }) : left;
+  });
+}

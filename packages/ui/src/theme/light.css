@@ -1,0 +1,63 @@
+:root,
+.light {
+  color-scheme: light;
+  --edgar-canvas: #f8f8f8;
+  --edgar-panel: #ffffff;
+  --edgar-ink: rgba(0, 0, 0, 0.88);
+  --edgar-text: rgba(0, 0, 0, 0.61);
+  --edgar-muted: rgba(0, 0, 0, 0.58);
+  --edgar-faint: rgba(0, 0, 0, 0.27);
+  --edgar-line: rgba(0, 0, 0, 0.06);
+  --edgar-wash: rgba(0, 0, 0, 0.05);
+  --edgar-selected: rgba(0, 0, 0, 0.055);
+  --edgar-hover: rgba(0, 0, 0, 0.03);
+  --edgar-well: rgba(0, 0, 0, 0.025);
+  --edgar-focus: rgba(0, 96, 226, 0.7);
+  --edgar-primary: rgba(0, 0, 0, 0.88);
+  --edgar-primary-hover: #2e2e2e;
+  --edgar-on-primary: #fcfcfc;
+  --edgar-glass: rgba(255, 255, 255, 0.8);
+  --edgar-scrim: rgba(0, 0, 0, 0.28);
+
+  --edgar-wait: #9a5000;
+  --edgar-wait-soft: #ff9c0029;
+  --edgar-run: #005fb8;
+  --edgar-run-soft: #008ff519;
+  --edgar-on-run: #ffffff;
+  --edgar-ok: #0a6b2c;
+  --edgar-ok-soft: #00a43319;
+  --edgar-bad: #b31c00;
+  --edgar-bad-soft: #f52b0018;
+  --edgar-on-bad: #ffffff;
+  /* The canvas ink #8f6c00 reads 4.47:1 on its fill; one step darker clears 4.5:1 at 12px. */
+  --edgar-risk: #8c6a00;
+  --edgar-risk-soft: #fbf5e2;
+
+  --edgar-rule: rgba(0, 0, 0, 0.1);
+  --edgar-grid: rgba(0, 0, 0, 0.07);
+  --edgar-now: #0190fe;
+  --edgar-model: rgba(166, 81, 240, 0.1);
+  --edgar-model-edge: rgba(166, 81, 240, 0.3);
+  --edgar-model-ink: #8a35d6;
+  --edgar-tool: rgba(20, 179, 240, 0.085);
+  --edgar-tool-edge: rgba(20, 179, 240, 0.28);
+  --edgar-tool-ink: #08658c;
+  --edgar-stage: rgba(0, 0, 0, 0.045);
+  --edgar-stage-edge: rgba(0, 0, 0, 0.1);
+  --edgar-add: #145c35;
+  --edgar-add-soft: rgba(0, 164, 51, 0.08);
+  --edgar-del: #c4320a;
+  --edgar-del-soft: rgba(245, 43, 0, 0.07);
+  --edgar-frame-warning: #b25e00;
+  --edgar-frame-error: #c4320a;
+  --edgar-terminal: #0a0a0b;
+
+  --edgar-shadow-card:
+    0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1),
+    0 1px 2px rgba(0, 0, 0, 0.05);
+  --edgar-shadow-pop:
+    0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 12px 28px -10px rgba(0, 0, 0, 0.18),
+    0 1px 2px rgba(0, 0, 0, 0.05);
+  --edgar-shadow-toast:
+    0 1px 2px rgba(0, 0, 0, 0.18), 0 8px 24px rgba(0, 0, 0, 0.2), 0 0 0 1px rgba(255, 255, 255, 0.1);
+}

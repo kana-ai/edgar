@@ -1,0 +1,27 @@
+[project]
+name = "platform"
+description = "One repository with an API, a worker and a web app."
+
+[[repositories]]
+url = "https://github.com/acme/platform"
+branch = "main"
+
+[[feeders]]
+mount = "github"
+workflow = "card.to-pr"
+
+[[checks]]
+name = "api-tests"
+run = "cd services/api && bun test"
+
+[[checks]]
+name = "worker-tests"
+run = "cd services/worker && go test ./..."
+
+[[checks]]
+name = "web-tests"
+run = "cd apps/web && npm test"
+
+[[checks]]
+name = "changed-only"
+run = "./scripts/check-changed.sh"

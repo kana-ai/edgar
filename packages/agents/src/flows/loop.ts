@@ -1,0 +1,436 @@
+import { fromThrowing, ok, operationId, problem, type CallFailure, type Result } from '@edgar/core';
+import { Jump, type LocalContext } from '@edgar/engine';
+import { z } from 'zod';
+import { errors } from '../error';
+import {
+  blockedQuestion,
+  declinedText,
+  holdQuestion,
+  questionComment,
+  questionNotice,
+  refusedQuestion,
+  stoppedText,
+  triageQuestion,
+  uncheckedQuestion,
+  type NoticeItem,
+} from './messages';
+import type { AskedQuestion, CardPorts, QuestionOption } from './ports';
+import { nextRound, parkQuestion, reviewLimits } from './review';
+import {
+  AskOption,
+  Asking,
+  HoldOption,
+  ParkOption,
+  Reviewed,
+  RetryOption,
+  Seen,
+  Slotted,
+  type Reviewable,
+  Vetted,
+  Vetting,
+  type AskAnswer,
+  type Halt,
+  type HoldAnswer,
+  type ParkAnswer,
+  type RetryAnswer,
+  type Proved,
+  type Refused,
+  type Triaged,
+} from './state';
+import { carried, halted, reread, type Reply } from './steps';
+import { parseTriage, TriageAnswer } from './triage';
+
+/** How each answer a person may give reads, keyed by the value its wait parses. */
+const answerLabels = {
+  one_more_round: 'One more round',
+  ship: 'Ship as it is',
+  work: 'Work on it',
+  stop: 'Stop',
+} satisfies Record<z.infer<typeof ParkOption> | z.infer<typeof AskOption>, string>;
+
+/** What the fixer answers: what it changed, or why it will not fix a finding. */
+const FixAnswer = z.union([
+  z.strictObject({ changed: z.string() }),
+  z.strictObject({ refusal: z.string().min(1).max(1000) }),
+]);
+
+/** The question a person wait shows: the wait, its text and its answers. */
+interface Question {
+  readonly waitStep: 'blocked' | 'park' | 'hold';
+  readonly prompt: string;
+  readonly options: readonly QuestionOption[];
+}
+
+/**
+ * Lists the answers a wait's answer schema accepts, in its order.
+ * @param answers The enum values of the wait's answer.
+ * @returns The options a person picks from.
+ */
+function optionsOf(answers: readonly (keyof typeof answerLabels)[]): readonly QuestionOption[] {
+  return answers.map((answer) => ({ optionId: answer, label: answerLabels[answer] }));
+}
+
+/**
+ * Asks a person before a wait: records the question the wait shows, owes it on the card it came from, on its feed's own mount, as a comment that lists its answers and says how a reply answers it, keyed on the run, the wait and the count so each question is posted once, and queues its Slack notice, all landing with the step's commit; the first question for a wait is posted, a repeat goes into its thread.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the writes join.
+ * @param item The card the question goes on.
+ * @param question The wait it is for, its text, its options, and how many questions that wait asked with this one.
+ * @returns Nothing.
+ */
+export async function raise(
+  ports: Pick<CardPorts, 'ask' | 'owe' | 'notify' | 'now'>,
+  context: LocalContext,
+  item: NoticeItem,
+  question: AskedQuestion & { readonly count: number },
+): Promise<void> {
+  const { count, ...asked } = question;
+  await ports.ask(context, asked);
+  await ports.owe(
+    context,
+    {
+      operationId: operationId(`${context.runId}:question:${asked.waitStep}`, count),
+      target: item.upstreamId,
+      slot: `comment:question:${context.runId}:${asked.waitStep}:${count}`,
+      desired: questionComment(asked.prompt, asked.options),
+      queuedAt: ports.now(),
+    },
+    'source',
+  );
+  const { notice, key } = questionNotice(item, asked.waitStep, count, asked.prompt);
+  await ports.notify(context, notice, key);
+}
+
+/**
+ * Keeps the instruction a person gave with an answer, so every later round's prompt carries it.
+ * @param state The state the run goes on with.
+ * @param text The instruction, if the person gave one.
+ * @returns The state with the instruction added.
+ */
+function heard<S extends z.infer<typeof Slotted>>(state: S, text: string | undefined): S {
+  return text === undefined ? state : { ...state, instructions: [...state.instructions, text] };
+}
+
+/**
+ * Asks a person before one of card.to-pr's waits and counts the question in the state.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the writes join.
+ * @param state The state the run parks with.
+ * @param question The wait it is for, its text and its options.
+ * @returns The state with the question counted.
+ */
+async function ask<S extends z.infer<typeof Slotted>>(
+  ports: CardPorts,
+  context: LocalContext,
+  state: S,
+  question: Question,
+): Promise<S> {
+  const asked = [...state.asked, question.waitStep];
+  const count = asked.filter((step) => step === question.waitStep).length;
+  await raise(ports, context, state.input.item, { ...question, count });
+  return { ...state, asked };
+}
+
+/**
+ * Decides after verify: a verified change goes to review, unless no check ran at all, neither the project's nor a CI's, which parks on a person before any branch, as the CI stage would refuse it after; a refusal goes back to the implementer, unless it repeats the one before, which is no progress, or the run spent the attempts `max_attempts` allows; both park on a person.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The verified or refused state.
+ * @returns A jump to review or implement, or the state the park waits with.
+ */
+export async function checked(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Reviewable> | z.infer<typeof Refused>,
+): Promise<
+  Result<
+    | z.infer<typeof Slotted>
+    | Jump<'review' | 'implement', z.infer<typeof Reviewable> | z.infer<typeof Slotted>>,
+    CallFailure
+  >
+> {
+  if (!('refusal' in state)) {
+    if (state.verify.verdict === 'passed' || state.project.ci !== 'none')
+      return ok(new Jump('review', state));
+    const { proof: _proof, test: _test, verify: _verify, diff: _diff, ...slotted } = state;
+    const options = optionsOf(RetryOption.options);
+    const prompt = uncheckedQuestion;
+    return ok(await ask(ports, context, slotted, { waitStep: 'blocked', prompt, options }));
+  }
+  const { refusal, outputs, ...slotted } = state;
+  const last = slotted.failures.at(-1);
+  const next = { ...slotted, failures: [...slotted.failures, refusal] };
+  const repeated = last?.code === refusal.code && last.message === refusal.message;
+  const spent = next.failures.length >= ports.limits.maxAttempts;
+  if (!repeated && !spent) return ok(new Jump('implement', next));
+  const prompt = blockedQuestion(
+    refusal.message,
+    outputs,
+    repeated ? undefined : next.failures.length,
+  );
+  const options = optionsOf(RetryOption.options);
+  return ok(await ask(ports, context, next, { waitStep: 'blocked', prompt, options }));
+}
+
+/**
+ * Decides after a review round with nextRound: blocking findings go on to the fixer, clean jumps to the verifier, and a stuck loop owes its question and parks on a person.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The reviewed state.
+ * @returns The state for the fixer, or a jump to the branch or the park.
+ */
+export async function decided(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Reviewed>,
+): Promise<
+  Result<z.infer<typeof Reviewed> | Jump<'vet' | 'park', z.infer<typeof Reviewed>>, CallFailure>
+> {
+  const limits = { ...reviewLimits, passes: ports.limits.reviewPasses };
+  const next = nextRound(state.rounds, limits, state.plan.paths);
+  if (next.continue) return ok(state);
+  if (next.stop.kind === 'clean') return ok(new Jump('vet', state));
+  const prompt = parkQuestion(next.stop, state.rounds.at(-1)?.upheld ?? []).question;
+  const options = optionsOf(ParkOption.options);
+  return ok(
+    new Jump('park', await ask(ports, context, state, { waitStep: 'park', prompt, options })),
+  );
+}
+
+/**
+ * Reads the fixer's reply: a fixed change goes back to verify, which runs the checks again before the next review; a refusal parks on a person right away with the fixer's reason (D67).
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param reply The fixer's reply.
+ * @returns A jump to verify with the proved state, a jump to the park, the jump back to the fixer for a reply that does not match, or the failure.
+ */
+export async function fixed(
+  ports: CardPorts,
+  context: LocalContext,
+  reply: Reply,
+): Promise<
+  Result<
+    Jump<'verify' | 'park' | 'fix', z.infer<typeof Proved> | z.infer<typeof Reviewed>>,
+    CallFailure
+  >
+> {
+  const stored = await carried(ports, context, 'fix', Reviewed);
+  if (!stored.ok) return stored;
+  const read = reread('fix', reply, FixAnswer, stored.value);
+  if (!read.ok) return read;
+  if (read.value instanceof Jump) return ok(read.value);
+  const { value: said, state } = read.value;
+  if ('refusal' in said) {
+    const prompt = refusedQuestion(said.refusal);
+    const options = optionsOf(ParkOption.options);
+    const parked = await ask(ports, context, state, { waitStep: 'park', prompt, options });
+    return ok(new Jump('park', parked));
+  }
+  const { verify: _verify, ...proved } = state;
+  return ok(new Jump('verify', proved));
+}
+
+/**
+ * Follows a person's answer to a parked review loop: one more round goes back to the fixer, or to verify and a new review when the last review could not read the change; ship goes on to the branch, each with the person's instruction kept; stop tells the card and ends the run.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param answer The person's answer.
+ * @returns The state for the branch, a jump to the fixer or to the end, or the failure.
+ */
+export async function answered(
+  ports: CardPorts,
+  context: LocalContext,
+  answer: z.infer<typeof ParkAnswer>,
+): Promise<
+  Result<
+    | z.infer<typeof Reviewed>
+    | Jump<
+        'fix' | 'verify' | 'ended',
+        z.infer<typeof Reviewed> | z.infer<typeof Proved> | z.infer<typeof Halt>
+      >,
+    CallFailure
+  >
+> {
+  const state = await carried(ports, context, 'park', Reviewed);
+  if (!state.ok) return state;
+  const { answer: choice, text } = answer;
+  switch (choice) {
+    case 'one_more_round': {
+      if ((state.value.rounds.at(-1)?.unreviewed ?? null) === null)
+        return ok(new Jump('fix', heard(state.value, text)));
+      const { verify: _verify, ...proved } = heard(state.value, text);
+      return ok(new Jump('verify', proved));
+    }
+    case 'ship':
+      return ok(heard(state.value, text));
+    case 'stop': {
+      const found = problem(errors, 'error_flow_stopped', {
+        step: 'the question after the review',
+      });
+      const said = { event: 'stopped', text: stoppedText };
+      return ok(await halted(ports, context, state.value, said, found));
+    }
+    default:
+      choice satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
+/**
+ * Follows a person's answer to a parked implementer: one more round goes back to the implementer with the person's instruction kept, stop tells the card and ends the run.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param answer The person's answer.
+ * @returns A jump to the implementer or to the end, or the failure.
+ */
+export async function unblocked(
+  ports: CardPorts,
+  context: LocalContext,
+  answer: z.infer<typeof RetryAnswer>,
+): Promise<
+  Result<Jump<'implement' | 'ended', z.infer<typeof Slotted> | z.infer<typeof Halt>>, CallFailure>
+> {
+  const state = await carried(ports, context, 'blocked', Slotted);
+  if (!state.ok) return state;
+  if (answer.answer === 'one_more_round')
+    return ok(new Jump('implement', heard(state.value, answer.text)));
+  const found = problem(errors, 'error_flow_stopped', {
+    step: 'the question after the same problem came back',
+  });
+  const said = { event: 'stopped', text: stoppedText };
+  return ok(await halted(ports, context, state.value, said, found));
+}
+
+/**
+ * Reads the verifier's reply: ship goes on to the branch with what no check proved; hold owes one plain question and parks on a person before any branch.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the question joins.
+ * @param reply The verifier's reply.
+ * @returns The state for the hold wait, a jump to the branch, the jump back to the verifier for a reply that does not match, or the failure.
+ */
+export async function vetted(
+  ports: CardPorts,
+  context: LocalContext,
+  reply: Reply,
+): Promise<
+  Result<
+    | z.infer<typeof Vetted>
+    | Jump<'branch' | 'vet', z.infer<typeof Vetted> | z.infer<typeof Reviewed>>,
+    CallFailure
+  >
+> {
+  const stored = await carried(ports, context, 'vet', Reviewed);
+  if (!stored.ok) return stored;
+  const read = reread('vet', reply, Vetting, stored.value);
+  if (!read.ok) return read;
+  if (read.value instanceof Jump) return ok(read.value);
+  const { value: vetting, state } = read.value;
+  const next = { ...state, vetting };
+  if (vetting.verdict === 'ship') return ok(new Jump('branch', next));
+  const prompt = holdQuestion(vetting.riskReason);
+  const options = optionsOf(HoldOption.options);
+  return ok(await ask(ports, context, next, { waitStep: 'hold', prompt, options }));
+}
+
+/**
+ * Follows a person's answer to a held change: ship goes on to the branch, stop tells the card and ends the run.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param answer The person's answer.
+ * @returns The state for the branch, the jump to the end, or the failure.
+ */
+export async function released(
+  ports: CardPorts,
+  context: LocalContext,
+  answer: z.infer<typeof HoldAnswer>,
+): Promise<Result<z.infer<typeof Vetted> | Jump<'ended', z.infer<typeof Halt>>, CallFailure>> {
+  const state = await carried(ports, context, 'hold', Vetted);
+  if (!state.ok) return state;
+  if (answer.answer === 'ship') return ok(heard(state.value, answer.text));
+  const found = problem(errors, 'error_flow_stopped', {
+    step: 'the question about the unproven change',
+  });
+  const said = { event: 'stopped', text: stoppedText };
+  return ok(await halted(ports, context, state.value, said, found));
+}
+
+/**
+ * Reads triage's answer: "work" goes on to the plan; "ask" owes the question at the end of its reason and parks on a person; "nothing" tells the card why and ends the run. A reply that cannot be read goes back to triage once, and a second one counts as "nothing".
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the comment or question joins.
+ * @param reply Triage's reply.
+ * @returns The state the question waits with, the jump to the plan, the jump back to triage, or the jump that ends the run.
+ */
+export async function triaged(
+  ports: CardPorts,
+  context: LocalContext,
+  reply: Reply,
+): Promise<
+  Result<
+    | z.infer<typeof Asking>
+    | Jump<
+        'plan' | 'ended' | 'triage',
+        z.infer<typeof Triaged> | z.infer<typeof Halt> | z.infer<typeof Seen>
+      >,
+    CallFailure
+  >
+> {
+  const stored = await carried(ports, context, 'triage', Seen);
+  if (!stored.ok) return stored;
+  const read = reread('triage', reply, TriageAnswer, stored.value);
+  if (read.ok && read.value instanceof Jump) return ok(read.value);
+  const { reask: _reask, ...seen } = stored.value;
+  const json = fromThrowing(
+    (): unknown => JSON.parse(reply.text),
+    () => undefined,
+  );
+  const { decision, reason } = parseTriage(json.ok ? json.value : undefined);
+  switch (decision) {
+    case 'work':
+      return ok(new Jump('plan', { ...seen, reason, replan: null }));
+    case 'ask': {
+      const prompt = triageQuestion(reason);
+      const options = optionsOf(AskOption.options);
+      await raise(ports, context, seen.input.item, {
+        waitStep: 'ask',
+        prompt,
+        options,
+        count: 1,
+      });
+      return ok({ ...seen, question: reason });
+    }
+    case 'nothing': {
+      const found = problem(errors, 'error_flow_declined', { step: 'triage', reason });
+      const said = { event: 'declined', text: declinedText('triage', reason) };
+      return ok(await halted(ports, context, seen, said, found));
+    }
+    default:
+      decision satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
+/**
+ * Follows a person's answer to triage's question: work goes on to the plan with the question and the person's instruction in triage's reason; stop tells the card and ends the run.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param answer The person's answer.
+ * @returns The state for the plan, the jump to the end, or the failure.
+ */
+export async function asked(
+  ports: CardPorts,
+  context: LocalContext,
+  answer: z.infer<typeof AskAnswer>,
+): Promise<Result<z.infer<typeof Triaged> | Jump<'ended', z.infer<typeof Halt>>, CallFailure>> {
+  const state = await carried(ports, context, 'ask', Asking);
+  if (!state.ok) return state;
+  const { question, ...seen } = state.value;
+  if (answer.answer === 'work') {
+    const reason =
+      answer.text === undefined ? question : `${question}\n\nA person answered: ${answer.text}`;
+    return ok({ ...seen, reason, replan: null });
+  }
+  const found = problem(errors, 'error_flow_stopped', { step: 'the question from triage' });
+  const said = { event: 'stopped', text: stoppedText };
+  return ok(await halted(ports, context, seen, said, found));
+}

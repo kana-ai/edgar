@@ -1,0 +1,154 @@
+import { memberId } from '@edgar/core';
+import { freshDatabase } from '@edgar/database/harness';
+import { afterAll, describe, expect, test } from 'bun:test';
+import { sql } from 'kysely';
+import { invitedIdentity, resolveMember } from '../../src/request/member';
+
+const fresh = await freshDatabase();
+const database = fresh.database;
+
+afterAll(fresh.drop);
+
+/**
+ * Waits until one session of the test database waits on a lock.
+ * @returns Once a session waits.
+ */
+async function lockWaiter(): Promise<void> {
+  for (;;) {
+    const waiting = await sql<{ count: number }>`
+      SELECT count(*)::int AS count FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock'`.execute(database);
+    if ((waiting.rows[0]?.count ?? 0) > 0) return;
+    await Bun.sleep(10);
+  }
+}
+
+/**
+ * Inserts a member in a transaction held open until `resolveMember` waits on it, then commits.
+ * @param held The identity and email the open transaction inserts.
+ * @param signingIn The identity that signs in meanwhile.
+ * @returns The held row's id and what the sign-in resolved.
+ */
+async function signInWhileHeld(
+  held: { readonly subject: string; readonly email: string },
+  signingIn: { readonly subject: string; readonly email: string },
+) {
+  const outcome = await database.transaction().execute(async (open) => {
+    const inserted = await open
+      .insertInto('members')
+      .values({ identity: held.subject, email: held.email, display_name: held.email })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    const resolving = resolveMember(database, signingIn);
+    await lockWaiter();
+    return { held: memberId.parse(inserted.id), resolving };
+  });
+  return { held: outcome.held, resolved: await outcome.resolving };
+}
+
+/**
+ * Lists the identities linked to an email.
+ * @param email The email.
+ * @returns The identities.
+ */
+async function identitiesOf(email: string): Promise<readonly string[]> {
+  const rows = await database
+    .selectFrom('members')
+    .select('identity')
+    .where('email', '=', email)
+    .execute();
+  return rows.map((row) => row.identity);
+}
+
+describe('resolveMember', () => {
+  test('a member set up before their first sign-in is claimed by their verified email, keeping its id', async () => {
+    const email = 'invited@example.com';
+    const invited = await database
+      .insertInto('members')
+      .values({ identity: invitedIdentity(email), email, display_name: email })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    const signedIn = await resolveMember(database, { subject: 'subject-invited', email });
+    expect([signedIn, await identitiesOf(email)]).toEqual([
+      { ok: true, value: memberId.parse(invited.id) },
+      ['subject-invited'],
+    ]);
+  });
+
+  test('an invitation is never claimed under another email', async () => {
+    const email = 'kept@example.com';
+    await database
+      .insertInto('members')
+      .values({ identity: invitedIdentity(email), email, display_name: email })
+      .execute();
+    await resolveMember(database, { subject: 'subject-other', email: 'other@example.com' });
+    expect(await identitiesOf(email)).toEqual([invitedIdentity(email)]);
+  });
+
+  test('creates the member on first sign-in, then finds the same one', async () => {
+    const identity = { subject: 'subject-first', email: 'first@example.com' };
+    const created = await resolveMember(database, identity);
+    const found = await resolveMember(database, identity);
+    expect(created.ok && found.ok && created.value === found.value).toBe(true);
+  });
+
+  test('refuses an email another identity holds, and never relinks it', async () => {
+    await resolveMember(database, { subject: 'subject-old', email: 'taken@example.com' });
+    const second = await resolveMember(database, {
+      subject: 'subject-new',
+      email: 'taken@example.com',
+    });
+    expect([second, await identitiesOf('taken@example.com')]).toMatchObject([
+      { ok: false, error: { code: 'error_access_email_taken' } },
+      ['subject-old'],
+    ]);
+  });
+
+  test('follows an email change of the same identity', async () => {
+    const before = await resolveMember(database, {
+      subject: 'subject-move',
+      email: 'old@example.com',
+    });
+    const after = await resolveMember(database, {
+      subject: 'subject-move',
+      email: 'new@example.com',
+    });
+    expect([after, await identitiesOf('new@example.com')]).toEqual([before, ['subject-move']]);
+  });
+
+  test('refuses an email change onto an email another identity holds', async () => {
+    await resolveMember(database, { subject: 'subject-holder', email: 'held@example.com' });
+    await resolveMember(database, { subject: 'subject-mover', email: 'mover@example.com' });
+    const moved = await resolveMember(database, {
+      subject: 'subject-mover',
+      email: 'held@example.com',
+    });
+    expect([moved, await identitiesOf('held@example.com')]).toMatchObject([
+      { ok: false, error: { code: 'error_access_email_taken' } },
+      ['subject-holder'],
+    ]);
+  });
+
+  test('finds the member a concurrent first sign-in of the same identity created', async () => {
+    const identity = { subject: 'subject-race', email: 'race@example.com' };
+    const { held, resolved } = await signInWhileHeld(identity, identity);
+    expect(resolved).toEqual({ ok: true, value: held });
+  });
+
+  test('refuses a sign-in that loses the email to a concurrent first sign-in', async () => {
+    const { resolved } = await signInWhileHeld(
+      { subject: 'subject-winner', email: 'contested@example.com' },
+      { subject: 'subject-loser', email: 'contested@example.com' },
+    );
+    expect(resolved).toMatchObject({ ok: false, error: { code: 'error_access_email_taken' } });
+  });
+
+  test('gives two parallel first sign-ins of one identity the same member', async () => {
+    const identity = { subject: 'subject-parallel', email: 'parallel@example.com' };
+    const [first, second] = await Promise.all([
+      resolveMember(database, identity),
+      resolveMember(database, identity),
+    ]);
+    expect(first.ok && second.ok && first.value === second.value).toBe(true);
+  });
+});

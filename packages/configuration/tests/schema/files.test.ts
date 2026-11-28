@@ -1,0 +1,481 @@
+import { describe, expect, test } from 'bun:test';
+import { parseTomlFile } from '../../src/workspace/toml';
+import { ProjectFile, WorkspaceFile } from '../../src/schema/files';
+
+const project = '[project]\nname = "qa"\n[[repositories]]\nurl = "https://example.com/qa"\n';
+
+describe('feeders in a project file', () => {
+  test('default a feeder name to its mount, polling every minute, writing back nowhere', () => {
+    const text = `${project}[[feeders]]\nmount = "cards"\nworkflow = "card.to-pr"\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({
+      ok: true,
+      value: {
+        feeders: [
+          {
+            mount: 'cards',
+            name: 'cards',
+            poll_seconds: 60,
+            workflow: 'card.to-pr',
+            tracker: 'none',
+          },
+        ],
+      },
+    });
+  });
+
+  test('keep a name, a poll interval and a separate private tracker mount', () => {
+    const text = `${project}[[feeders]]\nmount = "cards"\nname = "team-cards"\npoll_seconds = 300\nworkflow = "card.to-pr"\ntracker = "private-cards"\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({
+      ok: true,
+      value: {
+        feeders: [{ name: 'team-cards', poll_seconds: 300, tracker: 'private-cards' }],
+      },
+    });
+  });
+
+  test('trust only the authors of a feeder by default, and its incidents when it says team', () => {
+    const plain = `${project}[[feeders]]\nmount = "cards"\nworkflow = "card.to-pr"\n`;
+    const own = `${project}[[feeders]]\nmount = "logs"\nworkflow = "card.to-pr"\ntrust = "team"\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', plain, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { feeders: [{ trust: 'authors' }] },
+    });
+    expect(parseTomlFile('projects/qa/edgar.toml', own, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { feeders: [{ trust: 'team' }] },
+    });
+  });
+
+  test('refuse any other trust', () => {
+    const text = `${project}[[feeders]]\nmount = "cards"\nworkflow = "card.to-pr"\ntrust = "everyone"\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({ ok: false });
+  });
+
+  test('read a project with no feeders as an empty list', () => {
+    expect(parseTomlFile('projects/qa/edgar.toml', project, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { feeders: [] },
+    });
+  });
+
+  test('refuse a poll interval below 10 seconds', () => {
+    const text = `${project}[[feeders]]\nmount = "cards"\npoll_seconds = 5\nworkflow = "card.to-pr"\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_invalid_value' }],
+    });
+  });
+
+  test.each([
+    ['a poll interval above a day', 'poll_seconds = 86401\nworkflow = "card.to-pr"\n'],
+    ['a bad workflow name', 'workflow = "Card To PR"\n'],
+    ['an unknown key', 'workflow = "card.to-pr"\nlabels = ["x"]\n'],
+    ['no workflow', ''],
+  ])('refuse a feeder with %s', (_case, keys) => {
+    const text = `${project}[[feeders]]\nmount = "cards"\n${keys}`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({ ok: false });
+  });
+
+  test('refuse "none" as a feeder mount, since "none" means no tracker', () => {
+    const text = `${project}[[feeders]]\nmount = "none"\nworkflow = "card.to-pr"\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_invalid_value' }],
+    });
+  });
+
+  test('refuse two feeders with one name', () => {
+    const entry = '[[feeders]]\nmount = "cards"\nworkflow = "card.to-pr"\n';
+    expect(
+      parseTomlFile('projects/qa/edgar.toml', `${project}${entry}${entry}`, ProjectFile),
+    ).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_invalid_value' }],
+    });
+  });
+});
+
+describe('github_id in [access]', () => {
+  const grant = (id: string): string =>
+    `[workspace]\nname = "team"\n[[access.grants]]\nemail = "a@example.com"\nrole = "operator"\n${id}`;
+
+  test('keep a positive numeric GitHub id on a grant', () => {
+    expect(parseTomlFile('edgar.toml', grant('github_id = 583231\n'), WorkspaceFile)).toMatchObject(
+      {
+        ok: true,
+        value: { access: { grants: [{ email: 'a@example.com', github_id: 583231 }] } },
+      },
+    );
+  });
+
+  test.each([
+    ['zero', 'github_id = 0\n'],
+    ['a negative number', 'github_id = -4\n'],
+    ['a fraction', 'github_id = 1.5\n'],
+    ['a login', 'github_id = "octocat"\n'],
+  ])('refuse %s as a GitHub id', (_case, id) => {
+    expect(parseTomlFile('edgar.toml', grant(id), WorkspaceFile)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_invalid_value' }],
+    });
+  });
+});
+
+describe('one email per github_id in [access]', () => {
+  const workspace = '[workspace]\nname = "team"\n';
+  const grant = (email: string, extra: string): string =>
+    `[[access.grants]]\nemail = "${email}"\nrole = "operator"\ngithub_id = 7\n${extra}`;
+
+  test('refuse one GitHub id under two emails', () => {
+    const text = `${workspace}${grant('a@example.com', '')}${grant('b@example.com', '')}`;
+    expect(parseTomlFile('edgar.toml', text, WorkspaceFile)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_invalid_value' }],
+    });
+  });
+
+  test('keep one GitHub id on the workspace and project grants of one email', () => {
+    const text = `${workspace}${grant('a@example.com', '')}${grant('a@example.com', 'project = "web"\n')}`;
+    expect(parseTomlFile('edgar.toml', text, WorkspaceFile)).toMatchObject({ ok: true });
+  });
+});
+
+describe('[workers] in the workspace file', () => {
+  const workspace = '[workspace]\nname = "team"\n';
+
+  test('default to one worker process per CPU with one slot each', () => {
+    expect(parseTomlFile('edgar.toml', workspace, WorkspaceFile)).toMatchObject({
+      ok: true,
+      value: { workers: { processes: 'auto', slots: 1 } },
+    });
+  });
+
+  test('keep a fixed process count and more slots', () => {
+    const text = `${workspace}[workers]\nprocesses = 4\nslots = 2\n`;
+    expect(parseTomlFile('edgar.toml', text, WorkspaceFile)).toMatchObject({
+      ok: true,
+      value: { workers: { processes: 4, slots: 2 } },
+    });
+  });
+
+  test.each([
+    ['no processes', 'processes = 0\n'],
+    ['too many processes', 'processes = 65\n'],
+    ['a fraction of a process', 'processes = 1.5\n'],
+    ['a word other than auto', 'processes = "all"\n'],
+    ['no slots', 'slots = 0\n'],
+    ['too many slots', 'slots = 17\n'],
+  ])('refuse %s', (_case, keys) => {
+    expect(
+      parseTomlFile('edgar.toml', `${workspace}[workers]\n${keys}`, WorkspaceFile),
+    ).toMatchObject({ ok: false, error: [{ code: 'error_invalid_value' }] });
+  });
+
+  test('refuse an unknown key', () => {
+    const text = `${workspace}[workers]\nthreads = 2\n`;
+    expect(parseTomlFile('edgar.toml', text, WorkspaceFile)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_unknown_key' }],
+    });
+  });
+});
+
+describe('[retention] in a workspace file', () => {
+  const workspace = '[workspace]\nname = "team"\n';
+
+  test('keep finished runs 90 days when the section is absent', () => {
+    expect(parseTomlFile('edgar.toml', workspace, WorkspaceFile)).toMatchObject({
+      ok: true,
+      value: { retention: { days: 90 } },
+    });
+  });
+
+  test.each([
+    ['a custom number of days', 'days = 30', 30],
+    ['the shortest retention', 'days = 1', 1],
+    ['the longest retention', 'days = 3650', 3650],
+    ['"forever"', 'days = "forever"', 'forever'],
+  ])('keep %s', (_case, line, days) => {
+    expect(
+      parseTomlFile('edgar.toml', `${workspace}[retention]\n${line}\n`, WorkspaceFile),
+    ).toMatchObject({ ok: true, value: { retention: { days } } });
+  });
+
+  test.each([
+    ['zero days', 'days = 0', 'error_invalid_value'],
+    ['more than ten years', 'days = 3651', 'error_invalid_value'],
+    ['a fraction of a day', 'days = 1.5', 'error_invalid_value'],
+    ['another word', 'days = "never"', 'error_invalid_value'],
+    ['an unknown key', 'days = 30\nhours = 2', 'error_unknown_key'],
+  ])('refuse %s with a fix', (_case, line, code) => {
+    const parsed = parseTomlFile('edgar.toml', `${workspace}[retention]\n${line}\n`, WorkspaceFile);
+    expect(parsed).toMatchObject({ ok: false, error: [{ code }] });
+    expect(JSON.stringify(parsed)).toContain('retention');
+  });
+});
+
+describe('[limits] in a workspace file', () => {
+  const workspace = '[workspace]\nname = "team"\n';
+
+  test('apply the defaults when the section is absent', () => {
+    expect(parseTomlFile('edgar.toml', workspace, WorkspaceFile)).toMatchObject({
+      ok: true,
+      value: {
+        limits: {
+          max_attempts: 3,
+          max_repairs: 3,
+          ci_wait_minutes: 30,
+          prs_per_hour: 10,
+          prs_per_day: 40,
+          triage_concurrency: 3,
+          review_passes: 3,
+        },
+      },
+    });
+  });
+
+  test('leave a chat answer uncapped unless the section caps it in dollars', () => {
+    const absent = parseTomlFile('edgar.toml', workspace, WorkspaceFile);
+    const text = `${workspace}[limits]\nchat_answer_usd = 0.5\n`;
+    const set = parseTomlFile('edgar.toml', text, WorkspaceFile);
+    expect([
+      absent.ok && absent.value.limits.chat_answer_usd,
+      set.ok && set.value.limits.chat_answer_usd,
+    ]).toEqual([undefined, 0.5]);
+  });
+
+  test('keep a set limit and default the rest', () => {
+    const text = `${workspace}[limits]\nprs_per_hour = 2\n`;
+    const parsed = parseTomlFile('edgar.toml', text, WorkspaceFile);
+    expect(parsed.ok && parsed.value.limits).toEqual({
+      max_attempts: 3,
+      max_repairs: 3,
+      ci_wait_minutes: 30,
+      prs_per_hour: 2,
+      prs_per_day: 40,
+      triage_concurrency: 3,
+      review_passes: 3,
+    });
+  });
+
+  test.each([
+    ['zero', 'max_attempts = 0', 'error_invalid_value'],
+    ['a fraction', 'ci_wait_minutes = 1.5', 'error_invalid_value'],
+    ['a value over the ceiling', 'review_passes = 21', 'error_invalid_value'],
+    ['an unknown key', 'max_cost = 12', 'error_unknown_key'],
+    ['a chat answer cap of zero', 'chat_answer_usd = 0', 'error_invalid_value'],
+    ['a chat answer cap over the ceiling', 'chat_answer_usd = 1001', 'error_invalid_value'],
+  ])('refuse %s with a fix', (_case, line, code) => {
+    const parsed = parseTomlFile('edgar.toml', `${workspace}[limits]\n${line}\n`, WorkspaceFile);
+    expect(parsed).toMatchObject({ ok: false, error: [{ code }] });
+    expect(JSON.stringify(parsed)).toContain('limits');
+  });
+});
+
+describe('checks in a project file', () => {
+  const path = 'projects/qa/edgar.toml';
+
+  test('read a project with no checks as an empty list', () => {
+    expect(parseTomlFile(path, project, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { checks: [] },
+    });
+  });
+
+  test('keep each check with its name and command', () => {
+    const text = `${project}[[checks]]\nname = "unit-tests"\nrun = "bun test"\n[[checks]]\nname = "lint"\nrun = "bunx oxlint"\n`;
+    expect(parseTomlFile(path, text, ProjectFile)).toMatchObject({
+      ok: true,
+      value: {
+        checks: [
+          { name: 'unit-tests', run: 'bun test' },
+          { name: 'lint', run: 'bunx oxlint' },
+        ],
+      },
+    });
+  });
+
+  test.each([
+    ['a name that is not a slug', 'name = "Unit Tests"\nrun = "bun test"\n'],
+    ['a name above 40 characters', `name = "${'a'.repeat(41)}"\nrun = "bun test"\n`],
+    ['an empty command', 'name = "test"\nrun = ""\n'],
+    ['a command above 500 characters', `name = "test"\nrun = "${'a'.repeat(501)}"\n`],
+    ['a NUL in the command', 'name = "test"\nrun = "bun test\\u0000"\n'],
+    ['an unknown key', 'name = "test"\nrun = "bun test"\ntimeout = 60\n'],
+    ['no command', 'name = "test"\n'],
+  ])('refuse a check with %s', (_case, keys) => {
+    expect(parseTomlFile(path, `${project}[[checks]]\n${keys}`, ProjectFile)).toMatchObject({
+      ok: false,
+    });
+  });
+
+  test('refuse two checks with one name, saying how to fix it', () => {
+    const entry = '[[checks]]\nname = "test"\nrun = "bun test"\n';
+    const parsed = parseTomlFile(path, `${project}${entry}${entry}`, ProjectFile);
+    expect(parsed).toMatchObject({ ok: false, error: [{ code: 'error_invalid_value' }] });
+    expect(JSON.stringify(parsed)).toContain('rename or remove');
+  });
+
+  test('refuse more than 20 checks', () => {
+    const entries = Array.from(
+      { length: 21 },
+      (_entry, index) => `[[checks]]\nname = "check-${index}"\nrun = "true"\n`,
+    ).join('');
+    expect(parseTomlFile(path, `${project}${entries}`, ProjectFile)).toMatchObject({
+      ok: false,
+    });
+  });
+});
+
+describe('setup steps in a project file', () => {
+  const path = 'projects/qa/edgar.toml';
+
+  test('read a project with no setup steps as an empty list', () => {
+    expect(parseTomlFile(path, project, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { setup: [] },
+    });
+  });
+
+  test('keep each setup step with its name and command, apart from the checks', () => {
+    const text = `${project}[[setup]]\nname = "lancedb"\nrun = "make build-rust"\n[[checks]]\nname = "unit"\nrun = "go test ./..."\n`;
+    expect(parseTomlFile(path, text, ProjectFile)).toMatchObject({
+      ok: true,
+      value: {
+        setup: [{ name: 'lancedb', run: 'make build-rust' }],
+        checks: [{ name: 'unit', run: 'go test ./...' }],
+      },
+    });
+  });
+
+  test.each([
+    ['a name that is not a slug', 'name = "Native Libs"\nrun = "make"\n'],
+    ['an empty command', 'name = "native"\nrun = ""\n'],
+    ['a command above 500 characters', `name = "native"\nrun = "${'a'.repeat(501)}"\n`],
+    ['an unknown key', 'name = "native"\nrun = "make"\nseconds = 60\n'],
+  ])('refuse a setup step with %s', (_case, keys) => {
+    expect(parseTomlFile(path, `${project}[[setup]]\n${keys}`, ProjectFile)).toMatchObject({
+      ok: false,
+    });
+  });
+
+  test('refuse two setup steps with one name, and more than 10', () => {
+    const entry = '[[setup]]\nname = "native"\nrun = "make"\n';
+    const twice = parseTomlFile(path, `${project}${entry}${entry}`, ProjectFile);
+    expect(JSON.stringify(twice)).toContain('give each setup step its own name');
+    const entries = Array.from(
+      { length: 11 },
+      (_entry, index) => `[[setup]]\nname = "step-${index}"\nrun = "true"\n`,
+    ).join('');
+    expect(parseTomlFile(path, `${project}${entries}`, ProjectFile)).toMatchObject({ ok: false });
+  });
+});
+
+describe('[agents] in a workspace file', () => {
+  const workspace = '[workspace]\nname = "team"\n';
+
+  test('forces no skills when the section is absent', () => {
+    expect(parseTomlFile('edgar.toml', workspace, WorkspaceFile)).toMatchObject({
+      ok: true,
+      value: { agents: { skills: [] } },
+    });
+  });
+
+  test('keeps the skills every agent loads', () => {
+    const text = `${workspace}[agents]\nskills = ["standards", "edgar-security"]\n`;
+    expect(parseTomlFile('edgar.toml', text, WorkspaceFile)).toMatchObject({
+      ok: true,
+      value: { agents: { skills: ['standards', 'edgar-security'] } },
+    });
+  });
+
+  test.each([
+    ['a skill name with capitals', 'skills = ["Standards"]'],
+    [
+      'more than 32 skills',
+      `skills = [${Array.from({ length: 33 }, (_value, index) => `"s${index}"`).join(', ')}]`,
+    ],
+  ])('refuse %s', (_case, line) => {
+    expect(
+      parseTomlFile('edgar.toml', `${workspace}[agents]\n${line}\n`, WorkspaceFile),
+    ).toMatchObject({ ok: false, error: [{ code: 'error_invalid_value' }] });
+  });
+});
+
+describe('ci on a repository', () => {
+  test('expects CI unless the repository turns it off', () => {
+    const text = `${project}[[repositories]]\nurl = "https://example.com/qb"\nci = false\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({
+      ok: true,
+      value: {
+        repositories: [
+          { url: 'https://example.com/qa', ci: true },
+          { url: 'https://example.com/qb', ci: false },
+        ],
+      },
+    });
+  });
+});
+
+describe('[[investigate]] in a project file', () => {
+  const path = 'projects/qa/edgar.toml';
+
+  test('defaults to no schedule', () => {
+    expect(parseTomlFile(path, project, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { investigate: [] },
+    });
+  });
+
+  test('keeps a schedule with its log source, tracker and interval', () => {
+    const text = `${project}[[investigate]]\nsource = "docker"\ntracker = "linear"\nevery_minutes = 30\n`;
+    expect(parseTomlFile(path, text, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { investigate: [{ source: 'docker', tracker: 'linear', every_minutes: 30 }] },
+    });
+  });
+
+  test.each([
+    ['an interval under 5 minutes', 'every_minutes = 4', 'investigate at most every 5 minutes'],
+    ['an interval over a day', 'every_minutes = 1441', 'investigate at least once a day'],
+    ['an unknown key', 'every_minutes = 30\nfilter = "x"', 'unknown key'],
+  ])('refuses %s, saying how to fix it', (_case, line, words) => {
+    const text = `${project}[[investigate]]\nsource = "docker"\ntracker = "linear"\n${line}\n`;
+    const parsed = parseTomlFile(path, text, ProjectFile);
+    expect(parsed).toMatchObject({ ok: false });
+    expect(JSON.stringify(parsed)).toContain(words);
+  });
+
+  test('refuses two schedules on one source', () => {
+    const entry = '[[investigate]]\nsource = "docker"\ntracker = "linear"\nevery_minutes = 30\n';
+    const parsed = parseTomlFile(path, `${project}${entry}${entry}`, ProjectFile);
+    expect(JSON.stringify(parsed)).toContain('give each [[investigate]] entry its own source');
+  });
+});
+
+describe('routing', () => {
+  test('gives a project no aliases by default and keeps the ones it lists', () => {
+    const listed = `${project}[routing]\naliases = ["backend", "svc:api"]\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', project, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { routing: { aliases: [] } },
+    });
+    expect(parseTomlFile('projects/qa/edgar.toml', listed, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { routing: { aliases: ['backend', 'svc:api'] } },
+    });
+  });
+
+  test('refuses an empty alias and an unknown routing key', () => {
+    const empty = `${project}[routing]\naliases = [" "]\n`;
+    const unknown = '[workspace]\nname = "acme"\n[routing]\ndefault = "qa"\n';
+    expect(parseTomlFile('projects/qa/edgar.toml', empty, ProjectFile)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_invalid_value' }],
+    });
+    expect(parseTomlFile('edgar.toml', unknown, WorkspaceFile)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_unknown_key' }],
+    });
+  });
+});

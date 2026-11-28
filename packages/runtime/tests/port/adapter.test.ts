@@ -1,0 +1,57 @@
+import { describe, expect, test } from 'bun:test';
+import { ok } from '@edgar/core';
+import { edgarRuntime } from '../../src/edgar/loop';
+import { defineRuntime, runtimeOf, type RuntimeAdapter } from '../../src/port/adapter';
+import { createdOn, fakeHost } from './conformance';
+
+const adapter: RuntimeAdapter = {
+  name: 'codex',
+  capabilities: { resume: false, preToolHook: false, osSandboxOnly: true },
+  create: () =>
+    ok({
+      name: 'codex',
+      capabilities: adapter.capabilities,
+      start: () => new Promise(() => undefined),
+    }),
+};
+
+describe('defineRuntime', () => {
+  test('returns a frozen copy that runtimeOf reads back', () => {
+    const defined = defineRuntime(adapter);
+    expect([
+      defined === adapter,
+      Object.isFrozen(defined),
+      Object.isFrozen(defined.capabilities),
+      runtimeOf(defined),
+    ]).toEqual([false, true, true, { ok: true, value: defined }]);
+  });
+
+  test.each([
+    ['the plain object it was given', adapter],
+    ['a look-alike copy', { ...defineRuntime(adapter) }],
+    ['an empty object', {}],
+    ['nothing', undefined],
+  ] as const)('refuses %s with the fix to wrap it in defineRuntime', (_name, slot) => {
+    expect(runtimeOf(slot)).toMatchObject({
+      ok: false,
+      error: { code: 'error_runtime_not_defined' },
+    });
+  });
+
+  test('defines the built-in edgar loop, which needs nothing from the host', () => {
+    const edgar = edgarRuntime({
+      model: () => new Promise(() => undefined),
+      tools: () => [],
+      limits: { toolCalls: 1, events: 10, bytes: 1_000, stallMilliseconds: 1_000 },
+      askTimeoutMilliseconds: 1_000,
+    });
+    const runtime = createdOn(edgar, fakeHost);
+    expect([
+      runtimeOf(edgar).ok,
+      edgar.name,
+      edgar.capabilities.resume,
+      runtime.name,
+      runtime.capabilities,
+    ]).toEqual([true, 'edgar', false, 'edgar', edgar.capabilities]);
+  });
+});

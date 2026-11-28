@@ -1,0 +1,12 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8"
+  },
+  "body": {
+    "ok": false,
+    "error": "missing_scope",
+    "needed": "chat:write",
+    "provided": "users:read"
+  }
+}

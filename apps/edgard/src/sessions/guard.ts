@@ -1,0 +1,233 @@
+import type { ToolName } from '@edgar/agents';
+import { err, problem, type Problem, type Result } from '@edgar/core';
+import {
+  shellTools,
+  type Asker,
+  type Effect,
+  type GuardOptions,
+  type GuardServer,
+  type PermissionPolicy,
+  type Rule,
+  type SlotAccess,
+} from '@edgar/runtime';
+import { errors } from '../error';
+import type { Logger } from '../process/logger';
+
+/** Starts a guard on its socket; edgard passes the runtime's `startGuard`, tests a fake. */
+export type Listen = (options: GuardOptions) => Result<GuardServer, string>;
+
+/** How long the guard waits for the reviewer; less than the 120 s the guard hook waits for the guard. */
+const askTimeoutMilliseconds = 100_000;
+
+/** What the guard does with each tool an agent names: every named tool is allowed, the sandbox being the boundary, and an unnamed tool is denied; a tool set to `ask` here would go to the reviewer. */
+const toolEffects = {
+  'fs.read': 'allow',
+  'fs.search': 'allow',
+  'fs.edit': 'allow',
+  shell: 'allow',
+  'shell.readonly': 'allow',
+  'shell.scratch': 'allow',
+  'memory.recall': 'allow',
+  'memory.capture': 'allow',
+  'logs.read': 'allow',
+} as const satisfies Record<ToolName, Effect>;
+
+/** Whether each tool writes the slot; an agent holding none of these gets the slot read-only. */
+const writesSlot = {
+  'fs.read': false,
+  'fs.search': false,
+  'fs.edit': true,
+  shell: true,
+  'shell.readonly': false,
+  'shell.scratch': false,
+  'memory.recall': false,
+  'memory.capture': false,
+  'logs.read': false,
+} as const satisfies Record<ToolName, boolean>;
+
+/**
+ * The shell commands every shell tool is denied, by why; a rule's first word must lead the command and the rest may come anywhere after it; shortcut: words only, so a command run through another (`env`, `sh -c`, a script) is not seen, and the sandbox stays the boundary; read the shell's syntax tree if a deny must hold on its own.
+ */
+const shellDenies = {
+  "git history, remotes and configuration are not the agent's to change; EDGAR commits and pushes the change itself":
+    [
+      ...[
+        'push',
+        'commit',
+        'remote',
+        'config',
+        'reset',
+        'rebase',
+        'merge',
+        'tag',
+        'fetch',
+        'pull',
+        'clone',
+        'checkout',
+        'switch',
+        'stash',
+        'am',
+        'cherry-pick',
+        'revert',
+        'worktree',
+        'submodule',
+        'update-ref',
+        'gc',
+        'add',
+        'rm',
+        'mv',
+      ].map((word) => ['git', word]),
+      ['git', 'apply', '--index'],
+      ['git', 'apply', '--cached'],
+    ],
+  'the sandbox has no network but the model proxy': [
+    'curl',
+    'wget',
+    'nc',
+    'ncat',
+    'netcat',
+    'ssh',
+    'scp',
+    'sftp',
+    'rsync',
+    'telnet',
+    'ftp',
+    'socat',
+  ].map((word) => [word]),
+  'the sandbox has no network, and an install writes outside the slot; dependencies come from the project setup step':
+    [
+      ...['npm', 'pnpm', 'bun'].flatMap((tool) => [
+        [tool, 'install'],
+        [tool, 'i'],
+        [tool, 'add'],
+      ]),
+      ['npm', 'ci'],
+      ['yarn', 'install'],
+      ['yarn', 'add'],
+      ['pip', 'install'],
+      ['pip3', 'install'],
+      ['python', '-m', 'pip', 'install'],
+      ['python3', '-m', 'pip', 'install'],
+      ['go', 'get'],
+      ['go', 'install'],
+      ['cargo', 'install'],
+      ['gem', 'install'],
+      ['apt'],
+      ['apt-get'],
+      ['apk'],
+      ['brew'],
+      ['dnf'],
+      ['yum'],
+    ],
+  'the sandbox grants no privileges and may not be changed': [
+    'sudo',
+    'su',
+    'doas',
+    'pkexec',
+    'systemctl',
+    'systemd-run',
+    'mount',
+    'umount',
+    'chown',
+    'chgrp',
+    'chroot',
+    'nsenter',
+    'unshare',
+    'setcap',
+  ].map((word) => [word]),
+} as const satisfies Record<string, readonly (readonly string[])[]>;
+
+/**
+ * Builds the deny rules of one shell tool.
+ * @param tool The shell tool.
+ * @returns One rule per denied command, with its reason.
+ */
+function shellDenyRules(tool: ToolName): readonly Rule[] {
+  return Object.entries(shellDenies).flatMap(([reason, commands]) =>
+    commands.map((args): Rule => ({ effect: 'deny', tool, args, reason })),
+  );
+}
+
+/**
+ * Builds a session's permission policy from the tools its agent names: each is allowed, a tool set to `ask` is also asked, and each shell tool gets the shell deny rules.
+ * @param tools The agent's tools.
+ * @returns The policy.
+ */
+export function policyOf(tools: readonly ToolName[]): PermissionPolicy {
+  const allows = tools.map((tool): Rule => ({ effect: 'allow', tool }));
+  const narrowed = tools.flatMap((tool): readonly Rule[] => {
+    const effect: Effect = toolEffects[tool];
+    return effect === 'allow' ? [] : [{ effect, tool }];
+  });
+  const denies = tools.filter((tool) => shellTools.has(tool)).flatMap(shellDenyRules);
+  return { version: 1, rules: [...allows, ...narrowed, ...denies] };
+}
+
+/**
+ * Names how a session may touch its slot.
+ * @param tools The agent's tools.
+ * @returns `read-write` when a tool writes the slot, otherwise `read-only`.
+ */
+export function accessOf(tools: readonly ToolName[]): SlotAccess {
+  return tools.some((tool) => writesSlot[tool]) ? 'read-write' : 'read-only';
+}
+
+/**
+ * Builds the asker of a session's `ask` calls; shortcut: no person is asked yet, so an ask goes to the reviewer when one is configured and is otherwise denied with a logged reason; ask a person once interactive runs land.
+ * @param reviewer The configured reviewer, if any.
+ * @param logger Where a denial's reason goes.
+ * @param sessionId The session, for the log line.
+ * @returns The asker.
+ */
+export function askerOf(reviewer: Asker | undefined, logger: Logger, sessionId: string): Asker {
+  if (reviewer !== undefined) return reviewer;
+  return (request) => {
+    logger.log('warn', 'tool call denied: no reviewer is configured', {
+      session: sessionId,
+      callId: request.callId,
+      tool: request.tool,
+    });
+    return Promise.resolve({
+      decision: 'deny',
+      clearedBy: 'reviewer',
+      reason: 'no reviewer is configured',
+    });
+  };
+}
+
+/**
+ * Opens a session's guard on its socket, logging each decision with the session and its reason.
+ * @param listen Starts the guard.
+ * @param session The socket, the policy, the asker, the logger and the session id.
+ * @returns The listening guard, or `error_session_guard_unavailable`.
+ */
+export function openGuard(
+  listen: Listen,
+  session: {
+    readonly socket: string;
+    readonly policy: PermissionPolicy;
+    readonly ask: Asker;
+    readonly logger: Logger;
+    readonly sessionId: string;
+  },
+): Result<GuardServer, Problem> {
+  const { socket, logger, sessionId } = session;
+  const started = listen({
+    socket,
+    policy: session.policy,
+    ask: session.ask,
+    askTimeoutMilliseconds,
+    record: (event, reason) => {
+      logger.log('info', 'tool decided', {
+        session: sessionId,
+        callId: event.callId,
+        decision: event.decision,
+        clearedBy: event.clearedBy,
+        reason,
+      });
+    },
+  });
+  return started.ok
+    ? started
+    : err(problem(errors, 'error_session_guard_unavailable', { socket, reason: started.error }));
+}

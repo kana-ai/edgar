@@ -1,0 +1,169 @@
+# Command line
+
+The command line is `edgar`, in `apps/cli`. From the root of the repository, run it as `bun run edgar <command>`. Running `edgar` or `edgar help` prints the list of commands.
+
+There are two kinds of commands:
+
+- **Local commands** read a workspace folder and its database directly. They do not need `edgard` to run.
+- **API commands** call a running `edgard`. There is one for each API route.
+
+## Exit codes
+
+| Code | Meaning                                                                                                   |
+| ---- | --------------------------------------------------------------------------------------------------------- |
+| 0    | It worked.                                                                                                |
+| 1    | It failed, or the API refused the request. The problem and its fix are on stderr.                         |
+| 2    | The command line is wrong. The usage is on stderr. For `edgar guard`, 2 also means "block the tool call". |
+| 130  | You stopped an API command with Ctrl-C.                                                                   |
+
+## Local commands
+
+### edgar init
+
+```text
+edgar init <folder> [--preset starter|<file.toml>] [--force]
+```
+
+Creates a workspace in `<folder>`.
+
+- `--preset starter` (the default) writes one example project and mounts every built-in extension except `google-iap`, `slack`, `claude-sdk`, `edgar-self`, `aikido`, `vanta` and `uptimerobot`, which a workspace opts in to.
+- `--preset <file.toml>` reads a preset file instead. See [Preset files](#preset-files).
+- `--force` writes over files that are already there. It never writes over `.env`.
+
+`edgar init` refuses a symbolic link on the way to any file it writes. It writes `.env` with mode 600, with a fresh password for the application database role.
+
+### edgar doctor
+
+```text
+edgar doctor [folder]
+```
+
+Checks a workspace (the current folder by default) and prints one line per check: `pass`, `WARN`, `FAIL` or `skip`. Each warning and failure has a fix. It checks:
+
+- the workspace files and each project, and warns about a project with no `[[checks]]`;
+- the agents in `agents/` and the skills in `skills/`;
+- `edgar.config.ts`: each extension's options, its variables and its capabilities;
+- each variable EDGAR or an extension reads (it never prints a value), and warns when `.env` can be read by others or sets variables nothing reads;
+- who `google-iap` lets in, when it is mounted;
+- the database: the server version and the `vector` and `pg_search` extensions;
+- that the application database URL signs in with its own role, not the owner's.
+
+It exits with 0 when no check fails, and 1 otherwise.
+
+### edgar run demo
+
+```text
+edgar run demo [folder] [--hold <seconds>]
+```
+
+Starts a run of the built-in demo workflow (`edgar.demo`) and prints its id. A running engine (`edgard work` or `edgard all`) then carries it out. `--hold` makes the demo's remote step wait that many whole seconds after its effect, so you can stop a worker in the middle and watch another one take the run over. It defaults to 0.
+
+### edgar events
+
+```text
+edgar events <run id> [folder]
+```
+
+Prints the events of one run in order. Each line has the event number, the time, the type, the actor and the data as JSON. It exits with 1 when the run has no events.
+
+### edgar guard
+
+```text
+edgar guard --socket <path> [--shell <tool>]
+```
+
+EDGAR uses this command as a Claude Code `PreToolUse` hook inside agent sessions. You do not run it by hand. It reads the hook input from stdin, asks the session's guard at `--socket` whether the tool call may run, and prints the decision for Claude Code. Input it cannot read blocks the call. `--shell` names the EDGAR tool that Claude Code's Bash tool stands for (default `shell`).
+
+### edgar inspect tools
+
+```text
+edgar inspect tools
+```
+
+Prints, as JSON, the tool schemas that `edgard` serves on `/mcp`.
+
+### Preset files
+
+A preset file is a TOML file for `edgar init --preset`:
+
+```toml
+[workspace]
+name = "acme"
+extensions = ["github", "linear", "claude-code"]
+default_role = "viewer" # optional
+
+[options.github] # optional, per extension
+repos = ["acme/api"]
+
+[[projects]]
+name = "api"
+repositories = ["https://github.com/acme/api"]
+```
+
+`extensions` lists built-in extension names: `github`, `linear`, `slack`, `claude-code`, `claude-sdk`, `codex`, `google-iap`, `edgar-self`. Options are checked against each extension's schema.
+
+A project can also carry `branch`, `ci`, `feeders`, `setup` and `checks`, in the same shape as a [project edgar.toml](configuration.md). `edgar init` writes them into `projects/<name>/edgar.toml`.
+
+## API commands
+
+These commands call `edgard`. Set one of:
+
+- `EDGAR_SOCKET`: the path of the local socket, on the machine where `edgard` runs.
+- `EDGAR_URL`: the address of `edgard`. Use https, or plain http only for `127.0.0.1`, `::1` or `localhost`. Set `EDGAR_TOKEN` too when a proxy in front of `edgard` asks for one.
+
+Without either, every API command fails and says how to set one.
+
+Every API command takes `--json` (print the answer as it came) and `--help` (print the usage). Words in angle brackets are positional. Flags take `--name value` or `--name=value`.
+
+| Command                                                                                                      | Role     | What it does                                                                                                                                                     |
+| ------------------------------------------------------------------------------------------------------------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `edgar whoami`                                                                                               | viewer   | Shows who you are signed in as.                                                                                                                                  |
+| `edgar runs list [--state <state>] [--project <slug>] [--ticket <id>] [--cursor <cursor>] [--limit <1-200>]` | viewer   | Lists runs, newest first. `--state` is one of `pending`, `claimed`, `running`, `waiting`, `succeeded`, `failed`, `cancelled`, `parked`. The default limit is 50. |
+| `edgar runs show <runId>`                                                                                    | viewer   | Shows one run, with its open question or approval.                                                                                                               |
+| `edgar runs timeline <runId>`                                                                                | viewer   | Shows a run's stages and steps.                                                                                                                                  |
+| `edgar runs checks <runId>`                                                                                  | viewer   | Shows a run's checks, failed first.                                                                                                                              |
+| `edgar runs changes <runId>`                                                                                 | viewer   | Lists the files a run changed.                                                                                                                                   |
+| `edgar runs diff <runId> --path <file>`                                                                      | viewer   | Shows the diff of one file.                                                                                                                                      |
+| `edgar runs transcript <runId> [--cursor <cursor>]`                                                          | viewer   | Shows a run's model and tool turns, oldest first.                                                                                                                |
+| `edgar runs watch [--after <cursor>] [--wait <seconds>]`                                                     | viewer   | Waits for changes after a position. The wait is at most 25 seconds.                                                                                              |
+| `edgar usage --from <date> --to <date> [--by day\|project\|agent\|runtime]`                                  | viewer   | Shows spend and tokens. Dates are `YYYY-MM-DD`; the window is 92 days at most.                                                                                   |
+| `edgar runs retry <runId> --expected-version <n> [--from-stage <n>]`                                         | operator | Starts a new run that retries this one.                                                                                                                          |
+| `edgar runs return <runId> --expected-version <n> --to-stage <n>`                                            | operator | Sends a run back to an earlier stage.                                                                                                                            |
+| `edgar runs stop <runId> --expected-version <n> [--reason <text>]`                                           | operator | Stops a run.                                                                                                                                                     |
+| `edgar writes resend <writeId>`                                                                              | operator | Sends a failed card write-back again. Edgar first looks on the tracker for one that already landed, so it is never posted twice.                                 |
+| `edgar answer <questionId> --option-id <id>` or `--text <text>`                                              | operator | Answers a question a run asked. Give one of the two.                                                                                                             |
+| `edgar approve <approvalId> --expected-version <n> --decision approve\|deny [--reason <text>]`               | operator | Approves or denies a side effect.                                                                                                                                |
+| `edgar members`                                                                                              | viewer   | Lists the members.                                                                                                                                               |
+| `edgar extensions`                                                                                           | viewer   | Lists the mounted extensions.                                                                                                                                    |
+| `edgar memories search --q <text> [--project <slug>] [--cursor <cursor>] [--limit <n>]`                      | viewer   | Searches project and agent memory.                                                                                                                               |
+| `edgar memories capture --project <slug> --content <text>`                                                   | operator | Proposes a memory for a project. The API also takes `tags`, but the command line cannot pass a list yet.                                                         |
+| `edgar memories accept <memoryId>`                                                                           | operator | Accepts a proposed memory.                                                                                                                                       |
+| `edgar config show`                                                                                          | admin    | Shows the workspace settings.                                                                                                                                    |
+| `edgar config preview --file edgar.toml\|edgar.config.ts --base-sha256 <hash> --content <text>`              | admin    | Shows what a change to a settings file would do.                                                                                                                 |
+| `edgar config apply --file edgar.toml\|edgar.config.ts --base-sha256 <hash> --content <text>`                | admin    | Applies a change to a settings file.                                                                                                                             |
+
+`--expected-version` is the run's version as you last saw it. A stale version is refused, so two people cannot act on the same run at once.
+
+On the local socket, the request comes from the local service account, not a person. It may not answer questions or decide approvals, and it may not store, test or remove credentials.
+
+### Member credentials
+
+A member's runs pay with that member's own subscription first (a Claude subscription token or a ChatGPT login), then other members' subscriptions, then API keys (see [Environment: model providers](environment.md#model-providers)). `edgar credentials add` reads the value from stdin, never from an argument, so it stays out of your shell history:
+
+```text
+claude setup-token                  # prints a Claude subscription token
+edgar credentials add --provider anthropic --kind subscription < token.txt
+edgar credentials add --provider openai --kind subscription < "$CODEX_HOME/auth.json"
+```
+
+- `--provider anthropic --kind subscription` is a Claude subscription token from `claude setup-token`. `--provider openai --kind subscription` is the whole `auth.json` that `codex login` writes after you sign in with ChatGPT (see [Codex: use a ChatGPT plan](../guides/codex.md#use-a-chatgpt-plan)). `--kind api_key` is an API key from the provider's console.
+- Before storing it, EDGAR checks the value with one tiny model call. A value the provider refuses is not stored. A value that works but has used up its limit is stored as `limited`. A ChatGPT login is only read, since renewing it would change its refresh token; EDGAR keeps its tokens and account, never an API key the file holds.
+- `--lent true` lends an API key to teammates' runs. It is used after their own API keys and before the workspace key. A subscription token serves every member's runs, lent or not, before any API key.
+- The value is sealed with `EDGAR_SECRET_KEY` and never shown again. `edgar credentials list` shows its id, provider, kind, whether it is lent, its state (`active`, `limited`, `broken`) and when a limit ends.
+- `edgar credentials test` marks a credential `broken` when the provider refuses it, and `limited` until its reset when it is rate limited. On a ChatGPT login it renews the login and saves the new tokens; a login OpenAI refuses to renew is marked `broken`.
+
+The routes come from `packages/contracts/src/routes/table.ts`. A route with no command there has none here.
+| `edgar credentials add --provider anthropic\|openai --kind subscription\|api_key [--lent true]` | viewer | Stores one of your own model credentials, read from stdin. See [Member credentials](#member-credentials). |
+| `edgar credentials list` | viewer | Lists your credentials, never their values. A workspace admin sees every member's. |
+| `edgar credentials remove <credentialId>` | viewer | Retires one of your own credentials. |
+| `edgar credentials test <credentialId>` | viewer | Checks one of your own credentials with one tiny model call, or renews a ChatGPT login, and records what it found. |

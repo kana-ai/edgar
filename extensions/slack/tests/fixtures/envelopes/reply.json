@@ -1,0 +1,26 @@
+{
+  "envelope_id": "env-2",
+  "type": "events_api",
+  "accepts_response_payload": false,
+  "retry_attempt": 0,
+  "retry_reason": "",
+  "payload": {
+    "token": "verification-token-unused",
+    "team_id": "T0TEAM0001",
+    "api_app_id": "A0APP00001",
+    "type": "event_callback",
+    "event_id": "Ev0001",
+    "event_time": 1795710000,
+    "event": {
+      "type": "message",
+      "channel": "C0QUESTION1",
+      "user": "U0ADA00001",
+      "text": "Use the second one",
+      "ts": "1795710000.000100",
+      "thread_ts": "1795701157.992089",
+      "parent_user_id": "U0BOT00001",
+      "channel_type": "channel",
+      "team": "T0TEAM0001"
+    }
+  }
+}

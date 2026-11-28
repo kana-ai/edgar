@@ -1,0 +1,117 @@
+import {
+  err,
+  ok,
+  problem,
+  type Notice,
+  type NoticeDelivery,
+  type ProviderError,
+  type Result,
+} from '@edgar/core';
+import { z } from 'zod';
+import { slack } from '../client/api';
+import { badAnswer, notSent } from '../client/mapping';
+import { errors } from '../error';
+import { announcement } from '../format/announce';
+import { askBlocks, askText } from '../format/ask';
+import { questionText, updateText } from '../format/question';
+import type { Accounts, SlackAccess } from './people';
+import { channelPattern, placeOf, threadOf, type Channels } from './thread';
+
+/** What posting needs: the token, the fetcher and the mount's channels. */
+export interface SlackContext extends SlackAccess {
+  readonly options: Channels;
+}
+
+/** The event type of the metadata every Edgar post carries, with its operation id. */
+export const eventType = 'edgar_notice';
+
+const operation = 'chat.postMessage';
+
+const askPeopleLimit = 20;
+
+const Posted = z.object({
+  channel: z.string().regex(channelPattern),
+  ts: z.string().regex(/^[0-9]{10}\.[0-9]{6}$/),
+});
+
+/**
+ * Writes a notice's text, looking up the person it mentions, and at most the first twenty people of an ask; asking again of nobody Slack knows is a typed nothing to post.
+ * @param notice The notice.
+ * @param people The mount's accounts.
+ * @param signal Cancels the lookup.
+ * @returns The text, or `error_slack_nobody_to_ask`.
+ */
+async function textOf(
+  notice: Notice,
+  people: Accounts,
+  signal: AbortSignal,
+): Promise<Result<string, ProviderError>> {
+  switch (notice.kind) {
+    case 'pulls_ready':
+    case 'review_done':
+      return ok(announcement(notice, await people.mention(notice.behalf?.email, signal)));
+    case 'question':
+      return ok(questionText(notice.card, notice.question));
+    case 'ask': {
+      const named = await Promise.all(
+        notice.people
+          .slice(0, askPeopleLimit)
+          .map(async (person) => [person, await people.mention(person.email, signal)] as const),
+      );
+      return ok(askText(notice.card, notice.question, named));
+    }
+    case 'question_update': {
+      const update = notice.update;
+      const email = update.kind === 'asked_again' ? update.by?.email : undefined;
+      const text = updateText(update, await people.mention(email, signal));
+      if (text !== undefined) return ok(text);
+      const found = problem(errors, 'error_slack_nobody_to_ask');
+      return err(notSent(found, { operation, target: notice.thread, read: false }));
+    }
+    default:
+      notice satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
+/**
+ * Posts a notice once, unfurling nothing and carrying its operation id in the message metadata.
+ * @param context The token, the fetcher and the channels.
+ * @param people The mount's accounts.
+ * @param delivery The notice and its operation id.
+ * @param signal Cancels the post.
+ * @returns The thread its updates go under: the new message's, or the question's for an update.
+ */
+export async function post(
+  context: SlackContext,
+  people: Accounts,
+  delivery: NoticeDelivery,
+  signal: AbortSignal,
+): Promise<Result<{ readonly thread: string }, ProviderError>> {
+  const place = placeOf(delivery.notice, context.options, operation);
+  if (!place.ok) return place;
+  const text = await textOf(delivery.notice, people, signal);
+  if (!text.ok) return text;
+  const { channel, parent } = place.value;
+  const body = {
+    channel,
+    text: text.value,
+    ...(delivery.notice.kind === 'ask'
+      ? { blocks: askBlocks(text.value, delivery.notice.ask) }
+      : {}),
+    ...(parent === undefined ? {} : { thread_ts: parent }),
+    unfurl_links: false,
+    unfurl_media: false,
+    metadata: { event_type: eventType, event_payload: { op: delivery.operationId } },
+  };
+  const token = context.environment.SLACK_BOT_TOKEN;
+  const request = { method: operation, body, target: channel, token, fetch: context.fetch };
+  const answer = await slack(request, signal);
+  if (!answer.ok) return answer;
+  if (parent !== undefined) return ok({ thread: threadOf(channel, parent) });
+  const posted = Posted.safeParse(answer.value);
+  if (!posted.success) {
+    return err(badAnswer({ operation, target: channel, read: false }, posted.error.issues));
+  }
+  return ok({ thread: threadOf(posted.data.channel, posted.data.ts) });
+}

@@ -1,0 +1,25 @@
+{
+  "name": "@edgar/release",
+  "private": true,
+  "homepage": "https://github.com/kana-ai/edgar/tree/main/tools/release#readme",
+  "bugs": "https://github.com/kana-ai/edgar/issues",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kana-ai/edgar.git",
+    "directory": "tools/release"
+  },
+  "type": "module",
+  "scripts": {
+    "release": "bun src/main.ts",
+    "check": "tsrs --noEmit -p tsconfig.json",
+    "test": "bun test --randomize"
+  },
+  "dependencies": {
+    "@edgar/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@edgar/typescript-config": "workspace:*",
+    "@types/bun": "catalog:"
+  }
+}

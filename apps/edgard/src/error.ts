@@ -1,0 +1,285 @@
+import type { ErrorCatalog } from '@edgar/core';
+
+/** Every failure edgard reports on its own, by code. */
+export const errors = {
+  error_configuration_invalid: {
+    kind: 'invalid',
+    description: '#{variable}: #{reason}',
+    fix: 'Fix #{variable} in the service environment.',
+  },
+  error_feeder_trust_needs_logs: {
+    kind: 'invalid',
+    description:
+      'Feeder #{feeder} sets trust = "team", but its mount #{mount} reads no logs and no machine-written items, so its items are written by people and must earn trust one by one.',
+    fix: 'Remove trust = "team" from feeder #{feeder}, or point the feeder at a machine-written mount such as edgar-self, uptimerobot, docker, google-cloud-logging or a github mount with feed = "dependabot".',
+  },
+  error_run_not_found: {
+    kind: 'not_found',
+    description: 'No run #{run} is visible to you.',
+    fix: 'Check the run id, or ask an admin for a role in its project.',
+  },
+  error_run_stale: {
+    kind: 'conflict',
+    description: 'Run #{run} is at version #{version} now, not the version you acted on.',
+    fix: 'Read the run again and act on its current state.',
+  },
+  error_write_not_found: {
+    kind: 'not_found',
+    description: 'No card write-back #{write} is visible to you.',
+    fix: "Check the write id; the run's journal names it on its delivery_dead event.",
+  },
+  error_owed_team_tracker: {
+    kind: 'denied',
+    description:
+      'The #{slot} write was refused: #{mount} is a tracker Edgar reads from, where it only comments and reacts.',
+    fix: 'Name a private tracker for status and label writes, or leave the team board to people.',
+  },
+  error_run_not_retryable: {
+    kind: 'conflict',
+    description: 'Run #{run} is #{status}; only a failed or cancelled run can be retried.',
+    fix: 'Cancel the run first, or send a parked run back to a stage.',
+  },
+  error_run_stage_unreached: {
+    kind: 'conflict',
+    description: 'Run #{run} never reached stage #{stage}, so a retry cannot start there.',
+    fix: 'Choose a stage the run has been through, or retry from the start.',
+  },
+  error_question_not_found: {
+    kind: 'not_found',
+    description: 'No question #{question} is visible to you.',
+    fix: 'Read the run again for its open question.',
+  },
+  error_answer_option_unknown: {
+    kind: 'invalid',
+    description: 'Question #{question} offers no option #{option}.',
+    fix: 'Read the run again and answer with one of the question options.',
+  },
+  error_answer_unreadable: {
+    kind: 'invalid',
+    description:
+      'Question #{question} cannot take this answer. Choose one of its options: #{options}; you can add an instruction beside it.',
+    fix: 'Pick one of the options, with your instruction beside it if you like.',
+  },
+  error_question_closed: {
+    kind: 'conflict',
+    description: 'Question #{question} is no longer waiting for an answer.',
+    fix: 'Read the run again; someone may have answered, or the run moved on.',
+  },
+  error_step_not_found: {
+    kind: 'not_found',
+    description: 'Run #{run} has no step #{step}.',
+    fix: 'Read the run timeline for its step ids.',
+  },
+  error_cursor_invalid: {
+    kind: 'invalid',
+    description: 'The cursor #{cursor} is not one this list gave.',
+    fix: 'Read the list again from its first page.',
+  },
+  error_path_not_recorded: {
+    kind: 'not_found',
+    description: 'Run #{run} recorded no changed file at #{path}.',
+    fix: "List the run's changes for the paths it recorded.",
+  },
+  error_path_outside: {
+    kind: 'not_found',
+    description: 'The file #{file} of run #{run} is not inside its run folder.',
+    fix: 'Remove the link that leads out of the run folder on the server.',
+  },
+  error_runs_root_unset: {
+    kind: 'unavailable',
+    description: 'This server has no runs folder, so the files of a run cannot be read.',
+    fix: 'Set EDGAR_RUNS_ROOT with the other session variables.',
+  },
+  error_run_file_unreadable: {
+    kind: 'unavailable',
+    description: 'The file #{file} of run #{run} could not be read.',
+    fix: 'Check that the service user can read the runs folder.',
+  },
+  error_diff_unavailable: {
+    kind: 'not_found',
+    description: 'Run #{run} no longer has its checkout, so the diff of #{path} cannot be shown.',
+    fix: 'Read the diff on the pull request instead.',
+  },
+  error_step_output_invalid: {
+    kind: 'internal',
+    description: 'The output of step #{step} of run #{run} does not have the shape Edgar expects.',
+    fix: 'Repair the step output, or retry the run from that stage.',
+  },
+  error_socket_unavailable: {
+    kind: 'unavailable',
+    description: 'The local socket #{path} could not be opened: #{reason}',
+    fix: 'Give the service user its own directory for EDGAR_SOCKET, or unset EDGAR_SOCKET.',
+  },
+  error_session_agent_unknown: {
+    kind: 'not_found',
+    description: 'No agent #{agent} is defined in the workspace.',
+    fix: 'Add agents/#{agent}/AGENT.md, or name an agent that exists.',
+  },
+  error_session_runtime_unconfigured: {
+    kind: 'unavailable',
+    description:
+      "Edgar's own runtime is not configured on this worker, so agent #{agent} cannot run on it.",
+    fix: 'Give agent #{agent} a runtime a mounted extension provides, such as claude-code or codex.',
+  },
+  error_session_runtime_missing: {
+    kind: 'unavailable',
+    description: 'Agent #{agent} runs on #{runtime}, and no mounted extension provides it.',
+    fix: 'Mount the #{runtime} extension in edgar.config.ts, or change the runtime in the AGENT.md of #{agent}.',
+  },
+  error_session_skill_missing: {
+    kind: 'not_found',
+    description:
+      'Agent #{agent} names the skills #{skills}, which the workspace does not hold, so its session does not start.',
+    fix: 'Add skills/<name>/SKILL.md for each one, or drop them from the AGENT.md of #{agent}, then restart the worker.',
+  },
+  error_session_guard_unavailable: {
+    kind: 'unavailable',
+    description: 'The guard socket #{socket} could not be opened: #{reason}',
+    fix: 'Give the service user a writable session root.',
+  },
+  error_session_environment_unwritable: {
+    kind: 'unavailable',
+    description: 'The session environment file #{path} could not be written: #{reason}',
+    fix: 'Give the service user a writable session root.',
+  },
+  error_session_closed: {
+    kind: 'conflict',
+    description: 'Session #{session} is closed, so it starts no process.',
+    fix: 'Open a new session for the step.',
+  },
+  error_session_version_unreadable: {
+    kind: 'unavailable',
+    description: '#{binary} --version did not answer: #{reason}',
+    fix: 'Install #{binary} on the session PATH.',
+  },
+  error_session_spawn_failed: {
+    kind: 'unavailable',
+    description: 'The session process #{binary} could not be started: #{reason}',
+    fix: 'Install the session launcher and sudo on the host.',
+  },
+  error_step_input_missing: {
+    kind: 'not_found',
+    description: 'Run #{run} has no stored input for step #{step}.',
+    fix: 'Retry the run from the stage that runs #{step}.',
+  },
+  error_forge_unresolved: {
+    kind: 'invalid',
+    description: '#{count} forges are mounted; a card run needs exactly one.',
+    fix: 'Mount one forge extension, such as github, in edgar.config.ts.',
+  },
+  error_repository_unnamed: {
+    kind: 'invalid',
+    description: 'The repository URL #{url} does not name a repository as owner/name.',
+    fix: 'Give the project a repository URL such as https://github.com/owner/name.',
+  },
+  error_checkout_repository_changed: {
+    kind: 'conflict',
+    description: 'The run works on #{expected}, but its project now names #{found} first.',
+    fix: 'Put #{expected} back as the first repository of the project, or start a new run.',
+  },
+  error_checkout_path_refused: {
+    kind: 'denied',
+    description: 'The path #{path} is not a regular file inside the run checkout.',
+    fix: 'Keep the change to regular files inside the checkout; replace links with the files they point to.',
+  },
+  error_checkout_unreadable: {
+    kind: 'unavailable',
+    description: 'The file #{path} of the run checkout could not be read or written: #{reason}',
+    fix: 'Check that the service user can read and write the slots folder.',
+  },
+  error_changes_unwritable: {
+    kind: 'unavailable',
+    description: 'The changes of run #{run} could not be recorded: #{reason}',
+    fix: 'Check that the service user can write the runs folder.',
+  },
+  error_changes_unreadable: {
+    kind: 'unavailable',
+    description: 'The recorded changes of run #{run} could not be read back: #{reason}',
+    fix: 'Run the checks again, which record the changes anew.',
+  },
+  error_check_busy: {
+    kind: 'unavailable',
+    description: 'Every agent user is busy, so check #{check} could not start.',
+    fix: 'Wait for a session to end, or raise AGENT_POOL_SIZE on the host.',
+  },
+  error_settings_unreadable: {
+    kind: 'unavailable',
+    description: 'edgar.toml could not be read: #{reason}',
+    fix: 'Check that the service user can read the workspace folder.',
+  },
+  error_settings_unwritable: {
+    kind: 'unavailable',
+    description: 'edgar.toml could not be written: #{reason}',
+    fix: 'Check that the service user can write the workspace folder and edgar.toml.',
+  },
+  error_settings_stale: {
+    kind: 'conflict',
+    description: 'edgar.toml changed since you opened it.',
+    fix: 'Read the settings again and make the change on the current file.',
+  },
+  error_settings_invalid: {
+    kind: 'rejected',
+    description: 'edgar.toml would not load, so nothing was written: #{reason}',
+    fix: 'Fix the problem, preview the change, then save it again.',
+  },
+  error_settings_file_refused: {
+    kind: 'invalid',
+    description: '#{file} is code, so it cannot be changed through the API.',
+    fix: 'Edit #{file} on the server, then restart edgard.',
+  },
+  error_settings_busy: {
+    kind: 'conflict',
+    description: 'Another change to edgar.toml is being saved right now.',
+    fix: 'Wait a moment, read the settings again, and make the change on the current file.',
+  },
+  error_agents_unloadable: {
+    kind: 'unavailable',
+    description: 'The agent definitions did not load: #{reason}',
+    fix: 'Run edgar doctor on the server and fix the files it names.',
+  },
+  error_agent_not_found: {
+    kind: 'not_found',
+    description: 'No agent #{agent} is defined in the workspace.',
+    fix: 'List the agents with edgar agents, or add agents/#{agent}/AGENT.md.',
+  },
+  error_project_not_found: {
+    kind: 'not_found',
+    description: 'No project #{project} is visible to you.',
+    fix: 'Check the project name in edgar.toml, or ask an admin for a role in the project.',
+  },
+  error_memory_too_large: {
+    kind: 'invalid',
+    description: 'The memory is #{bytes} bytes; a memory holds at most #{max} bytes.',
+    fix: 'Shorten the content, or split it into several memories.',
+  },
+  error_chat_member_only: {
+    kind: 'denied',
+    description: 'Chat belongs to a signed-in person, and the local socket is no one.',
+    fix: 'Ask Edgar from the web app, or in a comment that mentions @edgar.',
+  },
+  error_chat_send_denied: {
+    kind: 'denied',
+    description: 'Your role in project #{project} is #{role}; asking Edgar in Chat needs Operator.',
+    fix: 'Ask an admin for the Operator role in project #{project}.',
+  },
+  error_chat_project_needed: {
+    kind: 'invalid',
+    description: 'Say which project this question is about; you can ask in: #{projects}.',
+    fix: 'Write the project in the message with a hash, such as #web.',
+  },
+  error_chat_thread_not_found: {
+    kind: 'not_found',
+    description: 'No chat thread #{thread} is yours.',
+    fix: 'Open Chat again and pick one of your threads.',
+  },
+  error_chat_message_taken: {
+    kind: 'conflict',
+    description: 'Message id #{message} is already used by another message.',
+    fix: 'Send the message again; the web app picks a new id for each message.',
+  },
+  error_check_refused: {
+    kind: 'unavailable',
+    description: 'The session launcher refused to start check #{check}.',
+    fix: 'Read the launcher message in the service log and fix the host setup.',
+  },
+} as const satisfies ErrorCatalog;

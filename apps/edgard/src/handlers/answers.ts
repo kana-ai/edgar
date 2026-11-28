@@ -1,0 +1,128 @@
+import { cardAnswers } from '@edgar/agents';
+import type { OpenQuestion } from '@edgar/contracts';
+import { err, ok, problem, runId, type Problem, type Result } from '@edgar/core';
+import { read, type DatabaseTransaction, type JsonValue } from '@edgar/database';
+import { sendSignal } from '@edgar/engine';
+import type { z } from 'zod';
+import { errors } from '../error';
+import type { Handler } from '../http/pipeline';
+import { act, type ActionDependencies } from './actions';
+import { openQuestion } from './runs';
+
+/**
+ * Checks, under the run's lock, that the question is still open: the run waits on a person and the question's step is not finished.
+ * @param open The transaction.
+ * @param questionId The question, the id of the step that asks it.
+ * @returns The signal name the answer goes to, or error_question_closed.
+ */
+async function openSignal(
+  open: DatabaseTransaction,
+  questionId: string,
+): Promise<Result<string, Problem>> {
+  const row = await open
+    .selectFrom('steps')
+    .innerJoin('runs', 'runs.id', 'steps.run_id')
+    .select(['steps.status', 'runs.status as run_status', 'runs.waiting_on', 'runs.wait_signal'])
+    .where('steps.id', '=', questionId)
+    .executeTakeFirst();
+  const asking =
+    row !== undefined &&
+    row.run_status === 'waiting' &&
+    row.waiting_on === 'person' &&
+    (row.status === 'waiting' || row.status === 'running');
+  return asking && row.wait_signal !== null
+    ? ok(row.wait_signal)
+    : err(problem(errors, 'error_question_closed', { question: questionId }));
+}
+
+/** The answer each person wait reads, by workflow and wait step; a wait missing here takes any option its question offers, or text. */
+const waitAnswers: Readonly<Record<string, Readonly<Record<string, z.ZodType>>>> = {
+  'card.to-pr': cardAnswers,
+};
+
+/**
+ * Checks an answer before it is kept: a chosen option must be one the question offers, and the whole answer must parse as the waiting step reads it, so the step never gets an answer it cannot take.
+ * @param questionId The question, the id of the step that asks it.
+ * @param asked The question row of that step, when it has one.
+ * @param schema The answer the waiting step reads, when the workflow is known.
+ * @param optionId The chosen option, if any.
+ * @param payload The signal the answer would be.
+ * @returns Nothing, error_answer_option_unknown, or error_answer_unreadable naming the options.
+ */
+function readableAnswer(
+  questionId: string,
+  asked: z.output<typeof OpenQuestion> | undefined,
+  schema: z.ZodType | undefined,
+  optionId: string | undefined,
+  payload: JsonValue,
+): Result<void, Problem> {
+  if (
+    optionId !== undefined &&
+    asked !== undefined &&
+    !asked.options.some((option) => option.optionId === optionId)
+  )
+    return err(
+      problem(errors, 'error_answer_option_unknown', { question: questionId, option: optionId }),
+    );
+  if (schema === undefined || schema.safeParse(payload).success) return ok(undefined);
+  const options =
+    asked === undefined || asked.options.length === 0
+      ? 'the options it shows'
+      : asked.options.map((option) => `"${option.label}"`).join(', ');
+  return err(problem(errors, 'error_answer_unreadable', { question: questionId, options }));
+}
+
+/**
+ * Builds the answer handler. A question is the step a run waits on a person at, so its id is that step's id; the answer is a signal on the run's wait signal, kept once per question, carrying `{answer: optionId}`, `{text}` or both; an option the question does not offer, or an answer the waiting step cannot read, is refused before anything is kept. A question of a hidden run is not found.
+ * @param dependencies The database and release.
+ * @returns The handler.
+ */
+export function createQuestionsAnswer(
+  dependencies: ActionDependencies,
+): Handler<'questionsAnswer'> {
+  return async (input, context) => {
+    const { questionId } = input;
+    const step = await read(dependencies.database, (reader) =>
+      reader
+        .selectFrom('steps')
+        .innerJoin('runs', 'runs.id', 'steps.run_id')
+        .select(['steps.run_id', 'steps.name', 'runs.workflow'])
+        .where('steps.id', '=', questionId)
+        .executeTakeFirst(),
+    );
+    if (!step.ok) return step;
+    const missing = problem(errors, 'error_question_not_found', { question: questionId });
+    if (step.value === undefined) return err(missing);
+    const id = runId.parse(step.value.run_id);
+    const schema = waitAnswers[step.value.workflow]?.[step.value.name];
+    const payload: JsonValue = {
+      ...(input.optionId === undefined ? {} : { answer: input.optionId }),
+      ...(input.text === undefined ? {} : { text: input.text }),
+    };
+    const answered = await act(
+      dependencies,
+      context,
+      { runId: id },
+      'question.answer',
+      async (open) => {
+        const name = await openSignal(open, questionId);
+        if (!name.ok) return name;
+        const question = await openQuestion(open, id);
+        if (!question.ok) return question;
+        const asked = question.value?.questionId === questionId ? question.value : undefined;
+        const readable = readableAnswer(questionId, asked, schema, input.optionId, payload);
+        if (!readable.ok) return readable;
+        const sent = await sendSignal(open, {
+          runId: id,
+          name: name.value,
+          dedupeKey: `question:${questionId}`,
+          payload,
+          sender: { kind: 'member', id: context.scope.key },
+          release: dependencies.release,
+        });
+        return sent.ok ? ok(id) : sent;
+      },
+    );
+    return !answered.ok && answered.error.code === 'error_run_not_found' ? err(missing) : answered;
+  };
+}

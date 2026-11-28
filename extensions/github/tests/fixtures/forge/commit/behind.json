@@ -1,0 +1,16 @@
+{
+  "status": 422,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4990",
+    "x-ratelimit-reset": "1795840320",
+    "x-ratelimit-resource": "core",
+    "x-github-api-version-selected": "2022-11-28"
+  },
+  "body": {
+    "message": "Update is not a fast forward",
+    "documentation_url": "https://docs.github.com/rest/git/refs#update-a-reference",
+    "status": "422"
+  }
+}

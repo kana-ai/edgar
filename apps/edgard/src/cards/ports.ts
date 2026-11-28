@@ -1,0 +1,238 @@
+import {
+  cardAnswer,
+  cardRevise,
+  cardToPr,
+  type CardPorts,
+  type RevisePorts,
+  type RunLimits,
+  type ThreadPorts,
+} from '@edgar/agents';
+import type { Workspace } from '@edgar/configuration';
+import {
+  err,
+  ok,
+  problem,
+  type Environment,
+  type Forge,
+  type Problem,
+  type Result,
+} from '@edgar/core';
+import type { Database } from '@edgar/database';
+import type { Workflow } from '@edgar/engine';
+import {
+  gitPortFor,
+  readHostFacts,
+  slots,
+  type Slots,
+  type GitPortOptions,
+  type HostFacts,
+} from '@edgar/runtime';
+import { join } from 'node:path';
+import type { SessionSettings } from '../configuration';
+import { errors } from '../error';
+import type { Logger } from '../process/logger';
+import { repositoryNameOf, repositoryOf } from '../process/sessions';
+import { hostEffects } from '../sessions/host';
+import { readOf, scanOf, slotOf, treeOf, type CheckoutContext } from './checkout';
+import { checksOf, onBaseOf } from './checks';
+import { prepareOf, setupOf } from './setup';
+import { goModCache, projectCaches, toolchainsOf, type Mirror } from './toolchains';
+import {
+  askOf,
+  commentOf,
+  failure,
+  notifyOf,
+  oweOf,
+  paceOf,
+  parentOf,
+  projectOf,
+  storedOf,
+} from './records';
+
+/** What the card.to-pr ports are built from, all of which the worker already holds: the database, the loaded workspace and its variables, the session settings, the forges by mount, the git options and the logger. */
+export interface CardContext {
+  readonly database: Database;
+  readonly workspace: Workspace;
+  readonly environment: Environment;
+  readonly settings: SessionSettings;
+  readonly forges: ReadonlyMap<string, Forge>;
+  readonly git: GitPortOptions;
+  readonly logger: Logger;
+  readonly registryProxyUrl: string;
+}
+
+/** Variable names whose values are credentials the push scan looks for. */
+const secretName = /TOKEN|SECRET|PASSWORD|KEY|DATABASE_URL/;
+
+/**
+ * Lists the values of the workspace's credential variables, which the push scan refuses to see in a change.
+ * @param environment The workspace's variables.
+ * @returns The values of the set variables whose names mark a credential.
+ */
+export function secretsOf(environment: Environment): readonly string[] {
+  return Object.entries(environment).flatMap(([name, value]) =>
+    secretName.test(name) && value !== undefined && value !== '' ? [value] : [],
+  );
+}
+
+/**
+ * Reads the run limits card.to-pr keeps from the workspace's `[limits]`.
+ * @param workspace The loaded workspace.
+ * @returns The limits.
+ */
+function limitsOf(workspace: Workspace): RunLimits {
+  const limits = workspace.file.limits;
+  return {
+    maxAttempts: limits.max_attempts,
+    maxRepairs: limits.max_repairs,
+    ciWaitMinutes: limits.ci_wait_minutes,
+    prsPerHour: limits.prs_per_hour,
+    prsPerDay: limits.prs_per_day,
+    reviewPasses: limits.review_passes,
+  };
+}
+
+/**
+ * Lists the bare mirrors of the workspace's repositories, where the slot service keeps them, whether fetched yet or not.
+ * @param workspace The workspace.
+ * @param mirrorsRoot The mirrors folder.
+ * @returns The mirrors.
+ */
+function mirrorsOf(workspace: Workspace, mirrorsRoot: string): readonly Mirror[] {
+  return workspace.projects.flatMap((project) =>
+    project.file.repositories.map((repository) => {
+      const name = repositoryNameOf(repository.url);
+      return { name, path: join(mirrorsRoot, `${name}.git`), url: repository.url };
+    }),
+  );
+}
+
+/**
+ * Builds the step that readies a slot's Go toolchains, fetching the workspace mirrors its private modules need.
+ * @param context What the worker holds.
+ * @param slotService The slot service, which fetches each mirror once at a time.
+ * @returns The step.
+ */
+function goPrepareOf(context: CardContext, slotService: Slots): (slot: string) => Promise<void> {
+  const { settings } = context;
+  return toolchainsOf(
+    settings.toolchains,
+    hostEffects.read,
+    context.logger,
+    mirrorsOf(context.workspace, settings.mirrorsRoot),
+    async (mirror) => (await slotService.fetchMirror(mirror)).ok,
+  );
+}
+
+/**
+ * Builds every outside effect of card.to-pr from the worker's real effects.
+ * shortcut: the slot service is a second one beside the sessions' own, so a mirror can be fetched by both at once; git's lock fails one, and the slot step retries it.
+ * @param context What the worker holds.
+ * @returns The ports.
+ */
+export function cardPorts(context: CardContext): CardPorts {
+  const { database, workspace, settings } = context;
+  const git = gitPortFor(context.git);
+  const { toolchains } = settings;
+  let facts: Promise<HostFacts> | undefined;
+  const units = {
+    sessionRoot: settings.sessionRoot,
+    searchPath: settings.searchPath,
+    registryProxyUrl: context.registryProxyUrl,
+    goModCache: toolchains === undefined ? undefined : goModCache(toolchains.cacheRoot),
+    projectCaches: toolchains === undefined ? undefined : projectCaches(toolchains.cacheRoot),
+    effects: hostEffects,
+    secrets: secretsOf(context.environment),
+    facts: () => (facts ??= readHostFacts()),
+    logger: context.logger,
+  };
+  const slotService = slots({ slots: settings.slotsRoot, mirrors: settings.mirrorsRoot }, git);
+  const checkout: CheckoutContext = {
+    slots: slotService,
+    git,
+    repositoryOf: repositoryOf(database, workspace.projects),
+    runsRoot: settings.runsRoot,
+    prepare: prepareOf(goPrepareOf(context, slotService), setupOf(units, workspace.projects)),
+  };
+  const checks = { ...units, checkout };
+  return {
+    stored: storedOf(database),
+    project: projectOf({
+      database,
+      projects: workspace.projects,
+      forges: [...context.forges.keys()],
+    }),
+    owe: oweOf(),
+    ask: askOf(),
+    notify: notifyOf(),
+    forges: context.forges,
+    limits: limitsOf(workspace),
+    pace: paceOf(),
+    slot: slotOf(checkout),
+    checks: checksOf(checks),
+    onBase: onBaseOf(checks),
+    tree: treeOf(checkout),
+    read: readOf(),
+    scan: scanOf(checkout, secretsOf(context.environment)),
+    now: () => new Date(),
+  };
+}
+
+/**
+ * Builds the ports of a run that replies in a comment's thread: card.to-pr's, plus the reply owed on the comment's own item.
+ * @param context What the worker holds.
+ * @returns The ports.
+ */
+function threadPorts(context: CardContext): ThreadPorts {
+  return { ...cardPorts(context), comment: commentOf() };
+}
+
+/**
+ * Builds the port that reads a failing check's log through the one mounted forge that reads logs.
+ * shortcut: no forge, or more than one, that reads logs is error_forge_unresolved with how many do; give it a code of its own when a second forge kind ships.
+ * @param forges The forges by mount.
+ * @returns The port.
+ */
+function logTailOf(forges: ReadonlyMap<string, Forge>): RevisePorts['logTail'] {
+  const readers = [...forges.values()].flatMap((forge) =>
+    forge.log === undefined ? [] : [forge.log],
+  );
+  return async (repository, check, signal) => {
+    const [read] = readers;
+    if (read === undefined || readers.length > 1)
+      return err(failure(problem(errors, 'error_forge_unresolved', { count: readers.length })));
+    return read(repository, check.id, signal);
+  };
+}
+
+/**
+ * Builds the ports of card.revise: the thread's, plus the revised run's opened input and a failing check's log.
+ * @param context What the worker holds.
+ * @returns The ports.
+ */
+export function revisePorts(context: CardContext): RevisePorts {
+  return {
+    ...threadPorts(context),
+    parent: parentOf(context.database),
+    logTail: logTailOf(context.forges),
+  };
+}
+
+/**
+ * Builds card.to-pr, card.revise and card.answer on the worker's real effects, for the engine to register.
+ * @param context What the worker holds.
+ * @returns The workflows, or the first problem with a definition.
+ */
+export function cardWorkflows(context: CardContext): Result<readonly Workflow[], Problem> {
+  const built = [
+    cardToPr(cardPorts(context)),
+    cardRevise(revisePorts(context)),
+    cardAnswer(threadPorts(context)),
+  ];
+  const workflows: Workflow[] = [];
+  for (const workflow of built) {
+    if (!workflow.ok) return workflow;
+    workflows.push(workflow.value);
+  }
+  return ok(workflows);
+}

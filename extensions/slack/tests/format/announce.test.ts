@@ -1,0 +1,221 @@
+import { describe, expect, test } from 'bun:test';
+import type { MergeRisk, Notice, NoticePull, RepositoryName } from '@edgar/core';
+import { announcement } from '../../src/format/announce';
+
+type Announced = Extract<Notice, { readonly kind: 'pulls_ready' | 'review_done' }>;
+
+/**
+ * Builds a pull request a notice lists.
+ * @param repository The repository, as owner/name.
+ * @param number The pull request's number.
+ * @returns The pull request.
+ */
+function pull(repository: RepositoryName, number: number): NoticePull {
+  return {
+    repository,
+    number,
+    url: `https://github.com/${repository}/pull/${number}`,
+    title: 'unused',
+  };
+}
+
+const card = {
+  id: 'ENG-695',
+  url: 'https://tracker.example.com/issue/ENG-695',
+  title: 'unused',
+  source: 'audit',
+};
+
+const moderate: MergeRisk = {
+  level: 'moderate',
+  reasons: ['Developers might actually want X instead of Y'],
+  notices: ['Frontend affected'],
+};
+
+const ready: Announced = {
+  kind: 'pulls_ready',
+  card,
+  change: 'security_fix',
+  summary: 'Check the payload length before slicing it',
+  source: 'audit',
+  behalf: { name: 'Ada Lovelace', email: 'ada@example.com' },
+  pulls: [pull('octo/example', 7), pull('octo/web', 12)],
+  risk: moderate,
+};
+
+describe('announcement of pulls ready (A7)', () => {
+  test('says who asked, the card and the change, every pull request, and the merge risk', () => {
+    expect(announcement(ready, 'U0123ABCD')).toBe(
+      [
+        '_On behalf of <@U0123ABCD>:_',
+        '<https://tracker.example.com/issue/ENG-695|ENG-695> - Security-fix: Check the payload length before slicing it (audit)',
+        '• <https://github.com/octo/example/pull/7|PR example/pull/7>',
+        '• <https://github.com/octo/web/pull/12|PR web/pull/12>',
+        'Merge risk - Moderate:',
+        '• Developers might actually want X instead of Y',
+        '• Frontend affected',
+      ].join('\n'),
+    );
+  });
+
+  test('names a person Slack does not know in bold, never by address', () => {
+    const text = announcement(ready, undefined);
+    expect(text.startsWith('_On behalf of *Ada Lovelace*:_\n')).toBe(true);
+    expect(text).not.toContain('example.com>:');
+    expect(
+      announcement({ ...ready, behalf: { name: 'ada@example.com', email: undefined } }, undefined),
+    ).toStartWith('_On behalf of *ada*:_\n');
+  });
+
+  test('leaves out the request line, the card, the kind and the source when there are none', () => {
+    const bare: Announced = {
+      ...ready,
+      card: undefined,
+      change: undefined,
+      source: undefined,
+      behalf: undefined,
+      pulls: [pull('octo/example', 7)],
+      risk: undefined,
+    };
+    expect(announcement(bare, undefined)).toBe(
+      'Check the payload length before slicing it\n• <https://github.com/octo/example/pull/7|PR example/pull/7>',
+    );
+  });
+
+  test.each([
+    ['bug_fix', 'Bug-fix'],
+    ['improvement', 'Improvement'],
+    ['security_fix', 'Security-fix'],
+    ['performance_fix', 'Performance-fix'],
+  ] as const)('words the change kind %s as %s', (change, word) => {
+    const text = announcement({ ...ready, change, behalf: undefined, risk: undefined }, undefined);
+    expect(text.split('\n')[0]).toBe(
+      `<https://tracker.example.com/issue/ENG-695|ENG-695> - ${word}: Check the payload length before slicing it (audit)`,
+    );
+  });
+
+  test('lower-cases the source and drops a blank one', () => {
+    const shouted = announcement(
+      { ...ready, source: ' Audit ', behalf: undefined, risk: undefined },
+      undefined,
+    );
+    const blank = announcement(
+      { ...ready, source: '  ', behalf: undefined, risk: undefined },
+      undefined,
+    );
+    expect(shouted.split('\n')[0]).toEndWith('slicing it (audit)');
+    expect(blank.split('\n')[0]).toEndWith('slicing it');
+  });
+
+  test('escapes the model-written summary, reasons and notices, and the card and source', () => {
+    const text = announcement(
+      {
+        ...ready,
+        card: { ...card, id: 'A&B' },
+        summary: 'Use <b> & <@U999>',
+        source: '<!here>',
+        behalf: undefined,
+        risk: { level: 'high', reasons: ['a <script> & more'], notices: ['<!channel>'] },
+      },
+      undefined,
+    );
+    expect(text).toBe(
+      [
+        '<https://tracker.example.com/issue/ENG-695|A&amp;B> - Security-fix: Use &lt;b&gt; &amp; &lt;@U999&gt; (&lt;!here&gt;)',
+        '• <https://github.com/octo/example/pull/7|PR example/pull/7>',
+        '• <https://github.com/octo/web/pull/12|PR web/pull/12>',
+        'Merge risk - High:',
+        '• a &lt;script&gt; &amp; more',
+        '• &lt;!channel&gt;',
+      ].join('\n'),
+    );
+  });
+
+  test('shows the pull request URL itself when it cannot shorten it', () => {
+    const odd: NoticePull = { ...pull('octo/example', 7), url: 'https://example.com' };
+    const text = announcement(
+      { ...ready, pulls: [odd], behalf: undefined, risk: undefined },
+      undefined,
+    );
+    expect(text.split('\n')[1]).toBe('• <https://example.com|https://example.com>');
+  });
+});
+
+describe('merge risk block', () => {
+  /**
+   * Renders the risk block of an announcement with the given risk.
+   * @param risk The risk.
+   * @returns The lines after the pull requests.
+   */
+  function block(risk: MergeRisk | undefined): string {
+    const text = announcement({ ...ready, behalf: undefined, pulls: [], risk }, undefined);
+    return text.split('\n').slice(1).join('\n');
+  }
+
+  test('leaves out a low risk with no notice, and an unrated one with none', () => {
+    expect(block({ level: 'low', reasons: ['tiny'], notices: [] })).toBe('');
+    expect(block({ level: undefined, reasons: [], notices: [' ', ''] })).toBe('');
+  });
+
+  test('shows a notice under a low risk without its reason, and under no level with a bare header', () => {
+    expect(block({ level: 'low', reasons: ['tiny'], notices: ['Frontend affected'] })).toBe(
+      'Merge risk - Low:\n• Frontend affected',
+    );
+    expect(
+      block({
+        level: undefined,
+        reasons: ['x'],
+        notices: ['Frontend affected', 'Frontend affected'],
+      }),
+    ).toBe('Merge risk:\n• Frontend affected');
+  });
+
+  test('tidies a reason: one line, no bullet, brackets or full stop of its own', () => {
+    expect(
+      block({ level: 'high', reasons: ['-   (Breaks the\n  public API.)  '], notices: [] }),
+    ).toBe('Merge risk - High:\n• Breaks the public API');
+  });
+
+  test('cuts a reason over 220 characters at a word, with an ellipsis', () => {
+    const long = Array.from({ length: 60 }, (_, index) => `word${index}`).join(' ');
+    const shown = block({ level: 'moderate', reasons: [long], notices: [] }).split('\n')[1] ?? '';
+    expect(shown.endsWith('…')).toBe(true);
+    expect(shown.length).toBeLessThanOrEqual(2 + 220 + 1);
+    expect(long.startsWith(shown.slice(2, -1))).toBe(true);
+    expect(long.charAt(shown.length - 3)).toBe(' ');
+  });
+});
+
+describe('announcement of a review done (A8)', () => {
+  test('leads with the card and the summary, with no change kind or source', () => {
+    const done: Announced = {
+      kind: 'review_done',
+      card: { ...card, id: 'ENG-12', url: 'https://tracker.example.com/issue/ENG-12' },
+      summary: 'Reviewed it and pushed 10 fixes.',
+      behalf: { name: 'Ada Lovelace', email: 'ada@example.com' },
+      pulls: [pull('octo/example', 7)],
+      risk: undefined,
+    };
+    expect(announcement(done, 'U0123ABCD')).toBe(
+      [
+        '_On behalf of <@U0123ABCD>:_',
+        '<https://tracker.example.com/issue/ENG-12|ENG-12> - Reviewed it and pushed 10 fixes.',
+        '• <https://github.com/octo/example/pull/7|PR example/pull/7>',
+      ].join('\n'),
+    );
+  });
+
+  test('says the summary alone when there is no card', () => {
+    const done: Announced = {
+      kind: 'review_done',
+      card: undefined,
+      summary: '  Changed it as asked and pushed it. ',
+      behalf: undefined,
+      pulls: [],
+      risk: { level: 'moderate', reasons: ['Touches billing'], notices: [] },
+    };
+    expect(announcement(done, undefined)).toBe(
+      'Changed it as asked and pushed it.\nMerge risk - Moderate:\n• Touches billing',
+    );
+  });
+});

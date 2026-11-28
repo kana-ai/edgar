@@ -1,0 +1,146 @@
+import { describe, expect, test } from 'bun:test';
+import { fingerprint, ok, untrusted, type LogSource, type Result } from '@edgar/core';
+import type { Workflow } from '@edgar/engine';
+import type { OpenIncident, WindowFinding } from '../../src/flows/evidence';
+import type { WindowPorts } from '../../src/flows/ports';
+import { windowAgents, windowInvestigate } from '../../src/flows/window';
+import { drive, world, type World } from './world';
+
+const input = {
+  source: 'docker',
+  tracker: 'linear',
+  since: '2026-11-28T05:00:00.000Z',
+  until: '2026-11-28T05:30:00.000Z',
+};
+
+const source: LogSource = {
+  read: async () =>
+    ok({
+      entries: [
+        {
+          source: 'docker',
+          service: 'api',
+          timestamp: '2026-11-28T05:01:00.000Z',
+          severity: 'error',
+          text: untrusted('timeout talking to db after 30s'),
+          labels: {},
+        },
+      ],
+      cursor: null,
+      gaps: [],
+      bytes: 100,
+      complete: true,
+    }),
+};
+
+/** What the window fakes saw. */
+interface Seen {
+  readonly filed: { readonly tracker: string; readonly finding: WindowFinding }[];
+  readonly asked: string[];
+}
+
+/**
+ * Builds the workflow over fakes.
+ * @param state The world, for stored inputs.
+ * @param open The incidents the tracker has open.
+ * @returns The workflow and what the fakes saw.
+ */
+function flow(
+  state: World,
+  open: readonly OpenIncident[] = [],
+): { workflow: Workflow; seen: Seen } {
+  const seen: Seen = { filed: [], asked: [] };
+  const ports: WindowPorts = {
+    stored: async (_context, step) => ok(state.stored.get(step)),
+    logs: new Map([['docker', source]]),
+    incidents: async (_context, tracker): Promise<Result<readonly OpenIncident[], never>> => {
+      seen.asked.push(tracker);
+      return ok(open);
+    },
+    file: async (_context, tracker, finding) => {
+      seen.filed.push({ tracker, finding });
+    },
+  };
+  const built = windowInvestigate(ports);
+  if (!built.ok) throw new Error(built.error.message);
+  return { workflow: built.value, seen };
+}
+
+/**
+ * Sets the investigator's reply from the evidence it was shown: one finding on the first line.
+ * @param state The world.
+ */
+function replyOnFirstLine(state: World): void {
+  state.effects.investigate = [
+    (current) => {
+      const evidence = current.stored.get('investigate');
+      const text = JSON.stringify(evidence);
+      const ref = /"ref":"([^"]+)"/.exec(text)?.[1] ?? '';
+      const fingerprint = /"fingerprint":"([0-9a-f]{16})"/.exec(text)?.[1] ?? '';
+      current.replies.investigate = JSON.stringify({
+        summary: 'Database timeouts.',
+        findings: [
+          {
+            fingerprint,
+            title: 'Database timeouts',
+            description: 'The api times out talking to the database.',
+            service: 'api',
+            severity: 'error',
+            evidence: [ref],
+            seen: 1,
+          },
+        ],
+        gaps: [],
+      });
+    },
+  ];
+}
+
+describe('windowInvestigate', () => {
+  test('reads the window, asks the investigator, and files each new finding on the tracker', async () => {
+    const state = world();
+    replyOnFirstLine(state);
+    const { workflow, seen } = flow(state);
+    const driven = await drive(workflow, state, input);
+    expect(driven).toEqual({
+      reached: ['evidence', 'investigate', 'investigated', 'filed'],
+      failure: undefined,
+      waiting: undefined,
+    });
+    expect(seen.asked).toEqual(['linear']);
+    expect(
+      seen.filed.map((entry) => [entry.tracker, entry.finding.status, entry.finding.seen]),
+    ).toEqual([['linear', 'new', 1]]);
+    expect(state.prompts[0]).toContain('timeout talking to db after 30s');
+  });
+
+  test('files a finding of an open incident as that incident seen again', async () => {
+    const state = world();
+    replyOnFirstLine(state);
+    const line = await source.read({ limit: 1, maxBytes: 1, signal: new AbortController().signal });
+    const first = line.ok ? line.value.entries[0] : undefined;
+    const print = first === undefined ? '' : fingerprint(first);
+    const { workflow, seen } = flow(state, [
+      { fingerprint: print, title: 'Timeouts', target: 'ENG-7' },
+    ]);
+    await drive(workflow, state, input);
+    expect(seen.filed.map((entry) => [entry.finding.status, entry.finding.incident])).toEqual([
+      ['seen_again', 'ENG-7'],
+    ]);
+    expect(state.prompts[0]).toContain(`${print}: Timeouts`);
+  });
+
+  test('stops when the source names no mounted log source, before any agent runs', async () => {
+    const state = world();
+    const { workflow } = flow(state);
+    const driven = await drive(workflow, state, { ...input, source: 'gone' });
+    expect(driven).toMatchObject({
+      reached: ['evidence'],
+      failure: { code: 'error_window_source_unknown', retry: 'permanent' },
+    });
+  });
+
+  test('names the investigator', () => {
+    expect(windowAgents).toEqual({ investigate: 'investigator' });
+  });
+});

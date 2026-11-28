@@ -1,0 +1,3 @@
+# The installer replaces edgar with the service user edgard runs as.
+Defaults!/usr/local/sbin/edgar-session-run !requiretty, !log_allowed
+edgar ALL=(root) NOPASSWD: /usr/local/sbin/edgar-session-run

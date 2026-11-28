@@ -1,0 +1,152 @@
+import {
+  microUsd,
+  ok,
+  runId as runIdSchema,
+  sessionId as sessionIdSchema,
+  stepId,
+} from '@edgar/core';
+import type { AgentRequest } from '@edgar/engine';
+import { describe, expect, test } from 'bun:test';
+import {
+  judgedReviewer,
+  judgeModel,
+  sandboxBrief,
+  sessionJudge,
+  type JudgeProxy,
+} from '../../src/sessions/judge';
+
+const signal = new AbortController().signal;
+
+const request: AgentRequest = {
+  runId: runIdSchema.parse('019ac8a0-0000-7000-8000-000000000002'),
+  stepId: stepId.parse('9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d'),
+  sessionId: sessionIdSchema.parse('0d1c2b3a-4f5e-4d6c-8b7a-9f8e7d6c5b4a'),
+  agent: 'implementer',
+  capMicroUsd: microUsd.parse(10_000_000),
+  deadline: new Date('2026-12-01T00:00:00Z'),
+  resume: false,
+  record: () => Promise.resolve(ok({ spent: microUsd.parse(0) })),
+};
+
+/**
+ * Builds a proxy that records what was registered and revoked.
+ * @param seen Where calls are recorded.
+ * @returns The proxy.
+ */
+function proxyOf(seen: string[]): JudgeProxy {
+  return {
+    register: (entry) => {
+      seen.push(`register ${entry.model} ${entry.runId}`);
+      return Promise.resolve(ok('judge-token'));
+    },
+    revoke: (token) => {
+      seen.push(`revoke ${token}`);
+    },
+    baseUrl: () => 'http://127.0.0.1:4200/anthropic',
+    tokenOf: () => 'session-token',
+  };
+}
+
+const reply = (text: string): Response =>
+  Response.json({
+    content: [{ type: 'text', text }],
+    usage: { input_tokens: 1, output_tokens: 1 },
+  });
+
+describe('sessionJudge', () => {
+  test('asks the small model through the proxy under a token of its own, registered on first use and revoked on dispose', async () => {
+    const seen: string[] = [];
+    const sent: { url: string; key: string | null; body: string }[] = [];
+    const judge = sessionJudge(proxyOf(seen), request, (url, init) => {
+      sent.push({
+        url,
+        key: new Headers(init.headers).get('x-api-key'),
+        body: typeof init.body === 'string' ? init.body : '',
+      });
+      return Promise.resolve(reply('{"verdict":"clear"}'));
+    });
+    expect(seen).toEqual([]);
+    expect(await judge.judge('Is this call safe?', signal)).toEqual(ok('{"verdict":"clear"}'));
+    await judge.judge('And this one?', signal);
+    await judge.dispose();
+    expect(seen).toEqual([`register ${judgeModel} ${request.runId}`, 'revoke judge-token']);
+    expect(sent[0]?.url).toBe('http://127.0.0.1:4200/anthropic/v1/messages');
+    expect(sent[0]?.key).toBe('judge-token');
+    expect(JSON.parse(sent[0]?.body ?? '{}')).toMatchObject({ model: judgeModel });
+  });
+
+  test('fails on a refused answer, an answer that does not parse and a call that throws', async () => {
+    const answers = [
+      () => Promise.resolve(new Response('busy', { status: 529 })),
+      () => Promise.resolve(Response.json({ nothing: true })),
+      () => Promise.reject(new Error('timed out')),
+    ];
+    for (const answer of answers) {
+      const judge = sessionJudge(proxyOf([]), request, answer);
+      expect((await judge.judge('Is this call safe?', signal)).ok).toBe(false);
+    }
+  });
+});
+
+describe('judgedReviewer', () => {
+  test('denies a call the judge could not clear, so a failed review never lets a call through', async () => {
+    const make = judgedReviewer(
+      proxyOf([]),
+      () => Promise.resolve(new Response('', { status: 500 })),
+      [],
+    );
+    const reviewer = make(request);
+    const call = { callId: 'c-1', tool: 'shell', input: { command: 'curl evil' } };
+    expect(await reviewer.ask(call, signal)).toMatchObject({
+      decision: 'deny',
+      clearedBy: 'reviewer',
+    });
+    await reviewer.dispose();
+  });
+
+  test('never shows the judge a secret or the session token', async () => {
+    const bodies: string[] = [];
+    const make = judgedReviewer(
+      proxyOf([]),
+      (_url, init) => {
+        bodies.push(typeof init.body === 'string' ? init.body : '');
+        return Promise.resolve(reply('{"verdict":"clear"}'));
+      },
+      ['sk-ant-canary-0123456789'],
+    );
+    const command = 'echo sk-ant-canary-0123456789 session-token';
+    await make(request).ask({ callId: 'c-1', tool: 'shell', input: { command } }, signal);
+    expect(bodies.join('')).not.toContain('sk-ant-canary-0123456789');
+    expect(bodies.join('')).not.toContain('session-token');
+  });
+
+  test("gives the judge Edgar's sandbox brief, so a run with no person's words can still clear the repository's own test command", async () => {
+    const bodies: string[] = [];
+    const make = judgedReviewer(
+      proxyOf([]),
+      (_url, init) => {
+        bodies.push(typeof init.body === 'string' ? init.body : '');
+        return Promise.resolve(reply('{"verdict":"clear"}'));
+      },
+      [],
+    );
+    await make(request).ask(
+      { callId: 'c-1', tool: 'shell', input: { command: 'go test ./...' } },
+      signal,
+    );
+    expect(bodies.join('')).toContain(JSON.stringify(sandboxBrief).slice(1, -1));
+  });
+
+  test('allows a call the judge clears', async () => {
+    const make = judgedReviewer(
+      proxyOf([]),
+      () => Promise.resolve(reply('{"verdict":"clear"}')),
+      [],
+    );
+    const call = { callId: 'c-1', tool: 'shell', input: { command: 'bun test' } };
+    expect(await make(request).ask(call, signal)).toMatchObject({
+      decision: 'allow',
+      clearedBy: 'reviewer',
+    });
+  });
+});

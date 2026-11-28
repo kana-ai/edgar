@@ -1,0 +1,168 @@
+import { z } from 'zod';
+import { Instant, Limit, ProjectSlug, Role } from './fields';
+
+/** Who is signed in, their role, and how many runs wait on them. */
+export const Account = z.strictObject({
+  email: z.email().max(320),
+  role: Role,
+  waitingOnYou: z.number().int().min(0),
+});
+
+/** A page of a list: the cursor the page before gave, and how many rows to answer. */
+export const PageQuery = z.strictObject({
+  cursor: z.string().min(1).max(400).optional(),
+  limit: Limit,
+});
+
+const PageTail = { count: z.number().int().min(0), nextCursor: z.string().max(400).nullable() };
+
+/** A page of the workspace's members and their roles, by email; `count` covers every member, and `nextCursor` is null on the last page. */
+export const Members = z.strictObject({
+  members: z
+    .array(
+      z.strictObject({
+        email: z.email().max(320),
+        role: z.enum(['none', 'viewer', 'operator', 'admin']),
+        lastSeenAt: Instant.nullable(),
+      }),
+    )
+    .max(200),
+  ...PageTail,
+});
+
+/** One line of the doctor's report. */
+export const DoctorCheck = z.strictObject({
+  name: z.string().max(200),
+  status: z.enum(['pass', 'skip', 'warn', 'fail']),
+  detail: z.string().max(2000),
+  fix: z.string().max(2000).optional(),
+  code: z.string().max(120).optional(),
+});
+
+/** The doctor's report. */
+export const DoctorReport = z.strictObject({
+  ok: z.boolean(),
+  checks: z.array(DoctorCheck).max(500),
+});
+
+/** A page of the doctor's report: `ok` and `count` cover every check, and `nextCursor` is null on the last page. */
+export const DoctorPage = z.strictObject({
+  ok: z.boolean(),
+  checks: z.array(DoctorCheck).max(200),
+  ...PageTail,
+});
+
+/** A screen an extension adds to the sidebar. */
+export const ExtensionScreen = z.strictObject({
+  id: z
+    .string()
+    .max(40)
+    .regex(/^[a-z][a-z0-9-]*$/),
+  label: z.string().max(60),
+  icon: z.string().max(80),
+  role: Role,
+});
+
+/** An extension this EDGAR ships that no mount uses: where to import it from, whether its call needs options, the variables it reads by name, with `set` only when the doctor checked that name, and the hosts it may reach. */
+const AvailableExtension = z.strictObject({
+  name: z.string().max(60),
+  version: z.string().max(40),
+  importFrom: z.string().max(200),
+  exportName: z.string().max(60),
+  optionsRequired: z.boolean(),
+  variables: z
+    .array(z.strictObject({ name: z.string().max(120), set: z.boolean().optional() }))
+    .max(50),
+  hosts: z.array(z.string().max(253)).max(20),
+});
+
+/** A page of the mounted extensions in mount order, what each provides, their screens, the variables each reads by name and whether each is set, never a value, and how each stands by the doctor: its first failing line, else its first warning, else a pass. `available` lists, on every page, the built-in extensions no mount uses. */
+export const Extensions = z.strictObject({
+  mounts: z
+    .array(
+      z.strictObject({
+        mountId: z.string().max(60),
+        name: z.string().max(60),
+        version: z.string().max(40),
+        capabilities: z.array(z.string().max(40)).max(20),
+        screens: z.array(ExtensionScreen).max(20),
+        variables: z.array(z.strictObject({ name: z.string().max(120), set: z.boolean() })).max(50),
+        status: z.enum(['pass', 'warn', 'fail']),
+        detail: z.string().max(2000).optional(),
+        fix: z.string().max(2000).optional(),
+      }),
+    )
+    .max(200),
+  available: z.array(AvailableExtension).max(50),
+  ...PageTail,
+});
+
+const ConfigurationFile = z.enum(['edgar.toml', 'edgar.config.ts']);
+
+/** The configuration files with their hashes, and the last doctor report. */
+export const Settings = z.strictObject({
+  files: z
+    .array(
+      z.strictObject({
+        file: ConfigurationFile,
+        sha256: z.string().regex(/^[0-9a-f]{64}$/),
+        content: z.string().max(262144),
+      }),
+    )
+    .max(2),
+  report: DoctorReport,
+});
+
+/** A configuration change: the whole new text of one file, against the hash it was edited from. */
+export const SettingsChange = z.strictObject({
+  file: ConfigurationFile,
+  baseSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  content: z.string().max(262144),
+});
+
+/** What a change would do: the diff and the doctor report, nothing written. */
+export const SettingsPreview = z.strictObject({
+  diff: z.string().max(524288),
+  report: DoctorReport,
+});
+
+/** A written change: applied in place, or restarting for an `edgar.config.ts` change. */
+export const SettingsApplied = z.strictObject({
+  outcome: z.enum(['applied', 'restarting']),
+  report: DoctorReport,
+});
+
+/** A usage window, how to group it and a page of its rows; at most 92 days, counting both ends. A step groups by the name of the step that spent, a model by the model the proxy priced. The cursor is the place of the last row of the page before. */
+export const UsageQuery = z
+  .strictObject({
+    from: z.iso.date(),
+    to: z.iso.date(),
+    by: z.enum(['day', 'project', 'agent', 'runtime', 'run', 'step', 'model']).default('day'),
+    cursor: z.string().min(1).max(400).optional(),
+    limit: Limit,
+  })
+  .refine((query) => query.from <= query.to, { message: 'from must not be after to' })
+  .refine((query) => Date.parse(query.to) - Date.parse(query.from) <= 91 * 86400000, {
+    message: 'the window is 92 days at most',
+  });
+
+/** A page of spend and tokens per group, in whole cents, with how many runs spent in it and on which runtimes and steps; `count` and `totalCents` cover the whole window, and `nextCursor` is null on the last page. */
+export const Usage = z.strictObject({
+  rows: z
+    .array(
+      z.strictObject({
+        key: z.string().max(120),
+        project: ProjectSlug.nullable(),
+        cents: z.number().int().min(0),
+        inputTokens: z.number().int().min(0),
+        outputTokens: z.number().int().min(0),
+        runs: z.number().int().min(0),
+        runtimes: z.array(z.string().max(40)).max(10),
+        steps: z.array(z.string().max(120)).max(20),
+      }),
+    )
+    .max(200),
+  count: z.number().int().min(0),
+  totalCents: z.number().int().min(0),
+  nextCursor: z.string().max(400).nullable(),
+});

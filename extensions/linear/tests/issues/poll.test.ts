@@ -1,0 +1,442 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  feedPosition,
+  type FeedPosition,
+  type Fetcher,
+  Secret,
+  untrusted,
+  upstreamId,
+} from '@edgar/core';
+import { z } from 'zod';
+import { linearFeeder, overlapMilliseconds, pageSize } from '../../src/issues/poll';
+import { answer, captured, fixture, replay } from '../fixtures/replay';
+
+const signal = new AbortController().signal;
+
+const options = { teams: ['ENG'], label: 'edgar', excludeAssigneeEmails: ['Bot@Example.com'] };
+
+/**
+ * Builds a feeder over a fake fetcher.
+ * @param answers The fetcher's answers.
+ * @returns The feeder and what it sent.
+ */
+function feederWith(answers: readonly (Response | Error)[]) {
+  const fake = replay(answers);
+  const feeder = linearFeeder({
+    options,
+    environment: { LINEAR_API_KEY: new Secret('lin_api_key') },
+    fetch: fake.fetch,
+  });
+  return { feeder, sent: fake.sent };
+}
+
+/**
+ * Loads the captured page and changes its page info.
+ * @param pageInfo The page info to put in.
+ * @returns The answer.
+ */
+async function page(pageInfo: {
+  readonly hasNextPage: boolean;
+  readonly endCursor: string | null;
+}) {
+  const body = (await captured('feed')).body;
+  const text = JSON.stringify(body).replace(
+    '"hasNextPage":true',
+    `"hasNextPage":${pageInfo.hasNextPage}`,
+  );
+  return answer(
+    200,
+    JSON.parse(
+      text.replace('"7d3c1b9e-2f4a-4c8d-b6e5-91a0f2c3d4e5"', JSON.stringify(pageInfo.endCursor)),
+    ),
+  );
+}
+
+/**
+ * Makes a position string.
+ * @param value The position object.
+ * @returns The feed position.
+ */
+function position(value: unknown): FeedPosition {
+  return feedPosition.parse(JSON.stringify(value));
+}
+
+/**
+ * Loads the captured page with the API key's viewer set to the given user.
+ * @param viewer The viewer's id.
+ * @returns The answer.
+ */
+async function pageSeenBy(viewer: string) {
+  const body = (await captured('feed')).body;
+  const text = JSON.stringify(body).replace(
+    '"viewer":{"id":"9a4d2c71-5e3b-4f80-b6a2-1d7c8e9f0a31"}',
+    `"viewer":{"id":${JSON.stringify(viewer)}}`,
+  );
+  return answer(200, JSON.parse(text));
+}
+
+describe('linearFeeder', () => {
+  test('flags an issue assigned to the API key viewer, and only that one', async () => {
+    const { feeder, sent } = feederWith([await pageSeenBy('3e8a1f20-6b4c-4d9e-8f17-2c5a9b0d6e21')]);
+    const result = await feeder.poll(null, signal);
+    const items = result.ok ? result.value.items : [];
+    expect(items.map((entry) => [entry.upstreamId.slice(-2), entry.assignedToEdgar])).toEqual([
+      ['01', true],
+      ['02', undefined],
+    ]);
+    expect(sent).toHaveLength(1);
+    expect(JSON.stringify(sent[0]?.body)).toContain('viewer { id displayName }');
+  });
+
+  test('flags no issue when the viewer is assigned none of them', async () => {
+    const { feeder } = feederWith([await pageSeenBy('5f6e7d8c-0000-4000-8000-000000000000')]);
+    const result = await feeder.poll(null, signal);
+    const flags = (result.ok ? result.value.items : []).map((entry) => entry.assignedToEdgar);
+    expect(flags).toEqual([undefined, undefined]);
+  });
+
+  test('maps the captured page to feed items, skipping excluded assignees', async () => {
+    const { feeder } = feederWith([await fixture('feed')]);
+    const result = await feeder.poll(null, signal);
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.items).toEqual([
+      {
+        upstreamId: '5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c01',
+        version: '2026-11-20T10:00:03.571Z',
+        author: { id: '0c9e2a51-3b7d-4e8f-a1c6-5d2b8f0e7a11', email: 'ada@example.com' },
+        title: 'Export fails on an empty list',
+        body: 'Steps: open an empty list and press export.\n\nExpected a file, got an error.',
+        labels: ['edgar', 'bug'],
+        url: 'https://linear.app/example/issue/ENG-101/export-fails-on-an-empty-list',
+        state: 'open',
+      },
+      expect.objectContaining({
+        upstreamId: '5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c02',
+        body: '',
+        state: 'open',
+      }),
+    ]);
+    expect(result.value.complete).toBe(false);
+  });
+
+  test('asks for the configured teams and label, newest changes, one bounded page', async () => {
+    const { feeder, sent } = feederWith([await fixture('feed')]);
+    await feeder.poll(null, signal);
+    expect(sent[0]?.body).toMatchObject({
+      variables: {
+        filter: { team: { key: { in: ['ENG'] } }, labels: { some: { name: { eq: 'edgar' } } } },
+        first: pageSize,
+        after: null,
+      },
+    });
+  });
+
+  test('pages through a sweep with the same lower bound, then re-covers a two minute overlap', async () => {
+    const { feeder, sent } = feederWith([
+      await fixture('feed'),
+      await page({ hasNextPage: false, endCursor: null }),
+    ]);
+    const first = await feeder.poll(null, signal);
+    if (!first.ok) throw new Error(first.error.code);
+    const second = await feeder.poll(first.value.next, signal);
+    if (!second.ok) throw new Error(second.error.code);
+    expect(sent[1]?.body).toMatchObject({
+      variables: { after: '7d3c1b9e-2f4a-4c8d-b6e5-91a0f2c3d4e5' },
+    });
+    expect(second.value.complete).toBe(true);
+    const bound = new Date(
+      Date.parse('2026-11-20T10:00:03.571Z') - overlapMilliseconds,
+    ).toISOString();
+    expect(JSON.parse(second.value.next)).toEqual({
+      updatedAfter: bound,
+      newest: null,
+      after: null,
+      comments: { updatedAfter: null, newest: null, after: null },
+    });
+  });
+
+  test('reads the comments on the fed issues in their own sweep, leaving out its own', async () => {
+    const issuesDone = JSON.stringify((await captured('feed')).body).replace(
+      '"hasNextPage":true',
+      '"hasNextPage":false',
+    );
+    const body = z.looseObject({ data: z.looseObject({}) }).parse(JSON.parse(issuesDone));
+    const viewer = '9a4d2c71-5e3b-4f80-b6a2-1d7c8e9f0a31';
+    const node = (id: string, user: { id: string; email: string }) => ({
+      id,
+      body: '@edgar why this way?',
+      url: `https://linear.app/acme/issue/ENG-7/title#comment-${id}`,
+      createdAt: '2026-11-20T11:00:00.000Z',
+      updatedAt: '2026-11-20T11:00:00.000Z',
+      user,
+      botActor: null,
+      issue: { id: 'issue-7', url: 'https://linear.app/acme/issue/ENG-7/title' },
+    });
+    const comments = {
+      nodes: [
+        node('c-1', { id: 'u-1', email: 'lead@example.com' }),
+        node('c-2', { id: viewer, email: 'edgar@example.com' }),
+      ],
+      pageInfo: { hasNextPage: true, endCursor: 'c-2' },
+    };
+    const { feeder, sent } = feederWith([answer(200, { data: { ...body.data, comments } })]);
+    const at = position({ updatedAfter: '2026-11-20T09:00:00.000Z', newest: null, after: null });
+    const result = await feeder.poll(at, signal);
+    if (!result.ok) throw new Error(result.error.code);
+    expect(sent[0]?.body).toMatchObject({
+      variables: {
+        comments: {
+          issue: { team: { key: { in: ['ENG'] } } },
+          updatedAt: { gt: '2026-11-20T09:00:00.000Z' },
+        },
+        commentsAfter: null,
+      },
+    });
+    expect(result.value.comments).toEqual([
+      {
+        commentId: 'c-1',
+        on: upstreamId.parse('issue-7'),
+        onUrl: 'https://linear.app/acme/issue/ENG-7/title',
+        author: { id: 'u-1', email: 'lead@example.com' },
+        body: untrusted('@edgar why this way?'),
+        url: 'https://linear.app/acme/issue/ENG-7/title#comment-c-1',
+        createdAt: '2026-11-20T11:00:00.000Z',
+        source: 'card',
+      },
+    ]);
+    expect(result.value.complete).toBe(false);
+    expect(JSON.parse(result.value.next)).toMatchObject({
+      comments: {
+        updatedAfter: '2026-11-20T09:00:00.000Z',
+        newest: '2026-11-20T11:00:00.000Z',
+        after: 'c-2',
+      },
+    });
+  });
+
+  test('sends the saved lower bound as an updatedAt filter', async () => {
+    const { feeder, sent } = feederWith([await page({ hasNextPage: false, endCursor: null })]);
+    const at = position({
+      updatedAfter: '2026-11-20T09:00:00.000Z',
+      newest: null,
+      after: null,
+    });
+    await feeder.poll(at, signal);
+    expect(sent[0]?.body).toMatchObject({
+      variables: { filter: { updatedAt: { gt: '2026-11-20T09:00:00.000Z' } } },
+    });
+  });
+
+  test('ends the sweep on a repeated cursor', async () => {
+    const { feeder } = feederWith([await fixture('feed')]);
+    const at = position({
+      updatedAfter: null,
+      newest: null,
+      after: '7d3c1b9e-2f4a-4c8d-b6e5-91a0f2c3d4e5',
+    });
+    const result = await feeder.poll(at, signal);
+    expect(result).toMatchObject({ ok: true, value: { complete: true } });
+  });
+
+  test('reads a sweep longer than any page bound to its end, keeping its lower bound', async () => {
+    const total = 25;
+    const filters: string[] = [];
+    const fetch: Fetcher = async (_url, init) => {
+      const body: unknown = JSON.parse(typeof init.body === 'string' ? init.body : '{}');
+      const variables = z
+        .object({ variables: z.object({ after: z.string().nullable(), filter: z.unknown() }) })
+        .parse(body).variables;
+      filters.push(JSON.stringify(variables.filter));
+      const after = variables.after;
+      const index = after === null ? 1 : Number(after.slice(1)) + 1;
+      const node = {
+        id: `issue-${index}`,
+        title: 'Example',
+        description: null,
+        url: `https://linear.app/example/issue/ENG-${index}`,
+        updatedAt: new Date(Date.parse('2026-11-20T10:00:00.000Z') - index * 1000).toISOString(),
+        state: { type: 'started' },
+        creator: null,
+        assignee: null,
+        labels: { nodes: [] },
+      };
+      const pageInfo = { hasNextPage: index < total, endCursor: `c${index}` };
+      return answer(200, { data: { viewer: { id: 'me' }, issues: { nodes: [node], pageInfo } } });
+    };
+    const feeder = linearFeeder({
+      options: {},
+      environment: { LINEAR_API_KEY: new Secret('lin_api_key') },
+      fetch,
+    });
+    const seen: string[] = [];
+    let at: FeedPosition | null = null;
+    for (let poll = 0; poll < total; poll += 1) {
+      const result = await feeder.poll(at, signal);
+      if (!result.ok) throw new Error(result.error.code);
+      seen.push(...result.value.items.map((item) => item.upstreamId));
+      expect(result.value.complete).toBe(poll === total - 1);
+      at = result.value.next;
+    }
+    expect(seen).toHaveLength(total);
+    expect(filters).toEqual(Array.from({ length: total }, () => '{}'));
+    const bound = new Date(
+      Date.parse('2026-11-20T09:59:59.000Z') - overlapMilliseconds,
+    ).toISOString();
+    expect(JSON.parse(at ?? '{}')).toMatchObject({ updatedAfter: bound, after: null });
+  });
+
+  test.each([
+    ['text that is not JSON', 'not json'],
+    [
+      'an unknown field',
+      JSON.stringify({ updatedAfter: null, newest: null, after: null, extra: 1 }),
+    ],
+    ['a bad time', JSON.stringify({ updatedAfter: 'yesterday', newest: null, after: null })],
+  ])('refuses a position holding %s without calling Linear', async (_case, text) => {
+    const { feeder, sent } = feederWith([]);
+    const result = await feeder.poll(feedPosition.parse(text), signal);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: 'error_linear_position_invalid', progress: 'not_sent', retry: 'permanent' },
+    });
+    expect(sent).toHaveLength(0);
+  });
+
+  test('rebuilds a link on linear.app and keeps an issue without a creator as unknown', async () => {
+    const body = (await captured('feed')).body;
+    const text = JSON.stringify(body)
+      .replace(
+        'https://linear.app/example/issue/ENG-101',
+        'https://elsewhere.example/example/issue/ENG-101',
+      )
+      .replace('{"id":"0c9e2a51-3b7d-4e8f-a1c6-5d2b8f0e7a11","email":"ada@example.com"}', 'null');
+    const { feeder } = feederWith([answer(200, JSON.parse(text))]);
+    const result = await feeder.poll(null, signal);
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        items: [
+          {
+            url: 'https://linear.app/example/issue/ENG-101/export-fails-on-an-empty-list',
+            author: { id: 'unknown', email: undefined },
+          },
+          {},
+        ],
+      },
+    });
+  });
+
+  test('maps an answer of the wrong shape to a bad answer', async () => {
+    const { feeder } = feederWith([answer(200, { data: { issues: { nodes: 'none' } } })]);
+    expect(await feeder.poll(null, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_linear_bad_answer' },
+    });
+  });
+
+  test('passes a vendor failure through', async () => {
+    const { feeder } = feederWith([await fixture('errors/unauthenticated')]);
+    expect(await feeder.poll(null, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_linear_unauthenticated' },
+    });
+  });
+});
+
+describe('linearFeeder on a mount that takes the cards assigned to its user', () => {
+  const viewer = { id: 'me-1', displayName: 'edgar-bot' };
+
+  /**
+   * Builds a Linear comment node on a card.
+   * @param id The comment id.
+   * @param body The comment's text.
+   * @param assignee The card's assignee id, or null.
+   * @returns The node.
+   */
+  function node(id: string, body: string, assignee: string | null) {
+    return {
+      id,
+      body,
+      url: `https://linear.app/acme/issue/ENG-7/title#comment-${id}`,
+      createdAt: '2026-11-20T11:00:00.000Z',
+      updatedAt: '2026-11-20T11:00:00.000Z',
+      user: { id: 'u-1', email: 'lead@example.com' },
+      botActor: null,
+      issue: {
+        id: 'issue-7',
+        url: 'https://linear.app/acme/issue/ENG-7/title',
+        assignee: assignee === null ? null : { id: assignee },
+      },
+    };
+  }
+
+  /**
+   * Polls once over an answer holding no issues and the given comments.
+   * @param nodes The comment nodes.
+   * @param assigned Whether the mount sets assigned to me.
+   * @returns The poll result and what was sent.
+   */
+  async function pollWith(nodes: readonly unknown[], assigned: boolean = true) {
+    const data = {
+      viewer,
+      issues: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+      comments: { nodes, pageInfo: { hasNextPage: false, endCursor: null } },
+    };
+    const fake = replay([answer(200, { data })]);
+    const feeder = linearFeeder({
+      options: assigned ? { assigned: 'me' } : {},
+      environment: { LINEAR_API_KEY: new Secret('lin_api_key') },
+      fetch: fake.fetch,
+    });
+    return { result: await feeder.poll(null, signal), sent: fake.sent };
+  }
+
+  test('asks Linear only for the cards assigned to its user, in any team, and for comments on every card', async () => {
+    const { sent } = await pollWith([]);
+    expect(sent[0]?.body).toMatchObject({
+      variables: { filter: { assignee: { isMe: { eq: true } } }, comments: { issue: {} } },
+    });
+    expect(JSON.stringify(sent[0]?.body)).toContain('"comments":{"issue":{}}');
+  });
+
+  test.each([
+    ['an @handle and a work word', '@edgar-bot please fix this', true],
+    [
+      'a link to its profile and a work word',
+      'https://linear.app/acme/profiles/edgar-bot can you take this?',
+      true,
+    ],
+    ['an @handle and a question only', '@edgar-bot why does this fail?', false],
+    ['a work word but no mention', 'someone please fix this', false],
+    ['a longer handle', '@edgar-bottle please fix this', false],
+  ])(
+    'on an unassigned card, keeps a comment with %s only as a request to adopt',
+    async (_case, body, adopt) => {
+      const { result } = await pollWith([node('c-1', body, null)]);
+      const comments = result.ok ? result.value.comments : undefined;
+      expect(comments).toEqual(
+        adopt ? [expect.objectContaining({ commentId: 'c-1', adopt: true })] : [],
+      );
+    },
+  );
+
+  test('keeps every comment on a card already assigned to its user, never flagged to adopt', async () => {
+    const { result } = await pollWith([
+      node('c-1', '@edgar-bot please fix this', 'me-1'),
+      node('c-2', 'looks good', 'me-1'),
+    ]);
+    const comments = result.ok ? (result.value.comments ?? []) : [];
+    expect(comments.map((comment) => [comment.commentId, comment.adopt])).toEqual([
+      ['c-1', undefined],
+      ['c-2', undefined],
+    ]);
+  });
+
+  test('never flags a comment to adopt on a mount that selects by team or label', async () => {
+    const { result } = await pollWith([node('c-1', '@edgar-bot please fix this', null)], false);
+    const comments = result.ok ? (result.value.comments ?? []) : [];
+    expect(comments.map((comment) => [comment.commentId, comment.adopt])).toEqual([
+      ['c-1', undefined],
+    ]);
+  });
+});

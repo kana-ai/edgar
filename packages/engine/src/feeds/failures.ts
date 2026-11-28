@@ -1,0 +1,218 @@
+import {
+  err,
+  logCursor,
+  ok,
+  problem,
+  untrusted,
+  type Gap,
+  type LogEntry,
+  type LogPage,
+  type LogQuery,
+  type LogSource,
+  type ProviderError,
+  type Result,
+} from '@edgar/core';
+import {
+  transaction,
+  type Database,
+  type DatabaseFailure,
+  type DatabaseTransaction,
+} from '@edgar/database';
+import { sql } from 'kysely';
+import { z } from 'zod';
+import { errors } from '../error';
+
+/** How old a failure must be before it is read, so a transaction that committed after a newer one is not stepped over. */
+const settleSeconds = 60;
+
+/** The most failed runs one read takes. */
+const readLimit = 200;
+
+const Cursor = z.strictObject({ at: z.iso.datetime(), id: z.uuid() });
+
+type Cursor = z.output<typeof Cursor>;
+
+const Failure = z.strictObject({
+  code: z.string().min(1).max(200).nullable(),
+  kind: z.literal('internal'),
+  message: z.string().max(8192).nullable(),
+  retry: z.string().max(20).nullable(),
+  progress: z.string().max(40).nullable(),
+});
+
+/** One failed run as the read finds it: its id, project, workflow, the last step that failed, when it ended and its stored failure. */
+export interface FailedRun {
+  readonly id: string;
+  readonly project: string;
+  readonly workflow: string;
+  readonly step: string | null;
+  readonly finishedAt: Date;
+  readonly failure: unknown;
+}
+
+/**
+ * Turns one failed run into a log line: its workflow and step as the service and its error code as the first line, so an incident groups by code and step, with its message after it, kept untrusted.
+ * @param source The mount the lines are for.
+ * @param run The failed run.
+ * @returns The log line, or undefined when the stored failure is not a bug-class failure Edgar wrote.
+ */
+export function failureEntry(source: string, run: FailedRun): LogEntry | undefined {
+  const failure = Failure.safeParse(run.failure);
+  if (!failure.success) return undefined;
+  const { code, message } = failure.data;
+  return {
+    source,
+    service: `${run.workflow}/${run.step ?? 'run'}`,
+    timestamp: run.finishedAt.toISOString(),
+    severity: 'error',
+    text: untrusted(`${code ?? 'error_unknown'}\n${message ?? ''}`),
+    labels: { run: run.id, project: run.project },
+  };
+}
+
+/**
+ * Reads where a read resumes: the saved cursor, the start of the asked range, or, with neither, the newest settled failure, so a new feed does not raise old failures.
+ * @param query The read.
+ * @returns The cursor, or undefined when the saved one cannot be read.
+ */
+function startOf(query: LogQuery): Cursor | undefined {
+  if (query.cursor !== null && query.cursor !== undefined) {
+    const [at, id] = query.cursor.split(' ');
+    const parsed = Cursor.safeParse({ at, id });
+    return parsed.success ? parsed.data : undefined;
+  }
+  if (query.since !== undefined)
+    return { at: query.since, id: '00000000-0000-0000-0000-000000000000' };
+  const at = new Date(Date.now() - settleSeconds * 1000).toISOString();
+  return { at, id: 'ffffffff-ffff-ffff-ffff-ffffffffffff' };
+}
+
+/**
+ * Reads the failed runs after a cursor whose failure is a bug, oldest first: a run's failure kind is internal, it settled, and no feed of this mount started it: its ticket is not one a feed item of this mount holds, which covers the item's own run, its retries and its revisions.
+ * shortcut: no index covers failed runs by end time, so each read scans the failed runs; add a partial index if a workspace keeps very many.
+ * @param open The read's transaction.
+ * @param mountId The edgar-self mount, whose own runs never count.
+ * @param start Where the read resumes.
+ * @param bounds The end of the asked range, if any, and the most rows.
+ * @returns The failed runs.
+ */
+async function failedRuns(
+  open: DatabaseTransaction,
+  mountId: string,
+  start: Cursor,
+  bounds: { readonly until: string | null; readonly limit: number },
+): Promise<FailedRun[]> {
+  const rows = await open
+    .selectFrom('runs as r')
+    .innerJoin('projects as p', 'p.id', 'r.project_id')
+    .select(['r.id', 'r.workflow', 'r.finished_at', 'r.failure', 'p.slug as project'])
+    .select(
+      sql<
+        string | null
+      >`(SELECT s.name FROM steps s WHERE s.run_id = r.id AND s.status = 'failed' ORDER BY s.seq DESC LIMIT 1)`.as(
+        'step',
+      ),
+    )
+    .where('r.status', '=', 'failed')
+    .where(sql<boolean>`r.failure->>'kind' = 'internal'`)
+    .where(sql<boolean>`r.finished_at <= now() - make_interval(secs => ${settleSeconds})`)
+    .where(sql<boolean>`(r.finished_at, r.id) > (${start.at}::timestamptz, ${start.id}::uuid)`)
+    .where(
+      sql<boolean>`(${bounds.until}::timestamptz IS NULL OR r.finished_at < ${bounds.until}::timestamptz)`,
+    )
+    .where(
+      sql<boolean>`NOT EXISTS (SELECT 1 FROM feed_items i JOIN feeds f ON f.id = i.feed_id WHERE f.extension = ${mountId} AND f.project_id = r.project_id AND i.upstream_id = r.ticket)`,
+    )
+    .orderBy('r.finished_at')
+    .orderBy('r.id')
+    .limit(bounds.limit)
+    .execute();
+  return rows.flatMap(({ finished_at: finishedAt, ...row }) =>
+    finishedAt === null ? [] : [{ ...row, finishedAt }],
+  );
+}
+
+/**
+ * Turns a database failure of the read into the source's failure, keeping its code, retry state and original.
+ * @param failure The database failure.
+ * @param mountId The mount the read was for.
+ * @returns The provider error.
+ */
+function readFailed(failure: DatabaseFailure, mountId: string): ProviderError {
+  return {
+    code: failure.code,
+    kind: failure.kind,
+    message: failure.message,
+    fix: failure.fix,
+    retry: failure.retry,
+    progress: failure.progress,
+    vendorCode: failure.vendorCode,
+    cause: failure.cause,
+    provider: 'edgar',
+    operation: 'failures.read',
+    target: mountId,
+  };
+}
+
+/**
+ * Reads one page of failed runs as log lines.
+ * @param database The worker's database.
+ * @param mountId The edgar-self mount.
+ * @param query The cursor or range, and the most lines.
+ * @returns The page, or `error_failure_cursor_invalid` or the database failure.
+ */
+async function readFailures(
+  database: Database,
+  mountId: string,
+  query: LogQuery,
+): Promise<Result<LogPage, ProviderError>> {
+  const start = startOf(query);
+  if (start === undefined) {
+    const found = problem(errors, 'error_failure_cursor_invalid', { mount: mountId });
+    const facts = { provider: 'edgar', operation: 'failures.read', target: mountId };
+    return err({
+      ...found,
+      retry: 'permanent',
+      progress: 'not_sent',
+      vendorCode: undefined,
+      cause: undefined,
+      ...facts,
+    });
+  }
+  const limit = Math.max(1, Math.min(query.limit, readLimit));
+  const until = query.until ?? null;
+  const read = await transaction(
+    database,
+    async (open) => ok(await failedRuns(open, mountId, start, { until, limit })),
+    { signal: query.signal },
+  );
+  if (!read.ok) return err(readFailed(read.error, mountId));
+  const entries: LogEntry[] = [];
+  const gaps: Gap[] = [];
+  for (const run of read.value) {
+    const entry = failureEntry(mountId, run);
+    if (entry === undefined) gaps.push({ where: `run ${run.id}`, reason: 'unreadable' });
+    else entries.push(entry);
+  }
+  const last = read.value.at(-1);
+  const next = last === undefined ? start : { at: last.finishedAt.toISOString(), id: last.id };
+  const bytes = entries.reduce((sum, entry) => sum + Buffer.byteLength(entry.text, 'utf8'), 0);
+  const cursor = logCursor.parse(`${next.at} ${next.id}`);
+  return ok({
+    entries,
+    cursor,
+    gaps,
+    bytes: Math.max(bytes, gaps.length),
+    complete: read.value.length < limit,
+  });
+}
+
+/**
+ * Builds the source of Edgar's own failures: failed runs whose failure is a bug, read from the database, leaving out every run the given mount's feeds started, so its incident runs never feed it again.
+ * @param database The worker's database.
+ * @param mountId The edgar-self mount.
+ * @returns The log source.
+ */
+export function failureLog(database: Database, mountId: string): LogSource {
+  return { read: (query) => readFailures(database, mountId, query) };
+}

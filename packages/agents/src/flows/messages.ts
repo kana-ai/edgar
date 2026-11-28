@@ -1,0 +1,398 @@
+import type { ChangeKind, NoticeCard, NoticePull } from '@edgar/core';
+import type { QueuedNotice } from '@edgar/engine';
+import type { Plan } from './plan';
+import type { QuestionOption } from './ports';
+import type { RunInput } from './state';
+
+/** Where every question tells a person to answer; shortcut: the flow knows no link to the question, so it names the place, link the question once the web app's URL reaches the flow. */
+export const answerWhere = "Answer in Edgar's web app.";
+
+/** The choice a parked review loop offers, in the order of its answers. */
+export const parkChoice = 'Should I try one more round, ship it as it is, or stop?';
+
+/** What a card says when a person answered stop: no pull request was opened, since both person waits come before the branch. */
+export const stoppedText = "Stopped as asked. I didn't open a pull request.";
+
+const changes = {
+  'bug-fix': 'bug_fix',
+  improvement: 'improvement',
+  'security-fix': 'security_fix',
+  'performance-fix': 'performance_fix',
+} satisfies Record<Plan['type'], ChangeKind>;
+
+const levels = {
+  low: 'low',
+  medium: 'moderate',
+  high: 'high',
+} satisfies Record<Plan['risk'], 'low' | 'moderate' | 'high'>;
+
+/**
+ * Folds whitespace and ends the text as a sentence.
+ * @param text The text, often a model's reason.
+ * @returns The text on one line, ending with a full stop unless it already ends a sentence.
+ */
+export function sentence(text: string): string {
+  const folded = text.replace(/\s+/g, ' ').trim();
+  return /[.!?…]$/.test(folded) ? folded : `${folded}.`;
+}
+
+/**
+ * Cuts text at the last whole word that fits.
+ * @param text The text, already on one line.
+ * @param limit The most characters kept.
+ * @returns The text, or its longest prefix of whole words within the limit.
+ */
+export function cutAtWord(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  const cut = text.slice(0, limit + 1);
+  const space = cut.lastIndexOf(' ');
+  return (space > 0 ? cut.slice(0, space) : text.slice(0, limit)).replace(/[\s,;:.-]+$/, '');
+}
+
+/**
+ * Shortens model text for a question, cut at a word with an ellipsis.
+ * @param text The text.
+ * @param limit The most characters kept before the ellipsis.
+ * @returns The text on one line, shortened when longer than the limit.
+ */
+function clip(text: string, limit: number): string {
+  const folded = text.replace(/\s+/g, ' ').trim();
+  return folded.length <= limit ? folded : `${cutAtWord(folded, limit)}…`;
+}
+
+/**
+ * Links a pull request the way a card comment shows it.
+ * @param repository The repository.
+ * @param pull The pull request's number and URL.
+ * @returns A markdown link reading repository#number.
+ */
+export function pullLink(
+  repository: string,
+  pull: { readonly number: number; readonly url: string },
+): string {
+  return `[${repository}#${pull.number}](${pull.url})`;
+}
+
+/**
+ * The comment a card gets when its pull request opens, fitted to what checked it.
+ * @param link The pull request's link.
+ * @param verify Whether Edgar's checks passed, or the project lists none.
+ * @param ci Whether the repository runs CI.
+ * @returns The comment.
+ */
+export function openedText(
+  link: string,
+  verify: 'passed' | 'no_checks',
+  ci: 'expected' | 'none',
+): string {
+  const checked = {
+    passed: {
+      expected: 'My checks passed; CI is running.',
+      none: 'My checks passed; this repository has no CI.',
+    },
+    no_checks: {
+      expected: 'The project lists no checks for me to run; CI is running.',
+      none: 'The project lists no checks and this repository has no CI, so nothing has tested it.',
+    },
+  } as const;
+  return `I opened a pull request for this: ${link}. ${checked[verify][ci]} It needs a review and a merge.`;
+}
+
+/**
+ * The comment a card gets when CI stopped its pull request, which stays a draft.
+ * @param link The pull request's link.
+ * @param stopped Why CI stopped, and the failing checks.
+ * @returns The comment.
+ */
+export function ciStoppedText(
+  link: string,
+  stopped: {
+    readonly reason: 'real_failures' | 'unverified' | 'timed_out';
+    readonly checks: readonly string[];
+  },
+): string {
+  if (stopped.reason === 'unverified')
+    return `I left my pull request ${link} as a draft: this repository has no CI and the project lists no checks, so nothing has tested it.`;
+  if (stopped.reason === 'timed_out')
+    return `I left my pull request ${link} as a draft: its CI did not finish within the time this workspace allows${stopped.checks.length === 0 ? '' : ` (still waiting on ${stopped.checks.join(', ')})`}.`;
+  return `CI failed on my pull request ${link}: ${stopped.checks.join(', ')}. It stays a draft until those checks pass.`;
+}
+
+/**
+ * The comment a card gets when the pull request limit kept its run waiting past its deadline.
+ * @param counts The pull requests opened in the last hour and day.
+ * @returns The comment.
+ */
+export function pullsLimitedText(counts: { readonly hour: number; readonly day: number }): string {
+  return `I did not open a pull request: this workspace already opened as many as its limits allow (${counts.hour} in the last hour, ${counts.day} in the last day), and my time ran out while I waited. Retry the run to try again.`;
+}
+
+/**
+ * The comment a card gets when its pull request was merged or closed.
+ * @param link The pull request's link.
+ * @param state What the forge said.
+ * @returns The comment.
+ */
+export function closedText(link: string, state: 'merged' | 'closed'): string {
+  return state === 'merged'
+    ? `Merged in ${link}.`
+    : `The pull request ${link} was closed without a merge, so I stopped here.`;
+}
+
+/**
+ * The comment a card gets when Edgar declines it, with the agent's reason.
+ * @param step Which agent declined: triage, or the planner after reading the code.
+ * @param reason The reason.
+ * @returns The comment.
+ */
+export function declinedText(step: 'triage' | 'plan', reason: string): string {
+  const lead =
+    step === 'triage'
+      ? "I won't change any code for this card."
+      : "I looked into this and won't change any code.";
+  return `${lead} ${sentence(reason)}`;
+}
+
+/**
+ * The comment a card gets when the plan turned out wrong a second time.
+ * @param reason The implementer's last reason.
+ * @returns The comment.
+ */
+export function planRejectedText(reason: string): string {
+  return `I stopped because my plan turned out wrong twice. ${sentence(reason)}`;
+}
+
+/** The most characters a recorded question holds, as the questions table checks. */
+const longestQuestion = 2000;
+
+/**
+ * Keeps the last whole lines of a text that fit, or the end of its last line when even that one does not.
+ * @param text The text.
+ * @param room The most characters kept.
+ * @returns The end of the text.
+ */
+function lastLines(text: string, room: number): string {
+  const kept: string[] = [];
+  let used = 0;
+  for (const line of text.split('\n').toReversed()) {
+    if (used + line.length + 1 > room) break;
+    kept.unshift(line);
+    used += line.length + 1;
+  }
+  return kept.length > 0 ? kept.join('\n') : text.slice(-room);
+}
+
+/**
+ * The question a parked implementer asks after the same refusal twice in a row, or after as many refusals as `max_attempts` allows, followed by the end of each failed check's output, as much as the question's limit holds.
+ * @param refusal The refusal's sentence, from the error catalog.
+ * @param outputs The end of each failed check's output, when checks refused the change.
+ * @param attempts The attempts spent when the limit parked it, or undefined for a repeat.
+ * @returns The question, with where to answer.
+ */
+export function blockedQuestion(
+  refusal: string,
+  outputs: readonly { readonly check: string; readonly tail: string }[] = [],
+  attempts?: number,
+): string {
+  const opening =
+    attempts === undefined
+      ? 'I hit the same problem twice in a row.'
+      : `My change was refused ${attempts} times, as many attempts as this workspace allows.`;
+  let text = `${opening} ${sentence(clip(refusal, 140))} Should I try one more round, or stop? ${answerWhere}`;
+  for (const output of outputs) {
+    const head = `\n\nThe last lines of ${output.check}:\n\`\`\`\n`;
+    const room = longestQuestion - text.length - head.length - 4;
+    if (room < 1) break;
+    text += `${head}${lastLines(output.tail, room)}\n\`\`\``;
+  }
+  return text;
+}
+
+/**
+ * The question a review that could not read the change parks the review loop with; one more round reviews it again.
+ * @param reason What the reviewer said stopped it.
+ * @returns The question, with where to answer.
+ */
+export function unreviewedQuestion(reason: string): string {
+  return `I could not review my change, so no one has checked it yet: ${sentence(clip(reason, 160))} One more round reviews it again. ${parkChoice} ${answerWhere}`;
+}
+
+/** The question a change parks on when no check ran on it: the project lists no checks and the repository has no CI. */
+export const uncheckedQuestion = `No check ran on my change: the project lists no checks and the repository has no CI, so nothing shows that it works, and I don't open a pull request on that. Should I try one more round, or stop? ${answerWhere}`;
+
+/**
+ * The question a fixer's refusal parks the review loop with.
+ * @param reason The fixer's reason.
+ * @returns The question, with where to answer.
+ */
+export function refusedQuestion(reason: string): string {
+  return `I could not fix the review findings: ${sentence(clip(reason, 120))} ${parkChoice} ${answerWhere}`;
+}
+
+/**
+ * The comment a question is posted as on the card: the question, its answers in words, and how a reply answers it, as the comment intake reads a reply: a team member's comment on the card while the run waits, whose first line names one of the answers and whose next lines are an instruction.
+ * @param prompt The question, as the web app shows it.
+ * @param options The answers its wait accepts; none means any text answers it.
+ * @returns The comment.
+ */
+export function questionComment(prompt: string, options: readonly QuestionOption[]): string {
+  if (options.length === 0)
+    return `${prompt}\n\nOr reply to this card with your answer. The first answer, here or in the web app, is the one I use.`;
+  return [
+    prompt,
+    '',
+    'Or reply to this card with one of these answers as the first line of your comment, and anything I should do differently on the lines after it:',
+    ...options.map((option) => `- ${option.label}`),
+    '',
+    'The first answer, here or in the web app, is the one I use.',
+  ].join('\n');
+}
+
+/** The card a notice is about: its tracker id, web address and title. */
+export type NoticeItem = Pick<RunInput['item'], 'upstreamId' | 'url' | 'title'>;
+
+/**
+ * The question a change the verifier held parks with, before any branch or pull request.
+ * @param riskReason The verifier's reason for the risk.
+ * @returns The question, with where to answer.
+ */
+export function holdQuestion(riskReason: string): string {
+  return `I checked my change before opening a pull request, and a person should decide first: ${sentence(clip(riskReason, 160))} Should I open the pull request anyway, or stop? ${answerWhere}`;
+}
+
+/**
+ * The question triage asks when one answer from a person is missing: its reason, which ends with the question and its options.
+ * @param reason Triage's reason.
+ * @returns The question, with where to answer.
+ */
+export function triageQuestion(reason: string): string {
+  return `${reason.trim()}\n\n${answerWhere}`;
+}
+
+/**
+ * The question the reviser asks when two readings of a comment would ship different code.
+ * @param question The reviser's question.
+ * @returns The question, with where to answer.
+ */
+export function reviseQuestion(question: string): string {
+  return `${sentence(clip(question, 240))} ${answerWhere}`;
+}
+
+/** What the reviser said it did with a comment, as the thread reply lists it. */
+export interface RevisedSaid {
+  readonly done: readonly { readonly change: string }[];
+  readonly answered: readonly { readonly answer: string }[];
+  readonly refused: readonly { readonly reason: string }[];
+  readonly noticed: readonly { readonly what: string; readonly where: string }[];
+}
+
+/** What happened to the reviser's edits: pushed to the pull request, nothing to push, or held back by a failing check. */
+export type RevisedOutcome =
+  | { readonly kind: 'pushed'; readonly link: string }
+  | { readonly kind: 'unchanged' }
+  | { readonly kind: 'failed'; readonly checks: readonly string[] };
+
+/**
+ * The reply a revise run posts in the comment's thread: what happened to the edits, then each list the reviser gave.
+ * @param said The reviser's lists.
+ * @param outcome What happened to the edits.
+ * @returns The reply.
+ */
+export function revisedText(said: RevisedSaid, outcome: RevisedOutcome): string {
+  const head =
+    outcome.kind === 'failed'
+      ? `I made the change but did not push it, because these checks did not pass: ${outcome.checks.join(', ')}.`
+      : outcome.kind === 'pushed'
+        ? `I pushed the change to ${outcome.link}.`
+        : 'I made no change to the code.';
+  const list = (title: string, lines: readonly string[]) =>
+    lines.length === 0 ? [] : ['', title, ...lines.map((line) => `- ${sentence(line)}`)];
+  return [
+    head,
+    ...list(
+      'Done:',
+      said.done.map((entry) => entry.change),
+    ),
+    ...list(
+      'Answers:',
+      said.answered.map((entry) => entry.answer),
+    ),
+    ...list(
+      'Not done:',
+      said.refused.map((entry) => entry.reason),
+    ),
+    ...list(
+      'I noticed these and left them alone:',
+      said.noticed.map((entry) => `${entry.what} (${entry.where})`),
+    ),
+  ].join('\n');
+}
+
+/**
+ * The reply an answer run posts in the comment's thread.
+ * @param said The answerer's answer, what it read, and whether that settles it.
+ * @returns The reply.
+ */
+export function answerText(said: {
+  readonly answer: string;
+  readonly sources: readonly string[];
+  readonly sure: boolean;
+}): string {
+  return [
+    said.answer.trim(),
+    ...(said.sources.length === 0 ? [] : ['', `What I read: ${said.sources.join(', ')}.`]),
+    ...(said.sure ? [] : ['', "I'm not sure of this, so check it before you rely on it."]),
+  ].join('\n');
+}
+
+/**
+ * The card as a notice names it; shortcut: the card's short id (such as ENG-412) and its source are not in the run input, so the tracker id stands in and the source is left out, add both when the feeder passes them.
+ * @param item The card.
+ * @returns The notice's card.
+ */
+function cardOf(item: NoticeItem): NoticeCard {
+  return { id: item.upstreamId, url: item.url, title: item.title, source: undefined };
+}
+
+/**
+ * The Slack notice that a pull request is ready for review; shortcut: the run does not know who asked, so it names nobody on whose behalf, add the requester once the feeder passes a name or email.
+ * @param input The run input.
+ * @param plan The plan, for the kind of change, the title and the risk.
+ * @param pull The ready pull request.
+ * @returns The notice.
+ */
+export function pullsReady(input: RunInput, plan: Plan, pull: NoticePull): QueuedNotice {
+  return {
+    kind: 'pulls_ready',
+    card: cardOf(input.item),
+    change: changes[plan.type],
+    summary: pull.title,
+    source: undefined,
+    behalf: undefined,
+    pulls: [pull],
+    risk: { level: levels[plan.risk], reasons: [plan.riskReason], notices: [] },
+  };
+}
+
+/**
+ * The Slack notice for a question: the first for a wait is posted, a repeat goes into its thread as asked again.
+ * @param item The card the question is about.
+ * @param waitStep The wait the question is for.
+ * @param count How many questions for that wait were asked, this one included.
+ * @param question The question.
+ * @returns The notice and the key that keeps it once.
+ */
+export function questionNotice(
+  item: NoticeItem,
+  waitStep: string,
+  count: number,
+  question: string,
+): { readonly notice: QueuedNotice; readonly key: string } {
+  const first = `question:${waitStep}`;
+  if (count <= 1) return { key: first, notice: { kind: 'question', card: cardOf(item), question } };
+  const update = { kind: 'asked_again', question, by: undefined } as const;
+  return {
+    key: `${first}:${count}`,
+    notice: { kind: 'question_update', question: first, update },
+  };
+}

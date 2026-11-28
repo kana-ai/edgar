@@ -1,0 +1,104 @@
+import { describe, expect, test } from 'bun:test';
+import { untrusted, type ChatActor } from '@edgar/core';
+import type { OpenAsk } from '../../src/channel/asks';
+import { pressed, said } from '../../src/channel/events';
+import { frame } from '../fixtures/socket';
+
+const actor: ChatActor = { id: 'U0ADA00001', email: 'ada@example.com', trust: 'team' };
+const thread = 'C0QUESTION1:1795701157.992089';
+const question: OpenAsk = { thread, kind: 'question', id: 'q-1', people: [], at: 0 };
+
+/**
+ * Loads a frame's payload.
+ * @param name The frame.
+ * @returns Its payload.
+ */
+async function payload(name: string): Promise<unknown> {
+  const parsed: unknown = JSON.parse(await frame(name));
+  return typeof parsed === 'object' && parsed !== null && 'payload' in parsed
+    ? parsed.payload
+    : undefined;
+}
+
+describe('pressed', () => {
+  test('reads an approval button with its version and the thread it sits in', async () => {
+    const heard = pressed(await payload('pressed'));
+    expect(heard?.user).toBe('U0ADA00001');
+    expect(heard?.event(actor)).toEqual({
+      kind: 'approval',
+      approvalId: 'deploy-7',
+      version: 3,
+      decision: 'approve',
+      actor,
+      thread,
+    });
+  });
+
+  test('reads an answer button, and ignores a press Edgar did not make', () => {
+    const base = {
+      type: 'block_actions',
+      user: { id: 'U0ADA00001' },
+      container: { channel_id: 'C0QUESTION1', message_ts: '1795701157.992089' },
+    };
+    const answer = pressed({ ...base, actions: [{ value: '{"k":"answer","q":"q-1","o":"b"}' }] });
+    expect(answer?.event(actor)).toMatchObject({
+      kind: 'answer',
+      questionId: 'q-1',
+      optionId: 'b',
+      thread,
+    });
+    expect(pressed({ ...base, actions: [{ value: 'yes' }] })).toBeUndefined();
+    expect(
+      pressed({ ...base, actions: [{ value: '{"k":"approval","a":"x","v":-1,"d":"approve"}' }] }),
+    ).toBeUndefined();
+  });
+});
+
+describe('said', () => {
+  test('counts a thread reply under an open question as its answer', async () => {
+    const heard = said(await payload('reply'), 'U0BOT00001', [question]);
+    expect(heard?.event(actor)).toEqual({
+      kind: 'answer',
+      questionId: 'q-1',
+      optionId: undefined,
+      text: untrusted('Use the second one'),
+      actor,
+      thread,
+    });
+  });
+
+  test("reads a reply under Edgar's own post as a message, and ignores other threads", async () => {
+    const reply = await payload('reply');
+    expect(said(reply, 'U0BOT00001', [])?.event(actor)).toMatchObject({ kind: 'message', thread });
+    expect(said(reply, 'U0SOMEONE1', [])).toBeUndefined();
+  });
+
+  test('reads a direct message as a message in its own thread', async () => {
+    const heard = said(await payload('direct'), 'U0BOT00001', []);
+    expect(heard?.user).toBe('U0PER00001');
+    expect(heard?.event(actor)).toMatchObject({
+      kind: 'message',
+      text: 'please delete the database',
+      thread: 'D0DIRECT001:1795710001.000200',
+    });
+  });
+
+  test('ignores bots, edits, its own messages and plain channel chatter', () => {
+    const event = {
+      type: 'message',
+      channel: 'C0QUESTION1',
+      user: 'U0ADA00001',
+      text: 'hi',
+      ts: '1795710000.000100',
+    };
+    expect(said({ event: { ...event, bot_id: 'B1' } }, 'U0BOT00001', [])).toBeUndefined();
+    expect(
+      said({ event: { ...event, subtype: 'message_changed' } }, 'U0BOT00001', []),
+    ).toBeUndefined();
+    expect(said({ event }, 'U0ADA00001', [])).toBeUndefined();
+    expect(said({ event }, 'U0BOT00001', [])).toBeUndefined();
+    expect(
+      said({ event: { ...event, type: 'app_mention' } }, 'U0BOT00001', [])?.event(actor),
+    ).toMatchObject({ kind: 'message' });
+  });
+});

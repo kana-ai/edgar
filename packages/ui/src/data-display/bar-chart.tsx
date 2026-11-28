@@ -1,0 +1,202 @@
+import { cn } from '#ui/styling/index';
+
+export type Bar = {
+  readonly key: string;
+  /** Names the bar for screen readers, e.g. "Wed, Nov 25". */
+  readonly label: string;
+  readonly value: number;
+  /** The part of `value` that is still an estimate; drawn hatched at the top of the bar. */
+  readonly estimate?: number | undefined;
+  /** A short note above the bar, e.g. "Limit reached". */
+  readonly note?: string | undefined;
+};
+
+export type AxisLabel = { readonly index: number; readonly label: string };
+
+export type BarChartProps = {
+  /** The visible caption, e.g. "Spend per day, US dollars". */
+  caption: string;
+  bars: readonly Bar[];
+  /** The value at the top of the plot. */
+  max: number;
+  /** Values that get a gridline and a label on the left. */
+  ticks: readonly number[];
+  /** Labels under chosen bars, e.g. the first of each week. */
+  axis: readonly AxisLabel[];
+  /** A bar's value in words, for screen readers. */
+  format: (value: number) => string;
+  /** A tick's label, e.g. "$40". */
+  formatTick: (value: number) => string;
+  limit?: { readonly value: number; readonly label: string } | undefined;
+  selectedKey?: string | undefined;
+  /** Makes each bar a button that opens its own detail. */
+  onSelect?: ((key: string) => void) | undefined;
+  /** The plot's height in pixels. */
+  height?: number | undefined;
+  className?: string | undefined;
+};
+
+const SERIES = 'bg-ink/48';
+const HATCH =
+  'bg-[repeating-linear-gradient(-62deg,color-mix(in_srgb,var(--color-ink)_48%,transparent)_0_2px,transparent_2px_5px)] inset-ring inset-ring-ink/48';
+
+const pct = (value: number, max: number): string => `${Math.min(value / max, 1) * 100}%`;
+
+/** A bar's value in words: "$41.20, $3.25 of it estimated". */
+export const describeValue = (bar: Bar, format: (value: number) => string): string =>
+  bar.estimate
+    ? `${format(bar.value)}, ${format(bar.estimate)} of it estimated`
+    : format(bar.value);
+
+const Legend = ({ limit }: { limit: boolean }) => (
+  <span aria-hidden="true" className="flex gap-3.5 text-meta text-muted">
+    <span className="inline-flex items-center gap-1.5">
+      <i className={cn('h-2 w-2.5 rounded-[2px]', SERIES)} />
+      Settled
+    </span>
+    <span className="inline-flex items-center gap-1.5">
+      <i className={cn('h-2 w-2.5 rounded-[2px]', HATCH)} />
+      Estimate, still running
+    </span>
+    {limit ? (
+      <span className="inline-flex items-center gap-1.5">
+        <i className="w-2.5 border-t-[1.5px] border-dashed border-ink/62" />
+        Limit
+      </span>
+    ) : null}
+  </span>
+);
+
+const Column = ({ bar, max, selected }: { bar: Bar; max: number; selected: boolean }) => (
+  <>
+    {bar.note === undefined ? null : (
+      <span
+        className="absolute left-1/2 z-3 -translate-x-1/2 bg-panel px-1 text-[11px] leading-3.5 whitespace-nowrap text-text"
+        style={{ bottom: `calc(${pct(bar.value, max)} + 4px)` }}
+      >
+        {bar.note}
+      </span>
+    )}
+    <span
+      className={cn(
+        'relative w-full rounded-t-[3px] rounded-b-[1px]',
+        selected ? 'bg-ink' : SERIES,
+        bar.estimate === bar.value && 'bg-transparent',
+      )}
+      style={{ height: bar.value > 0 ? `max(${pct(bar.value, max)}, 1px)` : 0 }}
+    >
+      {bar.estimate ? (
+        <em
+          className={cn('absolute inset-x-0 top-0 rounded-t-[3px]', HATCH)}
+          style={{ height: `${(bar.estimate / bar.value) * 100}%` }}
+        />
+      ) : null}
+    </span>
+  </>
+);
+
+/** A bar per period, one neutral hue: estimates hatched, a dashed limit line, tabular axes. */
+export const BarChart = ({
+  caption,
+  bars,
+  max,
+  ticks,
+  axis,
+  format,
+  formatTick,
+  limit,
+  selectedKey,
+  onSelect,
+  height = 150,
+  className,
+}: BarChartProps) => (
+  <figure className={cn('m-0 grid grid-cols-[44px_minmax(0,1fr)] gap-x-2', className)}>
+    <figcaption className="col-span-2 mb-2 flex justify-between gap-4 text-meta">
+      <span className="font-medium text-text">{caption}</span>
+      <Legend limit={limit !== undefined} />
+    </figcaption>
+    <div aria-hidden="true" className="relative" style={{ height }}>
+      {ticks.map((tick) => (
+        <span
+          key={tick}
+          className="absolute right-0 translate-y-1/2 text-[11px] leading-3.5 text-muted"
+          style={{ bottom: pct(tick, max) }}
+        >
+          {formatTick(tick)}
+        </span>
+      ))}
+    </div>
+    <div className="relative" style={{ height }}>
+      {ticks.map((tick) => (
+        <span
+          key={tick}
+          aria-hidden="true"
+          className="absolute inset-x-0 border-t border-dashed border-grid"
+          style={{ bottom: pct(tick, max) }}
+        />
+      ))}
+      {limit === undefined ? null : (
+        <span
+          aria-hidden="true"
+          className="absolute inset-x-0 z-2 border-t-[1.5px] border-dashed border-ink/62"
+          style={{ bottom: pct(limit.value, max) }}
+        >
+          <span className="absolute right-0 bottom-0.75 bg-panel ps-1.5 text-[11px] leading-3.5 font-medium text-text">
+            {limit.label}
+          </span>
+        </span>
+      )}
+      <div className="absolute inset-0 flex items-end gap-[clamp(2px,0.4%,5px)]">
+        {bars.map((bar) =>
+          onSelect === undefined ? (
+            <span
+              key={bar.key}
+              aria-hidden="true"
+              className="relative flex h-full min-w-0 flex-1 items-end"
+            >
+              <Column bar={bar} max={max} selected={bar.key === selectedKey} />
+            </span>
+          ) : (
+            <button
+              key={bar.key}
+              type="button"
+              /* The note is visible inside the button, so its name carries it too. */
+              aria-label={`${bar.label}, ${describeValue(bar, format)}${bar.note === undefined ? '' : `, ${bar.note}`}`}
+              aria-pressed={bar.key === selectedKey}
+              onClick={() => {
+                onSelect(bar.key);
+              }}
+              className="relative flex h-full min-w-0 flex-1 cursor-pointer items-end rounded-t-[3px] border-0 bg-transparent p-0 outline-none hover-fine:hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus"
+            >
+              <Column bar={bar} max={max} selected={bar.key === selectedKey} />
+            </button>
+          ),
+        )}
+      </div>
+    </div>
+    <div aria-hidden="true" className="relative col-start-2 mt-1.5 h-4.5">
+      {axis.map(({ index, label }) => (
+        <span
+          key={index}
+          className="absolute top-0 -translate-x-1/2 text-[11px] leading-3.5 whitespace-nowrap text-muted"
+          style={{ left: `${((index + 0.5) / bars.length) * 100}%` }}
+        >
+          {label}
+        </span>
+      ))}
+    </div>
+    {onSelect === undefined ? (
+      <table className="sr-only">
+        <caption>{caption}</caption>
+        <tbody>
+          {bars.map((bar) => (
+            <tr key={bar.key}>
+              <th scope="row">{bar.label}</th>
+              <td>{describeValue(bar, format)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    ) : null}
+  </figure>
+);

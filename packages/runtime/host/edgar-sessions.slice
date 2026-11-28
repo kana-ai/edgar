@@ -1,0 +1,4 @@
+[Slice]
+MemoryMax=24G
+CPUQuota=1200%
+TasksMax=4096

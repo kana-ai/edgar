@@ -1,0 +1,419 @@
+import { err, ok, type CallFailure, type CallKey, type Problem, type Result } from '@edgar/core';
+import { jsonb, transaction, type DatabaseTransaction } from '@edgar/database';
+import { sql } from 'kysely';
+import { backoffSeconds } from '../budget/budget';
+import { decide, interruption, isCancelled, type Decision } from '../machine/decide';
+import type { Recovery } from '../machine/recover';
+import { commit } from '../store/guard';
+import { callCapSeconds, callMarginSeconds, leaseLost } from '../store/leases';
+import type { RemoteStep } from './define';
+import {
+  backOff,
+  cancelHeld,
+  commitBase,
+  failStep,
+  leave,
+  outputJson,
+  type Execution,
+  type StepOutcome,
+  type StepRow,
+} from './settle';
+
+type Remote = RemoteStep<unknown, unknown>;
+
+const noAnswer: CallFailure = {
+  kind: 'unavailable',
+  retry: 'temporary',
+  progress: 'sent_without_answer',
+};
+
+/**
+ * Resolves with a no-answer failure once the signal aborts.
+ * @param signal The call's signal.
+ * @returns The failure a call that ran out of time or was cancelled reports.
+ */
+function aborted(signal: AbortSignal): Promise<Result<never, CallFailure>> {
+  return new Promise((resolve) => {
+    if (signal.aborted) resolve(err(noAnswer));
+    signal.addEventListener('abort', () => resolve(err(noAnswer)), { once: true });
+  });
+}
+
+/**
+ * How long one remote call may run. A short call stays well inside the lease. An idempotent step that declares a longer limit runs under the run's lease, which the holder renews and whose loss aborts the run's signal, up to that limit: running it again after a lost lease is safe.
+ * @param remainingMilliseconds The lease left, less the margin.
+ * @param runSeconds The step's own limit, if it declares one.
+ * @returns The limit in milliseconds.
+ */
+export function callLimit(remainingMilliseconds: number, runSeconds: number | undefined): number {
+  return runSeconds === undefined
+    ? Math.min(callCapSeconds * 1000, remainingMilliseconds)
+    : runSeconds * 1000;
+}
+
+/**
+ * The limit a remote step declares for one call, which only an idempotent step may.
+ * @param definition The step.
+ * @returns Its limit in seconds, or undefined for a short call.
+ */
+function runSecondsOf(definition: Remote): number | undefined {
+  return definition.delivery === 'idempotent' ? definition.runSeconds : undefined;
+}
+
+/**
+ * Runs a call or a lookup under the run's signal and its limit; never starts one once the lease is nearly out.
+ * @param execution The execution.
+ * @param runSeconds The step's own limit, if it declares one.
+ * @param run The call, given the signal it must honour.
+ * @returns Its outcome, a no-answer failure past the limit, or undefined when the lease is too close to its end to start.
+ */
+async function bounded<T>(
+  execution: Execution,
+  runSeconds: number | undefined,
+  run: (signal: AbortSignal) => Promise<Result<T, CallFailure>>,
+): Promise<Result<T, CallFailure> | undefined> {
+  const remaining = execution.leaseUntil() - callMarginSeconds * 1000 - Date.now();
+  if (remaining <= 0) return undefined;
+  const signal = AbortSignal.any([
+    execution.signal,
+    AbortSignal.timeout(callLimit(remaining, runSeconds)),
+  ]);
+  return Promise.race([run(signal), aborted(signal)]);
+}
+
+/**
+ * Runs a remote step: the intent commit, the bounded call outside any transaction, then the outcome commit that `decide` chose.
+ * @param execution The execution.
+ * @param definition The step definition.
+ * @param row The step row.
+ * @param recovery What recovery chose for the row.
+ * @returns Where the step and run ended up, or a refusal.
+ */
+export async function runRemote(
+  execution: Execution,
+  definition: Remote,
+  row: StepRow,
+  recovery: Recovery,
+): Promise<Result<StepOutcome, Problem>> {
+  const key = row.callKey;
+  if (key === null) throw new Error(`remote step ${definition.name} has no call key`);
+  if (recovery === 'lookup')
+    return resolveUnknown(execution, definition, row, key, row.status === 'running');
+  const input = definition.input.safeParse(row.input);
+  if (!input.success) {
+    return transaction(execution.database, (open) =>
+      failStep(
+        open,
+        execution,
+        { id: row.id, from: row.status === 'pending' ? 'pending' : 'running' },
+        { code: 'error_step_input_invalid', kind: 'invalid' },
+      ),
+    );
+  }
+  if (isCancelled(execution.signal))
+    return transaction(execution.database, (open) => cancelHeld(open, execution));
+  const attempt = recovery === 'run' ? row.attempt + 1 : row.attempt;
+  if (recovery === 'run') {
+    const intent = await transaction(execution.database, (open) =>
+      commit(open, {
+        ...commitBase(execution),
+        run: { from: 'running' },
+        step: {
+          id: row.id,
+          from: 'pending',
+          to: 'running',
+          set: { attempt, possibly_sent: true, started_at: sql<Date>`now()` },
+        },
+        event: { type: 'step_intent', data: { callKey: key, attempt } },
+        unlessCancelled: true,
+      }),
+    );
+    if (!intent.ok) return intent;
+  }
+  const outcome = await bounded(execution, runSecondsOf(definition), (signal) =>
+    definition.call(
+      { runId: execution.fence.runId, step: definition.name },
+      input.data,
+      key,
+      signal,
+    ),
+  );
+  if (outcome === undefined) return err(leaseLost(execution.fence));
+  return settleCall(execution, definition, { ...row, attempt }, key, outcome);
+}
+
+/**
+ * Commits what `decide` chose for a call's outcome; a send that never left first clears `possibly_sent`, and a holder whose lease went writes nothing.
+ * @param execution The execution.
+ * @param definition The step definition.
+ * @param row The step row at its current attempt.
+ * @param key The call key.
+ * @param outcome The call's value or failure.
+ * @returns Where the step and run ended up, or a refusal.
+ */
+async function settleCall(
+  execution: Execution,
+  definition: Remote,
+  row: StepRow,
+  key: CallKey,
+  outcome: Result<unknown, CallFailure>,
+): Promise<Result<StepOutcome, Problem>> {
+  if (interruption(execution.signal) === 'hand_back') return err(leaseLost(execution.fence));
+  const decision = decide(
+    {
+      delivery: definition.delivery,
+      attempt: row.attempt,
+      retry: definition.retry,
+      deadline: execution.deadline,
+    },
+    outcome,
+    { signal: execution.signal, now: new Date(), random: execution.random },
+  );
+  const settled = await transaction(execution.database, async (open) => {
+    if (!outcome.ok && outcome.error.progress === 'not_sent') {
+      const unsent = await commit(open, {
+        ...commitBase(execution),
+        run: { from: 'running' },
+        event: { type: 'step_unsent', data: { attempt: row.attempt } },
+      });
+      if (!unsent.ok) return unsent;
+      await open
+        .updateTable('steps')
+        .set({ possibly_sent: false })
+        .where('id', '=', row.id)
+        .execute();
+    }
+    return apply(open, execution, definition, row, decision);
+  });
+  if (!settled.ok || decision.do !== 'lookup') return settled;
+  return resolveUnknown(execution, definition, { ...row, status: 'unknown' }, key, false);
+}
+
+/**
+ * Applies one decision to the step and its run.
+ * @param open The outcome transaction.
+ * @param execution The execution.
+ * @param definition The step definition.
+ * @param row The step row, running.
+ * @param decision What `decide` chose.
+ * @returns Where the step and run ended up, or a refusal.
+ */
+async function apply(
+  open: DatabaseTransaction,
+  execution: Execution,
+  definition: Remote,
+  row: StepRow,
+  decision: Decision<unknown>,
+): Promise<Result<StepOutcome, Problem>> {
+  switch (decision.do) {
+    case 'cancel':
+      return cancelHeld(open, execution);
+    case 'succeed':
+      return succeed(
+        open,
+        execution,
+        definition,
+        row,
+        'running',
+        decision.output,
+        'step_succeeded',
+      );
+    case 'retry':
+    case 'requeue':
+      return backOff(open, execution, row, decision);
+    case 'lookup': {
+      const unknown = await commit(open, {
+        ...commitBase(execution),
+        run: { from: 'running' },
+        step: { id: row.id, from: 'running', to: 'unknown' },
+        event: { type: 'step_unknown', data: { attempt: row.attempt } },
+      });
+      return unknown.ok ? ok({ step: 'unknown', run: 'running' }) : unknown;
+    }
+    case 'fail':
+      return failStep(open, execution, { id: row.id, from: 'running' }, decision.failure);
+    default:
+      decision satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
+/**
+ * Records a step's output after its schema and JSON check.
+ * @param open The transaction.
+ * @param execution The execution.
+ * @param definition The step definition.
+ * @param row The step row.
+ * @param from The step's current state.
+ * @param output What the call or lookup returned.
+ * @param type The journal event.
+ * @returns The succeeded outcome, or the failure when the output is invalid.
+ */
+async function succeed(
+  open: DatabaseTransaction,
+  execution: Execution,
+  definition: Remote,
+  row: StepRow,
+  from: 'running' | 'unknown',
+  output: unknown,
+  type: 'step_succeeded' | 'step_looked_up',
+): Promise<Result<StepOutcome, Problem>> {
+  const json = outputJson(definition.output, definition.name, output);
+  if (!json.ok) return failStep(open, execution, { id: row.id, from }, json.error);
+  const done = await commit(open, {
+    ...commitBase(execution),
+    run: { from: 'running' },
+    step: { id: row.id, from, to: 'succeeded', set: { output: jsonb(json.value) } },
+    event: { type, data: type === 'step_looked_up' ? { found: true } : { attempt: row.attempt } },
+  });
+  return done.ok ? ok({ step: 'succeeded', run: 'running' }) : done;
+}
+
+/**
+ * Resolves a step whose effect may have happened: a lookup step asks the target, an idempotent step sends again with the same key.
+ * @param execution The execution.
+ * @param definition The step definition.
+ * @param row The step row, running or unknown.
+ * @param key The call key.
+ * @param markUnknown Whether to journal step_unknown first, for a step a crash left running.
+ * @returns Where the step and run ended up, or a refusal.
+ */
+async function resolveUnknown(
+  execution: Execution,
+  definition: Remote,
+  row: StepRow,
+  key: CallKey,
+  markUnknown: boolean,
+): Promise<Result<StepOutcome, Problem>> {
+  if (markUnknown) {
+    const marked = await transaction(execution.database, (open) =>
+      apply(open, execution, definition, row, { do: 'lookup' }),
+    );
+    if (!marked.ok) return marked;
+  }
+  if (definition.delivery === 'idempotent') {
+    const resent = await transaction(execution.database, (open) =>
+      commit(open, {
+        ...commitBase(execution),
+        run: { from: 'running' },
+        step: { id: row.id, from: 'unknown', to: 'running' },
+        event: { type: 'step_started', data: {} },
+        unlessCancelled: true,
+      }),
+    );
+    return resent.ok
+      ? runRemote(execution, definition, { ...row, status: 'running' }, 'rerun_same_key')
+      : resent;
+  }
+  const found = await bounded(execution, undefined, (signal) =>
+    definition.lookup({ runId: execution.fence.runId, step: definition.name }, key, signal),
+  );
+  if (found === undefined) return err(leaseLost(execution.fence));
+  if (interruption(execution.signal) === 'hand_back') return err(leaseLost(execution.fence));
+  return transaction(execution.database, (open) =>
+    settleLookup(open, execution, definition, row, found),
+  );
+}
+
+/**
+ * Commits what a lookup found: the effect, its absence, or a failure that requeues or parks the run.
+ * @param open The transaction.
+ * @param execution The execution.
+ * @param definition The step definition.
+ * @param row The step row, unknown.
+ * @param found The lookup's answer.
+ * @returns Where the step and run ended up, or a refusal.
+ */
+async function settleLookup(
+  open: DatabaseTransaction,
+  execution: Execution,
+  definition: Remote,
+  row: StepRow,
+  found: Result<unknown, CallFailure>,
+): Promise<Result<StepOutcome, Problem>> {
+  if (isCancelled(execution.signal)) return cancelHeld(open, execution);
+  if (found.ok && found.value !== 'absent')
+    return succeed(open, execution, definition, row, 'unknown', found.value, 'step_looked_up');
+  if (found.ok) return lookedAbsent(open, execution, definition, row);
+  return lookupFailed(open, execution, definition, row, found.error);
+}
+
+/**
+ * Sends a step whose effect did not happen back to pending, or fails it when it has no attempt left.
+ * @param open The transaction.
+ * @param execution The execution.
+ * @param definition The step definition.
+ * @param row The step row, unknown.
+ * @returns Where the step and run ended up, or a refusal.
+ */
+async function lookedAbsent(
+  open: DatabaseTransaction,
+  execution: Execution,
+  definition: Remote,
+  row: StepRow,
+): Promise<Result<StepOutcome, Problem>> {
+  const spent = row.attempt >= definition.retry.attempts;
+  const absent = await commit(open, {
+    ...commitBase(execution),
+    run: { from: 'running' },
+    ...(spent
+      ? {}
+      : { step: { id: row.id, from: 'unknown', to: 'pending', set: { possibly_sent: false } } }),
+    event: { type: 'step_looked_up', data: { found: false } },
+  });
+  if (!absent.ok) return absent;
+  if (spent)
+    return failStep(
+      open,
+      execution,
+      { id: row.id, from: 'unknown' },
+      { kind: 'unavailable', retry: 'exhausted', progress: 'not_sent' },
+    );
+  return ok({ step: 'pending', run: 'running' });
+}
+
+/**
+ * Requeues a run after a temporary lookup failure with a backoff, or parks it for a person once the lookups are spent, the deadline is near, or the failure is permanent.
+ * @param open The transaction.
+ * @param execution The execution.
+ * @param definition The step definition.
+ * @param row The step row, unknown.
+ * @param failure The lookup's failure.
+ * @returns Where the step and run ended up, or a refusal.
+ */
+async function lookupFailed(
+  open: DatabaseTransaction,
+  execution: Execution,
+  definition: Remote,
+  row: StepRow,
+  failure: CallFailure,
+): Promise<Result<StepOutcome, Problem>> {
+  const earlier = await open
+    .selectFrom('step_events')
+    .select(sql<number>`count(*)::int`.as('tries'))
+    .where('run_id', '=', execution.fence.runId)
+    .where('type', '=', 'run_requeued')
+    .where(sql<string>`data->>'step'`, '=', row.id)
+    .executeTakeFirstOrThrow();
+  const afterSeconds = backoffSeconds(earlier.tries + 1, definition.retry, execution.random);
+  const requeue =
+    failure.retry === 'temporary' &&
+    earlier.tries + 1 < definition.retry.attempts &&
+    Date.now() + afterSeconds * 1000 < execution.deadline.getTime();
+  const left = await leave(open, execution, {
+    ...commitBase(execution),
+    run: requeue
+      ? {
+          from: 'running',
+          to: 'pending',
+          set: { ready_at: sql<Date>`now() + make_interval(secs => ${afterSeconds})` },
+        }
+      : { from: 'running', to: 'parked', set: { park_reason: 'outcome_unknown' } },
+    event: {
+      type: requeue ? 'run_requeued' : 'run_parked',
+      data: { step: row.id, lookup: failure.kind },
+    },
+    ...(requeue ? { unlessCancelled: true } : {}),
+  });
+  return left.ok ? ok({ step: 'unknown', run: requeue ? 'pending' : 'parked' }) : left;
+}

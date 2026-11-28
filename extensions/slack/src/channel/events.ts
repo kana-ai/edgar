@@ -1,0 +1,128 @@
+import { fromThrowing, untrusted, type ChannelEvent, type ChatActor } from '@edgar/core';
+import { z } from 'zod';
+import { ButtonValue } from '../format/ask';
+import { threadOf } from '../notifier/thread';
+import type { OpenAsk } from './asks';
+
+const id = z.string().min(1).max(40);
+const timestamp = z.string().regex(/^[0-9]{10}\.[0-9]{6}$/);
+
+/** One Socket Mode envelope: its type, the id to acknowledge, and what it carries. */
+export const Envelope = z.looseObject({
+  type: z.string().max(40),
+  envelope_id: z.string().min(1).max(200).optional(),
+  payload: z.unknown().optional(),
+});
+
+/** A Socket Mode envelope, as read. */
+export type Envelope = z.output<typeof Envelope>;
+
+const MessageEvent = z.looseObject({
+  type: z.enum(['message', 'app_mention']),
+  channel: id,
+  user: id,
+  text: z.string().min(1).max(40_000),
+  ts: timestamp,
+  thread_ts: timestamp.optional(),
+  parent_user_id: id.optional(),
+  channel_type: z.string().max(20).optional(),
+  bot_id: z.string().max(40).optional(),
+  subtype: z.string().max(60).optional(),
+});
+
+const Callback = z.looseObject({ event: MessageEvent });
+
+const Actions = z.looseObject({
+  type: z.literal('block_actions'),
+  user: z.looseObject({ id }),
+  container: z.looseObject({
+    channel_id: id,
+    message_ts: timestamp,
+    thread_ts: timestamp.optional(),
+  }),
+  actions: z
+    .array(z.looseObject({ value: z.string().max(2000) }))
+    .min(1)
+    .max(5),
+});
+
+/** What a person did, before Edgar knows who they are: their Slack user id, and how to finish the event once it does. */
+export interface Heard {
+  readonly user: string;
+  readonly event: (actor: ChatActor) => ChannelEvent;
+}
+
+/**
+ * Reads a button press: an answer to a question, or a decision on an approval.
+ * @param payload The interactive payload.
+ * @returns What the press said, or undefined for a press Edgar did not make.
+ */
+export function pressed(payload: unknown): Heard | undefined {
+  const parsed = Actions.safeParse(payload);
+  if (!parsed.success) return undefined;
+  const { user, container, actions } = parsed.data;
+  const thread = threadOf(container.channel_id, container.thread_ts ?? container.message_ts);
+  const json = fromThrowing(
+    (): unknown => JSON.parse(actions[0]?.value ?? ''),
+    () => undefined,
+  );
+  const value = ButtonValue.safeParse(json.ok ? json.value : undefined);
+  if (!value.success) return undefined;
+  const press = value.data;
+  if (press.k === 'answer') {
+    const [questionId, optionId] = [press.q, press.o];
+    return {
+      user: user.id,
+      event: (actor) => ({ kind: 'answer', questionId, optionId, text: undefined, actor, thread }),
+    };
+  }
+  const [approvalId, version, decision] = [press.a, press.v, press.d];
+  return {
+    user: user.id,
+    event: (actor) => ({ kind: 'approval', approvalId, version, decision, actor, thread }),
+  };
+}
+
+/**
+ * Reads a message: a reply under an open question is its answer, a reply under Edgar's own post or a direct message or mention is a message, and anything else is not for Edgar.
+ * @param payload The events API payload.
+ * @param self Edgar's own Slack user id.
+ * @param asks The open asks.
+ * @returns What the message said, or undefined when it is not for Edgar.
+ */
+export function said(payload: unknown, self: string, asks: readonly OpenAsk[]): Heard | undefined {
+  const parsed = Callback.safeParse(payload);
+  if (!parsed.success) return undefined;
+  const message = parsed.data.event;
+  if (message.bot_id !== undefined || message.subtype !== undefined || message.user === self) {
+    return undefined;
+  }
+  const text = untrusted(message.text);
+  const parent =
+    message.thread_ts !== undefined && message.thread_ts !== message.ts
+      ? message.thread_ts
+      : undefined;
+  const thread = threadOf(message.channel, parent ?? message.ts);
+  const said = (event: Heard['event']): Heard => ({ user: message.user, event });
+  if (parent !== undefined && message.type === 'message') {
+    const open = asks.find((ask) => ask.thread === thread && ask.kind === 'question');
+    if (open !== undefined) {
+      const questionId = open.id;
+      return said((actor) => ({
+        kind: 'answer',
+        questionId,
+        optionId: undefined,
+        text,
+        actor,
+        thread,
+      }));
+    }
+    if (message.parent_user_id !== self) return undefined;
+    return said((actor) => ({ kind: 'message', text, actor, thread }));
+  }
+  const direct = message.type === 'message' && message.channel_type === 'im';
+  const mention = message.type === 'app_mention';
+  return parent === undefined && (direct || mention)
+    ? said((actor) => ({ kind: 'message', text, actor, thread }))
+    : undefined;
+}

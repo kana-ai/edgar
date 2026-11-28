@@ -1,0 +1,39 @@
+{
+  "name": "@edgar/extensions",
+  "private": true,
+  "homepage": "https://github.com/kana-ai/edgar/tree/main/packages/extensions#readme",
+  "bugs": "https://github.com/kana-ai/edgar/issues",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kana-ai/edgar.git",
+    "directory": "packages/extensions"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check": "tsrs --noEmit -p tsconfig.json",
+    "test": "bun test --randomize"
+  },
+  "dependencies": {
+    "@edgar/configuration": "workspace:*",
+    "@edgar/core": "workspace:*",
+    "@edgar/extension-aikido": "workspace:*",
+    "@edgar/extension-claude-code": "workspace:*",
+    "@edgar/extension-claude-sdk": "workspace:*",
+    "@edgar/extension-codex": "workspace:*",
+    "@edgar/extension-edgar-self": "workspace:*",
+    "@edgar/extension-github": "workspace:*",
+    "@edgar/extension-google-iap": "workspace:*",
+    "@edgar/extension-linear": "workspace:*",
+    "@edgar/extension-slack": "workspace:*",
+    "@edgar/extension-uptimerobot": "workspace:*",
+    "@edgar/extension-vanta": "workspace:*"
+  },
+  "devDependencies": {
+    "@edgar/typescript-config": "workspace:*",
+    "@types/bun": "catalog:"
+  }
+}

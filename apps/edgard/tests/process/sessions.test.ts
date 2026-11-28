@@ -1,0 +1,58 @@
+import { describe, expect, test } from 'bun:test';
+import { generateKeyPairSync } from 'node:crypto';
+import { gitOptions } from '../../src/process/sessions';
+
+const { privateKey } = generateKeyPairSync('rsa', {
+  modulusLength: 2048,
+  privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  publicKeyEncoding: { type: 'spki', format: 'pem' },
+});
+
+/**
+ * Asks the git options' credential source for a token.
+ * @param options The git port's options.
+ * @returns The token, or the error code, or undefined when there are no credentials.
+ */
+async function tokenOf(options: ReturnType<typeof gitOptions>): Promise<string | undefined> {
+  const token = await options.credentials?.token();
+  return token === undefined ? undefined : token.ok ? token.value.reveal() : token.error.code;
+}
+
+describe('gitOptions', () => {
+  test('hands git GITHUB_TOKEN for github.com as x-access-token', async () => {
+    const options = gitOptions({ GITHUB_TOKEN: 'ghp_token' }, () =>
+      Promise.reject(new Error('unused')),
+    );
+    expect([options.credentials?.host, options.credentials?.username]).toEqual([
+      'github.com',
+      'x-access-token',
+    ]);
+    expect(await tokenOf(options)).toBe('ghp_token');
+  });
+
+  test('hands git an installation token of the GitHub App, asked for when git needs it', async () => {
+    const asked: string[] = [];
+    const options = gitOptions(
+      {
+        GITHUB_APP_ID: '123456',
+        GITHUB_APP_INSTALLATION_ID: '42',
+        GITHUB_APP_PRIVATE_KEY: privateKey,
+      },
+      (url) => {
+        asked.push(url);
+        const body = { token: 'ghs_installation', expires_at: '2099-01-01T00:00:00Z' };
+        return Promise.resolve(Response.json(body, { status: 201 }));
+      },
+    );
+    expect(asked).toEqual([]);
+    expect(await tokenOf(options)).toBe('ghs_installation');
+    expect(asked).toEqual(['https://api.github.com/app/installations/42/access_tokens']);
+  });
+
+  test('gives git no credentials when no sign-in is set or both are', async () => {
+    const unused = () => Promise.reject(new Error('unused'));
+    expect(gitOptions({}, unused)).toEqual({});
+    const both = { GITHUB_TOKEN: 'ghp_token', GITHUB_APP_ID: '1' };
+    expect(await tokenOf(gitOptions(both, unused))).toBeUndefined();
+  });
+});

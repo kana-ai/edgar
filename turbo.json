@@ -1,0 +1,23 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "tasks": {
+    "check": {
+      "dependsOn": ["^check"]
+    },
+    "test": {
+      "outputs": []
+    },
+    "format": {
+      "cache": false
+    },
+    "dev": {
+      "interruptible": true,
+      "cache": false,
+      "persistent": true
+    },
+    "//#repository:check": {},
+    "//#repository:format": {
+      "cache": false
+    }
+  }
+}

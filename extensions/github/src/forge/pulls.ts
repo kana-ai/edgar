@@ -1,0 +1,177 @@
+import {
+  ok,
+  type DraftRequest,
+  type ProviderError,
+  type PullRequest,
+  type Result,
+} from '@edgar/core';
+import { z } from 'zod';
+import { query, send, Sha, validNames, type GithubForgeContext } from './request';
+
+const Pull = z.object({
+  number: z.int().min(1),
+  node_id: z.string().min(1).max(200),
+  html_url: z.url().max(2000),
+  state: z.enum(['open', 'closed']),
+  draft: z.boolean().default(false),
+  merged_at: z.iso.datetime().nullable(),
+  head: z.object({ ref: z.string().max(255), sha: Sha }),
+});
+
+const markReady = `mutation ($input: MarkPullRequestReadyForReviewInput!) {
+  markPullRequestReadyForReview(input: $input) { pullRequest { isDraft } }
+}`;
+
+const Ready = z.object({
+  markPullRequestReadyForReview: z.object({ pullRequest: z.object({ isDraft: z.literal(false) }) }),
+});
+
+/**
+ * Maps GitHub's pull request to the port's; merged only when GitHub gives a merge time.
+ * @param pull The pull request as GitHub sends it.
+ * @returns The pull request.
+ */
+function toPull(pull: z.output<typeof Pull>): PullRequest {
+  return {
+    number: pull.number,
+    url: pull.html_url,
+    head: pull.head.ref,
+    headSha: pull.head.sha,
+    draft: pull.draft,
+    state: pull.merged_at === null ? pull.state : 'merged',
+  };
+}
+
+/**
+ * Reads one pull request by number, with GitHub's own word on whether it was merged.
+ * @param context The token and the fetcher.
+ * @param repository The repository as owner/name.
+ * @param number The pull request's number.
+ * @param signal Cancels the call.
+ * @returns GitHub's pull request as sent, or the failure; a missing one is `error_github_not_found`.
+ */
+async function read(
+  context: GithubForgeContext,
+  repository: string,
+  number: number,
+  signal: AbortSignal,
+): Promise<Result<z.output<typeof Pull>, ProviderError>> {
+  const operation = 'pulls.get';
+  const named = validNames(operation, [
+    ['repository', repository],
+    ['pull request', String(number)],
+  ]);
+  if (!named.ok) return named;
+  const path = `/repos/${repository}/pulls/${number}`;
+  return send(context, { method: 'GET', path, operation, repository }, Pull, signal);
+}
+
+/**
+ * Reads a pull request by number.
+ * @param context The token and the fetcher.
+ * @param repository The repository as owner/name.
+ * @param number The pull request's number.
+ * @param signal Cancels the call.
+ * @returns The pull request, or the failure; a missing one is `error_github_not_found`, permanent.
+ */
+export async function pull(
+  context: GithubForgeContext,
+  repository: string,
+  number: number,
+  signal: AbortSignal,
+): Promise<Result<PullRequest, ProviderError>> {
+  const found = await read(context, repository, number, signal);
+  return found.ok ? ok(toPull(found.value)) : found;
+}
+
+/**
+ * Finds the open pull request from a head branch of the repository's owner, so a retry after a crash opens no second one.
+ * @param context The token and the fetcher.
+ * @param repository The repository as owner/name.
+ * @param head The head branch.
+ * @param signal Cancels the call.
+ * @returns The pull request, undefined when none is open, or the failure.
+ */
+export async function findPull(
+  context: GithubForgeContext,
+  repository: string,
+  head: string,
+  signal: AbortSignal,
+): Promise<Result<PullRequest | undefined, ProviderError>> {
+  const operation = 'pulls.list';
+  const named = validNames(operation, [
+    ['repository', repository],
+    ['branch', head],
+  ]);
+  if (!named.ok) return named;
+  const owner = repository.slice(0, repository.indexOf('/'));
+  const search = new URLSearchParams({ head: `${owner}:${head}`, state: 'open', per_page: '10' });
+  const path = `/repos/${repository}/pulls?${search.toString()}`;
+  const found = await send(
+    context,
+    { method: 'GET', path, operation, repository },
+    z.array(Pull).max(10),
+    signal,
+  );
+  if (!found.ok) return found;
+  const first = found.value[0];
+  return ok(first === undefined ? undefined : toPull(first));
+}
+
+/**
+ * Opens a draft pull request; GitHub refuses a second one from the same head as a conflict.
+ * @param context The token and the fetcher.
+ * @param request The repository, head, base, title and body.
+ * @param signal Cancels the call.
+ * @returns The draft, or the failure; one already open is `error_github_conflict`.
+ */
+export async function openDraft(
+  context: GithubForgeContext,
+  request: DraftRequest,
+  signal: AbortSignal,
+): Promise<Result<PullRequest, ProviderError>> {
+  const operation = 'pulls.create';
+  const { repository, head, base, title } = request;
+  const named = validNames(operation, [
+    ['repository', repository],
+    ['branch', head],
+    ['branch', base],
+  ]);
+  if (!named.ok) return named;
+  const body = { title, body: request.body, head, base, draft: true };
+  const path = `/repos/${repository}/pulls`;
+  const opened = await send(
+    context,
+    { method: 'POST', path, body, operation, repository },
+    Pull,
+    signal,
+  );
+  return opened.ok ? ok(toPull(opened.value)) : opened;
+}
+
+/**
+ * Marks a draft ready for review by its node id; a pull request already ready is success, with no mutation.
+ * @param context The token and the fetcher.
+ * @param repository The repository as owner/name.
+ * @param number The pull request's number.
+ * @param signal Cancels the calls.
+ * @returns Nothing, or the failure.
+ */
+export async function ready(
+  context: GithubForgeContext,
+  repository: string,
+  number: number,
+  signal: AbortSignal,
+): Promise<Result<void, ProviderError>> {
+  const found = await read(context, repository, number, signal);
+  if (!found.ok) return found;
+  if (!found.value.draft) return ok(undefined);
+  const variables = { input: { pullRequestId: found.value.node_id } };
+  const marked = await query(
+    context,
+    { operation: 'pulls.ready', repository, document: markReady, variables },
+    Ready,
+    signal,
+  );
+  return marked.ok ? ok(undefined) : marked;
+}

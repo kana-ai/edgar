@@ -1,0 +1,8 @@
+{
+  "type": "error",
+  "error": {
+    "type": "invalid_request_error",
+    "message": "max_tokens: 99999999 > 128000, which is the maximum allowed number of output tokens for claude-haiku-5-5"
+  },
+  "request_id": "redacted"
+}

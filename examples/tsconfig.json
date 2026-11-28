@@ -1,0 +1,19 @@
+{
+  "extends": "../tools/typescript-config/base.json",
+  "compilerOptions": {
+    "types": ["bun"],
+    "typeRoots": ["../packages/core/node_modules/@types"],
+    "paths": {
+      "@edgar/core": ["../packages/core/src/index.ts"],
+      "@edgar/extension-github": ["../extensions/github/src/index.ts"],
+      "@edgar/extension-linear": ["../extensions/linear/src/index.ts"],
+      "@edgar/extension-slack": ["../extensions/slack/src/index.ts"],
+      "@edgar/extension-claude-code": ["../extensions/claude-code/src/index.ts"],
+      "@edgar/extension-claude-sdk": ["../extensions/claude-sdk/src/index.ts"],
+      "@edgar/extension-codex": ["../extensions/codex/src/index.ts"],
+      "@edgar/extension-google-iap": ["../extensions/google-iap/src/index.ts"],
+      "zod": ["../packages/core/node_modules/zod"]
+    }
+  },
+  "include": ["**/*.ts"]
+}

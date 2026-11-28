@@ -1,0 +1,30 @@
+import type { AccessSection, ProjectName, Role } from '@edgar/configuration';
+
+/** A role, or no role at all. */
+export type Standing = Role | 'none';
+
+/** The roles one email holds: in the workspace, and in each project a grant names. */
+export interface Roles {
+  readonly workspace: Standing;
+  readonly projects: ReadonlyMap<ProjectName, Standing>;
+}
+
+/**
+ * Reads the roles of one email from `[access]`: an email with no grant gets the default role; an email with any grant gets its workspace grant or none, plus each project grant.
+ * @param access The parsed `[access]` section.
+ * @param email The verified, lowercased email.
+ * @returns The email's roles.
+ */
+export function rolesOf(access: AccessSection, email: string): Roles {
+  const own = access.grants.filter((grant) => grant.email === email);
+  const workspace =
+    own.length === 0
+      ? access.default_role
+      : (own.find((grant) => grant.project === undefined)?.role ?? 'none');
+  const projects = new Map(
+    own.flatMap((grant) =>
+      grant.project === undefined ? [] : [[grant.project, grant.role] as const],
+    ),
+  );
+  return { workspace, projects };
+}

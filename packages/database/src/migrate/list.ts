@@ -1,0 +1,47 @@
+import type { Migration } from 'kysely/migration';
+import * as roles from '../../migrations/0001_roles';
+import * as extensions from '../../migrations/0002_extensions';
+import * as workspace from '../../migrations/0003_workspace';
+import * as engine from '../../migrations/0004_engine';
+import * as delivery from '../../migrations/0005_delivery';
+import * as agents from '../../migrations/0006_agents';
+import * as runtime from '../../migrations/0007_runtime';
+import * as feeds from '../../migrations/0008_feeds';
+import * as retention from '../../migrations/0009_retention';
+import * as loops from '../../migrations/0010_step_loops';
+import * as people from '../../migrations/0011_people';
+import * as returns from '../../migrations/0012_returns';
+import * as questions from '../../migrations/0013_questions';
+import * as credentials from '../../migrations/0014_credentials';
+import * as reviewerPrice from '../../migrations/0015_reviewer_price';
+import * as chat from '../../migrations/0016_chat';
+import * as judgePrice from '../../migrations/0017_judge_price';
+import * as owedParent from '../../migrations/0018_owed_parent';
+import * as fablePrice from '../../migrations/0019_fable_price';
+import * as refusedSignals from '../../migrations/0020_refused_signals';
+import * as chatgptLogins from '../../migrations/0021_chatgpt_logins';
+
+/** Every migration by name, imported statically so a bundled release carries them. */
+export const migrations: Readonly<Record<string, Migration>> = {
+  '0001_roles': roles,
+  '0002_extensions': extensions,
+  '0003_workspace': workspace,
+  '0004_engine': engine,
+  '0005_delivery': delivery,
+  '0006_agents': agents,
+  '0007_runtime': runtime,
+  '0008_feeds': feeds,
+  '0009_retention': retention,
+  '0010_step_loops': loops,
+  '0011_people': people,
+  '0012_returns': returns,
+  '0013_questions': questions,
+  '0014_credentials': credentials,
+  '0015_reviewer_price': reviewerPrice,
+  '0016_chat': chat,
+  '0017_judge_price': judgePrice,
+  '0018_owed_parent': owedParent,
+  '0019_fable_price': fablePrice,
+  '0020_refused_signals': refusedSignals,
+  '0021_chatgpt_logins': chatgptLogins,
+};

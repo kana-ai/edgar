@@ -1,0 +1,7 @@
+# Authors
+
+The copyright holder of EDGAR is Kana AI.
+
+Everyone who has contributed to EDGAR is listed in the git history. To see the list, run:
+
+    git shortlog --summary --numbered

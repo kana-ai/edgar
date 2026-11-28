@@ -1,0 +1,95 @@
+import { untrusted, type LogEntry, type Severity } from '@edgar/core';
+import { z } from 'zod';
+
+/** The shape of a Google timestamp, which Edgar keeps as written for the cursor. */
+export const stampShape = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/;
+
+/** The shape of an insert id Edgar keeps in its cursor. */
+export const insertShape = /^[A-Za-z0-9._:-]{1,128}$/;
+
+/** One entry of an entries:list answer, with the fields Edgar reads. */
+export const CloudEntry = z.object({
+  logName: z.string().max(512).optional(),
+  resource: z
+    .object({ type: z.string().max(100), labels: z.record(z.string(), z.string()).optional() })
+    .optional(),
+  timestamp: z.string().regex(stampShape),
+  severity: z.string().max(20).optional(),
+  insertId: z.string().regex(insertShape),
+  textPayload: z.string().optional(),
+  jsonPayload: z.record(z.string(), z.unknown()).optional(),
+  protoPayload: z.record(z.string(), z.unknown()).optional(),
+  labels: z.record(z.string(), z.string()).optional(),
+});
+
+/** One entry of an entries:list answer. */
+export type CloudEntry = z.output<typeof CloudEntry>;
+
+const severities: ReadonlyMap<string, Severity> = new Map(
+  Object.entries({
+    DEFAULT: 'debug',
+    DEBUG: 'debug',
+    INFO: 'info',
+    NOTICE: 'info',
+    WARNING: 'warning',
+    ERROR: 'error',
+    CRITICAL: 'critical',
+    ALERT: 'critical',
+    EMERGENCY: 'critical',
+  } as const satisfies Record<string, Severity>),
+);
+
+/** The Google severity name of each Edgar severity, for a filter. */
+export const googleSeverity = {
+  debug: 'DEBUG',
+  info: 'INFO',
+  warning: 'WARNING',
+  error: 'ERROR',
+  critical: 'CRITICAL',
+} as const satisfies Record<Severity, string>;
+
+const Audit = z.object({
+  methodName: z.string().max(500).optional(),
+  resourceName: z.string().max(1000).optional(),
+  status: z.object({ message: z.string().max(4000).optional() }).optional(),
+});
+
+const serviceLabels = ['service_name', 'module_id', 'function_name', 'container_name', 'job_name'];
+
+/**
+ * Reads the text of an entry: its text payload, the message of its JSON payload, a summary of an audit payload, or its JSON payload as JSON.
+ * @param entry The entry.
+ * @returns The text.
+ */
+function textOf(entry: CloudEntry): string {
+  if (entry.textPayload !== undefined) return entry.textPayload;
+  const message = entry.jsonPayload?.['message'] ?? entry.jsonPayload?.['msg'];
+  if (typeof message === 'string') return message;
+  if (entry.jsonPayload !== undefined) return JSON.stringify(entry.jsonPayload);
+  const audit = Audit.safeParse(entry.protoPayload);
+  if (!audit.success) return '';
+  const { methodName, resourceName, status } = audit.data;
+  return [methodName, resourceName, status?.message].filter((part) => part !== undefined).join(' ');
+}
+
+/**
+ * Turns an entries:list entry into a log entry, with its text untrusted.
+ * @param entry The entry.
+ * @returns The log entry; an unknown severity reads as info.
+ */
+export function logEntryOf(entry: CloudEntry): LogEntry {
+  const labels = entry.resource?.labels ?? {};
+  const named = serviceLabels.map((label) => labels[label]).find((value) => value !== undefined);
+  return {
+    source: 'google-cloud-logging',
+    service: named ?? entry.resource?.type ?? 'unknown',
+    timestamp: new Date(Date.parse(entry.timestamp)).toISOString(),
+    severity: severities.get(entry.severity ?? 'DEFAULT') ?? 'info',
+    text: untrusted(textOf(entry)),
+    labels: {
+      ...entry.labels,
+      resource: entry.resource?.type ?? 'unknown',
+      insertId: entry.insertId,
+    },
+  };
+}

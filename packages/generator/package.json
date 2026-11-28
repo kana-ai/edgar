@@ -1,0 +1,32 @@
+{
+  "name": "@edgar/generator",
+  "private": true,
+  "homepage": "https://github.com/kana-ai/edgar/tree/main/packages/generator#readme",
+  "bugs": "https://github.com/kana-ai/edgar/issues",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kana-ai/edgar.git",
+    "directory": "packages/generator"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check": "tsrs --noEmit -p tsconfig.json",
+    "test": "bun test --randomize"
+  },
+  "dependencies": {
+    "@edgar/configuration": "workspace:*",
+    "@edgar/core": "workspace:*",
+    "@edgar/extensions": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@edgar/agents": "workspace:*",
+    "@edgar/doctor": "workspace:*",
+    "@edgar/typescript-config": "workspace:*",
+    "@types/bun": "catalog:"
+  }
+}

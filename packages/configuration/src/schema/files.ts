@@ -1,0 +1,286 @@
+import { skillName } from '@edgar/core';
+import { z } from 'zod';
+import { MountId, ProjectName, VariableName, WorkspaceName } from './names';
+
+/** A role in the workspace or in one project: a viewer reads, an operator also acts on runs, an admin also edits settings. */
+export const Role = z.enum(['viewer', 'operator', 'admin']);
+/** A role in the workspace or in one project. */
+export type Role = z.infer<typeof Role>;
+
+const standing = z.enum(['none', ...Role.options]);
+
+const grant = z.strictObject({
+  email: z.string().max(254).toLowerCase().pipe(z.email()),
+  role: standing,
+  project: ProjectName.optional(),
+  github_id: z.int().positive('use the numeric GitHub user id, a whole number above 0').optional(),
+});
+
+/** `[access]`: the only source of roles. `default_role` (none unless set) applies only to an email with no grant at all; an email with any grant holds its workspace grant or none. Archiving a member row revokes nothing: remove someone with a grant whose role is none. */
+export const AccessSection = z.strictObject({
+  default_role: standing.default('none'),
+  grants: z
+    .array(grant)
+    .max(500)
+    .default([])
+    .refine(
+      (grants) =>
+        new Set(grants.map((entry) => `${entry.email} ${entry.project ?? ''}`)).size ===
+        grants.length,
+      'give each email at most one grant for the workspace and one per project',
+    )
+    .refine((grants) => {
+      const linked = grants.flatMap((entry) =>
+        entry.github_id === undefined ? [] : [[entry.github_id, entry.email] as const],
+      );
+      return (
+        new Set(linked.map(([id]) => id)).size ===
+        new Set(linked.map(([id, email]) => `${id} ${email}`)).size
+      );
+    }, 'give each github_id to one email only; remove it from the grants of the other email'),
+});
+/** `[access]`, parsed. */
+export type AccessSection = z.infer<typeof AccessSection>;
+
+/** How many days finished runs are kept when edgar.toml names no retention. */
+export const DEFAULT_RETENTION_DAYS = 90;
+
+/** `[retention]`: how long finished runs and everything they recorded are kept, in whole days, or "forever". */
+export const RetentionSection = z.strictObject({
+  days: z
+    .union(
+      [
+        z.literal('forever'),
+        z
+          .int()
+          .min(1, 'keep runs at least 1 day; set days to 1 or more, or "forever"')
+          .max(3650, 'keep runs at most 3650 days; set days to 3650 or less, or "forever"'),
+      ],
+      'use a whole number of days from 1 to 3650, or "forever"',
+    )
+    .default(DEFAULT_RETENTION_DAYS),
+});
+/** `[retention]`, parsed. */
+export type RetentionSection = z.infer<typeof RetentionSection>;
+
+/** The run limits when edgar.toml names none: three implement attempts, three CI reruns of a failing check, thirty minutes of CI, ten pull requests an hour and forty a day, three runs in triage at once, three review rounds. */
+export const DEFAULT_LIMITS = {
+  max_attempts: 3,
+  max_repairs: 3,
+  ci_wait_minutes: 30,
+  prs_per_hour: 10,
+  prs_per_day: 40,
+  triage_concurrency: 3,
+  review_passes: 3,
+} as const;
+
+/**
+ * A whole number from 1 to a ceiling, with the setting's default.
+ * @param name The setting, for the message.
+ * @param max The largest value.
+ * @param fallback The default.
+ * @returns The schema.
+ */
+function limit(name: string, max: number, fallback: number) {
+  return z
+    .int(`set ${name} to a whole number`)
+    .min(1, `set ${name} to 1 or more`)
+    .max(max, `set ${name} to ${max} or less`)
+    .default(fallback);
+}
+
+/** `[limits]`: how far a run goes before it parks on a person or waits: implement attempts after a refused verify, CI reruns of a failing check, minutes the CI stage waits on the forge, pull requests opened across the workspace in an hour and in a day, card runs in triage at once, and review rounds; and the dollars one Chat answer may spend, uncapped when absent. */
+export const LimitsSection = z.strictObject({
+  max_attempts: limit('max_attempts', 20, DEFAULT_LIMITS.max_attempts),
+  max_repairs: limit('max_repairs', 10, DEFAULT_LIMITS.max_repairs),
+  ci_wait_minutes: limit('ci_wait_minutes', 1440, DEFAULT_LIMITS.ci_wait_minutes),
+  prs_per_hour: limit('prs_per_hour', 1000, DEFAULT_LIMITS.prs_per_hour),
+  prs_per_day: limit('prs_per_day', 10_000, DEFAULT_LIMITS.prs_per_day),
+  triage_concurrency: limit('triage_concurrency', 64, DEFAULT_LIMITS.triage_concurrency),
+  review_passes: limit('review_passes', 20, DEFAULT_LIMITS.review_passes),
+  chat_answer_usd: z
+    .number('set chat_answer_usd to a number of dollars')
+    .positive('set chat_answer_usd above 0')
+    .max(1000, 'set chat_answer_usd to 1000 or less')
+    .optional(),
+});
+/** `[limits]`, parsed. */
+export type LimitsSection = z.infer<typeof LimitsSection>;
+
+/** The variable that holds the database URL when edgar.toml names none. */
+export const DEFAULT_DATABASE_URL_VARIABLE = 'EDGAR_DATABASE_URL';
+
+/** The variable holding the URL of the application role, which every connection but the migrator uses. */
+export const DEFAULT_APPLICATION_URL_VARIABLE = 'EDGAR_APPLICATION_DATABASE_URL';
+/** The port edgard listens on when edgar.toml names none. */
+export const DEFAULT_PORT = 4100;
+
+/** The root `edgar.toml` of a workspace. Unknown keys are refused. */
+export const WorkspaceFile = z.strictObject({
+  workspace: z.strictObject({
+    name: WorkspaceName,
+    projects: z.array(ProjectName).default([]),
+  }),
+  database: z
+    .strictObject({
+      url_variable: VariableName.default(DEFAULT_DATABASE_URL_VARIABLE),
+      application_url_variable: VariableName.default(DEFAULT_APPLICATION_URL_VARIABLE),
+    })
+    .default({
+      url_variable: DEFAULT_DATABASE_URL_VARIABLE,
+      application_url_variable: DEFAULT_APPLICATION_URL_VARIABLE,
+    }),
+  server: z
+    .strictObject({ port: z.int().min(1).max(65_535).default(DEFAULT_PORT) })
+    .default({ port: DEFAULT_PORT }),
+  access: AccessSection.default({ default_role: 'none', grants: [] }),
+  workers: z
+    .strictObject({
+      processes: z.union([z.literal('auto'), z.int().min(1).max(64)]).default('auto'),
+      slots: z.int().min(1).max(16).default(1),
+    })
+    .default({ processes: 'auto', slots: 1 }),
+  retention: RetentionSection.default({ days: DEFAULT_RETENTION_DAYS }),
+  limits: LimitsSection.default(DEFAULT_LIMITS),
+  agents: z
+    .strictObject({ skills: z.array(skillName).max(32).default([]) })
+    .default({ skills: [] }),
+  routing: z.strictObject({ default_project: ProjectName.optional() }).optional(),
+});
+/** The root `edgar.toml` of a workspace, parsed. */
+export type WorkspaceFile = z.infer<typeof WorkspaceFile>;
+
+const workflowName = z
+  .string()
+  .max(100)
+  .regex(/^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/, 'use a workflow name such as card.to-pr');
+
+const feeder = z
+  .strictObject({
+    mount: MountId.refine(
+      (mount) => mount !== 'none',
+      '"none" means no tracker, so it cannot name a mount; give the extension another mount id',
+    ),
+    name: MountId.optional(),
+    poll_seconds: z
+      .int()
+      .min(10, 'poll at most every 10 seconds; set poll_seconds to 10 or more')
+      .max(86_400, 'poll at least once a day; set poll_seconds to 86400 or less')
+      .default(60),
+    workflow: workflowName,
+    tracker: MountId.default('none'),
+    trust: z
+      .enum(
+        ['authors', 'team'],
+        'use authors, or team for a log feeder whose incidents come from your own services',
+      )
+      .default('authors'),
+    mentions: z
+      .array(z.string().min(1).max(100, 'keep a mention to 100 characters'))
+      .min(1, 'name at least one handle or word, or leave mentions out for @edgar')
+      .max(10, 'name at most 10 handles or words')
+      .optional(),
+  })
+  .transform((entry) => ({ ...entry, name: entry.name ?? entry.mount }));
+
+/**
+ * Builds the schema of a named shell command, a check or a setup step.
+ * @param noun What the command is called in the messages.
+ * @param example A name the messages suggest.
+ * @returns The schema.
+ */
+function command(noun: string, example: string) {
+  return z.strictObject({
+    name: z
+      .string()
+      .max(40, `keep a ${noun} name to 40 characters or fewer`)
+      .regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/, `use a ${noun} name such as ${example}`),
+    run: z
+      .string()
+      .min(1, `give the ${noun} a shell command to run`)
+      .max(
+        500,
+        'keep the command to 500 characters; move a longer one into a script in the repository',
+      )
+      .refine((text) => !text.includes('\0'), 'remove the NUL character from the command'),
+  });
+}
+
+const check = command('check', 'unit-tests');
+
+const setupStep = command('setup step', 'native-libraries');
+
+/** `[routing]` of a project file: the names, besides the project's own, that route an item of a shared feeder mount to this project when a label or the item's text names one. */
+const ProjectRouting = z.strictObject({
+  aliases: z
+    .array(
+      z
+        .string()
+        .trim()
+        .min(1, 'give each alias at least one character')
+        .max(80, 'keep an alias to 80 characters'),
+    )
+    .max(20, 'give a project at most 20 aliases')
+    .default([]),
+});
+
+/** `projects/<name>/edgar.toml`. A repository without a branch uses its default branch; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker. */
+export const ProjectFile = z.strictObject({
+  project: z.strictObject({
+    name: ProjectName,
+    description: z.string().max(500).optional(),
+  }),
+  repositories: z
+    .array(
+      z.strictObject({
+        url: z.url({ protocol: /^https$/, error: 'use an https URL' }),
+        branch: z.string().min(1).optional(),
+        ci: z.boolean().default(true),
+      }),
+    )
+    .min(1, 'a project needs at least one repository'),
+  feeders: z
+    .array(feeder)
+    .max(50)
+    .default([])
+    .refine(
+      (feeders) => new Set(feeders.map((entry) => entry.name)).size === feeders.length,
+      'give each feeder its own name',
+    ),
+  checks: z
+    .array(check)
+    .max(20, 'a project runs at most 20 checks; merge some into one script')
+    .default([])
+    .refine(
+      (checks) => new Set(checks.map((entry) => entry.name)).size === checks.length,
+      'give each check its own name; rename or remove the duplicate',
+    ),
+  setup: z
+    .array(setupStep)
+    .max(10, 'a project runs at most 10 setup steps; merge some into one script')
+    .default([])
+    .refine(
+      (steps) => new Set(steps.map((entry) => entry.name)).size === steps.length,
+      'give each setup step its own name; rename or remove the duplicate',
+    ),
+  investigate: z
+    .array(
+      z.strictObject({
+        source: MountId,
+        tracker: MountId,
+        every_minutes: z
+          .int()
+          .min(5, 'investigate at most every 5 minutes; set every_minutes to 5 or more')
+          .max(1440, 'investigate at least once a day; set every_minutes to 1440 or less'),
+      }),
+    )
+    .max(10)
+    .default([])
+    .refine(
+      (entries) => new Set(entries.map((entry) => entry.source)).size === entries.length,
+      'give each [[investigate]] entry its own source',
+    ),
+  routing: ProjectRouting.default({ aliases: [] }),
+});
+/** A project's `edgar.toml`, parsed. */
+export type ProjectFile = z.infer<typeof ProjectFile>;

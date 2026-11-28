@@ -1,0 +1,56 @@
+import { err, ok, problem, type Problem, type Result } from '@edgar/core';
+import { errors } from '../error';
+import type { Vendor } from '../proxy/usage';
+import type { SessionProcesses } from './process';
+import type { Runtime, RuntimeCapabilities, RuntimeName, SessionSpec } from './types';
+
+/** A session process with its stdin and stdout as streams; `kill` stops the session's whole unit. */
+export interface SessionPipe {
+  readonly stdin: WritableStream<Uint8Array>;
+  readonly stdout: ReadableStream<Uint8Array>;
+  readonly exited: Promise<number>;
+  readonly kill: () => Promise<void>;
+}
+
+/** What edgard gives a runtime: the processes of a session, a piped process in the session's unit for runtimes that talk over stdin, the guard hook command for a socket, a binary's version, and the model proxy's base URL for a vendor; the proxy reads the session token from the auth header, so no URL or argv ever holds it. */
+export interface RuntimeHost {
+  readonly processes: (spec: SessionSpec) => SessionProcesses;
+  readonly spawn: (spec: SessionSpec, command: readonly string[]) => Result<SessionPipe, Problem>;
+  readonly guardCommand: (socket: string) => readonly string[];
+  readonly binaryVersion: (binary: string) => Promise<Result<string, Problem>>;
+  readonly proxyBaseUrl: (vendor: Vendor) => string;
+}
+
+/** A runtime an extension provides: its name and capabilities, and how it is built on a host. */
+export interface RuntimeAdapter {
+  readonly name: RuntimeName;
+  readonly capabilities: RuntimeCapabilities;
+  readonly create: (host: RuntimeHost) => Result<Runtime, Problem>;
+}
+
+const defined = new WeakMap<object, RuntimeAdapter>();
+
+/**
+ * Defines a runtime: the adapter is copied and frozen, and only this copy is accepted back by `runtimeOf`.
+ * @param adapter The runtime's name, capabilities and builder.
+ * @returns The frozen copy.
+ */
+export function defineRuntime(adapter: RuntimeAdapter): RuntimeAdapter {
+  const copy: RuntimeAdapter = Object.freeze({
+    name: adapter.name,
+    capabilities: Object.freeze({ ...adapter.capabilities }),
+    create: adapter.create,
+  });
+  defined.set(copy, copy);
+  return copy;
+}
+
+/**
+ * Reads a runtime back from an extension's opaque runtime slot.
+ * @param slot What the extension put in its runtime slot.
+ * @returns The adapter, or `error_runtime_not_defined` for anything `defineRuntime` did not return.
+ */
+export function runtimeOf(slot: object | undefined): Result<RuntimeAdapter, Problem> {
+  const adapter = slot === undefined ? undefined : defined.get(slot);
+  return adapter === undefined ? err(problem(errors, 'error_runtime_not_defined')) : ok(adapter);
+}

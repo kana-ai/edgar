@@ -1,0 +1,60 @@
+# Google Cloud Logging
+
+> **Not mountable yet.** This package exists in `extensions/`, but it is not in EDGAR's built-in list (`packages/extensions/src/registry/builtin.ts`). A workspace's `edgar.config.ts` cannot import `@edgar/extension-google-cloud-logging` today. This page describes the extension as the code is written.
+
+The `google-cloud-logging` extension reads the log entries of one Google Cloud project with a service account key. It gives two capabilities:
+
+- **logs**, to read log entries as evidence;
+- a **feeder** that turns error storms into incidents, as work items.
+
+## The smallest example
+
+```ts
+import { googleCloudLogging } from '@edgar/extension-google-cloud-logging';
+
+googleCloudLogging({ projectId: 'acme-production', minSeverity: 'error' });
+```
+
+## Options
+
+| Option        | Default  | Meaning                                                                             |
+| ------------- | -------- | ----------------------------------------------------------------------------------- |
+| `projectId`   | required | The Google Cloud project id.                                                        |
+| `filter`      | none     | A Cloud Logging filter, 1 to 2000 characters.                                       |
+| `minSeverity` | `error`  | The lowest severity that counts: `debug`, `info`, `warning`, `error` or `critical`. |
+| `dailyCap`    | `10`     | The most new incidents a day, 1 to 1000.                                            |
+
+## Environment
+
+| Variable                              | Required | Meaning                                                                         |
+| ------------------------------------- | -------- | ------------------------------------------------------------------------------- |
+| `GOOGLE_APPLICATION_CREDENTIALS_JSON` | yes      | A service account key, as JSON text. Give the account read access to logs only. |
+
+The extension may reach only `logging.googleapis.com` and `oauth2.googleapis.com`.
+
+## What it does
+
+The feeder works like the [Docker](docker.md) one: lines of one kind stay one incident while they keep coming within 60 minutes, with at most `dailyCap` new incidents a day. Each work item links to the project's logs in the Google Cloud console.
+
+## Let incidents open pull requests
+
+An incident has no human author, so by default it starts a read-only run: EDGAR answers with a plan and changes no code. When the logs come from your own services, set `trust = "team"` on the feeder in the project file:
+
+```toml
+[[feeders]]
+mount = "google-cloud-logging"
+workflow = "card.to-pr"
+trust = "team"
+```
+
+Its incidents then start team runs that may open a pull request. The log text stays fenced as untrusted, and a person still merges. `trust = "team"` never lifts an item a person wrote: `edgard` refuses to start with `error_feeder_trust_needs_logs` when the feeder's mount has no `logs` capability. See [Configuration](../reference/configuration.md#feeders).
+
+## When something fails
+
+| You see                                    | What to do                                                                         |
+| ------------------------------------------ | ---------------------------------------------------------------------------------- |
+| `error_google_logging_credentials_invalid` | The variable is not a service account key EDGAR can use. Paste the whole JSON key. |
+| `error_google_logging_denied`              | Give the service account read access to logs.                                      |
+| `error_google_logging_unauthenticated`     | The key was revoked. Make a new one.                                               |
+
+Every code is in [Error codes](../reference/errors.md#google-cloud-logging-extension).

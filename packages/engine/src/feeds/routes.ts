@@ -1,0 +1,138 @@
+import type { DatabaseTransaction } from '@edgar/database';
+
+/** How a feeder mount that several projects share hands each item to one project: the projects that feed from it, in workspace order, each with the names it answers to, and the default project. */
+export interface Routing {
+  readonly projects: readonly { readonly name: string; readonly names: readonly string[] }[];
+  readonly defaultProject?: string | undefined;
+}
+
+/** Where an item goes and by which rule; `conflict` is set when its labels named more than one project, so no label decided. */
+export interface Route {
+  readonly project: string | undefined;
+  readonly rule: 'label' | 'text' | 'default' | 'only' | 'nowhere';
+  readonly conflict?: true;
+}
+
+/** An item of a shared mount the log should name: one that routed nowhere, or whose labels named two projects. */
+export type RouteNote = Route & { readonly item: string };
+
+/** The part of an item routing reads. */
+interface Routable {
+  readonly labels: readonly string[];
+  readonly title: string;
+  readonly body: string;
+}
+
+/** The prefix a label may carry before a project name, as in svc:api. */
+const labelPrefix = 'svc:';
+
+/**
+ * Folds a label for comparing with a name: trimmed, lower case, and without the svc: prefix.
+ * @param label The label.
+ * @returns The folded label.
+ */
+function foldLabel(label: string): string {
+  const lowered = label.trim().toLowerCase();
+  return lowered.startsWith(labelPrefix) ? lowered.slice(labelPrefix.length) : lowered;
+}
+
+/**
+ * Tells whether a name stands alone in text, case aside, not inside a longer word or name.
+ * @param text The text.
+ * @param name The name.
+ * @returns True when it appears.
+ */
+function named(text: string, name: string): boolean {
+  const escaped = name.toLowerCase().replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^\\p{L}\\p{N}_-])${escaped}(?![\\p{L}\\p{N}_-])`, 'u').test(text);
+}
+
+/**
+ * The default project, when it feeds from the mount.
+ * @param routing The mount's routing.
+ * @returns Its name, or undefined.
+ */
+function defaultOf(routing: Routing): string | undefined {
+  return routing.projects.find((project) => project.name === routing.defaultProject)?.name;
+}
+
+/**
+ * The route when neither labels nor text decide: the default project when it feeds from the mount, else the only project, else nowhere.
+ * @param routing The mount's routing.
+ * @param conflict Whether the labels named more than one project.
+ * @returns The route.
+ */
+function fallback(routing: Routing, conflict: boolean): Route {
+  const [only, ...others] = routing.projects;
+  const fallbackProject = defaultOf(routing);
+  const route: Route =
+    fallbackProject !== undefined
+      ? { project: fallbackProject, rule: 'default' }
+      : only !== undefined && others.length === 0
+        ? { project: only.name, rule: 'only' }
+        : { project: undefined, rule: 'nowhere' };
+  return conflict ? { ...route, conflict: true } : route;
+}
+
+/**
+ * Routes an item to one project the way a single queue does: a label equal to a project's name or alias, with or without svc:, wins; else exactly one name in the title and body; else the default project; else the only project. Labels that name two projects refuse to guess and fall to the default project, flagged as a conflict.
+ * @param item The item's labels, title and body.
+ * @param routing The mount's routing.
+ * @returns The route.
+ */
+export function routeOf(item: Routable, routing: Routing): Route {
+  const labels = new Set(item.labels.map(foldLabel));
+  const byLabel = routing.projects.filter((project) =>
+    project.names.some((name) => labels.has(name.toLowerCase())),
+  );
+  const [labelled, ...moreLabelled] = byLabel;
+  if (labelled !== undefined && moreLabelled.length === 0)
+    return { project: labelled.name, rule: 'label' };
+  if (moreLabelled.length > 0) return fallback(routing, true);
+  const text = `${item.title}\n${item.body}`.toLowerCase();
+  const byText = routing.projects.filter((project) =>
+    project.names.some((name) => named(text, name)),
+  );
+  const [mentioned, ...moreMentioned] = byText;
+  if (mentioned !== undefined && moreMentioned.length === 0)
+    return { project: mentioned.name, rule: 'text' };
+  return fallback(routing, false);
+}
+
+/**
+ * The project that speaks for a shared mount when no item decides: the default project when it feeds from the mount, else the first.
+ * @param routing The mount's routing.
+ * @returns The project's name, or undefined for a routing with no project.
+ */
+export function leadOf(routing: Routing): string | undefined {
+  return defaultOf(routing) ?? routing.projects[0]?.name;
+}
+
+/**
+ * Finds the project that already ran a card of a shared mount, so a card stays with the project that first took it even when its labels change later.
+ * @param open The page's transaction.
+ * @param mount The mount the card came from.
+ * @param card The card's upstream id.
+ * @param routing The mount's routing, whose projects are the only ones searched.
+ * @returns The project's name, or undefined when none ran it.
+ */
+export async function ownerOf(
+  open: DatabaseTransaction,
+  mount: string,
+  card: string,
+  routing: Routing,
+): Promise<string | undefined> {
+  const row = await open
+    .selectFrom('runs')
+    .innerJoin('projects', 'projects.id', 'runs.project_id')
+    .select('projects.slug')
+    .where('runs.trigger_key', '=', `${mount}:${card}`)
+    .where(
+      'projects.slug',
+      'in',
+      routing.projects.map((project) => project.name),
+    )
+    .orderBy('runs.created_at')
+    .executeTakeFirst();
+  return row?.slug;
+}

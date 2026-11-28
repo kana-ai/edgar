@@ -1,0 +1,13 @@
+{
+  "status": 401,
+  "headers": {
+    "content-type": "application/json; charset=UTF-8"
+  },
+  "body": {
+    "error": {
+      "code": 401,
+      "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential.",
+      "status": "UNAUTHENTICATED"
+    }
+  }
+}

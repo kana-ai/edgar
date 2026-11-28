@@ -1,0 +1,17 @@
+#!/bin/sh
+# Usage: edgar-backup <database container> <folder> [copies]
+# Dumps Edgar's database from its container into <folder>, checks the archive reads back, and keeps the newest [copies] (28 by default).
+set -eu
+container=$1
+folder=$2
+copies=${3:-28}
+umask 077
+mkdir -p "$folder"
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+partial="$folder/.partial-$stamp"
+trap 'rm -f "$partial"' EXIT
+docker exec "$container" sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom' > "$partial"
+docker exec -i "$container" pg_restore --list < "$partial" > /dev/null
+mv "$partial" "$folder/edgar-$stamp.dump"
+trap - EXIT
+ls -1 "$folder"/edgar-*.dump | sort | head -n -"$copies" | xargs -r rm -f --

@@ -1,0 +1,98 @@
+import type { ProviderError } from '../errors/provider';
+import type { ChatAsk } from './chat';
+import type { Result } from '../result/value';
+import type { RepositoryName } from './forge';
+
+/** What kind of change a card asks for, as its headline names it. */
+export type ChangeKind = 'bug_fix' | 'improvement' | 'security_fix' | 'performance_fix';
+
+/** The card a notice is about: its id, its link when it has one, its title and where it came from. */
+export interface NoticeCard {
+  readonly id: string;
+  readonly url: string | undefined;
+  readonly title: string;
+  readonly source: string | undefined;
+}
+
+/** A person a notice names: the extension turns the email into a mention when it can, and shows the name otherwise. */
+export interface NoticePerson {
+  readonly name: string;
+  readonly email: string | undefined;
+}
+
+/** One pull request a notice lists, in merge order. */
+export interface NoticePull {
+  readonly repository: RepositoryName;
+  readonly number: number;
+  readonly url: string;
+  readonly title: string;
+}
+
+/** How risky a merge is (unrated when nobody judged it), why, and what a reviewer must know whatever the level; a low risk with no notice is not shown. */
+export interface MergeRisk {
+  readonly level: 'low' | 'moderate' | 'high' | undefined;
+  readonly reasons: readonly string[];
+  readonly notices: readonly string[];
+}
+
+/** What became of a question, said in its thread. */
+export type QuestionUpdate =
+  | {
+      readonly kind: 'asked_again';
+      readonly question: string;
+      readonly by: NoticePerson | undefined;
+    }
+  | { readonly kind: 'answered'; readonly by: NoticePerson }
+  | { readonly kind: 'taken'; readonly by: NoticePerson }
+  | { readonly kind: 'ended'; readonly outcome: 'closed' | 'cancelled' | 'duplicate' | 'deleted' }
+  | { readonly kind: 'moved_on' };
+
+/** A message for people: pull requests ready for review, a review done, a question on a card, or what became of a question. */
+export type Notice =
+  | {
+      readonly kind: 'pulls_ready';
+      readonly card: NoticeCard | undefined;
+      readonly change: ChangeKind | undefined;
+      readonly summary: string;
+      readonly source: string | undefined;
+      readonly behalf: NoticePerson | undefined;
+      readonly pulls: readonly NoticePull[];
+      readonly risk: MergeRisk | undefined;
+    }
+  | {
+      readonly kind: 'review_done';
+      readonly card: NoticeCard | undefined;
+      readonly summary: string;
+      readonly behalf: NoticePerson | undefined;
+      readonly pulls: readonly NoticePull[];
+      readonly risk: MergeRisk | undefined;
+    }
+  | { readonly kind: 'question'; readonly card: NoticeCard; readonly question: string }
+  | {
+      readonly kind: 'ask';
+      readonly card: NoticeCard;
+      readonly question: string;
+      readonly ask: ChatAsk;
+      readonly people: readonly NoticePerson[];
+      readonly thread: string | undefined;
+    }
+  | { readonly kind: 'question_update'; readonly thread: string; readonly update: QuestionUpdate };
+
+/** One notice to deliver once, under the operation id derived from its outbox row. */
+export interface NoticeDelivery {
+  readonly operationId: string;
+  readonly notice: Notice;
+}
+
+/** Posts notices where people read them, and reads back a post whose answer was lost; the thread a post returns is where its updates go. */
+export interface Notifier {
+  readonly post: (
+    delivery: NoticeDelivery,
+    signal: AbortSignal,
+  ) => Promise<Result<{ readonly thread: string }, ProviderError>>;
+  /** Counts only posts made by Edgar's own account that carry the operation id. */
+  readonly find: (
+    delivery: NoticeDelivery,
+    signal: AbortSignal,
+  ) => Promise<Result<{ readonly thread: string } | 'absent', ProviderError>>;
+}

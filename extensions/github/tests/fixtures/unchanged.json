@@ -1,0 +1,12 @@
+{
+  "status": 304,
+  "headers": {
+    "etag": "\"4b70903888f92752520d7f97dc551583ae5e305c425924ac9b00c64e07f5b574\"",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4968",
+    "x-ratelimit-reset": "1795840320",
+    "x-ratelimit-resource": "core",
+    "x-github-api-version-selected": "2022-11-28"
+  },
+  "body": null
+}

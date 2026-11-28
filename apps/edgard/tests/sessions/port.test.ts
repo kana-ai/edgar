@@ -1,0 +1,673 @@
+import { describe, expect, test } from 'bun:test';
+import { errors as agentErrors, parseAgent, type AgentDefinition } from '@edgar/agents';
+import {
+  err,
+  microUsd,
+  ok,
+  problem,
+  runId as runIdSchema,
+  sessionId as sessionIdSchema,
+  skillName,
+  stepId as stepIdSchema,
+  type ExtensionMount,
+  type ProviderError,
+  type Result,
+} from '@edgar/core';
+import type { AgentRequest } from '@edgar/engine';
+import {
+  defineRuntime,
+  errors as runtimeErrors,
+  proxyHandler,
+  type GuardOptions,
+  type ProxyOptions,
+  type RuntimeAdapter,
+  type RuntimeHost,
+  type RuntimeName,
+  type SessionHandle,
+  type SessionSpec,
+} from '@edgar/runtime';
+import { readFile } from 'node:fs/promises';
+import { z } from 'zod';
+import type { HostEffects } from '../../src/sessions/host';
+import { createAgentPort, modelOf, type PortDependencies } from '../../src/sessions/port';
+import { startModelProxy } from '../../src/sessions/proxy';
+
+const runId = runIdSchema.parse('0b9f3c1e-7a4d-4c2b-9e8f-1a2b3c4d5e6f');
+const sessionId = sessionIdSchema.parse('5f0e2d1c-3b4a-4968-8776-655443322110');
+const signal = new AbortController().signal;
+const base = 'a'.repeat(40);
+const message = await readFile(new URL('../fixtures/message.json', import.meta.url), 'utf8');
+
+/**
+ * Parses an agent definition from front matter lines.
+ * @param name The agent name.
+ * @param lines The other front matter lines.
+ * @returns The definition.
+ */
+function agent(name: string, lines: readonly string[]): AgentDefinition {
+  const text = [
+    '---',
+    `name: ${name}`,
+    'description: Works on code.',
+    'memory: {}',
+    ...lines,
+    '---',
+    `# ${name}\n`,
+  ].join('\n');
+  const parsed = parseAgent(`agents/${name}/AGENT.md`, name, text);
+  if (!parsed.ok) throw new Error(parsed.error.map((entry) => entry.code).join());
+  return parsed.value;
+}
+
+const coder = agent('coder', [
+  'runtime: claude-code',
+  'model: sonnet',
+  'tools: [fs.read, fs.edit, shell]',
+  'skills: [review]',
+]);
+const reader = agent('reader', [
+  'runtime: claude-code',
+  'model: sonnet',
+  'tools: [fs.read, shell.readonly]',
+]);
+const thinker = agent('thinker', [
+  'runtime: claude-code',
+  'model: opus',
+  'effort: max',
+  'tools: [fs.read]',
+]);
+const builtIn = agent('helper', ['runtime: edgar', 'model: sonnet', 'tools: [fs.read]']);
+const lonely = agent('lonely', ['runtime: codex', 'model: sonnet']);
+
+/** Everything a test port did, in order. */
+interface Trace {
+  readonly steps: string[];
+  readonly shared: string[];
+  readonly specs: SessionSpec[];
+  readonly hosts: RuntimeHost[];
+  readonly guards: GuardOptions[];
+  readonly lines: string[];
+  readonly argv: string[];
+  readonly files: Map<string, string>;
+  readonly proxied: ProxyOptions[];
+  readonly copied: string[];
+}
+
+/**
+ * Defines a fake runtime that records its spec, launches one process through the host, and logs its disposal.
+ * @param name The runtime name.
+ * @param trace Where it records.
+ * @param start What start answers, when not a handle.
+ * @returns The adapter.
+ */
+function fakeRuntime(
+  name: RuntimeName,
+  trace: Trace,
+  start?: () => Result<never, ProviderError>,
+): RuntimeAdapter {
+  const capabilities = { resume: name !== 'edgar', preToolHook: true, osSandboxOnly: false };
+  return defineRuntime({
+    name,
+    capabilities,
+    create: (host) => {
+      trace.hosts.push(host);
+      return ok({
+        name,
+        capabilities,
+        start: (spec) => {
+          trace.specs.push(spec);
+          if (start !== undefined) return Promise.resolve(start());
+          host.processes(spec).launch(['claude', '-p']);
+          const handle: SessionHandle = {
+            id: spec.sessionId,
+            turn: async function* () {},
+            [Symbol.asyncDispose]: () => {
+              trace.steps.push('session');
+              return Promise.resolve();
+            },
+          };
+          return Promise.resolve(ok(handle));
+        },
+      });
+    },
+  });
+}
+
+/**
+ * Mounts a runtime the way an extension does.
+ * @param runtime The adapter, or any other object.
+ * @returns The mount.
+ */
+function mountOf(runtime: object | undefined): ExtensionMount {
+  return {
+    mountId: 'runtime',
+    options: undefined,
+    definition: {
+      name: 'runtime',
+      version: '1.0.0',
+      options: z.undefined(),
+      environment: z.object({}),
+    },
+    authentication: undefined,
+    feeder: undefined,
+    tracker: undefined,
+    forge: undefined,
+    tools: undefined,
+    routes: undefined,
+    skills: undefined,
+    screens: undefined,
+    notifier: undefined,
+    channel: undefined,
+    logs: undefined,
+    runtime,
+  };
+}
+
+/**
+ * Builds the fake host effects.
+ * @param trace Where they record.
+ * @returns The effects.
+ */
+function effectsOf(trace: Trace): HostEffects {
+  return {
+    write: (path, text) => {
+      trace.steps.push('write');
+      trace.files.set(path, text);
+      return ok(undefined);
+    },
+    spawn: (_runtime, argv) => {
+      trace.steps.push('spawn');
+      trace.argv.push(...argv);
+      return err({
+        ...problem(runtimeErrors, 'error_runtime_binary_missing', { runtime: 'x', binary: 'sudo' }),
+        retry: 'permanent',
+        progress: 'not_sent',
+        provider: 'x',
+        operation: 'start',
+        vendorCode: undefined,
+        target: undefined,
+        cause: undefined,
+      });
+    },
+    pipe: () =>
+      err(problem(runtimeErrors, 'error_sandbox_invalid', { reason: 'no pipe', field: 'command' })),
+    run: () => Promise.resolve(0),
+    capture: () => Promise.resolve({ code: 0, output: '' }),
+    read: () => Promise.resolve(ok('9.9.9')),
+  };
+}
+
+/**
+ * Builds a port over fakes, with a trace of what it did.
+ * @param overrides Dependencies to replace.
+ * @param start What the claude-code runtime's start answers, when not a handle.
+ * @returns The port and its trace.
+ */
+function portWith(
+  overrides: (trace: Trace) => Partial<PortDependencies> = () => ({}),
+  start?: () => Result<never, ProviderError>,
+): {
+  readonly sessions: ReturnType<typeof createAgentPort>;
+  readonly trace: Trace;
+  readonly proxy: ReturnType<typeof startModelProxy>;
+} {
+  const trace: Trace = {
+    steps: [],
+    shared: [],
+    specs: [],
+    hosts: [],
+    guards: [],
+    lines: [],
+    argv: [],
+    files: new Map(),
+    proxied: [],
+    copied: [],
+  };
+  const logger = {
+    log: (level: string, message: string, fields?: object) => {
+      trace.lines.push(JSON.stringify({ level, message, ...fields }));
+    },
+  };
+  const proxy = startModelProxy({
+    environment: { ANTHROPIC_API_KEY: 'sentinel-anthropic-credential' },
+    spendOf: () => Promise.resolve(ok(0)),
+    upstream: () => Promise.resolve(new Response(message, { status: 200 })),
+    priced: () => true,
+    logger,
+    serve: (options) => {
+      trace.proxied.push(options);
+      return { port: 7001, stop: () => Promise.resolve() };
+    },
+    port: 0,
+  });
+  const sessions = createAgentPort({
+    registry: {
+      agents: [coder, reader, thinker, builtIn, lonely],
+      skills: [
+        {
+          name: skillName.parse('review'),
+          description: 'Reviews a diff.',
+          read: () => Promise.resolve(ok('')),
+          copy: (folder) => {
+            trace.copied.push(`${folder} before ${trace.specs.length} starts`);
+            return Promise.resolve(ok(undefined));
+          },
+        },
+      ],
+    },
+    mounts: [
+      mountOf(undefined),
+      mountOf({ name: 'claude-code' }),
+      mountOf(fakeRuntime('claude-code', trace, start)),
+    ],
+    edgar: fakeRuntime('edgar', trace),
+    slots: { create: (run) => Promise.resolve(ok({ runId: run, path: `/srv/slots/${run}` })) },
+    repositoryOf: () =>
+      Promise.resolve(
+        ok({
+          repository: { name: 'example', url: 'https://example.com/octo/example.git' },
+          base,
+          project: 'example',
+        }),
+      ),
+    listen: (options) => {
+      trace.guards.push(options);
+      return ok({
+        socket: options.socket,
+        [Symbol.asyncDispose]: () => {
+          trace.steps.push('guard');
+          return Promise.resolve();
+        },
+      });
+    },
+    reviewer: undefined,
+    guardRoot: '/srv/guard',
+    share: (socket) => {
+      trace.shared.push(socket);
+      return ok(undefined);
+    },
+    proxy: {
+      ...proxy,
+      revoke: (token) => {
+        trace.steps.push('token');
+        proxy.revoke(token);
+      },
+    },
+    host: {
+      facts: { systemd: 999, controllers: new Set(['cgroup2', 'memory', 'pids']), agentUser: true },
+      sessionRoot: '/srv/sessions',
+      searchPath: '/usr/bin:/bin',
+      registryProxyUrl: 'http://127.0.0.1:7002',
+      limits: { memoryMaxBytes: 1_000_000, tasksMax: 64, runtimeMaxSeconds: 3_600 },
+      cli: ['/usr/local/bin/edgar'],
+      effects: effectsOf(trace),
+    },
+    workspace: { repository: 'octo/example' },
+    runsRoot: '/srv/runs',
+    logger,
+    ...overrides(trace),
+  });
+  return { sessions, trace, proxy };
+}
+
+/**
+ * Builds a request for an agent.
+ * @param name The agent.
+ * @param resume Whether the session resumes.
+ * @param recorded Where recorded usage goes.
+ * @returns The request.
+ */
+function requestFor(name: string, resume = false, recorded: string[] = []): AgentRequest {
+  return {
+    runId,
+    stepId: stepIdSchema.parse('9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d'),
+    sessionId,
+    agent: name,
+    capMicroUsd: microUsd.parse(2_500),
+    deadline: new Date('2026-12-01T00:00:00Z'),
+    resume,
+    record: (requestKey) => {
+      recorded.push(requestKey);
+      return Promise.resolve(ok({ spent: microUsd.parse(0) }));
+    },
+  };
+}
+
+describe('createAgentPort open', () => {
+  test('starts the agent on its mounted runtime with the full session spec', async () => {
+    const { sessions, trace } = portWith();
+    const opened = await sessions.port.open(requestFor('coder'), signal);
+    expect(opened.ok).toBe(true);
+    const spec = trace.specs[0];
+    expect(spec).toMatchObject({
+      sessionId,
+      runId,
+      parent: null,
+      agent: {
+        name: 'coder',
+        model: 'claude-sonnet-5-5',
+        definitionSha256: coder.definitionSha256,
+      },
+      access: 'read-write',
+      tools: ['fs.read', 'fs.edit', 'shell'],
+      slot: `/srv/slots/${runId}`,
+      project: 'example',
+      budget: { sessionCapMicroUsd: 2_500, runCapMicroUsd: null },
+      deadline: new Date('2026-12-01T00:00:00Z'),
+      resume: false,
+    });
+    expect(spec?.guardSocket.startsWith(`/srv/guard/${sessionId}.`)).toBe(true);
+    expect(trace.shared).toEqual([spec?.guardSocket ?? '']);
+    expect(spec?.guardSocket).toBe(trace.guards[0]?.socket ?? '');
+    expect(trace.guards[0]?.policy).toEqual(spec?.policy);
+    const prefix = new TextDecoder().decode(spec?.prefix.bytes);
+    expect(prefix).toContain('- review: Reviews a diff.');
+    expect(prefix).toContain('- repository: octo/example');
+    expect(opened.ok ? opened.value : undefined).toMatchObject({
+      runtime: 'claude-code',
+      resumes: true,
+      model: 'claude-sonnet-5-5',
+      prefixSha256: spec?.prefix.sha256,
+      definitionSha256: coder.definitionSha256,
+      runFolder: `/srv/runs/${runId}`,
+    });
+  });
+
+  test("copies the agent's skills into the slot's session home before the runtime starts, and names each SKILL.md in the prefix", async () => {
+    const { sessions, trace } = portWith();
+    await sessions.port.open(requestFor('coder'), signal);
+    const skills = `/srv/slots/${runId}/.git/edgar-home/skills`;
+    expect(trace.copied).toEqual([`${skills} before 0 starts`]);
+    const prefix = new TextDecoder().decode(trace.specs[0]?.prefix.bytes);
+    expect(prefix).toContain(
+      [
+        '# Skills',
+        "Read every listed skill's SKILL.md before you start, and follow it where your instructions name it.",
+        `- review: Reviews a diff. (read ${skills}/review/SKILL.md)`,
+        '',
+      ].join('\n'),
+    );
+  });
+
+  test("passes the agent's effort to the runtime, and none for an agent that sets none", async () => {
+    const { sessions, trace } = portWith();
+    await sessions.port.open(requestFor('thinker'), signal);
+    await sessions.port.open(requestFor('reader'), signal);
+    expect(trace.specs.map((spec) => spec.agent.effort)).toEqual(['max', undefined]);
+    expect(trace.specs[1] === undefined ? true : 'effort' in trace.specs[1].agent).toBe(false);
+  });
+
+  test('copies no skill for an agent that names none', async () => {
+    const { sessions, trace } = portWith();
+    await sessions.port.open(requestFor('reader'), signal);
+    expect(trace.copied).toEqual([]);
+    expect(new TextDecoder().decode(trace.specs[0]?.prefix.bytes)).toContain('# Skills\n\n# Tools');
+  });
+
+  test('writes the environment file before it spawns the launcher argv', async () => {
+    const { sessions, trace } = portWith();
+    await sessions.port.open(requestFor('coder'), signal);
+    expect(trace.steps).toEqual(['write', 'spawn']);
+    expect(trace.argv.slice(0, 5)).toEqual([
+      'sudo',
+      '-n',
+      '/usr/local/sbin/edgar-session-run',
+      sessionId,
+      'rw',
+    ]);
+    expect(trace.argv.slice(-3)).toEqual(['--', 'claude', '-p']);
+  });
+
+  test('gives a read-only agent a read-only session', async () => {
+    const { sessions, trace } = portWith();
+    await sessions.port.open(requestFor('reader'), signal);
+    expect(trace.specs[0]?.access).toBe('read-only');
+    expect(trace.argv[4]).toBe('ro');
+  });
+
+  test('passes request.resume to the spec', async () => {
+    const { sessions, trace } = portWith();
+    await sessions.port.open(requestFor('coder', true), signal);
+    expect(trace.specs[0]?.resume).toBe(true);
+  });
+
+  test('builds each runtime once, on a host whose proxy URLs hold no token', async () => {
+    const { sessions, trace } = portWith();
+    await sessions.port.open(requestFor('coder'), signal);
+    await sessions.port.open(requestFor('reader'), signal);
+    expect(trace.hosts.length).toBe(1);
+    expect(trace.hosts[0]?.proxyBaseUrl('anthropic')).toBe('http://127.0.0.1:7001/anthropic');
+  });
+
+  test('runs an edgar agent on the built-in runtime when no mount provides one', async () => {
+    const { sessions } = portWith();
+    const opened = await sessions.port.open(requestFor('helper'), signal);
+    expect(opened.ok ? opened.value.runtime : undefined).toBe('edgar');
+    expect(opened.ok ? opened.value.resumes : undefined).toBe(false);
+  });
+
+  test('records usage through the request the session was opened for', async () => {
+    const recorded: string[] = [];
+    const { sessions, trace, proxy } = portWith();
+    await sessions.port.open(requestFor('coder', false, recorded), signal);
+    const options = trace.proxied[0];
+    if (options === undefined) throw new Error('the proxy was not served');
+    const reply = await proxyHandler(options)(
+      new Request('http://127.0.0.1:7001/anthropic/v1/messages', {
+        method: 'POST',
+        headers: { 'x-api-key': proxy.tokenOf(sessionId) ?? '' },
+        body: JSON.stringify({ model: 'claude-sonnet-5-5' }),
+      }),
+    );
+    await reply.text();
+    await Bun.sleep(0);
+    expect(reply.status).toBe(200);
+    expect(recorded.length).toBe(1);
+  });
+
+  test('redacts the session token and the configured credentials', async () => {
+    const { sessions, proxy } = portWith();
+    const opened = await sessions.port.open(requestFor('coder'), signal);
+    const token = proxy.tokenOf(sessionId) ?? '';
+    const redact = opened.ok ? opened.value.redact : (value: unknown) => value;
+    expect(redact(`token ${token} key sentinel-anthropic-credential`)).toBe(
+      'token [redacted] key [redacted]',
+    );
+  });
+
+  test('keeps the session token out of argv, URLs and log lines', async () => {
+    const { sessions, trace, proxy } = portWith();
+    await sessions.port.open(requestFor('coder'), signal);
+    const token = proxy.tokenOf(sessionId) ?? '';
+    expect(token.length).toBe(43);
+    const envFile = [...trace.files.values()].join('');
+    expect(envFile).toContain(`ANTHROPIC_API_KEY="${token}"`);
+    const host = trace.hosts[0];
+    const visible = [
+      ...trace.argv,
+      ...trace.lines,
+      host?.proxyBaseUrl('anthropic') ?? '',
+      host?.proxyBaseUrl('openai') ?? '',
+      ...(host?.guardCommand(trace.specs[0]?.guardSocket ?? '') ?? []),
+      JSON.stringify(trace.specs[0]?.budget),
+    ].join('\n');
+    expect(visible).not.toContain(token);
+  });
+});
+
+describe('createAgentPort failures', () => {
+  test('refuses an unknown agent with error_session_agent_unknown and makes nothing', async () => {
+    const { sessions, trace } = portWith();
+    const opened = await sessions.port.open(requestFor('ghost'), signal);
+    expect(opened.ok ? undefined : opened.error.code).toBe('error_session_agent_unknown');
+    expect(trace.guards).toEqual([]);
+  });
+
+  test('refuses an agent whose runtime no mount provides with error_session_runtime_missing', async () => {
+    const { sessions, trace } = portWith();
+    const opened = await sessions.port.open(requestFor('lonely'), signal);
+    expect(opened.ok ? undefined : opened.error.code).toBe('error_session_runtime_missing');
+    expect(trace.guards).toEqual([]);
+  });
+
+  test('passes a slot failure on and opens no guard or token', async () => {
+    const { sessions, trace, proxy } = portWith(() => ({
+      slots: {
+        create: () =>
+          Promise.resolve(
+            err(
+              problem(runtimeErrors, 'error_git_failed', { operation: 'clone', target: 'example' }),
+            ),
+          ),
+      },
+    }));
+    const opened = await sessions.port.open(requestFor('coder'), signal);
+    expect(opened.ok ? undefined : opened.error.code).toBe('error_git_failed');
+    expect(trace.guards).toEqual([]);
+    expect(proxy.tokenOf(sessionId)).toBeUndefined();
+  });
+
+  test('refuses a session whose skill cannot be copied, and opens no guard, token or runtime session', async () => {
+    const { sessions, trace, proxy } = portWith(() => ({
+      registry: {
+        agents: [coder],
+        skills: [
+          {
+            name: skillName.parse('review'),
+            description: 'Reviews a diff.',
+            read: () => Promise.resolve(ok('')),
+            copy: () =>
+              Promise.resolve(
+                err(
+                  problem(agentErrors, 'error_skill_copy_failed', {
+                    skill: 'review',
+                    reason: 'read-only file system',
+                  }),
+                ),
+              ),
+          },
+        ],
+      },
+    }));
+    const opened = await sessions.port.open(requestFor('coder'), signal);
+    expect(opened).toMatchObject({
+      ok: false,
+      error: { code: 'error_skill_copy_failed', operation: 'skills', target: 'review' },
+    });
+    expect(trace.guards).toEqual([]);
+    expect(trace.specs).toEqual([]);
+    expect(proxy.tokenOf(sessionId)).toBeUndefined();
+  });
+
+  test('refuses a session whose agent names a skill the registry does not hold, and copies nothing or opens no guard, token or runtime session', async () => {
+    const { sessions, trace, proxy } = portWith(() => ({
+      registry: { agents: [coder], skills: [] },
+    }));
+    const opened = await sessions.port.open(requestFor('coder'), signal);
+    expect(opened).toMatchObject({
+      ok: false,
+      error: { code: 'error_session_skill_missing', operation: 'skills', target: 'review' },
+    });
+    expect([trace.copied, trace.guards, trace.specs]).toEqual([[], [], []]);
+    expect(proxy.tokenOf(sessionId)).toBeUndefined();
+  });
+
+  test('refuses with error_session_guard_unavailable when the guard cannot listen, and issues no token', async () => {
+    const { sessions, proxy } = portWith(() => ({ listen: () => err('address in use') }));
+    const opened = await sessions.port.open(requestFor('coder'), signal);
+    expect(opened.ok ? undefined : opened.error.code).toBe('error_session_guard_unavailable');
+    expect(proxy.tokenOf(sessionId)).toBeUndefined();
+  });
+
+  test('revokes the token, then stops the guard, when the runtime does not start', async () => {
+    const failure: ProviderError = {
+      ...problem(runtimeErrors, 'error_runtime_binary_missing', {
+        runtime: 'claude-code',
+        binary: 'claude',
+      }),
+      retry: 'permanent',
+      progress: 'not_sent',
+      provider: 'claude-code',
+      operation: 'start',
+      vendorCode: undefined,
+      target: 'claude',
+      cause: undefined,
+    };
+    const { sessions, trace, proxy } = portWith(undefined, () => err(failure));
+    const opened = await sessions.port.open(requestFor('coder'), signal);
+    expect(opened.ok ? undefined : opened.error.code).toBe('error_runtime_binary_missing');
+    expect(trace.steps).toEqual(['token', 'guard']);
+    expect(proxy.tokenOf(sessionId)).toBeUndefined();
+  });
+});
+
+describe('createAgentPort dispose', () => {
+  test('disposing a handle disposes the session, then the guard, then revokes the token, once', async () => {
+    const { sessions, trace, proxy } = portWith();
+    const opened = await sessions.port.open(requestFor('coder'), signal);
+    trace.steps.length = 0;
+    if (opened.ok) {
+      await opened.value.handle[Symbol.asyncDispose]();
+      await opened.value.handle[Symbol.asyncDispose]();
+    }
+    expect(trace.steps).toEqual(['session', 'guard', 'token']);
+    expect(proxy.tokenOf(sessionId)).toBeUndefined();
+  });
+
+  test('dispose closes every session still open', async () => {
+    const { sessions, trace } = portWith();
+    await sessions.port.open(requestFor('coder'), signal);
+    trace.steps.length = 0;
+    await sessions.dispose();
+    expect(trace.steps).toEqual(['session', 'guard', 'token']);
+  });
+});
+
+describe('a session reviewer', () => {
+  test('answers the guard asks of its session and is disposed after the guard, before the token', async () => {
+    const asks: string[] = [];
+    const { sessions, trace } = portWith((seen) => ({
+      reviewer: (request) => ({
+        ask: (call) => {
+          asks.push(`${request.agent}:${call.tool}`);
+          return Promise.resolve({ decision: 'allow', clearedBy: 'reviewer' });
+        },
+        dispose: () => {
+          seen.steps.push('reviewer');
+          return Promise.resolve();
+        },
+      }),
+    }));
+    const opened = await sessions.port.open(requestFor('coder'), signal);
+    const guard = trace.guards[0];
+    if (!opened.ok || guard === undefined) throw new Error('the session did not open');
+    await guard.ask({ callId: 'c-1', tool: 'shell', input: { command: 'bun test' } }, signal);
+    trace.steps.length = 0;
+    await opened.value.handle[Symbol.asyncDispose]();
+    expect(asks).toEqual(['coder:shell']);
+    expect(trace.steps).toEqual(['session', 'guard', 'reviewer', 'token']);
+  });
+
+  test('refuses a session whose guard socket cannot be shared with the agent, and stops that guard', async () => {
+    const { sessions, trace } = portWith(() => ({ share: () => err('operation not permitted') }));
+    const opened = await sessions.port.open(requestFor('coder'), signal);
+    expect(opened).toMatchObject({ ok: false, error: { code: 'error_session_guard_unavailable' } });
+    expect(trace.steps).toEqual(['guard']);
+    expect(trace.specs).toEqual([]);
+  });
+});
+
+describe('modelOf', () => {
+  test('turns the opus, sonnet, fable and haiku aliases into the ids the CLI sends, and keeps any other model as it is', () => {
+    expect(['opus', 'sonnet', 'fable', 'haiku', 'claude-opus-5-5', 'gpt-5.5'].map(modelOf)).toEqual(
+      [
+        'claude-opus-5-5',
+        'claude-sonnet-5-5',
+        'claude-fable-5-2',
+        'claude-haiku-5-5',
+        'claude-opus-5-5',
+        'gpt-5.5',
+      ],
+    );
+  });
+});

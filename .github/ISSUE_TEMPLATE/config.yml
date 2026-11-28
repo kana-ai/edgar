@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/kana-ai/edgar/security/advisories/new
+    about: Report it privately. Never open a public issue for a security problem.
+  - name: Read the documentation
+    url: https://github.com/kana-ai/edgar/tree/main/docs
+    about: Setup, guides, configuration, environment variables and error codes.

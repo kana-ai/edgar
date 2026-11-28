@@ -1,0 +1,232 @@
+import { authorize, type Action, type Scope } from '@edgar/access';
+import { ProjectName } from '@edgar/configuration';
+import type { OutputOf } from '@edgar/contracts';
+import { err, ok, problem, projectId, runId, type Problem, type Result } from '@edgar/core';
+import { transaction, type Database, type DatabaseTransaction } from '@edgar/database';
+import { cancelRun, createRun, resendOwed, returnRun } from '@edgar/engine';
+import { errors } from '../error';
+import type { Handler, HandlerContext } from '../http/pipeline';
+import { findRun, type RunRecord } from './runs';
+
+/** What the action handlers need: the database, and the release their journal events name. */
+export interface ActionDependencies {
+  readonly database: Database;
+  readonly release: string;
+}
+
+/** The run an action targets, and the version the person acted on, when the route carries one. */
+export interface Target {
+  readonly runId: string;
+  readonly expectedVersion?: number | undefined;
+}
+
+/** An action's write, inside the transaction that holds the run's row; it returns the id of the run whose version the answer shows. */
+export type Write = (open: DatabaseTransaction, run: RunRecord) => Promise<Result<string, Problem>>;
+
+/**
+ * Runs one action on a run: a hidden run is not found, the action needs the role the access table names in the run's project, and inside one transaction the locked run must still be at the expected version before the write.
+ * @param dependencies The database.
+ * @param context Who asks.
+ * @param target The run and the expected version.
+ * @param action The access action.
+ * @param write The write.
+ * @returns The run's id and version after the write, or the refusal.
+ */
+export async function act(
+  dependencies: ActionDependencies,
+  context: HandlerContext,
+  target: Target,
+  action: Action,
+  write: Write,
+): Promise<Result<OutputOf<'runsCancel'>, Problem>> {
+  const { database } = dependencies;
+  const found = await findRun(database, context.scope, target.runId);
+  if (!found.ok) return found;
+  const allowed = authorize(context.scope, action, ProjectName.parse(found.value.project));
+  if (!allowed.ok) return allowed;
+  return transaction(database, async (open) => {
+    const locked = await versionOf(open, target.runId, true);
+    if (locked === undefined)
+      return err(problem(errors, 'error_run_not_found', { run: target.runId }));
+    const expected = target.expectedVersion;
+    if (expected !== undefined && locked !== expected)
+      return err(problem(errors, 'error_run_stale', { run: target.runId, version: locked }));
+    const written = await write(open, found.value.run);
+    if (!written.ok) return written;
+    return ok({
+      runId: written.value,
+      version: (await versionOf(open, written.value, false)) ?? 0,
+    });
+  });
+}
+
+/**
+ * Reads a run's version, its `event_count`.
+ * @param open The transaction.
+ * @param id The run.
+ * @param lock True to lock the row until the transaction ends.
+ * @returns The version, or undefined when the run is gone.
+ */
+async function versionOf(
+  open: DatabaseTransaction,
+  id: string,
+  lock: boolean,
+): Promise<number | undefined> {
+  const query = open.selectFrom('runs').select('event_count').where('id', '=', id);
+  const row = await (lock ? query.forUpdate() : query).executeTakeFirst();
+  return row?.event_count;
+}
+
+/**
+ * Names who acts in the journal: the member's id, or local.
+ * @param scope Who asks.
+ * @returns The actor.
+ */
+function actorOf(scope: Scope): { readonly kind: 'member'; readonly id: string } {
+  return { kind: 'member', id: scope.key };
+}
+
+/**
+ * Builds the cancel handler: the engine cancels a run that is not running at once and asks a running one to stop; a finished run stays as it is.
+ * @param dependencies The database and release.
+ * @returns The handler.
+ */
+export function createRunsCancel(dependencies: ActionDependencies): Handler<'runsCancel'> {
+  return async (input, context) =>
+    act(dependencies, context, input, 'run.cancel', async (open, run) => {
+      const id = runId.parse(run.id);
+      const cancelled = await cancelRun(
+        open,
+        id,
+        context.scope.key,
+        dependencies.release,
+        input.reason,
+      );
+      return cancelled.ok ? ok(id) : cancelled;
+    });
+}
+
+/**
+ * Builds the return handler: a run waiting for a person, parked or asking, goes back to the first step of an earlier stage; nothing ships or fails on the way.
+ * @param dependencies The database and release.
+ * @returns The handler.
+ */
+export function createRunsReturn(dependencies: ActionDependencies): Handler<'runsReturn'> {
+  return async (input, context) =>
+    act(dependencies, context, input, 'run.return', async (open, run) => {
+      const id = runId.parse(run.id);
+      const by = context.scope.key;
+      const returned = await returnRun(open, {
+        runId: id,
+        toStage: input.toStage - 1,
+        by,
+        release: dependencies.release,
+      });
+      return returned.ok ? ok(id) : returned;
+    });
+}
+
+/**
+ * Reads the input a retry from a stage starts with: the input the stage's first step had last. A stage the run first entered by a jump is refused: its first step there is the jump's target, not the step a retry starts with, so its input would not fit.
+ * @param open The transaction.
+ * @param run The run retried.
+ * @param stage The zero-based stage.
+ * @returns The input, or undefined when the run never reached the stage from its start.
+ */
+async function stageInput(open: DatabaseTransaction, run: RunRecord, stage: number) {
+  const entry = await open
+    .selectFrom('steps')
+    .select(['name', 'seq'])
+    .where('run_id', '=', run.id)
+    .where('stage', '=', stage)
+    .orderBy('seq')
+    .limit(1)
+    .executeTakeFirst();
+  if (entry === undefined) return undefined;
+  const before = await open
+    .selectFrom('steps')
+    .select('jump_to')
+    .where('run_id', '=', run.id)
+    .where('seq', '=', entry.seq - 1)
+    .executeTakeFirst();
+  if (before?.jump_to != null) return undefined;
+  const row = await open
+    .selectFrom('steps')
+    .select('input')
+    .where('run_id', '=', run.id)
+    .where('name', '=', entry.name)
+    .orderBy('seq', 'desc')
+    .executeTakeFirstOrThrow();
+  return { input: row.input };
+}
+
+/**
+ * Builds the retry handler: a failed or cancelled run starts again as a new run of the same pinned workflow, from its start or from a stage it reached, with a fresh budget and deadline window. A run still going or waiting for a person is left alone, so a retry never ships or fails it. A repeat of the same retry finds the run the first made.
+ * @param dependencies The database and release.
+ * @returns The handler.
+ */
+export function createRunsRetry(dependencies: ActionDependencies): Handler<'runsRetry'> {
+  return async (input, context) =>
+    act(dependencies, context, input, 'run.retry', async (open, run) => {
+      if (run.status !== 'failed' && run.status !== 'cancelled')
+        return err(problem(errors, 'error_run_not_retryable', { run: run.id, status: run.status }));
+      const stage = (input.fromStage ?? 1) - 1;
+      const start = stage === 0 ? { input: run.input } : await stageInput(open, run, stage);
+      if (start === undefined)
+        return err(problem(errors, 'error_run_stage_unreached', { run: run.id, stage: stage + 1 }));
+      const window = run.deadline_at.getTime() - run.created_at.getTime();
+      const member = context.scope.principal;
+      const created = await createRun(open, {
+        projectId: projectId.parse(run.project_id),
+        workflow: { name: run.workflow, fingerprint: run.workflow_fingerprint },
+        release: dependencies.release,
+        triggerKey: `retry:${run.id}:${input.expectedVersion}`,
+        title: run.title,
+        ticket: run.ticket,
+        requestedBy: member.kind === 'member' ? member.member : null,
+        budget: run.budget_micro_usd,
+        deadline: new Date(Date.now() + window),
+        settings: run.settings,
+        input: start.input,
+        actor: actorOf(context.scope),
+        retry: { of: runId.parse(run.id), fromStage: stage },
+      });
+      return ok(created.runId);
+    });
+}
+
+/**
+ * Builds the resend handler: a failed card write-back is owed again under its id and version, so the drain reads the tracker back by the write's operation marker before any send, and a write that landed is settled, never posted twice; one that has not failed is left as it is. The write's run's project decides who may resend it; a write of no run needs a workspace operator.
+ * @param dependencies The database.
+ * @returns The handler.
+ */
+export function createWritesResend(dependencies: ActionDependencies): Handler<'writesResend'> {
+  return async (input, context) => {
+    const missing = err(problem(errors, 'error_write_not_found', { write: input.writeId }));
+    const found = await transaction(dependencies.database, async (open) =>
+      ok(
+        await open
+          .selectFrom('owed_writes')
+          .leftJoin('runs', 'runs.id', 'owed_writes.run_id')
+          .leftJoin('projects', 'projects.id', 'runs.project_id')
+          .select(['owed_writes.id', 'owed_writes.run_id', 'projects.slug'])
+          .where('owed_writes.id', '=', input.writeId)
+          .executeTakeFirst(),
+      ),
+    );
+    if (!found.ok) return found;
+    if (found.value === undefined) return missing;
+    const { run_id: run, slug } = found.value;
+    if (run !== null) {
+      const visible = await findRun(dependencies.database, context.scope, run);
+      if (!visible.ok) return missing;
+    }
+    const project = slug === null ? undefined : ProjectName.parse(slug);
+    const allowed = authorize(context.scope, 'run.retry', project);
+    if (!allowed.ok) return allowed;
+    const resent = await transaction(dependencies.database, (open) =>
+      resendOwed(open, input.writeId),
+    );
+    return resent.ok ? ok({ writeId: resent.value.id, status: resent.value.status }) : resent;
+  };
+}

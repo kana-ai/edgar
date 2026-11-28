@@ -1,0 +1,11 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=UTF-8"
+  },
+  "body": {
+    "access_token": "ya29.test-token-never-logged",
+    "expires_in": 3599,
+    "token_type": "Bearer"
+  }
+}

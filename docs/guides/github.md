@@ -1,0 +1,152 @@
+# GitHub
+
+The `github` extension connects EDGAR to GitHub with a token, or as a GitHub App. It gives three capabilities:
+
+- a **feeder** that reads the issues of up to five repositories, as work items;
+- a **tracker** that writes comments, labels, status and the "seen" reaction back to an issue;
+- a **forge** that makes branches, commits and draft pull requests, reads check runs, reruns them and marks a pull request ready.
+
+## The smallest example
+
+`edgar.config.ts`:
+
+```ts
+import { defineConfig } from '@edgar/core';
+import { github } from '@edgar/extension-github';
+
+export default defineConfig({
+  extensions: [github({ repos: ['acme/api'], label: 'edgar' })],
+});
+```
+
+`.env`:
+
+```text
+GITHUB_TOKEN=<your token>
+```
+
+`projects/api/edgar.toml`:
+
+```toml
+[[feeders]]
+mount = "github"
+workflow = "card.to-pr"
+```
+
+## Options
+
+| Option  | Default  | Meaning                                                                                                                                       |
+| ------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `repos` | none     | 1 to 5 repositories as `owner/name`, such as `octocat/hello-world`. The feeder reads issues from these. Without it, the feeder reads nothing. |
+| `label` | none     | Only issues with this label become work items. 1 to 50 characters.                                                                            |
+| `feed`  | `issues` | What the mount's feeder reads: `issues`, or `dependabot` for the repositories' Dependabot alerts. A `dependabot` mount takes no `label`.      |
+
+## Environment
+
+A mount signs in one of two ways: with `GITHUB_TOKEN`, or as a GitHub App with the three `GITHUB_APP_` variables. Set exactly one of the two. `edgar doctor` and `edgard` refuse a mix of both, and an App set with a variable missing.
+
+| Variable                     | Required       | Meaning                                                                                                                      |
+| ---------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `GITHUB_TOKEN`               | without an App | A GitHub token, at most 500 characters. Secret.                                                                              |
+| `GITHUB_APP_ID`              | as an App      | The App's id, a number shown on its settings page.                                                                           |
+| `GITHUB_APP_INSTALLATION_ID` | as an App      | The id of the App's installation on the account that owns the repositories, a number.                                        |
+| `GITHUB_APP_PRIVATE_KEY`     | as an App      | A private key of the App, as PEM text. Secret. A literal `\n` counts as a line break, so the key fits on one line of `.env`. |
+
+The token, or the App, needs to read issues, write comments and labels, push branches and open pull requests on the repositories you list. `edgard` also gives the token, or an installation token of the App, to Git, through its credential helper only, for private mirrors on `github.com`. Git gets a token that is valid at each fetch; it is never written in a remote URL or a file.
+
+The extension may reach only `api.github.com`.
+
+## Sign in as a GitHub App
+
+An App acts as its own bot account, so EDGAR's comments and pull requests do not come from a person, and its tokens last one hour.
+
+1. Create an App under your account or organization settings, in Developer settings, GitHub Apps, or reuse one you have. It needs no webhook and no callback URL.
+2. Give it these repository permissions:
+
+   | Permission        | Access         | Used for                                                    |
+   | ----------------- | -------------- | ----------------------------------------------------------- |
+   | Contents          | Read and write | Branches, commits, and Git fetches of private repositories. |
+   | Pull requests     | Read and write | Draft pull requests and marking them ready.                 |
+   | Issues            | Read and write | The feeder, comments, labels and the "seen" reaction.       |
+   | Checks            | Read and write | Reading check runs, and rerunning them.                     |
+   | Commit statuses   | Read           | Reading the status of a commit.                             |
+   | Metadata          | Read           | Required by GitHub for every App.                           |
+   | Dependabot alerts | Read           | Only for a mount with `feed = "dependabot"`.                |
+
+3. Generate a private key on the App's page. GitHub downloads it as a `.pem` file.
+4. Install the App on the account that owns the repositories, for all of them or only the ones you list. The installation id is the number at the end of the installation's settings URL.
+5. Set the variables in the workspace `.env`, and leave `GITHUB_TOKEN` unset:
+
+   ```text
+   GITHUB_APP_ID=123456
+   GITHUB_APP_INSTALLATION_ID=7890123
+   GITHUB_APP_PRIVATE_KEY="-----BEGIN RSA PRIVATE KEY-----\n...\n-----END RSA PRIVATE KEY-----\n"
+   ```
+
+EDGAR signs a short JWT with the key, trades it for an installation token, keeps that token, and fetches a new one when under five minutes are left. When GitHub refuses a kept token, EDGAR fetches a new one and sends the call once more. The key and the tokens never reach an agent session.
+
+## What it does
+
+- A run's question is posted as a comment on its issue, with its answers in words. A team member answers it by replying on the issue with one of the answers as the first line and any instruction on the lines after it, or in the web app; the first answer wins. A reply with only an instruction means one more round where the question offers one, and leaves any other question open.
+- On a mount it also feeds from, `edgard` writes only comments and its "seen" reaction. Set `tracker = "github"` to have the run's other comments posted on the issue too; `edgard` then logs `team trackers take comments only` and never writes the issue's labels. Labels are written when a feeder names the tracker from another mount.
+- The feeder visits the repositories in turn, one page per poll. It drops pull requests: only issues become work items.
+- An item's author id is the numeric GitHub user id. Add `github_id` to a grant in `[access]` so EDGAR knows the author. See [Configuration](../reference/configuration.md#access).
+- Every comment EDGAR writes carries a hidden marker, so a lost answer is read back, not posted twice. Only comments by EDGAR's own account count.
+- The forge never follows a redirect.
+
+## Dependabot alerts as work items
+
+Mount the extension a second time with `feed = "dependabot"`, and point a feeder at that mount:
+
+```ts
+github({ repos: ['acme/api'] }),
+github({ repos: ['acme/api'], feed: 'dependabot' }, { id: 'github-alerts' }),
+```
+
+```toml
+[[feeders]]
+mount = "github-alerts"
+name = "dependabot"
+workflow = "card.to-pr"
+```
+
+- Each alert is one work item: the advisory summary and the package as title; the severity, manifest path, vulnerable versions, first patched version, advisory ids and a link to the alert in the body; the advisory's description fenced as untrusted data.
+- A dismissed or fixed alert closes its item. Only alerts that change after the feeder starts start runs.
+- The feeder reads every repository in turn, newest change first, one page of 50 per poll, and stops once it reaches what the last sweep saw.
+- An alert's author is `dependabot:<owner/name>`. No person wrote it, so by default it starts a read-only run. Set `trust = "team"` on the feeder to let alerts start team runs that may open a pull request. A person still merges.
+- The token must read Dependabot alerts: on a fine-grained token, the "Dependabot alerts" read permission; on a classic token, the `security_events` scope (`public_repo` is enough for a public repository). Dependabot alerts must be on in the repository's Code security settings. Otherwise each poll fails with `error_github_alerts_denied`.
+- An alert item takes no comments: a run's question on one fails with `error_github_target_invalid`. Name a different `tracker` to have run comments go elsewhere.
+
+## Mount it twice
+
+To read two sets of repositories with two tokens:
+
+```ts
+github({ repos: ['acme/api'] }),
+github({ repos: ['acme/oss'] }, { id: 'oss', environment: { GITHUB_TOKEN: 'OSS_GITHUB_TOKEN' } }),
+```
+
+A feeder then names `mount = "oss"`.
+
+## When something fails
+
+| You see                                                          | What to do                                                                                                                                                              |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GITHUB_TOKEN is not set (needed by github)` from `edgar doctor` | Set `GITHUB_TOKEN`, or the three `GITHUB_APP_` variables, in the workspace `.env`.                                                                                      |
+| `GITHUB_TOKEN is set but not valid` from `edgar doctor`          | Both sign-ins are set. Remove `GITHUB_TOKEN` or the `GITHUB_APP_` variables.                                                                                            |
+| `error_github_unauthenticated`                                   | The token is wrong or expired. Make a new one.                                                                                                                          |
+| `error_github_app_refused`                                       | GitHub refused the App's signed request: the App id is wrong, or the key was revoked. Check `GITHUB_APP_ID`, or generate a new key.                                     |
+| `error_github_installation_missing`                              | The App is not installed where `GITHUB_APP_INSTALLATION_ID` says. Install it, and set the id of that installation.                                                      |
+| `error_github_installation_suspended`                            | The installation is suspended. Unsuspend it in the account's GitHub Apps settings.                                                                                      |
+| `error_github_denied`                                            | The token lacks a permission for that call. Give it the permission, or use another token.                                                                               |
+| `error_github_alerts_denied`                                     | Dependabot alerts are off, or the token may not read them. Turn them on, and give the token the Dependabot alerts read permission.                                      |
+| `error_github_rate_limited`                                      | GitHub limits the token until the time it names. EDGAR retries after it.                                                                                                |
+| `error_github_conflict`                                          | The branch or pull request changed since EDGAR read it. The step reads again.                                                                                           |
+| No work items arrive                                             | Check `repos`, `label` and the feeder's `workflow`. A worker polls only feeders whose workflow it loads, and it loads `card.to-pr` only with the session variables set. |
+
+Every code is in [Error codes](../reference/errors.md#github-extension).
+
+## Next
+
+- [Linear](linear.md), for cards in Linear.
+- [Configuration](../reference/configuration.md), for `[[feeders]]` and `[access]`.

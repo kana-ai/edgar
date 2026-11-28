@@ -1,0 +1,305 @@
+import type { KeyObject } from 'node:crypto';
+import { err, ok, problem, type MemberId, type Problem, type Result } from '@edgar/core';
+import { read, transaction, type Database, type DatabaseTransaction } from '@edgar/database';
+import { errors } from '../error';
+import type { CredentialKind } from '../proxy/credentials';
+import type { Vendor } from '../proxy/usage';
+import { seal, unseal } from './cipher';
+import { loginText, parseLogin, type ChatgptLogin } from './login';
+import type { Checked } from './probe';
+import type { Mark } from './rotation';
+
+/** A stored credential as its owner, or an admin, sees it: never its value. */
+export interface CredentialView {
+  readonly id: string;
+  readonly owner: string;
+  readonly provider: Vendor;
+  readonly kind: CredentialKind;
+  readonly lent: boolean;
+  readonly state: 'active' | 'limited' | 'broken' | 'retired';
+  readonly limitedUntil: Date | null;
+  readonly lastCheckedAt: Date | null;
+  readonly createdAt: Date;
+}
+
+/** A credential to store: whose it is, what it is, whether it is lent, and what its check found. */
+export interface NewCredential {
+  readonly member: MemberId;
+  readonly provider: Vendor;
+  readonly kind: CredentialKind;
+  readonly value: string;
+  readonly lent: boolean;
+  readonly checked: Checked;
+  readonly at: Date;
+}
+
+/**
+ * Reads the views of the credentials that match a filter, newest last.
+ * @param reader The database or an open transaction.
+ * @param filter The ids or owner to keep, and whether retired ones count.
+ * @returns The views.
+ */
+async function viewsOf(
+  reader: Database | DatabaseTransaction,
+  filter: { readonly id?: string; readonly member?: MemberId; readonly retired: boolean },
+): Promise<readonly CredentialView[]> {
+  let query = reader
+    .selectFrom('credentials')
+    .innerJoin('members', 'members.id', 'credentials.member_id')
+    .select([
+      'credentials.id',
+      'members.email as owner',
+      'credentials.provider',
+      'credentials.kind',
+      'credentials.lent',
+      'credentials.state',
+      'credentials.limited_until as limitedUntil',
+      'credentials.last_checked_at as lastCheckedAt',
+      'credentials.created_at as createdAt',
+    ])
+    .orderBy('credentials.created_at')
+    .orderBy('credentials.id')
+    .limit(1000);
+  if (filter.id !== undefined) query = query.where('credentials.id', '=', filter.id);
+  if (filter.member !== undefined) query = query.where('credentials.member_id', '=', filter.member);
+  if (!filter.retired) query = query.where('credentials.state', '<>', 'retired');
+  return query.execute();
+}
+
+/**
+ * Reads the value a credential is sealed with: a ChatGPT login is read from its auth.json and kept with only the fields EDGAR uses, so an API key in the file is never stored; any other credential is kept as given.
+ * @param credential The credential.
+ * @returns The value to seal, or `error_credential_login_invalid`.
+ */
+function sealedValue(credential: NewCredential): Result<string, Problem> {
+  if (credential.provider !== 'openai' || credential.kind !== 'subscription')
+    return ok(credential.value);
+  const login = parseLogin(credential.value);
+  return login.ok ? ok(loginText(login.value)) : login;
+}
+
+/**
+ * Seals and stores a credential that passed its check.
+ * @param database The typed database.
+ * @param key The sealing key.
+ * @param credential The credential and its check.
+ * @returns Its view, `error_credential_login_invalid`, or the database failure.
+ */
+export async function storeCredential(
+  database: Database,
+  key: KeyObject,
+  credential: NewCredential,
+): Promise<Result<CredentialView, Problem>> {
+  const value = sealedValue(credential);
+  if (!value.ok) return value;
+  const limited = credential.checked.state === 'limited' ? credential.checked.until : null;
+  return transaction(database, async (open) => {
+    const row = await open
+      .insertInto('credentials')
+      .values({
+        member_id: credential.member,
+        provider: credential.provider,
+        kind: credential.kind,
+        sealed: seal(key, value.value),
+        lent: credential.lent,
+        state: credential.checked.state,
+        limited_until: limited,
+        last_checked_at: credential.at,
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    const [view] = await viewsOf(open, { id: row.id, retired: false });
+    return view === undefined
+      ? err(problem(errors, 'error_credential_not_found', { credential: row.id }))
+      : ok(view);
+  });
+}
+
+/**
+ * Lists the credentials that are not retired: a member's own, or everyone's for an admin.
+ * @param database The typed database.
+ * @param member The owner, or undefined for every member.
+ * @returns The views, or the database failure.
+ */
+export function listCredentials(
+  database: Database,
+  member: MemberId | undefined,
+): Promise<Result<readonly CredentialView[], Problem>> {
+  return read(database, (reader) =>
+    viewsOf(reader, member === undefined ? { retired: false } : { member, retired: false }),
+  );
+}
+
+/**
+ * Retires one of a member's own credentials; its sealed value stays, so the proxy keeps redacting it.
+ * @param database The typed database.
+ * @param member The member asking.
+ * @param id The credential.
+ * @returns Its view, or `error_credential_not_found` when it is not theirs or already retired.
+ */
+export async function retireCredential(
+  database: Database,
+  member: MemberId,
+  id: string,
+): Promise<Result<CredentialView, Problem>> {
+  return transaction(database, async (open) => {
+    const retired = await open
+      .updateTable('credentials')
+      .set({ state: 'retired', limited_until: null, updated_at: new Date() })
+      .where('id', '=', id)
+      .where('member_id', '=', member)
+      .where('state', '<>', 'retired')
+      .returning('id')
+      .executeTakeFirst();
+    const [view] = retired === undefined ? [] : await viewsOf(open, { id, retired: true });
+    return view === undefined
+      ? err(problem(errors, 'error_credential_not_found', { credential: id }))
+      : ok(view);
+  });
+}
+
+/**
+ * Reads one of a member's own credentials that is not retired, with its value, for a check.
+ * @param database The typed database.
+ * @param key The sealing key.
+ * @param owned The member and the credential.
+ * @returns The view and the value, `error_credential_not_found`, or `error_credential_unreadable`.
+ */
+export async function ownCredential(
+  database: Database,
+  key: KeyObject,
+  owned: { readonly member: MemberId; readonly id: string },
+): Promise<Result<{ readonly view: CredentialView; readonly value: string }, Problem>> {
+  const found = await read(database, async (reader) => ({
+    views: await viewsOf(reader, { id: owned.id, member: owned.member, retired: false }),
+    sealed: await reader
+      .selectFrom('credentials')
+      .select('sealed')
+      .where('id', '=', owned.id)
+      .executeTakeFirst(),
+  }));
+  if (!found.ok) return found;
+  const [view] = found.value.views;
+  const sealed = found.value.sealed?.sealed;
+  if (view === undefined || sealed === undefined)
+    return err(problem(errors, 'error_credential_not_found', { credential: owned.id }));
+  const value = unseal(key, sealed, owned.id);
+  return value.ok ? ok({ view, value: value.value }) : value;
+}
+
+/**
+ * Marks a credential active, limited until a time, or broken; a retired one stays retired.
+ * @param database The typed database.
+ * @param id The credential.
+ * @param mark The new state.
+ * @param checkedAt When an owner's check found it, if this mark comes from one.
+ * @returns Nothing, or the database failure.
+ */
+export async function markCredential(
+  database: Database,
+  id: string,
+  mark: Mark,
+  checkedAt?: Date,
+): Promise<Result<void, Problem>> {
+  const written = await read(database, (writer) =>
+    writer
+      .updateTable('credentials')
+      .set({
+        state: mark.state,
+        limited_until: mark.state === 'limited' ? mark.until : null,
+        updated_at: new Date(),
+        ...(checkedAt === undefined ? {} : { last_checked_at: checkedAt }),
+      })
+      .where('id', '=', id)
+      .where('state', '<>', 'retired')
+      .execute(),
+  );
+  return written.ok ? ok(undefined) : written;
+}
+
+/**
+ * Opens a sealed ChatGPT login.
+ * @param key The sealing key.
+ * @param id The credential.
+ * @param row Its sealed value, if it is stored and not retired.
+ * @returns The login, `error_credential_not_found`, `error_credential_unreadable` or `error_credential_login_invalid`.
+ */
+function openLogin(
+  key: KeyObject,
+  id: string,
+  row: { readonly sealed: Uint8Array } | undefined,
+): Result<ChatgptLogin, Problem> {
+  if (row === undefined)
+    return err(problem(errors, 'error_credential_not_found', { credential: id }));
+  const value = unseal(key, row.sealed, id);
+  return value.ok ? parseLogin(value.value) : value;
+}
+
+/**
+ * Reads a stored ChatGPT login that is not retired.
+ * @param database The typed database.
+ * @param key The sealing key.
+ * @param id The credential.
+ * @returns The login, or why it cannot be read.
+ */
+async function readLogin(
+  database: Database,
+  key: KeyObject,
+  id: string,
+): Promise<Result<ChatgptLogin, Problem>> {
+  const row = await read(database, (reader) =>
+    reader
+      .selectFrom('credentials')
+      .select('sealed')
+      .where('id', '=', id)
+      .where('state', '<>', 'retired')
+      .executeTakeFirst(),
+  );
+  return row.ok ? openLogin(key, id, row.value) : row;
+}
+
+/**
+ * Renews a stored ChatGPT login and saves the rotated tokens in the same transaction that marks it active. A login that another request renewed since the caller read it is used as stored; a renewal refused because another worker renewed it meanwhile gives that worker's login; when two renew at once, the one saved first wins.
+ * @param database The typed database.
+ * @param key The sealing key.
+ * @param stored The credential and its login as the caller read it.
+ * @param renew Renews a login at the provider; it makes no database call.
+ * @returns The login to use, or why it could not be renewed.
+ */
+export async function renewStoredLogin(
+  database: Database,
+  key: KeyObject,
+  stored: { readonly id: string; readonly login: ChatgptLogin },
+  renew: (login: ChatgptLogin) => Promise<Result<ChatgptLogin, Problem>>,
+): Promise<Result<ChatgptLogin, Problem>> {
+  const { id } = stored;
+  const before = await readLogin(database, key, id);
+  if (!before.ok || before.value.accessToken !== stored.login.accessToken) return before;
+  const renewed = await renew(before.value);
+  if (!renewed.ok) {
+    const after = await readLogin(database, key, id);
+    return after.ok && after.value.refreshToken !== before.value.refreshToken ? after : renewed;
+  }
+  return transaction(database, async (open) => {
+    const row = await open
+      .selectFrom('credentials')
+      .select('sealed')
+      .where('id', '=', id)
+      .where('state', '<>', 'retired')
+      .forUpdate()
+      .executeTakeFirst();
+    const latest = openLogin(key, id, row);
+    if (!latest.ok || latest.value.refreshToken !== before.value.refreshToken) return latest;
+    await open
+      .updateTable('credentials')
+      .set({
+        sealed: seal(key, loginText(renewed.value)),
+        state: 'active',
+        limited_until: null,
+        updated_at: new Date(),
+      })
+      .where('id', '=', id)
+      .execute();
+    return ok(renewed.value);
+  });
+}

@@ -1,0 +1,437 @@
+import { describe, expect, test } from 'bun:test';
+import { feedPosition, type FeedPosition, type Fetcher, Secret } from '@edgar/core';
+import { generateKeyPairSync } from 'node:crypto';
+import { z } from 'zod';
+import {
+  commentPageSize,
+  githubFeeder,
+  maximumEtag,
+  overlapMilliseconds,
+  pageSize,
+} from '../../src/feeder/poll';
+import { answer, captured, fixture, replay } from '../fixtures/replay';
+
+const signal = new AbortController().signal;
+
+/** GitHub's answer when no comment changed. */
+const noComments = (): Response => answer(200, []);
+
+const repo = 'octocat/Hello-World';
+
+/**
+ * Builds a feeder over a fake fetcher.
+ * @param answers The fetcher's answers.
+ * @param repos The repositories to poll.
+ * @returns The feeder and what it sent.
+ */
+function feederWith(answers: readonly (Response | Error)[], repos: readonly string[] = [repo]) {
+  const fake = replay(answers);
+  const feeder = githubFeeder({
+    options: { repos, label: 'edgar' },
+    environment: { GITHUB_TOKEN: new Secret('ghp_token') },
+    fetch: fake.fetch,
+  });
+  return { feeder, sent: fake.sent };
+}
+
+/**
+ * Makes a position string.
+ * @param value The position object.
+ * @returns The feed position.
+ */
+function position(value: unknown): FeedPosition {
+  return feedPosition.parse(JSON.stringify(value));
+}
+
+/**
+ * Builds a plain issue changed at a time.
+ * @param number The issue number.
+ * @param updated When it last changed.
+ * @returns The issue as GitHub lists it.
+ */
+function issueAt(number: number, updated: string) {
+  return {
+    number,
+    title: 'Example',
+    body: null,
+    state: 'open',
+    updated_at: updated,
+    user: null,
+    labels: [],
+  };
+}
+
+/**
+ * Builds a time a number of seconds after a fixed start, in GitHub's format.
+ * @param seconds The seconds after the start.
+ * @returns The time.
+ */
+function stamp(seconds: number): string {
+  return new Date(Date.parse('2026-11-20T10:00:00Z') + seconds * 1000)
+    .toISOString()
+    .replace('.000', '');
+}
+
+/**
+ * Builds a fake GitHub that answers the issues list from a list it holds, oldest change first, from `since` on.
+ * @param issues The issues it holds; a test may change them between polls.
+ * @returns The fetcher.
+ */
+function listing(issues: ReturnType<typeof issueAt>[]): Fetcher {
+  return async (url) => {
+    if (new URL(url).pathname.endsWith('/issues/comments')) return noComments();
+    const query = new URL(url).searchParams;
+    const since = Date.parse(query.get('since') ?? '1970-01-01T00:00:00Z');
+    const page = Number(query.get('page'));
+    const sorted = issues
+      .filter((issue) => Date.parse(issue.updated_at) >= since)
+      .toSorted((left, right) => Date.parse(left.updated_at) - Date.parse(right.updated_at));
+    return answer(200, sorted.slice((page - 1) * pageSize, page * pageSize));
+  };
+}
+
+/**
+ * Polls a feeder until it is complete, changing the source after the first poll.
+ * @param fetch The fake GitHub.
+ * @param change What changes upstream after the first poll.
+ * @returns The issue numbers read and whether the sweep completed within the bound.
+ */
+async function sweep(fetch: Fetcher, change: () => void = () => undefined) {
+  const feeder = githubFeeder({
+    options: { repos: [repo] },
+    environment: { GITHUB_TOKEN: new Secret('ghp_token') },
+    fetch,
+  });
+  const seen = new Set<string>();
+  let at: FeedPosition | null = null;
+  for (let poll = 0; poll < 100; poll += 1) {
+    const result = await feeder.poll(at, signal);
+    if (!result.ok) throw new Error(result.error.code);
+    for (const item of result.value.items) seen.add(item.upstreamId);
+    if (poll === 0) change();
+    if (result.value.complete) return { seen, complete: true };
+    at = result.value.next;
+  }
+  return { seen, complete: false };
+}
+
+const sinceAfterSweep = new Date(
+  Date.parse('2020-03-07T10:14:54Z') - overlapMilliseconds,
+).toISOString();
+
+describe('githubFeeder', () => {
+  test('maps the captured page to feed items, dropping pull requests', async () => {
+    const { feeder } = feederWith([await fixture('issues'), noComments()]);
+    const result = await feeder.poll(null, signal);
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.items).toEqual([
+      {
+        upstreamId: 'octocat/Hello-World#596',
+        version: '2020-02-19T16:20:02Z',
+        author: { id: '1000001', email: undefined },
+        title: 'The greeting is missing a comma',
+        body: 'Seen on the main page today.\n\nSteps: open the readme.',
+        labels: ['edgar'],
+        url: 'https://github.com/octocat/Hello-World/issues/596',
+        state: 'open',
+      },
+      expect.objectContaining({ upstreamId: 'octocat/Hello-World#566', labels: [] }),
+    ]);
+  });
+
+  test('asks for every state, oldest change first, one bounded page, with the label', async () => {
+    const { feeder, sent } = feederWith([await fixture('issues'), noComments()]);
+    await feeder.poll(null, signal);
+    const url = new URL(sent[0]?.url ?? '');
+    expect(url.pathname).toBe('/repos/octocat/Hello-World/issues');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      state: 'all',
+      sort: 'updated',
+      direction: 'asc',
+      per_page: String(pageSize),
+      page: '1',
+      labels: 'edgar',
+    });
+  });
+
+  test('ends the sweep on a short page and re-covers a two minute overlap next time', async () => {
+    const { feeder } = feederWith([await fixture('issues'), noComments()]);
+    const result = await feeder.poll(null, signal);
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.complete).toBe(true);
+    expect(JSON.parse(result.value.next)).toEqual({
+      turn: 0,
+      repos: [
+        {
+          repo,
+          since: sinceAfterSweep,
+          newest: null,
+          page: 1,
+          etag: null,
+          comments: sinceAfterSweep,
+        },
+      ],
+    });
+  });
+
+  test('keeps the ETag of an unchanged query, sends it, and reads a 304 as an empty complete page', async () => {
+    const { feeder, sent } = feederWith([
+      await fixture('issues'),
+      noComments(),
+      await fixture('unchanged'),
+      noComments(),
+    ]);
+    const at = position({
+      turn: 0,
+      repos: [{ repo, since: sinceAfterSweep, newest: null, page: 1, etag: null }],
+    });
+    const first = await feeder.poll(at, signal);
+    if (!first.ok) throw new Error(first.error.code);
+    const etag = (await captured('issues')).headers.etag;
+    expect(JSON.parse(first.value.next)).toMatchObject({
+      repos: [{ since: sinceAfterSweep, etag }],
+    });
+    const second = await feeder.poll(first.value.next, signal);
+    expect(sent[2]?.headers.get('if-none-match')).toBe(etag ?? 'missing');
+    expect(new URL(sent[2]?.url ?? '').searchParams.get('since')).toBe(sinceAfterSweep);
+    expect(second).toMatchObject({ ok: true, value: { items: [], complete: true } });
+  });
+
+  test('drops an ETag too long to keep in the position', async () => {
+    const found = await captured('issues');
+    const long = answer(200, found.body, {
+      ...found.headers,
+      etag: `"${'a'.repeat(maximumEtag)}"`,
+    });
+    const { feeder } = feederWith([long, noComments()]);
+    const at = position({
+      turn: 0,
+      repos: [{ repo, since: sinceAfterSweep, newest: null, page: 1, etag: null }],
+    });
+    const result = await feeder.poll(at, signal);
+    if (!result.ok) throw new Error(result.error.code);
+    expect(JSON.parse(result.value.next)).toMatchObject({ repos: [{ etag: null }] });
+  });
+
+  test("pages on through a full page that shares the sweep's one timestamp", async () => {
+    const one = (await captured('issues')).body;
+    const base = z.array(z.looseObject({})).parse(one)[2];
+    const issues = Array.from({ length: pageSize }, (_, index) => ({ ...base, number: index + 1 }));
+    const { feeder } = feederWith([answer(200, issues)]);
+    const at = position({
+      turn: 0,
+      repos: [{ repo, since: '2020-02-19T16:20:02Z', newest: null, page: 1, etag: null }],
+    });
+    const result = await feeder.poll(at, signal);
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.complete).toBe(false);
+    expect(JSON.parse(result.value.next)).toMatchObject({
+      turn: 0,
+      repos: [{ page: 2, newest: '2020-02-19T16:20:02Z' }],
+    });
+  });
+
+  test('returns every issue when one changes between two polls and shifts the later pages', async () => {
+    const issues = Array.from({ length: 60 }, (_, index) => issueAt(index + 1, stamp(index)));
+    const result = await sweep(listing(issues), () => {
+      issues[0] = issueAt(1, stamp(600));
+    });
+    expect(result.complete).toBe(true);
+    expect(result.seen.size).toBe(60);
+  });
+
+  test('completes a burst of more than a thousand changes within the overlap', async () => {
+    const issues = Array.from({ length: 1200 }, (_, index) =>
+      issueAt(index + 1, stamp(Math.floor(index / 10))),
+    );
+    const result = await sweep(listing(issues));
+    expect(result.complete).toBe(true);
+    expect(result.seen.size).toBe(1200);
+  });
+
+  test('advances through a burst of pages that share one timestamp', async () => {
+    const issues = Array.from({ length: 120 }, (_, index) => issueAt(index + 1, stamp(0)));
+    const result = await sweep(listing(issues));
+    expect(result.complete).toBe(true);
+    expect(result.seen.size).toBe(120);
+  });
+
+  test('visits the repositories in turn and is complete after the last one', async () => {
+    const { feeder, sent } = feederWith(
+      [await fixture('issues'), noComments(), answer(200, []), noComments()],
+      [repo, 'octocat/Spoon-Knife'],
+    );
+    const first = await feeder.poll(null, signal);
+    if (!first.ok) throw new Error(first.error.code);
+    const second = await feeder.poll(first.value.next, signal);
+    expect([first.value.complete, second.ok && second.value.complete]).toEqual([false, true]);
+    expect(new URL(sent[2]?.url ?? '').pathname).toBe('/repos/octocat/Spoon-Knife/issues');
+  });
+
+  test('returns an empty complete page without calling GitHub when no repository is configured', async () => {
+    const { feeder, sent } = feederWith([], []);
+    expect(await feeder.poll(null, signal)).toMatchObject({
+      ok: true,
+      value: { items: [], complete: true },
+    });
+    expect(sent).toHaveLength(0);
+  });
+
+  test.each([
+    ['text that is not JSON', 'not json'],
+    ['an unknown field', JSON.stringify({ turn: 0, repos: [], extra: true })],
+    [
+      'a repository of dots',
+      JSON.stringify({
+        turn: 0,
+        repos: [{ repo: 'octocat/..', since: null, newest: null, page: 1, etag: null }],
+      }),
+    ],
+  ])('refuses a position holding %s without calling GitHub', async (_case, text) => {
+    const { feeder, sent } = feederWith([]);
+    expect(await feeder.poll(feedPosition.parse(text), signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_position_invalid', progress: 'not_sent' },
+    });
+    expect(sent).toHaveLength(0);
+  });
+
+  test('flags only the issue assigned to the token account, reading that account once', async () => {
+    const assigned = { ...issueAt(7, stamp(0)), assignees: [{ id: 42 }] };
+    const other = { ...issueAt(8, stamp(1)), assignees: [{ id: 99 }] };
+    const { feeder, sent } = feederWith([
+      answer(200, [assigned, other]),
+      answer(200, { id: 42 }),
+      noComments(),
+      answer(200, [assigned]),
+      noComments(),
+    ]);
+    const first = await feeder.poll(null, signal);
+    const second = await feeder.poll(null, signal);
+    if (!first.ok || !second.ok) throw new Error('poll failed');
+    expect(
+      first.value.items.map((item) => [String(item.upstreamId), item.assignedToEdgar]),
+    ).toEqual([
+      [`${repo}#7`, true],
+      [`${repo}#8`, undefined],
+    ]);
+    expect(second.value.items[0]?.assignedToEdgar).toBe(true);
+    expect(sent.filter((request) => request.url.endsWith('/user'))).toHaveLength(1);
+  });
+
+  test("flags an issue assigned to the App's bot when the mount signs in as a GitHub App", async () => {
+    const { privateKey } = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+    });
+    const fake = replay([
+      answer(201, { token: 'ghs_app', expires_at: '2099-01-01T00:00:00Z' }),
+      answer(200, [{ ...issueAt(7, stamp(0)), assignees: [{ id: 77 }] }]),
+      answer(200, { id: 123456, slug: 'edgar-app' }),
+      answer(200, { id: 77, login: 'edgar-app[bot]' }),
+      noComments(),
+    ]);
+    const environment = {
+      GITHUB_APP_ID: '123456',
+      GITHUB_APP_INSTALLATION_ID: '42',
+      GITHUB_APP_PRIVATE_KEY: new Secret(privateKey),
+    };
+    const feeder = githubFeeder({ options: { repos: [repo] }, environment, fetch: fake.fetch });
+    const result = await feeder.poll(null, signal);
+    expect(result.ok && result.value.items[0]?.assignedToEdgar).toBe(true);
+    expect(fake.sent.map((request) => new URL(request.url).pathname).slice(2, 4)).toEqual([
+      '/app',
+      '/users/edgar-app%5Bbot%5D',
+    ]);
+  });
+
+  test('reads no account when no issue on the page is assigned', async () => {
+    const { feeder, sent } = feederWith([answer(200, [issueAt(9, stamp(0))]), noComments()]);
+    const result = await feeder.poll(null, signal);
+    expect(result.ok && result.value.items[0]?.assignedToEdgar).toBe(undefined);
+    expect(sent.some((request) => request.url.endsWith('/user'))).toBe(false);
+  });
+
+  test('reads the comments on issues and pull requests once the issues are swept, from where the sweep re-covers', async () => {
+    const onPull = {
+      id: 7001,
+      html_url: `https://github.com/${repo}/pull/3#issuecomment-7001`,
+      issue_url: `https://api.github.com/repos/${repo}/issues/3`,
+      body: '@edgar rename the flag',
+      user: { id: 583231 },
+      created_at: '2020-03-08T09:00:00Z',
+      updated_at: '2020-03-08T09:00:00Z',
+    };
+    const comments = (await captured('comments')).body;
+    const listed = z.array(z.unknown()).parse(comments).concat([onPull]);
+    const { feeder, sent } = feederWith([await fixture('issues'), answer(200, listed)]);
+    const result = await feeder.poll(null, signal);
+    if (!result.ok) throw new Error(result.error.code);
+    const url = new URL(sent[1]?.url ?? '');
+    expect([url.pathname, url.searchParams.get('since')]).toEqual([
+      `/repos/${repo}/issues/comments`,
+      sinceAfterSweep,
+    ]);
+    expect(result.value.comments).toEqual([
+      {
+        commentId: '596070844',
+        on: `${repo}#566`,
+        onUrl: `https://github.com/${repo}/issues/566`,
+        author: { id: '1000001', email: undefined },
+        body: 'Thanks, this helped.',
+        url: `https://github.com/${repo}/issues/566#issuecomment-596070844`,
+        createdAt: '2020-03-07T10:13:59Z',
+        source: 'card',
+      },
+      expect.objectContaining({ commentId: '7001', on: `${repo}#3`, source: 'pull' }),
+    ]);
+    expect(JSON.parse(result.value.next)).toMatchObject({
+      repos: [
+        {
+          comments: new Date(
+            Date.parse('2020-03-08T09:00:00Z') - overlapMilliseconds,
+          ).toISOString(),
+        },
+      ],
+    });
+  });
+
+  test('stays on a repository while its comments fill a page', async () => {
+    const full = Array.from({ length: commentPageSize }, (_, index) => ({
+      id: index + 1,
+      html_url: `https://github.com/${repo}/issues/1#issuecomment-${index + 1}`,
+      issue_url: `https://api.github.com/repos/${repo}/issues/1`,
+      body: 'ok',
+      user: null,
+      created_at: stamp(index),
+      updated_at: stamp(index),
+    }));
+    const { feeder } = feederWith(
+      [answer(200, []), answer(200, full)],
+      [repo, 'octocat/Spoon-Knife'],
+    );
+    const result = await feeder.poll(null, signal);
+    if (!result.ok) throw new Error(result.error.code);
+    expect([result.value.complete, JSON.parse(result.value.next)]).toMatchObject([
+      false,
+      { turn: 0, repos: [{ comments: stamp(commentPageSize - 1) }, expect.anything()] },
+    ]);
+  });
+
+  test('maps a page of the wrong shape to a bad answer', async () => {
+    const { feeder } = feederWith([answer(200, { message: 'not a list' })]);
+    expect(await feeder.poll(null, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_bad_answer' },
+    });
+  });
+
+  test('passes a vendor failure through', async () => {
+    const { feeder } = feederWith([await fixture('errors/limited')]);
+    expect(await feeder.poll(null, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_rate_limited' },
+    });
+  });
+});

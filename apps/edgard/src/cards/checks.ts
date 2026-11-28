@@ -1,0 +1,260 @@
+import type { CardPorts, CheckExit, SlotFacts } from '@edgar/agents';
+import {
+  err,
+  fromPromise,
+  describeThrown,
+  inside,
+  ok,
+  problem,
+  runId,
+  sessionId,
+  type Problem,
+  type Result,
+} from '@edgar/core';
+import {
+  enforceable,
+  redactor,
+  sessionUnit,
+  stopUnit,
+  type HostFacts,
+  type UnitLimits,
+  registryEnvironment,
+  slotTrust,
+  toolchainFolder,
+} from '@edgar/runtime';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+import { errors } from '../error';
+import type { Logger } from '../process/logger';
+import type { HostEffects } from '../sessions/host';
+import { diffOf, readInside, recordChanges, type CheckoutContext } from './checkout';
+
+/** What project checks run with: the session root and PATH, the registry tunnel's URL, the Go module cache, the folder of the project caches, the host's write, run and capture effects, the credential values a failed check's output is redacted of, the host's facts, the checkout, and the logger. */
+export interface ChecksContext {
+  readonly sessionRoot: string;
+  readonly searchPath: string;
+  readonly registryProxyUrl: string;
+  readonly goModCache?: string | undefined;
+  readonly projectCaches?: string | undefined;
+  readonly effects: Pick<HostEffects, 'write' | 'run' | 'capture'>;
+  readonly secrets: readonly string[];
+  readonly facts: () => Promise<HostFacts>;
+  readonly checkout: CheckoutContext;
+  readonly logger: Logger;
+}
+
+/** What a project command's unit runs with: the checks context without the checkout. */
+export type UnitContext = Omit<ChecksContext, 'checkout'>;
+
+/** One project command for a unit: its name and shell line, the checkout it runs on, its project, and whether it is a setup step, which reads the checkout and writes the project's cache, where a check writes the checkout and reads the cache. */
+export interface UnitCommand {
+  readonly name: string;
+  readonly run: string;
+  readonly folder: string;
+  readonly project: string;
+  readonly setup: boolean;
+}
+
+/** What one check's unit may use: an hour, like a CI job, within the session caps. */
+const checkLimits: UnitLimits = {
+  memoryMaxBytes: 6 * 1024 ** 3,
+  tasksMax: 1024,
+  runtimeMaxSeconds: 3600,
+};
+
+/** The launcher's exit when every agent user is busy. */
+const busyExit = 75;
+
+/** The launcher's exit when it refuses its arguments or the host setup. */
+const refusedExit = 64;
+
+/** The most lines of a failed check's output a run keeps, from its end. */
+const keptLines = 60;
+
+/** The most bytes of a failed check's output a run keeps, from its end. */
+const keptBytes = 8 * 1024;
+
+/** Test files by their folder or their name, as the common runners find them. */
+const testPath =
+  /(^|\/)(tests?|__tests__|specs?)\/|(^|\/)(test_[^/]+|[^/]+[._-](test|spec)s?\.[^/.]+)$/;
+
+/**
+ * Resolves once the signal fires, or at once when it already has.
+ * @param signal The step's signal.
+ * @returns A promise of "aborted".
+ */
+function fired(signal: AbortSignal): Promise<'aborted'> {
+  return new Promise((resolve) => {
+    if (signal.aborted) resolve('aborted');
+    signal.addEventListener('abort', () => resolve('aborted'), { once: true });
+  });
+}
+
+/**
+ * Keeps the end of a failed check's output: redacted of the credential values and every key shape the transcripts are, then its last 60 lines, cut to its last 8 KiB at a character boundary.
+ * @param output The check's combined output.
+ * @param secrets The credential values.
+ * @returns The redacted end of the output.
+ */
+export function outputTail(output: string, secrets: readonly string[]): string {
+  const redacted = redactor(secrets)(output);
+  const lines = (typeof redacted === 'string' ? redacted : '').trimEnd().split('\n');
+  const bytes = Buffer.from(lines.slice(-keptLines).join('\n'), 'utf8');
+  let start = Math.max(0, bytes.length - keptBytes);
+  while (start < bytes.length && ((bytes[start] ?? 0) & 0xc0) === 0x80) start += 1;
+  return bytes.subarray(start).toString('utf8');
+}
+
+/**
+ * Runs one project command in a session unit on a checkout, through the launcher, with no model token and network only through the registry tunnel, and the project's cache folder as EDGAR_PROJECT_CACHE when there is one; an aborted step stops the unit, and a command that fails keeps the redacted end of its output.
+ * shortcut: a command that exits 64 or 75 itself reads as a refused launch or a busy pool.
+ * @param context The session root, the effects and the host's facts.
+ * @param command The command, its checkout and its project.
+ * @param signal Stops the command.
+ * @returns How the command ended, or why it could not run.
+ */
+export async function runInUnit(
+  context: UnitContext,
+  command: UnitCommand,
+  signal: AbortSignal,
+): Promise<Result<CheckExit, Problem>> {
+  const { folder } = command;
+  const cache =
+    context.projectCaches === undefined ? undefined : join(context.projectCaches, command.project);
+  const environment = {
+    PATH: `${toolchainFolder(folder)}:${context.searchPath}`,
+    HOME: join(folder, '.git', 'edgar-home'),
+    LANG: 'C.UTF-8',
+    TZ: 'UTC',
+    EDGAR_AUTOMATED: '1',
+    ...slotTrust(folder),
+    ...registryEnvironment(context.registryProxyUrl, context.goModCache),
+    ...(cache === undefined ? {} : { EDGAR_PROJECT_CACHE: cache }),
+  };
+  const unit = sessionUnit(
+    {
+      sessionId: sessionId.parse(crypto.randomUUID()),
+      slot: folder,
+      ...(command.setup && cache !== undefined ? { cache } : {}),
+      sessionRoot: context.sessionRoot,
+      access: command.setup ? 'read-only' : 'read-write',
+      limits: checkLimits,
+      environment,
+      command: ['/bin/sh', '-c', command.run],
+    },
+    enforceable(await context.facts()),
+  );
+  if (!unit.ok) return unit;
+  const { path, text } = unit.value.environmentFile;
+  const written = context.effects.write(path, text);
+  if (!written.ok)
+    return err(
+      problem(errors, 'error_session_environment_unwritable', { path, reason: written.error }),
+    );
+  const ran = await Promise.race([context.effects.capture(unit.value.argv), fired(signal)]);
+  if (ran === 'aborted') {
+    await stopUnit(context.effects.run, unit.value.name);
+    return ok({ exitCode: null, timedOut: true });
+  }
+  const { code, output } = ran;
+  if (code === busyExit) return err(problem(errors, 'error_check_busy', { check: command.name }));
+  if (code === refusedExit)
+    return err(problem(errors, 'error_check_refused', { check: command.name }));
+  const tail = code === 0 ? '' : outputTail(output, context.secrets);
+  return ok({ exitCode: code, timedOut: false, ...(tail === '' ? {} : { output: tail }) });
+}
+
+/**
+ * Finds the repository and project of the run a slot belongs to, from the slot's folder name.
+ * @param checkout The checkout context.
+ * @param path The slot.
+ * @returns The run, its repository and its project, or why the slot is not a run's.
+ */
+async function targetOf(checkout: CheckoutContext, path: string) {
+  const run = runId.safeParse(basename(path));
+  if (!run.success) return err(problem(errors, 'error_checkout_path_refused', { path }));
+  const found = await checkout.repositoryOf(run.data);
+  return found.ok ? ok({ ...found.value, run: run.data }) : found;
+}
+
+/**
+ * Builds the port that runs project checks in session units on the slot; the first check of each verify records the changed paths first, so files a check writes are never committed.
+ * @param context The checks context.
+ * @returns The port.
+ */
+export function checksOf(context: ChecksContext): CardPorts['checks'] {
+  return (slot) => {
+    let recording: Promise<Result<void, Problem>> | undefined;
+    let target: ReturnType<typeof targetOf> | undefined;
+    return async (check, signal) => {
+      recording ??= recordChanges(context.checkout, slot);
+      const recorded = await recording;
+      if (!recorded.ok) return recorded;
+      target ??= targetOf(context.checkout, slot.path);
+      const found = await target;
+      if (!found.ok) return found;
+      const command = { ...check, folder: slot.path, project: found.value.project, setup: false };
+      const exit = await runInUnit(context, command, signal);
+      context.logger.log('info', 'check finished', {
+        check: check.name,
+        code: exit.ok ? exit.value.exitCode : exit.error.code,
+      });
+      return exit;
+    };
+  };
+}
+
+/**
+ * Copies the change's test files, as the slot holds them, into a copy of the base commit; deleted test files stay as the base has them.
+ * shortcut: test files are told by path (a tests folder, or a test or spec name); a project whose tests live elsewhere proves on base without them.
+ * @param context The checks context.
+ * @param slot The slot.
+ * @param copy The base copy's folder.
+ * @returns Nothing, or why a file could not be read or copied.
+ */
+async function copyTests(
+  context: ChecksContext,
+  slot: SlotFacts,
+  copy: string,
+): Promise<Result<void, Problem>> {
+  const diff = await diffOf(context.checkout.git, slot);
+  if (!diff.ok) return diff;
+  for (const { path } of diff.value.files.filter((file) => testPath.test(file.path))) {
+    const bytes = await readInside(slot.path, path);
+    if (!bytes.ok) return bytes;
+    if (bytes.value === null || !inside(copy, path)) continue;
+    const target = join(copy, path);
+    const contents = bytes.value;
+    const copied = await fromPromise(async () => {
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, contents);
+    }, describeThrown);
+    if (!copied.ok)
+      return err(problem(errors, 'error_checkout_unreadable', { path, reason: copied.error }));
+  }
+  return ok(undefined);
+}
+
+/**
+ * Builds the port that runs one test against the base commit's code with the change's test files kept: a copy of the base is made from the mirror as a slot of its own and readied like one, the tests are copied in, the test runs there in a session unit, and the copy is removed.
+ * shortcut: a worker that dies mid-proof leaves the copy in the slots folder until it is cleaned by hand.
+ * @param context The checks context.
+ * @returns The port.
+ */
+export function onBaseOf(context: ChecksContext): CardPorts['onBase'] {
+  return async (slot, test, signal) => {
+    const found = await targetOf(context.checkout, slot.path);
+    if (!found.ok) return found;
+    const { repository, project } = found.value;
+    const copyId = runId.parse(crypto.randomUUID());
+    const made = await context.checkout.slots.create(copyId, repository, slot.base);
+    if (!made.ok) return made;
+    const copy = made.value.path;
+    await context.checkout.prepare?.(copy, project, signal);
+    const copied = await copyTests(context, slot, copy);
+    const command = { ...test, folder: copy, project, setup: false };
+    const exit = copied.ok ? await runInUnit(context, command, signal) : copied;
+    await context.checkout.slots.remove(copyId);
+    return exit;
+  };
+}

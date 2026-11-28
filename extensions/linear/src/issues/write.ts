@@ -1,0 +1,299 @@
+import {
+  err,
+  marker,
+  ok,
+  problem,
+  type OwedWrite,
+  type ProviderError,
+  type Result,
+  type Tracker,
+} from '@edgar/core';
+import { z } from 'zod';
+import { badAnswer, notSent } from '../client/mapping';
+import { errors } from '../error';
+import { ask, labelNames, readBack, recordId, type Ask, type LinearTrackerContext } from './find';
+
+type Written = Result<{ readonly remoteId: string }, ProviderError>;
+
+const commentMutation = `mutation Comment($input: CommentCreateInput!) {
+  commentCreate(input: $input) { success comment { id } }
+}`;
+
+const reactionMutation = `mutation React($input: ReactionCreateInput!) {
+  reactionCreate(input: $input) { success reaction { id } }
+}`;
+
+const viewerQuery = `query Viewer { viewer { id } }`;
+
+const updateMutation = `mutation Update($id: String!, $input: IssueUpdateInput!) {
+  issueUpdate(id: $id, input: $input) { success }
+}`;
+
+const statesQuery = `query States($id: String!, $name: String!) {
+  issue(id: $id) { team { states(first: 2, filter: { name: { eqIgnoreCase: $name } }) { nodes { id } } } }
+}`;
+
+const labelsQuery = `query Labels($id: String!, $names: [String!]!) {
+  issue(id: $id) { team { labels(first: 100, filter: { name: { in: $names } }) { nodes { id name } } } }
+  issueLabels(first: 100, filter: { name: { in: $names }, team: { null: true } }) { nodes { id name } }
+}`;
+
+const Created = z.object({
+  commentCreate: z.object({
+    success: z.literal(true),
+    comment: z.object({ id: z.string().max(100) }),
+  }),
+});
+
+const Reacted = z.object({
+  reactionCreate: z.object({
+    success: z.literal(true),
+    reaction: z.object({ id: z.string().max(100) }),
+  }),
+});
+
+const Updated = z.object({ issueUpdate: z.object({ success: z.literal(true) }) });
+
+const Viewer = z.object({ viewer: z.object({ id: z.string().min(1).max(100) }) });
+
+const Nodes = z.object({ nodes: z.array(z.object({ id: z.string().max(100) })).max(2) });
+
+const States = z.object({ issue: z.object({ team: z.object({ states: Nodes }) }) });
+
+const Named = z.object({
+  nodes: z.array(z.object({ id: z.string().max(100), name: z.string().max(200) })).max(100),
+});
+
+const LabelIds = z.object({
+  issue: z.object({ team: z.object({ labels: Named }) }),
+  issueLabels: Named,
+});
+
+/**
+ * Sends one document about a write and parses its answer.
+ * @param context The key and the fetcher.
+ * @param write The owed write.
+ * @param request The document, the operation and the answer's schema.
+ * @param signal Cancels the call.
+ * @returns The parsed data, or the classified failure.
+ */
+async function send<T>(
+  context: LinearTrackerContext,
+  write: OwedWrite,
+  request: Ask & { readonly schema: z.ZodType<T> },
+  signal: AbortSignal,
+): Promise<Result<T, ProviderError>> {
+  const data = await ask(context, write, request, signal);
+  if (!data.ok) return data;
+  const parsed = request.schema.safeParse(data.value);
+  if (parsed.success) return ok(parsed.data);
+  const call = { operation: request.operation, target: write.target, read: request.read };
+  return err(badAnswer(call, parsed.error.issues));
+}
+
+/**
+ * Posts a comment once, under a record id derived from the operation id, ending with the marker; a reply goes under the comment it answers, as a thread.
+ * @param context The key and the fetcher.
+ * @param write The owed write.
+ * @param signal Cancels the call.
+ * @returns The comment id, or the failure.
+ */
+async function comment(
+  context: LinearTrackerContext,
+  write: OwedWrite,
+  signal: AbortSignal,
+): Promise<Written> {
+  const input = {
+    id: recordId(write.operationId),
+    issueId: write.target,
+    body: `${write.desired}\n\n${marker(write.operationId)}`,
+    ...(write.parentId === undefined ? {} : { parentId: write.parentId }),
+  };
+  const operation = 'comment.create';
+  const query = commentMutation;
+  const created = await send(
+    context,
+    write,
+    { query, variables: { input }, operation, read: false, schema: Created },
+    signal,
+  );
+  return created.ok ? ok({ remoteId: created.value.commentCreate.comment.id }) : created;
+}
+
+/**
+ * Adds the "eyes" reaction once, under a record id derived from the operation id.
+ * @param context The key and the fetcher.
+ * @param write The owed write.
+ * @param signal Cancels the call.
+ * @returns The reaction id, or the failure.
+ */
+async function react(
+  context: LinearTrackerContext,
+  write: OwedWrite,
+  signal: AbortSignal,
+): Promise<Written> {
+  const input = { id: recordId(write.operationId), issueId: write.target, emoji: 'eyes' };
+  const operation = 'reaction.create';
+  const query = reactionMutation;
+  const created = await send(
+    context,
+    write,
+    { query, variables: { input }, operation, read: false, schema: Reacted },
+    signal,
+  );
+  return created.ok ? ok({ remoteId: created.value.reactionCreate.reaction.id }) : created;
+}
+
+/**
+ * Updates the card's fields once.
+ * @param context The key and the fetcher.
+ * @param write The owed write.
+ * @param input The fields to set.
+ * @param signal Cancels the call.
+ * @returns The card id, or the failure.
+ */
+async function update(
+  context: LinearTrackerContext,
+  write: OwedWrite,
+  input: Readonly<Record<string, unknown>>,
+  signal: AbortSignal,
+): Promise<Written> {
+  const variables = { id: write.target, input };
+  const operation = 'issue.update';
+  const updated = await send(
+    context,
+    write,
+    { query: updateMutation, variables, operation, read: false, schema: Updated },
+    signal,
+  );
+  return updated.ok ? ok({ remoteId: write.target }) : updated;
+}
+
+/**
+ * Moves the card to the team's state with the desired name.
+ * @param context The key and the fetcher.
+ * @param write The owed write; `desired` is the state name.
+ * @param signal Cancels the call.
+ * @returns The card id, or the failure; an unknown name is `error_linear_state_unknown`.
+ */
+async function setStatus(
+  context: LinearTrackerContext,
+  write: OwedWrite,
+  signal: AbortSignal,
+): Promise<Written> {
+  const variables = { id: write.target, name: write.desired };
+  const found = await send(
+    context,
+    write,
+    { query: statesQuery, variables, operation: 'states.list', read: true, schema: States },
+    signal,
+  );
+  if (!found.ok) return found;
+  const state = found.value.issue.team.states.nodes[0];
+  if (state !== undefined) return update(context, write, { stateId: state.id }, signal);
+  const missing = problem(errors, 'error_linear_state_unknown', {
+    target: write.target,
+    state: write.desired,
+  });
+  return err(notSent(missing, { operation: 'issue.update', target: write.target, read: false }));
+}
+
+/**
+ * Sets the card's labels to exactly the desired names, from its team's labels and the workspace's.
+ * @param context The key and the fetcher.
+ * @param write The owed write; `desired` is a JSON array of label names.
+ * @param signal Cancels the call.
+ * @returns The card id, or the failure; an unknown name is `error_linear_label_unknown`.
+ */
+async function setLabels(
+  context: LinearTrackerContext,
+  write: OwedWrite,
+  signal: AbortSignal,
+): Promise<Written> {
+  const names = labelNames(write);
+  if (!names.ok) return names;
+  const variables = { id: write.target, names: names.value };
+  const found = await send(
+    context,
+    write,
+    { query: labelsQuery, variables, operation: 'labels.list', read: true, schema: LabelIds },
+    signal,
+  );
+  if (!found.ok) return found;
+  const known = [...found.value.issue.team.labels.nodes, ...found.value.issueLabels.nodes];
+  const ids = new Map(known.map((label) => [label.name, label.id]));
+  const missing = names.value.find((name) => !ids.has(name));
+  if (missing !== undefined) {
+    const unknown = problem(errors, 'error_linear_label_unknown', {
+      label: missing,
+      target: write.target,
+    });
+    return err(notSent(unknown, { operation: 'issue.update', target: write.target, read: false }));
+  }
+  return update(
+    context,
+    write,
+    { labelIds: names.value.map((name) => ids.get(name) ?? name) },
+    signal,
+  );
+}
+
+/**
+ * Assigns the card to the API key's own user, the only assignee Edgar ever sets.
+ * @param context The key and the fetcher.
+ * @param write The owed write; `desired` is "self".
+ * @param signal Cancels the call.
+ * @returns The card id, or the failure; any other desired value is `error_linear_desired_invalid`.
+ */
+async function assign(
+  context: LinearTrackerContext,
+  write: OwedWrite,
+  signal: AbortSignal,
+): Promise<Written> {
+  if (write.desired !== 'self') {
+    const found = problem(errors, 'error_linear_desired_invalid', {
+      slot: write.slot,
+      target: write.target,
+    });
+    return err(notSent(found, { operation: 'issue.update', target: write.target, read: false }));
+  }
+  const viewer = await send(
+    context,
+    write,
+    { query: viewerQuery, variables: {}, operation: 'viewer.read', read: true, schema: Viewer },
+    signal,
+  );
+  if (!viewer.ok) return viewer;
+  return update(context, write, { assigneeId: viewer.value.viewer.id }, signal);
+}
+
+/**
+ * Delivers one owed write once; a create is never retried here.
+ * @param context The key and the fetcher.
+ * @param write The owed write.
+ * @param signal Cancels the call.
+ * @returns The id of what was written, or the failure.
+ */
+function deliver(
+  context: LinearTrackerContext,
+  write: OwedWrite,
+  signal: AbortSignal,
+): Promise<Written> {
+  if (write.slot === 'status') return setStatus(context, write, signal);
+  if (write.slot === 'labels') return setLabels(context, write, signal);
+  if (write.slot === 'reaction:seen') return react(context, write, signal);
+  if (write.slot === 'assignee') return assign(context, write, signal);
+  return comment(context, write, signal);
+}
+
+/**
+ * Builds the Linear tracker: comments, status, labels, the "seen" reaction and Edgar as the assignee, each read back on a lost answer.
+ * @param context The API key and the host's fetcher.
+ * @returns The tracker.
+ */
+export function linearTracker(context: LinearTrackerContext): Tracker {
+  return {
+    write: (write, signal) => deliver(context, write, signal),
+    find: (write, signal) => readBack(context, write, signal),
+  };
+}

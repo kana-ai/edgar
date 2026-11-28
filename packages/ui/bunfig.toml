@@ -1,0 +1,3 @@
+[test]
+preload = ["./tests/dom.ts", "./tests/setup.ts"]
+root = "./tests"

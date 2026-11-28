@@ -1,0 +1,59 @@
+import { describe, expect, test } from 'bun:test';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { USAGE_NOV_25 } from '#ui/screens/fixtures/index';
+import { DayPanel, HeldPanel } from '#ui/screens/usage/panels/usage-panels';
+import type { CostLine } from '#ui/screens/usage/types';
+
+const lines: readonly CostLine[] = Array.from({ length: 60 }, (_unused, i) => ({
+  ticket: `API-${i}`,
+  title: `Run ${i}`,
+  state: 'parked',
+  detail: 'Parked after Implement',
+  cents: 100,
+}));
+
+const day = {
+  key: '2026-11-25',
+  label: 'Nov 25',
+  long: 'Wednesday, Nov 25',
+  cents: 6000,
+  estimateCents: 0,
+};
+
+describe('usage side panels', () => {
+  test('more held runs than a page show one page and a pager that moves to the next', () => {
+    render(<HeldPanel lines={lines} onClose={() => undefined} />);
+    const panel = screen.getByRole('complementary', { name: 'Held by the daily limit' });
+    expect(within(panel).getAllByRole('listitem')).toHaveLength(20);
+    expect(within(panel).getByText('1–20 of 60 runs')).toBeInTheDocument();
+    expect(
+      within(panel).getByRole('navigation', { name: 'Pages of the panel’s runs' }),
+    ).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Next page' }));
+    expect(within(panel).getAllByRole('listitem')).toHaveLength(20);
+    expect(within(panel).getByText('21–40 of 60 runs')).toBeInTheDocument();
+    expect(within(panel).getByText('Run 20')).toBeInTheDocument();
+  });
+
+  test('more runs on a day than a page show one page, the day total of all, and a pager', () => {
+    render(<DayPanel day={day} lines={lines} onDay={() => undefined} onClose={() => undefined} />);
+    const panel = screen.getByRole('complementary', { name: 'Wednesday, Nov 25' });
+    expect(within(panel).getAllByRole('listitem')).toHaveLength(20);
+    expect(within(panel).getByText('60 rows, all settled')).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Next page' }));
+    expect(within(panel).getByText('21–40 of 60 runs')).toBeInTheDocument();
+  });
+
+  test('a short list keeps the pager on its one page, and an empty one shows none', () => {
+    render(
+      <DayPanel day={day} lines={USAGE_NOV_25} onDay={() => undefined} onClose={() => undefined} />,
+    );
+    expect(
+      screen.getByText(`1–${USAGE_NOV_25.length} of ${USAGE_NOV_25.length} runs`),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
+    render(<HeldPanel lines={[]} onClose={() => undefined} />);
+    const held = screen.getByRole('complementary', { name: 'Held by the daily limit' });
+    expect(within(held).queryByRole('button', { name: 'Next page' })).toBeNull();
+  });
+});

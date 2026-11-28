@@ -1,0 +1,167 @@
+#!/bin/bash
+# Starts one Edgar session as a transient systemd unit. It runs as root through sudo and
+# builds every unit property itself, so the caller passes checked values, never properties.
+# Each session runs as a free user of the agent pool, held by a lock for the unit's whole
+# life, and only that user is granted the slot. A setup step also gets --cache: its project's
+# folder under CACHE_ROOT, the one extra path it may write.
+# Usage: edgar-session-run <session-id> <ro|rw> <slot> <memory-max-bytes> <tasks-max> <runtime-max-seconds> [--cache <folder>] -- <command...>
+#        edgar-session-run stop <session-id>
+set -euo pipefail
+
+readonly config=/etc/edgar-sessions.conf
+readonly private_root=/run/edgar-sessions
+readonly uuid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+
+refuse() {
+  printf 'edgar-session-run: %s\n' "$1" >&2
+  exit 64
+}
+
+setting() {
+  local line value=''
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line == "$1="* ]]; then value=${line#"$1="}; fi
+  done <"$config"
+  [[ -n $value ]] || refuse "$1 is not set in $config"
+  printf '%s' "$value"
+}
+
+limit() {
+  [[ $3 =~ ^[1-9][0-9]{0,17}$ ]] || refuse "the cap of $1 in $config is not a positive whole number"
+  [[ $2 =~ ^[1-9][0-9]{0,17}$ ]] || refuse "$1 is not a positive whole number"
+  (($2 <= $3)) || refuse "$1 is above its cap of $3"
+}
+
+owned_private() {
+  local owner mode
+  [[ -f $1 && ! -L $1 ]] || refuse "$2 is not a regular file"
+  read -r owner mode < <(stat -c '%u %a' -- "$1") || refuse "cannot read the owner of $2"
+  [[ $owner == "$3" && $mode == "$4" ]] || refuse "$2 must be owned by uid $3 with mode $4"
+}
+
+if [[ ${1:-} == stop ]]; then
+  (($# == 2)) || refuse 'usage: edgar-session-run stop <session-id>'
+  [[ $2 =~ $uuid ]] || refuse 'the session id is not a lowercase uuid'
+  unit=edgar-session-$2.service
+  # Waits until the unit is unloaded: a resume starts a unit of the same name right after.
+  systemctl kill --signal=SIGKILL -- "$unit" 2>/dev/null || :
+  for ((n = 0; n < 100; n++)); do
+    [[ $(systemctl show --property=LoadState --value -- "$unit") == not-found ]] && exit 0
+    systemctl reset-failed -- "$unit" 2>/dev/null || :
+    sleep 0.05
+  done
+  printf 'edgar-session-run: could not stop %s\n' "$unit" >&2
+  exit 1
+fi
+
+(($# >= 7)) || refuse 'usage: edgar-session-run <session-id> <ro|rw> <slot> <memory-max-bytes> <tasks-max> <runtime-max-seconds> [--cache <folder>] -- <command...>'
+id=$1 access=$2 slot=$3 memory=$4 tasks=$5 runtime=$6
+shift 6
+cache=''
+if [[ $1 == --cache ]]; then
+  (($# >= 3)) || refuse 'expected a folder after --cache'
+  cache=$2
+  shift 2
+fi
+[[ $1 == -- ]] || refuse 'expected -- before the command'
+shift 1
+(($# > 0)) || refuse 'there is no command'
+
+owned_private "$config" "$config" 0 644
+slot_root=$(setting SLOT_ROOT)
+session_root=$(setting SESSION_ROOT)
+memory_cap=$(setting MEMORY_MAX_BYTES_CAP)
+tasks_cap=$(setting TASKS_MAX_CAP)
+runtime_cap=$(setting RUNTIME_MAX_SECONDS_CAP)
+pool_size=$(setting AGENT_POOL_SIZE)
+user_prefix=$(setting AGENT_USER_PREFIX)
+[[ $pool_size =~ ^[1-9][0-9]{0,2}$ ]] || refuse "AGENT_POOL_SIZE in $config is not a number from 1 to 999"
+[[ $user_prefix =~ ^[a-z_][a-z0-9_-]*$ ]] || refuse "AGENT_USER_PREFIX in $config is not a plain user name prefix"
+
+[[ $id =~ $uuid ]] || refuse 'the session id is not a lowercase uuid'
+[[ $access == ro || $access == rw ]] || refuse 'access must be ro or rw'
+[[ $slot =~ ^/[A-Za-z0-9._/-]+$ ]] || refuse 'the slot is not a plain absolute path'
+[[ $(realpath -e -- "$slot" 2>/dev/null) == "$slot" ]] || refuse 'the slot does not exist or is not its own real path'
+[[ $slot == "$slot_root"/* ]] || refuse "the slot is not under $slot_root"
+git=$slot/.git
+home=$git/edgar-home
+[[ $(realpath -e -- "$home" 2>/dev/null) == "$home" ]] || refuse 'the slot has no real .git/edgar-home folder'
+if [[ -n $cache ]]; then
+  cache_root=$(setting CACHE_ROOT)
+  [[ $cache_root =~ ^/[A-Za-z0-9._/-]+$ && $(realpath -e -- "$cache_root" 2>/dev/null) == "$cache_root" ]] || refuse "CACHE_ROOT in $config is not its own real path"
+  [[ $cache =~ ^/[A-Za-z0-9._/-]+$ ]] || refuse 'the cache is not a plain absolute path'
+  [[ ${cache#"$cache_root"/projects/} =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || refuse "the cache is not a project folder under $cache_root/projects"
+  [[ -d $cache && $(realpath -e -- "$cache" 2>/dev/null) == "$cache" ]] || refuse 'the cache does not exist or is not its own real path'
+fi
+limit memory-max-bytes "$memory" "$memory_cap"
+limit tasks-max "$tasks" "$tasks_cap"
+limit runtime-max-seconds "$runtime" "$runtime_cap"
+
+[[ ${SUDO_UID:-} =~ ^[0-9]+$ ]] || refuse 'run it through sudo'
+env_file=$session_root/$id.env
+owned_private "$env_file" 'the environment file' "$SUDO_UID" 600
+install -d -m 700 -o root -g root -- "$private_root"
+
+for ((n = 1; n <= pool_size; n++)); do
+  id -u "$user_prefix$n" >/dev/null 2>&1 || refuse "the pool user $user_prefix$n does not exist"
+done
+agent=''
+for ((n = 1; n <= pool_size; n++)); do
+  exec {lock}>"$private_root/uid-$n.lock"
+  if flock -n "$lock" && ! pgrep -u "$user_prefix$n" >/dev/null; then
+    agent=$user_prefix$n
+    break
+  fi
+  exec {lock}>&-
+done
+if [[ -z $agent ]]; then
+  printf 'edgar-session-run: every agent user is busy; try again later\n' >&2
+  exit 75
+fi
+
+private=$private_root/$id.env
+trap 'rm -f -- "$private"' EXIT
+mv -T -- "$env_file" "$private"
+owned_private "$private" 'the environment file' "$SUDO_UID" 600
+
+acl=()
+for ((n = 1; n <= pool_size; n++)); do
+  if [[ $user_prefix$n != "$agent" ]]; then acl+=(-x "u:$user_prefix$n,d:u:$user_prefix$n"); fi
+done
+setfacl -R -P "${acl[@]}" -m "u:$agent:rwX,d:u:$agent:rwX" -- "$slot" || refuse "cannot grant the slot to $agent"
+if [[ -n $cache ]]; then
+  setfacl -R -P "${acl[@]}" -m "u:$agent:rwX,d:u:$agent:rwX" -- "$cache" || refuse "cannot grant the cache to $agent"
+fi
+
+if [[ $access == rw ]]; then
+  paths=(--property="ReadWritePaths=$slot" --property="ReadOnlyPaths=$git" --property="ReadWritePaths=$home")
+else
+  paths=(--property="ReadOnlyPaths=$slot" --property="ReadWritePaths=$home")
+fi
+if [[ -n $cache ]]; then paths+=(--property="ReadWritePaths=$cache"); fi
+
+code=0
+systemd-run \
+  --unit="edgar-session-$id" \
+  --slice=edgar-sessions.slice \
+  --collect \
+  --quiet \
+  --pipe \
+  --wait \
+  --working-directory="$slot" \
+  --property="User=$agent" \
+  --property=ProtectSystem=strict \
+  "${paths[@]}" \
+  --property=PrivateTmp=yes \
+  --property=ProtectHome=yes \
+  --property=ProtectProc=invisible \
+  --property=ProcSubset=pid \
+  --property=NoNewPrivileges=yes \
+  --property=IPAddressAllow=localhost \
+  --property=IPAddressDeny=any \
+  --property="MemoryMax=$memory" \
+  --property="TasksMax=$tasks" \
+  --property="RuntimeMaxSec=$runtime" \
+  --property="EnvironmentFile=$private" \
+  -- /usr/bin/env -- "$@" || code=$?
+exit "$code"

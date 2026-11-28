@@ -1,0 +1,24 @@
+import type { CommandGroup, CommandItem } from '@edgar/ui/navigation';
+import { PlayListIcon } from '@edgar/ui/icon';
+import { navGroups } from '@edgar/ui/screens';
+import type { RunHit } from '#web/library/services/shell';
+
+/**
+ * Builds the command menu's lists: the runs the search found, then every page; each item's id is the address it opens.
+ * @param runs The runs found for the typed text.
+ * @returns The groups, with no Runs group when none was found.
+ */
+export function commandGroupsOf(runs: readonly RunHit[]): readonly CommandGroup[] {
+  const pages: readonly CommandItem[] = navGroups({ waiting: 0 })
+    .flatMap((group) => group.items)
+    .map(({ href, label, icon }) => ({ id: href, label, icon }));
+  const found: readonly CommandItem[] = runs.map((run) => ({
+    id: `/runs/${encodeURIComponent(run.runId)}`,
+    label: run.title,
+    detail: run.ticket,
+    keywords: `${run.ticket} ${run.runId}`,
+    icon: PlayListIcon,
+  }));
+  const goTo = { label: 'Go to', items: pages };
+  return found.length === 0 ? [goTo] : [{ label: 'Runs', items: found }, goTo];
+}

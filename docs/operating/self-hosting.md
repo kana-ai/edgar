@@ -1,0 +1,271 @@
+# Self-hosting
+
+This page runs EDGAR on one Linux machine for a team. It uses a generic virtual machine behind an identity-aware proxy, such as Google Cloud's IAP, and two systemd services. The [self-hosting-vm example](../../examples/self-hosting-vm/README.md) holds a matching workspace.
+
+There is no installer yet. Each step below is done by hand.
+
+## What runs where
+
+| Part                                   | What it does                                                                | Runs as                             |
+| -------------------------------------- | --------------------------------------------------------------------------- | ----------------------------------- |
+| `edgard serve`                         | The HTTP API, `/mcp` and `/health`.                                         | the service user                    |
+| `edgard work`                          | The engine: migrations, feeders, steps, the model proxy and agent sessions. | the service user                    |
+| Postgres with `pg_search` and `vector` | All state.                                                                  | its own container or server         |
+| `edgar-session-run`                    | Starts each agent session as a locked-down systemd unit.                    | root, through `sudo`                |
+| Agent pool users                       | One per session at a time.                                                  | `edgar-agent1`, `edgar-agent2`, ... |
+| The web console (`apps/web`)           | Optional. A Next.js app that calls the API.                                 | the service user                    |
+
+## 1. The machine
+
+- A recent Linux with systemd and cgroup v2, `sudo`, `setfacl` and `flock`.
+- Bun 1.4.5 and Git.
+- Docker, if you run the database from `compose.yaml`.
+- The coding-agent command line your agents use (`claude` or `codex`), in a folder on `EDGAR_SESSION_PATH` (by default `/usr/local/bin:/usr/bin:/bin`).
+
+Make a service user, here `edgar`, with a home folder. Clone EDGAR into a folder it owns, and run `bun install --frozen-lockfile`.
+
+## 2. The database
+
+Start the bundled database with a strong password:
+
+```bash
+EDGAR_DATABASE_PASSWORD='<a long random password>' docker compose up -d database
+```
+
+It listens on `127.0.0.1:54329` only. Back up its volume. `pg_search` is licensed AGPL v3; see [Install](../get-started/install.md).
+
+## 3. The workspace
+
+Make the workspace with `edgar init`, or copy an example. Write `.env` next to `edgar.toml`, owned by `edgar`, mode 600. It holds both database URLs and every token. See [Environment](../reference/environment.md).
+
+You do not set the application role's password in Postgres. On start, the engine (`edgard work`, or `edgard all`) migrates the database as the owner, then gives `edgar_application` its login with the password in `EDGAR_APPLICATION_DATABASE_URL`.
+
+Check it:
+
+```bash
+bun run edgar doctor /home/edgar/workspace
+```
+
+## 4. Agent sessions
+
+Skip this section if you only run workflows with no agent steps.
+
+1. **Install the launcher, the slice and the sudo rule** from `packages/runtime/host/`:
+
+   ```bash
+   sudo install -m 755 -o root -g root packages/runtime/host/edgar-session-run /usr/local/sbin/edgar-session-run
+   sudo install -m 644 -o root -g root packages/runtime/host/edgar-sessions.slice /etc/systemd/system/edgar-sessions.slice
+   sudo install -m 440 -o root -g root packages/runtime/host/sudoers /etc/sudoers.d/edgar-sessions
+   sudo visudo -c
+   sudo systemctl daemon-reload
+   ```
+
+   The sudo rule names the user `edgar`. Change it if your service user has another name.
+
+2. **Make the agent pool users.** Each session runs as a free one, so two sessions never share a user. Make as many as `[workers]` slots in total, for example:
+
+   ```bash
+   for n in 1 2 3 4; do sudo useradd --system --no-create-home --shell /usr/sbin/nologin "edgar-agent$n"; done
+   ```
+
+3. **Make the folders**, owned by `edgar`:
+
+   ```bash
+   sudo install -d -m 700 -o edgar -g edgar /var/lib/edgar/sessions /var/lib/edgar/mirrors /var/lib/edgar/runs /var/lib/edgar/guard
+   sudo install -d -m 755 -o edgar -g edgar /var/lib/edgar/slots /var/lib/edgar/cache
+   ```
+
+   `/var/lib/edgar/cache` is `EDGAR_CACHE_ROOT`. Leave it out if you do not set that variable.
+
+4. **Write `/etc/edgar-sessions.conf`**, owned by root, mode 644:
+
+   ```text
+   SLOT_ROOT=/var/lib/edgar/slots
+   SESSION_ROOT=/var/lib/edgar/sessions
+   MEMORY_MAX_BYTES_CAP=6442450944
+   TASKS_MAX_CAP=1024
+   RUNTIME_MAX_SECONDS_CAP=14400
+   AGENT_POOL_SIZE=4
+   AGENT_USER_PREFIX=edgar-agent
+   CACHE_ROOT=/var/lib/edgar/cache
+   ```
+
+   | Key                                                                | Meaning                                                                                                                                                                                                                                                |
+   | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+   | `SLOT_ROOT`                                                        | Where run checkouts live. Must equal `EDGAR_SLOTS_ROOT`.                                                                                                                                                                                               |
+   | `SESSION_ROOT`                                                     | Where `edgard` writes each session's environment file. Must equal `EDGAR_SESSION_ROOT`.                                                                                                                                                                |
+   | `MEMORY_MAX_BYTES_CAP`, `TASKS_MAX_CAP`, `RUNTIME_MAX_SECONDS_CAP` | The highest limits a session may ask for. The launcher refuses anything above.                                                                                                                                                                         |
+   | `AGENT_POOL_SIZE`                                                  | How many pool users exist.                                                                                                                                                                                                                             |
+   | `AGENT_USER_PREFIX`                                                | Their names without the number.                                                                                                                                                                                                                        |
+   | `CACHE_ROOT`                                                       | Optional. Must equal `EDGAR_CACHE_ROOT`. Only a folder `<CACHE_ROOT>/projects/<project>` that is its own real path, with no link on the way, can be the extra writable folder of a `[[setup]]` step. Without it the launcher refuses every setup step. |
+
+5. **Give `edgard work` the session variables.** All six, or none. They go in the unit below.
+
+### Private Go modules and native libraries
+
+Nobody installs anything on the host per project. With `EDGAR_CACHE_ROOT` and `EDGAR_GO` set, each new checkout is readied before agents start in it:
+
+1. **Go modules and toolchains.** `edgard` runs `go mod download` for every Go module in the checkout, into `<EDGAR_CACHE_ROOT>/go/mod`, and links the newest Go version they ask for. Sessions and checks then read only that cache. A private module cannot come from the Go proxy, so EDGAR fetches it from the workspace's own mirror when it can: a workspace mirror stands in for a private module of the same repository name. A required module whose last path element is the whole name of exactly one repository of the workspace's projects, such as `github.com/acme/billing-go` for a project repository `https://github.com/acme/billing-go` or a copy of it, is fetched from that repository's mirror on the host, with no token and no network. Other modules come from the Go proxy as before. EDGAR fetches that mirror first, and clones it when no run has used its repository yet.
+2. **Setup steps.** Then each `[[setup]]` step of the project runs in a session unit, with the checkout read-only and `EDGAR_PROJECT_CACHE`, `<EDGAR_CACHE_ROOT>/projects/<project>`, writable. Cargo, pip and npm reach their registries through the registry tunnel. See [Configuration](../reference/configuration.md#setup).
+
+The host needs the compilers the setup steps call, such as `cargo` and a C compiler, on `EDGAR_SESSION_PATH`, once for all projects.
+
+For example, a Go project whose root module requires `github.com/acme/go-lancedb`, a private Go binding to a Rust library. The workspace has a project for that repository, so its mirror is on the host. The binding links the library through its cgo directives:
+
+```go
+#cgo LDFLAGS: -L${SRCDIR}/../target/release -Wl,-rpath,${SRCDIR}/../target/release -lgo_lancedb
+#cgo CFLAGS: -I${SRCDIR}/../
+```
+
+In the module cache that `target/release` folder never exists: the cache is read-only, and the build script writes a header into the crate's own folder. So a setup step copies the module's source into the project's cache and builds the library there, once per commit of the module, and the check points the linker and the loader at it:
+
+```toml
+[[setup]]
+name = "lancedb"
+run = '''
+set -eu
+c=$EDGAR_PROJECT_CACHE/lancedb
+dir=$(go list -m -f '{{.Dir}}' github.com/acme/go-lancedb)
+out=$c/${dir##*-}
+mkdir -p $c; exec 9>$c/.lock; flock 9
+[ -f $out/libgo_lancedb.so ] && exit 0
+rm -rf $c/src; cp -R $dir $c/src; chmod -R u+w $c/src; cd $c/src
+CARGO_HOME=$EDGAR_PROJECT_CACHE/cargo CARGO_TARGET_DIR=$c/target cargo build --release --locked
+mkdir -p $out; cp $c/target/release/libgo_lancedb.so $out/
+'''
+
+[[checks]]
+name = "go-tests"
+run = '''
+d=$EDGAR_PROJECT_CACHE/lancedb/$(go list -m -f '{{.Dir}}' github.com/acme/go-lancedb | sed 's/.*-//')
+CGO_ENABLED=1 CGO_LDFLAGS="-L$d -Wl,-rpath,$d" LD_LIBRARY_PATH=$d go test ./...
+'''
+```
+
+`go list -m` runs from the root module and prints the module's folder in the module cache, which ends in the pseudo-version's 12-character commit. The library goes to `$EDGAR_PROJECT_CACHE/lancedb/<commit>/libgo_lancedb.so`, so a new commit builds once and every later checkout skips the build. `flock` keeps two checkouts of the project from building at once. `CARGO_HOME` in the cache keeps the crates between builds. The `-L` the check adds is where the linker finds the library, and the `-rpath` or `LD_LIBRARY_PATH` is where the test binary loads it from. The header comes from the module cache, where it is checked in.
+
+## 5. systemd units
+
+`/etc/systemd/system/edgar-serve.service`:
+
+```ini
+[Unit]
+Description=EDGAR API
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+User=edgar
+WorkingDirectory=/home/edgar/edgar
+Environment=EDGAR_WORKSPACE=/home/edgar/workspace
+Environment=EDGAR_HOST=127.0.0.1
+Environment=EDGAR_PORT=4100
+Environment=EDGAR_RELEASE=2026.11.0
+ExecStart=/usr/local/bin/bun apps/edgard/src/main.ts serve
+Restart=on-failure
+KillMode=mixed
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`/etc/systemd/system/edgar-work.service`:
+
+```ini
+[Unit]
+Description=EDGAR worker
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+User=edgar
+WorkingDirectory=/home/edgar/edgar
+Environment=EDGAR_WORKSPACE=/home/edgar/workspace
+Environment=EDGAR_RELEASE=2026.11.0
+Environment=EDGAR_SESSION_ROOT=/var/lib/edgar/sessions
+Environment=EDGAR_SLOTS_ROOT=/var/lib/edgar/slots
+Environment=EDGAR_MIRRORS_ROOT=/var/lib/edgar/mirrors
+Environment=EDGAR_RUNS_ROOT=/var/lib/edgar/runs
+Environment=EDGAR_GUARD_ROOT=/var/lib/edgar/guard
+Environment=EDGAR_CACHE_ROOT=/var/lib/edgar/cache
+Environment=EDGAR_GO=/usr/local/go/bin/go
+Environment="EDGAR_CLI=/usr/local/bin/bun /home/edgar/edgar/apps/cli/src/main.ts"
+ExecStart=/usr/local/bin/bun apps/edgard/src/main.ts work
+Restart=on-failure
+KillMode=mixed
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now edgar-work edgar-serve
+journalctl -u edgar-work -f
+```
+
+`edgard` writes JSON log lines to standard output, so journald keeps them. It exits with code 2 when an `EDGAR_` variable is wrong and 1 when a part does not start; `Restart=on-failure` brings it back. Start `edgar-work` first: it runs the migrations.
+
+On `systemctl stop` or a deploy, `edgard` stops claiming steps, stops the steps it holds with their agent sessions and checks, puts their runs back in the queue, and exits 0 within 20 seconds; the next process resumes each step once. `TimeoutStopSec=30` gives it that time, and `KillMode=mixed` sends the stop signal to `edgard` alone, so it stops its sessions and checks itself.
+
+The worker count follows `[workers] processes`. Run `bun apps/edgard/src/main.ts workers` to print it. To run several worker processes, make a template unit `edgar-work@.service` and start that many.
+
+## 6. The identity-aware proxy
+
+`edgard`'s HTTP API refuses every request until an authentication extension is mounted. Behind Google Cloud's IAP:
+
+1. Mount `googleIap({ domains: ['example.com'] })` in `edgar.config.ts`, and set `GOOGLE_IAP_AUDIENCE`. See [Google IAP](../guides/google-iap.md).
+2. Put a reverse proxy on the machine that listens on the port the load balancer reaches, and forwards to `127.0.0.1:4100`. Keep `EDGAR_HOST` on loopback.
+3. Make a load balancer backend service for the machine and turn on IAP for it.
+4. Let only the load balancer and IAP's health checks reach the machine's port. Nothing else may reach `edgard`.
+5. Grant roles in `[access]` in `edgar.toml`.
+
+Check it:
+
+```bash
+curl -s https://edgar.example.com/health
+```
+
+## 7. The web console
+
+The console in `apps/web` is optional. It reads `EDGAR_API_ORIGIN` (where `edgard serve` listens) and `EDGAR_TIME_ZONE`, and forwards only the IAP header to the API. Build and run it as a Next.js app under the service user, behind the same proxy.
+
+## 8. Backups
+
+`packages/runtime/host/edgar-backup` dumps the database from its container, checks that the dump reads back, and keeps the newest copies. Run it from a systemd timer as root, every six hours:
+
+```ini
+# /etc/systemd/system/edgar-backup.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/edgar-backup edgar-database-1 /srv/edgar/backups 28
+
+# /etc/systemd/system/edgar-backup.timer
+[Timer]
+OnCalendar=*-*-* 00/6:17:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+```bash
+sudo install -m 755 -o root -g root packages/runtime/host/edgar-backup /usr/local/sbin/edgar-backup
+sudo systemctl daemon-reload && sudo systemctl enable --now edgar-backup.timer
+```
+
+To restore, stop `edgard` and its workers, then load a dump into an empty database: `docker exec -i edgar-database-1 pg_restore -U edgar -d edgar --clean --if-exists < /srv/edgar/backups/edgar-<time>.dump`. Check a restore now and then on a scratch database, not only the dump.
+
+## Keep it safe
+
+- Keep `.env` mode 600 and owned by `edgar`. The pool users must not read it.
+- Never give EDGAR Docker's own socket.
+- Keep `edgard` on loopback. Reach it only through the proxy.
+- Read [Security model](../concepts/security-model.md) before you open it to your team.
+
+## Next
+
+- [Upgrades](upgrades.md)
+- [Environment](../reference/environment.md)

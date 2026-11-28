@@ -1,0 +1,41 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4989",
+    "x-ratelimit-reset": "1795840320",
+    "x-ratelimit-resource": "core",
+    "x-github-api-version-selected": "2022-11-28"
+  },
+  "body": {
+    "id": 4003,
+    "name": "lint",
+    "node_id": "CR_kwDO4003",
+    "head_sha": "7638417db6d59f3c431d3e1f261cc637155684cd",
+    "external_id": "",
+    "url": "https://api.github.com/repos/octo/example/check-runs/4003",
+    "html_url": "https://github.com/octo/example/runs/4003",
+    "details_url": "https://example.com/ci/4003",
+    "status": "completed",
+    "conclusion": "failure",
+    "started_at": "2026-11-20T10:01:00Z",
+    "completed_at": "2026-11-20T10:03:00Z",
+    "output": {
+      "title": "2 problems",
+      "summary": "oxlint found 2 problems.",
+      "text": "src/a.ts:1:7 no-unused-vars\nsrc/b.ts:4:3 no-empty",
+      "annotations_count": 2,
+      "annotations_url": "https://api.github.com/repos/octo/example/check-runs/4003/annotations"
+    },
+    "check_suite": {
+      "id": 5000000
+    },
+    "app": {
+      "id": 15368,
+      "slug": "github-actions",
+      "name": "GitHub Actions"
+    },
+    "pull_requests": []
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "etag": "\"316e720541f12dea0a0f20fc59501dad9fd18fb76f459c1c451ec5113c928616\"",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4999",
+    "x-ratelimit-reset": "1795840908",
+    "x-ratelimit-resource": "core",
+    "x-github-api-version-selected": "2022-11-28"
+  },
+  "body": [
+    {
+      "id": 35644894,
+      "node_id": "MDEzOklzc3VlUmVhY3Rpb24zNTY0NDg5NA==",
+      "user": {
+        "login": "example-user",
+        "id": 1000001,
+        "node_id": "MDQ6VXNlcjEwMDAwMDE=",
+        "avatar_url": "https://avatars.githubusercontent.com/u/1000001?v=4",
+        "html_url": "https://github.com/example-user",
+        "type": "User",
+        "site_admin": false
+      },
+      "content": "rocket",
+      "created_at": "2019-01-22T19:34:12Z"
+    },
+    {
+      "id": 82939142,
+      "node_id": "MDEzOklzc3VlUmVhY3Rpb244MjkzOTE0Mg==",
+      "user": {
+        "login": "example-user",
+        "id": 1000001,
+        "node_id": "MDQ6VXNlcjEwMDAwMDE=",
+        "avatar_url": "https://avatars.githubusercontent.com/u/1000001?v=4",
+        "html_url": "https://github.com/example-user",
+        "type": "User",
+        "site_admin": false
+      },
+      "content": "heart",
+      "created_at": "2020-09-01T16:59:49Z"
+    },
+    {
+      "id": 180036492,
+      "node_id": "REA_lAHOABPHjc4ADVGazgq7I4w",
+      "user": {
+        "login": "example-user",
+        "id": 1000001,
+        "node_id": "MDQ6VXNlcjEwMDAwMDE=",
+        "avatar_url": "https://avatars.githubusercontent.com/u/1000001?v=4",
+        "html_url": "https://github.com/example-user",
+        "type": "User",
+        "site_admin": false
+      },
+      "content": "rocket",
+      "created_at": "2022-12-01T18:16:39Z"
+    }
+  ]
+}

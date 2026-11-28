@@ -1,0 +1,94 @@
+# Writing an extension
+
+An extension is a TypeScript module that calls `defineExtension` from `@edgar/core`. This guide builds one step by step. The full, working code is in [examples/custom-extension](../../examples/custom-extension/README.md): a status page whose incidents become work items.
+
+Read [Extensions](../concepts/extensions.md) first for the slots and the context.
+
+## 1. Declare it
+
+```ts
+import { defineExtension } from '@edgar/core';
+import { z } from 'zod';
+
+export const statusPage = defineExtension({
+  name: 'status-page',
+  version: '0.1.0',
+  options: z.strictObject({ path: z.string().default('/api/incidents.json') }).prefault({}),
+  environment: z.object({}),
+  hosts: ['status.example.com'],
+  feeder: (context) => ({ poll: (position, signal) => pollIncidents(context, position, signal) }),
+});
+```
+
+| Field         | Rule                                                                                                                                                                                              |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`        | The extension's name. It is also the default mount id, so it follows the mount id rules in [Configuration](../reference/configuration.md).                                                        |
+| `version`     | A version such as `0.1.0`.                                                                                                                                                                        |
+| `options`     | A zod schema. Use `strictObject` so a misspelled option is an error. Add `.prefault({})` when every option has a default, so `statusPage()` works.                                                |
+| `environment` | A zod object of the variables it reads. Wrap a token in `secret` from `@edgar/core`: the value then prints as `[secret]` and only `reveal()` returns it.                                          |
+| `hosts`       | Up to 32 exact host names it may reach, or `*.` and a name for one label under it, such as `*.slack.com`. No IP addresses. Nothing else is reachable through the context's `fetch` and `connect`. |
+
+A definition that breaks a rule throws `BrokenDefinition` when the module loads. That is a bug in the extension, not a user error.
+
+## 2. Build each capability from the context
+
+Each slot is a function of the context: `mountId`, `options`, `environment`, `fetch`, `connect`, `state` and `log`. Use them; do not reach around them.
+
+- `fetch` allows only https to `hosts`, and never follows a redirect. Any other URL throws `FetchRefused`.
+- `state` is a small key-value store for this mount only. A write names the version it replaces, so two workers never overwrite each other.
+- `log` takes plain values only, so it cannot print a secret.
+
+## 3. Return failures as values
+
+A capability never throws for a failure a correct program expects: a refused token, a rate limit, a missing record. It returns `err(...)` with a `ProviderError`:
+
+- a problem from the extension's own error catalog, with `kind`, `description` and `fix`;
+- `retry`: `permanent`, `temporary` or `exhausted`. Only rows you list as `temporary` are retried. Everything else is `permanent`;
+- `progress`: how far the request got, from `not_sent` to `refused`. EDGAR resends a write that may have reached the server only when the write is safe to repeat.
+
+Keep one table from HTTP status or vendor code to these facts, and test it with real answers from the service. Throw only for a broken invariant, which is a bug.
+
+## 4. Treat outside text as untrusted
+
+Wrap any text from outside, such as a title, a body or a log line, with `untrusted()`. It reaches a prompt only through `fence`, which marks it as data with no authority.
+
+## 5. Write the error catalog
+
+```ts
+import type { ErrorCatalog } from '@edgar/core';
+
+export const errors = {
+  error_status_unavailable: {
+    kind: 'unavailable',
+    description: 'The status page did not answer #{operation} (status #{status}).',
+    fix: 'Check that the status page is up; EDGAR tries again on the next poll.',
+  },
+} as const satisfies ErrorCatalog;
+```
+
+Every code starts with `error_`. Name the fix a person can do. Never put a token or a URL with a password in a description.
+
+## 6. Mount it and check it
+
+```ts
+import { defineConfig } from '@edgar/core';
+import { statusPage } from './extensions/status/index';
+
+export default defineConfig({ extensions: [statusPage()] });
+```
+
+Then run `edgar doctor <workspace>`. It loads the configuration, checks the options and variables, and builds each capability against its port.
+
+EDGAR resolves `@edgar/core` and the built-in extensions to its own copy. Any other package the extension imports, such as `zod`, must be installed in the workspace folder.
+
+## 7. Test it
+
+Test each capability in process, with a fake `fetch` that returns the answers the real service gives. Give each failure row of your table a test that makes it run.
+
+## Add an extension to this repository
+
+A new extension in `extensions/` follows the house rules in [AGENTS.md](../../AGENTS.md) and [CONTRIBUTING.md](../../CONTRIBUTING.md). To make it importable from a workspace, it must also be added to `packages/extensions/src/registry/builtin.ts`. Open an issue first to agree on it.
+
+## What is not built yet
+
+`edgard` checks `channel`, `logs`, `tools`, `skills`, `screens` and `routes` when it loads a mount, but does not call them yet. See [Extensions](../concepts/extensions.md#what-a-capability-gets).

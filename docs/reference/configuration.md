@@ -1,0 +1,374 @@
+# Configuration
+
+A workspace has three kinds of settings files:
+
+| File                         | Format     | What it holds                                                                                                                                                                        |
+| ---------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `edgar.toml`                 | TOML       | The workspace: its name, projects, database variables, server port, access, workers, retention, run limits, the skills every agent loads and how a shared feeder mount routes items. |
+| `projects/<name>/edgar.toml` | TOML       | One project: its repositories, its feeders, its setup steps, its checks and the aliases items name it by.                                                                            |
+| `edgar.config.ts`            | TypeScript | The extensions the workspace mounts, with their options.                                                                                                                             |
+
+Agents and skills are Markdown files: `agents/<name>/AGENT.md` and `skills/<name>/SKILL.md`. See [Agents and skills](#agents-and-skills).
+
+EDGAR refuses an unknown key in a TOML file and names it. Run `edgar doctor` after each change.
+
+The schemas are in `packages/configuration/src/schema/files.ts`. When this page and that file disagree, the file is right.
+
+## edgar.toml
+
+```toml
+[workspace]
+name = "acme"
+projects = ["api", "web"]
+
+[database]
+url_variable = "EDGAR_DATABASE_URL"
+application_url_variable = "EDGAR_APPLICATION_DATABASE_URL"
+
+[server]
+port = 4100
+
+[access]
+default_role = "none"
+
+[[access.grants]]
+email = "ada@example.com"
+role = "admin"
+
+[[access.grants]]
+email = "grace@example.com"
+role = "operator"
+project = "api"
+github_id = 583231
+
+[workers]
+processes = "auto"
+slots = 1
+
+[retention]
+days = 90
+
+[limits]
+max_attempts = 3
+max_repairs = 3
+ci_wait_minutes = 30
+prs_per_hour = 10
+prs_per_day = 40
+triage_concurrency = 3
+review_passes = 3
+
+[agents]
+skills = ["standards"]
+
+[routing]
+default_project = "api"
+```
+
+### [workspace]
+
+| Key        | Type          | Default  | Meaning                                                                                                                |
+| ---------- | ------------- | -------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `name`     | text          | required | The workspace name: lowercase letters, digits and dashes, starting with a letter or digit, at most 63 characters.      |
+| `projects` | list of names | `[]`     | The projects. Each name is also a folder: `projects/<name>/edgar.toml` must exist and its `[project] name` must match. |
+
+### [database]
+
+| Key                        | Type          | Default                          | Meaning                                                                                                                                                     |
+| -------------------------- | ------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `url_variable`             | variable name | `EDGAR_DATABASE_URL`             | The variable that holds the owner's database URL. EDGAR uses it only to run migrations, and `edgar run demo` and `edgar events` use it to read.             |
+| `application_url_variable` | variable name | `EDGAR_APPLICATION_DATABASE_URL` | The variable that holds the application role's URL. `edgard` uses it for everything but migrations. It must sign in as a different role than the owner URL. |
+
+A variable name is upper case letters, digits and underscores, starting with a letter.
+
+### [server]
+
+| Key    | Type                     | Default | Meaning                                                               |
+| ------ | ------------------------ | ------- | --------------------------------------------------------------------- |
+| `port` | whole number, 1 to 65535 | `4100`  | The port `edgard serve` listens on. `EDGAR_PORT` wins when it is set. |
+
+### [access]
+
+`[access]` is the only place roles come from. A role is `viewer` (reads), `operator` (also acts on runs) or `admin` (also edits settings). `none` means no access.
+
+| Key            | Type                                    | Default | Meaning                                                       |
+| -------------- | --------------------------------------- | ------- | ------------------------------------------------------------- |
+| `default_role` | `none`, `viewer`, `operator` or `admin` | `none`  | The role of a signed-in email that has no grant at all.       |
+| `grants`       | list, at most 500                       | `[]`    | One role for one email, for the workspace or for one project. |
+
+Each grant:
+
+| Key         | Type                                    | Default  | Meaning                                                                                      |
+| ----------- | --------------------------------------- | -------- | -------------------------------------------------------------------------------------------- |
+| `email`     | email                                   | required | The person's email, compared in lower case.                                                  |
+| `role`      | `none`, `viewer`, `operator` or `admin` | required | The role.                                                                                    |
+| `project`   | project name                            | none     | Limits the grant to one project. Without it, the grant is for the workspace.                 |
+| `github_id` | whole number above 0                    | none     | The person's numeric GitHub user id. A GitHub feeder uses it to know the author of an issue. |
+
+Rules:
+
+- Give each email at most one workspace grant and one grant per project.
+- Give each `github_id` to one email only.
+- An email with any grant holds its workspace grant, or none. `default_role` applies only to an email with no grant at all.
+- To remove someone, give them a grant with `role = "none"`.
+
+Roles also decide trust. A work item whose author has an `operator` or `admin` role in the project starts a team run. Any other author starts a read-only run. See [Work items and runs](../concepts/work-items-and-runs.md#trust).
+
+### [workers]
+
+| Key         | Type                | Default  | Meaning                                                                                               |
+| ----------- | ------------------- | -------- | ----------------------------------------------------------------------------------------------------- |
+| `processes` | `"auto"` or 1 to 64 | `"auto"` | How many worker processes a deployment runs. `edgard workers` prints the number, for a deploy script. |
+| `slots`     | 1 to 16             | `1`      | How many steps one worker process runs at once.                                                       |
+
+### [retention]
+
+| Key    | Type                      | Default | Meaning                                                                                                                                                  |
+| ------ | ------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `days` | 1 to 3650, or `"forever"` | `90`    | How long finished runs, and everything they recorded, are kept. The engine reads it again on each retention pass, so a change applies without a restart. |
+
+### [limits]
+
+Limits on what a card run and a Chat answer do. Every key is optional, and an unknown key is refused. Edgar reads them when it starts, so a change applies after a restart.
+
+| Key                  | Type             | Default | Meaning                                                                                                                                       |
+| -------------------- | ---------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `max_attempts`       | 1 to 20          | `3`     | How many times a change may be refused by the checks or the policy before the run asks a person what to do.                                   |
+| `max_repairs`        | 1 to 10          | `3`     | How many times one failing CI check is run again before the run reports it.                                                                   |
+| `ci_wait_minutes`    | 1 to 1440        | `30`    | How long the run waits for CI on its draft pull request. Past it, the pull request stays a draft and the run fails with `error_ci_stopped`.   |
+| `prs_per_hour`       | 1 to 1000        | `10`    | How many pull requests card runs open across the workspace in an hour. A run over it waits five minutes and counts again.                     |
+| `prs_per_day`        | 1 to 10000       | `40`    | The same, over a day. A run still over a limit when its deadline comes fails with `error_pulls_limited`.                                      |
+| `triage_concurrency` | 1 to 64          | `3`     | How many card runs are in triage, stage 0, at once. Others wait in the queue.                                                                 |
+| `review_passes`      | 1 to 20          | `3`     | How many review rounds a run does. When the last round still upholds findings, the run asks a person: one more round, ship as it is, or stop. |
+| `chat_answer_usd`    | above 0, to 1000 | none    | The most one Chat answer may spend, in dollars. Absent, a Chat answer has no money cap.                                                       |
+
+### [agents]
+
+| Key      | Type                            | Default | Meaning                                                    |
+| -------- | ------------------------------- | ------- | ---------------------------------------------------------- |
+| `skills` | list of skill names, at most 32 | `[]`    | Skills every agent loads, first in its list and once each. |
+
+- A listed skill that does not exist fails with `error_skill_unknown`, naming `edgar.toml` and the closest skill name.
+- An agent that these push past 32 skills fails with `error_agent_skills_exceeded`.
+- The list applies when a worker syncs its agents and when a session starts.
+- Limit: a change to `[agents] skills` shows in new sessions at once, but the agent rows a worker already synced are not marked as changed.
+
+### [routing]
+
+Optional. It lets several projects read one feeder mount, the way a single queue feeds many services. Without it, each project that names a mount in `[[feeders]]` starts its own run for every item, so EDGAR refuses to load a workspace where two projects read the same mount and `edgar.toml` has no `[routing]` (`error_routing_missing`).
+
+| Key               | Type         | Default | Meaning                                                                                                                              |
+| ----------------- | ------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `default_project` | project name | none    | The project that takes an item no label or text routes. It must be listed in `workspace.projects` (`error_routing_project_unknown`). |
+
+Each item of a shared mount starts one run, in one project, by these rules in order:
+
+1. A label equal to a project's name or alias, case aside, with or without a `svc:` prefix. When labels name two projects, EDGAR does not guess: the default project takes the item, and the poll logs `items not routed by name`.
+2. Exactly one project name or alias standing alone in the item's title and body.
+3. The default project, when it reads the mount.
+4. Otherwise no run starts, and the poll logs `items not routed by name` once for that version of the item.
+
+A card stays with the project that first ran it, even when a later edit names another. Comments act in one project too: a mention or a request to take the card counts in the project that ran the card, or else in the default project, or else the first project that reads the mount. Routing reads only what the item carries, so it works for any feeder whose items have labels and text. Each project still polls the shared mount on its own, so a mount three projects read costs three times the requests; raise `poll_seconds` when the vendor limits them.
+
+## projects/<name>/edgar.toml
+
+```toml
+[project]
+name = "api"
+description = "The public API."
+
+[[repositories]]
+url = "https://github.com/acme/api"
+branch = "main"
+
+[[feeders]]
+mount = "linear"
+workflow = "card.to-pr"
+poll_seconds = 60
+
+[routing]
+aliases = ["public-api"]
+
+[[setup]]
+name = "native-libraries"
+run = "make -C native build"
+
+[[checks]]
+name = "unit-tests"
+run = "bun test"
+```
+
+### [project]
+
+| Key           | Type                         | Default  | Meaning                                                       |
+| ------------- | ---------------------------- | -------- | ------------------------------------------------------------- |
+| `name`        | text                         | required | Must equal the folder name. Same rules as the workspace name. |
+| `description` | text, at most 500 characters | none     | A short description.                                          |
+
+### [[repositories]]
+
+At least one.
+
+| Key      | Type      | Default            | Meaning                                                                                                                                                                                                                                                                                                            |
+| -------- | --------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `url`    | https URL | required           | The repository.                                                                                                                                                                                                                                                                                                    |
+| `branch` | text      | the default branch | The branch runs start from.                                                                                                                                                                                                                                                                                        |
+| `ci`     | boolean   | `true`             | `false` says the repository has no CI: a card run does not wait for CI checks, is marked ready on EDGAR's own checks alone, and the pull request says so. `edgar doctor` names such projects, and warns when one also has no `[[checks]]`, because then nothing proves a change and its pull requests stay drafts. |
+
+Agent sessions work on the first repository of the project.
+
+### [[feeders]]
+
+At most 50. A feeder connects a mounted extension's feeder to a workflow.
+
+| Key            | Type                | Default              | Meaning                                                                                                                                                                                                                                                                                                        |
+| -------------- | ------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mount`        | mount id            | required             | The mount whose feeder reads the work, such as `linear` or `github`. It cannot be `none`.                                                                                                                                                                                                                      |
+| `name`         | mount id            | the value of `mount` | The feeder's name. Give each feeder of a project its own name.                                                                                                                                                                                                                                                 |
+| `workflow`     | workflow name       | required             | The workflow each work item starts, such as `card.to-pr`.                                                                                                                                                                                                                                                      |
+| `tracker`      | mount id            | `none`               | The mount that writes comments, status and labels back. `none` writes nothing back. See the note below.                                                                                                                                                                                                        |
+| `poll_seconds` | 10 to 86400         | `60`                 | How often the feeder reads.                                                                                                                                                                                                                                                                                    |
+| `trust`        | `authors` or `team` | `authors`            | `authors` decides trust from each item's author, as in [Trust](../concepts/work-items-and-runs.md#trust). `team` is for a machine-written feeder: the incidents of a log feeder or of `edgar-self`, and the alerts of a github mount with `feed = "dependabot"`, start team runs that may open a pull request. |
+
+On a mount a feeder reads, EDGAR writes only comments and its "seen" reaction, on the item a run came from: a run's question goes there whatever `tracker` says, with its answers in words, and a team member's reply answers it: its first line names an answer and the lines after it are an instruction. It never writes status or labels to a mount it feeds from. When `tracker` names the same mount as a feeder, `edgard` logs `team trackers take comments only`, posts the run's comments there and refuses its status and label writes. To write status and labels back, name a different mount id.
+
+`trust = "team"` lifts only items a machine writes: log incidents and UptimeRobot downtime (author `logs:<source>`) and Dependabot alerts (author `dependabot:<owner/name>`), never an item a person wrote. `edgard` refuses to start with `error_feeder_trust_needs_logs` when the feeder's mount has no `logs` capability and its feeder is not machine-written. The vendor and log text stays fenced as untrusted, and a person still merges every pull request.
+
+Two projects may name the same mount when `edgar.toml` has a [`[routing]`](#routing) section; each item then starts one run in one project.
+
+The engine polls only feeders whose workflow the worker loads. Every worker loads `edgar.demo`. A worker with the session variables also loads `card.to-pr`. See [Workflows](../concepts/workflows.md#the-workflows-that-exist).
+
+### [routing] of a project
+
+| Key       | Type                                              | Default | Meaning                                                                                                                              |
+| --------- | ------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `aliases` | list of text, 1 to 80 characters each, at most 20 | `[]`    | Other names an item of a shared feeder mount may use for this project, in a label or its text. The project's own name always counts. |
+
+A name, alias or project name, belongs to one project only: two projects that answer to the same name, case and a `svc:` prefix aside, fail with `error_routing_alias_duplicate`. See [`[routing]`](#routing).
+
+### [[setup]]
+
+At most 10. Shell commands that build what the checks need and the repository does not hold, such as a native library a Go or Python package links to. Each new checkout runs them once, after EDGAR has fetched its Go modules and toolchain, before any agent session starts in it. The copy of the base commit the proof on base makes runs them too.
+
+| Key    | Type | Default  | Meaning                                                                                                             |
+| ------ | ---- | -------- | ------------------------------------------------------------------------------------------------------------------- |
+| `name` | text | required | A lowercase name with dashes, such as `native-libraries`, at most 40 characters. Give each setup step its own name. |
+| `run`  | text | required | The shell command, 1 to 500 characters. Move a longer one into a script in the repository.                          |
+
+A setup step runs like a check: in its own session unit, as an agent pool user, for at most an hour, with no model token, and with network only to the package registries (Go, npm, PyPI and crates.io). It differs in what it may write: the checkout is read-only, and the one folder it may write is the project's cache, `<EDGAR_CACHE_ROOT>/projects/<name>`, given as `EDGAR_PROJECT_CACHE`. The project's checks and agent sessions get the same variable and only read that folder. Setup steps need `EDGAR_CACHE_ROOT`; without it `edgard` logs `project setup skipped` and runs none.
+
+Caching is the command's own job: key what it builds by what it is built from, such as a dependency's commit, and exit at once when that is already there. A setup step that fails is logged as `project setup failed` with the end of its output, and the run goes on; the check that needs what it builds then fails and says why. See [Self-hosting](../operating/self-hosting.md#private-go-modules-and-native-libraries) for a worked example.
+
+### [[checks]]
+
+At most 20. The shell commands run in the checkout before a pull request opens. Without any, `edgar doctor` warns that pull requests open with no test run first.
+
+| Key    | Type | Default  | Meaning                                                                                                  |
+| ------ | ---- | -------- | -------------------------------------------------------------------------------------------------------- |
+| `name` | text | required | A lowercase name with dashes, such as `unit-tests`, at most 40 characters. Give each check its own name. |
+| `run`  | text | required | The shell command, 1 to 500 characters. Move a longer one into a script in the repository.               |
+
+The verify step runs every check. A run goes on only when all of them pass, or when there are none.
+
+## edgar.config.ts
+
+```ts
+import { defineConfig } from '@edgar/core';
+import { github } from '@edgar/extension-github';
+import { linear } from '@edgar/extension-linear';
+
+export default defineConfig({
+  extensions: [
+    github({ repos: ['acme/api'] }),
+    linear({ teams: ['ENG'] }),
+    github(
+      { repos: ['acme/oss'] },
+      { id: 'oss', environment: { GITHUB_TOKEN: 'OSS_GITHUB_TOKEN' } },
+    ),
+  ],
+});
+```
+
+Each entry of `extensions` is a **mount**: an extension factory called with its options. The second argument is optional:
+
+| Field         | Default              | Meaning                                                                                                     |
+| ------------- | -------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `id`          | the extension's name | The mount id. Use one when you mount the same extension twice. Feeders and trackers name mounts by this id. |
+| `environment` | none                 | Reads a variable under another name, such as `GITHUB_TOKEN` from `OSS_GITHUB_TOKEN`.                        |
+
+Rules the loader checks:
+
+- Each entry must come from an extension factory. A plain object is refused.
+- A mount id is a lowercase slug. `edgar`, `core`, `system`, `local` and `x` are reserved.
+- Each mount id appears once.
+- Options must match the extension's schema, and every variable it needs must be set.
+
+EDGAR bundles `edgar.config.ts` with Bun. Every `@edgar/*` import points at the modules of the running EDGAR, so the workspace does not install them. Today those are `@edgar/core` and the eight built-in extensions: `@edgar/extension-github`, `-linear`, `-slack`, `-claude-code`, `-claude-sdk`, `-codex`, `-google-iap` and `-edgar-self`. Any other import must be installed in the workspace folder.
+
+`edgar.config.ts` is code that EDGAR runs. Treat it as trusted. See [Security model](../concepts/security-model.md).
+
+The options of each extension are in its [guide](../README.md#guides).
+
+## Agents and skills
+
+### agents/<name>/AGENT.md
+
+A permanent agent: YAML front matter, then the instructions.
+
+```markdown
+---
+name: reviewer
+description: Reviews a change against the card and the checks.
+runtime: claude-code
+model: sonnet
+effort: high
+tools:
+  - fs.read
+  - fs.search
+skills:
+  - workspace-rules
+memory:
+  project: recall
+  agent: none
+---
+
+# Reviewer
+
+Read the diff and the card. List each finding with the file and the line.
+```
+
+| Key              | Default  | Meaning                                                                                                                                                                                                                                                                                                         |
+| ---------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`           | required | Must equal the folder name. Names that start with `edgar-` or `system-` are reserved.                                                                                                                                                                                                                           |
+| `description`    | required | 1 to 300 characters.                                                                                                                                                                                                                                                                                            |
+| `runtime`        | required | `claude-code`, `claude-sdk`, `codex` or `edgar`.                                                                                                                                                                                                                                                                |
+| `model`          | required | A model alias.                                                                                                                                                                                                                                                                                                  |
+| `effort`         | none     | How hard the model reasons: `low`, `medium`, `high`, `xhigh` or `max`. Unset keeps the runtime's own default. `claude-code` passes it as `--effort`, `claude-sdk` as the SDK's `effort` option, and `codex` as `model_reasoning_effort`, which takes the same five levels. The `edgar` runtime does not use it. |
+| `tools`          | `[]`     | At most 32 tools the agent holds: `fs.read`, `fs.search`, `fs.edit`, `shell`, `shell.readonly`, `shell.scratch`, `memory.recall`, `memory.capture`. It holds none unless it names them.                                                                                                                         |
+| `skills`         | `[]`     | At most 32 skill names, counting the `[agents] skills` of `edgar.toml`. A name comes from the workspace's `skills/` or from EDGAR's own skills.                                                                                                                                                                 |
+| `memory`         | required | A map with the two keys below. Write `memory: {}` to take both defaults.                                                                                                                                                                                                                                        |
+| `memory.project` | `recall` | `none`, `recall` or `recall+capture`.                                                                                                                                                                                                                                                                           |
+| `memory.agent`   | `none`   | `none`, `recall` or `recall+capture`.                                                                                                                                                                                                                                                                           |
+
+The instructions after the front matter hold at most 32 KB. The front matter must be plain YAML: a fence such as `---js` is refused.
+
+The `card.to-pr` workflow runs six agents by role: `triage`, `planner`, `implementer`, `reviewer`, `bouncer` and `fixer`.
+
+### skills/<name>/SKILL.md
+
+```markdown
+---
+name: workspace-rules
+description: The rules every agent of this workspace follows.
+---
+
+# Workspace rules
+
+- Propose the next step; the engine decides and acts.
+```
+
+| Key           | Meaning                                                                                                                                                     |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`        | Must equal the folder name. `edgar` and names that start with `edgar-` are kept for EDGAR's own skills, which every workspace can use without copying them. |
+| `description` | 1 to 300 characters.                                                                                                                                        |
+
+EDGAR reads only the front matter to build its catalog. When a session of an agent that names the skill starts, EDGAR copies the whole skill folder, `SKILL.md` and the files beside it, into the session's home and lists its `SKILL.md` path in the session's instructions, so the agent reads it there. A file the skill refers to must sit inside its folder: a link that leads outside it is refused.

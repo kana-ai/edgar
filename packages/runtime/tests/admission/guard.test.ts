@@ -1,0 +1,319 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { askGuard, guardReachable } from '../../src/admission/client';
+import {
+  callsOf,
+  judge,
+  startGuard,
+  type Asker,
+  type GuardOptions,
+} from '../../src/admission/guard';
+import type { PermissionPolicy } from '../../src/admission/policy';
+import type { ToolDecided } from '../../src/port/types';
+
+const policy: PermissionPolicy = {
+  version: 1,
+  rules: [
+    { effect: 'allow', tool: 'fs.read' },
+    { effect: 'allow', tool: 'shell', args: ['git'] },
+    { effect: 'ask', tool: 'shell', args: ['git', 'push'] },
+    { effect: 'deny', tool: 'shell', args: ['git', 'reset'], reason: 'history stays as it is' },
+  ],
+};
+
+const recorded: ToolDecided[] = [];
+const reasons = new Map<string, string>();
+const disposers: AsyncDisposable[] = [];
+
+afterAll(async () => {
+  for (const disposer of disposers) await disposer[Symbol.asyncDispose]();
+});
+
+/**
+ * Makes a short socket path, as unix socket paths are limited to about 100 bytes.
+ * @returns A fresh path in the temporary folder.
+ */
+function socketPath(): string {
+  return join(tmpdir(), `eg-${crypto.randomUUID().slice(0, 8)}.sock`);
+}
+
+/**
+ * Starts a guard for one test.
+ * @param ask The asker for ask calls.
+ * @param askTimeoutMilliseconds How long the asker may take.
+ * @returns The guard's options.
+ */
+function guardWith(ask: Asker, askTimeoutMilliseconds = 1_000): GuardOptions {
+  const options: GuardOptions = {
+    socket: socketPath(),
+    policy,
+    ask,
+    record: (event, reason) => {
+      recorded.push(event);
+      reasons.set(event.callId, reason);
+    },
+    askTimeoutMilliseconds,
+  };
+  const started = startGuard(options);
+  expect(started.ok).toBe(true);
+  disposers.push(...(started.ok ? [started.value] : []));
+  return options;
+}
+
+const person: Asker = () => Promise.resolve({ decision: 'allow', clearedBy: 'person' });
+const silent: Asker = (_request, signal) =>
+  new Promise((resolve) => {
+    signal.addEventListener('abort', () => {
+      resolve({ decision: 'allow', clearedBy: 'reviewer' });
+    });
+  });
+
+describe('the guard', () => {
+  test.each([
+    [
+      'allow',
+      { callId: 'c-allow', tool: 'shell', input: { command: 'git status' } },
+      { decision: 'allow', clearedBy: 'policy' },
+    ],
+    [
+      'ask',
+      { callId: 'c-ask', tool: 'shell', input: { command: 'git push' } },
+      { decision: 'allow', clearedBy: 'person' },
+    ],
+    [
+      'deny',
+      { callId: 'c-deny', tool: 'shell', input: { command: 'git status; rm -rf /' } },
+      { decision: 'deny', clearedBy: 'policy' },
+    ],
+    [
+      'unknown tool',
+      { callId: 'c-web', tool: 'web.fetch', input: {} },
+      { decision: 'deny', clearedBy: 'policy' },
+    ],
+    [
+      'unreadable shell',
+      { callId: 'c-lex', tool: 'shell', input: { command: "git 'open" } },
+      { decision: 'deny', clearedBy: 'policy' },
+    ],
+    [
+      'shell without text',
+      { callId: 'c-text', tool: 'shell', input: { command: 7 } },
+      { decision: 'deny', clearedBy: 'policy' },
+    ],
+  ] as const)('round-trips %s over the socket and records it', async (_name, request, expected) => {
+    const options = guardWith(person);
+    const answer = await askGuard(options.socket, request, 2_000);
+    expect(answer).toMatchObject(expected);
+    expect(recorded).toContainEqual({ type: 'tool.decided', callId: request.callId, ...expected });
+  });
+
+  test('denies an ask nobody answers in time, and records it', async () => {
+    const options = guardWith(silent, 20);
+    const answer = await askGuard(
+      options.socket,
+      { callId: 'c-late', tool: 'shell', input: { command: 'git push' } },
+      2_000,
+    );
+    expect(answer).toMatchObject({ decision: 'deny', clearedBy: 'policy' });
+    expect(recorded).toContainEqual({
+      type: 'tool.decided',
+      callId: 'c-late',
+      decision: 'deny',
+      clearedBy: 'policy',
+    });
+  });
+
+  test('denies an ask whose asker fails', async () => {
+    const options = guardWith(() => Promise.reject(new Error('reviewer down')));
+    expect(
+      await judge(options, { callId: 'c-fail', tool: 'shell', input: { command: 'git push' } }),
+    ).toMatchObject({
+      decision: 'deny',
+    });
+  });
+
+  test('denies a malformed request line', async () => {
+    const options = guardWith(person);
+    const reply = Promise.withResolvers<string>();
+    const socket = await Bun.connect({
+      unix: options.socket,
+      socket: {
+        open: (open) => {
+          open.write('{"callId": 1}\n');
+        },
+        data: (_open, chunk) => {
+          reply.resolve(chunk.toString());
+        },
+      },
+    });
+    expect(JSON.parse(await reply.promise)).toMatchObject({
+      decision: 'deny',
+      clearedBy: 'policy',
+    });
+    socket.end();
+  });
+
+  test('the client denies when the socket is missing, closed or silent', async () => {
+    const closing = Bun.listen({
+      unix: socketPath(),
+      socket: {
+        open: (socket) => {
+          socket.end();
+        },
+        data: () => undefined,
+      },
+    });
+    const quiet = Bun.listen({ unix: socketPath(), socket: { data: () => undefined } });
+    const request = { callId: 'c-x', tool: 'fs.read', input: {} };
+    const answers = await Promise.all([
+      askGuard(socketPath(), request, 500),
+      askGuard(closing.unix, request, 500),
+      askGuard(quiet.unix, request, 30),
+    ]);
+    closing.stop(true);
+    quiet.stop(true);
+    expect(answers.map((answer) => answer.decision)).toEqual(['deny', 'deny', 'deny']);
+  });
+
+  test('tells whether a guard listens', async () => {
+    const options = guardWith(person);
+    expect([await guardReachable(options.socket), await guardReachable(socketPath())]).toEqual([
+      true,
+      false,
+    ]);
+  });
+
+  test('asks once for a call id asked twice, and denies the id with another input', async () => {
+    let asked = 0;
+    const options = guardWith(() => {
+      asked += 1;
+      return Promise.resolve({ decision: 'allow', clearedBy: 'person' });
+    });
+    const request = { callId: 'c-twice', tool: 'shell', input: { command: 'git push' } };
+    const answers = [
+      await askGuard(options.socket, request, 1_000),
+      await askGuard(options.socket, request, 1_000),
+      await askGuard(options.socket, { ...request, input: { command: 'git push --force' } }, 1_000),
+    ];
+    expect(answers.map((answer) => answer.decision)).toEqual(['allow', 'allow', 'deny']);
+    expect([asked, recorded.filter((event) => event.callId === 'c-twice').length]).toEqual([1, 1]);
+  });
+
+  test.each([
+    [
+      'make 2>&1 | tee log',
+      [
+        { tool: 'shell', args: ['make'] },
+        { tool: 'shell', args: ['tee', 'log'] },
+      ],
+    ],
+    ['ls 2>/dev/null', [{ tool: 'shell', args: ['ls'] }]],
+    ['sort > /tmp/out.txt 2>> /tmp/run/err.log', [{ tool: 'shell', args: ['sort'] }]],
+    [
+      'echo x > /tmp/../etc/x',
+      [
+        { tool: 'shell', args: ['echo', 'x'] },
+        { tool: 'fs.edit', args: ['/tmp/../etc/x'] },
+      ],
+    ],
+    [
+      'echo x > /tmp/$TARGET',
+      [
+        { tool: 'shell', args: ['echo', 'x'] },
+        { tool: 'fs.edit', args: ['/tmp/$TARGET'] },
+      ],
+    ],
+    ["cat > /tmp/input.txt <<'EOF'\nrm -rf /\nEOF", [{ tool: 'shell', args: ['cat'] }]],
+    [
+      'cat > out.txt <<EOF\nplain\nEOF',
+      [
+        { tool: 'shell', args: ['cat'] },
+        { tool: 'fs.edit', args: ['out.txt'] },
+      ],
+    ],
+    ['A=1 B=two git push', [{ tool: 'shell', args: ['git', 'push'] }]],
+    ['A=1', [{ tool: 'shell', args: [] }]],
+    [
+      'git log > /etc/passwd',
+      [
+        { tool: 'shell', args: ['git', 'log'] },
+        { tool: 'fs.edit', args: ['/etc/passwd'] },
+      ],
+    ],
+    [
+      'wc < secret.txt',
+      [
+        { tool: 'shell', args: ['wc'] },
+        { tool: 'fs.read', args: ['secret.txt'] },
+      ],
+    ],
+  ])('reads the calls of %p, a redirect target as a file access', (command, calls) => {
+    expect(callsOf({ callId: 'c', tool: 'shell', input: { command } })).toEqual({
+      ok: true,
+      value: calls,
+    });
+  });
+
+  test('tells the agent and the record which deny rule refused a call, and why', async () => {
+    const options = guardWith(person);
+    const answer = await askGuard(
+      options.socket,
+      { callId: 'c-rule', tool: 'shell', input: { command: 'git status && git reset --hard' } },
+      1_000,
+    );
+    expect(answer).toMatchObject({ decision: 'deny', clearedBy: 'policy' });
+    expect(answer.reason).toContain('git reset');
+    expect(answer.reason).toContain('history stays as it is');
+    expect(reasons.get('c-rule')).toBe(answer.reason);
+  });
+
+  test('names the call no rule allows', async () => {
+    const options = guardWith(person);
+    const answer = await judge(options, {
+      callId: 'c-none',
+      tool: 'shell',
+      input: { command: 'git status; npm publish' },
+    });
+    expect(answer.decision).toBe('deny');
+    expect(answer.reason).toContain('shell npm');
+  });
+
+  test("carries the asker's reason, or who answered when it gives none", async () => {
+    const said = guardWith(() =>
+      Promise.resolve({ decision: 'deny', clearedBy: 'reviewer', reason: 'it reaches a remote' }),
+    );
+    const silentReason = guardWith(person);
+    const request = { callId: 'c-why', tool: 'shell', input: { command: 'git push' } };
+    expect(await judge(said, request)).toEqual({
+      decision: 'deny',
+      clearedBy: 'reviewer',
+      reason: 'it reaches a remote',
+    });
+    expect((await judge(silentReason, { ...request, callId: 'c-who' })).reason).toContain('person');
+    expect(reasons.get('c-why')).toBe('it reaches a remote');
+  });
+
+  test('cuts a long reason to what the answer holds', async () => {
+    const options = guardWith(() =>
+      Promise.resolve({ decision: 'deny', clearedBy: 'reviewer', reason: 'x'.repeat(900) }),
+    );
+    const answer = await askGuard(
+      options.socket,
+      { callId: 'c-long', tool: 'shell', input: { command: 'git push' } },
+      1_000,
+    );
+    expect([answer.decision, answer.reason.length]).toEqual(['deny', 500]);
+  });
+
+  test('denies a write through a redirect the policy does not allow', async () => {
+    const options = guardWith(person);
+    expect(
+      await askGuard(
+        options.socket,
+        { callId: 'c-redirect', tool: 'shell', input: { command: 'git status > notes.txt' } },
+        1_000,
+      ),
+    ).toMatchObject({ decision: 'deny' });
+  });
+});

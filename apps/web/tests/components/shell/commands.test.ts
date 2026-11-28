@@ -1,0 +1,38 @@
+import { describe, expect, test } from 'bun:test';
+import { PlayListIcon } from '@edgar/ui/icon';
+import { commandGroupsOf } from '#web/components/shell/commands';
+import { runId } from '#tests/fixtures/runs';
+
+const pages = ['/', '/runs', '/chat', '/agents', '/integrations', '/usage', '/settings'];
+
+describe('commandGroupsOf', () => {
+  test('lists every page, each opening its address', () => {
+    const groups = commandGroupsOf([]);
+    expect(groups.map((group) => group.label)).toEqual(['Go to']);
+    expect(groups[0]?.items.map((item) => item.id)).toEqual(pages);
+    expect(groups[0]?.items.map((item) => item.label)).toEqual([
+      'Home',
+      'Runs',
+      'Chat',
+      'Agents',
+      'Integrations',
+      'Usage',
+      'Settings',
+    ]);
+  });
+
+  test('puts the runs found first, each opening its run page and matching its ticket and id', () => {
+    const groups = commandGroupsOf([{ runId, ticket: 'OCT-12', title: 'Add the export button' }]);
+    expect(groups.map((group) => group.label)).toEqual(['Runs', 'Go to']);
+    expect(groups[0]?.items).toEqual([
+      {
+        id: `/runs/${runId}`,
+        label: 'Add the export button',
+        detail: 'OCT-12',
+        keywords: `OCT-12 ${runId}`,
+        icon: PlayListIcon,
+      },
+    ]);
+    expect(groups[1]?.items.map((item) => item.id)).toEqual(pages);
+  });
+});

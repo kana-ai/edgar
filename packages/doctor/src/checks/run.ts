@@ -1,0 +1,63 @@
+import { readWorkspaceEnvironment, type ResolveHostModule } from '@edgar/configuration';
+import type { Environment } from '@edgar/core';
+import { report, type DoctorReport } from '../report/check';
+import { checkAccess } from './access';
+import { checkAgents, type LoadRegistry } from './agents';
+import { checkApplicationDatabase, checkDatabase, type InspectDatabase } from './database';
+import { checkEnvironment } from './environment';
+import { checkExtensions, type LoadConfiguration } from './extensions';
+import { checkProjects } from './projects';
+import { checkReplies } from './replies';
+import { checkWorkspace, type LoadWorkspace } from './workspace';
+
+/** What `runDoctor` calls out to; each defaults to the real one. */
+export interface DoctorDependencies {
+  readonly loadWorkspace?: LoadWorkspace;
+  readonly loadConfiguration?: LoadConfiguration;
+  readonly inspect?: InspectDatabase;
+  readonly loadRegistry?: LoadRegistry;
+}
+
+/**
+ * Checks a workspace folder: its data files and project checks, its agents and skills, its extensions, the variables they read and who they admit, then its database. A bad setup is a report, never a throw.
+ * @param root The workspace root.
+ * @param processEnvironment The process's own variables.
+ * @param resolveHost Resolves an `@edgar/*` import to the host's own module.
+ * @param dependencies Replacements for tests.
+ * @returns The report.
+ */
+export async function runDoctor(
+  root: string,
+  processEnvironment: Environment,
+  resolveHost: ResolveHostModule,
+  dependencies: DoctorDependencies = {},
+): Promise<DoctorReport> {
+  const workspace = await checkWorkspace(root, dependencies.loadWorkspace);
+  const agents = await checkAgents(workspace.workspace, dependencies.loadRegistry);
+  const environment = await readWorkspaceEnvironment(root, processEnvironment);
+  const extensions = await checkExtensions(
+    root,
+    environment,
+    resolveHost,
+    dependencies.loadConfiguration,
+  );
+  const variables = await checkEnvironment(
+    root,
+    workspace.workspace,
+    extensions.extensions,
+    processEnvironment,
+  );
+  const access = checkAccess(workspace.workspace, extensions.extensions, environment);
+  const database = await checkDatabase(workspace.workspace, environment, dependencies.inspect);
+  return report(root, [
+    ...workspace.checks,
+    ...checkProjects(workspace.workspace),
+    ...agents,
+    ...extensions.checks,
+    ...variables,
+    ...access,
+    ...checkReplies(extensions.extensions, environment),
+    ...database,
+    ...checkApplicationDatabase(workspace.workspace, environment),
+  ]);
+}

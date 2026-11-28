@@ -1,0 +1,362 @@
+import {
+  ProjectFile,
+  WorkspaceFile,
+  loadConfiguration,
+  loadWorkspace,
+  parseTomlFile,
+} from '@edgar/configuration';
+import { cardAgents, loadRegistry, TriageAnswer, windowAgents } from '@edgar/agents';
+import { checkAgents } from '@edgar/doctor';
+import { resolveHostModule } from '@edgar/extensions';
+import { afterAll, describe, expect, test } from 'bun:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Preset } from '../../src/presets/definition';
+import { parsePresetFile } from '../../src/presets/file';
+import { starterPreset } from '../../src/presets/starter';
+import { workspaceFiles, type GeneratedFile } from '../../src/workspace/files';
+import { writeWorkspace } from '../../src/workspace/write';
+
+const files = workspaceFiles(starterPreset);
+const folders: string[] = [];
+
+afterAll(async () => {
+  for (const folder of folders) await rm(folder, { recursive: true, force: true });
+});
+
+describe('workspaceFiles', () => {
+  test('writes the root, the configuration, the orchestrator, its skill and one file per project', () => {
+    const paths = files.map((file) => file.path);
+    const required = [
+      'edgar.toml',
+      'edgar.config.ts',
+      'agents/orchestrator/AGENT.md',
+      'skills/workspace-rules/SKILL.md',
+    ];
+    expect(required.filter((path) => !paths.includes(path))).toEqual([]);
+    expect(paths.filter((path) => path.startsWith('projects/'))).toHaveLength(1);
+  });
+
+  test('every generated edgar.toml passes its schema', () => {
+    const tomls = files.filter((file) => file.path.endsWith('edgar.toml'));
+    const results = tomls.map(
+      (file) =>
+        parseTomlFile(
+          file.path,
+          file.content,
+          file.path === 'edgar.toml' ? WorkspaceFile : ProjectFile,
+        ).ok,
+    );
+    expect(results.every(Boolean)).toBe(true);
+  });
+
+  test('.env.example lists every variable the extensions read, with no comments', () => {
+    const example = files.find((file) => file.path === '.env.example')?.content ?? '';
+    const names = example
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => line.split('=')[0]);
+    expect(names).toEqual([
+      'EDGAR_DATABASE_URL',
+      'EDGAR_DATABASE_PASSWORD',
+      'EDGAR_APPLICATION_DATABASE_URL',
+      'GITHUB_TOKEN',
+      'GITHUB_APP_ID',
+      'GITHUB_APP_INSTALLATION_ID',
+      'GITHUB_APP_PRIVATE_KEY',
+      'LINEAR_API_KEY',
+      'CLAUDE_CODE_OAUTH_TOKEN',
+      'CLAUDE_CODE_OAUTH_TOKENS',
+      'ANTHROPIC_API_KEY',
+      'OPENAI_API_KEY',
+    ]);
+  });
+});
+
+describe('the root edgar.toml', () => {
+  test('writes every run limit with its default, so a person sees what to change', () => {
+    const root = files.find((file) => file.path === 'edgar.toml')?.content ?? '';
+    expect(root).toContain('[limits]\nmax_attempts = 3\nmax_repairs = 3\nci_wait_minutes = 30');
+    expect(root).toContain('prs_per_hour = 10\nprs_per_day = 40\ntriage_concurrency = 3');
+    expect(root).toContain('review_passes = 3');
+  });
+
+  test('writes the default role only when the preset sets one', () => {
+    const rootOf = (preset: Preset) =>
+      workspaceFiles(preset).find((file) => file.path === 'edgar.toml')?.content ?? '';
+    const admin = rootOf({ ...starterPreset, defaultRole: 'admin' });
+    const parsed = parseTomlFile('edgar.toml', admin, WorkspaceFile);
+    expect(parsed.ok && parsed.value.access.default_role).toBe('admin');
+    expect(rootOf(starterPreset)).not.toContain('[access]');
+  });
+
+  test('writes the skills every agent loads only when the preset lists some', () => {
+    const rootOf = (preset: Preset) =>
+      workspaceFiles(preset).find((file) => file.path === 'edgar.toml')?.content ?? '';
+    const forced = rootOf({ ...starterPreset, skills: ['team-standards'] });
+    const parsed = parseTomlFile('edgar.toml', forced, WorkspaceFile);
+    expect(parsed.ok && parsed.value.agents.skills.join(',')).toBe('team-standards');
+    expect(rootOf(starterPreset)).not.toContain('[agents]');
+  });
+
+  test.each([
+    ['ci = false', [false, false], 2],
+    ['ci = true', [true, true], 0],
+    ['', [true, true], 0],
+  ])('carries a project "%s" to every repository, writing only ci = false', (line, ci, written) => {
+    const text = `[workspace]\nname = "team"\nextensions = ["github"]\n\n[[projects]]\nname = "api"\n${line}\nrepositories = ["https://github.com/example/api", "https://github.com/example/web"]\n`;
+    const preset = parsePresetFile('team.toml', text);
+    const content =
+      (preset.ok
+        ? workspaceFiles(preset.value).find((file) => file.path === 'projects/api/edgar.toml')
+        : undefined
+      )?.content ?? '';
+    const parsed = parseTomlFile('api.toml', content, ProjectFile);
+    expect(parsed.ok && parsed.value.repositories.map((repository) => repository.ci)).toEqual(ci);
+    expect(content.split('\n').filter((entry) => entry.startsWith('ci ='))).toEqual(
+      Array.from({ length: written }, () => 'ci = false'),
+    );
+  });
+
+  test('carries a project branch, feeders, setup steps and checks into a project edgar.toml that parses back to the same values', () => {
+    const text = [
+      '[workspace]\nname = "team"\nextensions = ["github"]\n',
+      '[[projects]]\nname = "api"\nbranch = "release"',
+      'repositories = ["https://github.com/example/api", "https://github.com/example/web"]',
+      'feeders = [{ mount = "linear", workflow = "card.to-pr", tracker = "linear", poll_seconds = 120, name = "cards" }]',
+      'setup = [{ name = "native", run = "set -eu\\nmake lib" }]',
+      'checks = [{ name = "unit-tests", run = \'bun test "src" \\\\ --bail\' }]\n',
+    ].join('\n');
+    const preset = parsePresetFile('team.toml', text);
+    const written = preset.ok
+      ? workspaceFiles(preset.value).find((file) => file.path === 'projects/api/edgar.toml')
+      : undefined;
+    const parsed: unknown = parseTomlFile('api.toml', written?.content ?? '', ProjectFile);
+    expect(parsed).toMatchObject({
+      ok: true,
+      value: {
+        project: { name: 'api' },
+        repositories: [
+          { url: 'https://github.com/example/api', branch: 'release' },
+          { url: 'https://github.com/example/web', branch: 'release' },
+        ],
+        feeders: [
+          {
+            mount: 'linear',
+            name: 'cards',
+            poll_seconds: 120,
+            workflow: 'card.to-pr',
+            tracker: 'linear',
+            trust: 'authors',
+          },
+        ],
+        setup: [{ name: 'native', run: 'set -eu\nmake lib' }],
+        checks: [{ name: 'unit-tests', run: 'bun test "src" \\\\ --bail' }],
+      },
+    });
+  });
+
+  test('.env.example holds a placeholder database password, never a working one', () => {
+    const example = files.find((file) => file.path === '.env.example')?.content ?? '';
+    expect(example.split('\n')[0]).toBe(
+      'EDGAR_DATABASE_URL=postgres://edgar:CHANGE_ME@127.0.0.1:54329/edgar',
+    );
+  });
+});
+
+/**
+ * Reads one variable's value from a generated environment file.
+ * @param generated The generated files.
+ * @param path The environment file's path.
+ * @param name The variable.
+ * @returns Its value, or an empty string.
+ */
+function variable(generated: readonly GeneratedFile[], path: string, name: string): string {
+  const content = generated.find((file) => file.path === path)?.content ?? '';
+  const line = content.split('\n').find((entry) => entry.startsWith(`${name}=`)) ?? '';
+  return line.slice(name.length + 1);
+}
+
+describe('the environment files', () => {
+  const applicationOf = (generated: readonly GeneratedFile[]) =>
+    new URL(variable(generated, '.env', 'EDGAR_APPLICATION_DATABASE_URL'));
+
+  test('.env holds a fresh 32-character base64url application password, new on every init', () => {
+    const first = applicationOf(files).password;
+    const second = applicationOf(workspaceFiles(starterPreset)).password;
+    expect({ shape: /^[A-Za-z0-9_-]{32}$/.test(first), differs: first !== second }).toEqual({
+      shape: true,
+      differs: true,
+    });
+  });
+
+  test('the application URL reaches the owner host and database, never as the owner', () => {
+    const owner = new URL(variable(files, '.env', 'EDGAR_DATABASE_URL'));
+    const application = applicationOf(files);
+    expect({
+      host: application.host,
+      database: application.pathname,
+      user: application.username,
+      reused: application.password === owner.password,
+    }).toEqual({
+      host: owner.host,
+      database: owner.pathname,
+      user: 'edgar_application',
+      reused: false,
+    });
+  });
+
+  test('.env holds a fresh owner password in the owner URL and in the variable compose reads', () => {
+    const owner = new URL(variable(files, '.env', 'EDGAR_DATABASE_URL')).password;
+    const other = new URL(variable(workspaceFiles(starterPreset), '.env', 'EDGAR_DATABASE_URL'));
+    expect({
+      shape: /^[A-Za-z0-9_-]{32}$/.test(owner),
+      compose: variable(files, '.env', 'EDGAR_DATABASE_PASSWORD') === owner,
+      differs: other.password !== owner,
+      example: variable(files, '.env.example', 'EDGAR_DATABASE_PASSWORD'),
+    }).toEqual({ shape: true, compose: true, differs: true, example: 'CHANGE_ME' });
+  });
+
+  test('the README starts the database with the workspace .env', () => {
+    const readme = files.find((file) => file.path === 'README.md')?.content ?? '';
+    expect(readme).toContain('docker compose --env-file <workspace>/.env up -d database');
+  });
+
+  test('.env is private, and .env.example holds a placeholder application password', () => {
+    const example = new URL(variable(files, '.env.example', 'EDGAR_APPLICATION_DATABASE_URL'));
+    expect({
+      private: files.find((file) => file.path === '.env')?.private,
+      example: example.password,
+    }).toEqual({ private: true, example: 'CHANGE_ME' });
+  });
+});
+
+const iapPreset = parsePresetFile(
+  'team.toml',
+  '[workspace]\nname = "team"\nextensions = ["google-iap"]\n\n[options.google-iap]\ndomains = ["example.com"]\n',
+);
+const iapFiles = iapPreset.ok ? workspaceFiles(iapPreset.value) : [];
+
+describe('a workspace that opts in to google-iap', () => {
+  test('reads the audience from a variable listed in .env.example, never a literal', () => {
+    const example = iapFiles.find((file) => file.path === '.env.example')?.content ?? '';
+    const configuration = iapFiles.find((file) => file.path === 'edgar.config.ts')?.content ?? '';
+    expect({
+      listed: example.split('\n').includes('GOOGLE_IAP_AUDIENCE='),
+      mounted: configuration.includes('googleIap({"domains":["example.com"]}),'),
+      literal: configuration.includes('/projects/'),
+    }).toEqual({ listed: true, mounted: true, literal: false });
+  });
+
+  test('loads with the audience from the environment', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'edgar-init-'));
+    folders.push(root);
+    await writeWorkspace(root, iapFiles, { force: false });
+    const environment = { GOOGLE_IAP_AUDIENCE: '/projects/1/global/backendServices/2' };
+    expect(await loadConfiguration(root, environment, resolveHostModule)).toMatchObject({
+      ok: true,
+      value: { extensions: [{ mountId: 'google-iap', variables: ['GOOGLE_IAP_AUDIENCE'] }] },
+    });
+  });
+});
+
+describe('a generated workspace', () => {
+  test('loads its data and its extensions', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'edgar-init-'));
+    folders.push(root);
+    await writeWorkspace(root, files, { force: false });
+    const environment = {
+      GITHUB_TOKEN: 'demo',
+      LINEAR_API_KEY: 'demo',
+      ANTHROPIC_API_KEY: 'demo',
+      OPENAI_API_KEY: 'demo',
+    };
+    const workspace = await loadWorkspace(root);
+    const configuration = await loadConfiguration(root, environment, resolveHostModule);
+    const projects = workspace.ok ? workspace.value.projects.length : 0;
+    expect(projects).toBe(1);
+    expect(configuration).toMatchObject({
+      ok: true,
+      value: {
+        found: true,
+        extensions: [
+          { mountId: 'github' },
+          { mountId: 'linear' },
+          { mountId: 'claude-code' },
+          { mountId: 'codex' },
+        ],
+      },
+    });
+  });
+});
+
+describe('the agents a fresh workspace holds', () => {
+  test('pass the agent checks, keep the orchestrator, and give every card.to-pr role an agent', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'edgar-init-'));
+    folders.push(root);
+    await writeWorkspace(root, files, { force: false });
+    const workspace = await loadWorkspace(root);
+    const checks = await checkAgents(workspace.ok ? workspace.value : undefined);
+    expect(checks.map((check) => [check.name, check.status])).toEqual([
+      ['agents', 'pass'],
+      ['skills', 'pass'],
+    ]);
+    const registry = await loadRegistry(root);
+    const names: readonly string[] = registry.ok
+      ? registry.value.agents.map((agent) => agent.frontmatter.name)
+      : [];
+    const roles = [...Object.values(cardAgents), ...Object.values(windowAgents)];
+    expect(roles.filter((agent) => !names.includes(agent))).toEqual([]);
+    expect(names).toContain('orchestrator');
+  });
+
+  test('tells triage the reply the engine reads: the same three decisions, and unreadable means nothing', () => {
+    const triage = files.find((file) => file.path === 'agents/triage/AGENT.md')?.content ?? '';
+    const shape = /\{"decision": ([^,]+), "reason"/.exec(triage)?.[1] ?? '';
+    const decisions = [...shape.matchAll(/"(\w+)"/g)].map((match) => match[1]);
+    expect(new Set(decisions)).toEqual(new Set(TriageAnswer.shape.decision.options));
+    expect(triage).toContain('counts as "nothing"');
+  });
+
+  test('runs the reviewer on codex, another vendor than the implementer', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'edgar-init-'));
+    folders.push(root);
+    await writeWorkspace(root, files, { force: false });
+    const registry = await loadRegistry(root);
+    const runtimes = new Map<string, string>(
+      (registry.ok ? registry.value.agents : []).map((agent) => [
+        agent.frontmatter.name,
+        `${agent.frontmatter.runtime} ${agent.frontmatter.model}`,
+      ]),
+    );
+    expect([runtimes.get('reviewer'), runtimes.get('implementer')]).toEqual([
+      'codex gpt-6.2-astra',
+      'claude-code opus',
+    ]);
+  });
+
+  test('sets the effort of the agents that plan, write, review and judge code, and triage at medium', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'edgar-init-'));
+    folders.push(root);
+    await writeWorkspace(root, files, { force: false });
+    const registry = await loadRegistry(root);
+    const efforts = Object.fromEntries(
+      (registry.ok ? registry.value.agents : []).map((agent) => [
+        agent.frontmatter.name,
+        agent.frontmatter.effort ?? 'unset',
+      ]),
+    );
+    expect(efforts).toEqual({
+      bouncer: 'high',
+      fixer: 'high',
+      implementer: 'max',
+      investigator: 'unset',
+      orchestrator: 'unset',
+      planner: 'max',
+      reviewer: 'max',
+      triage: 'medium',
+      verifier: 'unset',
+    });
+  });
+});

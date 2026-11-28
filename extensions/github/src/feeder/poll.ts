@@ -1,0 +1,392 @@
+import {
+  err,
+  feedPosition,
+  fromThrowing,
+  ok,
+  problem,
+  untrusted,
+  upstreamId,
+  type FeedComment,
+  type FeedItem,
+  type FeedPosition,
+  type Feeder,
+  type Fetcher,
+  type PollPage,
+  type ProviderError,
+  type Result,
+} from '@edgar/core';
+import { z } from 'zod';
+import { badAnswer, notSent, type Call } from '../client/mapping';
+import { rest } from '../client/rest';
+import { accountPath, credentialOf, type GithubVariables } from '../client/token';
+import { errors } from '../error';
+
+/** What the GitHub feeder is built from: the mount's options, its token and the host's fetcher. */
+export interface GithubFeedContext {
+  readonly options: {
+    readonly repos?: readonly string[] | undefined;
+    readonly label?: string | undefined;
+  };
+  readonly environment: GithubVariables;
+  readonly fetch: Fetcher;
+}
+
+/** A repository as `owner/name`; a name of only dots is refused. */
+export const repositoryPattern = /^[A-Za-z0-9-]{1,39}\/(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/;
+
+/** The most repositories one feeder polls, so its position stays within the engine's bound. */
+export const maximumRepositories = 5;
+
+/** The longest ETag kept; a longer one is dropped so the position stays within its bound. */
+export const maximumEtag = 100;
+
+/** How far back each sweep re-reads, so an issue saved just before the last sweep ended is not missed. */
+export const overlapMilliseconds = 120_000;
+
+/** The issues asked for in one page. */
+export const pageSize = 50;
+
+/** The pages one sweep reads at one `since` while every page shares that timestamp; shortcut: past it the sweep steps one second on and skips the rest of a same-second burst over 1,000 issues, raise it if GitHub ever shows one. */
+const maximumPages = 20;
+
+/** The comments asked for in one page. */
+export const commentPageSize = 100;
+
+const Sweep = z.strictObject({
+  repo: z.string().regex(repositoryPattern),
+  since: z.iso.datetime().nullable(),
+  newest: z.iso.datetime().nullable(),
+  page: z.int().min(1).max(maximumPages),
+  etag: z.string().min(1).max(maximumEtag).nullable(),
+  comments: z.iso.datetime().nullable().optional(),
+});
+
+type Sweep = z.output<typeof Sweep>;
+
+const Position = z.strictObject({
+  turn: z.int().min(0).max(maximumRepositories),
+  repos: z.array(Sweep).max(maximumRepositories),
+});
+
+type Position = z.output<typeof Position>;
+
+const Issue = z.object({
+  number: z.int().min(1),
+  title: z.string().max(4096),
+  body: z.string().max(1_048_576).nullable(),
+  state: z.string().max(20),
+  updated_at: z.iso.datetime(),
+  user: z.object({ id: z.int() }).nullable(),
+  labels: z.array(z.object({ name: z.string().max(200) })).max(100),
+  pull_request: z.object({}).optional(),
+  assignees: z
+    .array(z.object({ id: z.int() }))
+    .max(100)
+    .optional(),
+});
+
+const Viewer = z.object({ id: z.int() });
+
+type Issue = z.output<typeof Issue>;
+
+const Page = z.array(Issue).max(pageSize);
+
+const Comment = z.object({
+  id: z.int().min(1),
+  html_url: z.url().max(2048),
+  issue_url: z.string().max(2048),
+  body: z.string().max(1_048_576).nullable(),
+  user: z.object({ id: z.int() }).nullable(),
+  created_at: z.iso.datetime(),
+  updated_at: z.iso.datetime(),
+});
+
+type Comment = z.output<typeof Comment>;
+
+const Comments = z.array(Comment).max(commentPageSize);
+
+/**
+ * Parses a saved position; `null` starts every repository from the beginning.
+ * @param position The saved position.
+ * @param call The call it is for.
+ * @returns The position, or `error_github_position_invalid`.
+ */
+function readPosition(position: FeedPosition | null, call: Call): Result<Position, ProviderError> {
+  if (position === null) return ok({ turn: 0, repos: [] });
+  const json = fromThrowing(
+    (): unknown => JSON.parse(position),
+    () => undefined,
+  );
+  const parsed = Position.safeParse(json.ok ? json.value : undefined);
+  if (parsed.success) return ok(parsed.data);
+  return err(notSent(problem(errors, 'error_github_position_invalid'), call, parsed.error.issues));
+}
+
+/**
+ * Builds the issues query of one page of a sweep, oldest change first.
+ * @param sweep The repository's sweep.
+ * @param label The label issues must carry, if any.
+ * @returns The path with its query.
+ */
+function pathOf(sweep: Sweep, label: string | undefined): string {
+  const query = new URLSearchParams({
+    state: 'all',
+    sort: 'updated',
+    direction: 'asc',
+    per_page: String(pageSize),
+    page: String(sweep.page),
+  });
+  if (sweep.since !== null) query.set('since', sweep.since);
+  if (label !== undefined) query.set('labels', label);
+  return `/repos/${sweep.repo}/issues?${query.toString()}`;
+}
+
+/**
+ * Moves a sweep after one page. A full page moves `since` to its last change and reads page 1 again, so a change between polls cannot shift an issue past the sweep; only while `since` stays put, a page sharing its one timestamp, does it read the next page. A short page ends the sweep: the next one re-covers the overlap and keeps the ETag only for an unchanged query.
+ * @param sweep Where this page started.
+ * @param issues The page's issues and pull requests; none for a 304.
+ * @param etag The answer's ETag.
+ * @returns The next sweep and whether this one is done.
+ */
+function advance(
+  sweep: Sweep,
+  issues: readonly Issue[],
+  etag: string | null,
+): { readonly next: Sweep; readonly done: boolean } {
+  const newest = issues.reduce<string | null>(
+    (top, issue) =>
+      top === null || Date.parse(issue.updated_at) > Date.parse(top) ? issue.updated_at : top,
+    sweep.newest,
+  );
+  const last = issues.at(-1)?.updated_at;
+  if (issues.length === pageSize && last !== undefined) {
+    const stuck = Date.parse(last) === Date.parse(sweep.since ?? '');
+    if (!stuck)
+      return { next: { ...sweep, since: last, newest, page: 1, etag: null }, done: false };
+    if (sweep.page < maximumPages)
+      return { next: { ...sweep, newest, page: sweep.page + 1, etag: null }, done: false };
+    const after = new Date(Date.parse(last) + 1000).toISOString();
+    return { next: { ...sweep, since: after, newest, page: 1, etag: null }, done: false };
+  }
+  const since =
+    newest === null
+      ? sweep.since
+      : new Date(Date.parse(newest) - overlapMilliseconds).toISOString();
+  const fits = etag !== null && etag.length <= maximumEtag;
+  const keep = sweep.page === 1 && since === sweep.since && fits ? etag : null;
+  return { next: { repo: sweep.repo, since, newest: null, page: 1, etag: keep }, done: true };
+}
+
+/**
+ * Maps one GitHub issue to a feed item, with its text untrusted and its link built on github.com.
+ * @param repo The repository.
+ * @param issue The issue.
+ * @param viewer The id of the account the token belongs to, read only when the page has an assigned issue.
+ * @returns The feed item, flagged when it is assigned to that account.
+ */
+function toItem(repo: string, issue: Issue, viewer: number | undefined): FeedItem {
+  const assigned =
+    viewer !== undefined && (issue.assignees ?? []).some((each) => each.id === viewer);
+  return {
+    ...(assigned ? { assignedToEdgar: true } : {}),
+    upstreamId: upstreamId.parse(`${repo}#${issue.number}`),
+    version: issue.updated_at,
+    author: { id: issue.user === null ? 'unknown' : String(issue.user.id), email: undefined },
+    title: untrusted(issue.title),
+    body: untrusted(issue.body ?? ''),
+    labels: issue.labels.map((label) => label.name),
+    url: `https://github.com/${repo}/issues/${issue.number}`,
+    state: issue.state === 'closed' ? 'closed' : 'open',
+  };
+}
+
+/**
+ * Maps one GitHub comment on an issue or pull request to a feed comment, with its text untrusted; `on` names the issue or pull request as the feeder names cards.
+ * @param repo The repository.
+ * @param comment The comment.
+ * @returns The feed comment, or undefined when its issue URL names no number.
+ */
+function toComment(repo: string, comment: Comment): FeedComment | undefined {
+  const number = /\/issues\/([1-9][0-9]*)$/.exec(comment.issue_url)?.[1];
+  if (number === undefined) return undefined;
+  const onUrl = comment.html_url.split('#')[0] ?? comment.html_url;
+  return {
+    commentId: String(comment.id),
+    on: upstreamId.parse(`${repo}#${number}`),
+    onUrl,
+    author: { id: comment.user === null ? 'unknown' : String(comment.user.id), email: undefined },
+    body: untrusted(comment.body ?? ''),
+    url: comment.html_url,
+    createdAt: comment.created_at,
+    source: onUrl.includes('/pull/') ? 'pull' : 'card',
+  };
+}
+
+/**
+ * Reads one page of a repository's issue and pull request comments changed since a time, oldest change first. A full page moves the time to its last change, or one second on when the whole page shares the time it started at (shortcut: a same-second burst over 100 comments loses the rest, raise the page size if GitHub ever shows one); a short page ends the sweep and re-covers the overlap next time.
+ * @param context The token and the fetcher.
+ * @param repo The repository.
+ * @param since Where the comment sweep stands; null reads from the start.
+ * @param signal Cancels the call.
+ * @returns The comments, where the sweep stands next and whether it is done, or the classified failure.
+ */
+async function readComments(
+  context: GithubFeedContext,
+  repo: string,
+  since: string | null,
+  signal: AbortSignal,
+): Promise<
+  Result<
+    {
+      readonly comments: readonly FeedComment[];
+      readonly since: string | null;
+      readonly done: boolean;
+    },
+    ProviderError
+  >
+> {
+  const call: Call = { operation: 'issues.comments', target: repo, read: true };
+  const query = new URLSearchParams({
+    sort: 'updated',
+    direction: 'asc',
+    per_page: String(commentPageSize),
+  });
+  if (since !== null) query.set('since', since);
+  const token = credentialOf(context);
+  const path = `/repos/${repo}/issues/comments?${query.toString()}`;
+  const answer = await rest(
+    { ...call, method: 'GET', fetch: context.fetch, token, path, etag: null },
+    signal,
+  );
+  if (!answer.ok) return answer;
+  const page = Comments.safeParse(answer.value.body);
+  if (!page.success) return err(badAnswer(call, page.error.issues));
+  const comments = page.data.flatMap((comment) => toComment(repo, comment) ?? []);
+  const stamps = page.data.map((comment) => Date.parse(comment.updated_at));
+  const last = page.data.at(-1)?.updated_at;
+  if (page.data.length === commentPageSize && last !== undefined) {
+    const stuck = Date.parse(last) === Date.parse(since ?? '');
+    const next = stuck ? new Date(Date.parse(last) + 1000).toISOString() : last;
+    return ok({ comments, since: next, done: false });
+  }
+  const newest = stamps.length === 0 ? undefined : Math.max(...stamps);
+  const next = newest === undefined ? since : new Date(newest - overlapMilliseconds).toISOString();
+  return ok({ comments, since: next, done: true });
+}
+
+/**
+ * Reads the next page of a repository's comments once its issue sweep is done; while the issues still page, the comment sweep waits where it stands.
+ * @param context The token and the fetcher.
+ * @param repo The repository.
+ * @param sweep The repository's sweep before this page.
+ * @param step The issue sweep after this page.
+ * @param signal Cancels the call.
+ * @returns The comments, where the comment sweep stands next and whether it is done, or the classified failure; a first comment sweep starts where the issue sweep re-covers from.
+ */
+function commentsAfter(
+  context: GithubFeedContext,
+  repo: string,
+  sweep: Sweep,
+  step: { readonly next: Sweep; readonly done: boolean },
+  signal: AbortSignal,
+): ReturnType<typeof readComments> {
+  if (step.done) return readComments(context, repo, sweep.comments ?? step.next.since, signal);
+  return Promise.resolve(ok({ comments: [], since: sweep.comments ?? null, done: false }));
+}
+
+/**
+ * Finds a repository's saved sweep, or starts one.
+ * @param position The saved position.
+ * @param repo The repository.
+ * @returns The sweep.
+ */
+function sweepOf(position: Position, repo: string): Sweep {
+  const saved = position.repos.find((sweep) => sweep.repo === repo);
+  return saved ?? { repo, since: null, newest: null, page: 1, etag: null };
+}
+
+/**
+ * Reads one page of one repository's issues, visiting the repositories in turn.
+ * @param context The options, the token and the fetcher.
+ * @param viewerOf Reads the token's account id, once per feeder.
+ * @param position Where the last page ended.
+ * @param signal Cancels the call.
+ * @returns The page, complete once the last repository's sweep is done, or the classified failure.
+ */
+async function pollPage(
+  context: GithubFeedContext,
+  viewerOf: (signal: AbortSignal) => Promise<Result<number, ProviderError>>,
+  position: FeedPosition | null,
+  signal: AbortSignal,
+): Promise<Result<PollPage, ProviderError>> {
+  const repos = context.options.repos ?? [];
+  const at = readPosition(position, { operation: 'issues.list', target: undefined, read: true });
+  if (!at.ok) return at;
+  const turn = at.value.turn % Math.max(repos.length, 1);
+  const repo = repos[turn];
+  if (repo === undefined)
+    return ok({ items: [], next: feedPosition.parse('{"turn":0,"repos":[]}'), complete: true });
+  const sweeps = repos.map((name) => sweepOf(at.value, name));
+  const sweep = sweeps[turn] ?? sweepOf(at.value, repo);
+  const call: Call = { operation: 'issues.list', target: repo, read: true };
+  const answer = await rest(
+    {
+      ...call,
+      method: 'GET',
+      fetch: context.fetch,
+      token: credentialOf(context),
+      path: pathOf(sweep, context.options.label),
+      etag: sweep.page === 1 ? sweep.etag : null,
+    },
+    signal,
+  );
+  if (!answer.ok) return answer;
+  const page =
+    answer.value.status === 304
+      ? { success: true as const, data: [] }
+      : Page.safeParse(answer.value.body);
+  if (!page.success) return err(badAnswer(call, page.error.issues));
+  const step = advance(sweep, page.data, answer.value.etag);
+  const issues = page.data.filter((issue) => issue.pull_request === undefined);
+  const anyAssigned = issues.some((issue) => (issue.assignees ?? []).length > 0);
+  const viewer = anyAssigned ? await viewerOf(signal) : undefined;
+  if (viewer !== undefined && !viewer.ok) return viewer;
+  const items = issues.map((issue) => toItem(repo, issue, viewer?.value));
+  const read = await commentsAfter(context, repo, sweep, step, signal);
+  if (!read.ok) return read;
+  const swept = step.done && read.value.done;
+  const complete = swept && turn + 1 === repos.length;
+  const kept = { ...step.next, comments: read.value.since };
+  const next = {
+    turn: complete ? 0 : turn + (swept ? 1 : 0),
+    repos: sweeps.map((each, index) => (index === turn ? kept : each)),
+  };
+  const comments = read.value.comments;
+  return ok({ items, comments, next: feedPosition.parse(JSON.stringify(next)), complete });
+}
+
+/**
+ * Builds the GitHub feeder: issues of the configured repositories, pull requests dropped, one page per poll; an issue assigned to Edgar's own account, the token's user or the App's bot, is flagged as assigned to Edgar.
+ * @param context The options, the token and the host's fetcher.
+ * @returns The feeder.
+ */
+export function githubFeeder(context: GithubFeedContext): Feeder {
+  let viewer: number | undefined;
+  const viewerOf = async (signal: AbortSignal): Promise<Result<number, ProviderError>> => {
+    if (viewer !== undefined) return ok(viewer);
+    const call: Call = { operation: 'user.get', target: undefined, read: true };
+    const token = credentialOf(context);
+    const path = await accountPath(token);
+    if (!path.ok) return path;
+    const answer = await rest(
+      { ...call, method: 'GET', fetch: context.fetch, token, path: path.value },
+      signal,
+    );
+    if (!answer.ok) return answer;
+    const parsed = Viewer.safeParse(answer.value.body);
+    if (!parsed.success) return err(badAnswer(call, parsed.error.issues));
+    viewer = parsed.data.id;
+    return ok(viewer);
+  };
+  return { poll: (position, signal) => pollPage(context, viewerOf, position, signal) };
+}

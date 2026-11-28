@@ -1,0 +1,16 @@
+{
+  "name": "@edgar/typescript-config",
+  "private": true,
+  "homepage": "https://github.com/kana-ai/edgar/tree/main/tools/typescript-config#readme",
+  "bugs": "https://github.com/kana-ai/edgar/issues",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kana-ai/edgar.git",
+    "directory": "tools/typescript-config"
+  },
+  "exports": {
+    "./base.json": "./base.json",
+    "./react.json": "./react.json"
+  }
+}

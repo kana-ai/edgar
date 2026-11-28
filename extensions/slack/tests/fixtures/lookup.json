@@ -1,0 +1,19 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8"
+  },
+  "body": {
+    "ok": true,
+    "user": {
+      "id": "U0ADA00001",
+      "team_id": "T0123456789",
+      "name": "ada",
+      "real_name": "Ada Lovelace",
+      "profile": {
+        "real_name": "Ada Lovelace",
+        "display_name": "ada"
+      }
+    }
+  }
+}

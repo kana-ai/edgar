@@ -1,0 +1,124 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "import", "react", "jsx-a11y"],
+  "ignorePatterns": ["**/dist/**", "**/coverage/**", "packages/database/generated/**"],
+  "rules": {
+    "typescript/no-floating-promises": [
+      "error",
+      {
+        "checkThenables": true
+      }
+    ],
+    "typescript/no-misused-promises": "error",
+    "typescript/await-thenable": "error",
+    "typescript/return-await": "error",
+    "typescript/only-throw-error": "error",
+    "eslint/preserve-caught-error": "error",
+    "typescript/prefer-promise-reject-errors": "error",
+    "typescript/use-unknown-in-catch-callback-variable": "error",
+    "typescript/strict-void-return": "error",
+    "eslint/no-empty": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/no-unsafe-type-assertion": "error",
+    "typescript/no-unsafe-enum-comparison": "error",
+    "typescript/no-unsafe-unary-minus": "error",
+    "typescript/no-unsafe-declaration-merging": "error",
+    "typescript/no-unsafe-function-type": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/ban-ts-comment": [
+      "error",
+      {
+        "ts-expect-error": true,
+        "ts-ignore": true,
+        "ts-nocheck": true,
+        "ts-check": false
+      }
+    ],
+    "typescript/switch-exhaustiveness-check": "error",
+    "import/no-cycle": "error",
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "error",
+    "jsx-a11y/alt-text": "error",
+    "jsx-a11y/no-autofocus": "error"
+  },
+  "overrides": [
+    {
+      "files": ["packages/ui/src/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "lucide-react",
+                "message": "Use the Hugeicons set exported by @edgar/ui/icon."
+              },
+              {
+                "name": "@tabler/icons-react",
+                "message": "Use the Hugeicons set exported by @edgar/ui/icon."
+              }
+            ],
+            "patterns": [
+              {
+                "regex": "^@edgar/[^/]+/([^/]+/|src$|tests$)",
+                "message": "Import another package only through one of its declared entries."
+              },
+              {
+                "group": ["#ui/*/*", "!#ui/*/index", "!#ui/screens/*/index"],
+                "message": "Import another ui module only through its index: #ui/<module>/index."
+              },
+              {
+                "regex": "^\\.\\./",
+                "message": "Use the #ui/* path alias instead of parent relative imports."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "apps/cli/src/**",
+        "apps/edgard/src/**",
+        "packages/core/src/**",
+        "packages/configuration/src/**",
+        "packages/database/src/**",
+        "packages/doctor/src/**",
+        "packages/extensions/src/**",
+        "packages/generator/src/**",
+        "packages/engine/src/**",
+        "packages/agents/src/**",
+        "packages/access/src/**",
+        "packages/runtime/src/**",
+        "extensions/*/src/**"
+      ],
+      "rules": {
+        "eslint/max-lines-per-function": [
+          "error",
+          {
+            "max": 52,
+            "skipBlankLines": false,
+            "skipComments": true,
+            "IIFEs": true
+          }
+        ],
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^@edgar/[^/]+/(src|tests)(/|$)",
+                "message": "Import another package only through one of its declared entries."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

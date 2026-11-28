@@ -1,0 +1,38 @@
+import { describe, expect, it } from 'bun:test';
+import { requestOf } from '../../src/client/request';
+
+describe('request building', () => {
+  it('puts path parameters in the path and the rest in the query for a read', () => {
+    const request = requestOf('https://edgar.test', 'runsTranscript', {
+      runId: '0b6f2f63-0f50-4a3c-9a43-4f1d27f6d1a1',
+      cursor: '12',
+    });
+    expect(request.method).toBe('GET');
+    expect(request.url).toBe(
+      'https://edgar.test/v1/runs/0b6f2f63-0f50-4a3c-9a43-4f1d27f6d1a1/transcript?cursor=12',
+    );
+    expect(request.body).toBeUndefined();
+  });
+
+  it('sends the rest as a JSON body for a write', () => {
+    const request = requestOf('https://edgar.test', 'runsCancel', {
+      runId: '0b6f2f63-0f50-4a3c-9a43-4f1d27f6d1a1',
+      expectedVersion: 4,
+    });
+    expect(request.method).toBe('POST');
+    expect(request.url).toBe(
+      'https://edgar.test/v1/runs/0b6f2f63-0f50-4a3c-9a43-4f1d27f6d1a1/cancellations',
+    );
+    expect(request.body).toBe('{"expectedVersion":4}');
+  });
+
+  it('ignores a trailing slash on the origin', () => {
+    const request = requestOf('https://edgar.test/', 'account', {});
+    expect(request.url).toBe('https://edgar.test/v1/account');
+  });
+
+  it('encodes a path parameter so it cannot leave its segment', () => {
+    const request = requestOf('https://edgar.test', 'memoriesAccept', { memoryId: '../x' });
+    expect(request.url).toBe('https://edgar.test/v1/memories/..%2Fx/acceptances');
+  });
+});

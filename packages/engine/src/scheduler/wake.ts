@@ -1,0 +1,332 @@
+import {
+  epoch,
+  err,
+  fromPromise,
+  ok,
+  problem,
+  runId,
+  stepId,
+  type Problem,
+  type Result,
+  type RunId,
+  type StepId,
+} from '@edgar/core';
+import {
+  mapDatabaseFailure,
+  read,
+  transaction,
+  type Database,
+  type DatabaseFailure,
+  type DatabaseTransaction,
+  type DatabaseURL,
+} from '@edgar/database';
+import { sql } from 'kysely';
+import pg from 'pg';
+import { errors } from '../error';
+import { commit, failureJson } from '../store/guard';
+
+/** The channel a queued run, a kept signal or a cancel request is announced on. */
+export const wakeChannel = 'edgar_wake';
+
+/** Wakes the loop at once on a notification or a local wake, or after the fallback delay when a notification was dropped. */
+export interface Waker {
+  next(signal: AbortSignal): Promise<void>;
+  wake(): void;
+  close(): Promise<void>;
+}
+
+/** The listening connection of the moment, the reconnect in flight, and the stop that ends both. */
+interface Listening {
+  client: pg.Client;
+  reconnecting: Promise<void>;
+  readonly closing: AbortController;
+}
+
+interface WakeState {
+  pending: boolean;
+  readonly waiters: Set<() => void>;
+}
+
+/** What one wake pass did. */
+export interface WakeTally {
+  readonly woken: number;
+  readonly timedOut: number;
+}
+
+/**
+ * Resolves after a time, or at once when the signal aborts.
+ * @param milliseconds How long to wait.
+ * @param signal Ends the wait early.
+ * @returns Once the time passed or the signal aborted.
+ */
+export function pause(milliseconds: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, milliseconds);
+    signal.addEventListener('abort', done, { once: true });
+  });
+}
+
+/**
+ * Announces new work to every listening loop when the transaction commits.
+ * @param transaction The transaction that queued the work.
+ * @returns Once the notification is queued.
+ */
+export async function notifyWake(transaction: DatabaseTransaction): Promise<void> {
+  await sql`SELECT pg_notify(${wakeChannel}, '')`.execute(transaction);
+}
+
+/**
+ * Classifies a failure of the listening connection; an unmapped one is a bug.
+ * @param thrown What the driver threw.
+ * @returns The database failure.
+ */
+function connectFailure(thrown: unknown): DatabaseFailure {
+  const failure = mapDatabaseFailure(thrown, 'connect');
+  if (failure === undefined)
+    throw new Error('the wake connection failed in an unmapped way', { cause: thrown });
+  return failure;
+}
+
+/**
+ * Waits for the next notification, the fallback delay, or the signal, whichever comes first.
+ * @param state The pending flag and the current waiters.
+ * @param fallbackMilliseconds The fallback delay.
+ * @param signal The loop's signal.
+ * @returns Once woken.
+ */
+function waitForWake(
+  state: WakeState,
+  fallbackMilliseconds: number,
+  signal: AbortSignal,
+): Promise<void> {
+  if (state.pending || signal.aborted) {
+    state.pending = false;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer);
+      state.waiters.delete(done);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, fallbackMilliseconds);
+    state.waiters.add(done);
+    signal.addEventListener('abort', done, { once: true });
+  });
+}
+
+/**
+ * Connects and listens on the wake channel.
+ * @param url The database URL.
+ * @param wakeAll Called on each notification and on a connection error.
+ * @returns The listening client, or the failure to connect.
+ */
+async function listen(
+  url: DatabaseURL,
+  wakeAll: () => void,
+): Promise<Result<pg.Client, DatabaseFailure>> {
+  const client = new pg.Client({ connectionString: url });
+  client.on('notification', wakeAll);
+  client.on('error', wakeAll);
+  const connected = await fromPromise(async () => {
+    await client.connect();
+    await client.query(`LISTEN ${wakeChannel}`);
+  }, connectFailure);
+  if (connected.ok) return ok(client);
+  await client.end();
+  return connected;
+}
+
+/**
+ * Reconnects whenever the listening connection ends, until the waker closes.
+ * @param url The database URL.
+ * @param listening The current connection and the stop.
+ * @param wakeAll Wakes every waiting loop.
+ * @param retryMilliseconds How long to wait between failed reconnects.
+ * @returns Nothing.
+ */
+function watch(
+  url: DatabaseURL,
+  listening: Listening,
+  wakeAll: () => void,
+  retryMilliseconds: number,
+): void {
+  listening.client.once('end', () => {
+    wakeAll();
+    if (!listening.closing.signal.aborted)
+      listening.reconnecting = reconnect(url, listening, wakeAll, retryMilliseconds);
+  });
+}
+
+/**
+ * Opens a new listening connection, trying again after each failure, then wakes every loop for the notifications it missed.
+ * @param url The database URL.
+ * @param listening The current connection and the stop.
+ * @param wakeAll Wakes every waiting loop.
+ * @param retryMilliseconds How long to wait between failed reconnects.
+ * @returns Once listening again or closed.
+ */
+async function reconnect(
+  url: DatabaseURL,
+  listening: Listening,
+  wakeAll: () => void,
+  retryMilliseconds: number,
+): Promise<void> {
+  while (!listening.closing.signal.aborted) {
+    const client = await listen(url, wakeAll);
+    if (client.ok) {
+      listening.client = client.value;
+      watch(url, listening, wakeAll, retryMilliseconds);
+      wakeAll();
+      return;
+    }
+    await pause(retryMilliseconds, listening.closing.signal);
+  }
+}
+
+/**
+ * Opens the one listening connection, and opens it again whenever it is lost; meanwhile the timer is the only wake-up.
+ * @param url The database URL.
+ * @param fallbackMilliseconds How long `next` waits without a notification, and between failed reconnects.
+ * @returns The waker, or the failure to connect.
+ */
+export async function openWaker(
+  url: DatabaseURL,
+  fallbackMilliseconds: number,
+): Promise<Result<Waker, DatabaseFailure>> {
+  const state: WakeState = { pending: false, waiters: new Set() };
+  const wakeAll = (): void => {
+    state.pending = state.waiters.size === 0;
+    for (const wake of state.waiters) wake();
+  };
+  const client = await listen(url, wakeAll);
+  if (!client.ok) return client;
+  const listening: Listening = {
+    client: client.value,
+    reconnecting: Promise.resolve(),
+    closing: new AbortController(),
+  };
+  watch(url, listening, wakeAll, fallbackMilliseconds);
+  return ok({
+    next: (signal) => waitForWake(state, fallbackMilliseconds, signal),
+    wake: wakeAll,
+    close: async () => {
+      listening.closing.abort();
+      await listening.reconnecting;
+      await listening.client.end();
+    },
+  });
+}
+
+/**
+ * The step a waiting run waits in, if it has one.
+ * @param open The run's transaction.
+ * @param id The run.
+ * @returns The waiting step's id, or undefined.
+ */
+async function waitingStep(open: DatabaseTransaction, id: RunId): Promise<StepId | undefined> {
+  const step = await open
+    .selectFrom('steps')
+    .select('id')
+    .where('run_id', '=', id)
+    .where('status', '=', 'waiting')
+    .executeTakeFirst();
+  return step === undefined ? undefined : stepId.parse(step.id);
+}
+
+/**
+ * Wakes one due waiting run: a time wait goes back to the queue with its step done, a person or signal wait fails.
+ * @param open The run's own transaction.
+ * @param id The run.
+ * @param release The release writing.
+ * @returns Whether it was woken or timed out, or a refusal that rolls back.
+ */
+async function wakeOne(
+  open: DatabaseTransaction,
+  id: RunId,
+  release: string,
+): Promise<Result<'woken' | 'timed_out' | 'skipped', Problem>> {
+  const run = await open
+    .selectFrom('runs')
+    .select(['epoch', 'waiting_on'])
+    .where('id', '=', id)
+    .where('status', '=', 'waiting')
+    .where('wake_at', '<=', sql<Date>`now()`)
+    .forUpdate()
+    .skipLocked()
+    .executeTakeFirst();
+  if (run === undefined || run.waiting_on === null) return ok('skipped');
+  const actor = { kind: 'engine', id: 'waker', epoch: epoch.parse(run.epoch) } as const;
+  const stepIdOf = await waitingStep(open, id);
+  if (run.waiting_on === 'time') {
+    const moved = await commit(open, {
+      runId: id,
+      actor,
+      release,
+      run: {
+        from: 'waiting',
+        to: 'pending',
+        set: { waiting_on: null, wait_signal: null, wake_at: null, ready_at: sql<Date>`now()` },
+      },
+      ...(stepIdOf === undefined
+        ? {}
+        : { step: { id: stepIdOf, from: 'waiting', to: 'succeeded' } }),
+      event: { type: 'run_woken', data: { wait: 'time' } },
+    });
+    return moved.ok ? ok('woken') : moved;
+  }
+  const failure = failureJson(problem(errors, 'error_wait_timed_out', { wait: run.waiting_on }));
+  const failed = await commit(open, {
+    runId: id,
+    actor,
+    release,
+    run: { from: 'waiting', to: 'failed', set: { waiting_on: null, wait_signal: null, failure } },
+    ...(stepIdOf === undefined
+      ? {}
+      : { step: { id: stepIdOf, from: 'waiting', to: 'failed', set: { failure } } }),
+    event: { type: 'run_failed', data: failure },
+  });
+  return failed.ok ? ok('timed_out') : failed;
+}
+
+/**
+ * One wake pass over waits that came due, each run in its own transaction.
+ * @param database The typed database.
+ * @param release The release writing.
+ * @param limit How many due runs one pass takes.
+ * @returns How many runs were woken and how many timed out, or the database failure that stopped the pass.
+ */
+export async function wakeDue(
+  database: Database,
+  release: string,
+  limit: number,
+): Promise<Result<WakeTally, DatabaseFailure>> {
+  const due = await read(database, (reader) =>
+    reader
+      .selectFrom('runs')
+      .select('id')
+      .where('status', '=', 'waiting')
+      .where('wake_at', '<=', sql<Date>`now()`)
+      .orderBy('wake_at')
+      .limit(limit)
+      .execute(),
+  );
+  if (!due.ok) return due;
+  const tally = { woken: 0, timedOut: 0 };
+  for (const row of due.value) {
+    const outcome = await transaction(database, (open) =>
+      wakeOne(open, runId.parse(row.id), release),
+    );
+    if (!outcome.ok && 'retry' in outcome.error) return err(outcome.error);
+    tally.woken += outcome.ok && outcome.value === 'woken' ? 1 : 0;
+    tally.timedOut += outcome.ok && outcome.value === 'timed_out' ? 1 : 0;
+  }
+  return ok(tally);
+}

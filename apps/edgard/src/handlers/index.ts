@@ -1,0 +1,101 @@
+import type { Handlers } from '../http/pipeline';
+import { createAccount, createMembers, type AccountDependencies } from './account';
+import {
+  createRunsCancel,
+  createRunsRetry,
+  createRunsReturn,
+  createWritesResend,
+  type ActionDependencies,
+} from './actions';
+import { createAgentsGet, createAgentsList, type AgentsDependencies } from './agents';
+import { createQuestionsAnswer } from './answers';
+import { createRunsChanges, createRunsDiff } from './changes';
+import {
+  createChatMessages,
+  createChatSend,
+  createChatThreads,
+  type ChatDependencies,
+} from './chat';
+import { createRunsChecks } from './checks';
+import {
+  createCredentialsAdd,
+  createCredentialsList,
+  createCredentialsRemove,
+  createCredentialsTest,
+  type CredentialsDependencies,
+} from './credentials';
+import { createDoctor } from './doctor';
+import { createEvents } from './events';
+import { createExtensions, type ExtensionsDependencies } from './extensions';
+import type { RunFiles } from './folder';
+import {
+  createMemoriesAccept,
+  createMemoriesCapture,
+  createMemoriesSearch,
+  type MemoryDependencies,
+} from './memories';
+import { createRunsGet, createRunsList } from './runs';
+import {
+  createSettings,
+  createSettingsChange,
+  createSettingsPreview,
+  type SettingsDependencies,
+} from './settings';
+import { createRunsStep, createRunsTimeline } from './timeline';
+import { createRunsTranscript } from './transcript';
+import { createUsage } from './usage';
+
+/** What the handlers need: the database, each email's workspace role from `[access]`, the runs folder the run files are read from, the release the action handlers journal, the workspace root and doctor the settings read, the mounted extensions, the agent registry, the key that seals members' provider credentials and the fetch that tests them, the memory store, and the cap of one Chat answer. */
+export type HandlerDependencies = AccountDependencies &
+  RunFiles &
+  ActionDependencies &
+  SettingsDependencies &
+  ExtensionsDependencies &
+  AgentsDependencies &
+  CredentialsDependencies &
+  MemoryDependencies &
+  ChatDependencies;
+
+/**
+ * Builds the handlers edgard serves.
+ * @param dependencies The database, the role lookup, the workspace and its mounts.
+ * @returns The handlers, by route.
+ */
+export function createHandlers(dependencies: HandlerDependencies): Handlers {
+  return {
+    account: createAccount(dependencies),
+    members: createMembers(dependencies),
+    runsList: createRunsList(dependencies),
+    runsGet: createRunsGet(dependencies),
+    runsTimeline: createRunsTimeline(dependencies),
+    runsStep: createRunsStep(dependencies),
+    usage: createUsage(dependencies),
+    runsChecks: createRunsChecks(dependencies),
+    runsChanges: createRunsChanges(dependencies),
+    runsDiff: createRunsDiff(dependencies),
+    runsTranscript: createRunsTranscript(dependencies),
+    events: createEvents(dependencies),
+    runsRetry: createRunsRetry(dependencies),
+    runsReturn: createRunsReturn(dependencies),
+    runsCancel: createRunsCancel(dependencies),
+    writesResend: createWritesResend(dependencies),
+    questionsAnswer: createQuestionsAnswer(dependencies),
+    settings: createSettings(dependencies),
+    settingsPreview: createSettingsPreview(dependencies),
+    settingsChange: createSettingsChange(dependencies),
+    doctor: createDoctor(dependencies),
+    extensions: createExtensions(dependencies),
+    agentsList: createAgentsList(dependencies),
+    agentsGet: createAgentsGet(dependencies),
+    memoriesSearch: createMemoriesSearch(dependencies),
+    memoriesCapture: createMemoriesCapture(dependencies),
+    memoriesAccept: createMemoriesAccept(dependencies),
+    credentialsList: createCredentialsList(dependencies),
+    credentialsAdd: createCredentialsAdd(dependencies),
+    credentialsRemove: createCredentialsRemove(dependencies),
+    credentialsTest: createCredentialsTest(dependencies),
+    chatThreads: createChatThreads(dependencies),
+    chatMessages: createChatMessages(dependencies),
+    chatSend: createChatSend(dependencies),
+  };
+}

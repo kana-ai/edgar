@@ -1,0 +1,52 @@
+# Upgrades
+
+There is no upgrade command yet, and no release has been published. Today you upgrade a running EDGAR by hand, from a Git checkout.
+
+## Steps
+
+1. **Read what changed.** Read [CHANGELOG.md](../../CHANGELOG.md) and the commits since your version.
+2. **Back up the database.** Take a dump or a volume snapshot first. Migrations only move forward; there is no down migration.
+3. **Get the new code**, as the service user:
+
+   ```bash
+   cd /home/edgar/edgar
+   git pull --ff-only
+   bun install --frozen-lockfile
+   ```
+
+4. **Check the workspace** against the new code:
+
+   ```bash
+   bun run edgar doctor /home/edgar/workspace
+   ```
+
+   Fix every failure before you go on. A new version can add a required setting or variable.
+
+5. **Set a new release name.** Change `EDGAR_RELEASE` in both units. Each run records the release that started it.
+6. **Restart the worker first.** It applies new migrations as the owner on start. Several workers wait for each other on a database lock, so only one migrates.
+
+   ```bash
+   sudo systemctl restart edgar-work
+   journalctl -u edgar-work -n 50
+   ```
+
+   Look for the `migrated` log line with the migrations it applied.
+
+7. **Then restart the API.**
+
+   ```bash
+   sudo systemctl restart edgar-serve
+   curl -s http://127.0.0.1:4100/health
+   ```
+
+## Runs in flight
+
+A run survives a restart. Its steps are recorded in the database, so a new worker picks it up where it stopped. A step that was running when the worker stopped runs again; that is why outside writes go through the outbox and carry a hidden marker. See [Workflows](../concepts/workflows.md).
+
+A new version can change a workflow's steps. When a worker starts, and every 10 seconds after, it checks every pending, waiting or parked run whose workflow changed. If every step the run already recorded still exists with the same kind and stage, and a waiting run still waits on the same signal, the run carries on under the new steps, and its timeline shows a `run_resumed` line naming the old and new workflow fingerprints. Otherwise the run fails with `error_run_workflow_changed`; retry it to start again from its last stage. The worker logs `in-flight runs adopted` with both counts. The same check covers a run handed back after the new worker started and a retry of a run from before the update, which starts with the old steps.
+
+## If something goes wrong
+
+- Read the last log lines: `edgard` names the failing part and its error codes.
+- Look up each code in [Error codes](../reference/errors.md).
+- To go back, restore the database backup **and** check out the old code together. Old code does not run on a newer schema.

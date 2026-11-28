@@ -1,0 +1,25 @@
+name: Feature
+description: Propose a change or a new extension.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Wait until a maintainer accepts the issue before you open a pull request beyond a small fix.
+  - type: textarea
+    id: want
+    attributes:
+      label: What you want
+      description: The problem you have today, in plain words.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: How we will know it works
+    validations:
+      required: true
+  - type: textarea
+    id: touches
+    attributes:
+      label: What it touches
+      description: The packages, extensions or docs, if you know.

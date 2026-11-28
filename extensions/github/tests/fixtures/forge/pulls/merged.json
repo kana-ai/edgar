@@ -1,0 +1,82 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4990",
+    "x-ratelimit-reset": "1795840320",
+    "x-ratelimit-resource": "core",
+    "x-github-api-version-selected": "2022-11-28"
+  },
+  "body": {
+    "url": "https://api.github.com/repos/octo/example/pulls/45",
+    "id": 1500000045,
+    "node_id": "PR_kwDOAAAAAA45",
+    "html_url": "https://github.com/octo/example/pull/45",
+    "number": 45,
+    "state": "closed",
+    "locked": false,
+    "title": "Fix the greeting",
+    "user": {
+      "login": "example-user",
+      "id": 1000001,
+      "node_id": "MDQ6VXNlcjEwMDAwMDE=",
+      "avatar_url": "https://avatars.githubusercontent.com/u/1000001?v=4",
+      "html_url": "https://github.com/example-user",
+      "type": "User",
+      "site_admin": false
+    },
+    "body": "Edgar opened this draft.",
+    "created_at": "2026-11-20T10:00:00Z",
+    "updated_at": "2026-11-20T11:00:00Z",
+    "closed_at": "2026-11-21T09:00:00Z",
+    "merged_at": "2026-11-21T09:00:00Z",
+    "merge_commit_sha": "7638417db6d59f3c431d3e1f261cc637155684cd",
+    "draft": false,
+    "head": {
+      "label": "octo:edgar/run-4",
+      "ref": "edgar/run-4",
+      "sha": "7638417db6d59f3c431d3e1f261cc637155684cd",
+      "user": {
+        "login": "example-user",
+        "id": 1000001,
+        "node_id": "MDQ6VXNlcjEwMDAwMDE=",
+        "avatar_url": "https://avatars.githubusercontent.com/u/1000001?v=4",
+        "html_url": "https://github.com/example-user",
+        "type": "User",
+        "site_admin": false
+      },
+      "repo": {
+        "id": 1296269,
+        "name": "example",
+        "full_name": "octo/example"
+      }
+    },
+    "base": {
+      "label": "octo:main",
+      "ref": "main",
+      "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+      "user": {
+        "login": "example-user",
+        "id": 1000001,
+        "node_id": "MDQ6VXNlcjEwMDAwMDE=",
+        "avatar_url": "https://avatars.githubusercontent.com/u/1000001?v=4",
+        "html_url": "https://github.com/example-user",
+        "type": "User",
+        "site_admin": false
+      },
+      "repo": {
+        "id": 1296269,
+        "name": "example",
+        "full_name": "octo/example"
+      }
+    },
+    "merged": true,
+    "mergeable": null,
+    "comments": 0,
+    "commits": 1,
+    "additions": 3,
+    "deletions": 1,
+    "changed_files": 1
+  }
+}

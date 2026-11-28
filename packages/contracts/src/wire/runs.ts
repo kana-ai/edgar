@@ -1,0 +1,168 @@
+import { z } from 'zod';
+import { Cursor, Identifier, Instant, Limit, ProjectSlug, Version, WebLink } from './fields';
+
+/** A repository on a forge, as "owner/name". */
+const Repository = z
+  .string()
+  .max(140)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/);
+
+/** The engine's run states, which the interface shows as they are. */
+export const RunState = z.enum([
+  'pending',
+  'claimed',
+  'running',
+  'waiting',
+  'succeeded',
+  'failed',
+  'cancelled',
+  'parked',
+]);
+
+/** A parsed run state. */
+export type RunState = z.output<typeof RunState>;
+
+/** One row of a run list; `ticketUrl` is the ticket's page in its tracker, when the run stored one. */
+export const RunListItem = z.strictObject({
+  runId: Identifier,
+  version: Version,
+  state: RunState,
+  ticket: z.string().max(40),
+  ticketUrl: WebLink.optional(),
+  title: z.string().max(200),
+  detail: z.string().max(300),
+  needs: z.enum(['question', 'approval']).nullable(),
+  who: z.string().max(120),
+  project: ProjectSlug,
+  stage: z.strictObject({ current: z.number().int().min(0), total: z.number().int().min(0) }),
+  costCents: z.number().int().min(0),
+  budgetCents: z.number().int().min(0).nullable(),
+  elapsedSeconds: z.number().min(0),
+  createdAt: Instant,
+  startedAt: Instant.nullable(),
+});
+
+/** A parsed run list row. */
+export type RunListItem = z.output<typeof RunListItem>;
+
+/** Home's open groups: `waiting` waits on a person, `running` is claimed, running or waiting on a signal or a time, and `queued` waits for a worker. */
+const RunPhase = z.enum(['waiting', 'running', 'queued']);
+
+/** The filters and page of a run list: `startedBy` keeps the runs the signed-in member (`me`) or the member with that email started, `repository` the runs whose ticket names that repository (`owner/name#12`), `since` the runs created at or after that time, and `offset` skips that many runs, so a page can be reached by its number. */
+export const RunsQuery = z.strictObject({
+  state: RunState.optional(),
+  phase: RunPhase.optional(),
+  startedBy: z.union([z.literal('me'), z.email().max(320)]).optional(),
+  project: ProjectSlug.optional(),
+  ticket: z.string().max(40).optional(),
+  repository: Repository.optional(),
+  since: Instant.optional(),
+  cursor: Cursor.optional(),
+  offset: z.coerce.number<string | number>().int().min(0).max(100_000).optional(),
+  limit: Limit,
+});
+
+const Count = z.number().int().min(0);
+
+/** How many runs match the filters other than `state` and `phase`, in all and in each group the run list tabs show: `queued` is pending, `running` and `waiting` are the Home groups, `failed` is the failed state. */
+const RunCounts = z.strictObject({
+  all: Count,
+  queued: Count,
+  running: Count,
+  waiting: Count,
+  failed: Count,
+});
+
+/** A page of runs; `nextCursor` is null on the last page, `total` counts every run the query matches, `counts` what each tab would match, and `projects` names every project the caller can see, so a filter can offer them. */
+export const RunPage = z.strictObject({
+  runs: z.array(RunListItem).max(200),
+  nextCursor: Cursor.nullable(),
+  total: Count,
+  counts: RunCounts,
+  projects: z.array(ProjectSlug).max(200),
+});
+
+const QuestionOption = z.strictObject({
+  optionId: z.string().max(40),
+  label: z.string().max(200),
+});
+
+/** A question a run asks a person, with the option it recommends. */
+export const OpenQuestion = z.strictObject({
+  questionId: Identifier,
+  prompt: z.string().max(2000),
+  options: z.array(QuestionOption).max(5),
+  recommendation: z.string().max(40).nullable(),
+});
+
+/** A side effect waiting for a person's approval. */
+export const OpenApproval = z.strictObject({
+  approvalId: Identifier,
+  version: Version,
+  action: z.string().max(200),
+  reason: z.string().max(2000),
+});
+
+/** One run with what the run page header needs; `pullUrl` is the pull request the run opened, once it opened one. */
+export const RunDetail = z.strictObject({
+  ...RunListItem.shape,
+  workflow: z.string().max(120),
+  finishedAt: Instant.nullable(),
+  failure: z.string().max(2000).nullable(),
+  retryOf: Identifier.nullable(),
+  question: OpenQuestion.nullable(),
+  approval: OpenApproval.nullable(),
+  pullUrl: WebLink.optional(),
+});
+
+/** A run to retry from a stage; the new run is returned. */
+export const RetryInput = z.strictObject({
+  runId: Identifier,
+  expectedVersion: Version,
+  fromStage: z.number().int().min(1).optional(),
+});
+
+/** A failed card write-back to send again, by its id. */
+export const WriteResendInput = z.strictObject({ writeId: Identifier });
+
+/** Where a resent write-back stands: owed again, or as it was when it had not failed. */
+export const WriteChange = z.strictObject({
+  writeId: Identifier,
+  status: z.enum(['owed', 'sending', 'settled', 'failed']),
+});
+
+/** A run to send back to an earlier stage. */
+export const ReturnInput = z.strictObject({
+  runId: Identifier,
+  expectedVersion: Version,
+  toStage: z.number().int().min(1),
+});
+
+/** A run to stop, with an optional reason. */
+export const CancelInput = z.strictObject({
+  runId: Identifier,
+  expectedVersion: Version,
+  reason: z.string().max(500).optional(),
+});
+
+/** An answer to a question: an option, an instruction, or an option with an instruction beside it. */
+export const AnswerInput = z
+  .strictObject({
+    questionId: Identifier,
+    optionId: z.string().max(40).optional(),
+    text: z.string().trim().min(1).max(4000).optional(),
+  })
+  .refine((answer) => answer.optionId !== undefined || answer.text !== undefined, {
+    message: 'answer with an option, an instruction, or both',
+  });
+
+/** A decision on an approval, bound to the version that was shown. */
+export const DecisionInput = z.strictObject({
+  approvalId: Identifier,
+  expectedVersion: Version,
+  decision: z.enum(['approve', 'deny']),
+  reason: z.string().max(500).optional(),
+});
+
+/** What an action changed: the run and its new version. */
+export const RunChange = z.strictObject({ runId: Identifier, version: Version });

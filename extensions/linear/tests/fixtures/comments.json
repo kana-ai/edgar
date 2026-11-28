@@ -1,0 +1,21 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8"
+  },
+  "body": {
+    "data": {
+      "issue": {
+        "comments": {
+          "nodes": [
+            {
+              "id": "9a4e6c1d-2b3f-4a5e-8c7d-6f1e2d3c4b01",
+              "body": "Looks good, thanks.",
+              "user": { "isMe": true }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

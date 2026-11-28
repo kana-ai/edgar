@@ -1,0 +1,117 @@
+import { describe, expect, test } from 'bun:test';
+import { openAiEmbedder, type Send } from '../../src/memory/openai';
+
+const key = 'sk-test-0000';
+const signal = new AbortController().signal;
+
+/**
+ * Builds a fake transport that answers every request with one response.
+ * @param status The HTTP status.
+ * @param body The JSON body.
+ * @returns The transport and the requests it saw.
+ */
+function answering(
+  status: number,
+  body: unknown,
+): { readonly send: Send; readonly seen: RequestInit[] } {
+  const seen: RequestInit[] = [];
+  const send: Send = (_url, init) => {
+    seen.push(init);
+    return Promise.resolve(Response.json(body, { status }));
+  };
+  return { send, seen };
+}
+
+/**
+ * Builds an OpenAI error body in the shape the API sends.
+ * @param type The error type.
+ * @param code The error code.
+ * @param message The message, which may echo part of the key.
+ * @returns The body.
+ */
+function vendor(type: string, code: string | null, message: string): unknown {
+  return { error: { message, type, param: null, code } };
+}
+
+const failures = [
+  {
+    status: 400,
+    body: vendor(
+      'invalid_request_error',
+      null,
+      "This model's maximum context length is 8192 tokens.",
+    ),
+    code: 'error_embedding_invalid',
+    retry: 'permanent',
+  },
+  {
+    status: 401,
+    body: vendor(
+      'invalid_request_error',
+      'invalid_api_key',
+      'Incorrect API key provided: sk-test-0000.',
+    ),
+    code: 'error_embedding_unauthenticated',
+    retry: 'permanent',
+  },
+  {
+    status: 429,
+    body: vendor('insufficient_quota', 'insufficient_quota', 'You exceeded your current quota.'),
+    code: 'error_embedding_quota',
+    retry: 'permanent',
+  },
+  {
+    status: 429,
+    body: vendor(
+      'requests',
+      'rate_limit_exceeded',
+      'Rate limit reached for text-embedding-3-small.',
+    ),
+    code: 'error_embedding_rate_limited',
+    retry: 'temporary',
+  },
+  {
+    status: 503,
+    body: vendor('server_error', null, 'The server is overloaded or not ready yet.'),
+    code: 'error_embedding_unavailable',
+    retry: 'temporary',
+  },
+  { status: 418, body: {}, code: 'error_embedding_unexpected', retry: 'permanent' },
+  { status: 200, body: { data: [] }, code: 'error_embedding_bad_answer', retry: 'permanent' },
+] as const;
+
+describe('openAiEmbedder', () => {
+  test('embeds a text, sending the model and the key only in the header', async () => {
+    const fake = answering(200, {
+      object: 'list',
+      data: [{ object: 'embedding', index: 0, embedding: [0.5, -0.25] }],
+      model: 'text-embedding-3-small',
+    });
+    const result = await openAiEmbedder(key, fake.send).embed('hello', signal);
+    expect(result).toEqual({
+      ok: true,
+      value: { model: 'text-embedding-3-small', vector: [0.5, -0.25] },
+    });
+    expect(fake.seen.map((init) => init.body)).toEqual([
+      '{"model":"text-embedding-3-small","input":"hello"}',
+    ]);
+  });
+
+  test.each(failures)('maps status $status to $code', async ({ status, body, code, retry }) => {
+    const result = await openAiEmbedder(key, answering(status, body).send).embed('hello', signal);
+    expect(result).toMatchObject({ ok: false, error: { code, retry, provider: 'openai' } });
+    expect(JSON.stringify(result).includes(key)).toBe(false);
+  });
+
+  test('maps a request that never got an answer to a temporary outage', async () => {
+    const refused: Send = () => Promise.reject(new TypeError('fetch failed'));
+    expect(await openAiEmbedder(key, refused).embed('hello', signal)).toMatchObject({
+      ok: false,
+      error: {
+        code: 'error_embedding_unavailable',
+        retry: 'temporary',
+        progress: 'sent_without_answer',
+      },
+    });
+  });
+});

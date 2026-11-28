@@ -1,0 +1,10 @@
+{
+  "status": 400,
+  "headers": {
+    "content-type": "application/json; charset=UTF-8"
+  },
+  "body": {
+    "error": "invalid_grant",
+    "error_description": "Invalid JWT Signature."
+  }
+}

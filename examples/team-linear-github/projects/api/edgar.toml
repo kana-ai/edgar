@@ -1,0 +1,20 @@
+[project]
+name = "api"
+description = "The public API."
+
+[[repositories]]
+url = "https://github.com/acme/api"
+branch = "main"
+
+[[feeders]]
+mount = "linear"
+workflow = "card.to-pr"
+poll_seconds = 60
+
+[[checks]]
+name = "unit-tests"
+run = "bun test"
+
+[[checks]]
+name = "types"
+run = "bunx tsc --noEmit"

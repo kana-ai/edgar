@@ -1,0 +1,10 @@
+[workspace]
+name = "acme"
+
+[[access.grants]]
+email = "ada@example.com"
+role = "admin"
+
+[[access.grants]]
+email = "grace@example.com"
+role = "operator"

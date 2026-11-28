@@ -1,0 +1,41 @@
+{
+  "envelope_id": "env-1",
+  "type": "interactive",
+  "accepts_response_payload": false,
+  "payload": {
+    "type": "block_actions",
+    "user": {
+      "id": "U0ADA00001",
+      "username": "ada",
+      "team_id": "T0TEAM0001"
+    },
+    "api_app_id": "A0APP00001",
+    "token": "verification-token-unused",
+    "trigger_id": "1.2.3",
+    "container": {
+      "type": "message",
+      "message_ts": "1795709999.000001",
+      "channel_id": "C0QUESTION1",
+      "is_ephemeral": false,
+      "thread_ts": "1795701157.992089"
+    },
+    "channel": {
+      "id": "C0QUESTION1",
+      "name": "questions"
+    },
+    "actions": [
+      {
+        "action_id": "edgar_0",
+        "block_id": "edgar_ask",
+        "text": {
+          "type": "plain_text",
+          "text": "Approve"
+        },
+        "value": "{\"k\":\"approval\",\"a\":\"deploy-7\",\"v\":3,\"d\":\"approve\"}",
+        "style": "primary",
+        "type": "button",
+        "action_ts": "1795710000.123456"
+      }
+    ]
+  }
+}

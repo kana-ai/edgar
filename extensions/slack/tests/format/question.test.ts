@@ -1,0 +1,103 @@
+import { describe, expect, test } from 'bun:test';
+import type { NoticeCard, QuestionUpdate } from '@edgar/core';
+import { questionText, updateText } from '../../src/format/question';
+
+const card: NoticeCard = {
+  id: 'ENG-123',
+  url: 'https://tracker.example.com/issue/ENG-123',
+  title: 'Improvement: tidy the export (audit)',
+  source: 'audit',
+};
+
+describe('questionText (Q1)', () => {
+  test('links the card, names its title once with its source, and asks the question', () => {
+    expect(questionText(card, 'May this be marked a false positive?')).toBe(
+      '<https://tracker.example.com/issue/ENG-123|ENG-123> - Improvement: tidy the export (audit)\nRequires a human: May this be marked a false positive?',
+    );
+  });
+
+  test('adds the source when the title does not end with it, and nothing when there is none', () => {
+    const renamed = { ...card, title: 'Improvement: tidy the export' };
+    expect(questionText(renamed, 'Ok?').split('\n')[0]).toEndWith('tidy the export (audit)');
+    expect(questionText({ ...renamed, source: undefined }, 'Ok?').split('\n')[0]).toEndWith(
+      'tidy the export',
+    );
+  });
+
+  test('shows the bare id when the card has no link', () => {
+    expect(questionText({ ...card, url: undefined }, 'Ok?')).toStartWith('ENG-123 - Improvement');
+  });
+
+  test('escapes the title, the source and the model-written question', () => {
+    const text = questionText(
+      { ...card, title: 'Fix <a> & b', source: '<!here>' },
+      'Is <@U1> & <!channel> right?',
+    );
+    expect(text).toBe(
+      '<https://tracker.example.com/issue/ENG-123|ENG-123> - Fix &lt;a&gt; &amp; b (&lt;!here&gt;)\nRequires a human: Is &lt;@U1&gt; &amp; &lt;!channel&gt; right?',
+    );
+  });
+
+  test('cuts a question over 240 characters at a word, with an ellipsis', () => {
+    const long = Array.from({ length: 80 }, (_, index) => `word${index}`).join(' ');
+    const asked = (questionText(card, long).split('\n')[1] ?? '').slice(
+      'Requires a human: '.length,
+    );
+    expect(asked.endsWith('…')).toBe(true);
+    expect(asked.length).toBeLessThanOrEqual(241);
+    expect(long.startsWith(asked.slice(0, -1))).toBe(true);
+  });
+});
+
+describe('updateText (Q3-Q6)', () => {
+  const ada = { name: 'Ada Lovelace', email: 'ada@example.com' };
+
+  test('asks again under the question, mentioning whoever answered (Q3)', () => {
+    const update: QuestionUpdate = {
+      kind: 'asked_again',
+      question: 'Does that still hold?',
+      by: ada,
+    };
+    expect(updateText(update, 'U0123ABCD')).toBe(
+      'Requires a human again (<@U0123ABCD>): Does that still hold?',
+    );
+  });
+
+  test('says nothing when nobody Slack knows can be asked again', () => {
+    const update: QuestionUpdate = { kind: 'asked_again', question: 'Still?', by: undefined };
+    expect(updateText(update, undefined)).toBeUndefined();
+  });
+
+  test('says who answered (Q4), who took it (Q5), and that the card moved on, by name never address', () => {
+    expect(updateText({ kind: 'answered', by: ada }, undefined)).toBe(
+      'Answered by Ada Lovelace. Picking it back up.',
+    );
+    expect(updateText({ kind: 'taken', by: ada }, undefined)).toBe(
+      'This has been taken by Ada Lovelace.',
+    );
+    expect(
+      updateText({ kind: 'taken', by: { name: 'grace@example.com', email: undefined } }, undefined),
+    ).toBe('This has been taken by grace.');
+    expect(updateText({ kind: 'answered', by: { name: ' ', email: undefined } }, undefined)).toBe(
+      'Answered by somebody. Picking it back up.',
+    );
+    expect(updateText({ kind: 'moved_on' }, undefined)).toBe(
+      'The card was moved on. Picking it back up.',
+    );
+  });
+
+  test('escapes a name', () => {
+    expect(
+      updateText({ kind: 'taken', by: { name: 'A <b> & c', email: undefined } }, undefined),
+    ).toBe('This has been taken by A &lt;b&gt; &amp; c.');
+  });
+
+  test.each([
+    ['closed', 'No longer needed. Now closed.'],
+    ['cancelled', 'No longer needed. Now cancelled.'],
+    ['duplicate', 'No longer needed. Now closed as duplicate.'],
+    ['deleted', 'No longer needed. The card was deleted.'],
+  ] as const)('says a question whose card was %s is no longer needed (Q6)', (outcome, text) => {
+    expect(updateText({ kind: 'ended', outcome }, undefined)).toBe(text);
+  });
+});

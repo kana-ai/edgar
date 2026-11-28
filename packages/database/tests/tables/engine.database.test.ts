@@ -1,0 +1,249 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+import { sql } from 'kysely';
+import { eventTypes } from '../../tables';
+import { freshDatabase, runStatement } from '../../src/harness';
+import { jsonb } from '../../src/postgres/pool';
+
+const fresh = await freshDatabase();
+const database = fresh.database;
+
+afterAll(fresh.drop);
+
+const project = await database
+  .insertInto('projects')
+  .values({ slug: 'web', name: 'Web', path: 'projects/web', config_digest: 'd' })
+  .returning('id')
+  .executeTakeFirstOrThrow();
+
+const run = await database
+  .insertInto('runs')
+  .values({
+    project_id: project.id,
+    workflow: 'card-to-pr',
+    workflow_fingerprint: 'f',
+    release: 'r1',
+    trigger_key: 'card-1',
+    title: 'A run',
+    budget_micro_usd: 5_000_000,
+    deadline_at: new Date(Date.now() + 3_600_000),
+    settings: jsonb({}),
+    input: jsonb({}),
+  })
+  .returning('id')
+  .executeTakeFirstOrThrow();
+
+const step = await database
+  .insertInto('steps')
+  .values({
+    run_id: run.id,
+    name: 'prepare',
+    seq: 1,
+    stage: 1,
+    kind: 'local',
+    display: 'hidden',
+    max_attempts: 3,
+  })
+  .returning('id')
+  .executeTakeFirstOrThrow();
+
+const worker = await database
+  .insertInto('workers')
+  .values({ release: 'r1', pid: 1, slots: 2 })
+  .returning('id')
+  .executeTakeFirstOrThrow();
+
+await database
+  .insertInto('signals')
+  .values({
+    run_id: run.id,
+    name: 'answer',
+    dedupe_key: 'k1',
+    payload: jsonb({}),
+    sent_by: 'engine',
+  })
+  .execute();
+
+const r = run.id;
+const s = step.id;
+const hash = sql`decode(repeat('ab', 32), 'hex')`;
+
+/**
+ * Builds an event insert with the given type and actor.
+ * @param n The event position.
+ * @param type The event type.
+ * @param actor The actor kind.
+ * @returns The statement.
+ */
+function event(n: number, type: string, actor: string = 'engine') {
+  return sql`INSERT INTO step_events (run_id, n, step_id, epoch, type, actor_kind, actor_id, release, data)
+    VALUES (${r}, ${n}, ${s}, 0, ${type}, ${actor}, 'engine', 'r1', '{}')`;
+}
+
+/**
+ * Builds an artifact insert with the given path.
+ * @param path The artifact path.
+ * @returns The statement.
+ */
+function artifact(path: string) {
+  return sql`INSERT INTO artifacts (run_id, kind, path, sha256, bytes) VALUES (${r}, 'log', ${path}, ${hash}, 1)`;
+}
+
+const checks = [
+  ['runs_status_check', sql`UPDATE runs SET status = 'lost' WHERE id = ${r}`],
+  [
+    'runs_waiting_on_check',
+    sql`UPDATE runs SET status = 'waiting', waiting_on = 'nobody', wake_at = now() WHERE id = ${r}`,
+  ],
+  ['runs_waiting_check', sql`UPDATE runs SET status = 'waiting' WHERE id = ${r}`],
+  ['runs_wake_check', sql`UPDATE runs SET status = 'waiting', waiting_on = 'time' WHERE id = ${r}`],
+  ['runs_parked_check', sql`UPDATE runs SET status = 'parked' WHERE id = ${r}`],
+  [
+    'runs_failed_check',
+    sql`UPDATE runs SET status = 'failed', finished_at = now() WHERE id = ${r}`,
+  ],
+  ['runs_finished_check', sql`UPDATE runs SET status = 'succeeded' WHERE id = ${r}`],
+  ['runs_money_check', sql`UPDATE runs SET spent_micro_usd = -1 WHERE id = ${r}`],
+  ['runs_deadline_seconds_check', sql`UPDATE runs SET deadline_seconds = 0 WHERE id = ${r}`],
+  ['runs_retry_check', sql`UPDATE runs SET retry_from_stage = 1 WHERE id = ${r}`],
+  ['steps_kind_check', sql`UPDATE steps SET kind = 'magic' WHERE id = ${s}`],
+  ['steps_display_check', sql`UPDATE steps SET display = 'loud' WHERE id = ${s}`],
+  ['steps_status_check', sql`UPDATE steps SET status = 'lost' WHERE id = ${s}`],
+  ['steps_iteration_check', sql`UPDATE steps SET iteration = -1 WHERE id = ${s}`],
+  [
+    'steps_jump_check',
+    sql`UPDATE steps SET jump_to = 'prepare', status = 'pending' WHERE id = ${s}`,
+  ],
+  [
+    'steps_delivery_check',
+    sql`UPDATE steps SET kind = 'remote', delivery = 'maybe', call_key = 'k' WHERE id = ${s}`,
+  ],
+  [
+    'steps_remote_delivery_check',
+    sql`UPDATE steps SET kind = 'remote', call_key = 'k' WHERE id = ${s}`,
+  ],
+  [
+    'steps_remote_call_key_check',
+    sql`UPDATE steps SET kind = 'remote', delivery = 'lookup' WHERE id = ${s}`,
+  ],
+  ['steps_remote_delivery_check', sql`UPDATE steps SET delivery = 'lookup' WHERE id = ${s}`],
+  ['steps_remote_call_key_check', sql`UPDATE steps SET call_key = 'k' WHERE id = ${s}`],
+  ['steps_unknown_check', sql`UPDATE steps SET status = 'unknown' WHERE id = ${s}`],
+  ['steps_sent_check', sql`UPDATE steps SET possibly_sent = true WHERE id = ${s}`],
+  ['steps_attempt_check', sql`UPDATE steps SET attempt = 4 WHERE id = ${s}`],
+  ['steps_finished_check', sql`UPDATE steps SET status = 'succeeded' WHERE id = ${s}`],
+  ['step_events_actor_check', event(900, 'run_created', 'robot')],
+  ['step_events_type_check', event(901, 'run_exploded')],
+  ['signals_status_check', sql`UPDATE signals SET status = 'lost'`],
+  ['signals_consumed_check', sql`UPDATE signals SET status = 'consumed'`],
+  ['workers_slots_check', sql`UPDATE workers SET slots = 0`],
+  [
+    'leases_kind_check',
+    sql`INSERT INTO leases (kind, subject_id, worker_id, epoch, token_hash, expires_at) VALUES ('job', ${r}, ${worker.id}, 1, ${hash}, now())`,
+  ],
+  [
+    'leases_token_hash_check',
+    sql`INSERT INTO leases (kind, subject_id, worker_id, epoch, token_hash, expires_at) VALUES ('run', ${r}, ${worker.id}, 1, '\\x00', now())`,
+  ],
+  [
+    'artifacts_kind_check',
+    sql`INSERT INTO artifacts (run_id, kind, path, sha256, bytes) VALUES (${r}, 'video', 'a', ${hash}, 1)`,
+  ],
+  [
+    'artifacts_sha256_check',
+    sql`INSERT INTO artifacts (run_id, kind, path, sha256, bytes) VALUES (${r}, 'log', 'a', '\\x00', 1)`,
+  ],
+  [
+    'artifacts_bytes_check',
+    sql`INSERT INTO artifacts (run_id, kind, path, sha256, bytes) VALUES (${r}, 'log', 'a', ${hash}, -1)`,
+  ],
+] as const;
+
+const uniques = [
+  [
+    'runs_trigger_unique',
+    sql`INSERT INTO runs (project_id, workflow, workflow_fingerprint, release, trigger_key, title, budget_micro_usd, deadline_at, settings, input)
+    SELECT project_id, workflow, workflow_fingerprint, release, trigger_key, title, budget_micro_usd, deadline_at, settings, input FROM runs WHERE id = ${r}`,
+  ],
+  [
+    'steps_run_name_iteration_unique',
+    sql`INSERT INTO steps (run_id, name, seq, stage, kind, display, max_attempts) VALUES (${r}, 'prepare', 2, 1, 'local', 'hidden', 1)`,
+  ],
+  [
+    'steps_run_seq_unique',
+    sql`INSERT INTO steps (run_id, name, seq, stage, kind, display, max_attempts) VALUES (${r}, 'other', 1, 1, 'local', 'hidden', 1)`,
+  ],
+  [
+    'signals_dedupe_unique',
+    sql`INSERT INTO signals (run_id, name, dedupe_key, payload, sent_by) VALUES (${r}, 'answer', 'k1', '{}', 'engine')`,
+  ],
+] as const;
+
+describe('the engine tables', () => {
+  test.each(checks)('refuse a bad row by %s', async (constraint, statement) => {
+    expect(await runStatement(database, statement)).toMatchObject({
+      ok: false,
+      error: { code: 'error_database_check_violation', kind: 'rejected', constraint },
+    });
+  });
+
+  test.each(uniques)('refuse a duplicate by %s', async (constraint, statement) => {
+    expect(await runStatement(database, statement)).toMatchObject({
+      ok: false,
+      error: { code: 'error_database_unique_violation', kind: 'conflict', constraint },
+    });
+  });
+
+  test.each(['../escape', 'logs/../../escape', '/etc/passwd', 'logs\\run.log', ''])(
+    'refuse the artifact path %p',
+    async (path) => {
+      expect(await runStatement(database, artifact(path))).toMatchObject({
+        ok: false,
+        error: { constraint: 'artifacts_path_check' },
+      });
+    },
+  );
+
+  test('take an artifact path under the run folder', async () => {
+    expect((await runStatement(database, artifact('logs/run..1.log'))).ok).toBe(true);
+  });
+
+  test('take every event type the code lists', async () => {
+    const statements = eventTypes.map((type, index) => event(index + 1, type));
+    const result = await runStatement(
+      database,
+      sql`WITH ${sql.join(statements.map((statement, index) => sql`e${sql.raw(String(index))} AS (${statement})`))} SELECT 1 AS done`,
+    );
+    expect(result).toMatchObject({ ok: true, value: { rows: [{ done: 1 }] } });
+  });
+
+  test('keep step_events append-only for the owner, by trigger', async () => {
+    await runStatement(database, event(1000, 'run_created'));
+    expect({
+      updated: await runStatement(database, sql`UPDATE step_events SET data = '{}'`),
+      deleted: await runStatement(database, sql`DELETE FROM step_events`),
+      truncated: await runStatement(database, sql`TRUNCATE step_events`),
+    }).toMatchObject({
+      updated: {
+        ok: false,
+        error: { code: 'error_database_append_only', kind: 'rejected', vendorCode: '0A000' },
+      },
+      deleted: { ok: false, error: { code: 'error_database_append_only', vendorCode: '0A000' } },
+      truncated: { ok: false, error: { code: 'error_database_append_only', vendorCode: '0A000' } },
+    });
+  });
+
+  test.each([
+    'UPDATE step_events SET data = data',
+    'DELETE FROM step_events',
+    'TRUNCATE step_events',
+  ])('refuse the application role: %s', async (statement) => {
+    expect(await runStatement(database, sql.raw(statement), 'application')).toMatchObject({
+      ok: false,
+      error: { code: 'error_database_permission_denied', vendorCode: '42501' },
+    });
+  });
+
+  test('let the application role append an event', async () => {
+    expect((await runStatement(database, event(2000, 'run_claimed'), 'application')).ok).toBe(true);
+  });
+});

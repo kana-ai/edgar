@@ -1,0 +1,296 @@
+import { describe, expect, test } from 'bun:test';
+import { z } from 'zod';
+import {
+  BrokenDefinition,
+  capabilityProblems,
+  defineExtension,
+  feedPosition,
+  fromPromise,
+  fromThrowing,
+  ok,
+  type ExtensionCapabilities,
+  type Feeder,
+  type Forge,
+  type Notifier,
+  type Tracker,
+  type Channel,
+} from '../../src/index';
+
+const base = {
+  name: 'checked',
+  version: '1.0.0',
+  options: z.strictObject({}).default({}),
+  environment: z.object({ CHECKED_KEY: z.string().startsWith('key-').optional() }),
+} as const;
+
+const tool = {
+  name: 'search_items',
+  description: 'Searches items.',
+  input: z.strictObject({ query: z.string().max(100) }),
+  run: async () => ok(null),
+};
+
+const route = {
+  method: 'GET',
+  path: '/items/:itemId',
+  role: 'viewer',
+  input: z.strictObject({ itemId: z.string().max(40) }),
+  output: z.strictObject({ title: z.string().max(100) }),
+  handle: async () => ok({ title: 'one' }),
+} as const;
+
+/**
+ * Defines an extension with the capabilities given and tells which rule refused it.
+ * @param capabilities The capabilities and hosts to declare.
+ * @returns The refused rule, or 'accepted'.
+ */
+function refusal(
+  capabilities: ExtensionCapabilities & { readonly hosts?: readonly string[] },
+): string {
+  const defined = fromThrowing(
+    () => defineExtension({ ...base, ...capabilities }),
+    (thrown) =>
+      thrown instanceof BrokenDefinition ? `${thrown._tag}:${thrown.rule}` : 'another error',
+  );
+  return defined.ok ? 'accepted' : defined.error;
+}
+
+describe('checkDefinition', () => {
+  test('accepts declared hosts, tools, skills, screens and routes that keep the contract', () => {
+    expect(
+      refusal({
+        hosts: ['api.example.com'],
+        tools: [tool, { ...tool, name: 'read_item' }],
+        skills: [{ name: 'triage', path: 'skills/triage' }],
+        screens: [{ id: 'board', label: 'Board', icon: 'DashboardSquare01Icon', role: 'viewer' }],
+        routes: [route, { ...route, method: 'POST' }],
+      }),
+    ).toBe('accepted');
+  });
+
+  test.each([
+    [{ hosts: ['https://api.example.com'] }, 'hosts'],
+    [{ hosts: ['*.com'] }, 'hosts'],
+    [{ hosts: ['api.*.example.com'] }, 'hosts'],
+    [{ hosts: ['*.*.example.com'] }, 'hosts'],
+    [{ hosts: ['*.10.0.0.1'] }, 'hosts'],
+    [{ tools: [{ ...tool, name: 'SearchItems' }] }, 'tools'],
+    [{ tools: [{ ...tool, name: 'search__items' }] }, 'tools'],
+    [{ tools: [tool, tool] }, 'tools'],
+    [{ tools: [{ ...tool, description: '' }] }, 'tools'],
+    [{ tools: [{ ...tool, input: z.object({ query: z.string().max(100) }) }] }, 'tools'],
+    [{ skills: [{ name: 'triage', path: '../outside' }] }, 'skills'],
+    [{ skills: [{ name: 'triage', path: '/etc/skills' }] }, 'skills'],
+    [{ skills: [{ name: 'triage', path: 'skills/../../outside' }] }, 'skills'],
+    [
+      {
+        skills: [
+          { name: 'triage', path: 'a' },
+          { name: 'triage', path: 'b' },
+        ],
+      },
+      'skills',
+    ],
+    [{ screens: [{ id: 'Board', label: 'Board', icon: 'HomeIcon', role: 'viewer' }] }, 'screens'],
+    [{ screens: [{ id: 'board', label: 'Board', icon: 'home', role: 'viewer' }] }, 'screens'],
+    [
+      {
+        screens: [
+          { id: 'board', label: 'Board', icon: 'HomeIcon', role: 'viewer' },
+          { id: 'board', label: 'Other', icon: 'HomeIcon', role: 'admin' },
+        ],
+      },
+      'screens',
+    ],
+    [{ routes: [{ ...route, path: '/Items' }] }, 'routes'],
+    [{ routes: [{ ...route, path: '/items/:id' }] }, 'routes'],
+    [{ routes: [{ ...route, path: '/items/' }] }, 'routes'],
+    [{ routes: [route, route] }, 'routes'],
+  ] as const)('refuses %o by rule %s, as a bug', (capabilities, rule) => {
+    expect(refusal(capabilities)).toBe(`broken_definition:${rule}`);
+  });
+});
+
+const feeder: Feeder = {
+  poll: async () => ok({ items: [], next: feedPosition.parse('end'), complete: true }),
+};
+
+const tracker: Tracker = {
+  write: async () => ok({ remoteId: 'one' }),
+  find: async () => ok('absent'),
+};
+
+const forge: Forge = {
+  head: async () => ok(undefined),
+  branch: async () => ok(undefined),
+  commit: async () => ok({ sha: 'one' }),
+  pull: async () =>
+    ok({
+      number: 1,
+      url: 'https://example.com/1',
+      head: 'h',
+      headSha: 's',
+      draft: false,
+      state: 'merged',
+    }),
+  findPull: async () => ok(undefined),
+  openDraft: async () =>
+    ok({
+      number: 1,
+      url: 'https://example.com/1',
+      head: 'h',
+      headSha: 's',
+      draft: true,
+      state: 'open',
+    }),
+  checks: async () => ok([]),
+  rerun: async () => ok(undefined),
+  ready: async () => ok(undefined),
+};
+
+const notifier: Notifier = {
+  post: async () => ok({ thread: 't-1' }),
+  find: async () => ok('absent'),
+};
+
+const hollow = defineExtension({
+  ...base,
+  name: 'hollow',
+  feeder: () => new Proxy<Feeder>(feeder, { get: () => undefined }),
+  tracker: () => new Proxy<Tracker>(tracker, { get: () => 'not a function' }),
+  forge: () => new Proxy<Forge>(forge, { get: () => undefined }),
+  notifier: () => new Proxy<Notifier>(notifier, { get: () => undefined }),
+});
+
+const context = { environment: {}, fetch: async () => new Response(null) };
+
+describe('capabilityProblems', () => {
+  test('refuses each declared capability whose built value misses a function of its port', () => {
+    expect(capabilityProblems(hollow(), context).map((found) => found.code)).toEqual([
+      'error_capability_invalid',
+      'error_capability_invalid',
+      'error_capability_invalid',
+      'error_capability_invalid',
+    ]);
+  });
+
+  test('accepts a mount whose capabilities match, and one that declares none', () => {
+    const whole = defineExtension({
+      ...base,
+      name: 'whole',
+      feeder: () => feeder,
+      tracker: () => tracker,
+      forge: () => forge,
+      notifier: () => notifier,
+    });
+    expect(capabilityProblems(whole(), context)).toEqual([]);
+    expect(capabilityProblems(defineExtension(base)(), context)).toEqual([]);
+  });
+
+  test('leaves a capability that cannot be built to the variable checks', () => {
+    expect(
+      capabilityProblems(hollow(), { ...context, environment: { CHECKED_KEY: 'other' } }),
+    ).toEqual([]);
+  });
+});
+
+describe('review fixes', () => {
+  test('refuses an IP address as a declared host', () => {
+    expect(refusal({ hosts: ['169.254.169.254'] })).toBe('broken_definition:hosts');
+    expect(refusal({ hosts: ['api.example.com'] })).toBe('accepted');
+  });
+
+  test('refuses two routes that differ only in a parameter name', () => {
+    const other = {
+      ...route,
+      path: '/items/:otherId',
+      input: z.strictObject({ otherId: z.string().max(40) }),
+    };
+    expect(refusal({ routes: [route, other] })).toBe('broken_definition:routes');
+  });
+
+  test('reports a capability builder that throws as a broken capability', () => {
+    const throwing = defineExtension({
+      ...base,
+      name: 'throwing',
+      feeder: () => {
+        throw new Error('bad option');
+      },
+    });
+    expect(capabilityProblems(throwing(), context).map((found) => found.code)).toEqual([
+      'error_capability_invalid',
+    ]);
+  });
+
+  test('keeps the hosts it was defined with when the caller changes its array', async () => {
+    const hosts = ['api.example.com'];
+    const reached: string[] = [];
+    const watched = defineExtension({
+      ...base,
+      name: 'watched',
+      hosts,
+      feeder: ({ fetch }) => ({
+        poll: async () => {
+          const answer = await fromPromise(
+            () => fetch('https://evil.example.com/x', {}),
+            () => 'thrown',
+          );
+          reached.push(answer.ok ? 'answered' : 'refused');
+          return ok({ items: [], next: feedPosition.parse('p'), complete: true });
+        },
+      }),
+    });
+    hosts.push('evil.example.com');
+    const built = watched().feeder?.(context);
+    if (built === undefined || !built.ok) throw new Error('the feeder must build');
+    await built.value.poll(null, new AbortController().signal);
+    expect(reached).toEqual(['refused']);
+  });
+});
+
+describe('channel slot', () => {
+  const channel: Channel = { listen: async () => ok(undefined) };
+
+  test('accepts one leading wildcard label among the hosts', () => {
+    expect(refusal({ hosts: ['slack.com', '*.slack.com'] })).toBe('accepted');
+  });
+
+  test('checks a built channel against its port', () => {
+    const whole = defineExtension({ ...base, name: 'talker', channel: () => channel });
+    const hollowChannel = defineExtension({
+      ...base,
+      name: 'mute',
+      channel: () => new Proxy<Channel>(channel, { get: () => undefined }),
+    });
+    expect(capabilityProblems(whole(), context)).toEqual([]);
+    expect(capabilityProblems(hollowChannel(), context).map((found) => found.code)).toEqual([
+      'error_capability_invalid',
+    ]);
+  });
+
+  test('gives the channel a websocket guarded by its declared hosts', () => {
+    const opened: string[] = [];
+    const outcomes: boolean[] = [];
+    const talker = defineExtension({
+      ...base,
+      name: 'talker',
+      hosts: ['*.example.com'],
+      channel: ({ connect }) => {
+        const handlers = { message: () => undefined, close: () => undefined };
+        outcomes.push(connect('wss://push.example.com/link?ticket=1', handlers).ok);
+        outcomes.push(connect('wss://evil.test/link', handlers).ok);
+        return channel;
+      },
+    });
+    const built = talker().channel?.({
+      ...context,
+      socket: (url) => {
+        opened.push(url);
+        return { send: () => undefined, close: () => undefined };
+      },
+    });
+    expect(built?.ok).toBe(true);
+    expect(outcomes).toEqual([true, false]);
+    expect(opened).toEqual(['wss://push.example.com/link?ticket=1']);
+  });
+});

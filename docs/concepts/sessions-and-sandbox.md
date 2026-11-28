@@ -1,0 +1,70 @@
+# Sessions and sandbox
+
+An agent step runs a coding agent in a **session**. Each session is a sandboxed process on a Linux worker. This page explains what a session can and cannot do.
+
+Sessions need Linux with systemd. Without the six session variables (see [Environment](../reference/environment.md#edgard)), a worker runs every step except agent steps.
+
+## The parts
+
+| Part            | What it does                                                                                                                                   |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Slot**        | A fresh Git checkout of the repository for one run, cloned from a local mirror.                                                                |
+| **Runtime**     | The coding agent: `claude-code`, `claude-sdk` or `codex`, from an extension.                                                                   |
+| **Launcher**    | `/usr/local/sbin/edgar-session-run`, a root-owned script. `edgard` calls it through `sudo`. It starts the session as a transient systemd unit. |
+| **Guard**       | Checks every tool call before it runs, over a socket that only that session can reach.                                                         |
+| **Model proxy** | A server on loopback that forwards model calls to the provider with the real key, and meters the spend.                                        |
+
+The launcher, its systemd slice and its sudoers line are in `packages/runtime/host/`.
+
+## What the sandbox enforces
+
+The launcher sets these systemd properties on every session unit:
+
+| Property                                                  | Effect                                                                                                                                                                                                                                                                         |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `User`                                                    | The session runs as a free user from a pool of agent users. Two sessions never share a user, and none can read `edgard`'s secrets.                                                                                                                                             |
+| `ProtectSystem=strict`, `ReadWritePaths`, `ReadOnlyPaths` | The whole file system is read-only except the slot (and only its working tree, not `.git`) and the session's home. A read-only session cannot write the slot at all. A project setup step, which reads the slot, may also write its project's cache folder under `CACHE_ROOT`. |
+| `ProtectHome=yes`, `PrivateTmp=yes`                       | No access to home folders. A private `/tmp`.                                                                                                                                                                                                                                   |
+| `ProtectProc=invisible`, `ProcSubset=pid`                 | The session cannot see other processes.                                                                                                                                                                                                                                        |
+| `NoNewPrivileges=yes`                                     | No `sudo`, no setuid programs.                                                                                                                                                                                                                                                 |
+| `IPAddressAllow=localhost`, `IPAddressDeny=any`           | **No network** except loopback, where the model proxy listens.                                                                                                                                                                                                                 |
+| `MemoryMax`, `TasksMax`, `RuntimeMaxSec`                  | 6 GiB of memory, 1024 tasks and 4 hours, at most.                                                                                                                                                                                                                              |
+
+All sessions run in `edgar-sessions.slice`, which caps them together. A host that cannot enforce a property is refused.
+
+## What a session sees
+
+A session starts with an empty environment. It gets a fixed `PATH`, a home folder inside the slot's `.git`, the proxy's address, and a **session token** in place of every API key. The real keys stay in `edgard`'s memory. See [Environment](../reference/environment.md#inside-an-agent-session).
+
+The agent's skills are copied into `skills/<name>/` in that home before the session starts, since the session cannot see the workspace. Each new session copies them again, so a change a session makes to a copy does not reach the next one. A skill the agent names that the workspace does not hold stops the session before anything is copied, with `error_session_skill_missing`.
+
+Git runs with no system or global config. Slots are cloned with no hooks, no fsmonitor and no filters from outside the repository, so a config the agent writes cannot turn them back on.
+
+## The model proxy
+
+- A session calls the proxy with its session token. The proxy checks the token, then sends the call to the provider with the real key.
+- The proxy reads `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKENS`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` from the workspace environment, and members' stored credentials when `EDGAR_SECRET_KEY` is set. It sends subscriptions (Claude subscription tokens and members' ChatGPT logins) before API keys (see [Environment: model providers](../reference/environment.md#model-providers)), holds every credential in memory and never prints one.
+- It records each request's tokens and cost against the run. It refuses a call to a model with no price, and a call once the session has reached its spend cap.
+- When the session ends, its token is revoked.
+
+## The guard
+
+Every tool call goes to the guard before it runs. Claude Code reaches it through a `PreToolUse` hook that runs `edgar guard`.
+
+- Each session has permission rules. Deny beats ask beats allow, and a call that no allow covers is denied. An unknown tool is refused.
+- Every tool an agent names is allowed, shell included, so an agent can build, test and lint the repository with its own commands. The sandbox is the boundary.
+- Each shell tool also has deny rules: git commands that write history, the index, remotes or configuration, or fetch (`push`, `commit`, `reset`, `checkout`, `fetch` and the like; `status`, `diff`, `log`, `show`, `blame` and `ls-files` stay allowed), network tools such as `curl`, `wget` and `ssh`, package installs (`npm`, `pnpm`, `yarn` and `bun` `install` or `add`, `pip install`, `go get`, `go install`, `cargo install`, `gem install`, and system package managers), which would download or write outside the slot, and privilege tools such as `sudo`, `systemctl`, `mount` and `chown`. A rule matches words, so a command run through another program, such as `sh -c` or a script, is not seen; the sandbox still stops it.
+- Shell commands are parsed before they are judged, so a command hidden inside another is seen. Leading variable assignments are skipped, so `A=1 git push` is read as `git push`.
+- A here-document (`<<EOF`, `<<'EOF'`, `<<-EOF`) is data, and only the command line around it is judged. An unquoted one whose body runs `$( )` or backticks is refused; quote its delimiter.
+- A redirect writes a file in the slot, unless its target is a plain path under `/tmp`, which is private to the session.
+- An `ask` call goes to a reviewer: a read-only call to a different model than the agent's. A clear answer allows the call. Anything else asks a person, or denies when no person is there. No built-in rule asks today.
+- A refused call tells the agent why: the deny rule that matched and its reason, the call no rule allows, or the reviewer's caution. The `tool decided` log line carries the same reason.
+- Input the guard cannot read is denied.
+
+## What is recorded
+
+Every model and tool turn is written to the session's transcript in Postgres. Each value is redacted first: every known secret value, and every known key shape. Tool output over the size limit is written to a file in the run's folder, and only its path and hash go in the transcript.
+
+## What happens to code
+
+An agent changes code only in its slot. It never pushes. The engine's remote steps push the branch and open the pull request, with credentials the agent never sees. Before the `card.to-pr` workflow pushes, EDGAR scans the added lines of the diff for key shapes and stored secret values. It refuses the push when it finds one, or when it cannot scan the diff to its end.

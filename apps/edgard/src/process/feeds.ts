@@ -1,0 +1,330 @@
+import type { Project } from '@edgar/configuration';
+import {
+  err,
+  fromPromise,
+  microUsd,
+  ok,
+  problem,
+  projectId,
+  type Channel,
+  type ExtensionMount,
+  type Feeder,
+  type Forge,
+  type LogSource,
+  type MountContext,
+  type Notifier,
+  type Problem,
+  type Problems,
+  type Result,
+  type Tracker,
+  type CallFailure,
+} from '@edgar/core';
+import { transaction, type Database, type DatabaseFailure } from '@edgar/database';
+import {
+  builtInOwedTarget,
+  syncFeeds,
+  trackerTarget,
+  type FeedSync,
+  type OwedTarget,
+  type OwedWrite,
+  type PollOptions,
+  type PollTally,
+  type ProjectFeeders,
+  type PullTally,
+} from '@edgar/engine';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { errors } from '../error';
+import type { Logger } from './logger';
+import { syncProjects } from './projects';
+
+/** What the feeds of a worker read from and write back to: the feeders by mount, the owed-write target with the private trackers, the forges whose pull requests it watches, the notifier that posts notices for people, and the channel that hears their replies. */
+export interface Sources {
+  readonly feeders: PollOptions['feeders'];
+  readonly forges: ReadonlyMap<string, Forge>;
+  readonly owed: OwedTarget;
+  readonly refused: readonly string[];
+  readonly notifier: Notifier | undefined;
+  readonly channel: Channel | undefined;
+}
+
+/** The bounds of each poll tick and of the runs it starts; runs have no money cap, so the budget is the largest a run can hold. */
+export const pollBounds = {
+  budget: microUsd.parse(Number.MAX_SAFE_INTEGER),
+  deadlineSeconds: 86_400,
+  timeoutSeconds: 30,
+  maxPages: 5,
+} as const satisfies Pick<
+  PollOptions,
+  'budget' | 'deadlineSeconds' | 'timeoutSeconds' | 'maxPages'
+>;
+
+/** How long the poll loop sleeps when no feed is due or a tick failed. */
+const idleMilliseconds = 5_000;
+
+/** How long the pull watch sleeps between passes; a merge is seen within a minute. */
+const watchMilliseconds = 60_000;
+
+/**
+ * The failure of a status or labels write to a mount Edgar feeds from: that tracker's board belongs to the team, so Edgar never moves or relabels its cards.
+ * @param write The refused write.
+ * @returns A permanent, unsent failure naming its mount and slot.
+ */
+function teamOwned(write: OwedWrite): CallFailure {
+  const found = problem(errors, 'error_owed_team_tracker', {
+    mount: write.extension,
+    slot: write.slot,
+  });
+  return { ...found, retry: 'permanent', progress: 'not_sent' };
+}
+
+/**
+ * Tells the writes Edgar makes on a mount it feeds from: comments and its seen reaction, which only talk on the run's own item, whose id every flow takes from the run input, and the assignee, which only ever takes a card a team member asked Edgar to work on.
+ * @param write The owed write.
+ * @returns True for a comment, the seen reaction or the assignee.
+ */
+function conversational(write: OwedWrite): boolean {
+  return (
+    write.slot.startsWith('comment:') || write.slot === 'reaction:seen' || write.slot === 'assignee'
+  );
+}
+
+/**
+ * Routes an owed write to the private tracker of its mount; on a mount Edgar feeds from, only comments, the seen reaction and the assignee go to its tracker and every other write is refused; any other write goes to the built-in target.
+ * @param trackers The private trackers by mount id.
+ * @param conversations The trackers of the mounts Edgar feeds from, by mount id.
+ * @returns The owed-write target the engine drains through.
+ */
+export function owedTarget(
+  trackers: ReadonlyMap<string, Tracker>,
+  conversations: ReadonlyMap<string, Tracker> = new Map(),
+): OwedTarget {
+  const tracked = trackerTarget(trackers);
+  const talked = trackerTarget(conversations);
+  const pick = (write: OwedWrite): OwedTarget | undefined => {
+    if (trackers.has(write.extension)) return tracked;
+    if (!conversations.has(write.extension)) return builtInOwedTarget;
+    return conversational(write) ? talked : undefined;
+  };
+  return {
+    find: async (write, signal) => pick(write)?.find(write, signal) ?? err(teamOwned(write)),
+    write: async (write, signal) => pick(write)?.write(write, signal) ?? err(teamOwned(write)),
+  };
+}
+
+/**
+ * Gives Edgar's own failures only to the mounts of the built-in edgar-self extension; any other mount gets none.
+ * @param mounts The mounted extensions.
+ * @param source Builds the failure source of one mount.
+ * @returns The host's failures port.
+ */
+export function ownFailures(
+  mounts: readonly ExtensionMount[],
+  source: (mountId: string) => LogSource,
+): (mountId: string) => LogSource | undefined {
+  const own = new Set(
+    mounts.filter((mount) => mount.definition.name === 'edgar-self').map((mount) => mount.mountId),
+  );
+  return (mountId) => (own.has(mountId) ? source(mountId) : undefined);
+}
+
+/**
+ * Finds the feeders that trust their items but read from a mount with no logs slot and no machine-written feeder, where every item is written by a person.
+ * @param mounts The mounted extensions.
+ * @param projects The workspace's projects.
+ * @param feeders The built feeders by mount id.
+ * @returns One problem per such feeder.
+ */
+function misplacedTrust(
+  mounts: readonly ExtensionMount[],
+  projects: readonly Project[],
+  feeders: ReadonlyMap<string, { readonly feeder: Feeder }>,
+): readonly Problem[] {
+  const machine = new Set([
+    ...mounts.filter((mount) => mount.logs !== undefined).map((mount) => mount.mountId),
+    ...[...feeders].flatMap(([mount, built]) => (built.feeder.machine === true ? [mount] : [])),
+  ]);
+  return projects
+    .flatMap((project) => project.file.feeders)
+    .filter((entry) => entry.trust === 'team' && !machine.has(entry.mount))
+    .map((entry) =>
+      problem(errors, 'error_feeder_trust_needs_logs', { feeder: entry.name, mount: entry.mount }),
+    );
+}
+
+/**
+ * Builds the feeders the projects read from and the trackers they write back to; every mount a feeder reads gets its tracker for comments and the seen reaction on the run's own item, so a question or a reply lands where the person can answer; a tracker that is also some feeder's mount is a team tracker, listed as refused, whose status and labels Edgar never writes; "none" writes nowhere.
+ * shortcut: the first mount with a notifier posts every notice; route notices by project when a workspace mounts two.
+ * shortcut: one channel per workspace, the first mount that offers one, heard only when SLACK_APP_TOKEN is set, like the notifier; route replies by mount when a workspace mounts two.
+ * @param mounts The mounted extensions.
+ * @param context The host context the capabilities are built with.
+ * @param projects The workspace's projects.
+ * @returns The sources, or every capability that failed to build.
+ */
+export function sourcesOf(
+  mounts: readonly ExtensionMount[],
+  context: MountContext,
+  projects: readonly Project[],
+): Result<Sources, Problems> {
+  const entries = projects.flatMap((project) => project.file.feeders);
+  const read = new Set(entries.map((entry) => entry.mount));
+  const named = new Set(entries.map((entry) => entry.tracker).filter((mount) => mount !== 'none'));
+  const refused = [...named].filter((mount) => read.has(mount));
+  const problems: Problem[] = [];
+  const feeders = new Map<string, { readonly feeder: Feeder; readonly kind: string }>();
+  const trackers = new Map<string, Tracker>();
+  const conversations = new Map<string, Tracker>();
+  const forges = new Map<string, Forge>();
+  let notifier: Notifier | undefined;
+  let channel: Channel | undefined;
+  const listens = (context.environment['SLACK_APP_TOKEN'] ?? '') !== '';
+  for (const mount of mounts) {
+    const posts = notifier === undefined ? mount.notifier?.(context) : undefined;
+    if (posts?.ok === true) notifier = posts.value;
+    if (posts?.ok === false) problems.push(posts.error);
+    const hears = channel === undefined && listens ? mount.channel?.(context) : undefined;
+    if (hears?.ok === true) channel = hears.value;
+    if (hears?.ok === false) problems.push(hears.error);
+    const forge = mount.forge?.(context);
+    if (forge?.ok === true) forges.set(mount.mountId, forge.value);
+    if (forge?.ok === false) problems.push(forge.error);
+    const feeder = read.has(mount.mountId) ? mount.feeder?.(context) : undefined;
+    if (feeder?.ok === true)
+      feeders.set(mount.mountId, { feeder: feeder.value, kind: mount.definition.name });
+    if (feeder?.ok === false) problems.push(feeder.error);
+    const writes = named.has(mount.mountId) || feeder?.ok === true;
+    const tracker = writes ? mount.tracker?.(context) : undefined;
+    if (tracker?.ok === true)
+      (read.has(mount.mountId) ? conversations : trackers).set(mount.mountId, tracker.value);
+    if (tracker?.ok === false) problems.push(tracker.error);
+  }
+  problems.push(...misplacedTrust(mounts, projects, feeders));
+  if (problems.length > 0) return err(problems);
+  return ok({
+    feeders,
+    forges,
+    owed: owedTarget(trackers, conversations),
+    refused,
+    notifier,
+    channel,
+  });
+}
+
+/**
+ * Pairs each project that has feeders with its database row, found by slug.
+ * @param database The worker's database.
+ * @param projects The workspace's projects.
+ * @returns The projects with their feeders and the names with no row, or the database failure.
+ */
+async function projectFeeders(
+  database: Database,
+  projects: readonly Project[],
+): Promise<
+  Result<
+    { readonly found: readonly ProjectFeeders[]; readonly missing: readonly string[] },
+    DatabaseFailure
+  >
+> {
+  const fed = projects.filter((project) => project.file.feeders.length > 0);
+  const names = fed.map((project) => project.file.project.name);
+  if (names.length === 0) return ok({ found: [], missing: [] });
+  const rows = await transaction(database, async (open) =>
+    ok(
+      await open
+        .selectFrom('projects')
+        .select(['id', 'slug'])
+        .where('slug', 'in', names)
+        .where('archived_at', 'is', null)
+        .execute(),
+    ),
+  );
+  if (!rows.ok) return rows;
+  const ids = new Map(rows.value.map((row) => [row.slug, projectId.parse(row.id)]));
+  const found = fed.flatMap((project) => {
+    const id = ids.get(project.file.project.name);
+    return id === undefined ? [] : [{ projectId: id, feeders: project.file.feeders }];
+  });
+  return ok({ found, missing: names.filter((name) => !ids.has(name)) });
+}
+
+/**
+ * Makes the projects and then the feeds match the workspace at worker start; a project whose row could not be made is logged and skipped.
+ * @param database The worker's database.
+ * @param projects The workspace's projects.
+ * @param logger Where the sync is logged.
+ * @returns What changed, or the database failure.
+ */
+export async function syncProjectFeeds(
+  database: Database,
+  projects: readonly Project[],
+  logger: Logger,
+): Promise<Result<FeedSync, DatabaseFailure>> {
+  const synced = await syncProjects(database, projects);
+  if (!synced.ok) return synced;
+  logger.log('info', 'projects synced', { ...synced.value });
+  const paired = await projectFeeders(database, projects);
+  if (!paired.ok) return paired;
+  if (paired.value.missing.length > 0)
+    logger.log('warn', 'feeders skipped', { projects: paired.value.missing });
+  const fed = await transaction(database, async (open) =>
+    ok(await syncFeeds(open, paired.value.found)),
+  );
+  if (fed.ok) logger.log('info', 'feeds synced', { ...fed.value });
+  return fed;
+}
+
+/**
+ * Polls feeds until the signal aborts: a tick that read a feed is followed at once by the next, and the loop sleeps when no feed was due or a tick failed; items of a shared mount that routed nowhere or by a label conflict get their own warning.
+ * @param tick One poll tick.
+ * @param signal Stops the loop.
+ * @param logger Where ticks and failures are logged.
+ * @param idle How long to sleep, in milliseconds.
+ * @returns Once the signal aborted.
+ */
+export async function pollLoop(
+  tick: () => Promise<Result<PollTally | undefined, DatabaseFailure>>,
+  signal: AbortSignal,
+  logger: Logger,
+  idle: number = idleMilliseconds,
+): Promise<void> {
+  while (!signal.aborted) {
+    const polled = await tick();
+    if (!polled.ok) logger.log('warn', 'feed poll failed', { code: polled.error.code });
+    if (polled.ok && polled.value !== undefined) {
+      const { routing, ...tally } = polled.value;
+      logger.log('info', 'feed polled', { ...tally });
+      if (routing !== undefined)
+        logger.log('warn', 'items not routed by name', { feed: tally.feed, items: routing });
+    }
+    if (!polled.ok || polled.value === undefined)
+      await fromPromise(
+        () => sleep(idle, undefined, { signal }),
+        () => undefined,
+      );
+  }
+}
+
+/**
+ * Watches pull requests until the signal aborts: one pass, a log line when it read any, then a pause.
+ * @param tick One watch pass.
+ * @param signal Stops the loop.
+ * @param logger Where passes and failures are logged.
+ * @param every How long to pause between passes, in milliseconds.
+ * @returns Once the signal aborted.
+ */
+export async function watchLoop(
+  tick: () => Promise<Result<PullTally, DatabaseFailure>>,
+  signal: AbortSignal,
+  logger: Logger,
+  every: number = watchMilliseconds,
+): Promise<void> {
+  while (!signal.aborted) {
+    const watched = await tick();
+    if (!watched.ok) logger.log('warn', 'pull watch failed', { code: watched.error.code });
+    if (watched.ok && watched.value.checked > 0)
+      logger.log('info', 'pulls watched', { ...watched.value });
+    await fromPromise(
+      () => sleep(every, undefined, { signal }),
+      () => undefined,
+    );
+  }
+}

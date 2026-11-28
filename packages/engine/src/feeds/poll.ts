@@ -1,0 +1,522 @@
+import {
+  err,
+  feedPosition,
+  ok,
+  problem,
+  projectId,
+  type CallFailure,
+  type FeedComment,
+  type FeedItem,
+  type Feeder,
+  type FeedPosition,
+  type MicroUsd,
+  type PollPage,
+  type Result,
+  type Trust,
+} from '@edgar/core';
+import {
+  jsonb,
+  parseRow,
+  transaction,
+  type Database,
+  type DatabaseFailure,
+  type DatabaseTransaction,
+} from '@edgar/database';
+import { sql } from 'kysely';
+import { z } from 'zod';
+import { noAnswer } from '../delivery/drain';
+import { errors } from '../error';
+import type { Workflow } from '../steps/define';
+import { failureJson, type FailureFacts } from '../store/guard';
+import { createRun, type NewRun } from '../store/runs';
+import { clean, clipBytes, storeComments } from './comments';
+import { leadOf, ownerOf, routeOf, type RouteNote, type Routing } from './routes';
+import { feedSettings } from './sync';
+import { intake, type TrustRules } from './trust';
+
+/** A feeder and the extension it comes from, such as github, which decides whether its author ids are GitHub ids. */
+interface MountedFeeder {
+  readonly feeder: Feeder;
+  readonly kind: string;
+}
+
+/** What one poll tick needs: the feeders by mount, the workflows this release runs, who is on the team, what each run gets, the bounds of the tick, and the routing of each mount several projects share. */
+export interface PollOptions {
+  readonly feeders: ReadonlyMap<string, MountedFeeder>;
+  readonly workflows: readonly Workflow[];
+  readonly access: Omit<TrustRules, 'project' | 'kind' | 'teamIncidents'>;
+  readonly release: string;
+  readonly budget: MicroUsd;
+  readonly deadlineSeconds: number;
+  readonly timeoutSeconds: number;
+  readonly maxPages: number;
+  readonly signal: AbortSignal;
+  readonly routes?: ReadonlyMap<string, Routing> | undefined;
+}
+
+/** What one tick did to one feed: pages committed, items stored, runs started, how it ended, and the items of a shared mount that routed nowhere or whose labels named two projects, when there were any. */
+export interface PollTally {
+  readonly feed: string;
+  readonly pages: number;
+  readonly stored: number;
+  readonly started: number;
+  readonly outcome: 'caught_up' | 'more' | 'lost' | 'failed';
+  readonly routing?: readonly RouteNote[];
+}
+
+/** What one committed page did. */
+interface PageTally {
+  readonly stored: number;
+  readonly started: number;
+  readonly notes: readonly RouteNote[];
+}
+
+interface ClaimRow {
+  readonly feed_id: string;
+  readonly position: string | null;
+  readonly version: number;
+  readonly failures: number;
+  readonly project_id: string;
+  readonly extension: string;
+  readonly name: string;
+  readonly settings: unknown;
+  readonly poll_seconds: number;
+  readonly slug: string;
+  readonly created_at: Date;
+}
+
+const claimedFeed = z.strictObject({
+  feed_id: z.uuid(),
+  position: feedPosition.nullable(),
+  version: z.int().min(1),
+  failures: z.int().min(0),
+  project_id: projectId,
+  extension: z.string(),
+  name: z.string(),
+  settings: feedSettings,
+  poll_seconds: z.int().min(10),
+  slug: z.string(),
+  created_at: z.date(),
+});
+
+type ClaimedFeed = z.output<typeof claimedFeed>;
+
+type PolledFeed = ClaimedFeed & { readonly kind: string };
+
+type StoredItem = Omit<FeedItem, 'title' | 'body'> & {
+  readonly title: string;
+  readonly body: string;
+};
+
+const titleBytes = 4096;
+const bodyBytes = 65_536;
+const columnCharacters = 300;
+const backoffCapSeconds = 3600;
+const nul = String.fromCodePoint(0);
+
+/**
+ * How long a claimed feed stays out of other pollers' reach: every page of the tick at its full timeout.
+ * @param options The page bound and the timeout.
+ * @returns The lease in seconds.
+ */
+function leaseSeconds(options: PollOptions): number {
+  return options.maxPages * options.timeoutSeconds;
+}
+
+/**
+ * Claims the feed due longest, pushing its due time forward by the tick's lease before any vendor call, so one worker polls a feed at a time; correctness still comes from the cursor's compare-and-swap.
+ * @param open The claim's transaction.
+ * @param options The feeders and workflows this release serves; feeds needing others are left alone.
+ * @returns The claimed feed row, or undefined when nothing is due.
+ */
+async function claimFeed(
+  open: DatabaseTransaction,
+  options: PollOptions,
+): Promise<ClaimRow | undefined> {
+  const extensions = [...options.feeders.keys()];
+  const workflows = options.workflows.map((workflow) => workflow.name);
+  const claimed = await sql<ClaimRow>`
+    UPDATE cursors c SET due_at = now() + make_interval(secs => ${leaseSeconds(options)})
+    FROM feeds f, projects p, (
+      SELECT k.feed_id FROM cursors k
+      JOIN feeds e ON e.id = k.feed_id
+      JOIN projects q ON q.id = e.project_id
+      WHERE k.due_at <= now() AND e.archived_at IS NULL AND e.status = 'active' AND q.archived_at IS NULL
+        AND e.extension = ANY(${extensions}::text[]) AND e.settings->>'workflow' = ANY(${workflows}::text[])
+      ORDER BY k.due_at, k.feed_id
+      LIMIT 1
+      FOR UPDATE OF k SKIP LOCKED
+    ) next
+    WHERE c.feed_id = next.feed_id AND f.id = c.feed_id AND p.id = f.project_id
+    RETURNING c.feed_id, c.position, c.version, c.failures, f.project_id, f.extension, f.name, f.settings, f.poll_seconds, p.slug, f.created_at`.execute(
+    open,
+  );
+  return claimed.rows[0];
+}
+
+/**
+ * Records a failed poll on the cursor without moving it: one more failure, the failure itself, and a due time backed off from the interval.
+ * @param database The typed database.
+ * @param feed The claimed feed.
+ * @param failure What failed.
+ * @returns Nothing, or the database failure.
+ */
+async function recordFailure(
+  database: Database,
+  feed: ClaimRow,
+  failure: FailureFacts,
+): Promise<Result<void, DatabaseFailure>> {
+  const delay = Math.min(
+    Math.max(backoffCapSeconds, feed.poll_seconds),
+    feed.poll_seconds * 2 ** Math.min(feed.failures + 1, 16),
+  );
+  return transaction(database, async (open) => {
+    await open
+      .updateTable('cursors')
+      .set({
+        failures: sql<number>`least(failures + 1, 32767)`,
+        last_failure: jsonb(failureJson(failure)),
+        due_at: sql<Date>`now() + make_interval(secs => ${delay})`,
+      })
+      .where('feed_id', '=', feed.feed_id)
+      .where('version', '=', feed.version)
+      .execute();
+    return ok(undefined);
+  });
+}
+
+/**
+ * Finds the first field of an item that no cleaning makes fit its column: an id or version outside 1 to 300 characters or holding NUL, or a URL holding NUL.
+ * @param item The item as the feeder read it.
+ * @returns The field's name, or undefined when the item fits.
+ */
+function misfitOf(item: FeedItem): string | undefined {
+  const columns = {
+    'upstream id': item.upstreamId,
+    version: item.version,
+    'author id': item.author.id,
+  };
+  const bad = Object.entries(columns).find(([, text]) => {
+    const length = Array.from(text).length;
+    return length < 1 || length > columnCharacters || text.includes(nul);
+  });
+  if (bad !== undefined) return bad[0];
+  return item.url.includes(nul) ? 'url' : undefined;
+}
+
+/**
+ * The failure a skipped item leaves on its cursor.
+ * @param item The item.
+ * @param field The field that does not fit.
+ * @returns The failure facts.
+ */
+function skippedFacts(item: FeedItem, field: string): FailureFacts {
+  const skipped = problem(errors, 'error_feed_item_invalid', {
+    item: clean(item.upstreamId),
+    field,
+  });
+  return { ...skipped, retry: 'permanent', progress: 'refused' };
+}
+
+/**
+ * Whether an item starts a run: it is open, and it changed after the feed was created, so a new feed stores the history it sweeps without starting runs for it; both feeders version an item by its updated time, and a version that is not a time starts none.
+ * @param feed The claimed feed.
+ * @param item The item.
+ * @returns Whether to start a run.
+ */
+function wakes(feed: ClaimedFeed, item: Pick<FeedItem, 'state' | 'version'>): boolean {
+  return item.state === 'open' && Date.parse(item.version) > feed.created_at.getTime();
+}
+
+/**
+ * Builds the run a stored item starts: the item's text stays plain stored text, and an outside author gets the read-only mode.
+ * @param feed The claimed feed.
+ * @param item The item, its text clipped.
+ * @param trust Whether its author is on the team.
+ * @param options The workflow, release, budget and deadline.
+ * @returns The new run.
+ */
+function runOf(feed: ClaimedFeed, item: StoredItem, trust: Trust, options: PollOptions): NewRun {
+  const workflow = options.workflows.find((candidate) => candidate.name === feed.settings.workflow);
+  if (workflow === undefined)
+    throw new Error(`feed ${feed.name} was claimed for a workflow this release does not run`);
+  return {
+    projectId: feed.project_id,
+    workflow,
+    release: options.release,
+    triggerKey: `${feed.extension}:${item.upstreamId}`,
+    title: item.title,
+    ticket: item.upstreamId,
+    requestedBy: null,
+    budget: options.budget,
+    deadline: new Date(Date.now() + options.deadlineSeconds * 1000),
+    settings: {
+      mode: trust === 'team' ? 'feeder_team' : 'feeder_outside',
+      feed: feed.name,
+      tracker: feed.settings.tracker,
+    },
+    input: {
+      trust,
+      item: {
+        upstreamId: item.upstreamId,
+        version: item.version,
+        authorId: item.author.id,
+        title: item.title,
+        body: item.body,
+        labels: [...item.labels],
+        url: item.url,
+        state: item.state,
+      },
+    },
+    actor: { kind: 'feeder', id: feed.name },
+  };
+}
+
+/**
+ * Tells whether an item is this feed's to run: always on a mount no other project feeds from; on a shared mount, the project that already ran the card keeps it, and otherwise its route decides. A route to nowhere is noted by the mount's lead project, and a label conflict by the project it fell to, so each is noted once.
+ * @param open The page's transaction.
+ * @param feed The claimed feed.
+ * @param item The item, its text cleaned.
+ * @param options The routing of each shared mount.
+ * @param notes Where a route worth logging is noted.
+ * @returns True when this feed's project runs the item.
+ */
+async function routedHere(
+  open: DatabaseTransaction,
+  feed: PolledFeed,
+  item: StoredItem,
+  options: PollOptions,
+  notes: RouteNote[],
+): Promise<boolean> {
+  const routing = options.routes?.get(feed.extension);
+  if (routing === undefined) return true;
+  const owner = await ownerOf(open, feed.extension, item.upstreamId, routing);
+  if (owner !== undefined) return owner === feed.slug;
+  const route = routeOf(item, routing);
+  const noter = route.project ?? leadOf(routing);
+  if (noter === feed.slug && (route.project === undefined || route.conflict === true))
+    notes.push({ ...route, item: item.upstreamId });
+  return route.project === feed.slug;
+}
+
+/**
+ * Stores one fitting item once per version and starts its run when it wakes one; a replayed version, Edgar's own item and a self-wake are skipped.
+ * @param open The page's transaction.
+ * @param feed The claimed feed.
+ * @param raw The item as the feeder read it.
+ * @param options The tick's options.
+ * @param notes Where an item of a shared mount that routed nowhere or by a label conflict is noted.
+ * @returns skipped, stored (no run, another project's item, or an existing run took the new version), or started.
+ */
+async function storeItem(
+  open: DatabaseTransaction,
+  feed: PolledFeed,
+  raw: FeedItem,
+  options: PollOptions,
+  notes: RouteNote[],
+): Promise<'skipped' | 'stored' | 'started'> {
+  const trust = intake(raw, {
+    ...options.access,
+    project: feed.slug,
+    kind: feed.kind,
+    teamIncidents: feed.settings.trust === 'team',
+  });
+  if (trust === 'dropped') return 'skipped';
+  const item = {
+    ...raw,
+    title: clipBytes(clean(raw.title), titleBytes),
+    body: clipBytes(clean(raw.body), bodyBytes),
+    labels: raw.labels.map(clean),
+  };
+  const inserted = await open
+    .insertInto('feed_items')
+    .values({
+      feed_id: feed.feed_id,
+      upstream_id: item.upstreamId,
+      upstream_version: item.version,
+      author_id: item.author.id,
+      trust,
+      title: item.title,
+      body: item.body,
+    })
+    .onConflict((conflict) =>
+      conflict.columns(['feed_id', 'upstream_id', 'upstream_version']).doNothing(),
+    )
+    .returning('id')
+    .executeTakeFirst();
+  if (inserted === undefined) return 'skipped';
+  if (!wakes(feed, item) || !(await routedHere(open, feed, item, options, notes))) return 'stored';
+  const run = await createRun(open, runOf(feed, item, trust, options));
+  await open
+    .updateTable('feed_items')
+    .set({ run_id: run.runId })
+    .where('id', '=', inserted.id)
+    .execute();
+  return run.created ? 'started' : 'stored';
+}
+
+/**
+ * Stores a page's fitting items, then its comments, starting the runs they wake.
+ * @param open The page's transaction.
+ * @param feed The claimed feed.
+ * @param items The items that fit their columns.
+ * @param comments The page's comments.
+ * @param options The tick's options.
+ * @returns How many items and comments were stored and runs started, and the routes worth logging.
+ */
+async function storeAll(
+  open: DatabaseTransaction,
+  feed: PolledFeed,
+  items: readonly FeedItem[],
+  comments: readonly FeedComment[],
+  options: PollOptions,
+): Promise<PageTally> {
+  const notes: RouteNote[] = [];
+  const tally = { stored: 0, started: 0, notes };
+  const outcomes = [];
+  for (const item of items) outcomes.push(await storeItem(open, feed, item, options, notes));
+  outcomes.push(...(await storeComments(open, feed, comments, options)));
+  for (const outcome of outcomes) {
+    tally.stored += outcome === 'skipped' ? 0 : 1;
+    tally.started += outcome === 'started' ? 1 : 0;
+  }
+  return tally;
+}
+
+/**
+ * Commits one page in one transaction: moves the cursor first under compare-and-swap, then stores the fitting items and the comments and starts their runs; an item that does not fit its columns is skipped and left on the cursor as its last failure, which stays until a newer failure replaces it; a lost swap writes nothing.
+ * @param open The page's transaction.
+ * @param feed The claimed feed at the version this page was read from.
+ * @param page The page.
+ * @param dueSeconds When the feed is due again: the lease while the tick pages on, 0 when it stops with pages left, else its interval.
+ * @param options The tick's options.
+ * @returns How many items were stored and runs started with the routes worth logging, or undefined when another poller moved the cursor.
+ */
+async function commitPage(
+  open: DatabaseTransaction,
+  feed: PolledFeed,
+  page: PollPage,
+  dueSeconds: number,
+  options: PollOptions,
+): Promise<Result<PageTally | undefined, never>> {
+  const checked = page.items.map((item) => ({ item, misfit: misfitOf(item) }));
+  const skipped = checked.find((entry) => entry.misfit !== undefined);
+  const moved = await open
+    .updateTable('cursors')
+    .set({
+      position: page.next,
+      version: sql<number>`version + 1`,
+      advanced_at: sql<Date>`now()`,
+      failures: 0,
+      ...(skipped?.misfit === undefined
+        ? {}
+        : { last_failure: jsonb(failureJson(skippedFacts(skipped.item, skipped.misfit))) }),
+      due_at: sql<Date>`now() + make_interval(secs => ${dueSeconds})`,
+    })
+    .where('feed_id', '=', feed.feed_id)
+    .where('version', '=', feed.version)
+    .executeTakeFirst();
+  if (moved.numUpdatedRows !== 1n) return ok(undefined);
+  const fitting = checked.flatMap((entry) => (entry.misfit === undefined ? [entry.item] : []));
+  return ok(await storeAll(open, feed, fitting, page.comments ?? [], options));
+}
+
+/**
+ * Reads one page under the tick's timeout; a feeder that ignores the signal still ends the wait.
+ * @param feeder The feeder.
+ * @param position Where to resume.
+ * @param options The timeout and the stop signal.
+ * @returns The page, or the failure.
+ */
+async function fetchPage(
+  feeder: Feeder,
+  position: FeedPosition | null,
+  options: PollOptions,
+): Promise<Result<PollPage, CallFailure>> {
+  const signal = AbortSignal.any([
+    options.signal,
+    AbortSignal.timeout(options.timeoutSeconds * 1000),
+  ]);
+  const stopped = new Promise<Result<PollPage, CallFailure>>((resolve) => {
+    signal.addEventListener('abort', () => resolve(err(noAnswer)), { once: true });
+  });
+  return Promise.race([feeder.poll(position, signal), stopped]);
+}
+
+/**
+ * Reads pages from the claimed feed and commits each, until it is caught up, its cursor repeats, another poller wins, a call fails, or the page bound is reached.
+ * @param database The typed database.
+ * @param feed The claimed feed.
+ * @param options The tick's options.
+ * @returns The tally, or the database failure.
+ */
+async function pages(
+  database: Database,
+  feed: ClaimedFeed,
+  options: PollOptions,
+): Promise<Result<PollTally, DatabaseFailure>> {
+  const mounted = options.feeders.get(feed.extension);
+  if (mounted === undefined)
+    throw new Error(`feed ${feed.name} was claimed for a feeder this release does not serve`);
+  const tally = { feed: feed.name, pages: 0, stored: 0, started: 0 };
+  const notes: RouteNote[] = [];
+  const summary = () => (notes.length === 0 ? tally : { ...tally, routing: notes });
+  let current: PolledFeed = { ...feed, kind: mounted.kind };
+  while (tally.pages < options.maxPages && !options.signal.aborted) {
+    const page = await fetchPage(mounted.feeder, current.position, options);
+    if (!page.ok) return failed(database, current, page.error, summary());
+    const more = !page.value.complete && page.value.next !== current.position;
+    const last = tally.pages + 1 >= options.maxPages;
+    const due = !more ? current.poll_seconds : last ? 0 : leaseSeconds(options);
+    const committed = await transaction(database, (open) =>
+      commitPage(open, current, page.value, due, options),
+    );
+    if (!committed.ok) return failed(database, current, committed.error, summary());
+    if (committed.value === undefined) return ok({ ...summary(), outcome: 'lost' });
+    tally.pages += 1;
+    tally.stored += committed.value.stored;
+    tally.started += committed.value.started;
+    notes.push(...committed.value.notes);
+    current = { ...current, position: page.value.next, version: current.version + 1, failures: 0 };
+    if (!more) return ok({ ...summary(), outcome: 'caught_up' });
+  }
+  return ok({ ...summary(), outcome: 'more' });
+}
+
+/**
+ * Records a failure on the cursor and ends the tick.
+ * @param database The typed database.
+ * @param feed The claimed feed at its current version.
+ * @param failure What failed.
+ * @param tally What the tick did before it failed.
+ * @returns The failed tally, or the database failure that kept the failure from being recorded.
+ */
+async function failed(
+  database: Database,
+  feed: ClaimRow,
+  failure: FailureFacts,
+  tally: Omit<PollTally, 'outcome'>,
+): Promise<Result<PollTally, DatabaseFailure>> {
+  const recorded = await recordFailure(database, feed, failure);
+  return recorded.ok ? ok({ ...tally, outcome: 'failed' }) : recorded;
+}
+
+/**
+ * Runs one poll tick: claims the feed due longest and reads it page by page, each page committed with its items, runs and cursor in one transaction.
+ * @param database The typed database.
+ * @param options The feeders, workflows, trust rules, run defaults and bounds.
+ * @returns What the tick did, undefined when no feed was due, or the database failure.
+ */
+export async function pollFeed(
+  database: Database,
+  options: PollOptions,
+): Promise<Result<PollTally | undefined, DatabaseFailure>> {
+  const claimed = await transaction(database, async (open) => ok(await claimFeed(open, options)));
+  if (!claimed.ok) return claimed;
+  if (claimed.value === undefined) return ok(undefined);
+  const row = claimed.value;
+  const parsed = parseRow(claimedFeed, 'feeds', row.feed_id, row);
+  if (!parsed.ok)
+    return failed(database, row, parsed.error, { feed: row.name, pages: 0, stored: 0, started: 0 });
+  return pages(database, parsed.value, options);
+}

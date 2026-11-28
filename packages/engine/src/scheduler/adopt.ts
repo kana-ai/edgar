@@ -1,0 +1,182 @@
+import { epoch, err, ok, problem, runId, type Problem, type Result, type RunId } from '@edgar/core';
+import {
+  read,
+  transaction,
+  type Database,
+  type DatabaseFailure,
+  type DatabaseTransaction,
+} from '@edgar/database';
+import { sql } from 'kysely';
+import { errors } from '../error';
+import type { StepKind, StepStatus } from '../machine/step';
+import { waitSignal, type Workflow } from '../steps/define';
+import { unfinishedStep } from '../store/cancel';
+import { commit, failureJson } from '../store/guard';
+
+/** A step row as the compatibility check reads it. */
+export interface RecordedStep {
+  readonly name: string;
+  readonly stage: number;
+  readonly kind: StepKind;
+  readonly status: StepStatus;
+  readonly jumpTo: string | null;
+}
+
+/** What a run recorded that the definition it moves to must still hold: its step rows, and what it waits on. */
+export interface RecordedRun {
+  readonly steps: readonly RecordedStep[];
+  readonly waitingOn: 'person' | 'signal' | 'time' | null;
+  readonly waitSignal: string | null;
+}
+
+/** What one adoption pass did. */
+export interface AdoptTally {
+  readonly adopted: number;
+  readonly failed: number;
+}
+
+/** How many stale runs one read takes before the pass reads the next page. */
+const page = 100;
+
+/** The run states a deploy can strand; a claimed or running run is its holder's or the reaper's. */
+const stranded = ['pending', 'waiting', 'parked'] as const;
+
+/**
+ * Tells whether a run recorded under an older definition can go on under this one: every step row names a step of it with the same kind and stage, every jump lands on a step of it, and a run waiting in a wait step still waits on the same thing.
+ * @param workflow The definition this release runs.
+ * @param run The run's step rows and wait.
+ * @returns True when the run can be adopted.
+ */
+export function adoptable(workflow: Workflow, run: RecordedRun): boolean {
+  const byName = new Map(workflow.steps.map((step) => [step.name, step]));
+  return run.steps.every((row) => {
+    const definition = byName.get(row.name);
+    if (definition === undefined || definition.kind !== row.kind || definition.stage !== row.stage)
+      return false;
+    if (row.jumpTo !== null && !byName.has(row.jumpTo)) return false;
+    if (row.status !== 'waiting' || run.waitingOn === null || definition.kind !== 'wait')
+      return true;
+    return definition.on === run.waitingOn && waitSignal(definition) === run.waitSignal;
+  });
+}
+
+/**
+ * Reads the step rows a run recorded, in run order.
+ * @param open The run's transaction.
+ * @param id The run.
+ * @returns The rows as the compatibility check reads them.
+ */
+async function recordedSteps(
+  open: DatabaseTransaction,
+  id: RunId,
+): Promise<readonly RecordedStep[]> {
+  const rows = await open
+    .selectFrom('steps')
+    .select(['name', 'stage', 'kind', 'status', 'jump_to'])
+    .where('run_id', '=', id)
+    .orderBy('seq')
+    .execute();
+  return rows.map((row) => ({ ...row, jumpTo: row.jump_to }));
+}
+
+/**
+ * Adopts one stale run into the definition this release runs, or fails it with error_run_workflow_changed when its steps no longer fit; the run's row lock serializes passes, and the epoch guard fences every write.
+ * @param open The run's own transaction.
+ * @param id The run.
+ * @param options The release writing and the workflows it runs, by name.
+ * @returns What happened to the run, or a refusal that rolls back.
+ */
+async function adoptOne(
+  open: DatabaseTransaction,
+  id: RunId,
+  options: { readonly release: string; readonly workflows: ReadonlyMap<string, Workflow> },
+): Promise<Result<'adopted' | 'failed' | 'skipped', Problem>> {
+  const run = await open
+    .selectFrom('runs')
+    .select(['workflow', 'workflow_fingerprint', 'status', 'epoch', 'waiting_on', 'wait_signal'])
+    .where('id', '=', id)
+    .forUpdate()
+    .executeTakeFirst();
+  const workflow = run === undefined ? undefined : options.workflows.get(run.workflow);
+  if (run === undefined || workflow === undefined) return ok('skipped');
+  const status = run.status;
+  if (status !== 'pending' && status !== 'waiting' && status !== 'parked') return ok('skipped');
+  if (workflow.fingerprint === run.workflow_fingerprint) return ok('skipped');
+  const steps = await recordedSteps(open, id);
+  const actor = { kind: 'engine', id: 'adopter', epoch: epoch.parse(run.epoch) } as const;
+  const fingerprints = { from: run.workflow_fingerprint, to: workflow.fingerprint };
+  if (adoptable(workflow, { steps, waitingOn: run.waiting_on, waitSignal: run.wait_signal })) {
+    const adopted = await commit(open, {
+      runId: id,
+      actor,
+      release: options.release,
+      run: { from: status, set: { workflow_fingerprint: workflow.fingerprint } },
+      event: { type: 'run_resumed', data: { adopted: fingerprints } },
+    });
+    return adopted.ok ? ok('adopted') : adopted;
+  }
+  const failure = failureJson(
+    problem(errors, 'error_run_workflow_changed', { workflow: run.workflow }),
+  );
+  const step = await unfinishedStep(open, id);
+  const failed = await commit(open, {
+    runId: id,
+    actor,
+    release: options.release,
+    run: {
+      from: status,
+      to: 'failed',
+      set: { failure, park_reason: null, waiting_on: null, wait_signal: null, wake_at: null },
+    },
+    ...(step === undefined ? {} : { step: { ...step, to: 'cancelled' } }),
+    event: { type: 'run_failed', data: failure },
+  });
+  return failed.ok ? ok('failed') : failed;
+}
+
+/**
+ * Finds runs a deploy stranded, pending, waiting or parked under a workflow this release runs but with an older fingerprint, and adopts each one into the current definition or fails it with a plain reason; safe to run from many workers at once, each run in its own transaction.
+ * @param database The typed database.
+ * @param options The release writing and the workflows it runs.
+ * @returns How many runs were adopted and failed, or the database failure that stopped the pass.
+ */
+export async function adoptRuns(
+  database: Database,
+  options: { readonly release: string; readonly workflows: readonly Workflow[] },
+): Promise<Result<AdoptTally, DatabaseFailure>> {
+  const names = options.workflows.map((workflow) => workflow.name);
+  const fingerprints = options.workflows.map((workflow) => workflow.fingerprint);
+  const workflows = new Map(options.workflows.map((workflow) => [workflow.name, workflow]));
+  const tally = { adopted: 0, failed: 0 };
+  if (names.length === 0) return ok(tally);
+  let after = '00000000-0000-0000-0000-000000000000';
+  for (;;) {
+    const from = after;
+    const stale = await read(database, (reader) =>
+      reader
+        .selectFrom('runs')
+        .select('id')
+        .where('status', 'in', stranded)
+        .where('workflow', 'in', names)
+        .where(
+          sql<boolean>`(workflow, workflow_fingerprint) NOT IN (SELECT * FROM unnest(${names}::text[], ${fingerprints}::text[]))`,
+        )
+        .where('id', '>', from)
+        .orderBy('id')
+        .limit(page)
+        .execute(),
+    );
+    if (!stale.ok) return stale;
+    for (const row of stale.value) {
+      const outcome = await transaction(database, (open) =>
+        adoptOne(open, runId.parse(row.id), { release: options.release, workflows }),
+      );
+      if (!outcome.ok && 'retry' in outcome.error) return err(outcome.error);
+      tally.adopted += outcome.ok && outcome.value === 'adopted' ? 1 : 0;
+      tally.failed += outcome.ok && outcome.value === 'failed' ? 1 : 0;
+    }
+    const last = stale.value.at(-1);
+    if (last === undefined || stale.value.length < page) return ok(tally);
+    after = last.id;
+  }
+}

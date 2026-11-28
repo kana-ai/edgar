@@ -1,0 +1,11 @@
+{
+  "extends": "@edgar/typescript-config/react.json",
+  "compilerOptions": {
+    "types": ["bun"],
+    "paths": {
+      "#ui/*": ["./src/*"],
+      "#storybook/*": ["./.storybook/*"]
+    }
+  },
+  "include": ["src", "tests", ".storybook", "vite.config.ts", "vitest.config.ts"]
+}

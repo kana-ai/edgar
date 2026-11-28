@@ -1,0 +1,31 @@
+{
+  "name": "@edgar/contracts",
+  "private": true,
+  "homepage": "https://github.com/kana-ai/edgar/tree/main/packages/contracts#readme",
+  "bugs": "https://github.com/kana-ai/edgar/issues",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kana-ai/edgar.git",
+    "directory": "packages/contracts"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check": "tsrs --noEmit -p tsconfig.json",
+    "test": "bun test --randomize"
+  },
+  "dependencies": {
+    "@edgar/core": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@edgar/typescript-config": "workspace:*",
+    "@edgar/ui": "workspace:*",
+    "@types/bun": "catalog:",
+    "@types/react": "catalog:"
+  }
+}

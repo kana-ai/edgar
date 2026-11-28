@@ -1,0 +1,16 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8"
+  },
+  "body": {
+    "ok": true,
+    "url": "https://example.slack.com/",
+    "team": "Example",
+    "user": "edgar",
+    "team_id": "T0123456789",
+    "user_id": "U0BOT00001",
+    "bot_id": "B0BOT00001",
+    "is_enterprise_install": false
+  }
+}

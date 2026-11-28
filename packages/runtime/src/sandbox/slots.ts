@@ -1,0 +1,218 @@
+import { err, ok, problem, type Problem, type Result, type RunId } from '@edgar/core';
+import { join } from 'node:path';
+import { errors } from '../error';
+
+/** Runs git with a fixed environment and no system or global config, and makes the folders a slot needs; the real one spawns git, tests pass a fake. */
+export interface GitPort {
+  readonly run: (args: readonly string[]) => Promise<Result<string, Problem>>;
+  readonly exists: (path: string) => Promise<boolean>;
+  readonly remove: (path: string) => Promise<void>;
+  readonly folder: (path: string, mode: number) => Promise<Result<void, Problem>>;
+}
+
+/** The session home inside a slot's `.git`, which the launcher requires as a real folder. */
+const homeFolder = join('.git', 'edgar-home');
+
+/** The home's mode: the agent uid reaches it through the slot ACL, the service user owns it. */
+const homeMode = 0o770;
+
+/** A repository a run works on: its name, which names its mirror, and where to fetch it. */
+export interface Repository {
+  readonly name: string;
+  readonly url: string;
+}
+
+/** A run's checkout; sessions borrow it. */
+export interface SlotHandle {
+  readonly runId: RunId;
+  readonly path: string;
+}
+
+/** The slot folders of a host. */
+export interface SlotFolders {
+  readonly slots: string;
+  readonly mirrors: string;
+}
+
+/** The config every slot is cloned with: no hooks, no fsmonitor, no pager, no attribute filters from outside the repository. */
+export const cloneConfig: readonly string[] = [
+  'core.hooksPath=/dev/null',
+  'core.fsmonitor=false',
+  'core.pager=cat',
+  'core.attributesFile=/dev/null',
+  'filter.lfs.process=',
+  'filter.lfs.smudge=',
+  'filter.lfs.required=false',
+];
+
+/** Creates, checks and removes slots, fetching each mirror once at a time. */
+export interface Slots {
+  /** Clones the repository for a run, at `base` when given (a full commit id), else at the default branch's head. */
+  readonly create: (
+    runId: RunId,
+    repository: Repository,
+    base?: string,
+  ) => Promise<Result<SlotHandle, Problem>>;
+  readonly check: (runId: RunId) => Promise<Result<SlotHandle, Problem>>;
+  readonly remove: (runId: RunId) => Promise<void>;
+  readonly fetchMirror: (repository: Repository) => Promise<Result<string, Problem>>;
+}
+
+/**
+ * Fetches a mirror, cloning it bare the first time.
+ * @param git The git port.
+ * @param mirror The mirror path.
+ * @param repository The repository.
+ * @returns The mirror path, or why git failed.
+ */
+async function refresh(
+  git: GitPort,
+  mirror: string,
+  repository: Repository,
+): Promise<Result<string, Problem>> {
+  const fetched = (await git.exists(mirror))
+    ? await git.run(['-C', mirror, 'fetch', '--prune', '--quiet', 'origin'])
+    : await git.run(['clone', '--mirror', '--quiet', repository.url, mirror]);
+  return fetched.ok
+    ? ok(mirror)
+    : err(problem(errors, 'error_git_failed', { operation: 'fetch', target: repository.name }));
+}
+
+const commitPattern = /^[0-9a-f]{40}$/;
+
+const branchPattern = /^(?!-)(?!.*\.\.)(?!.*\/\/)[A-Za-z0-9._/-]{1,255}$/;
+
+/**
+ * Resolves a base to a full commit id: a commit is kept, a branch name is read from the mirror, so a project's configured branch can be the base.
+ * @param git The git port.
+ * @param mirror The fetched mirror.
+ * @param base A full commit id or a branch name.
+ * @returns The commit, or `error_git_failed` when the mirror has no such branch.
+ */
+async function commitOf(
+  git: GitPort,
+  mirror: string,
+  base: string,
+): Promise<Result<string, Problem>> {
+  if (commitPattern.test(base)) return ok(base);
+  const read = await git.run([
+    '-C',
+    mirror,
+    'rev-parse',
+    '--verify',
+    '--quiet',
+    `refs/heads/${base}^{commit}`,
+  ]);
+  const commit = read.ok ? read.value.trim() : '';
+  return commitPattern.test(commit)
+    ? ok(commit)
+    : err(problem(errors, 'error_git_failed', { operation: 'checkout', target: base }));
+}
+
+/**
+ * Detaches a fresh slot at a commit, removing the slot when git cannot, so a retry clones again.
+ * @param git The git port.
+ * @param slot The fresh slot.
+ * @param base The full commit id.
+ * @returns The slot, or why git failed.
+ */
+async function checkout(
+  git: GitPort,
+  slot: SlotHandle,
+  base: string,
+): Promise<Result<SlotHandle, Problem>> {
+  const moved = await git.run(['-C', slot.path, 'checkout', '--quiet', '--detach', base]);
+  if (moved.ok) return ok(slot);
+  await git.remove(slot.path);
+  return err(problem(errors, 'error_git_failed', { operation: 'checkout', target: base }));
+}
+
+/**
+ * Clones a slot from its mirror with the clone config.
+ * @param git The git port.
+ * @param mirror The mirror path.
+ * @param path The slot path.
+ * @param repository The repository, for the failure.
+ * @returns Nothing, or why git failed.
+ */
+async function cloneSlot(
+  git: GitPort,
+  mirror: string,
+  path: string,
+  repository: Repository,
+): Promise<Result<void, Problem>> {
+  const config = cloneConfig.flatMap((entry) => ['--config', entry]);
+  const cloned = await git.run(['clone', '--quiet', '--no-hardlinks', ...config, mirror, path]);
+  return cloned.ok
+    ? ok(undefined)
+    : err(problem(errors, 'error_git_failed', { operation: 'clone', target: repository.name }));
+}
+
+/**
+ * Leaves a real session home in a slot, replacing a symlink or file there; a slot whose home cannot be made is removed, so a retry clones again.
+ * @param git The git port.
+ * @param slot The slot.
+ * @returns The slot, or `error_slot_home_failed`.
+ */
+async function withHome(git: GitPort, slot: SlotHandle): Promise<Result<SlotHandle, Problem>> {
+  const made = await git.folder(join(slot.path, homeFolder), homeMode);
+  if (made.ok) return ok(slot);
+  await git.remove(slot.path);
+  return made;
+}
+
+/**
+ * Builds the slot service over a git port: create is idempotent per run id, remove is idempotent, a lost slot is one typed error.
+ * @param folders Where slots and mirrors live.
+ * @param git The git port.
+ * @returns The service.
+ */
+export function slots(folders: SlotFolders, git: GitPort): Slots {
+  const inFlight = new Map<string, Promise<Result<string, Problem>>>();
+  const pathOf = (runId: RunId): string => join(folders.slots, runId);
+  const fetchMirror = (repository: Repository): Promise<Result<string, Problem>> => {
+    const running = inFlight.get(repository.name);
+    if (running !== undefined) return running;
+    const started = refresh(
+      git,
+      join(folders.mirrors, `${repository.name}.git`),
+      repository,
+    ).finally(() => {
+      inFlight.delete(repository.name);
+    });
+    inFlight.set(repository.name, started);
+    return started;
+  };
+  const check = async (runId: RunId): Promise<Result<SlotHandle, Problem>> => {
+    const path = pathOf(runId);
+    const inside = await git.run(['-C', path, 'rev-parse', '--is-inside-work-tree']);
+    return inside.ok && inside.value.trim() === 'true'
+      ? ok({ runId, path })
+      : err(problem(errors, 'error_slot_lost', { run: runId, path }));
+  };
+  const create = async (
+    runId: RunId,
+    repository: Repository,
+    base?: string,
+  ): Promise<Result<SlotHandle, Problem>> => {
+    const path = pathOf(runId);
+    if (base !== undefined && !commitPattern.test(base) && !branchPattern.test(base))
+      return err(problem(errors, 'error_git_failed', { operation: 'checkout', target: base }));
+    if (await git.exists(path)) {
+      const found = await check(runId);
+      return found.ok ? withHome(git, found.value) : found;
+    }
+    const mirror = await fetchMirror(repository);
+    if (!mirror.ok) return mirror;
+    const commit = base === undefined ? ok(undefined) : await commitOf(git, mirror.value, base);
+    if (!commit.ok) return commit;
+    const cloned = await cloneSlot(git, mirror.value, path, repository);
+    if (!cloned.ok) return cloned;
+    const placed =
+      commit.value === undefined
+        ? ok({ runId, path })
+        : await checkout(git, { runId, path }, commit.value);
+    return placed.ok ? withHome(git, placed.value) : placed;
+  };
+  return { create, check, remove: (runId) => git.remove(pathOf(runId)), fetchMirror };
+}

@@ -1,0 +1,174 @@
+import { Secret } from '@edgar/core';
+import { describe, expect, test } from 'bun:test';
+import { checks, log, maximumCheckPages, rerun } from '../../src/forge/checks';
+import { answer, fixture, replay } from '../fixtures/replay';
+
+const token = 'ghp_forge_token_never_logged';
+
+const signal = new AbortController().signal;
+
+/**
+ * Builds a forge context over a fake fetcher.
+ * @param answers The fetcher's answers, in order.
+ * @returns The context and what the fetcher received.
+ */
+function contextWith(answers: readonly (Response | Error)[]) {
+  const fake = replay(answers);
+  return {
+    context: { environment: { GITHUB_TOKEN: new Secret(token) }, fetch: fake.fetch },
+    sent: fake.sent,
+  };
+}
+
+const sha = '7638417db6d59f3c431d3e1f261cc637155684cd';
+
+/**
+ * Builds a check-runs page holding one run.
+ * @param status The run's status.
+ * @param conclusion The run's conclusion.
+ * @returns The answer.
+ */
+function single(status: string, conclusion: string | null): Response {
+  return answer(200, {
+    total_count: 1,
+    check_runs: [{ id: 7, name: 'build', status, conclusion }],
+  });
+}
+
+describe('checks', () => {
+  test('reads the captured check runs of a commit', async () => {
+    const { context, sent } = contextWith([await fixture('forge/checks/page')]);
+    expect(await checks(context, 'octo/example', sha, signal)).toEqual({
+      ok: true,
+      value: [
+        { id: '4001', name: 'build', verdict: 'passed' },
+        { id: '4002', name: 'test', verdict: 'pending' },
+        { id: '4003', name: 'lint', verdict: 'failed' },
+      ],
+    });
+    const url = new URL(sent[0]?.url ?? '');
+    expect(url.pathname).toBe(`/repos/octo/example/commits/${sha}/check-runs`);
+    expect([url.searchParams.get('per_page'), url.searchParams.get('page')]).toEqual(['100', '1']);
+  });
+
+  test.each([
+    ['queued', null, 'pending'],
+    ['in_progress', null, 'pending'],
+    ['waiting', null, 'pending'],
+    ['requested', null, 'pending'],
+    ['pending', null, 'pending'],
+    ['completed', 'success', 'passed'],
+    ['completed', 'neutral', 'passed'],
+    ['completed', 'skipped', 'passed'],
+    ['completed', 'failure', 'failed'],
+    ['completed', 'timed_out', 'failed'],
+    ['completed', 'cancelled', 'failed'],
+    ['completed', 'action_required', 'failed'],
+    ['completed', 'startup_failure', 'failed'],
+    ['completed', 'stale', 'failed'],
+    ['completed', null, 'unavailable'],
+    ['completed', 'something_new', 'unavailable'],
+    ['something_new', null, 'unavailable'],
+  ] as const)('reads status %s with conclusion %p as %s', async (status, conclusion, verdict) => {
+    const { context } = contextWith([single(status, conclusion)]);
+    expect(await checks(context, 'octo/example', sha, signal)).toMatchObject({
+      ok: true,
+      value: [{ verdict }],
+    });
+  });
+
+  test('reads every page until the total is reached', async () => {
+    const run = (id: number) => ({
+      id,
+      name: `check ${id}`,
+      status: 'completed',
+      conclusion: 'success',
+    });
+    const full = Array.from({ length: 100 }, (_, index) => run(index + 1));
+    const { context, sent } = contextWith([
+      answer(200, { total_count: 101, check_runs: full }),
+      answer(200, { total_count: 101, check_runs: [run(101)] }),
+    ]);
+    const result = await checks(context, 'octo/example', sha, signal);
+    expect(result.ok ? result.value.length : 0).toBe(101);
+    expect(sent.map((each) => new URL(each.url).searchParams.get('page'))).toEqual(['1', '2']);
+  });
+
+  test('gives up past the page cap rather than report a partial list', async () => {
+    const full = Array.from({ length: 100 }, (_, index) => ({
+      id: index + 1,
+      name: 'x',
+      status: 'completed',
+      conclusion: 'success',
+    }));
+    const pages = Array.from({ length: maximumCheckPages }, () =>
+      answer(200, { total_count: 5000, check_runs: full }),
+    );
+    const { context, sent } = contextWith(pages);
+    expect(await checks(context, 'octo/example', sha, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_checks_incomplete' },
+    });
+    expect(sent).toHaveLength(maximumCheckPages);
+  });
+
+  test('refuses a commit that is not 40 hex digits without a request', async () => {
+    const { context, sent } = contextWith([]);
+    expect(await checks(context, 'octo/example', 'main', signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_name_invalid' },
+    });
+    expect(sent).toHaveLength(0);
+  });
+});
+
+describe('rerun', () => {
+  test('rerequests the check run', async () => {
+    const { context, sent } = contextWith([await fixture('forge/checks/rerequested')]);
+    expect(await rerun(context, 'octo/example', '4003', signal)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(sent[0]?.init.method).toBe('POST');
+    expect(new URL(sent[0]?.url ?? '').pathname).toBe(
+      '/repos/octo/example/check-runs/4003/rerequest',
+    );
+  });
+
+  test('refuses a check id that is not a number without a request', async () => {
+    const { context, sent } = contextWith([]);
+    expect(await rerun(context, 'octo/example', '../x', signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_name_invalid' },
+    });
+    expect(sent).toHaveLength(0);
+  });
+});
+
+describe('log', () => {
+  test("reads the captured check run's own title, summary and text", async () => {
+    const { context, sent } = contextWith([await fixture('forge/checks/run')]);
+    expect(await log(context, 'octo/example', '4003', signal)).toEqual({
+      ok: true,
+      value:
+        '2 problems\n\noxlint found 2 problems.\n\nsrc/a.ts:1:7 no-unused-vars\nsrc/b.ts:4:3 no-empty',
+    });
+    expect(sent[0]?.init.method).toBe('GET');
+    expect(new URL(sent[0]?.url ?? '').pathname).toBe('/repos/octo/example/check-runs/4003');
+  });
+
+  test('reads a check run that reported nothing as empty text', async () => {
+    const quiet = { id: 4001, output: { title: null, summary: null, text: null } };
+    const { context } = contextWith([answer(200, quiet)]);
+    expect(await log(context, 'octo/example', '4001', signal)).toEqual({ ok: true, value: '' });
+  });
+
+  test('refuses a check id that is not a number without a request', async () => {
+    const { context, sent } = contextWith([]);
+    expect(await log(context, 'octo/example', '../x', signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_name_invalid' },
+    });
+    expect(sent).toHaveLength(0);
+  });
+});

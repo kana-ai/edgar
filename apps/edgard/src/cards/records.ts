@@ -1,0 +1,295 @@
+import {
+  cardWorkflow,
+  type CardPorts,
+  type ProjectFacts,
+  type RevisePorts,
+  type ThreadPorts,
+} from '@edgar/agents';
+import type { Project } from '@edgar/configuration';
+import {
+  err,
+  ok,
+  problem,
+  runId,
+  type CallFailure,
+  type Problem,
+  type Result,
+  type Retry,
+} from '@edgar/core';
+import { jsonb, transaction, type Database, type DatabaseTransaction } from '@edgar/database';
+import { enqueueNotice, owe, PullWatch, type LocalContext, type StepContext } from '@edgar/engine';
+import { sql } from 'kysely';
+import { z } from 'zod';
+import { errors } from '../error';
+import { repositoryNameOf } from '../process/sessions';
+
+/** What a run's records are read from: the database, the loaded workspace's projects, and the mounted forges by mount id. */
+export interface RecordsContext {
+  readonly database: Database;
+  readonly projects: readonly Project[];
+  readonly forges: readonly string[];
+}
+
+/** The part of a run's settings that names where its write-back goes, and the feed it came from. */
+const RunTracker = z.object({ tracker: z.string().min(1), feed: z.string().min(1).optional() });
+
+/**
+ * Marks a problem as a failed call that was never sent, to retry or not.
+ * @param found The problem.
+ * @param retry Whether a later attempt can succeed.
+ * @returns The failure the engine records.
+ */
+export function failure(found: Problem, retry: Retry = 'permanent'): Problem & CallFailure {
+  return { ...found, retry, progress: 'not_sent' };
+}
+
+/**
+ * Tells a local step's context, which carries the step's transaction, from a remote or agent step's.
+ * @param context The step's context.
+ * @returns True when it carries a transaction.
+ */
+function isLocal(context: StepContext): context is LocalContext {
+  return 'transaction' in context;
+}
+
+/**
+ * Runs a read in a local step's own transaction, so the step holds one connection, or else in a transaction of its own.
+ * @param database The worker's database.
+ * @param context The step's context.
+ * @param read The read.
+ * @returns What the read found, or the database failure.
+ */
+async function reading<T>(
+  database: Database,
+  context: StepContext,
+  read: (open: DatabaseTransaction) => Promise<T>,
+): Promise<Result<T, CallFailure>> {
+  if (isLocal(context)) return ok(await read(context.transaction));
+  return transaction(database, async (open) => ok(await read(open)));
+}
+
+/**
+ * Reads the input a step of a run was stored with, from its latest iteration.
+ * @param database The worker's database.
+ * @param context The asking step's context, whose transaction the read joins when it has one.
+ * @param run The run whose step is read.
+ * @param step The step's name.
+ * @returns The stored input, or error_step_input_missing for good.
+ */
+async function inputOf(
+  database: Database,
+  context: StepContext,
+  run: string,
+  step: string,
+): Promise<Result<unknown, CallFailure>> {
+  const missing = err(failure(problem(errors, 'error_step_input_missing', { run, step })));
+  const parsed = runId.safeParse(run);
+  if (!parsed.success) return missing;
+  const row = await reading(database, context, (open) =>
+    open
+      .selectFrom('steps')
+      .select('input')
+      .where('run_id', '=', parsed.data)
+      .where('name', '=', step)
+      .where('input', 'is not', null)
+      .orderBy('iteration', 'desc')
+      .orderBy('seq', 'desc')
+      .executeTakeFirst(),
+  );
+  if (!row.ok) return row;
+  return row.value === undefined ? missing : ok(row.value.input);
+}
+
+/**
+ * Builds the port that reads the input an earlier step of the run was stored with, from its latest iteration.
+ * @param database The worker's database.
+ * @returns The port.
+ */
+export function storedOf(database: Database): CardPorts['stored'] {
+  return (context, step) => inputOf(database, context, context.runId, step);
+}
+
+/**
+ * Builds the port that reads the input the revised run's `opened` step was stored with, the same read as `storedOf` on another run.
+ * @param database The worker's database.
+ * @returns The port.
+ */
+export function parentOf(database: Database): RevisePorts['parent'] {
+  return (context, run) => inputOf(database, context, run, 'opened');
+}
+
+/**
+ * Reads what the workflow needs of a project: its one forge, its first repository, its checks and the configuration a plan freezes.
+ * shortcut: a repository with no branch is taken as main; add the default branch to the project file when a target needs it.
+ * @param project The project.
+ * @param forges The mounted forges by mount id.
+ * @returns The facts, or why the project cannot run a card.
+ */
+function factsOf(project: Project, forges: readonly string[]): Result<ProjectFacts, CallFailure> {
+  const [mount] = forges;
+  if (mount === undefined || forges.length > 1)
+    return err(failure(problem(errors, 'error_forge_unresolved', { count: forges.length })));
+  const [first] = project.file.repositories;
+  if (first === undefined)
+    return err(failure(problem(errors, 'error_repository_unnamed', { url: '' })));
+  const repository = PullWatch.shape.repository.safeParse(repositoryNameOf(first.url));
+  if (!repository.success)
+    return err(failure(problem(errors, 'error_repository_unnamed', { url: first.url })));
+  const checks = project.file.checks.map(({ name, run }) => ({ name, run }));
+  return ok({
+    mount,
+    repository: repository.data,
+    defaultBranch: first.branch ?? 'main',
+    checks,
+    ci: first.ci ? 'expected' : 'none',
+    configuration: { repository: { url: first.url, branch: first.branch ?? null }, checks },
+  });
+}
+
+/**
+ * Builds the port that reads the run's project as the loaded workspace configures it.
+ * shortcut: the workspace loaded when the worker started; a changed project file applies after a restart.
+ * @param context The database, the projects and the forge mounts.
+ * @returns The port.
+ */
+export function projectOf(context: RecordsContext): CardPorts['project'] {
+  return async (step) => {
+    const found = await reading(context.database, step, (open) =>
+      open
+        .selectFrom('runs')
+        .innerJoin('projects', 'projects.id', 'runs.project_id')
+        .select('projects.slug')
+        .where('runs.id', '=', step.runId)
+        .executeTakeFirst(),
+    );
+    if (!found.ok) return found;
+    const project = context.projects.find((entry) => entry.file.project.name === found.value?.slug);
+    if (project === undefined)
+      return err(failure(problem(errors, 'error_run_not_found', { run: step.runId })));
+    return factsOf(project, context.forges);
+  };
+}
+
+/**
+ * Builds the port that counts the pull requests card runs opened across the workspace in the last hour and day, from their succeeded draft steps, and reads the run's deadline, in the step's own transaction.
+ * shortcut: the count scans the day's succeeded steps by name; add an index on steps (name, finished_at) if the table grows past what one scan before each draft allows.
+ * @returns The port.
+ */
+export function paceOf(): CardPorts['pace'] {
+  return async (context) => {
+    const counts = await context.transaction
+      .selectFrom('steps')
+      .innerJoin('runs', 'runs.id', 'steps.run_id')
+      .select([
+        sql<number>`count(*) FILTER (WHERE steps.finished_at > now() - interval '1 hour')::int`.as(
+          'hour',
+        ),
+        sql<number>`count(*)::int`.as('day'),
+      ])
+      .where('runs.workflow', '=', cardWorkflow)
+      .where('steps.name', '=', 'draft')
+      .where('steps.status', '=', 'succeeded')
+      .where('steps.finished_at', '>', sql<Date>`now() - interval '1 day'`)
+      .executeTakeFirst();
+    const run = await context.transaction
+      .selectFrom('runs')
+      .select('deadline_at')
+      .where('id', '=', context.runId)
+      .executeTakeFirst();
+    return {
+      lastHour: counts?.hour ?? 0,
+      lastDay: counts?.day ?? 0,
+      deadline: run?.deadline_at ?? new Date(0),
+    };
+  };
+}
+
+/**
+ * Builds the port that records the question the run's next person wait shows, in the step's own transaction, so it lands with the step or not at all.
+ * @returns The port.
+ */
+export function askOf(): CardPorts['ask'] {
+  return async (context, question) => {
+    await context.transaction
+      .insertInto('questions')
+      .values({
+        run_id: context.runId,
+        wait_step: question.waitStep,
+        prompt: question.prompt,
+        options: jsonb(question.options.map(({ optionId, label }) => ({ optionId, label }))),
+        recommendation: null,
+      })
+      .execute();
+  };
+}
+
+/**
+ * Builds the port that queues a notice for people in the step's own transaction, keyed by run so a replayed step queues it once.
+ * @returns The port.
+ */
+export function notifyOf(): CardPorts['notify'] {
+  return (context, notice, key) =>
+    enqueueNotice(context.transaction, {
+      runId: context.runId,
+      dedupeKey: `${context.runId}:${key}`,
+      notice,
+    });
+}
+
+/**
+ * Builds the port that owes a tracker write in the step's own transaction, to the tracker the run's feed names, or for a write to the source, to the mount of the feed the run came from, whatever its tracker; a run whose feed writes back nowhere, or that came from no feed, owes nothing there. The engine derives the write's operation id from its row and version, so the flow's own id and time are not kept.
+ * @returns The port.
+ */
+export function oweOf(): CardPorts['owe'] {
+  return async (context, write, to) => {
+    const run = await context.transaction
+      .selectFrom('runs')
+      .select(['settings', 'project_id'])
+      .where('id', '=', context.runId)
+      .executeTakeFirst();
+    const settings = RunTracker.safeParse(run?.settings);
+    if (run === undefined || !settings.success) return;
+    const feed = settings.data.feed;
+    const source =
+      to === 'source' && feed !== undefined
+        ? await context.transaction
+            .selectFrom('feeds')
+            .select('extension')
+            .where('project_id', '=', run.project_id)
+            .where('name', '=', feed)
+            .orderBy('created_at', 'desc')
+            .executeTakeFirst()
+        : undefined;
+    const extension = to === 'source' ? source?.extension : settings.data.tracker;
+    if (extension === undefined || extension === 'none') return;
+    await owe(context.transaction, {
+      extension,
+      target: write.target,
+      slot: write.slot,
+      desired: write.desired,
+      runId: context.runId,
+    });
+  };
+}
+
+/** The mount a chat message from the web app names: its answer stays on the run, with no tracker to write to. */
+const chatMount = 'ui';
+
+/**
+ * Builds the port that owes a reply in a comment's thread, in the step's own transaction: one comment on the comment's own item and mount, under the comment it answers; a key owed again keeps one comment with the newer text.
+ * @returns The port.
+ * A chat message owes nothing: Chat reads the answer from the run.
+ */
+export function commentOf(): ThreadPorts['comment'] {
+  return async (context, reply) => {
+    if (reply.item.mount === chatMount) return;
+    await owe(context.transaction, {
+      extension: reply.item.mount,
+      target: reply.item.upstreamId,
+      slot: `comment:${reply.key}`,
+      desired: reply.text,
+      runId: context.runId,
+      parentId: reply.parentId,
+    });
+  };
+}

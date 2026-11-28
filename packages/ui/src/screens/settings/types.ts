@@ -1,0 +1,179 @@
+import type { CodeLanguage, CodeProblem, SelectOption } from '#ui/field/index';
+import type { DoctorCheck } from '#ui/screens/integrations/types';
+
+export type SettingsPage =
+  | 'general'
+  | 'members'
+  | 'budgets'
+  | 'keys'
+  | 'reminders'
+  | 'pause'
+  | 'files';
+
+/** General's rows; a row whose value is left out has no source and is hidden. */
+export type GeneralData = {
+  readonly name: string;
+  /** The rule the name follows, shown as a quiet hint beside it. */
+  readonly nameRule?: string | undefined;
+  /** Values as edgar.toml writes them; the options carry what people read. */
+  readonly timeZone?: string | undefined;
+  readonly timeZones?: readonly SelectOption[] | undefined;
+  readonly workingHours?: string | undefined;
+  readonly hours?: readonly SelectOption[] | undefined;
+  readonly version?: string | undefined;
+  /** "11 of 11 passed · 10:02". */
+  readonly lastCheck: string;
+  /** A check of the last run failed. */
+  readonly lastCheckFailed?: boolean | undefined;
+  /** A check of the last run has something to look at. */
+  readonly lastCheckWarned?: boolean | undefined;
+  /** The doctor's checks shown so far, a page at a time. */
+  readonly checks?: readonly DoctorCheck[] | undefined;
+};
+
+export type Limit = {
+  /** "budgets.daily". */
+  readonly key: string;
+  readonly label: string;
+  readonly help: string;
+  readonly limitCents: number;
+  readonly spentCents: number;
+  /** "Today", "November", "Highest today". */
+  readonly spentLabel: string;
+  /** Shows the share of the limit after the amount. */
+  readonly share: boolean;
+};
+
+export type ParkedRun = {
+  readonly ticket: string;
+  readonly title: string;
+  readonly source: string;
+  readonly at: string;
+};
+
+export type BudgetsData = {
+  readonly daily: Limit;
+  readonly monthly: Limit;
+  readonly perRun: Limit;
+  /** As written in edgar.toml, e.g. "0.8". */
+  readonly warnAt: string;
+  readonly warnOptions: readonly SelectOption[];
+  /** The plain line on top near or at a limit. */
+  readonly notice?:
+    | { readonly tone: 'wait' | 'bad'; readonly lead: string; readonly text: string }
+    | undefined;
+  readonly parked: readonly ParkedRun[];
+};
+
+export type RemindersData = {
+  readonly slackChannel: string;
+  readonly email: boolean;
+  readonly after: string;
+  readonly afterOptions: readonly SelectOption[];
+  readonly outsideHours: string;
+  readonly example: string;
+};
+
+export type Role = 'admin' | 'operator' | 'viewer';
+
+export type Member = {
+  readonly id: string;
+  readonly name: string;
+  readonly email: string;
+  readonly role: Role;
+  readonly lastActive: string;
+  readonly addedBy: string;
+  readonly you?: boolean | undefined;
+  /** What removing them does, as the server words it, and the closing line. */
+  readonly removal?: { readonly what: string; readonly after: string } | undefined;
+};
+
+export type Invite = {
+  readonly email: string;
+  readonly role: Role;
+  /** "6 days left". */
+  readonly left: string;
+  readonly addedBy: string;
+};
+
+/** A model provider a key calls. */
+export type KeyProvider = 'anthropic' | 'openai';
+
+/** A subscription token, or a plain API key. */
+export type KeyKind = 'subscription' | 'api_key';
+
+/** A stored model key as the server lists it, never its value. */
+export type ModelKey = {
+  readonly id: string;
+  readonly provider: KeyProvider;
+  readonly kind: KeyKind;
+  /** The owner's email, shown on someone else's key. */
+  readonly owner: string;
+  /** Only its owner can test or remove a key. */
+  readonly mine: boolean;
+  /** Teammates' runs may use it too. */
+  readonly lent: boolean;
+  readonly state: 'active' | 'limited' | 'broken';
+  /** When a limited key works again: "16:00", "Tue". */
+  readonly limitedUntil?: string | undefined;
+  /** When it was last checked: "10:02", "Yesterday". */
+  readonly checked?: string | undefined;
+};
+
+/** A key to add; its value goes to the server once and is never shown again. */
+export type NewModelKey = {
+  readonly provider: KeyProvider;
+  readonly kind: KeyKind;
+  readonly value: string;
+  readonly lent: boolean;
+};
+
+export type PauseData = {
+  readonly paused?:
+    | {
+        readonly by: string;
+        readonly at: string;
+        readonly reason: string;
+        readonly waiting: number;
+      }
+    | undefined;
+  /** Runs that carry on when new work pauses. */
+  readonly running: number;
+  readonly lately: readonly {
+    readonly title: string;
+    readonly note: string;
+    readonly when: string;
+  }[];
+};
+
+export type SettingsFile = {
+  readonly name: string;
+  readonly language: CodeLanguage;
+  readonly saved: string;
+  /** The text being edited, when it differs from the file. */
+  readonly draft?: string | undefined;
+  /** The first problem the check found in the draft. */
+  readonly problem?: CodeProblem | undefined;
+  /** Why Settings shows the file but never changes it, in one plain line; a file with a note is read-only. */
+  readonly note?: string | undefined;
+  /** The file is not on the server: only its note shows. */
+  readonly absent?: boolean | undefined;
+};
+
+export type SettingsData = {
+  /** "edgar.toml · last changed by Sam Ortiz, 2h ago". */
+  readonly lastChanged: string;
+  /** A row just saved says so in place of its help. */
+  readonly justChanged?: { readonly key: string; readonly note: string } | undefined;
+  readonly general: GeneralData;
+  readonly budgets: BudgetsData;
+  readonly reminders: RemindersData;
+  readonly members: readonly Member[];
+  readonly invites: readonly Invite[];
+  /** Model keys; left out when they did not load. */
+  readonly keys?: readonly ModelKey[] | undefined;
+  readonly pause: PauseData;
+  readonly files: readonly SettingsFile[];
+  /** "Last written 10:14 by Ada Park, in Settings". */
+  readonly filesWritten: string;
+};

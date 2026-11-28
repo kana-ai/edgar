@@ -1,0 +1,14 @@
+[project]
+name = "web"
+description = "The web app, with its npm dependencies."
+
+[[repositories]]
+url = "https://github.com/acme/web"
+
+[[checks]]
+name = "install"
+run = "npm ci"
+
+[[checks]]
+name = "unit-tests"
+run = "npm test"

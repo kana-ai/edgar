@@ -1,0 +1,94 @@
+import { describe, expect, test } from 'bun:test';
+import { createClient } from '@edgar/contracts';
+import { accountOf, findRuns, signedInOf } from '#web/library/services/shell';
+import { detail, listItem, runId, runPage } from '#tests/fixtures/runs';
+
+/**
+ * A client on a fake edgard that answers every call with one body and records each path asked for.
+ * @param body The answer body.
+ * @param status The answer status.
+ * @returns The client and the paths it asked for.
+ */
+function fakeClient(body: unknown, status = 200) {
+  const asked: string[] = [];
+  const send = async (input: RequestInfo | URL): Promise<Response> => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    asked.push(`${url.pathname}${url.search}`);
+    return Response.json(body, { status });
+  };
+  const client = createClient({
+    origin: 'http://edgard.test',
+    fetch: Object.assign(send, { preconnect: fetch.preconnect }),
+  });
+  return { client, asked };
+}
+
+const refusal = { ok: false, error: { code: 'not_authenticated', message: 'Sign in.' } };
+
+describe('signedInOf', () => {
+  test('takes the email IAP vouched for, without its prefix', () => {
+    const incoming = new Headers({
+      'x-goog-authenticated-user-email': 'accounts.google.com:lena@example.com',
+    });
+    expect(signedInOf(incoming)).toBe('lena@example.com');
+  });
+
+  test('says nobody is signed in without it', () => {
+    expect(signedInOf(new Headers())).toBe('Not signed in');
+  });
+});
+
+describe('accountOf', () => {
+  test('shows the account edgard reads, with its role for the account menu', async () => {
+    const { client } = fakeClient({
+      ok: true,
+      value: { email: 'lena@example.com', role: 'operator', waitingOnYou: 2 },
+    });
+    expect(await accountOf(client, new Headers())).toEqual({
+      name: 'lena@example.com',
+      detail: 'Operator',
+    });
+  });
+
+  test('falls back to the request when edgard refuses', async () => {
+    const { client } = fakeClient(refusal, 401);
+    const incoming = new Headers({
+      'x-goog-authenticated-user-email': 'accounts.google.com:sam@example.com',
+    });
+    expect(await accountOf(client, incoming)).toEqual({ name: 'sam@example.com' });
+    expect(await accountOf(client, new Headers())).toEqual({ name: 'Not signed in' });
+  });
+});
+
+describe('findRuns', () => {
+  test('finds nothing and asks nothing for blank text', async () => {
+    const { client, asked } = fakeClient(refusal, 401);
+    expect(await findRuns(client, '   ')).toEqual([]);
+    expect(asked).toEqual([]);
+  });
+
+  test('reads a run by its id', async () => {
+    const { client, asked } = fakeClient({ ok: true, value: detail() });
+    const found = await findRuns(client, ` ${runId} `);
+    expect(asked).toEqual([`/v1/runs/${runId}`]);
+    expect(found).toEqual([{ runId, ticket: 'OCT-12', title: 'Add the export button' }]);
+  });
+
+  test('lists the runs of a ticket as typed and in capitals, each run once', async () => {
+    const { client, asked } = fakeClient({
+      ok: true,
+      value: runPage([listItem()]),
+    });
+    const found = await findRuns(client, 'oct-12');
+    expect(asked.toSorted()).toEqual([
+      '/v1/runs?ticket=OCT-12&limit=10',
+      '/v1/runs?ticket=oct-12&limit=10',
+    ]);
+    expect(found).toEqual([{ runId, ticket: 'OCT-12', title: 'Add the export button' }]);
+  });
+
+  test('a refused search finds nothing', async () => {
+    const { client } = fakeClient(refusal, 401);
+    expect(await findRuns(client, 'OCT-12')).toEqual([]);
+  });
+});

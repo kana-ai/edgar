@@ -1,0 +1,182 @@
+import {
+  err,
+  ok,
+  problem,
+  type CheckRun,
+  type CheckVerdict,
+  type ProviderError,
+  type Result,
+} from '@edgar/core';
+import { z } from 'zod';
+import { notSent } from '../client/mapping';
+import { errors } from '../error';
+import { send, validNames, type GithubForgeContext } from './request';
+
+/** The check-run pages read for one commit before the read gives up rather than report part of them. */
+export const maximumCheckPages = 10;
+
+const checkPage = 100;
+
+const Page = z.object({
+  total_count: z.int().min(0),
+  check_runs: z
+    .array(
+      z.object({
+        id: z.int().min(1),
+        name: z.string().max(500),
+        status: z.string().max(50),
+        conclusion: z.string().max(50).nullable(),
+      }),
+    )
+    .max(checkPage),
+});
+
+/** The statuses GitHub documents for a check run that has not finished. */
+const pendingStatuses: ReadonlySet<string> = new Set([
+  'queued',
+  'in_progress',
+  'waiting',
+  'requested',
+  'pending',
+]);
+
+type Conclusion =
+  | 'success'
+  | 'neutral'
+  | 'skipped'
+  | 'failure'
+  | 'timed_out'
+  | 'cancelled'
+  | 'action_required'
+  | 'startup_failure'
+  | 'stale';
+
+const conclusions: ReadonlyMap<string, CheckVerdict> = new Map(
+  Object.entries({
+    success: 'passed',
+    neutral: 'passed',
+    skipped: 'passed',
+    failure: 'failed',
+    timed_out: 'failed',
+    cancelled: 'failed',
+    action_required: 'failed',
+    startup_failure: 'failed',
+    stale: 'failed',
+  } as const satisfies Record<Conclusion, CheckVerdict>),
+);
+
+/**
+ * Maps a check run's status and conclusion to a verdict; anything GitHub adds later is unavailable, never passed.
+ * @param status The run's status.
+ * @param conclusion The run's conclusion, null until it completes.
+ * @returns The verdict.
+ */
+function verdictOf(status: string, conclusion: string | null): CheckVerdict {
+  if (status !== 'completed') return pendingStatuses.has(status) ? 'pending' : 'unavailable';
+  return conclusions.get(conclusion ?? '') ?? 'unavailable';
+}
+
+/**
+ * Reads every check run on a commit, a page of 100 at a time.
+ * @param context The token and the fetcher.
+ * @param repository The repository as owner/name.
+ * @param sha The commit.
+ * @param signal Cancels the calls.
+ * @returns The runs, or the failure; more than `maximumCheckPages` pages is `error_github_checks_incomplete`, never a partial list.
+ */
+export async function checks(
+  context: GithubForgeContext,
+  repository: string,
+  sha: string,
+  signal: AbortSignal,
+): Promise<Result<readonly CheckRun[], ProviderError>> {
+  const operation = 'checks.list';
+  const named = validNames(operation, [
+    ['repository', repository],
+    ['commit', sha],
+  ]);
+  if (!named.ok) return named;
+  const runs: CheckRun[] = [];
+  for (let page = 1; page <= maximumCheckPages; page += 1) {
+    const search = new URLSearchParams({ per_page: String(checkPage), page: String(page) });
+    const path = `/repos/${repository}/commits/${sha}/check-runs?${search.toString()}`;
+    const found = await send(context, { method: 'GET', path, operation, repository }, Page, signal);
+    if (!found.ok) return found;
+    const listed = found.value.check_runs;
+    for (const run of listed)
+      runs.push({
+        id: String(run.id),
+        name: run.name,
+        verdict: verdictOf(run.status, run.conclusion),
+      });
+    if (listed.length < checkPage || runs.length >= found.value.total_count) return ok(runs);
+  }
+  const incomplete = problem(errors, 'error_github_checks_incomplete', { sha });
+  return err(notSent(incomplete, { operation, target: repository, read: true }));
+}
+
+/**
+ * Asks GitHub to run a check again on the same commit.
+ * @param context The token and the fetcher.
+ * @param repository The repository as owner/name.
+ * @param check The check run's id.
+ * @param signal Cancels the call.
+ * @returns Nothing, or the failure.
+ */
+export async function rerun(
+  context: GithubForgeContext,
+  repository: string,
+  check: string,
+  signal: AbortSignal,
+): Promise<Result<void, ProviderError>> {
+  const operation = 'checks.rerequest';
+  const named = validNames(operation, [
+    ['repository', repository],
+    ['check run', check],
+  ]);
+  if (!named.ok) return named;
+  const path = `/repos/${repository}/check-runs/${check}/rerequest`;
+  const sent = await send(
+    context,
+    { method: 'POST', path, operation, repository },
+    z.unknown(),
+    signal,
+  );
+  return sent.ok ? ok(undefined) : sent;
+}
+
+const Run = z.object({
+  output: z.object({
+    title: z.string().max(1_000).nullable(),
+    summary: z.string().max(65_535).nullable(),
+    text: z.string().max(65_535).nullable(),
+  }),
+});
+
+/**
+ * Reads what a check run reports about itself: its output's title, summary and text, in that order.
+ * shortcut: reads the check run's own output, not the Actions job log, which GitHub serves only through a redirect Edgar never follows; read the job log when the fetcher may follow a redirect to GitHub's log host.
+ * @param context The token and the fetcher.
+ * @param repository The repository as owner/name.
+ * @param check The check run's id.
+ * @param signal Cancels the call.
+ * @returns The text, empty when the run reported none, or the failure.
+ */
+export async function log(
+  context: GithubForgeContext,
+  repository: string,
+  check: string,
+  signal: AbortSignal,
+): Promise<Result<string, ProviderError>> {
+  const operation = 'checks.get';
+  const named = validNames(operation, [
+    ['repository', repository],
+    ['check run', check],
+  ]);
+  if (!named.ok) return named;
+  const path = `/repos/${repository}/check-runs/${check}`;
+  const found = await send(context, { method: 'GET', path, operation, repository }, Run, signal);
+  if (!found.ok) return found;
+  const { title, summary, text } = found.value.output;
+  return ok([title, summary, text].filter((part) => part !== null && part !== '').join('\n\n'));
+}

@@ -1,0 +1,295 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { ok, projectId, workerId } from '@edgar/core';
+import { transaction } from '@edgar/database';
+import { race } from '@edgar/database/harness';
+import { sql } from 'kysely';
+import { claimRuns, claimStatement, type ClaimRequest } from '../../src/store/claim';
+import {
+  release,
+  runningRun,
+  seedProject,
+  seedRun,
+  seedStep,
+  seedWorker,
+  testWorkflow,
+} from '../seed';
+import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
+
+const fresh: { current?: FreshDatabase } = {};
+
+/**
+ * The test database, once beforeAll made it.
+ * @returns The fresh database.
+ */
+function database(): FreshDatabase['database'] {
+  if (fresh.current === undefined) throw new Error('beforeAll did not run');
+  return fresh.current.database;
+}
+
+beforeAll(async () => {
+  fresh.current = await freshDatabase();
+});
+
+afterAll(async () => {
+  await fresh.current?.drop();
+});
+
+/**
+ * A claim pass of the test workflow.
+ * @param workerId The claiming worker.
+ * @param free The free slots.
+ * @returns The claim request.
+ */
+function request(workerId: ClaimRequest['workerId'], free: number): ClaimRequest {
+  return { workerId, free, after: null, workflows: [testWorkflow()], release };
+}
+
+/**
+ * Marks every run of other tests as finished, so each test sees only its own ready runs.
+ * @returns Once no other run is pending.
+ */
+async function quiet(): Promise<void> {
+  await database()
+    .updateTable('runs')
+    .set({ ready_at: sql<Date>`now() + interval '1 day'` })
+    .where('status', '=', 'pending')
+    .execute();
+}
+
+describe('claimRuns', () => {
+  test('gives two racing claimers disjoint runs, each claimed once with the epoch raised by one', async () => {
+    await quiet();
+    const projects = await Promise.all([
+      seedProject(database()),
+      seedProject(database()),
+      seedProject(database()),
+    ]);
+    const runs = await Promise.all(projects.map((project) => seedRun(database(), project)));
+    const [first, second] = await Promise.all([seedWorker(database()), seedWorker(database())]);
+    const [left, right] = await race(
+      database(),
+      async (open, meet) => {
+        await meet();
+        return ok(await claimRuns(open, request(first, 3)));
+      },
+      async (open, meet) => {
+        await meet();
+        return ok(await claimRuns(open, request(second, 3)));
+      },
+    );
+    const claimed = [left, right].flatMap((result) =>
+      result.ok ? result.value.map((run) => run.fence.runId) : [],
+    );
+    const epochs = await database()
+      .selectFrom('runs')
+      .select('epoch')
+      .where('id', 'in', runs)
+      .execute();
+    expect(claimed.toSorted()).toEqual([...runs].toSorted());
+    expect(epochs.map((row) => row.epoch)).toEqual([1, 1, 1]);
+  });
+
+  test('takes one run per project per pass, rotating after the last project served', async () => {
+    await quiet();
+    const [low, high] = (
+      await Promise.all([seedProject(database()), seedProject(database())])
+    ).toSorted();
+    const lowProject = projectId.parse(low);
+    const highProject = projectId.parse(high);
+    await seedRun(database(), lowProject);
+    await seedRun(database(), lowProject);
+    await seedRun(database(), highProject);
+    const worker = await seedWorker(database());
+    const firstPass = await transaction(database(), async (open) =>
+      ok(await claimRuns(open, request(worker, 10))),
+    );
+    const secondPass = await transaction(database(), async (open) =>
+      ok(await claimRuns(open, { ...request(worker, 1), after: highProject })),
+    );
+    expect(firstPass.ok && firstPass.value.map((run) => run.projectId)).toEqual([
+      lowProject,
+      highProject,
+    ]);
+    expect(secondPass.ok && secondPass.value.map((run) => run.projectId)).toEqual([lowProject]);
+  });
+
+  test('never claims a run whose workflow shape this release does not run', async () => {
+    await quiet();
+    await seedRun(database(), await seedProject(database()));
+    const worker = await seedWorker(database());
+    const claimed = await transaction(database(), async (open) =>
+      ok(
+        await claimRuns(open, {
+          ...request(worker, 5),
+          workflows: [{ name: 'test.flow', fingerprint: 'other' }],
+        }),
+      ),
+    );
+    expect(claimed).toEqual({ ok: true, value: [] });
+  });
+
+  test('claims a resumed run before an older run never claimed', async () => {
+    await quiet();
+    const project = await seedProject(database());
+    const older = await seedRun(database(), project);
+    const resumed = await seedRun(database(), project);
+    await database().updateTable('runs').set({ epoch: 3 }).where('id', '=', resumed).execute();
+    const worker = await seedWorker(database());
+    const claimed = await transaction(database(), async (open) =>
+      ok(await claimRuns(open, request(worker, 1))),
+    );
+    expect(claimed.ok && claimed.value.map((run) => run.fence.runId)).toEqual([resumed]);
+    expect(older).not.toBe(resumed);
+  });
+
+  test('journals run_claimed and leases each claimed run with the hash of its token', async () => {
+    await quiet();
+    const run = await seedRun(database(), await seedProject(database()));
+    const worker = await seedWorker(database());
+    await transaction(database(), async (open) => ok(await claimRuns(open, request(worker, 1))));
+    const lease = await database()
+      .selectFrom('leases')
+      .select(['epoch', 'worker_id', sql<number>`octet_length(token_hash)`.as('bytes')])
+      .where('subject_id', '=', run)
+      .executeTakeFirstOrThrow();
+    const last = await database()
+      .selectFrom('step_events')
+      .select(['n', 'type', 'epoch'])
+      .where('run_id', '=', run)
+      .orderBy('n', 'desc')
+      .executeTakeFirstOrThrow();
+    expect(lease).toEqual({ epoch: 1, worker_id: worker, bytes: 32 });
+    expect(last).toEqual({ n: 2, type: 'run_claimed', epoch: 1 });
+  });
+});
+
+describe('claim plan', () => {
+  test('returns claimed runs in rotation order, resuming after the given project and wrapping', async () => {
+    const first = await seedProject(database());
+    const second = await seedProject(database());
+    const third = await seedProject(database());
+    const projects = [first, second, third];
+    for (const project of projects) await seedRun(database(), project);
+    const worker = await seedWorker(database());
+    const claimed = await transaction(database(), async (open) =>
+      ok(
+        await claimRuns(open, {
+          workerId: worker,
+          free: 50,
+          after: second,
+          workflows: [testWorkflow()],
+          release,
+        }),
+      ),
+    );
+    const order = (claimed.ok ? claimed.value : [])
+      .map((run) => run.projectId)
+      .filter((project) => projects.includes(project));
+    expect(order).toEqual([third, first, second]);
+  });
+
+  test('never claims a run a cancel was asked for', async () => {
+    const project = await seedProject(database());
+    const run = await seedRun(database(), project);
+    await database()
+      .updateTable('runs')
+      .set({ cancel_requested_at: new Date() })
+      .where('id', '=', run)
+      .execute();
+    const claimed = await transaction(database(), async (open) =>
+      ok(
+        await claimRuns(open, {
+          workerId: await seedWorker(database()),
+          free: 50,
+          after: null,
+          workflows: [testWorkflow()],
+          release,
+        }),
+      ),
+    );
+    expect((claimed.ok ? claimed.value : []).map((claim) => claim.fence.runId)).not.toContain(run);
+  });
+
+  test('holds no more runs before a capped stage than the cap allows, counting the ones already held', async () => {
+    await runningRun(database());
+    await quiet();
+    const held = await database()
+      .selectFrom('runs')
+      .select((row) => row.fn.countAll<number>().as('n'))
+      .where('status', 'in', ['claimed', 'running'])
+      .where('workflow', '=', 'test.flow')
+      .where((row) =>
+        row.not(
+          row.exists(
+            row
+              .selectFrom('steps')
+              .select('steps.id')
+              .whereRef('steps.run_id', '=', 'runs.id')
+              .where('steps.stage', '>=', 1),
+          ),
+        ),
+      )
+      .executeTakeFirstOrThrow();
+    const early = await Promise.all(
+      [1, 2, 3].map(async () => seedRun(database(), await seedProject(database()))),
+    );
+    const later = await seedRun(database(), await seedProject(database()));
+    await seedStep(database(), { run_id: later, name: 'mark', kind: 'local', status: 'pending' });
+    await database().updateTable('steps').set({ stage: 1 }).where('run_id', '=', later).execute();
+    const worker = await seedWorker(database());
+    const cap = { workflow: 'test.flow', below: 1, limit: Number(held.n) + 2 };
+    const claimed = await transaction(database(), async (open) =>
+      ok(await claimRuns(open, { ...request(worker, 10), cap })),
+    );
+    const ids = claimed.ok ? claimed.value.map((run) => run.fence.runId) : [];
+    expect(ids).toContain(later);
+    expect(ids.filter((id) => early.includes(id))).toHaveLength(2);
+    const full = await transaction(database(), async (open) =>
+      ok(await claimRuns(open, { ...request(worker, 10), cap })),
+    );
+    expect(full).toEqual({ ok: true, value: [] });
+  });
+
+  test('passes over a capped run once the cap is full, so its project still gets its run past the capped stage', async () => {
+    await runningRun(database());
+    await quiet();
+    const project = await seedProject(database());
+    const waiting = await seedRun(database(), project);
+    await database()
+      .updateTable('runs')
+      .set({ ready_at: new Date(Date.now() - 60_000) })
+      .where('id', '=', waiting)
+      .execute();
+    const later = await seedRun(database(), project);
+    await seedStep(database(), { run_id: later, name: 'mark', kind: 'local', status: 'pending' });
+    await database().updateTable('steps').set({ stage: 1 }).where('run_id', '=', later).execute();
+    const worker = await seedWorker(database());
+    const cap = { workflow: 'test.flow', below: 1, limit: 1 };
+    const claimed = await transaction(database(), async (open) =>
+      ok(await claimRuns(open, { ...request(worker, 10), cap })),
+    );
+    const ids = claimed.ok ? claimed.value.map((run) => run.fence.runId) : [];
+    expect(ids).toContain(later);
+    expect(ids).not.toContain(waiting);
+  });
+
+  test('reaches runs through runs_claim_index and waits through runs_wake_index', async () => {
+    const plans = await transaction(database(), async (open) => {
+      await sql`SET LOCAL enable_seqscan = off`.execute(open);
+      const claimPlan = await sql<{ 'QUERY PLAN': string }>`EXPLAIN ${claimStatement({
+        workerId: workerId.parse(crypto.randomUUID()),
+        free: 4,
+        after: null,
+        workflows: [testWorkflow()],
+        release,
+      })}`.execute(open);
+      const wakePlan = await sql<{ 'QUERY PLAN': string }>`
+        EXPLAIN SELECT id FROM runs WHERE status = 'waiting' AND wake_at <= now()`.execute(open);
+      return ok(
+        [claimPlan, wakePlan].map((plan) => plan.rows.map((row) => row['QUERY PLAN']).join('\n')),
+      );
+    });
+    expect(plans.ok && plans.value[0]).toContain('runs_claim_index');
+    expect(plans.ok && plans.value[1]).toContain('runs_wake_index');
+  });
+});

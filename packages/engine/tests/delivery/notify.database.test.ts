@@ -1,0 +1,196 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import {
+  ok,
+  problem,
+  type Notifier,
+  type NoticeDelivery,
+  type ProviderError,
+  type RunId,
+} from '@edgar/core';
+import { transaction } from '@edgar/database';
+import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
+import { drain } from '../../src/delivery/drain';
+import { deliverNotice, enqueueNotice, type QueuedNotice } from '../../src/delivery/notify';
+import { outboxLane } from '../../src/delivery/outbox';
+import { errors } from '../../src/error';
+import { tokenHash, newLeaseToken } from '../../src/store/leases';
+import { release, seedProject, seedRun } from '../seed';
+
+const fresh: { current?: FreshDatabase } = {};
+
+/**
+ * This test's database, once beforeEach made it.
+ * @returns The fresh database.
+ */
+function database(): FreshDatabase['database'] {
+  if (fresh.current === undefined) throw new Error('beforeEach did not run');
+  return fresh.current.database;
+}
+
+beforeEach(async () => {
+  fresh.current = await freshDatabase();
+});
+
+afterEach(async () => {
+  await fresh.current?.drop();
+});
+
+const question: QueuedNotice = {
+  kind: 'question',
+  card: { id: 'card-1', url: undefined, title: 'Fix the login', source: undefined },
+  question: 'Should the old sessions stay valid?',
+};
+
+/** A fake notifier: what it posted, by operation id, and the thread each post opened. */
+function fakeNotifier(failure?: ProviderError) {
+  const posts: NoticeDelivery[] = [];
+  const threads = new Map<string, string>();
+  const notifier: Notifier = {
+    post: async (delivery) => {
+      if (failure !== undefined) return { ok: false, error: failure };
+      posts.push(delivery);
+      const thread =
+        delivery.notice.kind === 'question_update'
+          ? delivery.notice.thread
+          : `thread-${posts.length}`;
+      threads.set(delivery.operationId, thread);
+      return ok({ thread });
+    },
+    find: async (delivery) => {
+      const thread = threads.get(delivery.operationId);
+      return ok(thread === undefined ? 'absent' : { thread });
+    },
+  };
+  return { notifier, posts };
+}
+
+/**
+ * Queues notices for a new run, in order.
+ * @param notices Each notice with its dedupe key.
+ * @returns The run.
+ */
+async function queue(notices: readonly (readonly [string, QueuedNotice])[]): Promise<RunId> {
+  const run = await seedRun(database(), await seedProject(database()));
+  await transaction(database(), async (open) => {
+    for (const [dedupeKey, notice] of notices)
+      await enqueueNotice(open, { runId: run, dedupeKey, notice });
+    return ok(undefined);
+  });
+  return run;
+}
+
+/**
+ * Drains the outbox through the notifier subscriber.
+ * @param notifier The notifier, or undefined for none mounted.
+ * @returns The drain's tally.
+ */
+async function drainNotices(notifier: Notifier | undefined) {
+  const lane = outboxLane(
+    (message, signal) => deliverNotice(database(), notifier, message, signal),
+    release,
+  );
+  return drain(database(), lane, {
+    batch: 20,
+    maxBatches: 5,
+    signal: new AbortController().signal,
+  });
+}
+
+/**
+ * Reads the outbox rows in order.
+ * @returns Their status, attempts and thread.
+ */
+async function rows() {
+  return database()
+    .selectFrom('outbox')
+    .select(['dedupe_key', 'status', 'attempts', 'thread'])
+    .orderBy('id')
+    .execute();
+}
+
+describe('the notifier subscriber', () => {
+  test('posts a notice once when the process died between the post and its settle', async () => {
+    await queue([['question-1', question]]);
+    const fake = fakeNotifier();
+    const lane = outboxLane(async () => ok(undefined), release);
+    const claimed = await transaction(database(), async (open) =>
+      ok((await lane.claim(open, 20, tokenHash(newLeaseToken()))).rows),
+    );
+    const [message] = claimed.ok ? claimed.value : [];
+    const died =
+      message === undefined
+        ? undefined
+        : await deliverNotice(database(), fake.notifier, message, new AbortController().signal);
+    await database()
+      .updateTable('outbox')
+      .set({ lease_expires_at: new Date(Date.now() - 1_000) })
+      .execute();
+    const drained = await drainNotices(fake.notifier);
+    expect(died).toEqual(ok({ thread: 'thread-1' }));
+    expect(drained).toEqual(ok({ sent: 1, dead: 0 }));
+    expect(fake.posts.map((post) => post.operationId)).toEqual([String(message?.id)]);
+    expect(await rows()).toEqual([
+      { dedupe_key: 'question-1', status: 'delivered', attempts: 2, thread: 'thread-1' },
+    ]);
+  });
+
+  test("posts a question's updates into the thread its post opened", async () => {
+    await queue([
+      ['question-1', question],
+      [
+        'update-1',
+        { kind: 'question_update', question: 'question-1', update: { kind: 'moved_on' } },
+      ],
+    ]);
+    const fake = fakeNotifier();
+    expect(await drainNotices(fake.notifier)).toEqual(ok({ sent: 2, dead: 0 }));
+    expect(fake.posts.map((post) => post.notice)).toEqual([
+      question,
+      { kind: 'question_update', thread: 'thread-1', update: { kind: 'moved_on' } },
+    ]);
+    expect((await rows()).map((row) => row.thread)).toEqual(['thread-1', 'thread-1']);
+  });
+
+  test('skips every notice when no notifier is mounted, as no failure', async () => {
+    await queue([
+      ['question-1', question],
+      [
+        'update-1',
+        { kind: 'question_update', question: 'question-1', update: { kind: 'moved_on' } },
+      ],
+    ]);
+    const drained = await drainNotices(undefined);
+    const events = await database()
+      .selectFrom('step_events')
+      .select('type')
+      .where('type', '=', 'delivery_dead')
+      .execute();
+    expect(drained).toEqual(ok({ sent: 2, dead: 0 }));
+    expect((await rows()).map((row) => [row.status, row.thread])).toEqual([
+      ['skipped', null],
+      ['skipped', null],
+    ]);
+    expect(events).toEqual([]);
+  });
+
+  test('retries a temporary failure and gives up on a permanent one at once', async () => {
+    const failure = (retry: ProviderError['retry']): ProviderError => ({
+      ...problem(errors, 'error_notice_invalid', { row: 'fake' }),
+      kind: 'unavailable',
+      retry,
+      progress: 'refused',
+      provider: 'fake',
+      operation: 'post',
+      vendorCode: undefined,
+      target: undefined,
+      cause: undefined,
+    });
+    await queue([['question-1', question]]);
+    await drainNotices(fakeNotifier(failure('temporary')).notifier);
+    const retried = await rows();
+    await database().updateTable('outbox').set({ ready_at: new Date() }).execute();
+    await drainNotices(fakeNotifier(failure('permanent')).notifier);
+    expect(retried.map((row) => [row.status, row.attempts])).toEqual([['pending', 1]]);
+    expect((await rows()).map((row) => [row.status, row.attempts])).toEqual([['dead', 2]]);
+  });
+});

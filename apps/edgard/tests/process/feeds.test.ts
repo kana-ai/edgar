@@ -1,0 +1,446 @@
+import { ProjectFile, type Project } from '@edgar/configuration';
+import {
+  defineExtension,
+  err,
+  type Channel,
+  feedPosition,
+  ok,
+  runId,
+  type Feeder,
+  type Forge,
+  type MountContext,
+  type Notifier,
+  type Tracker,
+} from '@edgar/core';
+import { mapDatabaseFailure } from '@edgar/database';
+import type { OwedWrite, PollTally, PullTally } from '@edgar/engine';
+import { describe, expect, test } from 'bun:test';
+import { z } from 'zod';
+import { ownFailures, owedTarget, pollLoop, sourcesOf, watchLoop } from '../../src/process/feeds';
+import { createLogger } from '../../src/process/logger';
+
+const signal = new AbortController().signal;
+
+const calls: string[] = [];
+
+const feeder: Feeder = {
+  poll: async () => ok({ items: [], next: feedPosition.parse('p-1'), complete: true }),
+};
+
+/**
+ * Builds a tracker that records each call with the mount it belongs to.
+ * @param mount The mount id.
+ * @returns The tracker.
+ */
+function trackerOf(mount: string): Tracker {
+  return {
+    write: async () => {
+      calls.push(`write ${mount}`);
+      return ok({ remoteId: 'comment-1' });
+    },
+    find: async () => {
+      calls.push(`find ${mount}`);
+      return ok('absent');
+    },
+  };
+}
+
+const board = defineExtension({
+  name: 'board',
+  version: '1.0.0',
+  options: z.strictObject({}).default({}),
+  environment: z.object({ BOARD_TOKEN: z.string().min(1).max(200) }),
+  feeder: () => feeder,
+  tracker: (built) => trackerOf(built.mountId),
+});
+
+const watcher = defineExtension({
+  name: 'watcher',
+  version: '1.0.0',
+  options: z.strictObject({}).default({}),
+  environment: z.object({}),
+  feeder: () => feeder,
+  logs: () => ({
+    read: async () => ok({ entries: [], cursor: null, gaps: [], bytes: 0, complete: true }),
+  }),
+});
+
+const context: MountContext = {
+  environment: { BOARD_TOKEN: 'token' },
+  fetch: async () => new Response(null),
+};
+
+/**
+ * Builds a project with feeders.
+ * @param feeders The `[[feeders]]` entries, as written.
+ * @returns The loaded project.
+ */
+function projectWith(feeders: readonly Record<string, string>[]): Project {
+  const file = ProjectFile.parse({
+    project: { name: 'qa' },
+    repositories: [{ url: 'https://example.com/qa' }],
+    feeders,
+  });
+  return { folder: '/w/projects/qa', file };
+}
+
+/**
+ * Builds a claimed owed write.
+ * @param extension The mount it goes to.
+ * @param slot The slot it writes.
+ * @returns The write.
+ */
+function owed(extension: string, slot = 'status'): OwedWrite {
+  return {
+    id: '019ac8a0-0000-7000-8000-000000000001',
+    extension,
+    target: 'card-1',
+    slot,
+    desired: 'Done',
+    version: 1,
+    runId: runId.parse('019ac8a0-0000-7000-8000-000000000002'),
+    attempts: 1,
+    possiblySent: false,
+    lease: { epoch: 1, tokenHash: Buffer.alloc(32) },
+  };
+}
+
+const mounts = [board({}, { id: 'cards' }), board({}, { id: 'notes' }), board({}, { id: 'spare' })];
+
+describe('sourcesOf', () => {
+  test('reads from the feeder mounts and writes back only to a private tracker mount', async () => {
+    const projects = [projectWith([{ mount: 'cards', workflow: 'card.to-pr', tracker: 'notes' }])];
+    const sources = sourcesOf(mounts, context, projects);
+    if (!sources.ok) throw new Error('the sources did not build');
+    calls.length = 0;
+    expect([...sources.value.feeders.keys()]).toEqual(['cards']);
+    expect(sources.value.feeders.get('cards')?.kind).toBe(board.definition.name);
+    expect(sources.value.refused).toEqual([]);
+    expect(await sources.value.owed.write(owed('notes'), signal)).toEqual(ok(undefined));
+    expect(await sources.value.owed.write(owed('spare'), signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_owed_unroutable', kind: 'not_found', retry: 'permanent' },
+    });
+    expect(calls).toEqual(['write notes']);
+  });
+
+  test('refuses a tracker that is also a feeder mount, a team tracker Edgar only reads', async () => {
+    const projects = [
+      projectWith([
+        { mount: 'cards', workflow: 'card.to-pr', tracker: 'cards', name: 'first' },
+        { mount: 'notes', workflow: 'card.to-pr', name: 'second' },
+      ]),
+    ];
+    const sources = sourcesOf(mounts, context, projects);
+    if (!sources.ok) throw new Error('the sources did not build');
+    calls.length = 0;
+    expect([...sources.value.feeders.keys()].toSorted()).toEqual(['cards', 'notes']);
+    expect(sources.value.refused).toEqual(['cards']);
+    expect(await sources.value.owed.find(owed('cards'), signal)).toMatchObject({ ok: false });
+    expect(calls).toEqual([]);
+  });
+
+  test('lets a team tracker take comments and the seen reaction on its items, never status or labels', async () => {
+    const projects = [projectWith([{ mount: 'cards', workflow: 'card.to-pr', tracker: 'cards' }])];
+    const sources = sourcesOf(mounts, context, projects);
+    if (!sources.ok) throw new Error('the sources did not build');
+    calls.length = 0;
+    const denied = {
+      ok: false,
+      error: { code: 'error_owed_team_tracker', kind: 'denied', retry: 'permanent' },
+    };
+    expect(await sources.value.owed.write(owed('cards', 'comment:question'), signal)).toEqual(
+      ok(undefined),
+    );
+    expect(await sources.value.owed.find(owed('cards', 'reaction:seen'), signal)).toEqual(
+      ok('absent'),
+    );
+    expect(await sources.value.owed.write(owed('cards', 'status'), signal)).toMatchObject(denied);
+    expect(await sources.value.owed.write(owed('cards', 'labels'), signal)).toMatchObject(denied);
+    expect(calls).toEqual(['write cards', 'find cards']);
+  });
+
+  test('lets a team tracker take Edgar as the assignee of a card a team member asked it to take', async () => {
+    const projects = [projectWith([{ mount: 'cards', workflow: 'card.to-pr', tracker: 'cards' }])];
+    const sources = sourcesOf(mounts, context, projects);
+    if (!sources.ok) throw new Error('the sources did not build');
+    calls.length = 0;
+    expect(await sources.value.owed.write(owed('cards', 'assignee'), signal)).toEqual(
+      ok(undefined),
+    );
+    expect(calls).toEqual(['write cards']);
+  });
+
+  test('posts a question or a reply on a feeder mount whose tracker is none', async () => {
+    const projects = [projectWith([{ mount: 'cards', workflow: 'card.to-pr' }])];
+    const sources = sourcesOf(mounts, context, projects);
+    if (!sources.ok) throw new Error('the sources did not build');
+    calls.length = 0;
+    expect(await sources.value.owed.write(owed('cards', 'comment:reply-1'), signal)).toEqual(
+      ok(undefined),
+    );
+    expect(calls).toEqual(['write cards']);
+  });
+
+  test('refuses a status write on a feeder mount whose tracker is none', async () => {
+    const projects = [projectWith([{ mount: 'cards', workflow: 'card.to-pr' }])];
+    const sources = sourcesOf(mounts, context, projects);
+    if (!sources.ok) throw new Error('the sources did not build');
+    calls.length = 0;
+    expect(await sources.value.owed.write(owed('cards'), signal)).toMatchObject({ ok: false });
+    expect(calls).toEqual([]);
+  });
+
+  test('fails with every capability that cannot be built', () => {
+    const projects = [projectWith([{ mount: 'cards', workflow: 'card.to-pr', tracker: 'notes' }])];
+    const bare: MountContext = { environment: {}, fetch: async () => new Response(null) };
+    expect(sourcesOf(mounts, bare, projects)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_extension_setup_invalid' }, { code: 'error_extension_setup_invalid' }],
+    });
+  });
+
+  test('refuses a feeder that trusts its incidents when its mount reads no logs', () => {
+    const projects = [projectWith([{ mount: 'cards', workflow: 'card.to-pr', trust: 'team' }])];
+    expect(sourcesOf(mounts, context, projects)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_feeder_trust_needs_logs' }],
+    });
+  });
+
+  test('lets a machine-written feeder trust its items without a logs slot', () => {
+    const alerts = defineExtension({
+      name: 'alerts',
+      version: '1.0.0',
+      options: z.strictObject({}).default({}),
+      environment: z.object({}),
+      feeder: () => ({ ...feeder, machine: true }),
+    });
+    const projects = [projectWith([{ mount: 'alerts', workflow: 'card.to-pr', trust: 'team' }])];
+    const sources = sourcesOf([...mounts, alerts()], context, projects);
+    expect(sources.ok && [...sources.value.feeders.keys()]).toEqual(['alerts']);
+  });
+
+  test('lets the feeder of a log mount trust its incidents', () => {
+    const projects = [projectWith([{ mount: 'logs', workflow: 'card.to-pr', trust: 'team' }])];
+    const sources = sourcesOf([...mounts, watcher({}, { id: 'logs' })], context, projects);
+    expect(sources.ok && [...sources.value.feeders.keys()]).toEqual(['logs']);
+  });
+});
+
+describe('ownFailures', () => {
+  test('gives the failure source only to an edgar-self mount, under any id', () => {
+    const self = defineExtension({
+      name: 'edgar-self',
+      version: '1.0.0',
+      options: z.strictObject({}).default({}),
+      environment: z.object({}),
+    });
+    const source = {
+      read: async () => ok({ entries: [], cursor: null, gaps: [], bytes: 0, complete: true }),
+    };
+    const port = ownFailures([...mounts, self({}, { id: 'own' })], () => source);
+    expect([port('own'), port('cards'), port('missing')]).toEqual([source, undefined, undefined]);
+  });
+});
+
+describe('owedTarget', () => {
+  test('sends a write of an unknown mount to the built-in target, which routes nothing', async () => {
+    calls.length = 0;
+    const target = owedTarget(new Map([['notes', trackerOf('notes')]]));
+    expect(await target.find(owed('elsewhere'), signal)).toMatchObject({ ok: false });
+    expect(await target.find(owed('notes'), signal)).toEqual(ok('absent'));
+    expect(calls).toEqual(['find notes']);
+  });
+});
+
+describe('pollLoop', () => {
+  test('warns once about the items of a shared mount its routes did not decide, apart from the tally', async () => {
+    const controller = new AbortController();
+    const lines: unknown[] = [];
+    const logger = createLogger((line) => {
+      lines.push(JSON.parse(line));
+    });
+    const tally: PollTally = {
+      feed: 'cards',
+      pages: 1,
+      stored: 1,
+      started: 0,
+      outcome: 'caught_up',
+      routing: [{ item: 'c-1', project: undefined, rule: 'nowhere' }],
+    };
+    const answers = [ok(tally)];
+    const tick = async () => {
+      const answer = answers.shift();
+      if (answer === undefined) controller.abort();
+      return answer ?? ok(undefined);
+    };
+    await pollLoop(tick, controller.signal, logger, 1);
+    expect(lines).toMatchObject([
+      { level: 'info', message: 'feed polled', feed: 'cards', started: 0 },
+      {
+        level: 'warn',
+        message: 'items not routed by name',
+        feed: 'cards',
+        items: [{ item: 'c-1', rule: 'nowhere' }],
+      },
+    ]);
+    expect(lines[0]).not.toHaveProperty('routing');
+  });
+
+  test('polls again at once after a tick that read a feed, sleeps when none is due or a tick failed, and stops on abort', async () => {
+    const controller = new AbortController();
+    const lines: string[] = [];
+    const logger = createLogger((line) => {
+      lines.push(line);
+    });
+    const tally: PollTally = { feed: 'cards', pages: 1, stored: 1, started: 1, outcome: 'more' };
+    const lost = mapDatabaseFailure(new Error('Connection terminated unexpectedly'), 'statement');
+    if (lost === undefined) throw new Error('the driver failure did not map');
+    const answers = [ok(tally), ok(undefined), err(lost)];
+    const ticks: number[] = [];
+    const tick = async () => {
+      ticks.push(Date.now());
+      const answer = answers.shift();
+      if (answer === undefined) controller.abort();
+      return answer ?? ok(undefined);
+    };
+    await pollLoop(tick, controller.signal, logger, 20);
+    const messages = lines.map((line) => z.object({ message: z.string() }).parse(JSON.parse(line)));
+    expect(ticks).toHaveLength(4);
+    expect((ticks[1] ?? 0) - (ticks[0] ?? 0)).toBeLessThan(15);
+    expect((ticks[2] ?? 0) - (ticks[1] ?? 0)).toBeGreaterThanOrEqual(15);
+    expect((ticks[3] ?? 0) - (ticks[2] ?? 0)).toBeGreaterThanOrEqual(15);
+    expect(messages.map((entry) => entry.message)).toEqual(['feed polled', 'feed poll failed']);
+  });
+});
+
+const forge: Forge = {
+  head: async () => ok(undefined),
+  branch: async () => ok(undefined),
+  commit: async () => ok({ sha: 'a'.repeat(40) }),
+  pull: async () =>
+    ok({
+      number: 1,
+      url: 'https://example.com/1',
+      head: 'h',
+      headSha: 's',
+      draft: false,
+      state: 'open',
+    }),
+  findPull: async () => ok(undefined),
+  openDraft: async () =>
+    ok({
+      number: 1,
+      url: 'https://example.com/1',
+      head: 'h',
+      headSha: 's',
+      draft: true,
+      state: 'open',
+    }),
+  checks: async () => ok([]),
+  rerun: async () => ok(undefined),
+  ready: async () => ok(undefined),
+};
+
+const forgeOnly = defineExtension({
+  name: 'forgery',
+  version: '1.0.0',
+  options: z.strictObject({}).default({}),
+  environment: z.object({}),
+  forge: () => forge,
+});
+
+describe('the forges of a worker', () => {
+  test('builds the forge of every mount that declares one, whatever the projects feed from', () => {
+    const sources = sourcesOf([...mounts, forgeOnly({}, { id: 'code' })], context, []);
+    if (!sources.ok) throw new Error('the sources did not build');
+    expect([...sources.value.forges.keys()]).toEqual(['code']);
+  });
+});
+
+const notifier: Notifier = {
+  post: async () => ok({ thread: 'thread-1' }),
+  find: async () => ok('absent'),
+};
+
+const notices = defineExtension({
+  name: 'notices',
+  version: '1.0.0',
+  options: z.strictObject({}).default({}),
+  environment: z.object({}),
+  notifier: () => notifier,
+});
+
+describe('the notifier of a worker', () => {
+  test('takes the notifier of the mount that declares one, and has none without such a mount', () => {
+    const sources = sourcesOf([...mounts, notices({}, { id: 'chat' })], context, []);
+    const bare = sourcesOf(mounts, context, []);
+    expect(sources.ok ? sources.value.notifier : undefined).toBe(notifier);
+    expect(bare.ok ? bare.value.notifier : notifier).toBeUndefined();
+  });
+});
+
+describe('watchLoop', () => {
+  test('runs a watch pass, logs what it signalled or failed, sleeps, and stops when the signal aborts', async () => {
+    const controller = new AbortController();
+    const lines: string[] = [];
+    const logger = createLogger((line) => {
+      lines.push(line);
+    });
+    const tallies: PullTally[] = [
+      { checked: 2, closed: 1, failed: 1 },
+      { checked: 0, closed: 0, failed: 0 },
+    ];
+    let passes = 0;
+    await watchLoop(
+      async () => {
+        const tally = tallies[passes] ?? { checked: 0, closed: 0, failed: 0 };
+        passes += 1;
+        if (passes === 2) controller.abort();
+        return ok(tally);
+      },
+      controller.signal,
+      logger,
+      1,
+    );
+    expect(passes).toBe(2);
+    expect(lines.filter((line) => line.includes('pulls watched'))).toHaveLength(1);
+  });
+});
+
+const heard: Channel = { listen: async () => ok(undefined) };
+
+const later: Channel = { listen: async () => ok(undefined) };
+
+const chat = defineExtension({
+  name: 'chat',
+  version: '1.0.0',
+  options: z.strictObject({}).default({}),
+  environment: z.object({}),
+  channel: () => heard,
+});
+
+const other = defineExtension({
+  name: 'other',
+  version: '1.0.0',
+  options: z.strictObject({}).default({}),
+  environment: z.object({}),
+  channel: () => later,
+});
+
+describe('the channel of a worker', () => {
+  test('takes the channel of the first mount that offers one, and only with SLACK_APP_TOKEN set', () => {
+    const offered = [...mounts, chat({}, { id: 'chat' }), other({}, { id: 'other' })];
+    const withToken = (token: string | undefined): MountContext => ({
+      ...context,
+      environment: { ...context.environment, SLACK_APP_TOKEN: token },
+    });
+    const channels = [withToken('xapp-1'), withToken(''), withToken(undefined)].map((built) => {
+      const sources = sourcesOf(offered, built, []);
+      return sources.ok ? sources.value.channel : later;
+    });
+    expect(channels).toEqual([heard, undefined, undefined]);
+    expect(channels[0]).toBe(heard);
+  });
+});

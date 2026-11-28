@@ -1,0 +1,227 @@
+import type { OutputOf, RunState } from '@edgar/contracts';
+import { formatCents } from '@edgar/ui/data-display';
+import type { Happened, RunSummary, StageProgress } from '@edgar/ui/screens';
+import { agoOf, startedOf } from './format';
+import { starterOf, ticketOf } from './runs';
+
+/** The word each engine state reads as beside a run. */
+const stateLabel = {
+  pending: 'Queued',
+  claimed: 'Starting',
+  running: 'Running',
+  waiting: 'Waiting',
+  succeeded: 'Done',
+  failed: 'Failed',
+  cancelled: 'Stopped',
+  parked: 'Parked',
+} as const satisfies Record<RunState, string>;
+
+/** The workflow whose stages and steps the page names in plain words. */
+const cardWorkflow = 'card.to-pr';
+
+/** card.to-pr's stages in plain words, by stage number from one. */
+const cardStages: readonly string[] = [
+  'Triage',
+  'Plan',
+  'Checkout',
+  'Implement',
+  'Verify',
+  'Review',
+  'Pull request',
+  'CI',
+  'Merge',
+];
+
+/** card.to-pr's steps in plain words, by the step names the server sends. */
+const cardSteps: ReadonlyMap<string, string> = new Map([
+  ['seen', 'Saw the card'],
+  ['triage', 'Decided whether to work on it'],
+  ['triaged', 'Read the triage'],
+  ['plan', 'Wrote the plan'],
+  ['planned', 'Froze the plan'],
+  ['slot', 'Made a fresh checkout'],
+  ['implement', 'Implement'],
+  ['implemented', 'Read the change'],
+  ['base', 'Checked the test fails before the fix'],
+  ['verify', 'Ran the checks'],
+  ['checked', 'Read the checks'],
+  ['blocked', 'Asked you how to go on'],
+  ['unblocked', 'Read your answer'],
+  ['review', 'Review'],
+  ['reviewed', 'Listed the findings'],
+  ['bounce', 'Reproduce the findings'],
+  ['bounced', 'Kept the findings that reproduce'],
+  ['round', 'Compared the round with the last one'],
+  ['decided', 'Chose to review again or go on'],
+  ['fix', 'Fix'],
+  ['fixed', 'Read the fix'],
+  ['park', 'Asked you about a stuck review'],
+  ['answered', 'Read your answer'],
+  ['vet', 'Final check before the pull request'],
+  ['vetted', 'Read what was not proved'],
+  ['hold', 'Asked you to release it'],
+  ['released', 'Read your release'],
+  ['branch', 'Pushed the branch'],
+  ['commit', 'Made the commit'],
+  ['pace', 'Counted the pull requests opened lately'],
+  ['pace-wait', 'Waited under the pull request limit'],
+  ['pace-again', 'Counted again'],
+  ['draft', 'Opened a draft pull request'],
+  ['opened', 'Told the card the pull request is open'],
+  ['ci-1', 'CI, first cycle'],
+  ['ci-2', 'CI, second cycle'],
+  ['ci-3', 'CI, third cycle'],
+  ['ci-next', 'Moved on to the next CI cycle'],
+  ['ready', 'Marked the pull request ready'],
+  ['watch', 'Watching the pull request'],
+  ['merge', 'Waiting for a merge'],
+  ['merged', 'Told the card how the pull request closed'],
+  ['ended', 'Ended the run and told the card why'],
+]);
+
+/**
+ * Names a step in plain words when its workflow is card.to-pr.
+ * @param workflow The run's workflow.
+ * @param name The step name, or any other text, which stays as it is.
+ * @returns The plain words, else the name.
+ */
+function stepWords(workflow: string, name: string): string {
+  return workflow === cardWorkflow ? (cardSteps.get(name) ?? name) : name;
+}
+
+/**
+ * Names each step, with its round when the run ran a step of that name more than once, counted in run order: "Review, round 2". A step that ran once keeps its name alone.
+ * @param workflow The run's workflow.
+ * @param steps The run's steps in run order.
+ * @returns The label of each step by its id.
+ */
+function roundLabels(
+  workflow: string,
+  steps: readonly { readonly id: string; readonly label: string }[],
+): ReadonlyMap<string, string> {
+  const runs = Map.groupBy(steps, (step) => step.label);
+  return new Map(
+    [...runs.values()].flatMap((same) =>
+      same.map((step, index): [string, string] => {
+        const words = stepWords(workflow, step.label);
+        return [step.id, same.length > 1 ? `${words}, round ${index + 1}` : words];
+      }),
+    ),
+  );
+}
+
+/**
+ * Names the stages and steps of a card.to-pr timeline in plain words, and gives every workflow's repeated steps their round; another workflow's names stay as the server sent them.
+ * @param workflow The run's workflow.
+ * @param timeline The run's timeline, when it loaded.
+ * @returns The timeline to show.
+ */
+export function plainTimeline(
+  workflow: string,
+  timeline: OutputOf<'runsTimeline'> | undefined,
+): OutputOf<'runsTimeline'> | undefined {
+  if (timeline === undefined) return timeline;
+  const labels = roundLabels(
+    workflow,
+    timeline.stages.flatMap((stage) => stage.steps),
+  );
+  return {
+    ...timeline,
+    stages: timeline.stages.map((stage) => ({
+      ...stage,
+      label:
+        workflow === cardWorkflow ? (cardStages[stage.number - 1] ?? stage.label) : stage.label,
+      steps: stage.steps.map((step) => ({ ...step, label: labels.get(step.id) ?? step.label })),
+    })),
+  };
+}
+
+/** The short note at the current stage for what the run asks of a person. */
+const needNote = {
+  question: 'Asked a question',
+  approval: 'Needs an approval',
+} as const satisfies Record<'question' | 'approval', string>;
+
+/**
+ * Lists the stages and finds the one the run is on: the first that is not done, else the last.
+ * @param detail The run.
+ * @param timeline The run's timeline, when it loaded.
+ * @returns The stage progress.
+ */
+export function stagesOf(
+  detail: OutputOf<'runsGet'>,
+  timeline: OutputOf<'runsTimeline'> | undefined,
+): StageProgress {
+  const stages = timeline?.stages ?? [];
+  const open = stages.findIndex((stage) => stage.state !== 'done');
+  const waits = detail.state === 'waiting' || detail.needs !== null;
+  return {
+    names: stages.map((stage) => stage.label),
+    current: open === -1 ? Math.max(stages.length - 1, 0) : open,
+    tone: waits ? 'wait' : 'run',
+    note: detail.needs === null ? undefined : needNote[detail.needs],
+  };
+}
+
+/**
+ * Lists the steps that finished, newest first, each with how long ago it ended.
+ * @param detail The run.
+ * @param timeline The run's timeline, when it loaded.
+ * @param now The moment the page is drawn.
+ * @returns At most five finished steps.
+ */
+function happenedOf(
+  detail: OutputOf<'runsGet'>,
+  timeline: OutputOf<'runsTimeline'> | undefined,
+  now: Date,
+): readonly Happened[] {
+  const start = detail.startedAt;
+  if (start === null || timeline === undefined) return [];
+  return timeline.stages
+    .flatMap((stage) => stage.steps)
+    .flatMap((step) =>
+      step.state === 'done' && step.span !== undefined ? [{ step, end: step.span.end }] : [],
+    )
+    .sort((a, b) => b.end - a.end)
+    .slice(0, 5)
+    .map(({ step, end }) => ({
+      text: step.label,
+      ago: agoOf(new Date(Date.parse(start) + end * 1000).toISOString(), now),
+    }));
+}
+
+/**
+ * Maps a run to the panel beside Home or a question; a card.to-pr run's stages, steps and current step read in plain words.
+ * @param detail The run.
+ * @param sent The run's timeline as the server sent it, when it loaded.
+ * @param now The moment the page is drawn.
+ * @param zone The zone clocks are shown in.
+ * @returns The run summary.
+ */
+export function summaryOf(
+  detail: OutputOf<'runsGet'>,
+  sent: OutputOf<'runsTimeline'> | undefined,
+  now: Date,
+  zone: string,
+): RunSummary {
+  const timeline = plainTimeline(detail.workflow, sent);
+  const stages = stagesOf(detail, timeline);
+  return {
+    key: detail.runId,
+    ticket: detail.ticket,
+    ticketHref: ticketOf(detail.ticket, detail.ticketUrl).href,
+    title: detail.title,
+    goal: stepWords(detail.workflow, detail.detail),
+    status: {
+      state: detail.state,
+      label: stateLabel[detail.state],
+      stage:
+        stages.names[stages.current] ?? `Stage ${detail.stage.current} of ${detail.stage.total}`,
+    },
+    startedBy: starterOf(detail.who),
+    started: startedOf(detail.createdAt, now, zone),
+    cost: formatCents(detail.costCents),
+    stages,
+    happened: happenedOf(detail, timeline, now),
+  };
+}

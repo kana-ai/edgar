@@ -1,0 +1,128 @@
+import { describe, expect, test } from 'bun:test';
+import { err, ok, type CallFailure, type ErrorKind, type Progress, type Retry } from '@edgar/core';
+import {
+  cancelReason,
+  decide,
+  interruption,
+  shutdownReason,
+  type StepSnapshot,
+} from '../../src/machine/decide';
+
+const now = new Date('2026-11-28T10:00:00.000Z');
+const later = new Date('2026-11-29T10:00:00.000Z');
+const open = { signal: new AbortController().signal, now, random: () => 0.5 };
+const lookupStep: StepSnapshot = {
+  delivery: 'lookup',
+  attempt: 1,
+  retry: { attempts: 3, baseSeconds: 1, capSeconds: 30 },
+  deadline: later,
+};
+const idempotentStep: StepSnapshot = { ...lookupStep, delivery: 'idempotent' };
+const agentStep: StepSnapshot = { ...lookupStep, delivery: null };
+
+/**
+ * Builds a failed call.
+ * @param kind The failure kind.
+ * @param retry The retry state.
+ * @param progress How far the call got.
+ * @returns The failure.
+ */
+function failure(kind: ErrorKind, retry: Retry, progress: Progress): CallFailure {
+  return { kind, retry, progress };
+}
+
+describe('decide', () => {
+  test('does not cancel when the signal aborted for shutdown or a lost lease', () => {
+    const stopped = { ...open, signal: AbortSignal.abort('lease_lost') };
+    expect(decide(lookupStep, ok('done'), stopped)).toEqual({ do: 'succeed', output: 'done' });
+  });
+
+  test('cancels first when a cancel aborted the signal, whatever the call returned', () => {
+    const aborted = { ...open, signal: AbortSignal.abort(cancelReason) };
+    expect(decide(lookupStep, ok('done'), aborted)).toEqual({ do: 'cancel' });
+    expect(
+      decide(lookupStep, err(failure('unavailable', 'temporary', 'not_sent')), aborted),
+    ).toEqual({ do: 'cancel' });
+  });
+
+  test('succeeds with the output of a good call', () => {
+    expect(decide(lookupStep, ok({ id: 7 }), open)).toEqual({ do: 'succeed', output: { id: 7 } });
+  });
+
+  test.each(['sent_without_answer', 'bad_answer'] as const)(
+    'looks up a lookup step whose call got as far as %s, even when permanent',
+    (progress) => {
+      expect(decide(lookupStep, err(failure('internal', 'permanent', progress)), open)).toEqual({
+        do: 'lookup',
+      });
+    },
+  );
+
+  test.each(['permanent', 'exhausted'] as const)('fails a %s failure as it came', (retry) => {
+    const failed = failure('rejected', retry, 'refused');
+    expect(decide(lookupStep, err(failed), open)).toEqual({ do: 'fail', failure: failed });
+  });
+
+  test('requeues an outage without spending an attempt, and fails it once the backoff passes the deadline', () => {
+    const outage = failure('unavailable', 'temporary', 'not_sent');
+    expect(decide(lookupStep, err(outage), open)).toEqual({ do: 'requeue', afterSeconds: 1 });
+    const closeDeadline = { ...lookupStep, deadline: new Date(now.getTime() + 500) };
+    expect(decide(closeDeadline, err(outage), open)).toEqual({
+      do: 'fail',
+      failure: { ...outage, retry: 'exhausted' },
+    });
+  });
+
+  test.each(['not_sent', 'refused'] as const)(
+    'retries a temporary %s failure while attempts are left',
+    (progress) => {
+      expect(
+        decide(
+          { ...lookupStep, attempt: 2 },
+          err(failure('conflict', 'temporary', progress)),
+          open,
+        ),
+      ).toEqual({ do: 'retry', afterSeconds: 2 });
+    },
+  );
+
+  test('retries a send to an idempotent step that got no answer', () => {
+    expect(
+      decide(idempotentStep, err(failure('conflict', 'temporary', 'sent_without_answer')), open),
+    ).toEqual({ do: 'retry', afterSeconds: 1 });
+  });
+
+  test('fails exhausted at the last attempt where the attempt before retried', () => {
+    const temporary = failure('conflict', 'temporary', 'not_sent');
+    expect(decide({ ...lookupStep, attempt: 2 }, err(temporary), open).do).toBe('retry');
+    expect(decide({ ...lookupStep, attempt: 3 }, err(temporary), open)).toEqual({
+      do: 'fail',
+      failure: { ...temporary, retry: 'exhausted' },
+    });
+  });
+
+  test('never resends a call that may have landed on a target with no dedupe or lookup', () => {
+    const maybeSent = failure('conflict', 'temporary', 'sent_without_answer');
+    expect(decide(agentStep, err(maybeSent), open)).toEqual({
+      do: 'fail',
+      failure: { ...maybeSent, retry: 'permanent' },
+    });
+  });
+});
+
+describe('interruption', () => {
+  test('a shutdown hands the step back with nothing recorded, unlike a member cancel', () => {
+    expect(interruption(AbortSignal.abort(shutdownReason))).toBe('hand_back');
+    expect(interruption(AbortSignal.abort(cancelReason))).toBe('cancel');
+  });
+
+  test('a lost lease hands the step back too, as another holder may own the run', () => {
+    expect(interruption(AbortSignal.abort('lease_lost'))).toBe('hand_back');
+  });
+
+  test('a call that ran out of time settles its own outcome: the run signal did not abort, so decide requeues it', () => {
+    const timedOut = failure('unavailable', 'temporary', 'sent_without_answer');
+    expect(interruption(open.signal)).toBe('settle');
+    expect(decide(idempotentStep, err(timedOut), open)).toEqual({ do: 'requeue', afterSeconds: 1 });
+  });
+});

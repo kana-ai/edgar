@@ -1,0 +1,582 @@
+import type { Scope } from '@edgar/access';
+import { OpenQuestion, WebLink, type OutputOf, type RunListItem } from '@edgar/contracts';
+import { err, ok, problem, type Problem, type Result } from '@edgar/core';
+import {
+  parseRow,
+  read,
+  runRow,
+  type CorruptRow,
+  type Database,
+  type DatabaseFailure,
+  type JsonValue,
+  type stepStatuses,
+  type Tables,
+} from '@edgar/database';
+import type { Expression, ExpressionBuilder, SqlBool } from 'kysely';
+import { z } from 'zod';
+import { errors } from '../error';
+import type { Handler } from '../http/pipeline';
+import { decodeCursor, encodeCursor, type Position } from './cursor';
+import { canSee, visibleProjects, type Visible } from './projects';
+
+/** A parsed `runs` row. */
+export type RunRecord = z.output<typeof runRow>;
+
+/** A step state as the `steps` table stores it. */
+export type StepStatus = (typeof stepStatuses)[number];
+
+/** What a run row needs of one step: its zero-based stage, name and state. */
+export interface StepBrief {
+  readonly stage: number;
+  readonly name: string;
+  readonly status: StepStatus;
+}
+
+/** What one run row is built from; `steps` are in their run order. */
+export interface RunFacts {
+  readonly run: RunRecord;
+  readonly project: string;
+  readonly requester: string | null;
+  readonly steps: readonly StepBrief[];
+}
+
+/** What the run handlers read from. */
+export interface RunDependencies {
+  readonly database: Database;
+}
+
+const microUsdPerCent = 10_000;
+
+/** The part of a run's input that holds its ticket's page, as a feeder stored it. */
+const StoredItem = z.object({ item: z.object({ url: WebLink }) });
+
+/** The part of a draft step's output that holds the pull request it opened. */
+const StoredPull = z.object({ pull: z.object({ url: WebLink }) });
+
+/** The start of the trigger key of every run a Chat message starts; such a run answers in Chat and is never listed among the work runs. */
+export const chatTriggerPrefix = 'answer:ui:';
+
+/**
+ * Rounds micro-dollars down to whole cents.
+ * @param microUsd The amount in micro-dollars.
+ * @returns The whole cents.
+ */
+export function cents(microUsd: number): number {
+  return Math.floor(microUsd / microUsdPerCent);
+}
+
+/**
+ * Counts the seconds from a start to an end, never below zero.
+ * @param start The start, or null when nothing started.
+ * @param end The end.
+ * @returns The seconds, zero without a start.
+ */
+export function secondsBetween(start: Date | null, end: Date): number {
+  return start === null ? 0 : Math.max(0, (end.getTime() - start.getTime()) / 1000);
+}
+
+/**
+ * Reads the one-line summary of a stored failure: its message, else its code.
+ * @param failure The `failure` column.
+ * @returns The summary, or null when there is none.
+ */
+export function failureText(failure: JsonValue | null): string | null {
+  if (failure === null || typeof failure !== 'object' || Array.isArray(failure)) return null;
+  const summary = failure['message'] ?? failure['code'];
+  return typeof summary === 'string' ? summary : null;
+}
+
+/**
+ * Finds the step a run is at: the first one not done, else its last.
+ * @param steps The run's steps in run order.
+ * @returns The step, or undefined before the first step.
+ */
+export function currentStep<Step extends StepBrief>(steps: readonly Step[]): Step | undefined {
+  return steps.find((step) => step.status !== 'succeeded') ?? steps.at(-1);
+}
+
+/**
+ * Builds one run list row; the ticket links to the page the feeder stored for it, when that is an https address. Stages show one-based. `version` is the run's `event_count`, which every guarded write raises, so actions compare it. The total counts the stages that have steps, since steps are written as the run reaches them. A person wait needs a question; no table holds approvals yet, so none is ever needed.
+ * @param facts The run and what it needs of its project, requester and steps.
+ * @param now The time elapsed is counted to while the run is not finished.
+ * @returns The row.
+ */
+export function listItem(facts: RunFacts, now: Date): RunListItem {
+  const { run } = facts;
+  const current = currentStep(facts.steps);
+  const detail = run.park_reason ?? failureText(run.failure) ?? current?.name ?? '';
+  const stored = StoredItem.safeParse(run.input);
+  return {
+    runId: run.id,
+    version: run.event_count,
+    state: run.status,
+    ticket: (run.ticket ?? '').slice(0, 40),
+    title: run.title.slice(0, 200),
+    detail: detail.slice(0, 300),
+    needs: run.waiting_on === 'person' ? 'question' : null,
+    who: (facts.requester ?? run.trigger_key).slice(0, 120),
+    project: facts.project,
+    stage: {
+      current: current === undefined ? 0 : current.stage + 1,
+      total: Math.max(0, ...facts.steps.map((step) => step.stage + 1)),
+    },
+    costCents: cents(run.spent_micro_usd),
+    budgetCents:
+      run.budget_micro_usd === Number.MAX_SAFE_INTEGER ? null : cents(run.budget_micro_usd),
+    elapsedSeconds: secondsBetween(run.started_at, run.finished_at ?? now),
+    createdAt: run.created_at.toISOString(),
+    startedAt: run.started_at?.toISOString() ?? null,
+    ...(stored.success ? { ticketUrl: stored.data.item.url } : {}),
+  };
+}
+
+/**
+ * Builds the run page header; no table holds approvals yet, so that is null.
+ * @param facts The run and what it needs of its project, requester and steps.
+ * @param now The time elapsed is counted to while the run is not finished.
+ * @param question The open question of the step the run waits at, if any.
+ * @param pullUrl The pull request the run opened, if any.
+ * @returns The run detail.
+ */
+export function runDetail(
+  facts: RunFacts,
+  now: Date,
+  question: z.output<typeof OpenQuestion> | null = null,
+  pullUrl?: string,
+): OutputOf<'runsGet'> {
+  const { run } = facts;
+  return {
+    ...listItem(facts, now),
+    workflow: run.workflow.slice(0, 120),
+    finishedAt: run.finished_at?.toISOString() ?? null,
+    failure: failureText(run.failure)?.slice(0, 2000) ?? null,
+    retryOf: run.retry_of,
+    question,
+    approval: null,
+    ...(pullUrl === undefined ? {} : { pullUrl }),
+  };
+}
+
+/**
+ * Reads the pull request address a draft step stored.
+ * @param output The step's stored output.
+ * @returns The https address, or undefined when the output holds none.
+ */
+export function pullUrlOf(output: JsonValue | null): string | undefined {
+  const stored = StoredPull.safeParse(output);
+  return stored.success ? stored.data.pull.url : undefined;
+}
+
+/**
+ * Reads the pull request a run opened, from its latest draft step with an output.
+ * @param database The typed database.
+ * @param runId The run's id.
+ * @returns The address, undefined before the run opened one, or the database failure.
+ */
+async function pullOf(
+  database: Database,
+  runId: string,
+): Promise<Result<string | undefined, DatabaseFailure>> {
+  const row = await read(database, (reader) =>
+    reader
+      .selectFrom('steps')
+      .select('output')
+      .where('run_id', '=', runId)
+      .where('name', '=', 'draft')
+      .where('output', 'is not', null)
+      .orderBy('seq', 'desc')
+      .limit(1)
+      .executeTakeFirst(),
+  );
+  return row.ok ? ok(pullUrlOf(row.value?.output ?? null)) : row;
+}
+
+/**
+ * Parses run rows, stopping at the first that does not match.
+ * @param rows The rows a query returned.
+ * @returns The parsed runs, or the corrupt row.
+ */
+function parseRuns(rows: readonly { readonly id: string }[]): Result<RunRecord[], CorruptRow> {
+  const runs: RunRecord[] = [];
+  for (const row of rows) {
+    const parsed = parseRow(runRow, 'runs', row.id, row);
+    if (!parsed.ok) return parsed;
+    runs.push(parsed.value);
+  }
+  return ok(runs);
+}
+
+/**
+ * Reads the requesters and steps of some runs and builds their facts.
+ * @param database The typed database.
+ * @param runs The runs, all in visible projects.
+ * @param visible The visible projects.
+ * @returns The facts in the runs' order, or the database failure.
+ */
+async function factsOf(
+  database: Database,
+  runs: readonly RunRecord[],
+  visible: Visible,
+): Promise<Result<RunFacts[], DatabaseFailure>> {
+  const runIds = runs.map((run) => run.id);
+  const memberIds = [...new Set(runs.flatMap((run) => run.requested_by ?? []))];
+  const loaded = await read(database, async (reader) => ({
+    members:
+      memberIds.length === 0
+        ? []
+        : await reader
+            .selectFrom('members')
+            .select(['id', 'email', 'display_name'])
+            .where('id', 'in', memberIds)
+            .execute(),
+    steps:
+      runIds.length === 0
+        ? []
+        : await reader
+            .selectFrom('steps')
+            .select(['run_id', 'stage', 'name', 'status'])
+            .where('run_id', 'in', runIds)
+            .orderBy('seq')
+            .execute(),
+  }));
+  if (!loaded.ok) return loaded;
+  const names = new Map(loaded.value.members.map((m) => [m.id, m.display_name || m.email]));
+  const steps = Map.groupBy(loaded.value.steps, (step) => step.run_id);
+  return ok(
+    runs.map((run) => ({
+      run,
+      project: visible.get(run.project_id) ?? '',
+      requester: run.requested_by === null ? null : (names.get(run.requested_by) ?? null),
+      steps: steps.get(run.id) ?? [],
+    })),
+  );
+}
+
+/**
+ * Finds one run the member may see.
+ * @param database The typed database.
+ * @param scope The member's scope.
+ * @param runId The run's id.
+ * @returns The run and its project slug, `error_run_not_found` when it is missing or in a project the member cannot see, or the database problem.
+ */
+export async function findRun(
+  database: Database,
+  scope: Scope,
+  runId: string,
+): Promise<Result<{ readonly run: RunRecord; readonly project: string }, Problem>> {
+  const found = await read(database, (reader) =>
+    reader
+      .selectFrom('runs')
+      .innerJoin('projects', 'projects.id', 'runs.project_id')
+      .selectAll('runs')
+      .select('projects.slug')
+      .where('runs.id', '=', runId)
+      .executeTakeFirst(),
+  );
+  if (!found.ok) return found;
+  if (found.value === undefined || !canSee(scope, found.value.slug))
+    return err(problem(errors, 'error_run_not_found', { run: runId }));
+  const { slug, ...row } = found.value;
+  const run = parseRow(runRow, 'runs', runId, row);
+  return run.ok ? ok({ run: run.value, project: slug }) : run;
+}
+
+/** The where-builder of a query on runs. */
+type RunsWhere = ExpressionBuilder<Tables, 'runs'>;
+
+/** What one run list query filters by, already checked: its input, the visible projects asked for, the place after the page before, and the member it keeps runs of. */
+interface ListFilter {
+  readonly input: Parameters<Handler<'runsList'>>[0];
+  readonly projects: readonly string[];
+  readonly after: Position | undefined;
+  readonly member: string | undefined;
+}
+
+/**
+ * Builds the condition of one Home group. The database holds `waiting_on` set exactly when a run waits, so a person wait is a waiting run.
+ * @param where The where-builder.
+ * @param phase The group.
+ * @returns A person wait; claimed, running or waiting on a signal or a time; or pending.
+ */
+function phaseOf(
+  where: RunsWhere,
+  phase: NonNullable<ListFilter['input']['phase']>,
+): Expression<SqlBool> {
+  switch (phase) {
+    case 'waiting':
+      return where('waiting_on', '=', 'person');
+    case 'running':
+      return where.or([
+        where('status', 'in', ['claimed', 'running']),
+        where.and([where('status', '=', 'waiting'), where('waiting_on', '!=', 'person')]),
+      ]);
+    case 'queued':
+      return where('status', '=', 'pending');
+    default:
+      phase satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
+/**
+ * Builds the conditions every count of a run list shares: visible projects asked for, starter, ticket, repository and creation time, never a run a Chat message started.
+ * @param where The where-builder.
+ * @param filter What the list filters by.
+ * @returns The conditions, all of which a run must meet.
+ */
+function sharedConditionsOf(where: RunsWhere, filter: ListFilter): Expression<SqlBool>[] {
+  const { input, member } = filter;
+  const email = input.startedBy === 'me' ? undefined : input.startedBy?.toLowerCase();
+  return [
+    where('project_id', 'in', filter.projects),
+    where.not(
+      where.fn<SqlBool>('starts_with', [where.ref('trigger_key'), where.val(chatTriggerPrefix)]),
+    ),
+    ...(member === undefined ? [] : [where('requested_by', '=', member)]),
+    ...(email === undefined
+      ? []
+      : [
+          where(
+            'requested_by',
+            'in',
+            where.selectFrom('members').select('id').where('email', '=', email),
+          ),
+        ]),
+    ...(input.ticket === undefined ? [] : [where('ticket', '=', input.ticket)]),
+    ...(input.repository === undefined
+      ? []
+      : [
+          where.fn<SqlBool>('starts_with', [
+            where.ref('ticket'),
+            where.val(`${input.repository}#`),
+          ]),
+        ]),
+    ...(input.since === undefined ? [] : [where('created_at', '>=', new Date(input.since))]),
+  ];
+}
+
+/**
+ * Builds the conditions of the state and Home group asked for, which the tab counts leave out.
+ * @param where The where-builder.
+ * @param input The list's input.
+ * @returns The conditions, none when neither is asked for.
+ */
+function groupConditionsOf(where: RunsWhere, input: ListFilter['input']): Expression<SqlBool>[] {
+  return [
+    ...(input.state === undefined ? [] : [where('status', '=', input.state)]),
+    ...(input.phase === undefined ? [] : [phaseOf(where, input.phase)]),
+  ];
+}
+
+/**
+ * Builds the conditions of one run list query.
+ * @param where The where-builder.
+ * @param filter What the list filters by.
+ * @returns The conditions, all of which a run must meet.
+ */
+function conditionsOf(where: RunsWhere, filter: ListFilter): Expression<SqlBool>[] {
+  const { after } = filter;
+  return [
+    ...sharedConditionsOf(where, filter),
+    ...groupConditionsOf(where, filter.input),
+    ...(after === undefined
+      ? []
+      : [where(where.refTuple('created_at', 'id'), '<', where.tuple(after.createdAt, after.id))]),
+  ];
+}
+
+/** A page's counts: every run the query matches, and what each tab matches. */
+type Counted = Pick<OutputOf<'runsList'>, 'total' | 'counts'>;
+
+/** The counts of a list that can hold no run. */
+const noCounts: Counted = {
+  total: 0,
+  counts: { all: 0, queued: 0, running: 0, waiting: 0, failed: 0 },
+};
+
+/**
+ * Counts in one query the runs a list matches, and those each tab would match without the state and group asked for.
+ * @param database The typed database.
+ * @param filter What the list filters by.
+ * @returns The counts, or the database failure.
+ */
+async function countsOf(
+  database: Database,
+  filter: ListFilter,
+): Promise<Result<Counted, DatabaseFailure>> {
+  const row = await read(database, (reader) =>
+    reader
+      .selectFrom('runs')
+      .where((where) => where.and(sharedConditionsOf(where, filter)))
+      .select((select) => [
+        select.fn.countAll<number>().as('all'),
+        select.fn
+          .countAll<number>()
+          .filterWhere((where) => where.and(groupConditionsOf(where, filter.input)))
+          .as('total'),
+        select.fn.countAll<number>().filterWhere('status', '=', 'pending').as('queued'),
+        select.fn
+          .countAll<number>()
+          .filterWhere((where) => phaseOf(where, 'running'))
+          .as('running'),
+        select.fn
+          .countAll<number>()
+          .filterWhere((where) => phaseOf(where, 'waiting'))
+          .as('waiting'),
+        select.fn.countAll<number>().filterWhere('status', '=', 'failed').as('failed'),
+      ])
+      .executeTakeFirstOrThrow(),
+  );
+  if (!row.ok) return row;
+  const { all, total, queued, running, waiting, failed } = row.value;
+  return ok({
+    total: Number(total),
+    counts: {
+      all: Number(all),
+      queued: Number(queued),
+      running: Number(running),
+      waiting: Number(waiting),
+      failed: Number(failed),
+    },
+  });
+}
+
+/**
+ * Builds the run list: newest first by creation time then id, filtered by state, Home group, starter (`me` or a member's email), project, ticket, repository and creation time, in visible projects only; a starter by email only narrows runs the caller can already see. A run a Chat message started answers in Chat and is never listed. A run records its repository only in a forge ticket such as `owner/name#12`, so the repository filter matches those tickets. The cursor is the creation time and id of the last run of the page before (see `encodeCursor`), and `offset` skips runs after it; one more row than the limit is read to know whether a next page exists. The page counts every run it matches, and what each tab matches without the state and group asked for. The local principal started no run, so `startedBy: 'me'` lists none for it.
+ * @param dependencies The database.
+ * @returns The handler.
+ */
+export function createRunsList(dependencies: RunDependencies): Handler<'runsList'> {
+  const { database } = dependencies;
+  return async (input, context) => {
+    const after = input.cursor === undefined ? ok(undefined) : decodeCursor(input.cursor);
+    if (!after.ok) return after;
+    const visible = await visibleProjects(database, context.scope);
+    if (!visible.ok) return visible;
+    const projects = [...visible.value]
+      .filter(([, slug]) => input.project === undefined || input.project === slug)
+      .map(([id]) => id);
+    const { principal } = context.scope;
+    const member = principal.kind === 'member' ? principal.member : null;
+    if (projects.length === 0 || (input.startedBy === 'me' && member === null))
+      return ok({ runs: [], nextCursor: null, ...noCounts, projects: projectsOf(visible.value) });
+    const filter = {
+      input,
+      projects,
+      after: after.value,
+      member: input.startedBy === 'me' ? (member ?? undefined) : undefined,
+    };
+    const [rows, counted] = await Promise.all([
+      read(database, (reader) =>
+        reader
+          .selectFrom('runs')
+          .selectAll()
+          .where((where) => where.and(conditionsOf(where, filter)))
+          .orderBy('created_at', 'desc')
+          .orderBy('id', 'desc')
+          .limit(input.limit + 1)
+          .offset(input.offset ?? 0)
+          .execute(),
+      ),
+      countsOf(database, filter),
+    ]);
+    if (!rows.ok) return rows;
+    if (!counted.ok) return counted;
+    return pageOf(database, rows.value, input.limit, visible.value, counted.value);
+  };
+}
+
+/**
+ * Turns the rows of one list query into a page and its next cursor.
+ * @param database The typed database.
+ * @param rows The rows, one more than the limit when a next page exists.
+ * @param limit The page size.
+ * @param visible The visible projects.
+ * @param counted What the query and each tab match.
+ * @returns The page, or the problem.
+ */
+async function pageOf(
+  database: Database,
+  rows: readonly { readonly id: string }[],
+  limit: number,
+  visible: Visible,
+  counted: Counted,
+): Promise<Result<OutputOf<'runsList'>, Problem>> {
+  const runs = parseRuns(rows);
+  if (!runs.ok) return runs;
+  const shown = runs.value.slice(0, limit);
+  const facts = await factsOf(database, shown, visible);
+  if (!facts.ok) return facts;
+  const now = new Date();
+  const last = shown.at(-1);
+  const more = runs.value.length > limit && last !== undefined;
+  return ok({
+    runs: facts.value.map((fact) => listItem(fact, now)),
+    nextCursor: more ? encodeCursor({ createdAt: last.created_at, id: last.id }) : null,
+    ...counted,
+    projects: projectsOf(visible),
+  });
+}
+
+/**
+ * Names the projects a filter may offer: every visible one, sorted, at most a page of them.
+ * @param visible The visible projects.
+ * @returns Their slugs.
+ */
+function projectsOf(visible: Visible): string[] {
+  return [...visible.values()].toSorted().slice(0, 200);
+}
+
+/**
+ * Reads the open question of a run: the newest one asked for the step it waits at, keyed by that step, which is what an answer names.
+ * @param database The typed database.
+ * @param runId The run's id.
+ * @returns The question, null when the run waits at no step with a question, or the problem.
+ */
+export async function openQuestion(
+  database: Database,
+  runId: string,
+): Promise<Result<z.output<typeof OpenQuestion> | null, Problem>> {
+  const row = await read(database, (reader) =>
+    reader
+      .selectFrom('steps')
+      .innerJoin('questions', (join) =>
+        join
+          .onRef('questions.run_id', '=', 'steps.run_id')
+          .onRef('questions.wait_step', '=', 'steps.name'),
+      )
+      .select(['steps.id as questionId', 'questions.prompt', 'questions.options'])
+      .select('questions.recommendation')
+      .where('steps.run_id', '=', runId)
+      .where('steps.status', '=', 'waiting')
+      .orderBy('questions.asked_at', 'desc')
+      .limit(1)
+      .executeTakeFirst(),
+  );
+  if (!row.ok) return row;
+  if (row.value === undefined) return ok(null);
+  return parseRow(OpenQuestion, 'questions', runId, row.value);
+}
+
+/**
+ * Builds the handler that reads one run with its header facts.
+ * @param dependencies The database.
+ * @returns The handler.
+ */
+export function createRunsGet(dependencies: RunDependencies): Handler<'runsGet'> {
+  const { database } = dependencies;
+  return async (input, context) => {
+    const found = await findRun(database, context.scope, input.runId);
+    if (!found.ok) return found;
+    const visible = new Map([[found.value.run.project_id, found.value.project]]);
+    const facts = await factsOf(database, [found.value.run], visible);
+    if (!facts.ok) return facts;
+    const fact = facts.value[0];
+    if (fact === undefined) throw new Error('facts lost the run they were built for');
+    const question = await openQuestion(database, found.value.run.id);
+    if (!question.ok) return question;
+    const pull = await pullOf(database, found.value.run.id);
+    if (!pull.ok) return pull;
+    return ok(runDetail(fact, new Date(), question.value, pull.value));
+  };
+}

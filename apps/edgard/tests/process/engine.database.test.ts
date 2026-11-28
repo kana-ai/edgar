@@ -1,0 +1,430 @@
+import { SQL } from 'bun';
+import { WorkspaceFile, ProjectFile, type Workspace } from '@edgar/configuration';
+import {
+  microUsd,
+  ok,
+  projectId,
+  workerId,
+  type ProjectId,
+  type RunId,
+  type WorkerId,
+} from '@edgar/core';
+import { createDatabase, defaultSessionLimits, transaction, type Database } from '@edgar/database';
+import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
+import {
+  builtInDelivery,
+  builtInOwedTarget,
+  claimRuns,
+  notifierSubscriber,
+  type OutboxMessage,
+  commit,
+  createRun,
+  defineLocalStep,
+  defineWorkflow,
+  notifyWake,
+  reap,
+  startEngine,
+  type Engine,
+  type Workflow,
+} from '@edgar/engine';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { z } from 'zod';
+import { beat, deliveryOf, startDaemonEngine } from '../../src/process/engine';
+import { createLogger } from '../../src/process/logger';
+
+const release = 'test-release';
+const fresh: { current?: FreshDatabase } = {};
+
+/**
+ * The test database, once beforeAll made it.
+ * @returns The fresh database.
+ */
+function current(): FreshDatabase {
+  if (fresh.current === undefined) throw new Error('beforeAll did not run');
+  return fresh.current;
+}
+
+beforeAll(async () => {
+  fresh.current = await freshDatabase(10);
+});
+
+afterAll(async () => {
+  await fresh.current?.drop();
+});
+
+const quick = defineWorkflow({
+  name: 'race.flow',
+  steps: [
+    defineLocalStep({
+      name: 'quick',
+      stage: 0,
+      kind: 'local',
+      input: z.unknown(),
+      output: z.unknown(),
+      run: async () => ok(null),
+    }),
+  ],
+});
+
+/**
+ * The one-step workflow both engines race on.
+ * @returns The checked workflow.
+ */
+function workflow(): Workflow {
+  if (!quick.ok) throw new Error('the test workflow is invalid');
+  return quick.value;
+}
+
+/**
+ * Inserts a project row.
+ * @param slug Its slug.
+ * @returns The project id.
+ */
+async function seedProject(slug: string): Promise<ProjectId> {
+  const row = await current()
+    .database.insertInto('projects')
+    .values({ slug, name: slug, path: `projects/${slug}`, config_digest: 'digest' })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return projectId.parse(row.id);
+}
+
+/**
+ * Inserts a worker row, as a process that registered and then lost its lease would have.
+ * @returns The worker id.
+ */
+async function seedWorker(): Promise<WorkerId> {
+  const row = await current()
+    .database.insertInto('workers')
+    .values({ release, pid: 1, slots: 1 })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return workerId.parse(row.id);
+}
+
+/**
+ * Starts pending runs of the race workflow in one project and wakes the engines.
+ * @param project The project.
+ * @param count How many runs.
+ * @returns The run ids.
+ */
+async function startRuns(project: ProjectId, count: number): Promise<readonly RunId[]> {
+  const created = await transaction(current().database, async (open) => {
+    const runs: RunId[] = [];
+    for (let index = 0; index < count; index += 1) {
+      const run = await createRun(open, {
+        projectId: project,
+        workflow: workflow(),
+        release,
+        triggerKey: crypto.randomUUID(),
+        title: 'Race run',
+        ticket: null,
+        requestedBy: null,
+        budget: microUsd.parse(1_000_000),
+        deadline: new Date(Date.now() + 3_600_000),
+        settings: {},
+        input: null,
+        actor: { kind: 'engine', id: 'test' },
+      });
+      runs.push(run.runId);
+    }
+    await notifyWake(open);
+    return ok(runs);
+  });
+  if (!created.ok) throw new Error('the runs did not start', { cause: created.error });
+  return created.value;
+}
+
+/**
+ * Starts an engine on its own pool, as a separate worker process would.
+ * @param database The engine's pool.
+ * @param signal Stops it.
+ * @returns The running engine.
+ */
+async function engineOn(database: Database, signal: AbortSignal): Promise<Engine> {
+  const started = await startEngine({
+    database,
+    url: current().url,
+    release,
+    workflows: [workflow()],
+    slots: 2,
+    deliver: builtInDelivery,
+    owed: builtInOwedTarget,
+    signal,
+    log: () => undefined,
+    retention: async () => ok('forever'),
+  });
+  if (!started.ok) throw new Error('the engine did not start', { cause: started.error });
+  return started.value;
+}
+
+/**
+ * Polls until every run succeeded, or the time runs out.
+ * @param runs The runs.
+ * @param milliseconds How long to wait at most.
+ * @returns The statuses last read.
+ */
+async function settled(runs: readonly RunId[], milliseconds: number): Promise<readonly string[]> {
+  const deadline = Date.now() + milliseconds;
+  for (;;) {
+    const rows = await current()
+      .database.selectFrom('runs')
+      .select('status')
+      .where('id', 'in', runs)
+      .execute();
+    const statuses = rows.map((row) => row.status);
+    if (statuses.every((status) => status === 'succeeded') || Date.now() > deadline)
+      return statuses;
+    await Bun.sleep(100);
+  }
+}
+
+/**
+ * Reads the workers that claimed each run, in claim order.
+ * @param runs The runs.
+ * @returns The claiming worker ids by run.
+ */
+async function claimsOf(runs: readonly RunId[]): Promise<ReadonlyMap<string, readonly string[]>> {
+  const rows = await current()
+    .database.selectFrom('step_events')
+    .select(['run_id', 'data'])
+    .where('run_id', 'in', runs)
+    .where('type', '=', 'run_claimed')
+    .orderBy('n')
+    .execute();
+  const claims = new Map<string, string[]>();
+  for (const row of rows) {
+    const worker = z.object({ worker: z.string() }).parse(row.data).worker;
+    claims.set(row.run_id, [...(claims.get(row.run_id) ?? []), worker]);
+  }
+  return claims;
+}
+
+describe('two engines in one database', () => {
+  test('never claim a run twice while racing on the same queue', async () => {
+    const runs = await startRuns(await seedProject('race-many'), 12);
+    const pools = [0, 1].map(() =>
+      createDatabase({ ...defaultSessionLimits, url: current().url, poolSize: 8 }),
+    );
+    const controller = new AbortController();
+    const engines = await Promise.all(pools.map((pool) => engineOn(pool, controller.signal)));
+    const statuses = await settled(runs, 20_000);
+    controller.abort();
+    await Promise.all(engines.map((engine) => engine.stopped));
+    await Promise.all(pools.map((pool) => pool.destroy()));
+    const claims = await claimsOf(runs);
+    const workers = new Set<string>(engines.map((engine) => engine.workerId));
+    expect(statuses).toEqual(runs.map(() => 'succeeded'));
+    expect(runs.map((run) => claims.get(run)?.length)).toEqual(runs.map(() => 1));
+    expect([...claims.values()].flat().every((worker) => workers.has(worker))).toBe(true);
+  });
+
+  test('refuse the late write of a worker whose lease was reaped and claimed by another', async () => {
+    const [run] = await startRuns(await seedProject('race-lapsed'), 1);
+    if (run === undefined) throw new Error('no run');
+    const loser = await seedWorker();
+    const claimed = await transaction(current().database, async (open) =>
+      ok(
+        await claimRuns(open, {
+          workerId: loser,
+          free: 1,
+          after: null,
+          workflows: [workflow()],
+          release,
+        }),
+      ),
+    );
+    const fence = claimed.ok
+      ? claimed.value.find((entry) => entry.fence.runId === run)?.fence
+      : undefined;
+    if (fence === undefined) throw new Error('the losing worker did not claim the run');
+    await current()
+      .database.updateTable('leases')
+      .set({ expires_at: new Date(Date.now() - 1_000) })
+      .where('subject_id', '=', run)
+      .execute();
+    const reaped = await reap(current().database, { release, limit: 50, random: () => 0 });
+    await current()
+      .database.updateTable('runs')
+      .set({ ready_at: new Date() })
+      .where('id', '=', run)
+      .execute();
+    const controller = new AbortController();
+    const winner = await engineOn(current().database, controller.signal);
+    const statuses = await settled([run], 20_000);
+    controller.abort();
+    await winner.stopped;
+    const late = await transaction(current().database, (open) =>
+      commit(open, {
+        runId: run,
+        actor: { kind: 'holder', fence },
+        release,
+        run: { from: 'claimed', to: 'running' },
+        event: { type: 'run_started', data: {} },
+      }),
+    );
+    expect(reaped).toMatchObject({ ok: true, value: { reaped: 1 } });
+    expect(statuses).toEqual(['succeeded']);
+    expect((await claimsOf([run])).get(run)).toEqual([loser, winner.workerId]);
+    expect(late).toMatchObject({ ok: false, error: { code: 'error_run_moved' } });
+  });
+});
+
+describe('beat', () => {
+  const past = new Date('2026-01-01T00:00:00Z');
+
+  /**
+   * Reads a worker's heartbeat.
+   * @param worker The worker.
+   * @returns Its heartbeat_at.
+   */
+  async function heartbeatOf(worker: WorkerId): Promise<Date> {
+    const row = await current()
+      .database.selectFrom('workers')
+      .select('heartbeat_at')
+      .where('id', '=', worker)
+      .executeTakeFirstOrThrow();
+    return row.heartbeat_at;
+  }
+
+  test('stamps the worker row while every pass is healthy, and leaves it while one lags', async () => {
+    const [healthy, lagging] = [await seedWorker(), await seedWorker()];
+    await current()
+      .database.updateTable('workers')
+      .set({ heartbeat_at: past })
+      .where('id', 'in', [healthy, lagging])
+      .execute();
+    const lines: string[] = [];
+    const logger = createLogger((line) => {
+      lines.push(line);
+    });
+    await beat(current().database, { workerId: healthy, lagging: () => [] }, logger);
+    await beat(current().database, { workerId: lagging, lagging: () => ['claim'] }, logger);
+    expect((await heartbeatOf(healthy)).getTime()).toBeGreaterThan(past.getTime());
+    expect(await heartbeatOf(lagging)).toEqual(past);
+    expect(
+      lines.map((line) => z.object({ message: z.string() }).parse(JSON.parse(line)).message),
+    ).toEqual(['heartbeat', 'heartbeat']);
+  });
+
+  test('logs a stamp the database refused, with its code', async () => {
+    const worker = await seedWorker();
+    const broken = current().database.withPlugin({
+      transformQuery: () => {
+        throw new Error('Connection terminated unexpectedly');
+      },
+      transformResult: async (args) => args.result,
+    });
+    const lines: string[] = [];
+    await beat(
+      broken,
+      { workerId: worker, lagging: () => [] },
+      createLogger((line) => {
+        lines.push(line);
+      }),
+    );
+    const logged = lines.map((line) =>
+      z.object({ message: z.string(), code: z.string().optional() }).parse(JSON.parse(line)),
+    );
+    expect(logged.at(-1)).toMatchObject({
+      message: 'heartbeat not stamped',
+      code: 'error_database_unavailable',
+    });
+  });
+});
+
+describe('startDaemonEngine', () => {
+  test('migrates, syncs the projects and their feeds, starts healthy and stops', async () => {
+    await seedProject('fed');
+    const root = mkdtempSync(join(tmpdir(), 'edgar-workspace-'));
+    const fed = ProjectFile.parse({
+      project: { name: 'fed' },
+      repositories: [{ url: 'https://example.com/fed' }],
+      feeders: [{ mount: 'cards', workflow: 'card.to-pr' }],
+    });
+    const unknown = ProjectFile.parse({ ...fed, project: { name: 'unseeded' } });
+    const workspace: Workspace = {
+      root,
+      file: WorkspaceFile.parse({ workspace: { name: 'team' } }),
+      projects: [
+        { folder: join(root, 'projects/fed'), file: fed },
+        { folder: join(root, 'projects/unseeded'), file: unknown },
+      ],
+    };
+    const lines: string[] = [];
+    const logger = createLogger((line) => {
+      lines.push(line);
+    });
+    const fatal = (thrown: unknown): void => {
+      throw new Error('a timer failed', { cause: thrown });
+    };
+    const admin = new SQL(current().url);
+    await admin.unsafe('ALTER ROLE edgar_application WITH NOLOGIN PASSWORD NULL');
+    await admin.close();
+    const application = new URL(current().url);
+    application.username = 'edgar_application';
+    application.password = 'edgar_application';
+    const started = await startDaemonEngine(
+      workspace,
+      { EDGAR_DATABASE_URL: current().url, EDGAR_APPLICATION_DATABASE_URL: application.toString() },
+      release,
+      {
+        logger,
+        fatal,
+        load: async () => ok([]),
+      },
+    );
+    if (!started.ok) throw new Error('the engine did not start', { cause: started.error });
+    const check = started.value.check();
+    await started.value.stop();
+    rmSync(root, { recursive: true, force: true });
+    const feeds = await current()
+      .database.selectFrom('feeds')
+      .select(['name', 'extension'])
+      .where('archived_at', 'is', null)
+      .execute();
+    const messages = lines.map((line) =>
+      z.object({ message: z.string() }).passthrough().parse(JSON.parse(line)),
+    );
+    expect(check.status).toBe('pass');
+    expect(feeds).toEqual([
+      { name: 'cards', extension: 'cards' },
+      { name: 'cards', extension: 'cards' },
+    ]);
+    expect(messages.find((entry) => entry.message === 'projects synced')).toMatchObject({
+      active: ['fed', 'unseeded'],
+    });
+    expect(messages.map((entry) => entry.message)).not.toContain('feeders skipped');
+    expect(messages.map((entry) => entry.message)).toContain('engine started');
+  });
+});
+
+/**
+ * Builds a claimed outbox message for one subscriber.
+ * @param subscriber Who it goes to.
+ * @returns The message.
+ */
+function messageTo(subscriber: string): OutboxMessage {
+  return {
+    id: '019ac8a0-0000-7000-8000-0000000000aa',
+    subscriber,
+    runId: null,
+    dedupeKey: 'notice-1',
+    payload: {},
+    attempts: 1,
+    maxAttempts: 5,
+    lease: { epoch: 1, tokenHash: Buffer.alloc(32) },
+  };
+}
+
+describe('deliveryOf', () => {
+  test('skips a notice when no notifier is mounted, and refuses a subscriber nobody serves', async () => {
+    const deliver = deliveryOf(current().database, undefined);
+    const signal = new AbortController().signal;
+    expect(await deliver(messageTo(notifierSubscriber), signal)).toEqual(ok('skipped'));
+    expect(await deliver(messageTo('nobody'), signal)).toMatchObject({ ok: false });
+  });
+});

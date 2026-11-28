@@ -1,0 +1,594 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import {
+  err,
+  feedPosition,
+  microUsd,
+  ok,
+  untrusted,
+  upstreamId,
+  type FeedItem,
+  type Feeder,
+  type PollPage,
+  type ProjectId,
+  type ProviderError,
+  type Result,
+} from '@edgar/core';
+import { transaction } from '@edgar/database';
+import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
+import { sql } from 'kysely';
+import { pollFeed, type PollOptions } from '../../src/feeds/poll';
+import type { Routing } from '../../src/feeds/routes';
+import { syncFeeds } from '../../src/feeds/sync';
+import { release, seedProject, testWorkflow } from '../seed';
+
+const fresh: { current?: FreshDatabase } = {};
+
+const nul = String.fromCodePoint(0);
+
+/**
+ * The test database, once beforeAll made it.
+ * @returns The fresh database.
+ */
+function database(): FreshDatabase['database'] {
+  if (fresh.current === undefined) throw new Error('beforeAll did not run');
+  return fresh.current.database;
+}
+
+beforeAll(async () => {
+  fresh.current = await freshDatabase();
+});
+
+afterAll(async () => {
+  await fresh.current?.drop();
+});
+
+/**
+ * Builds a feed item.
+ * @param id The upstream id.
+ * @param overrides The fields that differ from a team card.
+ * @returns The item.
+ */
+function card(id: string, overrides: Partial<FeedItem> = {}): FeedItem {
+  return {
+    upstreamId: upstreamId.parse(id),
+    version: '2099-01-01T00:00:00.000Z',
+    author: { id: 'author-team', email: 'team@example.com' },
+    title: untrusted(`Card ${id}`),
+    body: untrusted('Please fix it.'),
+    labels: ['bug'],
+    url: `https://tracker.example.com/${id}`,
+    state: 'open',
+    ...overrides,
+  };
+}
+
+/**
+ * Builds a page.
+ * @param items The items.
+ * @param next Where the next poll resumes.
+ * @param complete Whether the feeder is caught up.
+ * @returns The page.
+ */
+function page(items: readonly FeedItem[], next: string, complete: boolean = true): PollPage {
+  return { items, next: feedPosition.parse(next), complete };
+}
+
+/**
+ * A feeder that answers each call with the next answer, repeating the last.
+ * @param answers The answers in order.
+ * @returns The feeder and the positions it was asked for.
+ */
+function feeder(answers: readonly Result<PollPage, ProviderError>[]): {
+  readonly feeder: Feeder;
+  readonly asked: (string | null)[];
+} {
+  const asked: (string | null)[] = [];
+  return {
+    asked,
+    feeder: {
+      poll: async (position) => {
+        asked.push(position);
+        const answer = answers[Math.min(asked.length - 1, answers.length - 1)];
+        if (answer === undefined) throw new Error('the fake feeder has no answer');
+        return answer;
+      },
+    },
+  };
+}
+
+const rateLimited: ProviderError = {
+  code: 'error_tracker_rate_limited',
+  kind: 'rate_limited',
+  message: 'The tracker asked to slow down.',
+  fix: 'Wait for the limit to reset.',
+  retry: 'temporary',
+  progress: 'refused',
+  provider: 'tracker',
+  operation: 'poll',
+  vendorCode: 'RATELIMITED',
+  target: undefined,
+  cause: undefined,
+};
+
+/**
+ * The options of one tick over one fake feeder.
+ * @param source The feeder.
+ * @param maxPages The page bound.
+ * @returns The options.
+ */
+function options(source: Feeder, maxPages: number = 5): PollOptions {
+  return {
+    feeders: new Map([['cards', { feeder: source, kind: 'cards' }]]),
+    workflows: [testWorkflow()],
+    access: {
+      grants: [{ email: 'team@example.com', role: 'operator' }],
+      bots: ['edgar@example.com'],
+    },
+    release,
+    budget: microUsd.parse(1_000_000),
+    deadlineSeconds: 3600,
+    timeoutSeconds: 5,
+    maxPages,
+    signal: new AbortController().signal,
+  };
+}
+
+/**
+ * Creates one project with one feed; the sync archives the feeds of earlier tests, so only this one can be claimed.
+ * @returns The project id.
+ */
+async function oneFeed(): Promise<ProjectId> {
+  const project = await seedProject(database());
+  const feeders = [
+    { mount: 'cards', name: 'cards', poll_seconds: 60, workflow: 'test.flow', tracker: 'none' },
+  ];
+  const synced = await transaction(database(), async (open) =>
+    ok(await syncFeeds(open, [{ projectId: project, feeders }])),
+  );
+  if (!synced.ok) throw new Error('the sync failed', { cause: synced.error });
+  return project;
+}
+
+/**
+ * Makes the project's feed due now.
+ * @param project The project.
+ * @returns Once it is due.
+ */
+async function due(project: ProjectId): Promise<void> {
+  await sql`UPDATE cursors SET due_at = now() - interval '1 second' FROM feeds WHERE feeds.id = cursors.feed_id AND feeds.project_id = ${project} AND feeds.archived_at IS NULL`.execute(
+    database(),
+  );
+}
+
+/**
+ * Reads what a project's feed stored: its cursor, its items, and the runs it started.
+ * @param project The project.
+ * @returns The cursor, the item ids with their trust, and the runs' trigger keys and settings.
+ */
+async function storedFor(project: ProjectId) {
+  const cursor = await database()
+    .selectFrom('cursors')
+    .innerJoin('feeds', 'feeds.id', 'cursors.feed_id')
+    .select([
+      'cursors.position',
+      'cursors.version',
+      'cursors.failures',
+      'cursors.last_failure',
+      'cursors.due_at',
+    ])
+    .where('feeds.project_id', '=', project)
+    .where('feeds.archived_at', 'is', null)
+    .executeTakeFirstOrThrow();
+  const items = await database()
+    .selectFrom('feed_items')
+    .innerJoin('feeds', 'feeds.id', 'feed_items.feed_id')
+    .select([
+      'feed_items.upstream_id',
+      'feed_items.upstream_version',
+      'feed_items.trust',
+      'feed_items.run_id',
+      'feed_items.body',
+    ])
+    .where('feeds.project_id', '=', project)
+    .orderBy('feed_items.upstream_id')
+    .orderBy('feed_items.upstream_version')
+    .execute();
+  const runs = await database()
+    .selectFrom('runs')
+    .select(['id', 'trigger_key', 'settings', 'input', 'title'])
+    .where('project_id', '=', project)
+    .orderBy('trigger_key')
+    .execute();
+  return { cursor, items, runs };
+}
+
+describe('pollFeed', () => {
+  test('stores a page, starts a run per new item and moves the cursor, all in one commit', async () => {
+    const project = await oneFeed();
+    const source = feeder([
+      ok(
+        page(
+          [card('c-1'), card('c-2', { author: { id: 'stranger', email: 'x@example.com' } })],
+          'p-1',
+        ),
+      ),
+    ]);
+    const tally = await pollFeed(database(), options(source.feeder));
+    const stored = await storedFor(project);
+    expect(tally).toEqual(
+      ok({ feed: 'cards', pages: 1, stored: 2, started: 2, outcome: 'caught_up' }),
+    );
+    expect(source.asked).toEqual([null]);
+    expect(stored.cursor).toMatchObject({ position: 'p-1', version: 2, failures: 0 });
+    expect(stored.runs.map((run) => [run.trigger_key, run.settings, run.title])).toEqual([
+      ['cards:c-1', { mode: 'feeder_team', feed: 'cards', tracker: 'none' }, 'Card c-1'],
+      ['cards:c-2', { mode: 'feeder_outside', feed: 'cards', tracker: 'none' }, 'Card c-2'],
+    ]);
+    expect(stored.runs[0]?.input).toMatchObject({
+      trust: 'team',
+      item: { upstreamId: 'c-1', body: 'Please fix it.' },
+    });
+    expect(stored.items.map((item) => [item.upstream_id, item.trust, item.run_id])).toEqual(
+      stored.runs.map((run, index) => [`c-${index + 1}`, index === 0 ? 'team' : 'outside', run.id]),
+    );
+  });
+
+  test('creates nothing new from a replayed page, and links a new version to the run it already started', async () => {
+    const project = await oneFeed();
+    const first = page([card('c-1')], 'p-1');
+    const replayed = page(
+      [card('c-1'), card('c-1', { version: '2099-01-02T00:00:00.000Z' })],
+      'p-1',
+    );
+    await pollFeed(database(), options(feeder([ok(first)]).feeder));
+    await due(project);
+    const again = await pollFeed(database(), options(feeder([ok(replayed)]).feeder));
+    const stored = await storedFor(project);
+    expect(again).toEqual(
+      ok({ feed: 'cards', pages: 1, stored: 1, started: 0, outcome: 'caught_up' }),
+    );
+    expect(stored.runs.map((run) => run.trigger_key)).toEqual(['cards:c-1']);
+    expect(stored.items.map((item) => [item.upstream_version, item.run_id])).toEqual([
+      ['2099-01-01T00:00:00.000Z', stored.runs[0]?.id ?? null],
+      ['2099-01-02T00:00:00.000Z', stored.runs[0]?.id ?? null],
+    ]);
+  });
+
+  test('drops Edgar own items and items that carry its marker, and clips a long body to its byte limit', async () => {
+    const project = await oneFeed();
+    const items = [
+      card('c-1', { author: { id: 'bot', email: 'edgar@example.com' } }),
+      card('c-2', { body: untrusted('Answered.\n<!-- edgar:op=abc -->') }),
+      card('c-3', { body: untrusted('é'.repeat(40_000)) }),
+    ];
+    const tally = await pollFeed(database(), options(feeder([ok(page(items, 'p-1'))]).feeder));
+    const stored = await storedFor(project);
+    expect(tally).toMatchObject({ ok: true, value: { stored: 1, started: 1 } });
+    expect(stored.items.map((item) => [item.upstream_id, Buffer.byteLength(item.body)])).toEqual([
+      ['c-3', 65_536],
+    ]);
+  });
+
+  test('records a provider failure and backs off without moving the cursor', async () => {
+    const project = await oneFeed();
+    const tally = await pollFeed(database(), options(feeder([err(rateLimited)]).feeder));
+    const stored = await storedFor(project);
+    expect(tally).toEqual(
+      ok({ feed: 'cards', pages: 0, stored: 0, started: 0, outcome: 'failed' }),
+    );
+    expect(stored.cursor).toMatchObject({
+      position: null,
+      version: 1,
+      failures: 1,
+      last_failure: {
+        code: 'error_tracker_rate_limited',
+        kind: 'rate_limited',
+        retry: 'temporary',
+        progress: 'refused',
+      },
+    });
+    expect(stored.cursor.due_at.getTime()).toBeGreaterThan(Date.now() + 100_000);
+    expect(stored.runs).toEqual([]);
+  });
+
+  test('skips an item that breaks a column limit, records it on the cursor, and commits the rest of the page', async () => {
+    const project = await oneFeed();
+    const items = [
+      card('c-1'),
+      card('c-2', { author: { id: 'a'.repeat(301), email: undefined } }),
+      card('c-3', { version: '9'.repeat(301) }),
+      card('c-4', { author: { id: `author${nul}team`, email: undefined } }),
+    ];
+    const tally = await pollFeed(database(), options(feeder([ok(page(items, 'p-1'))]).feeder));
+    const stored = await storedFor(project);
+    expect(tally).toEqual(
+      ok({ feed: 'cards', pages: 1, stored: 1, started: 1, outcome: 'caught_up' }),
+    );
+    expect(stored.cursor).toMatchObject({
+      position: 'p-1',
+      version: 2,
+      failures: 0,
+      last_failure: {
+        code: 'error_feed_item_invalid',
+        kind: 'invalid',
+        retry: 'permanent',
+        progress: 'refused',
+      },
+    });
+    expect(stored.items.map((item) => item.upstream_id)).toEqual(['c-1']);
+  });
+
+  test('strips the NUL character Postgres refuses from the title, body and labels', async () => {
+    const project = await oneFeed();
+    const item = card('c-1', {
+      title: untrusted(`Card${nul} c-1`),
+      body: untrusted(`Please${nul} fix it.`),
+      labels: [`b${nul}ug`],
+    });
+    const tally = await pollFeed(database(), options(feeder([ok(page([item], 'p-1'))]).feeder));
+    const stored = await storedFor(project);
+    expect(tally).toMatchObject({ ok: true, value: { stored: 1, started: 1 } });
+    expect(stored.runs.map((run) => [run.title, run.input])).toMatchObject([
+      ['Card c-1', { item: { title: 'Card c-1', body: 'Please fix it.', labels: ['bug'] } }],
+    ]);
+  });
+
+  test('stores but starts no run for a closed item or one last changed before the feed existed', async () => {
+    const project = await oneFeed();
+    const items = [
+      card('c-1', { state: 'closed' }),
+      card('c-2', { version: '2001-01-01T00:00:00.000Z' }),
+      card('c-3', { state: 'merged' }),
+    ];
+    const tally = await pollFeed(database(), options(feeder([ok(page(items, 'p-1'))]).feeder));
+    const stored = await storedFor(project);
+    expect(tally).toEqual(
+      ok({ feed: 'cards', pages: 1, stored: 3, started: 0, outcome: 'caught_up' }),
+    );
+    expect({ runs: stored.runs, linked: stored.items.map((item) => item.run_id) }).toEqual({
+      runs: [],
+      linked: [null, null, null],
+    });
+  });
+
+  test('starts no second run for an item after its feeder is renamed', async () => {
+    const project = await oneFeed();
+    await pollFeed(database(), options(feeder([ok(page([card('c-1')], 'p-1'))]).feeder));
+    const renamed = [
+      {
+        mount: 'cards',
+        name: 'team-cards',
+        poll_seconds: 60,
+        workflow: 'test.flow',
+        tracker: 'none',
+      },
+    ];
+    await transaction(database(), async (open) =>
+      ok(await syncFeeds(open, [{ projectId: project, feeders: renamed }])),
+    );
+    const again = await pollFeed(
+      database(),
+      options(feeder([ok(page([card('c-1')], 'p-1'))]).feeder),
+    );
+    const stored = await storedFor(project);
+    expect(again).toEqual(
+      ok({ feed: 'team-cards', pages: 1, stored: 1, started: 0, outcome: 'caught_up' }),
+    );
+    expect(stored.runs.map((run) => run.trigger_key)).toEqual(['cards:c-1']);
+  });
+
+  test('keeps the feed leased for the whole tick, so a second poller cannot claim it between pages', async () => {
+    await oneFeed();
+    const between = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const paging: Feeder = {
+      poll: async (position) => {
+        if (position === null) return ok(page([card('c-1')], 'p-1', false));
+        between.resolve();
+        await resume.promise;
+        return ok(page([card('c-2')], 'p-2'));
+      },
+    };
+    const first = pollFeed(database(), options(paging));
+    await between.promise;
+    const rival = await pollFeed(database(), options(feeder([ok(page([], 'p-9'))]).feeder));
+    resume.resolve();
+    expect({ rival, first: await first }).toEqual({
+      rival: ok(undefined),
+      first: ok({ feed: 'cards', pages: 2, stored: 2, started: 2, outcome: 'caught_up' }),
+    });
+  });
+
+  test('lets the poller that loses the cursor race write no runs', async () => {
+    const project = await oneFeed();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const slow: Feeder = {
+      poll: async () => {
+        entered.resolve();
+        await release.promise;
+        return ok(page([card('a-1')], 'p-a'));
+      },
+    };
+    const losing = pollFeed(database(), options(slow));
+    await entered.promise;
+    await due(project);
+    const winner = await pollFeed(
+      database(),
+      options(feeder([ok(page([card('b-1')], 'p-b'))]).feeder),
+    );
+    release.resolve();
+    const loser = await losing;
+    const stored = await storedFor(project);
+    expect({ winner, loser }).toEqual({
+      winner: ok({ feed: 'cards', pages: 1, stored: 1, started: 1, outcome: 'caught_up' }),
+      loser: ok({ feed: 'cards', pages: 0, stored: 0, started: 0, outcome: 'lost' }),
+    });
+    expect(stored.cursor).toMatchObject({ position: 'p-b', version: 2 });
+    expect(stored.runs.map((run) => run.trigger_key)).toEqual(['cards:b-1']);
+    expect(stored.items.map((item) => item.upstream_id)).toEqual(['b-1']);
+  });
+
+  test('pages on to its page bound and is due again at once, and stops on a repeated cursor', async () => {
+    const bounded = await oneFeed();
+    const endless = feeder([
+      ok(page([card('c-1')], 'p-1', false)),
+      ok(page([card('c-2')], 'p-2', false)),
+      ok(page([card('c-3')], 'p-3', false)),
+    ]);
+    const paged = await pollFeed(database(), options(endless.feeder, 2));
+    const afterBound = await storedFor(bounded);
+    await oneFeed();
+    const repeating = feeder([ok(page([card('c-1')], 'p-1', false))]);
+    const repeated = await pollFeed(database(), options(repeating.feeder));
+    expect(paged).toEqual(ok({ feed: 'cards', pages: 2, stored: 2, started: 2, outcome: 'more' }));
+    expect(endless.asked).toEqual([null, 'p-1']);
+    expect(afterBound.cursor.due_at.getTime()).toBeLessThanOrEqual(Date.now() + 1000);
+    expect(repeated).toEqual(
+      ok({ feed: 'cards', pages: 2, stored: 1, started: 1, outcome: 'caught_up' }),
+    );
+    expect(repeating.asked).toEqual([null, 'p-1']);
+  });
+
+  test('claims nothing when no feed is due', async () => {
+    await oneFeed();
+    await database()
+      .updateTable('cursors')
+      .set({ due_at: sql<Date>`now() + interval '1 day'` })
+      .execute();
+    expect(await pollFeed(database(), options(feeder([ok(page([], 'p-1'))]).feeder))).toEqual(
+      ok(undefined),
+    );
+  });
+});
+
+/** Two projects that share the mount cards, with their slugs. */
+interface Shared {
+  readonly first: ProjectId;
+  readonly second: ProjectId;
+  readonly slugs: readonly [string, string];
+}
+
+/**
+ * Creates two projects that both read the mount cards; the sync archives the feeds of earlier tests.
+ * @returns The projects and their slugs.
+ */
+async function sharedFeeds(): Promise<Shared> {
+  const first = await seedProject(database());
+  const second = await seedProject(database());
+  const feeders = [
+    { mount: 'cards', name: 'cards', poll_seconds: 60, workflow: 'test.flow', tracker: 'none' },
+  ];
+  const synced = await transaction(database(), async (open) =>
+    ok(
+      await syncFeeds(open, [
+        { projectId: first, feeders },
+        { projectId: second, feeders },
+      ]),
+    ),
+  );
+  if (!synced.ok) throw new Error('the sync failed', { cause: synced.error });
+  const rows = await database()
+    .selectFrom('projects')
+    .select(['id', 'slug'])
+    .where('id', 'in', [first, second])
+    .execute();
+  const slugOf = (id: ProjectId) => rows.find((row) => row.id === id)?.slug ?? 'missing';
+  return { first, second, slugs: [slugOf(first), slugOf(second)] };
+}
+
+/**
+ * The routing of the shared mount.
+ * @param shared The two projects.
+ * @param defaultProject The default project's slug, if any.
+ * @returns The routes by mount.
+ */
+function routesFor(shared: Shared, defaultProject?: string): ReadonlyMap<string, Routing> {
+  const [one, two] = shared.slugs;
+  const projects = [
+    { name: one, names: [one] },
+    { name: two, names: [two] },
+  ];
+  return new Map([
+    ['cards', defaultProject === undefined ? { projects } : { projects, defaultProject }],
+  ]);
+}
+
+/**
+ * Polls both feeds of the shared mount once each, both due now.
+ * @param shared The two projects.
+ * @param items The page both feeds read.
+ * @param routes The routing.
+ * @returns The two tallies.
+ */
+async function pollBoth(
+  shared: Shared,
+  items: readonly FeedItem[],
+  routes: ReadonlyMap<string, Routing>,
+) {
+  await due(shared.first);
+  await due(shared.second);
+  const source = feeder([ok(page(items, crypto.randomUUID()))]).feeder;
+  const tick = { ...options(source), routes };
+  return [await pollFeed(database(), tick), await pollFeed(database(), tick)];
+}
+
+/**
+ * The trigger keys of a project's runs.
+ * @param project The project.
+ * @returns The keys, sorted.
+ */
+async function keysOf(project: ProjectId): Promise<readonly string[]> {
+  return (await storedFor(project)).runs.map((run) => run.trigger_key);
+}
+
+describe('pollFeed on a mount several projects share', () => {
+  test('starts each item once, in the project a label, the text or the default names', async () => {
+    const shared = await sharedFeeds();
+    const [one, two] = shared.slugs;
+    const items = [
+      card('c-1', { labels: [`svc:${two}`] }),
+      card('c-2', { labels: [], title: untrusted(`${two} is down`) }),
+      card('c-3', { labels: [], title: untrusted('Something fails') }),
+      card('c-4', { labels: [one, two] }),
+    ];
+    const tallies = await pollBoth(shared, items, routesFor(shared, one));
+    expect(await keysOf(shared.first)).toEqual(['cards:c-3', 'cards:c-4']);
+    expect(await keysOf(shared.second)).toEqual(['cards:c-1', 'cards:c-2']);
+    const notes = tallies.flatMap((tally) => (tally.ok ? (tally.value?.routing ?? []) : []));
+    expect(notes).toEqual([{ item: 'c-4', project: one, rule: 'default', conflict: true }]);
+  });
+
+  test('starts no run for an item that routes nowhere, and notes it once from the lead project', async () => {
+    const shared = await sharedFeeds();
+    const [one, two] = shared.slugs;
+    const items = [
+      card('c-1', { labels: [], title: untrusted('Something fails') }),
+      card('c-2', { labels: [one, two] }),
+    ];
+    const tallies = await pollBoth(shared, items, routesFor(shared));
+    expect([...(await keysOf(shared.first)), ...(await keysOf(shared.second))]).toEqual([]);
+    const notes = tallies.flatMap((tally) => (tally.ok ? (tally.value?.routing ?? []) : []));
+    expect(notes).toEqual([
+      { item: 'c-1', project: undefined, rule: 'nowhere' },
+      { item: 'c-2', project: undefined, rule: 'nowhere', conflict: true },
+    ]);
+  });
+
+  test('keeps a card with the project that first ran it when a later version names another', async () => {
+    const shared = await sharedFeeds();
+    const [one, two] = shared.slugs;
+    await pollBoth(shared, [card('c-1', { labels: [two] })], routesFor(shared));
+    const moved = card('c-1', { labels: [one], version: '2099-01-02T00:00:00.000Z' });
+    await pollBoth(shared, [moved], routesFor(shared));
+    expect(await keysOf(shared.first)).toEqual([]);
+    expect(await keysOf(shared.second)).toEqual(['cards:c-1']);
+  });
+
+  test('starts a run in every project without routing, which is why a shared mount needs it', async () => {
+    const shared = await sharedFeeds();
+    await pollBoth(shared, [card('c-1')], new Map());
+    expect(await keysOf(shared.first)).toEqual(['cards:c-1']);
+    expect(await keysOf(shared.second)).toEqual(['cards:c-1']);
+  });
+});

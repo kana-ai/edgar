@@ -1,0 +1,333 @@
+import { Plan, TriageAnswer } from '@edgar/agents';
+import type { OutputOf, TimelineStep } from '@edgar/contracts';
+import { fromThrowing } from '@edgar/core';
+import type { stepRow } from '@edgar/database';
+import { z } from 'zod';
+
+type Step = z.output<typeof stepRow>;
+
+/** What a step produced, as the detail panel shows it. */
+export type Summary = NonNullable<OutputOf<'runsStep'>['summary']>;
+
+type Item = NonNullable<Summary['items']>[number];
+
+/** The tag a timeline row shows after its bar. */
+export type Note = NonNullable<z.output<typeof TimelineStep>['tag']>;
+
+/** What every agent step stores: the model's last reply. */
+const Reply = z.object({ text: z.string() });
+
+const Failure = z.object({ code: z.string(), message: z.string() });
+
+const PlanDecline = z.strictObject({ decline: z.string() });
+
+const ImplementAnswer = z.union([
+  z.strictObject({ test: z.strictObject({ name: z.string(), run: z.string() }).nullable() }),
+  z.strictObject({ replan: z.string() }),
+]);
+
+const ReviewAnswer = z.strictObject({
+  findings: z.array(z.strictObject({ id: z.string(), path: z.string(), summary: z.string() })),
+});
+
+const BounceAnswer = z.strictObject({
+  upheld: z.array(z.string()),
+  dropped: z.array(z.strictObject({ id: z.string(), reason: z.string() })),
+});
+
+const VetAnswer = z.strictObject({
+  untested: z.array(z.strictObject({ what: z.string(), why: z.string() })),
+  risk: z.enum(['low', 'medium', 'high']),
+  riskReason: z.string(),
+  verdict: z.enum(['ship', 'hold']),
+});
+
+/** The base proof's state: the proof, or the refusal it handed on. */
+const Proof = z.union([
+  z.object({ proof: z.enum(['fails_on_base', 'not_a_bug']) }),
+  z.object({ refusal: Failure }),
+]);
+
+/** The checks' state: their outcome, the refusal, or, after `checked` sent it back, the refusals so far. */
+const Checks = z.union([
+  z.object({
+    verify: z.object({
+      verdict: z.enum(['passed', 'no_checks']),
+      checks: z.array(z.object({ name: z.string(), verdict: z.string() })),
+    }),
+  }),
+  z.object({ refusal: Failure }),
+  z.object({ failures: z.array(Failure).min(1) }),
+]);
+
+const Pull = z.object({ pull: z.object({ url: z.string() }) });
+
+/** The CI stage's state: the ready or stop decision, once made. */
+const Ci = z.object({
+  ci: z.object({ ready: z.object({}).nullable(), stopped: z.object({}).nullable() }),
+});
+
+/**
+ * Builds a summary within the wire's limits.
+ * @param lines The sentences, cut to eight of 300 characters.
+ * @param items The list, cut to 50 of 1000 characters.
+ * @returns The summary, with no items key when the list is empty.
+ */
+function said(lines: readonly string[], items: readonly Item[] = []): Summary {
+  const clipped = lines.slice(0, 8).map((line) => line.slice(0, 300));
+  if (items.length === 0) return { lines: clipped };
+  const listed = items.slice(0, 50).map((item) => ({ ...item, text: item.text.slice(0, 1000) }));
+  return { lines: clipped, items: listed };
+}
+
+/** What each triage decision says on the run page. */
+const decided = {
+  work: 'Decided to work on it.',
+  ask: 'Asked a person one question first.',
+  nothing: 'Decided to change nothing.',
+} as const satisfies Record<z.output<typeof TriageAnswer>['decision'], string>;
+
+/**
+ * Reads triage's answer.
+ * shortcut: a run triaged before "ask" and "nothing" existed stored "decline", which no longer parses, so its triage panel shows no summary; add a reading of it only if those runs are still opened.
+ * @param answer The decoded reply.
+ * @returns The decision and its reason, or undefined for another shape.
+ */
+function triageSaid(answer: unknown): Summary | undefined {
+  const parsed = TriageAnswer.safeParse(answer);
+  if (!parsed.success) return undefined;
+  const { decision, reason } = parsed.data;
+  return said([decided[decision], reason]);
+}
+
+/**
+ * Reads the planner's answer.
+ * @param answer The decoded reply.
+ * @returns The title, type and risk, with the paths and tests as items; the reason of a decline; or undefined for another shape.
+ */
+function planSaid(answer: unknown): Summary | undefined {
+  const declined = PlanDecline.safeParse(answer);
+  if (declined.success) return said(['Declined to plan it.', declined.data.decline]);
+  const plan = Plan.safeParse(answer);
+  if (!plan.success) return undefined;
+  const { title, type, risk, riskReason, paths, tests } = plan.data;
+  return said(
+    [title, `Type: ${type}`, `Risk: ${risk}. ${riskReason}`],
+    [
+      ...paths.map((path) => ({ text: `Changes ${path}` })),
+      ...tests.map((test) => ({ text: `Test: ${test}` })),
+    ],
+  );
+}
+
+/**
+ * Reads the implementer's answer.
+ * @param answer The decoded reply.
+ * @returns The test and its command, no test, the reason it sent the plan back, or undefined for another shape.
+ */
+function implementSaid(answer: unknown): Summary | undefined {
+  const parsed = ImplementAnswer.safeParse(answer);
+  if (!parsed.success) return undefined;
+  if ('replan' in parsed.data) return said(['Sent the plan back.', parsed.data.replan]);
+  const { test } = parsed.data;
+  if (test === null) return said(['Named no test.']);
+  return said([`Added the test ${test.name}.`, `Run it with: ${test.run}`]);
+}
+
+/**
+ * Reads the reviewer's answer.
+ * @param answer The decoded reply.
+ * @returns How many findings, each as an item, or undefined for another shape.
+ */
+function reviewSaid(answer: unknown): Summary | undefined {
+  const parsed = ReviewAnswer.safeParse(answer);
+  if (!parsed.success) return undefined;
+  const { findings } = parsed.data;
+  if (findings.length === 0) return said(['Found nothing to fix.']);
+  return said(
+    [`Found ${findings.length} ${findings.length === 1 ? 'finding' : 'findings'}.`],
+    findings.map((finding) => ({ text: `${finding.id} in ${finding.path}: ${finding.summary}` })),
+  );
+}
+
+/**
+ * Reads the bouncer's answer.
+ * @param answer The decoded reply.
+ * @returns The upheld findings in the bad tone and the dropped ones muted with their reasons, or undefined for another shape.
+ */
+function bounceSaid(answer: unknown): Summary | undefined {
+  const parsed = BounceAnswer.safeParse(answer);
+  if (!parsed.success) return undefined;
+  const { upheld, dropped } = parsed.data;
+  return said(
+    [`Upheld ${upheld.length}, dropped ${dropped.length}.`],
+    [
+      ...upheld.map((id): Item => ({ text: `${id} upheld`, tone: 'bad' })),
+      ...dropped.map((entry): Item => ({
+        text: `${entry.id} dropped: ${entry.reason}`,
+        tone: 'muted',
+      })),
+    ],
+  );
+}
+
+/**
+ * Reads the verifier's answer.
+ * @param answer The decoded reply.
+ * @returns The verdict, the risk and what no check proved, or undefined for another shape.
+ */
+function vetSaid(answer: unknown): Summary | undefined {
+  const parsed = VetAnswer.safeParse(answer);
+  if (!parsed.success) return undefined;
+  const { verdict, risk, riskReason, untested } = parsed.data;
+  const lines = [
+    verdict === 'ship' ? 'Cleared it for a pull request.' : 'Held it for a person to release.',
+    `Risk: ${risk}. ${riskReason}`,
+  ];
+  if (untested.length > 0) lines.push('Not proved by any check:');
+  return said(
+    lines,
+    untested.map((entry) => ({ text: `${entry.what}: ${entry.why}` })),
+  );
+}
+
+/**
+ * Reads the state verify and checked store.
+ * @param output The stored output.
+ * @returns Each check with its verdict, that the project lists none, or the refusal; undefined for another shape.
+ */
+function checksSaid(output: unknown): Summary | undefined {
+  const parsed = Checks.safeParse(output);
+  if (!parsed.success) return undefined;
+  const state = parsed.data;
+  if ('refusal' in state) return said([state.refusal.message]);
+  if ('failures' in state)
+    return said(['The checks refused the change.', state.failures.at(-1)?.message ?? '']);
+  const { verdict, checks } = state.verify;
+  if (verdict === 'no_checks') return said(['This project lists no checks.']);
+  return said(
+    [`Ran ${checks.length} ${checks.length === 1 ? 'check' : 'checks'}.`],
+    checks.map((check): Item => ({
+      text: `${check.name}: ${check.verdict}`,
+      tone: check.verdict === 'passed' ? 'good' : 'bad',
+    })),
+  );
+}
+
+/**
+ * Reads a state that carries the pull request.
+ * @param output The stored output.
+ * @returns Its link, or undefined for another shape.
+ */
+function pullSaid(output: unknown): Summary | undefined {
+  const parsed = Pull.safeParse(output);
+  return parsed.success ? said([`Pull request: ${parsed.data.pull.url}`]) : undefined;
+}
+
+/** The agent steps whose reply reads as a summary, by step name. */
+const agentReaders: ReadonlyMap<string, (answer: unknown) => Summary | undefined> = new Map([
+  ['triage', triageSaid],
+  ['plan', planSaid],
+  ['implement', implementSaid],
+  ['review', reviewSaid],
+  ['bounce', bounceSaid],
+  ['vet', vetSaid],
+]);
+
+/** The other steps whose stored state reads as a summary, by step name. */
+const stateReaders: ReadonlyMap<string, (output: unknown) => Summary | undefined> = new Map([
+  ['verify', checksSaid],
+  ['checked', checksSaid],
+  ['draft', pullSaid],
+  ['opened', pullSaid],
+]);
+
+/**
+ * Says what a step produced in plain sentences, read from its stored output, as v1's history did.
+ * @param step The step.
+ * @returns The summary, or undefined for a step with none or an output that does not read as one.
+ */
+export function summaryOf(step: Step): Summary | undefined {
+  const agent = agentReaders.get(step.name);
+  if (agent === undefined) return stateReaders.get(step.name)?.(step.output);
+  const reply = Reply.safeParse(step.output);
+  if (!reply.success) return undefined;
+  const json = fromThrowing(
+    (): unknown => JSON.parse(reply.data.text),
+    () => undefined,
+  );
+  return json.ok ? agent(json.value) : undefined;
+}
+
+/**
+ * Tags a base proof that was skipped or refused.
+ * @param step The base step.
+ * @returns The tag, or undefined when the test failed on the base as it should.
+ */
+function baseNote(step: Step): Note | undefined {
+  const parsed = Proof.safeParse(step.output);
+  if (!parsed.success) return undefined;
+  if ('refusal' in parsed.data) return { text: 'Test not proven', tone: 'bad' };
+  return parsed.data.proof === 'not_a_bug'
+    ? { text: 'Skipped: not a bug card', tone: 'muted' }
+    : undefined;
+}
+
+/**
+ * Tags checks that failed, that the project does not set, or that never ran after the base proof refused.
+ * @param step The verify step.
+ * @returns The tag, or undefined when the checks passed.
+ */
+function verifyNote(step: Step): Note | undefined {
+  const parsed = Checks.safeParse(step.output);
+  if (!parsed.success || 'failures' in parsed.data) return undefined;
+  if ('refusal' in parsed.data)
+    return parsed.data.refusal.code === 'error_verify_failed'
+      ? { text: 'Checks failed', tone: 'bad' }
+      : { text: 'Skipped', tone: 'muted' };
+  return parsed.data.verify.verdict === 'no_checks'
+    ? { text: 'No checks set', tone: 'bad' }
+    : undefined;
+}
+
+/**
+ * Tags a CI cycle that only passed the state on, since an earlier cycle had decided.
+ * @param step The CI cycle.
+ * @returns The tag, or undefined for a cycle that looked at CI.
+ */
+function cycleNote(step: Step): Note | undefined {
+  const parsed = Ci.safeParse(step.input);
+  if (!parsed.success) return undefined;
+  const { ready, stopped } = parsed.data.ci;
+  return ready !== null || stopped !== null ? { text: 'Skipped', tone: 'muted' } : undefined;
+}
+
+/**
+ * Tags a ready step that left the pull request a draft, since CI stopped it.
+ * @param step The ready step.
+ * @returns The tag, or undefined when it marked the pull request ready.
+ */
+function readyNote(step: Step): Note | undefined {
+  const parsed = Ci.safeParse(step.output);
+  if (!parsed.success || parsed.data.ci.stopped === null) return undefined;
+  return { text: 'Left as a draft', tone: 'bad' };
+}
+
+/** The steps whose success can hide that they did nothing or refused, by step name. */
+const noteReaders: ReadonlyMap<string, (step: Step) => Note | undefined> = new Map([
+  ['base', baseNote],
+  ['verify', verifyNote],
+  ['ci-1', cycleNote],
+  ['ci-2', cycleNote],
+  ['ci-3', cycleNote],
+  ['ready', readyNote],
+]);
+
+/**
+ * Tags a succeeded step whose output shows it skipped, refused or left something undone, so its tick never claims more than happened.
+ * @param step The step.
+ * @returns The tag, or undefined for none.
+ */
+export function noteOf(step: Step): Note | undefined {
+  return noteReaders.get(step.name)?.(step);
+}

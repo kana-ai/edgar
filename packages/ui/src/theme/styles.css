@@ -1,0 +1,113 @@
+@layer theme, base, components, utilities;
+
+@import 'tailwindcss';
+@import './light.css';
+@import './dark.css';
+
+@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant hover-fine (@media (hover: hover) and (not (any-pointer: coarse)));
+
+@theme {
+  --spacing: 4px;
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --text-label: 10px;
+  --text-label--line-height: 16px;
+  --text-meta: 12px;
+  --text-meta--line-height: 16px;
+  --text-body: 13px;
+  --text-body--line-height: 20px;
+  --text-toast: 14px;
+  --text-toast--line-height: 20px;
+  --text-section: 15px;
+  --text-section--line-height: 24px;
+  --text-title: 24px;
+  --text-title--line-height: 32px;
+
+  --radius-chip: 5px;
+  --radius-control: 7px;
+  --radius-card: 12px;
+  --radius-tray: 16px;
+  --radius-pill: 999px;
+
+  --ease-arrive: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-resize: cubic-bezier(0.32, 0.72, 0.24, 1);
+  --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@theme inline {
+  --color-canvas: var(--edgar-canvas);
+  --color-panel: var(--edgar-panel);
+  --color-ink: var(--edgar-ink);
+  --color-text: var(--edgar-text);
+  --color-muted: var(--edgar-muted);
+  --color-faint: var(--edgar-faint);
+  --color-line: var(--edgar-line);
+  --color-wash: var(--edgar-wash);
+  --color-selected: var(--edgar-selected);
+  --color-hover: var(--edgar-hover);
+  --color-well: var(--edgar-well);
+  --color-focus: var(--edgar-focus);
+  --color-primary: var(--edgar-primary);
+  --color-primary-hover: var(--edgar-primary-hover);
+  --color-on-primary: var(--edgar-on-primary);
+  --color-glass: var(--edgar-glass);
+  --color-scrim: var(--edgar-scrim);
+
+  --color-wait: var(--edgar-wait);
+  --color-wait-soft: var(--edgar-wait-soft);
+  --color-run: var(--edgar-run);
+  --color-run-soft: var(--edgar-run-soft);
+  --color-on-run: var(--edgar-on-run);
+  --color-ok: var(--edgar-ok);
+  --color-ok-soft: var(--edgar-ok-soft);
+  --color-bad: var(--edgar-bad);
+  --color-bad-soft: var(--edgar-bad-soft);
+  --color-on-bad: var(--edgar-on-bad);
+  --color-risk: var(--edgar-risk);
+  --color-risk-soft: var(--edgar-risk-soft);
+
+  --color-rule: var(--edgar-rule);
+  --color-grid: var(--edgar-grid);
+  --color-now: var(--edgar-now);
+  --color-model: var(--edgar-model);
+  --color-model-edge: var(--edgar-model-edge);
+  --color-model-ink: var(--edgar-model-ink);
+  --color-tool: var(--edgar-tool);
+  --color-tool-edge: var(--edgar-tool-edge);
+  --color-tool-ink: var(--edgar-tool-ink);
+  --color-stage: var(--edgar-stage);
+  --color-stage-edge: var(--edgar-stage-edge);
+  --color-add: var(--edgar-add);
+  --color-add-soft: var(--edgar-add-soft);
+  --color-del: var(--edgar-del);
+  --color-del-soft: var(--edgar-del-soft);
+  --color-frame-warning: var(--edgar-frame-warning);
+  --color-frame-error: var(--edgar-frame-error);
+  --color-terminal: var(--edgar-terminal);
+
+  --shadow-card: var(--edgar-shadow-card);
+  --shadow-pop: var(--edgar-shadow-pop);
+  --shadow-toast: var(--edgar-shadow-toast);
+}
+
+@layer base {
+  body {
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-feature-settings: 'cv11', 'ss01';
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* JetBrains Mono would join `!==` and `=>` into one glyph; code shows what was typed. */
+  .font-mono,
+  code,
+  pre,
+  kbd,
+  samp {
+    font-variant-ligatures: none;
+  }
+}

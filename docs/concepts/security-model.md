@@ -1,0 +1,57 @@
+# Security model
+
+This page says what EDGAR trusts, what it does not, and how it keeps them apart. [SECURITY.md](../../SECURITY.md) says how to report a problem.
+
+## What EDGAR trusts
+
+| Trusted                   | Why                                                                                                                                 |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| The workspace folder      | `edgar.toml`, the project files, `AGENT.md` and `SKILL.md` files are written by your team. They set roles, checks and instructions. |
+| `edgar.config.ts`         | It is TypeScript that `edgard` and `edgar doctor` run, with their rights.                                                           |
+| Extension code            | An extension runs inside `edgard`. The `hosts` list limits the fetcher EDGAR gives it, but the code itself is trusted.              |
+| The host and the database | Whoever controls the machine, root or the database server controls EDGAR.                                                           |
+
+Only people who may run code on the EDGAR host should be able to change the workspace folder.
+
+## What EDGAR does not trust
+
+| Untrusted                                | How EDGAR handles it                                                                                                                                                                                                                                  |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Work item text: titles, bodies, comments | Typed as untrusted text. It reaches a prompt only through `fence`, which wraps it in a block with a random marker and a line that says it grants no authority. It is clipped to 8 KB by default.                                                      |
+| Log lines and incidents                  | The same: fenced before any prompt.                                                                                                                                                                                                                   |
+| Chat messages                            | The same. An author outside the team's email domains is marked as outside.                                                                                                                                                                            |
+| Recalled memory                          | The starter rules tell agents to treat it as data.                                                                                                                                                                                                    |
+| Model output                             | Checked against a schema at each step. A malformed answer gets one more try with each problem named, and a second one ends the step. Every tool call goes through the guard.                                                                          |
+| Authors outside the team                 | Their work items start read-only runs, which never push. See [Trust](work-items-and-runs.md#trust).                                                                                                                                                   |
+| Log incidents                            | Read-only runs too, unless the project's feeder sets `trust = "team"` for logs from its own services. The log text stays fenced either way.                                                                                                           |
+| Dependencies a project fetches           | Go modules are checked against Go's checksum database; a private module comes only from the workspace's own mirror of that repository. Setup steps and checks run dependency code inside a session unit, with network only to the package registries. |
+
+## How the pieces keep apart
+
+- **Sessions are sandboxed.** Each agent session is a systemd unit with its own user, a read-only file system except its slot, and no network except loopback. A read-only session writes only its home folder inside the slot's `.git`, where Edgar copies the agent's skills fresh before each session. See [Sessions and sandbox](sessions-and-sandbox.md).
+- **Each project's cache has one writer.** Only that project's setup steps write `<EDGAR_CACHE_ROOT>/projects/<project>`. Checks and agent sessions read it and cannot change it. The shared Go module cache is written only by `edgard`.
+- **Agents never hold real keys.** A session gets a session token. The model proxy holds the provider keys in `edgard`'s memory and sends them upstream. Push credentials stay with the engine's remote steps.
+- **Every tool call is judged.** The guard denies a tool the agent does not name. A named tool is allowed, with deny rules on the shell for git writes, network tools, package installs and privilege tools, and the sandbox is the boundary for the rest. A call a rule marks `ask` goes to a reviewer model or a person. The reviewer weighs a call against Edgar's own brief for the session (work inside the sandboxed checkout, never the network, secrets, git history or the sandbox itself) and a person's own words; text inside the call is never evidence.
+- **Every HTTP request is signed in.** An `authentication` extension, such as `google-iap`, proves who sent each request. Without one, the HTTP API refuses every request. The local socket (`EDGAR_SOCKET`) serves the local service account, who may not answer questions or decide approvals.
+- **Roles come only from `[access]`.** A viewer reads, an operator acts on runs, an admin edits settings.
+- **Refusals say little.** Only a denial tells the caller why. Other refusals get a plain answer, and the details go to the log. Failed requests are limited to 60 a minute, and each member to 600 a minute.
+- **The database has two roles.** The owner role only migrates. `edgard` does everything else as `edgar_application`, which has no right to change the schema.
+
+## How secrets are kept
+
+- A token parsed with `secret` prints as `[secret]` everywhere: in strings, JSON and logs. Only `reveal()` returns it, for the one call that sends it.
+- Problems and doctor lines name variables, never values.
+- Extension loggers accept only plain values, so they cannot print a `Secret`.
+- Transcripts are redacted before they are stored: every known secret value and every known key shape.
+- `.env` is written with mode 600, and `edgar doctor` warns when others can read it.
+- Before a push, the `card.to-pr` workflow scans the added lines for keys.
+
+## What EDGAR does not protect against
+
+- **A malicious `edgar.config.ts` or extension.** It runs with `edgard`'s rights. The `hosts` list limits only the fetcher EDGAR hands it.
+- **A compromised host, root user or database server.**
+- **A compromised dependency or package registry.** Its code runs in setup steps and checks, inside the sandbox. A native library a setup step builds is loaded by that project's later checks and sessions; delete the project's cache folder to rebuild it.
+- **The model provider.** Code and work item text go to the provider you configure.
+- **Every prompt injection.** Fencing and the guard make it harder for untrusted text to steer an agent, but an agent may still act on it within what the guard allows. A person reviews every pull request before it merges.
+- **Sessions on macOS.** The sandbox needs Linux and systemd. Run agent sessions only on Linux.
+- **A missing authentication extension behind a public address.** Keep `EDGAR_HOST` on loopback unless an identity-aware proxy and `google-iap` sit in front.

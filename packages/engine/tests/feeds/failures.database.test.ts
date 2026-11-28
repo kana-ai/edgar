@@ -1,0 +1,166 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { type ProjectId, type RunId } from '@edgar/core';
+import { jsonb } from '@edgar/database';
+import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
+import { sql } from 'kysely';
+import { failureLog } from '../../src/feeds/failures';
+import { seedProject, seedRun, seedStep } from '../seed';
+
+const fresh: { current?: FreshDatabase } = {};
+
+/**
+ * The test database, once beforeEach made it.
+ * @returns The fresh database.
+ */
+function database(): FreshDatabase['database'] {
+  if (fresh.current === undefined) throw new Error('beforeEach did not run');
+  return fresh.current.database;
+}
+
+/** Each test gets its own database: the failure log reads every project's runs, so one test's failures would show in the other's log. */
+beforeEach(async () => {
+  fresh.current = await freshDatabase();
+});
+
+afterEach(async () => {
+  await fresh.current?.drop();
+});
+
+/**
+ * Seeds a run that failed some seconds ago.
+ * @param project The project.
+ * @param facts The trigger key, ticket, failure kind and code, and how many seconds ago it ended.
+ * @returns The run id.
+ */
+async function failedRun(
+  project: ProjectId,
+  facts: {
+    readonly trigger?: string;
+    readonly ticket?: string;
+    readonly kind?: string;
+    readonly code: string;
+    readonly ago: number;
+  },
+): Promise<RunId> {
+  const run = await seedRun(database(), project, facts.trigger);
+  const failure = {
+    code: facts.code,
+    kind: facts.kind ?? 'internal',
+    message: 'it broke',
+    retry: null,
+    progress: null,
+  };
+  await database()
+    .updateTable('runs')
+    .set({
+      status: 'failed',
+      ticket: facts.ticket ?? null,
+      failure: jsonb(failure),
+      finished_at: sql<Date>`now() - make_interval(secs => ${facts.ago})`,
+    })
+    .where('id', '=', run)
+    .execute();
+  return run;
+}
+
+/**
+ * Seeds a feed of a mount holding one item.
+ * @param project The project.
+ * @param mount The feed's mount.
+ * @param upstream The item's upstream id.
+ * @returns Once both rows exist.
+ */
+async function feedItem(project: ProjectId, mount: string, upstream: string): Promise<void> {
+  const feed = await database()
+    .insertInto('feeds')
+    .values({
+      project_id: project,
+      extension: mount,
+      name: mount,
+      settings: jsonb({ workflow: 'card.to-pr', tracker: 'none' }),
+      poll_seconds: 60,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  await database()
+    .insertInto('feed_items')
+    .values({
+      feed_id: feed.id,
+      upstream_id: upstream,
+      upstream_version: '2026-11-28T05:00:00.000Z',
+      author_id: 'logs:edgar-self',
+      trust: 'team',
+      title: 'incident',
+      body: 'incident',
+    })
+    .execute();
+}
+
+const signal = new AbortController().signal;
+
+describe('failureLog', () => {
+  test('reads settled bug-class failures by step and code, and never the runs its own feeds started', async () => {
+    const project = await seedProject(database());
+    const stepped = await failedRun(project, {
+      trigger: 'linear:ENG-1',
+      code: 'error_github_unexpected',
+      ago: 600,
+    });
+    await seedStep(database(), {
+      run_id: stepped,
+      name: 'prepare',
+      kind: 'local',
+      status: 'failed',
+      finished_at: new Date(),
+    });
+    await failedRun(project, { code: 'error_github_unavailable', kind: 'unavailable', ago: 500 });
+    await failedRun(project, {
+      trigger: 'edgar-self:abcd-1',
+      ticket: 'abcd-1',
+      code: 'error_loop',
+      ago: 400,
+    });
+    await failedRun(project, { ticket: 'abcd-1', code: 'error_loop_retry', ago: 300 });
+    await feedItem(project, 'edgar-self', 'abcd-1');
+    const later = await failedRun(project, { code: 'error_workflow_bug', ago: 200 });
+    await failedRun(project, { code: 'error_too_fresh', ago: 5 });
+    const source = failureLog(database(), 'edgar-self');
+    const since = '2000-01-01T00:00:00.000Z';
+    const first = await source.read({ since, limit: 1, maxBytes: 1024, signal });
+    if (!first.ok) throw new Error(first.error.code);
+    expect(first.value.complete).toBe(false);
+    const second = await source.read({
+      cursor: first.value.cursor,
+      limit: 100,
+      maxBytes: 1024,
+      signal,
+    });
+    if (!second.ok) throw new Error(second.error.code);
+    const lines = [...first.value.entries, ...second.value.entries].map((entry) => [
+      entry.service,
+      entry.text.split('\n')[0],
+      entry.labels['run'],
+    ]);
+    expect(lines).toEqual([
+      ['test.flow/prepare', 'error_github_unexpected', stepped],
+      ['test.flow/run', 'error_workflow_bug', later],
+    ]);
+    expect(second.value.complete).toBe(true);
+    expect([...first.value.gaps, ...second.value.gaps]).toEqual([]);
+    const again = await source.read({
+      cursor: second.value.cursor,
+      limit: 100,
+      maxBytes: 1024,
+      signal,
+    });
+    expect(again.ok && again.value.entries).toEqual([]);
+  });
+
+  test('starts a new feed at the newest settled failure, so old failures raise nothing', async () => {
+    const project = await seedProject(database());
+    await failedRun(project, { code: 'error_old_bug', ago: 900 });
+    const source = failureLog(database(), 'edgar-self');
+    const result = await source.read({ cursor: null, limit: 100, maxBytes: 1024, signal });
+    expect(result.ok && result.value.entries).toEqual([]);
+  });
+});

@@ -1,0 +1,100 @@
+import { describe, expect, test } from 'bun:test';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { AUDIT_RUN } from '#ui/screens/fixtures/index';
+import { RunTabs, type RunTabsProps } from '#ui/screens/run/run-tabs';
+import type { RunPage } from '#ui/screens/run/types';
+
+const files = Array.from({ length: 60 }, (_, index) => ({
+  path: `src/file-${index + 1}.ts`,
+  added: 1,
+  removed: 0,
+}));
+
+const RUN: RunPage = {
+  ...AUDIT_RUN,
+  changes: { files, lines: {} },
+  transcript: {
+    turns: [
+      {
+        id: 'turn-1',
+        kind: 'model',
+        who: 'Claude Code',
+        stage: 'implement',
+        text: 'I added the button.',
+        time: '09:45',
+      },
+    ],
+  },
+};
+
+const props = (overrides: Partial<RunTabsProps>): RunTabsProps => ({
+  run: RUN,
+  tab: 'timeline',
+  onTabChange: () => undefined,
+  selectedStep: undefined,
+  onSelectStep: () => undefined,
+  selectedFile: undefined,
+  onSelectFile: () => undefined,
+  onDownloadTranscript: () => undefined,
+  ...overrides,
+});
+
+describe('RunTabs', () => {
+  test('the file list shows 20 files at a time, and Load more shows the rest', () => {
+    render(<RunTabs {...props({ tab: 'changes' })} />);
+    const list = screen.getByRole('list', { name: 'Changed files' });
+    expect(within(list).getAllByRole('button')).toHaveLength(20);
+    expect(screen.getByText('20 of 60 files').tagName).toBe('SPAN');
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    expect(within(list).getAllByRole('button')).toHaveLength(40);
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    expect(within(list).getAllByRole('button')).toHaveLength(60);
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+  });
+
+  test('the Checks tab lists checks not run, and says so when the project lists none', () => {
+    const notRun = [{ id: 'listed-1', name: 'lint', durationSeconds: 0 }];
+    const { unmount } = render(
+      <RunTabs
+        {...props({ tab: 'checks', run: { ...RUN, checks: { failed: [], passed: [], notRun } } })}
+      />,
+    );
+    const group = screen.getByRole('region', { name: 'Not run' });
+    expect(within(group).getByText('lint')).toBeInTheDocument();
+    unmount();
+    render(
+      <RunTabs
+        {...props({
+          tab: 'checks',
+          run: { ...RUN, checks: { failed: [], passed: [], listed: false } },
+        })}
+      />,
+    );
+    expect(screen.getByText('This project lists no checks.')).toBeInTheDocument();
+  });
+
+  test('while later pages load in the background, the log says the rest is coming', () => {
+    render(<RunTabs {...props({ tab: 'transcript', moreTurns: { busy: true } })} />);
+    expect(screen.getByText('Loading the rest of the log').tagName).toBe('P');
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+  });
+
+  test('a complete transcript shows its lines in the log, and Download raw log asks for the file', () => {
+    let downloads = 0;
+    render(
+      <RunTabs
+        {...props({
+          tab: 'transcript',
+          onDownloadTranscript: () => {
+            downloads += 1;
+          },
+        })}
+      />,
+    );
+    const log = screen.getByRole('log', { name: 'Run log' });
+    expect(within(log).getByText('I added the button.')).toBeInTheDocument();
+    expect(screen.queryByText('Loading the rest of the log')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Download raw log' }));
+    expect(downloads).toBe(1);
+  });
+});

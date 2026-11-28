@@ -1,0 +1,28 @@
+[workspace]
+name = "acme"
+projects = ["api"]
+
+[server]
+port = 4100
+
+[access]
+default_role = "none"
+
+[[access.grants]]
+email = "ada@example.com"
+role = "admin"
+
+[[access.grants]]
+email = "grace@example.com"
+role = "operator"
+github_id = 583231
+
+[[access.grants]]
+email = "linus@example.com"
+role = "viewer"
+
+[workers]
+slots = 2
+
+[retention]
+days = 90

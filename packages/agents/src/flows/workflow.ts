@@ -1,0 +1,650 @@
+import type { CallFailure, Problem, Result } from '@edgar/core';
+import {
+  defaultRetryPolicy,
+  defineAgentStep,
+  defineLocalStep,
+  defineRemoteStep,
+  defineWaitStep,
+  defineWorkflow,
+  PullWatch,
+  pullSignal,
+  type AgentStep,
+  type Jump,
+  type LocalContext,
+  type LocalStep,
+  type RemoteStep,
+  type StageCap,
+  type Step,
+  type StepContext,
+  type WaitStep,
+  type Workflow,
+} from '@edgar/engine';
+import { z } from 'zod';
+import { cycled, ended, merged, opened, readied, recycled, watched } from './cycle';
+import {
+  answered,
+  asked,
+  checked,
+  decided,
+  fixed,
+  released,
+  triaged,
+  unblocked,
+  vetted,
+} from './loop';
+import type { CardPorts } from './ports';
+import {
+  bouncePrompt,
+  fixPrompt,
+  implementPrompt,
+  planPrompt,
+  reasked,
+  reviewPrompt,
+  triagePrompt,
+  vetPrompt,
+} from './prompts';
+import {
+  branched,
+  branchFound,
+  commitFound,
+  committed,
+  draftFound,
+  drafted,
+  paced,
+  paceSeconds,
+  repaced,
+} from './push';
+import {
+  AskAnswer,
+  Asking,
+  Bounced,
+  Branched,
+  Committed,
+  Drafted,
+  Findings,
+  Halt,
+  HoldAnswer,
+  Implemented,
+  ParkAnswer,
+  Planned,
+  Proved,
+  PullClosed,
+  Refused,
+  RetryAnswer,
+  Reviewable,
+  Reviewed,
+  RunInput,
+  Seen,
+  Slotted,
+  Triaged,
+  Vetted,
+  type Reask,
+} from './state';
+import {
+  bounced,
+  implemented,
+  judged,
+  planned,
+  proved,
+  Reply,
+  reviewed,
+  seen,
+  slotted,
+  verified,
+} from './steps';
+
+/** The name card.to-pr runs under. */
+export const cardWorkflow = 'card.to-pr';
+
+/**
+ * The claim cap that keeps at most `triage_concurrency` card runs in triage at once: held runs with no step past stage 0, where triage and its question are.
+ * @param limit The most card runs in triage at once.
+ * @returns The stage cap the engine claims under.
+ */
+export function triageCap(limit: number): StageCap {
+  return { workflow: cardWorkflow, below: 1, limit };
+}
+
+/** The agents card.to-pr runs, by role; each names an AGENT.md in the workspace. */
+export const cardAgents = {
+  triage: 'triage',
+  plan: 'planner',
+  implement: 'implementer',
+  review: 'reviewer',
+  bounce: 'bouncer',
+  fix: 'fixer',
+  verify: 'verifier',
+} as const satisfies Record<string, string>;
+
+/** The answer each person wait of card.to-pr reads, by wait step, so an answer is checked before it is kept. */
+export const cardAnswers = {
+  ask: AskAnswer,
+  blocked: RetryAnswer,
+  park: ParkAnswer,
+  hold: HoldAnswer,
+};
+
+/** How long a run waits for a person to merge or close its pull request. */
+export const mergeWaitSeconds = 14 * 24 * 60 * 60;
+
+/**
+ * Builds an agent step whose output is the model's last reply; a reply sent back to it gets its problems after the prompt.
+ * @param name The step name.
+ * @param stage The stage.
+ * @param agent The agent.
+ * @param input The input's schema.
+ * @param prompt Builds the prompt from the input.
+ * @returns The agent step.
+ */
+export function agentStep<I extends { readonly reask?: Reask | undefined }>(
+  name: string,
+  stage: number,
+  agent: string,
+  input: z.ZodType<I>,
+  prompt: (value: I) => string,
+): AgentStep<I, Reply> {
+  return defineAgentStep({
+    name,
+    stage,
+    kind: 'agent',
+    agent,
+    retry: defaultRetryPolicy,
+    input,
+    output: Reply,
+    task: (value) => ({ prompt: reasked(name, value.reask, prompt(value)) }),
+  });
+}
+
+/** How long the steps that ready a checkout or run project checks may take: every setup step or check of a project, each limited to an hour like a CI job, one after another. */
+export const checksSeconds = 4 * 3600;
+
+/**
+ * Builds a remote step whose target dedupes on the call key, or whose effect is a read.
+ * @param name The step name.
+ * @param stage The stage.
+ * @param schemas The input and output schemas.
+ * @param target Names the outside object from the input.
+ * @param call Makes the call.
+ * @param runSeconds How long one call may run, for work that takes minutes; a short call's limit without it.
+ * @returns The remote step.
+ */
+export function idempotent<I, O>(
+  name: string,
+  stage: number,
+  schemas: { readonly input: z.ZodType<I>; readonly output: z.ZodType<O> },
+  target: (input: I) => string,
+  call: (context: StepContext, input: I, signal: AbortSignal) => Promise<Result<O, CallFailure>>,
+  runSeconds?: number,
+): RemoteStep<I, O> {
+  return defineRemoteStep({
+    name,
+    stage,
+    kind: 'remote',
+    delivery: 'idempotent',
+    ...(runSeconds === undefined ? {} : { runSeconds }),
+    retry: defaultRetryPolicy,
+    ...schemas,
+    target,
+    call: (context, input, _key, signal) => call(context, input, signal),
+  });
+}
+
+/**
+ * Builds a local step that reads an agent's reply with the state stored before it; hidden on the timeline, since the agent's row shows what the reply said.
+ * @param name The step name.
+ * @param stage The stage.
+ * @param output The output schema.
+ * @param run Reads the reply.
+ * @param jumps The steps it may jump to.
+ * @returns The local step.
+ */
+export function carry<O, T extends string = never>(
+  name: string,
+  stage: number,
+  output: z.ZodType<O>,
+  run: (context: LocalContext, reply: Reply) => Promise<Result<O | Jump<T, O>, CallFailure>>,
+  jumps: readonly T[] = [],
+): LocalStep<Reply, O, T> {
+  return defineLocalStep({
+    name,
+    stage,
+    kind: 'local',
+    jumps,
+    input: Reply,
+    output,
+    run,
+  });
+}
+
+/**
+ * The steps from the card to the run's checkout: seen, triage, the question triage may ask a person first, plan, slot.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function changeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    defineLocalStep({
+      name: 'seen',
+      stage: 0,
+      kind: 'local',
+      input: RunInput,
+      output: Seen,
+      run: (context, input) => seen(ports, context, input),
+    }),
+    agentStep('triage', 0, cardAgents.triage, Seen, triagePrompt),
+    carry(
+      'triaged',
+      0,
+      z.union([Triaged, Asking, Halt, Seen]),
+      (context, reply) => triaged(ports, context, reply),
+      ['plan', 'ended', 'triage'],
+    ),
+    personWait('ask', 0, Asking, cardAnswers.ask),
+    defineLocalStep({
+      name: 'asked',
+      stage: 0,
+      kind: 'local',
+      show: true,
+      jumps: ['ended'],
+      input: cardAnswers.ask,
+      output: z.union([Triaged, Halt]),
+      run: (context, answer) => asked(ports, context, answer),
+    }),
+    agentStep('plan', 1, cardAgents.plan, Triaged, planPrompt),
+    carry(
+      'planned',
+      1,
+      z.union([Planned, Halt, Triaged]),
+      (context, reply) => planned(ports, context, reply),
+      ['ended', 'plan'],
+    ),
+    idempotent(
+      'slot',
+      2,
+      { input: Planned, output: Slotted },
+      (state) => state.project.repository,
+      (context, state, signal) => slotted(ports, context, state, signal),
+      checksSeconds,
+    ),
+  ];
+}
+
+/**
+ * Implement with its proof on base and verify; a refusal goes back to the implementer until it repeats or the attempts run out, then parks on a person with no limit.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function implementSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  const outcome = z.union([Proved, Refused]);
+  return [
+    agentStep('implement', 3, cardAgents.implement, Slotted, implementPrompt),
+    carry(
+      'implemented',
+      3,
+      z.union([Implemented, Triaged, Halt, Slotted]),
+      (context, reply) => implemented(ports, context, reply),
+      ['plan', 'ended', 'implement'],
+    ),
+    idempotent(
+      'base',
+      3,
+      { input: Implemented, output: outcome },
+      (state) => state.slot.base,
+      (context, state, signal) => proved(ports, context, state, signal),
+      checksSeconds,
+    ),
+    idempotent(
+      'verify',
+      4,
+      { input: outcome, output: z.union([Reviewable, Refused]) },
+      (state) => state.slot.path,
+      (context, state, signal) => verified(ports, context, state, signal),
+      checksSeconds,
+    ),
+    defineLocalStep({
+      name: 'checked',
+      stage: 4,
+      kind: 'local',
+      show: true,
+      jumps: ['review', 'implement'],
+      input: z.union([Reviewable, Refused]),
+      output: z.union([Reviewable, Slotted]),
+      run: (context, state) => checked(ports, context, state),
+    }),
+    personWait('blocked', 4, Slotted, cardAnswers.blocked),
+    defineLocalStep({
+      name: 'unblocked',
+      stage: 4,
+      kind: 'local',
+      jumps: ['implement', 'ended'],
+      input: cardAnswers.blocked,
+      output: z.union([Slotted, Halt]),
+      run: (context, answer) => unblocked(ports, context, answer),
+    }),
+  ];
+}
+
+/**
+ * Builds a wait for a person's answer with no limit, the only way a stuck loop ends.
+ * @param name The step name.
+ * @param stage The stage.
+ * @param input The state the run parks with.
+ * @param output The answer's schema.
+ * @returns The wait step.
+ */
+export function personWait<I, O>(
+  name: string,
+  stage: number,
+  input: z.ZodType<I>,
+  output: z.ZodType<O>,
+): WaitStep<I, O> {
+  return defineWaitStep({
+    name,
+    stage,
+    kind: 'wait',
+    on: 'person',
+    timeoutSeconds: null,
+    input,
+    output,
+  });
+}
+
+/**
+ * One review round: reviewer, bouncer, the round's facts and the decision after them.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function reviewSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    agentStep('review', 5, cardAgents.review, Reviewable, reviewPrompt),
+    carry(
+      'reviewed',
+      5,
+      z.union([Findings, Bounced, Reviewable]),
+      (context, reply) => reviewed(ports, context, reply),
+      ['round', 'review'],
+    ),
+    agentStep('bounce', 5, cardAgents.bounce, Findings, bouncePrompt),
+    carry(
+      'bounced',
+      5,
+      z.union([Bounced, Findings]),
+      (context, reply) => bounced(ports, context, reply),
+      ['bounce'],
+    ),
+    idempotent(
+      'round',
+      5,
+      { input: Bounced, output: Reviewed },
+      (state) => state.slot.path,
+      (context, state, signal) => judged(ports, context, state, signal),
+    ),
+    defineLocalStep({
+      name: 'decided',
+      stage: 5,
+      kind: 'local',
+      show: true,
+      jumps: ['vet', 'park'],
+      input: Reviewed,
+      output: Reviewed,
+      run: (context, state) => decided(ports, context, state),
+    }),
+  ];
+}
+
+/**
+ * The fixer, which jumps back to verify and so to the next review, and the park a stuck loop waits on with no limit.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function fixSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    agentStep('fix', 5, cardAgents.fix, Reviewed, fixPrompt),
+    defineLocalStep({
+      name: 'fixed',
+      stage: 5,
+      kind: 'local',
+      show: true,
+      jumps: ['verify', 'park', 'fix'],
+      input: Reply,
+      output: z.union([Proved, Reviewed]),
+      run: (context, reply) => fixed(ports, context, reply),
+    }),
+    personWait('park', 5, Reviewed, cardAnswers.park),
+    defineLocalStep({
+      name: 'answered',
+      stage: 5,
+      kind: 'local',
+      show: true,
+      jumps: ['fix', 'verify', 'ended'],
+      input: cardAnswers.park,
+      output: z.union([Reviewed, Proved, Halt]),
+      run: (context, answer) => answered(ports, context, answer),
+    }),
+  ];
+}
+
+/**
+ * The verifier, after the checks passed and the review loop ended: ship goes to the branch, hold parks on a person with no limit.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function vetSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    agentStep('vet', 6, cardAgents.verify, Reviewed, vetPrompt),
+    carry(
+      'vetted',
+      6,
+      z.union([Vetted, Reviewed]),
+      (context, reply) => vetted(ports, context, reply),
+      ['branch', 'vet'],
+    ),
+    personWait('hold', 6, Vetted, cardAnswers.hold),
+    defineLocalStep({
+      name: 'released',
+      stage: 6,
+      kind: 'local',
+      show: true,
+      jumps: ['ended'],
+      input: cardAnswers.hold,
+      output: z.union([Vetted, Halt]),
+      run: (context, answer) => released(ports, context, answer),
+    }),
+  ];
+}
+
+/**
+ * The count before the draft: under the pull request limits goes on to the draft; over them waits five minutes and counts again.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function paceSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    defineLocalStep({
+      name: 'pace',
+      stage: 6,
+      kind: 'local',
+      jumps: ['draft', 'ended'],
+      input: Committed,
+      output: z.union([Committed, Halt]),
+      run: (context, state) => paced(ports, context, state),
+    }),
+    defineWaitStep({
+      name: 'pace-wait',
+      stage: 6,
+      kind: 'wait',
+      on: 'time',
+      timeoutSeconds: paceSeconds,
+      input: Committed,
+      output: z.unknown(),
+    }),
+    defineLocalStep({
+      name: 'pace-again',
+      stage: 6,
+      kind: 'local',
+      jumps: ['pace'],
+      input: z.unknown(),
+      output: Committed,
+      run: (context) => repaced(ports, context),
+    }),
+  ];
+}
+
+/**
+ * Branch, commit and draft, each journaled before the call that makes it final and looked up after a lost answer; before the draft, a run over the pull request limit waits and counts again.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function draftSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  const lookup = { kind: 'remote', delivery: 'lookup', retry: defaultRetryPolicy } as const;
+  return [
+    defineRemoteStep({
+      ...lookup,
+      name: 'branch',
+      stage: 6,
+      display: 'commit',
+      input: Vetted,
+      output: Branched,
+      target: (state) => state.project.repository,
+      call: (context, state, _key, signal) => branched(ports, context, state, signal),
+      lookup: (context, _key, signal) => branchFound(ports, context, signal),
+    }),
+    defineRemoteStep({
+      ...lookup,
+      name: 'commit',
+      stage: 6,
+      display: 'commit',
+      input: Branched,
+      output: Committed,
+      target: (state) => state.branch,
+      call: (_context, state, _key, signal) => committed(ports, state, signal),
+      lookup: (context, _key, signal) => commitFound(ports, context, signal),
+    }),
+    ...paceSteps(ports),
+    defineRemoteStep({
+      ...lookup,
+      name: 'draft',
+      stage: 6,
+      input: Committed,
+      output: Drafted,
+      target: (state) => state.branch,
+      call: (_context, state, _key, signal) => drafted(ports, state, signal),
+      lookup: (context, _key, signal) => draftFound(ports, context, signal),
+    }),
+    defineLocalStep({
+      name: 'opened',
+      stage: 6,
+      kind: 'local',
+      show: true,
+      input: Drafted,
+      output: Drafted,
+      run: (context, state) => opened(ports, context, state),
+    }),
+  ];
+}
+
+/**
+ * The CI cycles (each rerun is counted; the third cycle repeats until the reruns `max_repairs` allows are spent or CI decides), ready, and the wait for a person to merge.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  const cycle = (name: string) =>
+    idempotent(
+      name,
+      7,
+      { input: Drafted, output: Drafted },
+      (state) => state.head,
+      (context, state, signal) => cycled(ports, context, state, signal),
+    );
+  return [
+    cycle('ci-1'),
+    cycle('ci-2'),
+    cycle('ci-3'),
+    defineLocalStep({
+      name: 'ci-next',
+      stage: 7,
+      kind: 'local',
+      jumps: ['ci-3'],
+      input: Drafted,
+      output: Drafted,
+      run: async (_context, state) => recycled(state),
+    }),
+    idempotent(
+      'ready',
+      7,
+      { input: Drafted, output: Drafted },
+      (state) => String(state.pull.number),
+      (_context, state, signal) => readied(ports, state, signal),
+    ),
+    defineLocalStep({
+      name: 'watch',
+      stage: 8,
+      kind: 'local',
+      show: true,
+      jumps: ['ended'],
+      input: Drafted,
+      output: z.union([PullWatch, Halt]),
+      run: (context, state) => watched(ports, context, state),
+    }),
+    defineWaitStep({
+      name: 'merge',
+      stage: 8,
+      kind: 'wait',
+      on: 'signal',
+      signal: pullSignal,
+      timeoutSeconds: mergeWaitSeconds,
+      input: PullWatch,
+      output: PullClosed,
+    }),
+  ];
+}
+
+/**
+ * The forge's word on the card, and the last step, which ends every run: succeeded on a merge, or stopped with the problem an earlier step handed on after its comment.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function endSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    defineLocalStep({
+      name: 'merged',
+      stage: 8,
+      kind: 'local',
+      show: true,
+      input: PullClosed,
+      output: z.union([PullClosed, Halt]),
+      run: (context, closed) => merged(ports, context, closed),
+    }),
+    defineLocalStep({
+      name: 'ended',
+      stage: 8,
+      kind: 'local',
+      show: true,
+      input: z.union([Halt, PullClosed]),
+      output: PullClosed,
+      run: async (_context, outcome) => ended(outcome),
+    }),
+  ];
+}
+
+/**
+ * The card.to-pr workflow: from a card to a ready pull request a person merges. Every outside effect comes through the ports; the forge, and so the push credentials, is called only from remote steps on the host, never from an agent. Each loop stops when stuck or when its limit (`max_attempts`, `review_passes`) is spent, and parks on a person. Every run ends at the last step, after the card was told how it ended.
+ * @param ports Every outside effect.
+ * @returns The checked workflow, or the first problem with its definition.
+ */
+export function cardToPr(ports: CardPorts): Result<Workflow, Problem> {
+  return defineWorkflow({
+    name: cardWorkflow,
+    steps: [
+      ...changeSteps(ports),
+      ...implementSteps(ports),
+      ...reviewSteps(ports),
+      ...fixSteps(ports),
+      ...vetSteps(ports),
+      ...draftSteps(ports),
+      ...mergeSteps(ports),
+      ...endSteps(ports),
+    ],
+  });
+}

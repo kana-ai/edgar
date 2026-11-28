@@ -1,0 +1,71 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": [
+    {
+      "Id": "8dfafdbc3a40e5c3b5b2f0f8b8a1d3b4c5d6e7f8091a2b3c4d5e6f708192a3b4",
+      "Names": ["/boring_feynman"],
+      "Image": "ubuntu:latest",
+      "ImageID": "sha256:d74508fb6632491cea586a1fd7d748dfc5274cd6fdfedee309ecdcbc2bf5cb82",
+      "Command": "echo 1",
+      "Created": 1367854155,
+      "State": "running",
+      "Status": "Up 2 hours",
+      "Ports": [
+        {
+          "PrivatePort": 2222,
+          "PublicPort": 3333,
+          "Type": "tcp"
+        }
+      ],
+      "Labels": {
+        "com.example.vendor": "Acme",
+        "com.example.license": "GPL",
+        "com.example.version": "1.0"
+      },
+      "SizeRw": 12288,
+      "SizeRootFs": 0,
+      "HostConfig": {
+        "NetworkMode": "default"
+      },
+      "NetworkSettings": {
+        "Networks": {
+          "bridge": {
+            "IPAddress": "172.17.0.2"
+          }
+        }
+      },
+      "Mounts": []
+    },
+    {
+      "Id": "9cd87474be90a3c5b0e1f2d3c4b5a69788796a5b4c3d2e1f0a9b8c7d6e5f4a3b",
+      "Names": ["/shop-api-1"],
+      "Image": "shop/api:2.4.1",
+      "ImageID": "sha256:e216a057b1cb1efc11f8a268f37ef62083e70b1b38323ba252e25ac88904a7e8",
+      "Command": "node server.js",
+      "Created": 1367854154,
+      "State": "running",
+      "Status": "Up 2 hours",
+      "Ports": [],
+      "Labels": {
+        "com.docker.compose.project": "shop",
+        "com.docker.compose.service": "api"
+      },
+      "SizeRw": 12288,
+      "SizeRootFs": 0,
+      "HostConfig": {
+        "NetworkMode": "default"
+      },
+      "NetworkSettings": {
+        "Networks": {
+          "bridge": {
+            "IPAddress": "172.17.0.3"
+          }
+        }
+      },
+      "Mounts": []
+    }
+  ]
+}
