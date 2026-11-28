@@ -14,7 +14,7 @@ Sessions need Linux with systemd. Without the six session variables (see [Enviro
 | **Guard**       | Checks every tool call before it runs, over a socket that only that session can reach.                                                         |
 | **Model proxy** | A server on loopback that forwards model calls to the provider with the real key, and meters the spend.                                        |
 
-The launcher, its systemd slice and its sudoers line are in `packages/runtime/host/`.
+The launcher, its systemd slice and its sudoers line are in `packages/runtime/host/`. The launcher also removes a finished run's slot (`edgar-session-run remove <run-id>`), since the files an agent user wrote there belong to that user and `edgard` cannot delete them itself.
 
 ## What the sandbox enforces
 

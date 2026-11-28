@@ -51,6 +51,7 @@ import { resolveHostModule } from '@edgar/extensions';
 import { gitPort, slots } from '@edgar/runtime';
 import { cardWorkflows } from '../cards/ports';
 import type { SessionSettings } from '../configuration';
+import { releaseSlot } from '../sessions/host';
 import { syncAgents } from './agents';
 import {
   ownFailures,
@@ -139,7 +140,11 @@ async function sweepOf(
 ): Promise<void> {
   const settings = context.sessions;
   if (settings === undefined) return;
-  const service = slots({ slots: settings.slotsRoot, mirrors: settings.mirrorsRoot }, gitPort);
+  const service = slots(
+    { slots: settings.slotsRoot, mirrors: settings.mirrorsRoot },
+    gitPort,
+    releaseSlot,
+  );
   const options = {
     folder: settings.slotsRoot,
     slots: service,

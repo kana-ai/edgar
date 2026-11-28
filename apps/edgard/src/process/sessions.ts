@@ -36,7 +36,7 @@ import {
 import { chmodSync } from 'node:fs';
 import type { SessionSettings } from '../configuration';
 import { errors } from '../error';
-import { hostEffects, type HostDependencies } from '../sessions/host';
+import { hostEffects, releaseSlot, type HostDependencies } from '../sessions/host';
 import { goModCache, projectCaches } from '../cards/toolchains';
 import { judgedReviewer } from '../sessions/judge';
 import { createAgentPort } from '../sessions/port';
@@ -303,7 +303,7 @@ export async function startSessions(
     registry: registry.value,
     mounts,
     edgar: unconfiguredEdgar,
-    slots: slots(folders, gitPortFor(gitOptions(environment, send))),
+    slots: slots(folders, gitPortFor(gitOptions(environment, send)), releaseSlot),
     repositoryOf: repositoryOf(database, workspace.projects),
     listen: startGuard,
     reviewer: judgedReviewer(proxy, send, proxy.secrets()),

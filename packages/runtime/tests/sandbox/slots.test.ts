@@ -95,6 +95,17 @@ describe('slots', () => {
     expect(await slots(folders, fakeGit().git).create(run, repository)).toMatchObject({ ok: true });
   });
 
+  test('removes a slot through the release it is given, so the files a sandboxed session wrote go too', async () => {
+    const fake = fakeGit();
+    const released: string[] = [];
+    const service = slots(folders, fake.git, async (id) => {
+      released.push(id);
+    });
+    await service.create(run, repository);
+    await service.remove(run);
+    expect([released, await fake.git.exists(`/srv/slots/${run}`)]).toEqual([[run], true]);
+  });
+
   test('leaves a real session home of mode 0770 in a new slot, a reused one and one at a base commit', async () => {
     const fake = fakeGit();
     const service = slots(folders, fake.git);

@@ -22,7 +22,7 @@ No release has been published yet. This is what exists in the code today.
 - Access: roles `viewer`, `operator` and `admin`, per-project grants, team runs and read-only outside runs, and rate limits.
 - A project's `[[feeders]]` entry can set `trust = "team"`, so the incidents a log feeder makes start team runs that may open a pull request. `edgard` refuses it on a mount with no logs.
 - The `card.to-pr` workflow runs on a worker that has agent sessions.
-- A worker with agent sessions sweeps run slots every hour: a succeeded or cancelled run's checkout is removed, a failed run's after `[retention] slot_days` (default 2), and a leftover checkout with no run after a day.
+- A worker with agent sessions sweeps run slots every hour: a succeeded or cancelled run's checkout is removed, a failed run's after `[retention] slot_days` (default 2), and a leftover checkout with no run after a day. Slots are removed through the session launcher, so the files an agent wrote in them go too.
 - Every agent can use EDGAR's own skills, and `[agents] skills` in `edgar.toml` names skills every agent loads. A workspace skill may not be named `edgar` or `edgar-*`.
 - The model proxy refuses a request over 32 MiB.
 - A `github` mount can sign in as a GitHub App with `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_PRIVATE_KEY`, instead of `GITHUB_TOKEN`. Installation tokens are renewed before they expire, and Git fetches get a valid one each time.
