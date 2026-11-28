@@ -1,4 +1,11 @@
-import type { AgentDefinition, Registry, SkillCatalog } from '@edgar/agents';
+import {
+  effectiveTools,
+  type AgentDefinition,
+  type Registry,
+  type RunMode,
+  type SkillCatalog,
+  type ToolName,
+} from '@edgar/agents';
 import {
   err,
   ok,
@@ -71,6 +78,7 @@ export interface PortDependencies {
   readonly workspace: Readonly<Record<string, string>>;
   readonly runsRoot: string;
   readonly logger: Logger;
+  readonly modeOf: (runId: RunId) => Promise<Result<RunMode, Problem>>;
 }
 
 /** One session's reviewer of guard asks, and its dispose, which ends what it holds such as its own proxy token. */
@@ -101,6 +109,7 @@ interface Prepared {
   readonly runtime: Runtime;
   readonly slot: string;
   readonly project: string;
+  readonly tools: readonly ToolName[];
 }
 
 /**
@@ -265,14 +274,14 @@ function specOf(
       ...(front.effort === undefined ? {} : { effort: front.effort }),
       definitionSha256: definition.definitionSha256,
     },
-    access: accessOf(front.tools),
+    access: accessOf(prepared.tools),
     prefix: buildPrefix({
       instructions: definition.instructions,
       skills,
-      tools: front.tools,
+      tools: prepared.tools,
       facts: dependencies.workspace,
     }),
-    tools: front.tools,
+    tools: prepared.tools,
     policy: guard.policy,
     slot: prepared.slot,
     project: prepared.project,
@@ -364,7 +373,7 @@ async function startSession(
   const { request, definition, runtime } = prepared;
   const { proxy } = dependencies;
   const front = definition.frontmatter;
-  const policy = policyOf(front.tools);
+  const policy = policyOf(prepared.tools);
   const reviewer = dependencies.reviewer?.(request);
   const ask = askerOf(reviewer?.ask, dependencies.logger, request.sessionId);
   const guard = await guardFor(dependencies, request.sessionId, policy, ask);
@@ -432,6 +441,8 @@ async function open(
         request.agent,
       ),
     );
+  const tools = await toolsFor(dependencies, request, definition);
+  if (!tools.ok) return tools;
   const runtime = runtimeFor(dependencies, state.runtimes, definition);
   if (!runtime.ok) return runtime;
   const slot = await slotFor(dependencies, request.runId);
@@ -447,9 +458,28 @@ async function open(
       runtime: runtime.value,
       slot: slot.value.path,
       project: slot.value.project,
+      tools: tools.value,
     },
     signal,
   );
+}
+
+/**
+ * Picks the tools a session gets: a run started from an outside author's text gets only the read tools its agent names, whatever the AGENT.md lists, so that text never drives an edit or a shell.
+ * @param dependencies The run's mode lookup.
+ * @param request The request.
+ * @param definition The agent.
+ * @returns The tools, or the failed lookup.
+ */
+async function toolsFor(
+  dependencies: PortDependencies,
+  request: AgentRequest,
+  definition: AgentDefinition,
+): Promise<Result<readonly ToolName[], ProviderError>> {
+  const mode = await dependencies.modeOf(request.runId);
+  if (!mode.ok) return err(refused(mode.error, 'mode', request.runId));
+  const tools = definition.frontmatter.tools;
+  return ok(mode.value === 'feeder_outside' ? effectiveTools(tools, 'feeder_outside') : tools);
 }
 
 /**

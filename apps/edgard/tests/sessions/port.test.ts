@@ -28,6 +28,7 @@ import {
 } from '@edgar/runtime';
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
+import { errors } from '../../src/error';
 import type { HostEffects } from '../../src/sessions/host';
 import { createAgentPort, modelOf, type PortDependencies } from '../../src/sessions/port';
 import { startModelProxy } from '../../src/sessions/proxy';
@@ -305,6 +306,7 @@ function portWith(
     workspace: { repository: 'octo/example' },
     runsRoot: '/srv/runs',
     logger,
+    modeOf: () => Promise.resolve(ok('feeder_team')),
     ...overrides(trace),
   });
   return { sessions, trace, proxy };
@@ -416,6 +418,34 @@ describe('createAgentPort open', () => {
       'rw',
     ]);
     expect(trace.argv.slice(-3)).toEqual(['--', 'claude', '-p']);
+  });
+
+  test("gives an outside author's run only the read tools its agent names, whatever the agent lists", async () => {
+    const { sessions, trace } = portWith(() => ({
+      modeOf: () => Promise.resolve(ok('feeder_outside')),
+    }));
+    await sessions.port.open(requestFor('coder'), signal);
+    const spec = trace.specs[0];
+    expect(spec?.tools).toEqual(['fs.read']);
+    expect(spec?.access).toBe('read-only');
+    expect(trace.guards[0]?.policy).toEqual(spec?.policy);
+    expect(JSON.stringify(spec?.policy)).not.toContain('fs.edit');
+  });
+
+  test("keeps a team run's write tools", async () => {
+    const { sessions, trace } = portWith();
+    await sessions.port.open(requestFor('coder'), signal);
+    expect(trace.specs[0]?.tools).toEqual(['fs.read', 'fs.edit', 'shell']);
+    expect(trace.specs[0]?.access).not.toBe('read-only');
+  });
+
+  test('refuses a run whose mode cannot be read, and opens no guard or session', async () => {
+    const { sessions, trace } = portWith(() => ({
+      modeOf: () => Promise.resolve(err(problem(errors, 'error_run_not_found', { run: runId }))),
+    }));
+    const opened = await sessions.port.open(requestFor('coder'), signal);
+    expect(opened.ok ? undefined : opened.error.code).toBe('error_run_not_found');
+    expect([trace.guards, trace.specs]).toEqual([[], []]);
   });
 
   test('gives a read-only agent a read-only session', async () => {
