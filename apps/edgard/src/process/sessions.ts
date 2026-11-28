@@ -1,4 +1,4 @@
-import { loadRegistry } from '@edgar/agents';
+import { loadRegistry, runModes, type RunMode } from '@edgar/agents';
 import type { Project, Workspace } from '@edgar/configuration';
 import {
   describeThrown,
@@ -34,6 +34,7 @@ import {
   startTunnel,
 } from '@edgar/runtime';
 import { chmodSync } from 'node:fs';
+import { z } from 'zod';
 import type { SessionSettings } from '../configuration';
 import { errors } from '../error';
 import { hostEffects, releaseSlot, type HostDependencies } from '../sessions/host';
@@ -127,6 +128,31 @@ export function repositoryOf(
         ? { repository, project: name }
         : { repository, base: first.branch, project: name },
     );
+  };
+}
+
+/** The part of a run's frozen settings that says what its sessions may do. */
+const StoredMode = z.object({ mode: z.enum(runModes) });
+
+/**
+ * Reads the mode a run was started in, which caps what its sessions may do.
+ * @param database The worker's database.
+ * @returns A lookup by run: `error_run_not_found` for a run that is gone, `error_run_mode_unknown` for a stored mode this release does not know.
+ */
+export function modeOf(database: Database): (runId: RunId) => Promise<Result<RunMode, Problem>> {
+  return async (runId) => {
+    const found = await transaction(database, async (open) =>
+      ok(
+        await open.selectFrom('runs').select('settings').where('id', '=', runId).executeTakeFirst(),
+      ),
+    );
+    if (!found.ok) return found;
+    if (found.value === undefined)
+      return err(problem(errors, 'error_run_not_found', { run: runId }));
+    const stored = StoredMode.safeParse(found.value.settings);
+    return stored.success
+      ? ok(stored.data.mode)
+      : err(problem(errors, 'error_run_mode_unknown', { run: runId }));
   };
 }
 
@@ -314,6 +340,7 @@ export async function startSessions(
     workspace: { workspace: workspace.file.workspace.name },
     runsRoot: settings.runsRoot,
     logger,
+    modeOf: modeOf(database),
   });
   logger.log('info', 'sessions ready', { proxy: proxy.baseUrl('anthropic') });
   return ok({

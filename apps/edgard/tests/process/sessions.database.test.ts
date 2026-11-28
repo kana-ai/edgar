@@ -1,8 +1,15 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { ProjectFile } from '@edgar/configuration';
 import { runId as runIdSchema } from '@edgar/core';
+import { jsonb } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
-import { pricedModels, repositoryNameOf, repositoryOf, spendOf } from '../../src/process/sessions';
+import {
+  modeOf,
+  pricedModels,
+  repositoryNameOf,
+  repositoryOf,
+  spendOf,
+} from '../../src/process/sessions';
 import { seedProject, seedRun } from '../handlers/seed';
 
 const fresh = await freshDatabase();
@@ -42,6 +49,31 @@ describe('the sessions wiring', () => {
       },
     });
     expect(await find(lonely)).toMatchObject({
+      ok: false,
+      error: { code: 'error_run_not_found' },
+    });
+  });
+
+  test('reads the mode a run was started in, and refuses a run that is gone or whose mode is unknown', async () => {
+    const project = await seedProject(fresh.database, 'moded');
+    const outside = await seedRun(fresh.database, project);
+    const strange = await seedRun(fresh.database, project);
+    for (const [run, settings] of [
+      [outside, { mode: 'feeder_outside', feed: 'github' }],
+      [strange, { mode: 'root' }],
+    ] as const)
+      await fresh.database
+        .updateTable('runs')
+        .set({ settings: jsonb(settings) })
+        .where('id', '=', run)
+        .execute();
+    const mode = modeOf(fresh.database);
+    expect(await mode(runIdSchema.parse(outside))).toEqual({ ok: true, value: 'feeder_outside' });
+    expect(await mode(runIdSchema.parse(strange))).toMatchObject({
+      ok: false,
+      error: { code: 'error_run_mode_unknown' },
+    });
+    expect(await mode(runIdSchema.parse(crypto.randomUUID()))).toMatchObject({
       ok: false,
       error: { code: 'error_run_not_found' },
     });

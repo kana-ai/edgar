@@ -13,6 +13,11 @@ export const errors = {
       'Feeder #{feeder} sets trust = "team", but its mount #{mount} reads no logs and no machine-written items, so its items are written by people and must earn trust one by one.',
     fix: 'Remove trust = "team" from feeder #{feeder}, or point the feeder at a machine-written mount such as edgar-self, uptimerobot, aikido, vanta, docker, google-cloud-logging or a github mount with feed = "dependabot".',
   },
+  error_run_mode_unknown: {
+    kind: 'internal',
+    description: 'Run #{run} has no mode this release knows, so none of its sessions start.',
+    fix: 'Stop the run and start the card again, which stores its mode afresh.',
+  },
   error_run_not_found: {
     kind: 'not_found',
     description: 'No run #{run} is visible to you.',
