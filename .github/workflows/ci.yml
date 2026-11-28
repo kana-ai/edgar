@@ -68,6 +68,20 @@ jobs:
             fi
           done
 
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lint the workflows
+        run: docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+      - name: Audit the workflows for unsafe patterns
+        run: docker run --rm -v "$PWD:/repo:ro" -w /repo ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516 --offline --format=github .
+      - name: Scan bun.lock for known vulnerabilities
+        run: docker run --rm -v "$PWD:/repo:ro" -w /repo ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde scan source --lockfile bun.lock
+
   notes:
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
@@ -99,7 +113,7 @@ jobs:
           if-no-files-found: error
 
   build:
-    needs: [checks, notes]
+    needs: [checks, audit, notes]
     if: github.ref_type == 'tag'
     strategy:
       matrix:
@@ -144,6 +158,7 @@ jobs:
   publish:
     needs: build
     if: github.ref_type == 'tag'
+    environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

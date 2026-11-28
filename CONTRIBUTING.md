@@ -106,6 +106,40 @@ The TypeScript settings in `tools/typescript-config/base.json` turn on `strict` 
 5. To let workspaces import it, add it to `packages/extensions/src/registry/builtin.ts`.
 6. Add a guide in `docs/guides/`, a row in [docs/concepts/extensions.md](docs/concepts/extensions.md#extensions-that-ship-with-edgar), and link it from [docs/README.md](docs/README.md).
 
+## Add or update a dependency
+
+The best new dependency is none. When you need one:
+
+- Pin the exact version in the `catalog` of the root `package.json` and use `catalog:` in the package. Commit the `bun.lock` change with it.
+- Bun runs no dependency's install script here: `trustedDependencies` in `package.json` is empty on purpose. A package that needs its script to work needs a security review that names it and says why.
+- `bunfig.toml` sets `minimumReleaseAge`, so `bun add` and `bun update` skip versions published less than 7 days ago. Most malicious versions are found and removed within that time. To take an urgent security fix that is newer, run `bun update <package> --minimum-release-age=0` and say so in the pull request.
+- CI scans `bun.lock` with OSV-Scanner. A known vulnerability that cannot be fixed yet goes in `osv-scanner.toml` with its id, a reason and an `ignoreUntil` date no more than 90 days away.
+
+## Changes that get extra review
+
+Some files run code with the repository's rights, or decide what is installed, built or told to an agent. A pull request that touches them gets a line-by-line review, and a maintainer may ask you to split it out:
+
+| Path                                                          | Why                                                                           |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `.github/`                                                    | Workflows run with the repository's token and publish releases.               |
+| `package.json`, `bun.lock`, `bunfig.toml`, `osv-scanner.toml` | They decide which code is installed and which known vulnerabilities pass.     |
+| `tools/release/`                                              | It builds the tarballs people install.                                        |
+| `packages/runtime/host/`                                      | The launcher runs as root on the EDGAR host; `sudoers` says who may start it. |
+| `AGENTS.md`, `REVIEW.md`, `skills/`, agent and prompt files   | Coding agents follow them as instructions.                                    |
+| Test fixtures and binary or encoded files                     | Hidden payloads have shipped in test files before. Say what each one holds.   |
+
+A maintainer checks that each change there is needed for the problem the pull request names, reads the whole diff of a lockfile change, and does not merge a change whose purpose is unclear.
+
+## AI-assisted contributions
+
+You may use AI tools to write code, tests or docs. You are the author: you must understand every line, run the checks yourself and answer review questions about it.
+
+- Say in the pull request which parts an AI tool wrote.
+- Do not open pull requests for issues nobody accepted, and do not send many generated pull requests at once.
+- Do not paste a tool's output as a security report. Check that the problem is real first, as [SECURITY.md](SECURITY.md) says.
+
+A maintainer may close a pull request that looks generated and unchecked, without a detailed review.
+
 ## Docs and skills change with the code
 
 - A change to behavior updates its page in `docs/`, the package's `README.md` if it has one, and any skill in `skills/` that describes it, in the same pull request.
@@ -129,6 +163,18 @@ git commit -s
 ```
 
 This adds `Signed-off-by: Your Name <you@example.com>` to the message. To sign off the last commit: `git commit --amend -s --no-edit`. To sign off every commit on your branch: `git rebase --signoff main`.
+
+### Sign your commits
+
+Please also sign your commits with an SSH or GPG key that you added to your GitHub account, so GitHub shows them as verified:
+
+```bash
+git config --global gpg.format ssh
+git config --global user.signingkey ~/.ssh/id_ed25519.pub
+git config --global commit.gpgsign true
+```
+
+Turn on vigilant mode in your GitHub settings, so a commit that claims to be yours but is not signed shows as unverified.
 
 ## Open a pull request
 

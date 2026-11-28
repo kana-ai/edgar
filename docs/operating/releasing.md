@@ -30,15 +30,20 @@ Every package in this repository is marked `private`, so a release publishes not
    git push origin v0.1.0
    ```
 
-5. **Watch the workflow.** It reads the notes, runs the CI checks, builds both tarballs, writes `SHA256SUMS`, attests the tarballs and publishes the release. When it fails, fix the cause on `main` and cut the next patch version. Do not move a tag that was pushed.
+5. **Watch the workflow.** It reads the notes, runs the CI checks and the audit job, and builds both tarballs.
+6. **Approve the publish job.** The job that publishes runs in the `release` environment, which waits for a maintainer to approve it. Approve it once the build jobs passed for the tag you pushed. It then writes `SHA256SUMS`, attests the tarballs and publishes the release.
 
-Only tags that match `v<major>.<minor>.<patch>` start the release jobs. Limit who may push them with a tag ruleset in the repository settings.
+When the workflow fails, fix the cause on `main` and cut the next patch version. Do not move a tag that was pushed. With immutable releases turned on in the repository settings, a published release, its assets and its tag cannot be changed.
+
+Only tags that match `v<major>.<minor>.<patch>` start the release jobs. A tag ruleset lets only maintainers create, move or delete them.
 
 ## Check a download
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-gh attestation verify edgar-0.1.0-linux-x64.tgz --repo kana-ai/edgar
+gh attestation verify edgar-0.1.0-linux-x64.tgz --repo kana-ai/edgar \
+  --signer-workflow kana-ai/edgar/.github/workflows/ci.yml --source-ref refs/tags/v0.1.0
+gh release verify-asset v0.1.0 edgar-0.1.0-linux-x64.tgz --repo kana-ai/edgar
 ```
 
-The first command checks the file is whole. The second checks that this repository's release workflow built it.
+The first command checks the file is whole. The second checks that the release workflow of this repository built it from the tag `v0.1.0`, on a GitHub-hosted runner. The third checks that the file is an asset of the immutable release `v0.1.0`. Run them with your own version and file name. A file that fails any of them did not come from this repository: do not run it, and report it as [SECURITY.md](../../SECURITY.md) says.

@@ -9,6 +9,7 @@
 <img alt="Written in TypeScript" src="https://img.shields.io/badge/TypeScript-000000.svg?style=for-the-badge&logo=typescript&labelColor=000">
 <img alt="Runs on Bun" src="https://img.shields.io/badge/Bun-000000.svg?style=for-the-badge&logo=bun&labelColor=000">
 <img alt="Stores in Postgres" src="https://img.shields.io/badge/Postgres-000000.svg?style=for-the-badge&logo=postgresql&labelColor=000">
+<a href="https://scorecard.dev/viewer/?uri=github.com/kana-ai/edgar"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/kana-ai/edgar/badge?style=for-the-badge"></a>
 
 **[Documentation](docs/README.md)** · **[Guides](docs/README.md#guides)** · **[Examples](examples/README.md)** · **[Contributing](CONTRIBUTING.md)**
 

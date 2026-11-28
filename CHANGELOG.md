@@ -31,6 +31,8 @@ No release has been published yet. This is what exists in the code today.
 - A web console for runs, questions and approvals.
 - An error catalog per package, with a code, a kind and a fix for every failure.
 - Releases: a pushed `v<major>.<minor>.<patch>` tag runs the CI checks, builds Linux x64 and arm64 tarballs, and publishes a GitHub Release with that version's changelog notes, SHA-256 checksums and build provenance. [Releasing](docs/operating/releasing.md) says how to cut one.
+- Release safety: the job that publishes a release waits for a maintainer's approval in the `release` environment. A release waits for the `audit` job, which lints and audits the workflows (actionlint, zizmor) and scans `bun.lock` for known vulnerabilities (OSV-Scanner) on every push and pull request. [SECURITY.md](SECURITY.md#verify-a-release) says how to verify a download.
+- `bun install` in this repository runs no dependency's install script, and `bun add` and `bun update` skip versions published less than 7 days ago.
 - A `linear` mount with `assigned: 'me'` takes only the cards assigned to the Linear user of its key, in any team. A team member who mentions that user asking for work makes EDGAR assign the card to itself, through an owed write sent once.
 - `[routing]` in `edgar.toml`, with `default_project`, and `[routing] aliases` in a project file let several projects read one feeder mount. Each item starts one run in one project: a label naming a project wins, then one project name in the text, then a `default:<project>` label the feeder set, then the default project. An item nothing routes starts no run and is logged. EDGAR refuses a shared mount without `[routing]`, an unknown default project and a name two projects answer to.
 

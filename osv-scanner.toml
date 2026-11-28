@@ -1,0 +1,9 @@
+[[IgnoredVulns]]
+id = "GHSA-3g3m-2fjr-6pw4"
+ignoreUntil = 2027-02-28
+reason = "glob 13 reaches the repository only through the Storybook docs plugin of packages/ui, a development tool that never ships. The fix is glob 14, outside the range that plugin accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-g3hv-75wg-m249"
+ignoreUntil = 2027-02-28
+reason = "minimatch 10 comes in only through glob 13 above, with patterns written in the repository, not by a caller. The fix is minimatch 11, outside the range glob 13 accepts."
