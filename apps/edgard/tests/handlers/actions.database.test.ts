@@ -153,6 +153,25 @@ describe('runsRetry', () => {
     });
   });
 
+  test('keeps a retried Chat answer out of the run list, as its first run was', async () => {
+    const answer = await seedRun(database, alpha, {
+      status: 'cancelled',
+      trigger_key: 'answer:ui:m-retry',
+      ...finished,
+    });
+    const started = await retry(
+      routes.runsRetry.input.parse({ runId: answer, expectedVersion: 0 }),
+      operator,
+    );
+    const created = started.ok ? started.value.runId : '';
+    const row = await database
+      .selectFrom('runs')
+      .select('trigger_key')
+      .where('id', '=', created)
+      .executeTakeFirstOrThrow();
+    expect(row.trigger_key).toBe(`answer:ui:retry:${answer}:0`);
+  });
+
   test('leaves a parked run alone, and refuses a stage the run never reached', async () => {
     const parked = await parkedRun();
     const cancelled = await seedRun(database, alpha, { status: 'cancelled', ...finished });

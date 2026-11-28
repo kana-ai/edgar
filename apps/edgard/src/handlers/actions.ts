@@ -6,7 +6,7 @@ import { transaction, type Database, type DatabaseTransaction } from '@edgar/dat
 import { cancelRun, createRun, resendOwed, returnRun } from '@edgar/engine';
 import { errors } from '../error';
 import type { Handler, HandlerContext } from '../http/pipeline';
-import { findRun, type RunRecord } from './runs';
+import { chatTriggerPrefix, findRun, type RunRecord } from './runs';
 
 /** What the action handlers need: the database, and the release their journal events name. */
 export interface ActionDependencies {
@@ -161,6 +161,15 @@ async function stageInput(open: DatabaseTransaction, run: RunRecord, stage: numb
 }
 
 /**
+ * Keeps a retried Chat answer marked as one, so the run list and the Chat facts leave it out as they left out the run it retries.
+ * @param run The run retried.
+ * @returns The Chat answer prefix, or nothing for any other run.
+ */
+function retryPrefixOf(run: RunRecord): string {
+  return run.trigger_key.startsWith(chatTriggerPrefix) ? chatTriggerPrefix : '';
+}
+
+/**
  * Builds the retry handler: a failed or cancelled run starts again as a new run of the same pinned workflow, from its start or from a stage it reached, with a fresh budget and deadline window. A run still going or waiting for a person is left alone, so a retry never ships or fails it. A repeat of the same retry finds the run the first made.
  * @param dependencies The database and release.
  * @returns The handler.
@@ -180,7 +189,7 @@ export function createRunsRetry(dependencies: ActionDependencies): Handler<'runs
         projectId: projectId.parse(run.project_id),
         workflow: { name: run.workflow, fingerprint: run.workflow_fingerprint },
         release: dependencies.release,
-        triggerKey: `retry:${run.id}:${input.expectedVersion}`,
+        triggerKey: `${retryPrefixOf(run)}retry:${run.id}:${input.expectedVersion}`,
         title: run.title,
         ticket: run.ticket,
         requestedBy: member.kind === 'member' ? member.member : null,
