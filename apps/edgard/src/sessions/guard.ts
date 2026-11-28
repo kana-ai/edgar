@@ -57,6 +57,7 @@ const shellDenies = {
         'remote',
         'config',
         'reset',
+        'clean',
         'rebase',
         'merge',
         'tag',
