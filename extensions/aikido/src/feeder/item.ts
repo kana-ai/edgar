@@ -74,7 +74,7 @@ export function meets(issue: Issue, floor: Severity): boolean {
 }
 
 /** The issue types raised by default when a group names no repository, image or cloud: a pentest names the application it tested, not where its code lives. */
-export const placelessDefault = ['ai_pentest'] as const;
+export const placelessDefault: readonly string[] = ['ai_pentest'];
 
 /**
  * Lists the places of a group's issues: their repositories, images and clouds.
