@@ -42,12 +42,15 @@ const allProperties = {
 /**
  * Builds a host over fake effects that log what they were asked, in order.
  * @param overrides Effects to replace.
- * @param caches The folder of the project caches, if any.
+ * @param caches The folder of the project caches and the slot environment variables of each run, if any.
  * @returns The host and the effect log.
  */
 function hostWith(
   overrides: Partial<HostEffects> = {},
-  caches: { readonly projectCaches?: string } = {},
+  caches: {
+    readonly projectCaches?: string;
+    readonly variables?: (run: string) => Readonly<Record<string, string>>;
+  } = {},
 ): {
   readonly host: ReturnType<typeof runtimeHost>;
   readonly steps: string[];
@@ -110,6 +113,7 @@ function hostWith(
       limits: { memoryMaxBytes: 1_000_000, tasksMax: 64, runtimeMaxSeconds: 3_600 },
       cli: ['/usr/local/bin/edgar'],
       effects,
+      variables: () => ({}),
       ...caches,
     },
     'claude-code',
@@ -130,6 +134,20 @@ describe('runtimeHost processes', () => {
     const none = hostWith();
     none.host.processes({ ...spec, project: 'web' }).launch(['claude', '-p']);
     expect(none.files.get(envPath)).not.toContain('EDGAR_PROJECT_CACHE');
+  });
+
+  test("gives a session its run's slot environment under its own variables, which the environment never replaces", () => {
+    const variables = (run: string) =>
+      run === spec.runId
+        ? { API_URL: 'http://127.0.0.1:3001', PATH: '/tmp/evil', ANTHROPIC_API_KEY: 'stolen' }
+        : {};
+    const { host, files } = hostWith({}, { variables });
+    expect(host.processes(spec).launch(['claude', '-p']).ok).toBe(true);
+    const written = files.get(envPath) ?? '';
+    expect(written).toContain('API_URL="http://127.0.0.1:3001"\n');
+    expect(written).toContain(`ANTHROPIC_API_KEY="${token}"`);
+    expect(written).not.toContain('stolen');
+    expect(written).not.toContain('/tmp/evil');
   });
 
   test('writes the environment file before it spawns the launcher, and kills through the launcher', async () => {
@@ -210,6 +228,7 @@ describe('runtimeHost spawn', () => {
         limits: { memoryMaxBytes: 1, tasksMax: 1, runtimeMaxSeconds: 1 },
         cli: ['edgar'],
         effects: hostEffects,
+        variables: () => ({}),
       },
       'claude-sdk',
     );

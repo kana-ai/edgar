@@ -61,6 +61,7 @@ import {
 } from '@edgar/engine';
 import { resolveHostModule } from '@edgar/extensions';
 import { gitPort, slots } from '@edgar/runtime';
+import { releaseBefore, runEnvironments, type RunEnvironments } from '../cards/environments';
 import { cardWorkflows } from '../cards/ports';
 import { runPage, type SessionSettings } from '../configuration';
 import { releaseSlot } from '../sessions/host';
@@ -159,10 +160,11 @@ async function slotDaysOf(root: string): Promise<Result<number, Problems>> {
 }
 
 /**
- * Sweeps the slots of finished runs when this worker runs agent sessions; a worker without them makes no slots, so it has none to sweep.
+ * Sweeps the slots of finished runs when this worker runs agent sessions; a worker without them makes no slots, so it has none to sweep. A run's slot environment is released before its slot is removed.
  * @param root The workspace root, for slot_days.
  * @param database The worker's database.
  * @param context The logger and the session settings.
+ * @param environments The runs' slot environments.
  * @param signal Stops the sweep.
  * @returns Once the signal aborted.
  */
@@ -170,6 +172,7 @@ async function sweepOf(
   root: string,
   database: Database,
   context: EngineContext,
+  environments: RunEnvironments,
   signal: AbortSignal,
 ): Promise<void> {
   const settings = context.sessions;
@@ -177,7 +180,7 @@ async function sweepOf(
   const service = slots(
     { slots: settings.slotsRoot, mirrors: settings.mirrorsRoot },
     gitPort,
-    releaseSlot,
+    releaseBefore(environments, releaseSlot),
   );
   const options = {
     folder: settings.slotsRoot,
@@ -285,6 +288,13 @@ function startedText(release: string, processes: number): string {
   return `EDGAR ${release} started. This deployment runs ${counted}.`;
 }
 
+/** What a worker builds from its mounts before the engine starts: the feed sources, the mounts, and its runs' slot environments. */
+interface Prepared {
+  readonly sources: Sources;
+  readonly mounts: readonly ExtensionMount[];
+  readonly environments: RunEnvironments;
+}
+
 /**
  * Builds the feed sources from the mounts and syncs the permanent agents and the feeds before the engine claims anything.
  * @param workspace The loaded workspace.
@@ -298,9 +308,7 @@ async function prepare(
   environment: Environment,
   database: Database,
   context: { readonly logger: Logger; readonly load: LoadMounts },
-): Promise<
-  Result<{ readonly sources: Sources; readonly mounts: readonly ExtensionMount[] }, Problems>
-> {
+): Promise<Result<Prepared, Problems>> {
   const mounts = await context.load(workspace.root, environment);
   if (!mounts.ok) return mounts;
   const host = {
@@ -318,7 +326,9 @@ async function prepare(
   const agents = await syncAgents(workspace, database, context.logger);
   if (!agents.ok) return err([agents.error]);
   const feeds = await syncProjectFeeds(database, workspace.projects, context.logger);
-  return feeds.ok ? ok({ sources: sources.value, mounts: mounts.value }) : err([feeds.error]);
+  if (!feeds.ok) return err([feeds.error]);
+  const environments = runEnvironments(sources.value.environments, context.logger);
+  return ok({ sources: sources.value, mounts: mounts.value, environments });
 }
 
 /** The start of the subscriber of every notifier mount after the first. */
@@ -411,11 +421,12 @@ interface RunOptions {
   readonly workflows: readonly Workflow[];
   readonly cap: StageCap;
   readonly routes: ReadonlyMap<string, MountRouting>;
+  readonly environments: RunEnvironments;
 }
 
 /**
  * Starts the engine, the feed poll loop, the pull watch and the hearing of replies on a prepared database, with a heartbeat.
- * @param options The engine's database, URL, release, slots, sources, `[access]` and triage cap.
+ * @param options The engine's database, URL, release, slots, sources, `[access]`, triage cap and the runs' slot environments.
  * @param context Where the engine logs, and where a bug goes.
  * @returns The engine, or the database failure that kept it from starting.
  */
@@ -456,7 +467,7 @@ async function run(
   const deploys = { ...watch, releases: sources.releases, now: () => new Date(), held };
   const deploying = watchLoop('deploy', () => watchDeploys(database, deploys), signal, logger);
   const hearing = startReplies(sources, { database, release, access, logger }, signal);
-  const sweeping = sweepOf(root, database, context, signal);
+  const sweeping = sweepOf(root, database, context, options.environments, signal);
   const heartbeat = setInterval(() => {
     beat(database, engine.value, logger).then(undefined, context.fatal);
   }, heartbeatMilliseconds);
@@ -484,13 +495,13 @@ interface Launch {
 /**
  * Starts this worker's agent sessions when it has session settings; without them the engine runs every step but agent steps.
  * @param input The workspace, its variables and the database.
- * @param mounts The mounted extensions, which provide the runtimes.
+ * @param prepared The mounted extensions, which provide the runtimes, and the runs' slot environments.
  * @param context The logger and the session settings.
  * @returns The sessions, undefined when this worker runs none, or why they cannot start.
  */
 async function sessionsOf(
   input: Launch,
-  mounts: readonly ExtensionMount[],
+  prepared: Prepared,
   context: EngineContext,
 ): Promise<Result<RunningSessions | undefined, Problems>> {
   if (context.sessions === undefined) {
@@ -499,26 +510,29 @@ async function sessionsOf(
   }
   const { workspace, environment, database } = input;
   const logger = context.logger;
-  return startSessions(context.sessions, { workspace, environment, database, mounts, logger });
+  const { mounts, environments } = prepared;
+  const sessions = { workspace, environment, database, mounts, logger, environments };
+  return startSessions(context.sessions, sessions);
 }
 
 /**
  * Lists the workflows this worker runs: the built-in ones, and card.to-pr, card.revise and card.answer when it runs agent sessions, since their agent steps need them.
  * @param input The workspace, its variables and the database.
- * @param sources The forges the card workflow pushes through.
+ * @param prepared The forges the card workflow pushes through, and the runs' slot environments its checks get.
  * @param sessions The running sessions, whose registry tunnel the card's checks use.
  * @param context The logger and the session settings.
  * @returns The workflows, or why a card workflow cannot be built.
  */
 function workflowsOf(
   input: Launch,
-  sources: Sources,
+  prepared: Prepared,
   sessions: RunningSessions | undefined,
   context: EngineContext,
 ): Result<readonly Workflow[], Problem> {
   const { workspace, environment, database } = input;
   const builtIn = builtInWorkflows(database);
   if (context.sessions === undefined || sessions === undefined) return ok(builtIn);
+  const { sources } = prepared;
   const cards = cardWorkflows({
     database,
     workspace,
@@ -530,6 +544,7 @@ function workflowsOf(
     git: gitOptions(environment, (target: string, init: RequestInit) => fetch(target, init)),
     logger: context.logger,
     registryProxyUrl: sessions.registryProxyUrl,
+    environments: prepared.environments,
   });
   if (!cards.ok) return cards;
   const workflows = [...builtIn, ...cards.value];
@@ -585,9 +600,9 @@ async function launch(
     load,
   });
   if (!prepared.ok) return prepared;
-  const sessions = await sessionsOf(input, prepared.value.mounts, context);
+  const sessions = await sessionsOf(input, prepared.value, context);
   if (!sessions.ok) return sessions;
-  const workflows = workflowsOf(input, prepared.value.sources, sessions.value, context);
+  const workflows = workflowsOf(input, prepared.value, sessions.value, context);
   if (!workflows.ok) {
     await sessions.value?.stop();
     return err([workflows.error]);
@@ -606,6 +621,7 @@ async function launch(
       workflows: workflows.value,
       cap: triageCap(workspace.file.limits.triage_concurrency),
       routes: routesOf(workspace.file, workspace.projects),
+      environments: prepared.value.environments,
     },
     context,
   );

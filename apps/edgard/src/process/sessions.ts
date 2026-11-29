@@ -45,6 +45,7 @@ import { z } from 'zod';
 import type { SessionSettings } from '../configuration';
 import { errors } from '../error';
 import { hostEffects, releaseSlot, type HostDependencies } from '../sessions/host';
+import type { RunEnvironments } from '../cards/environments';
 import { goModCache, projectCaches } from '../cards/toolchains';
 import { judgedReviewer } from '../sessions/judge';
 import { createAgentPort, type PortDependencies } from '../sessions/port';
@@ -70,13 +71,14 @@ const unconfiguredEdgar: RuntimeAdapter = defineRuntime({
   create: () => err(problem(errors, 'error_session_runtime_unconfigured', { agent: 'edgar' })),
 });
 
-/** What the sessions of a worker are built from. */
+/** What the sessions of a worker are built from: the workspace, its variables, the database, the mounts, the logger and the runs' slot environments. */
 export interface SessionContext {
   readonly workspace: Workspace;
   readonly environment: Environment;
   readonly database: Database;
   readonly mounts: readonly ExtensionMount[];
   readonly logger: Logger;
+  readonly environments: RunEnvironments;
 }
 
 /** A worker's agent sessions: the port the engine opens them through, and a stop that closes them and the proxy. */
@@ -292,11 +294,13 @@ function shareSocket(socket: string): Result<void, string> {
  * Reads the host's facts and builds what a session unit is made from on it.
  * @param settings The session root, the guard command and the session PATH.
  * @param registryProxyUrl The registry tunnel the units reach package registries through.
+ * @param environments The runs' slot environments, whose variables sessions get.
  * @returns The host dependencies, without the proxy.
  */
 async function hostOf(
   settings: SessionSettings,
   registryProxyUrl: string,
+  environments: RunEnvironments,
 ): Promise<Omit<HostDependencies, 'proxy'>> {
   return {
     facts: await readHostFacts(),
@@ -310,6 +314,7 @@ async function hostOf(
     limits: unitLimits,
     cli: settings.cli,
     effects: hostEffects,
+    variables: environments.known,
   };
 }
 
@@ -340,7 +345,7 @@ async function catalogsOf(
 /**
  * Starts a worker's agent sessions: the registry, the model proxy, git with the forge token, the slots, the guard and its judge.
  * @param settings Where sessions live and the guard command.
- * @param context The workspace, its variables, the database, the mounts and the logger.
+ * @param context The workspace, its variables, the database, the mounts, the logger and the runs' slot environments.
  * @returns The sessions, or why they cannot start.
  */
 export async function startSessions(
@@ -372,7 +377,7 @@ export async function startSessions(
     guardRoot: settings.guardRoot,
     share: shareSocket,
     proxy,
-    host: await hostOf(settings, registryProxyUrl),
+    host: await hostOf(settings, registryProxyUrl, context.environments),
     workspace: { workspace: workspace.file.workspace.name },
     runsRoot: settings.runsRoot,
     logger,
