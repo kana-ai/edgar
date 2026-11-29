@@ -78,7 +78,7 @@ export const Seen = z.strictObject({ input: RunInput, project: ProjectFacts, rea
 export const slotFacts = z.strictObject({ path: z.string().min(1), base: commitId });
 
 /** Which person wait each question so far was for, oldest first, so a repeat of a wait's question goes under the first one's notice. */
-const asked = z.array(z.enum(['blocked', 'park', 'hold']));
+const asked = z.array(z.enum(['blocked', 'park', 'hold', 'ci-park']));
 
 /** The instructions people gave with their answers, oldest first, for every later round; a state stored before they existed reads as none. */
 const instructions = z.array(z.string()).default([]);
@@ -211,7 +211,7 @@ export const Committed = Branched.extend({ head: commitId });
 
 const CheckRun = z.strictObject({ id: z.string(), name: z.string(), verdict: checkVerdict });
 
-/** Where the CI stage stands: when it started waiting, reruns spent, the base checks once re-run, and the ready decision once made; a state drafted before the start was kept has none. */
+/** Where the CI stage stands: when it started waiting, reruns spent, the base checks once re-run, the ready decision once made, and the real failure the fixer gets with the end of its log, null when the log could not be read; a state drafted before the start was kept has none, and one drafted before repairs has no failure. */
 const CiProgress = z.strictObject({
   startedAt: z.iso.datetime().nullable().default(null),
   reruns: z.record(z.string(), z.int().min(0)),
@@ -231,12 +231,17 @@ const CiProgress = z.strictObject({
       checks: z.array(z.string()),
     })
     .nullable(),
+  failing: z
+    .strictObject({ check: z.string(), tail: z.string().max(8192).nullable() })
+    .nullable()
+    .default(null),
 });
 
-/** After the draft pull request was opened, with the CI stage's progress. */
+/** After the draft pull request was opened, with the CI stage's progress and the fixes pushed for real CI failures, none for a state drafted before repairs. */
 export const Drafted = Committed.extend({
   pull: z.strictObject({ number: z.int().min(1), url: z.string() }),
   ci: CiProgress,
+  repairs: z.int().min(0).default(0),
 });
 
 /** A person's instruction for the next round, given beside an option or alone. */
