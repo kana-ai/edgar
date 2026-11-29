@@ -6,13 +6,12 @@ import { useMemo } from 'react';
 import { useShell } from './provider';
 
 /**
- * Hands the sidebar and the screens' links to the Next router, search to the command menu and the fold to the shared frame.
- * shortcut: the account menu has the account, Settings and the appearance; add Sign out once the API can sign a person out.
+ * Hands the sidebar and the screens' links to the Next router, search to the command menu and the fold to the shared frame. Sign out loads its address as a whole page, since the sign-in proxy, not the app, answers it.
  * @returns The screens' navigation.
  */
 export function useScreenNav(): ScreenNav {
   const router = useRouter();
-  const { accountDetail, collapsed, onCollapse, onSearch, theme, onTheme } = useShell();
+  const { accountDetail, signOut, collapsed, onCollapse, onSearch, theme, onTheme } = useShell();
   return useMemo(
     () => ({
       onNavigate: (href: string) => {
@@ -27,8 +26,14 @@ export function useScreenNav(): ScreenNav {
       onCollapse,
       collapsed,
       accountDetail,
+      onSignOut:
+        signOut === undefined
+          ? undefined
+          : () => {
+              window.location.assign(signOut);
+            },
     }),
-    [router, accountDetail, collapsed, onCollapse, onSearch, theme, onTheme],
+    [router, accountDetail, signOut, collapsed, onCollapse, onSearch, theme, onTheme],
   );
 }
 
