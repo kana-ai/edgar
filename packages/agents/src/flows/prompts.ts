@@ -5,6 +5,7 @@ import { failsOnBaseText } from './verify';
 import {
   diffLimit,
   reaskReplyLimit,
+  type Drafted,
   type Findings,
   type Reask,
   type Reviewable,
@@ -174,7 +175,7 @@ export function implementPrompt(state: z.infer<typeof Slotted>): string {
         ]),
     ...instructed(state),
     voice,
-    'Reply with one JSON object: {"test": {"name": string, "run": shell command} | null}, naming the new test. If the plan is wrong and cannot be implemented as it stands, change nothing and reply {"replan": string} with the reason instead.',
+    'Reply with one JSON object: {"test": {"name": string, "run": shell command} | null, "notDone": [string], "commitMessage": string, "notes": string}, naming the new test. "notDone" lists each part of the plan you did not finish, or is []; anything listed sends the work back to you. "commitMessage" is one line of at most 72 characters for the commit, and "notes" what a reviewer of the pull request should know; leave either out when you have nothing to say. If the plan is wrong and cannot be implemented as it stands, change nothing and reply {"replan": string} with the reason instead.',
     card(state),
   ].join('\n\n');
 }
@@ -232,6 +233,29 @@ export function fixPrompt(state: z.infer<typeof Reviewed>): string {
     ...instructed(state),
     voice,
     'Reply with one JSON object: {"changed": string} saying what you changed, or {"refusal": string} with the reason when a finding cannot or should not be fixed; a refusal goes to a person.',
+  ].join('\n\n');
+}
+
+/**
+ * The CI fix prompt, built from the checks that failed for real and the end of the first one's log, both fenced since the forge reports them.
+ * @param state The drafted state with the failure.
+ * @returns The prompt.
+ */
+export function repairPrompt(state: z.infer<typeof Drafted>): string {
+  const failing = state.ci.failing;
+  const check = failing?.check ?? 'unknown';
+  const log =
+    failing === null || failing.tail === null
+      ? `Failing: ${check}\n\nIts log could not be read.`
+      : `Failing: ${check}\n\n${failing.tail}`;
+  return [
+    'CI failed on your pull request. Fix what makes it fail in the checkout. Change only what the failure needs, inside the plan. Edit files only: do not commit or push.',
+    planned(state),
+    fence(untrusted(log), 'the failing CI checks'),
+    ...instructed(state),
+    voice,
+    'Reply with one JSON object: {"changed": string} saying what you changed, or {"refusal": string} with the reason when the failure cannot or should not be fixed in this change; a refusal goes to a person.',
+    card(state),
   ].join('\n\n');
 }
 

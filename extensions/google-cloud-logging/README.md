@@ -37,6 +37,23 @@ googleCloudLogging({
 - One read stays within the byte budget it is given. Entries that do not parse are reported as a gap.
 - A line's environment is the resource's `namespace_name`, or else its `location`. Its commit is the entry label `commit-sha` or the pod label `k8s-pod/commit-sha`, only when it is a full 40-character lowercase hex commit id. Anything else is left out.
 
+## Tokens for other Google APIs
+
+The package also exports `tokenSource`, so another extension can reuse the same service account sign-in for a different Google API. It takes an optional scope, which is `loggingScope` (`logging.read`) unless set:
+
+```ts
+import { tokenSource } from '@edgar/extension-google-cloud-logging';
+
+const tokens = tokenSource(
+  environment.GOOGLE_APPLICATION_CREDENTIALS_JSON,
+  fetch,
+  Date.now,
+  'https://www.googleapis.com/auth/devstorage.read_only',
+);
+```
+
+Ask for the narrowest scope the API offers. The extension that uses it must list `oauth2.googleapis.com` and the API's host in its `hosts`.
+
 ## Incidents
 
 Repeated errors of one kind collapse into one incident: fifteen alerts make one work item. A kind of error stays one incident while it keeps coming back within an hour. Log text is always treated as untrusted data and is fenced before an agent sees it.
