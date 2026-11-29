@@ -19,7 +19,7 @@ const repository = z
   .max(140)
   .regex(/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/, 'use owner/name, such as acme/tools');
 
-/** Vanta: failing compliance tests as work items, with their failing resources, archived when they pass again; each failing resource names the project the test routes to. */
+/** Vanta: failing compliance tests as work items, with their failing resources, archived when they pass again; each failing resource names the project the test routes to; with upstream set, a person's word deactivates them. */
 export const vanta = defineExtension({
   name: 'vanta',
   version: '0.1.0',
@@ -31,6 +31,7 @@ export const vanta = defineExtension({
         .default({}),
       defaultProject: projectName.optional(),
       internalRepositories: z.array(repository).max(50).default([]),
+      upstream: z.boolean().default(false),
     })
     .prefault({}),
   environment: z.object({
@@ -45,12 +46,14 @@ export const vanta = defineExtension({
       clientSecret: environment.VANTA_CLIENT_SECRET,
       base: 'https://api.vanta.com',
       now: Date.now,
+      write: options.upstream,
     });
     return vantaFeeder({
       session: reader,
       now: Date.now,
       placement: { places: options.assets, defaultProject: options.defaultProject },
       internalRepositories: options.internalRepositories,
+      upstream: options.upstream,
     });
   },
 });

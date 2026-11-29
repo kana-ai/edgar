@@ -1,6 +1,6 @@
 # Vanta
 
-The `vanta` extension turns failing Vanta tests into work items. It is a **feeder** and only reads. A test that needs attention opens a work item with its failing resources and its remediation text; when it passes again, the work item is archived.
+The `vanta` extension turns failing Vanta tests into work items. It is a **feeder**. It only reads, unless you let a person's word close a finding in Vanta. A test that needs attention opens a work item with its failing resources and its remediation text; when it passes again, the work item is archived.
 
 ## The smallest example
 
@@ -23,6 +23,7 @@ workflow = "card.to-pr"
 | `assets`               | `{}`    | A map from a failing resource's name (case aside) to a project name or alias. At most 200. A name is tried whole, then without an image tag or digest (`:1.2`, `@sha256:...`) or a pull request number (`#12`), then by the last path segment of that. A resource not in the map routes by that last segment. |
 | `defaultProject`       | none    | The project a test falls back to when no label or text routes it, before the workspace's `default_project`. A test whose resources were not read gets only this.                                                                                                                                              |
 | `internalRepositories` | `[]`    | Repositories, as `owner/name`, whose resources are left out of a test, such as tooling that never reaches production. A test that fails only on them is not raised. At most 50.                                                                                                                               |
+| `upstream`             | `false` | When true, a team member's word deactivates a test's failing resources in Vanta. See [Close a finding on a person's word](#close-a-finding-on-a-persons-word).                                                                                                                                                |
 
 ```ts
 vanta({
@@ -34,10 +35,10 @@ vanta({
 
 ## Environment
 
-| Variable              | Required | Meaning                                                                                    |
-| --------------------- | -------- | ------------------------------------------------------------------------------------------ |
-| `VANTA_CLIENT_ID`     | yes      | The client id of a Manage Vanta API application. EDGAR asks only for `vanta-api.all:read`. |
-| `VANTA_CLIENT_SECRET` | yes      | The secret of that application. Do not share the application with another service.         |
+| Variable              | Required | Meaning                                                                                                                                       |
+| --------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VANTA_CLIENT_ID`     | yes      | The client id of a Manage Vanta API application. EDGAR asks for `vanta-api.all:read`, and also `vanta-api.all:write` when `upstream` is true. |
+| `VANTA_CLIENT_SECRET` | yes      | The secret of that application. Do not share the application with another service.                                                            |
 
 The extension may reach only `api.vanta.com`.
 
@@ -47,7 +48,21 @@ It sweeps every test, page by page. The first sweep stores the tests that fail t
 
 A test is written by `finding:vanta`, not a person, so by default it starts a read-only run. Set `trust = "team"` on the feeder to let its tests start team runs that may open a pull request. The finding text stays fenced as untrusted data inside the prompt, so it never becomes an instruction; `trust` decides only whether the run may push a branch and open a draft pull request, and a person still merges.
 
-Closing a finding in Vanta once its fix merges is not yet built: EDGAR has no write path to Vanta. Limits and endpoints are in the package's [README](../../extensions/vanta/README.md).
+Closing a finding in Vanta once its fix merges is not yet built. Limits and endpoints are in the package's [README](../../extensions/vanta/README.md).
+
+## Close a finding on a person's word
+
+Sometimes the team decides a failing test needs no change: the risk is accepted, or the resource is out of scope. Set `upstream: true` to let EDGAR deactivate the test's failing resources in Vanta when a team member says so:
+
+```ts
+vanta({ upstream: true });
+```
+
+- A team member asks in Chat, about the test's run, for example: "These repositories are archived and read only. We accept this, deactivate it in Vanta." It works as for [Dependabot alerts](github.md#close-an-alert-on-a-persons-word): only a team member's own words close a finding, and only the test the run came from.
+- EDGAR reads every resource failing that test, then deactivates each one that Vanta first saw fail before the person decided, with their words as the reason. A resource that began failing after that was not part of the decision and is left as it is. The test itself is never deactivated. A test failing on more than 1000 resources is left as it is, with `error_vanta_test_too_large`.
+- Vanta may show the change only after the test runs again.
+- The application must be allowed the `vanta-api.all:write` scope. With `upstream: true`, EDGAR asks for it with each token; when Vanta refuses it, EDGAR keeps reading with `vanta-api.all:read` alone, and the close fails with `error_vanta_write_refused`. EDGAR asks for write again with its next token, within the hour.
+- The close is owed through the outbox, so it is retried after an outage. When it fails for good, the resources stay failing and the run's page shows why.
 
 ## When something fails
 
@@ -56,5 +71,6 @@ Closing a finding in Vanta once its fix merges is not yet built: EDGAR has no wr
 | `error_vanta_unauthenticated` | The secret was rotated, or another service minted a token for the same application. |
 | `error_vanta_denied`          | Use an application that may request `vanta-api.all:read`.                           |
 | `error_vanta_rate_limited`    | Vanta allows 50 calls a minute. Poll less often.                                    |
+| `error_vanta_write_refused`   | Let the application request `vanta-api.all:write`, or set `upstream` to false.      |
 
 Every code is in [Error codes](../reference/errors.md#vanta-extension).
