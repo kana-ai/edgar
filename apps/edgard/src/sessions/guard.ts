@@ -143,7 +143,7 @@ const shellDenies = {
 } as const satisfies Record<string, readonly (readonly string[])[]>;
 
 /**
- * The shell commands that write the files their words name, refused on a protected path; shortcut: words only, so a write through another program, a script or a `cd` first is not seen here, and the question before the pull request still puts the change to a person.
+ * The shell commands that write the files their words name, refused on a protected path with a reason the agent reads; shortcut: words only, so a write through another program (`python3`, `node -e`, `awk -i`, `ex`, `dd of=`, `git apply` or `git restore`), a script, a `cd` first, a `$PWD` or `$(pwd)` path or a glob is not seen here; the session's unit makes each protected file that exists read-only to every program, and the question before the pull request puts any other change to a person.
  */
 const fileWriters = [
   'cp',

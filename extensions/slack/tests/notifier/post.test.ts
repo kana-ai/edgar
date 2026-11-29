@@ -144,6 +144,24 @@ describe('post', () => {
     });
   });
 
+  test.each([
+    ['answered', 'Answered by <@U0ADA00001>. Picking it back up.\nEDGAR'],
+    ['taken', 'This has been taken by <@U0ADA00001>.\nEDGAR'],
+  ] as const)(
+    'tags the person when the question was %s, looked up by address',
+    async (kind, text) => {
+      const update: Notice = {
+        kind: 'question_update',
+        thread,
+        update: { kind, by: { name: 'Ada', email: 'ada@example.com' } },
+      };
+      const posted = answer(200, { ok: true, channel: 'C0QUESTION1', ts: '1795709999.000001' });
+      const { sent } = await post(update, [await fixture('lookup'), posted]);
+      expect(sent[0]?.url).toEndWith('users.lookupByEmail?email=ada%40example.com');
+      expect(sent[1]?.body).toMatchObject({ text });
+    },
+  );
+
   test('asks again under the question, mentioning whoever answered', async () => {
     const update: Notice = {
       kind: 'question_update',

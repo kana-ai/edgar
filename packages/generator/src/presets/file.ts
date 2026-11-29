@@ -150,16 +150,22 @@ const PresetFile = z
           name: ProjectName,
           protected: ProjectFile.shape.project.shape.protected,
           analyze: ProjectFile.shape.project.shape.analyze,
+          bug_labels: ProjectFile.shape.project.shape.bug_labels.unwrap().optional(),
           repositories: z.array(z.url({ protocol: /^https$/, error: 'use an https URL' })).min(1),
           branch: ProjectFile.shape.repositories.element.shape.branch,
           ci: ProjectFile.shape.repositories.element.shape.ci,
           labels: ProjectFile.shape.repositories.element.shape.labels,
+          private: ProjectFile.shape.repositories.element.shape.private,
+          sign_off: ProjectFile.shape.repositories.element.shape.sign_off,
           feeders: ProjectFile.shape.feeders,
           setup: ProjectFile.shape.setup,
           checks: ProjectFile.shape.checks,
           routing: ProjectFile.shape.routing,
           investigate: ProjectFile.shape.investigate,
           releases: ProjectFile.shape.releases,
+          stages: ProjectFile.shape.stages,
+          approvals: ProjectFile.shape.approvals,
+          slot_environment: ProjectFile.shape.slot_environment,
         }),
       )
       .default([]),
@@ -250,7 +256,7 @@ function mountEntry(mount: PresetMount): PresetExtension {
 }
 
 /**
- * Reads the projects of a parsed preset file, carrying a project's branch, ci and labels to each of its repositories.
+ * Reads the projects of a parsed preset file, carrying a project's branch, ci, labels, private and sign_off to each of its repositories.
  * @param projects The parsed projects.
  * @returns The preset projects.
  */
@@ -260,25 +266,34 @@ function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] 
       name,
       protected: globs,
       analyze,
+      bug_labels,
       repositories,
       branch,
       ci,
       labels,
+      private: linksCard,
+      sign_off,
       feeders,
       setup,
       checks,
       routing,
       investigate,
       releases,
+      stages,
+      approvals,
+      slot_environment,
     }) => ({
       name,
       ...(globs.length === 0 ? {} : { protected: globs }),
       ...(analyze ? { analyze } : {}),
+      ...(bug_labels === undefined ? {} : { bug_labels }),
       repositories: repositories.map((url) => ({
         url,
         ...(branch === undefined ? {} : { branch }),
         ...(ci ? {} : { ci }),
         ...(labels.length === 0 ? {} : { labels }),
+        ...(linksCard ? { private: true } : {}),
+        ...(sign_off ? { sign_off: true } : {}),
       })),
       feeders,
       setup,
@@ -286,6 +301,9 @@ function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] 
       routing,
       investigate,
       ...(releases === undefined ? {} : { releases }),
+      ...(Object.keys(stages).length === 0 ? {} : { stages }),
+      ...(approvals.add.length === 0 ? {} : { approvals }),
+      ...(slot_environment === undefined ? {} : { slot_environment }),
     }),
   );
 }

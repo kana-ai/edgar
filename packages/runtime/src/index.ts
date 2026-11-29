@@ -199,6 +199,7 @@ export {
 } from './sandbox/environment';
 export {
   agentUser,
+  readOnlyPaths,
   sessionSlice,
   sessionUnit,
   unitPrefix,
