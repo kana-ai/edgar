@@ -1,4 +1,5 @@
-import type { CheckVerdict, Problem, Result } from '@edgar/core';
+import { problem, type CheckVerdict, type Problem, type Result } from '@edgar/core';
+import { errors } from '../error';
 
 /** One check from the project file: a name and the command it runs. */
 export interface ProjectCheck {
@@ -54,6 +55,24 @@ function verdictOf(exit: CheckExit): CheckVerdict {
 }
 
 /**
+ * Whether a check could not start because its program is missing: exit code 127, or a shell line saying the check's own program was not found.
+ * @param check The check.
+ * @param exit How the command ended.
+ * @returns True when the command is missing.
+ */
+function commandMissing(check: ProjectCheck, exit: CheckExit): boolean {
+  if (exit.exitCode === 127) return true;
+  const program = check.run.trim().split(/\s+/)[0] ?? '';
+  if (program === '' || exit.output === undefined) return false;
+  const escaped = program.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const said = new RegExp(
+    `(^|\\s)['‘]?${escaped}['’]?: (command not found|not found|No such file or directory)`,
+    'm',
+  );
+  return said.test(exit.output);
+}
+
+/**
  * Runs one check through the port, or marks it pending when the run was aborted first.
  * @param check The check.
  * @param runCheck The port.
@@ -69,6 +88,10 @@ async function runOne(
   if (signal.aborted) return { ...base, verdict: 'pending' };
   const exit = await runCheck(check, signal);
   if (!exit.ok) return { ...base, verdict: 'unavailable', problem: exit.error };
+  if (exit.value.exitCode !== 0 && !exit.value.timedOut && commandMissing(check, exit.value)) {
+    const missing = problem(errors, 'error_check_command_missing', { check: check.name });
+    return { ...base, verdict: 'unavailable', exitCode: exit.value.exitCode, problem: missing };
+  }
   const verdict = verdictOf(exit.value);
   const output = verdict === 'failed' ? exit.value.output : undefined;
   return {
