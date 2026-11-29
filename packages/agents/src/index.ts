@@ -37,7 +37,7 @@ export {
   type FrozenInputs,
   type Json,
 } from './flows/plan';
-export { answerAgents, cardAnswer } from './flows/answer';
+export { answerAgents, cardAnswer, type AnswerPorts, type SilenceRequest } from './flows/answer';
 export { cardRevise, reviseAgents, type RevisePorts } from './flows/revise';
 export type { ThreadInput, ThreadPorts, ThreadReply } from './flows/thread';
 export { commentSlot } from './flows/steps';

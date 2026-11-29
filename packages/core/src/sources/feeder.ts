@@ -107,11 +107,29 @@ export interface PollPage {
   readonly complete: boolean;
 }
 
-/** Reads new and changed items from one source, one page per call; `machine` is true when a machine writes every item it reads, such as a log incident or a security alert, so a feeder entry may set trust = "team". */
+/** Why a person closed a finding in its scanner: they accept the risk, the finding is wrong, or the code does not use what it names. */
+export const silenceReason = z.enum(['accepted', 'inaccurate', 'unused']);
+
+/** Why a person closed a finding in its scanner. */
+export type SilenceReason = z.infer<typeof silenceReason>;
+
+/** One finding to close in its scanner on a person's word: the item, the person's words as the note, why, and when they decided (an ISO 8601 time), so a finding that changed since is left open. */
+export interface Silence {
+  readonly upstreamId: UpstreamId;
+  readonly note: string;
+  readonly reason: SilenceReason;
+  readonly decidedAt: string;
+}
+
+/** Reads new and changed items from one source, one page per call; `machine` is true when a machine writes every item it reads, such as a log incident or a security alert, so a feeder entry may set trust = "team"; `silence`, on a mount that opts in, closes one of its findings in the scanner itself, with the person's words, and does nothing when it is already closed. */
 export interface Feeder {
   readonly machine?: boolean;
   readonly poll: (
     position: FeedPosition | null,
     signal: AbortSignal,
   ) => Promise<Result<PollPage, ProviderError>>;
+  readonly silence?: (
+    silence: Silence,
+    signal: AbortSignal,
+  ) => Promise<Result<void, ProviderError>>;
 }

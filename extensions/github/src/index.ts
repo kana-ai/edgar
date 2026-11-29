@@ -33,12 +33,18 @@ export const github = defineExtension({
         .optional(),
       label: z.string().min(1).max(50).optional(),
       feed: z.enum(['issues', 'dependabot']).default('issues'),
+      upstream: z.boolean().default(false),
     })
     .refine((options) => options.feed === 'issues' || options.label === undefined, {
       message: 'label filters issues only; remove it from a mount with feed = "dependabot"',
       path: ['label'],
     })
-    .default({ feed: 'issues' }),
+    .refine((options) => options.feed === 'dependabot' || !options.upstream, {
+      message:
+        'upstream dismisses Dependabot alerts only; set it on a mount with feed = "dependabot"',
+      path: ['upstream'],
+    })
+    .default({ feed: 'issues', upstream: false }),
   environment: githubVariables,
   hosts: ['api.github.com'],
   feeder: (context) =>

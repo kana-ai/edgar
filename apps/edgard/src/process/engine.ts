@@ -14,6 +14,7 @@ import {
   type Environment,
   type ExtensionMount,
   type CallFailure,
+  type Feeder,
   type Notifier,
   type Problem,
   type Problems,
@@ -34,9 +35,11 @@ import {
   builtInDelivery,
   builtInWorkflows,
   deliverNotice,
+  deliverSilence,
   failureLog,
   notifierSubscriber,
   pollFeed,
+  silenceSubscriber,
   watchDeploys,
   watchPulls,
   startEngine,
@@ -260,21 +263,38 @@ async function prepare(
 }
 
 /**
- * Routes a claimed outbox message: a notice to the mounted notifier, which skips it when none is mounted, and every other message to the built-in delivery.
+ * Routes a claimed outbox message: a notice to the mounted notifier, which skips it when none is mounted, a finding to close to the feeder of its mount, and every other message to the built-in delivery.
  * @param database The worker's database, where a notice's thread is kept.
  * @param notifier The mounted notifier, if any.
  * @param web The web console's address, which a notice links its run's page under, when it is set.
+ * @param silencing The feeders that can close findings in their scanner, by mount id.
  * @returns The engine's delivery.
  */
 export function deliveryOf(
   database: Database,
   notifier: Notifier | undefined,
   web: string | undefined,
+  silencing: ReadonlyMap<string, Feeder> = new Map(),
 ): (message: OutboxMessage, signal: AbortSignal) => Promise<Result<OutboxSent, CallFailure>> {
-  return (message, signal) =>
-    message.subscriber === notifierSubscriber
+  return (message, signal) => {
+    if (message.subscriber === silenceSubscriber) return deliverSilence(silencing, message, signal);
+    return message.subscriber === notifierSubscriber
       ? deliverNotice(database, notifier, message, signal, (run) => runPage(web, run))
       : builtInDelivery(message);
+  };
+}
+
+/**
+ * Picks the feeders of a worker that can close findings in their scanner: those of mounts that set upstream = true.
+ * @param sources The worker's sources.
+ * @returns Those feeders by mount id.
+ */
+function silencingOf(sources: Sources): ReadonlyMap<string, Feeder> {
+  return new Map(
+    [...sources.feeders]
+      .filter(([, mounted]) => mounted.feeder.silence !== undefined)
+      .map(([mount, mounted]) => [mount, mounted.feeder]),
+  );
 }
 
 /**
@@ -325,7 +345,7 @@ async function run(
     release,
     workflows,
     slots,
-    deliver: deliveryOf(database, sources.notifier, context.web),
+    deliver: deliveryOf(database, sources.notifier, context.web, silencingOf(sources)),
     owed: sources.owed,
     signal,
     log: logger.log,
@@ -412,6 +432,7 @@ function workflowsOf(
     environment,
     settings: context.sessions,
     forges: sources.forges,
+    silences: new Set(silencingOf(sources).keys()),
     git: gitOptions(environment, (target: string, init: RequestInit) => fetch(target, init)),
     logger: context.logger,
     registryProxyUrl: sessions.registryProxyUrl,

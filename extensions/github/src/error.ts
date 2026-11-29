@@ -89,6 +89,17 @@ export const errors = {
     description: 'The #{slot} write for #{target} holds a value GitHub cannot take.',
     fix: 'Report it; the step that queued the write sent a bad value.',
   },
+  error_github_alert_unknown: {
+    kind: 'invalid',
+    description: '#{target} is not a Dependabot alert of a repository this mount reads.',
+    fix: 'Nothing was dismissed; dismiss the alert on GitHub by hand, or add its repository to the mount.',
+  },
+  error_github_alert_changed: {
+    kind: 'conflict',
+    description:
+      'Dependabot alert #{alert} changed after the person decided to dismiss it, so Edgar left it open.',
+    fix: 'Read the alert on GitHub; if it should still be dismissed, ask Edgar again or dismiss it there.',
+  },
   error_github_conflict: {
     kind: 'conflict',
     description:
