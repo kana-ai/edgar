@@ -17,6 +17,7 @@ const team = {
   trust: 'team',
   item: {
     upstreamId: 'octo/example#12',
+    key: 'octo/example#12',
     version: '1',
     authorId: 'member-1',
     title: 'The button submits twice',
@@ -1204,7 +1205,7 @@ describe('implementer retry', () => {
       `comment:question:${run}:blocked:1`,
       'status',
     ]);
-    const question = `I hit the same problem twice in a row. These checks did not pass: unit (failed). Should I try one more round, or stop? ${answerWhere}`;
+    const question = `I hit the same problem twice in a row. These checks did not pass: unit (failed). Should I try one more round, or stop?\n\n${answerWhere}`;
     expect(state.asked).toEqual([
       {
         waitStep: 'blocked',
@@ -1284,7 +1285,7 @@ describe('a failed check keeps its output', () => {
       outputs: [{ check: 'unit', tail: 'FAIL tests/button.test.ts\nExpected 1 request, got 2' }],
     });
     expect(state.asked[0]?.prompt).toBe(
-      `I hit the same problem twice in a row. These checks did not pass: unit (failed). Should I try one more round, or stop? ${answerWhere}\n\nThe last lines of unit:\n\`\`\`\nFAIL tests/button.test.ts\nExpected 1 request, got 2\n\`\`\``,
+      `I hit the same problem twice in a row. These checks did not pass: unit (failed). Should I try one more round, or stop?\n\nThe last lines of unit:\n\`\`\`\nFAIL tests/button.test.ts\nExpected 1 request, got 2\n\`\`\`\n\n${answerWhere}`,
     );
   });
 
@@ -1298,7 +1299,7 @@ describe('a failed check keeps its output', () => {
     await drive(flow(state), state, team);
     const prompt = state.asked[0]?.prompt ?? '';
     expect(prompt.length).toBeLessThanOrEqual(2000);
-    expect(prompt.endsWith(`${lines.at(-1) ?? ''}\n\`\`\``)).toBe(true);
+    expect(prompt.endsWith(`${lines.at(-1) ?? ''}\n\`\`\`\n\n${answerWhere}`)).toBe(true);
     expect(prompt).not.toContain(lines[0] ?? '');
   });
 });

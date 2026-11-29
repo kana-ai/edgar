@@ -238,11 +238,11 @@ export type TicketLink = { readonly label: string; readonly href?: string | unde
  * @returns "web#13" with its address, the key or the ticket as it is with its stored address.
  */
 export function ticketOf(ticket: string, url?: string, key?: string): TicketLink {
-  if (key !== undefined) return url === undefined ? { label: key } : { label: key, href: url };
-  const issue = /^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100})#(\d+)$/.exec(ticket);
+  const shown = key ?? ticket;
+  const issue = /^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100})#(\d+)$/.exec(shown);
   const [, owner, name, number] = issue ?? [];
   if (owner === undefined || name === undefined || number === undefined)
-    return url === undefined ? { label: ticket } : { label: ticket, href: url };
+    return url === undefined ? { label: shown } : { label: shown, href: url };
   return {
     label: `${name}#${number}`,
     href: url ?? `https://github.com/${owner}/${name}/issues/${number}`,
