@@ -201,8 +201,12 @@ const RoundFacts = z.strictObject({
   unreviewed: z.string().nullable().default(null),
 });
 
-/** A refusal the implementer can act on: the problem's code and its sentence. */
-const Failure = z.strictObject({ code: z.string().min(1), message: z.string() });
+/** A refusal the implementer can act on: the problem's code, its sentence, and for work left undone how many parts were listed, which refusals stored before it was kept lack. */
+const Failure = z.strictObject({
+  code: z.string().min(1),
+  message: z.string(),
+  undone: z.int().min(1).max(20).optional(),
+});
 
 /** The commit message, the notes for the pull request and why no test fails on the base commit, as the implementer's last reply gave them; a state stored before they existed reads as none. */
 const work = z

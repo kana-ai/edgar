@@ -450,7 +450,7 @@ const ImplementAnswer = z.union([
 ]);
 
 /**
- * Reads the test the implementer says it added, keeping its commit message and notes; work it says it left undone is refused, so the checks' decision sends it back while the list changes and parks on a person when the same list comes back or the attempts run out; a plan it found wrong goes back to planning once with the reason, and a second time ends the run with a comment; a reply that does not match goes back to the implementer once.
+ * Reads the test the implementer says it added, keeping its commit message and notes; work it says it left undone is refused with how many parts it listed, so the checks' decision sends it back while the list shrinks and parks on a person when it does not or the attempts run out; a plan it found wrong goes back to planning once with the reason, and a second time ends the run with a comment; a reply that does not match goes back to the implementer once.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param reply The implementer's reply.
@@ -488,7 +488,8 @@ export async function implemented(
     };
     if (named.notDone.length === 0) return ok({ ...state, work, test: named.test });
     const found = problem(errors, 'error_work_unfinished', { items: named.notDone.join('; ') });
-    return ok(new Jump('checked', refused({ ...state, work }, found)));
+    const refusal = { code: found.code, message: found.message, undone: named.notDone.length };
+    return ok(new Jump('checked', { ...state, work, refusal, outputs: [] }));
   }
   const reason = named.replan;
   const { input, project, others, plan, slot, asked, instructions } = state;

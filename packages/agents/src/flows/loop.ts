@@ -152,7 +152,7 @@ async function ask<S extends z.infer<typeof Slotted>>(
 }
 
 /**
- * Decides after verify: a check whose program is missing tells the card and ends the run, since no code change can fix it; a verified change goes to review, unless no check ran at all, neither the project's nor a CI's, which parks on a person before any branch, as the CI stage would refuse it after; a refusal goes back to the implementer, unless it repeats the one before, which is no progress, or the run spent the attempts `max_attempts` allows; both park on a person.
+ * Decides after verify: a check whose program is missing tells the card and ends the run, since no code change can fix it; a verified change goes to review, unless no check ran at all, neither the project's nor a CI's, which parks on a person before any branch, as the CI stage would refuse it after; a refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows; both park on a person.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The verified or refused state.
@@ -193,7 +193,7 @@ export async function checked(
   }
   const last = slotted.failures.at(-1);
   const next = { ...slotted, failures: [...slotted.failures, refusal] };
-  const repeated = last?.code === refusal.code && last.message === refusal.message;
+  const repeated = last !== undefined && stalled(last, refusal);
   const spent = next.failures.length >= ports.limits.maxAttempts;
   if (!repeated && !spent) return ok(new Jump('implement', next));
   const prompt = blockedQuestion(
@@ -204,6 +204,22 @@ export async function checked(
   );
   const options = optionsOf(RetryOption.options);
   return ok(await ask(ports, context, next, { waitStep: 'blocked', prompt, options }));
+}
+
+/**
+ * Tells whether a refusal makes no progress on the one before it: the same code with the same sentence, or for work left undone, a list that did not shrink.
+ * @param last The refusal before.
+ * @param refusal The new refusal.
+ * @returns True when the implementer got no further.
+ */
+function stalled(
+  last: z.infer<typeof Refused>['refusal'],
+  refusal: z.infer<typeof Refused>['refusal'],
+): boolean {
+  if (last.code !== refusal.code) return false;
+  if (last.undone === undefined || refusal.undone === undefined)
+    return last.message === refusal.message;
+  return refusal.undone >= last.undone;
 }
 
 /**

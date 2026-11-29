@@ -1514,6 +1514,43 @@ describe('implementer accounting', () => {
       failures: [{ code: 'error_work_unfinished' }, { code: 'error_work_unfinished' }],
     });
   });
+
+  const undone = (notDone: string[]) => (next: World) => {
+    next.replies.implement = JSON.stringify({
+      test: { name: 'button', run: 'bun test tests/button.test.ts' },
+      notDone,
+    });
+  };
+
+  test('work left undone goes back to the implementer while the list shrinks', async () => {
+    const state = world();
+    state.effects.implement = [
+      undone(['guard the Enter key', 'reset the form']),
+      undone(['guard the Enter key']),
+      undone([]),
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.filter((step) => step === 'implement')).toHaveLength(3);
+    expect(driven.reached).toContain('review');
+  });
+
+  test.each([
+    ['changes', ['reset the form']],
+    ['grows', ['guard the Enter key', 'reset the form']],
+  ])(
+    'work left undone parks on a person when the list %s but does not shrink',
+    async (_how, second) => {
+      const state = world();
+      state.effects.implement = [undone(['guard the Enter key']), undone(second)];
+      const driven = await drive(flow(state), state, team);
+      expect(driven.waiting).toBe('blocked');
+      expect(driven.reached.filter((step) => step === 'implement')).toHaveLength(2);
+      expect(state.stored.get('blocked')).toMatchObject({
+        failures: [{ code: 'error_work_unfinished' }, { code: 'error_work_unfinished' }],
+      });
+    },
+  );
 });
 
 describe('implementer retry', () => {
