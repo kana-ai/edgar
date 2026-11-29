@@ -30,9 +30,17 @@ import type { Workflow } from '../steps/define';
 import { failureJson, type FailureFacts } from '../store/guard';
 import { createRun, type NewRun } from '../store/runs';
 import { clean, clipBytes, storeComments } from './comments';
-import { leadOf, ownerOf, routeOf, type RouteNote, type Routing } from './routes';
+import {
+  feedsOf,
+  leadOf,
+  ownerOf,
+  routeOf,
+  type ProjectFeed,
+  type RouteNote,
+  type Routing,
+} from './routes';
 import { feedSettings } from './sync';
-import { intake, type TrustRules } from './trust';
+import { intake, trustOf, type TrustRules } from './trust';
 
 /** A feeder and the extension it comes from, such as github, which decides whether its author ids are GitHub ids. */
 interface MountedFeeder {
@@ -62,6 +70,18 @@ export interface PollTally {
   readonly started: number;
   readonly outcome: 'caught_up' | 'more' | 'lost' | 'failed';
   readonly routing?: readonly RouteNote[];
+}
+
+/** What the items of one page are routed with: each project's feed on the polled mount, by slug, and the routes worth logging. */
+interface PageRoutes {
+  readonly feeds: ReadonlyMap<string, ProjectFeed>;
+  readonly notes: RouteNote[];
+}
+
+/** Where an item goes: the feed of the project that runs it, none when it routes nowhere, and the route worth logging, if any. */
+interface Target {
+  readonly feed: PolledFeed | undefined;
+  readonly note: RouteNote | undefined;
 }
 
 /** What one committed page did. */
@@ -124,7 +144,7 @@ function leaseSeconds(options: PollOptions): number {
 }
 
 /**
- * Claims the feed due longest, pushing its due time forward by the tick's lease before any vendor call, so one worker polls a feed at a time; correctness still comes from the cursor's compare-and-swap.
+ * Claims the feed due longest, pushing its due time forward by the tick's lease before any vendor call, so one worker polls a feed at a time; correctness still comes from the cursor's compare-and-swap. A mount several projects share is polled only by its lead project's feed, so the vendor is read once per interval.
  * @param open The claim's transaction.
  * @param options The feeders and workflows this release serves; feeds needing others are left alone.
  * @returns The claimed feed row, or undefined when nothing is due.
@@ -135,6 +155,9 @@ async function claimFeed(
 ): Promise<ClaimRow | undefined> {
   const extensions = [...options.feeders.keys()];
   const workflows = options.workflows.map((workflow) => workflow.name);
+  const shared = [...(options.routes ?? new Map<string, Routing>())];
+  const mounts = shared.map(([mount]) => mount);
+  const leads = shared.map(([, routing]) => leadOf(routing) ?? '');
   const claimed = await sql<ClaimRow>`
     UPDATE cursors c SET due_at = now() + make_interval(secs => ${leaseSeconds(options)})
     FROM feeds f, projects p, (
@@ -143,6 +166,7 @@ async function claimFeed(
       JOIN projects q ON q.id = e.project_id
       WHERE k.due_at <= now() AND e.archived_at IS NULL AND e.status = 'active' AND q.archived_at IS NULL
         AND e.extension = ANY(${extensions}::text[]) AND e.settings->>'workflow' = ANY(${workflows}::text[])
+        AND NOT EXISTS (SELECT 1 FROM unnest(${mounts}::text[], ${leads}::text[]) AS s(mount, lead) WHERE s.mount = e.extension AND s.lead <> q.slug)
       ORDER BY k.due_at, k.feed_id
       LIMIT 1
       FOR UPDATE OF k SKIP LOCKED
@@ -273,54 +297,66 @@ function runOf(feed: ClaimedFeed, item: StoredItem, trust: Trust, options: PollO
 }
 
 /**
- * Tells whether an item is this feed's to run: always on a mount no other project feeds from; on a shared mount, the project that already ran the card keeps it, and otherwise its route decides. A route to nowhere is noted by the mount's lead project, and a label conflict by the project it fell to, so each is noted once.
+ * The trust rules of a feed's project.
+ * @param feed The feed whose project, extension and trust setting decide.
+ * @param options The tick's grants and Edgar's own accounts.
+ * @returns The rules.
+ */
+function rulesOf(feed: PolledFeed, options: PollOptions): TrustRules {
+  return {
+    ...options.access,
+    project: feed.slug,
+    kind: feed.kind,
+    teamIncidents: feed.settings.trust === 'team',
+  };
+}
+
+/**
+ * Finds the feed that runs an item: the polled feed on a mount no other project feeds from; on a shared mount, the project that already ran the card keeps it, and otherwise its route decides. A route to nowhere or by a label conflict is worth logging.
  * @param open The page's transaction.
- * @param feed The claimed feed.
+ * @param feed The polled feed.
  * @param item The item, its text cleaned.
  * @param options The routing of each shared mount.
- * @param notes Where a route worth logging is noted.
- * @returns True when this feed's project runs the item.
+ * @param page Each project's feed on the mount.
+ * @returns The target, its feed keeping the polled feed's row, cursor and mount.
  */
-async function routedHere(
+async function targetOf(
   open: DatabaseTransaction,
   feed: PolledFeed,
   item: StoredItem,
   options: PollOptions,
-  notes: RouteNote[],
-): Promise<boolean> {
+  page: PageRoutes,
+): Promise<Target> {
   const routing = options.routes?.get(feed.extension);
-  if (routing === undefined) return true;
+  if (routing === undefined) return { feed, note: undefined };
   const owner = await ownerOf(open, feed.extension, item.upstreamId, routing);
-  if (owner !== undefined) return owner === feed.slug;
-  const route = routeOf(item, routing);
-  const noter = route.project ?? leadOf(routing);
-  if (noter === feed.slug && (route.project === undefined || route.conflict === true))
-    notes.push({ ...route, item: item.upstreamId });
-  return route.project === feed.slug;
+  const route = owner === undefined ? routeOf(item, routing) : undefined;
+  const project = owner ?? route?.project;
+  const found = project === undefined ? undefined : page.feeds.get(project);
+  const noted = route !== undefined && (route.project === undefined || route.conflict === true);
+  return {
+    feed: found === undefined ? undefined : { ...feed, ...found },
+    note: noted ? { ...route, item: item.upstreamId } : undefined,
+  };
 }
 
 /**
- * Stores one fitting item once per version and starts its run when it wakes one; a replayed version, Edgar's own item and a self-wake are skipped.
+ * Stores one fitting item once per version under the polled feed, and starts its run, with the trust, workflow and tracker of the project it routes to, when it wakes one there; a replayed version, Edgar's own item and a self-wake are skipped.
  * @param open The page's transaction.
- * @param feed The claimed feed.
+ * @param feed The polled feed.
  * @param raw The item as the feeder read it.
  * @param options The tick's options.
- * @param notes Where an item of a shared mount that routed nowhere or by a label conflict is noted.
- * @returns skipped, stored (no run, another project's item, or an existing run took the new version), or started.
+ * @param page Each project's feed on the mount, and where an item that routed nowhere or by a label conflict is noted.
+ * @returns skipped, stored (no run, routed nowhere, or an existing run took the new version), or started.
  */
 async function storeItem(
   open: DatabaseTransaction,
   feed: PolledFeed,
   raw: FeedItem,
   options: PollOptions,
-  notes: RouteNote[],
+  page: PageRoutes,
 ): Promise<'skipped' | 'stored' | 'started'> {
-  const trust = intake(raw, {
-    ...options.access,
-    project: feed.slug,
-    kind: feed.kind,
-    teamIncidents: feed.settings.trust === 'team',
-  });
+  const trust = intake(raw, rulesOf(feed, options));
   if (trust === 'dropped') return 'skipped';
   const item = {
     ...raw,
@@ -345,11 +381,15 @@ async function storeItem(
     .returning('id')
     .executeTakeFirst();
   if (inserted === undefined) return 'skipped';
-  if (!wakes(feed, item) || !(await routedHere(open, feed, item, options, notes))) return 'stored';
-  const run = await createRun(open, runOf(feed, item, trust, options));
+  if (!wakes(feed, item)) return 'stored';
+  const target = await targetOf(open, feed, item, options, page);
+  if (target.note !== undefined) page.notes.push(target.note);
+  if (target.feed === undefined || !wakes(target.feed, item)) return 'stored';
+  const owned = trustOf(raw, rulesOf(target.feed, options));
+  const run = await createRun(open, runOf(target.feed, item, owned, options));
   await open
     .updateTable('feed_items')
-    .set({ run_id: run.runId })
+    .set({ run_id: run.runId, trust: owned })
     .where('id', '=', inserted.id)
     .execute();
   return run.created ? 'started' : 'stored';
@@ -373,9 +413,12 @@ async function storeAll(
 ): Promise<PageTally> {
   const notes: RouteNote[] = [];
   const tally = { stored: 0, started: 0, notes };
+  const routing = options.routes?.get(feed.extension);
+  const names = options.workflows.map((workflow) => workflow.name);
+  const page = { feeds: await feedsOf(open, feed, routing, names), notes };
   const outcomes = [];
-  for (const item of items) outcomes.push(await storeItem(open, feed, item, options, notes));
-  outcomes.push(...(await storeComments(open, feed, comments, options)));
+  for (const item of items) outcomes.push(await storeItem(open, feed, item, options, page));
+  outcomes.push(...(await storeComments(open, feed, comments, options, page.feeds)));
   for (const outcome of outcomes) {
     tally.stored += outcome === 'skipped' ? 0 : 1;
     tally.started += outcome === 'started' ? 1 : 0;
