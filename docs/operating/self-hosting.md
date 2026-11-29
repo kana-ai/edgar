@@ -12,6 +12,7 @@ There is no installer yet. Each step below is done by hand.
 | `edgard work`                          | The engine: migrations, feeders, steps, the model proxy and agent sessions. | the service user                    |
 | Postgres with `pg_search` and `vector` | All state.                                                                  | its own container or server         |
 | `edgar-session-run`                    | Starts each agent session as a locked-down systemd unit.                    | root, through `sudo`                |
+| `edgar-stack-run`                      | Optional. Starts, checks and stops a run's dev stack with Docker Compose.   | `edgar-stack`, through `sudo`       |
 | Agent pool users                       | One per session at a time.                                                  | `edgar-agent1`, `edgar-agent2`, ... |
 | The web console (`apps/web`)           | Optional. A Next.js app that calls the API.                                 | the service user                    |
 
@@ -105,12 +106,65 @@ Skip this section if you only run workflows with no agent steps.
 
 5. **Give `edgard work` the session variables.** All six, or none. They go in the unit below.
 
+### Dev stacks
+
+Skip this section unless a project has [`[stack]`](../reference/configuration.md#stack). Stacks run on rootless Docker under a dedicated stack user, `edgar-stack`, never on a rootful Docker daemon and never as root. The helper refuses to run as root, and the sudo rule lets the service user run it only as the stack user.
+
+1. **Make the stack user and give it rootless Docker.** Docker rootless needs `uidmap`, a range of sub-uids and sub-gids, and lingering, so the user's daemon runs without a login. Install Docker's `docker-ce-rootless-extras` package (or its static `docker-rootless-extras` archive) and `slirp4netns`, then:
+
+   ```bash
+   sudo useradd --create-home --shell /usr/sbin/nologin edgar-stack
+   sudo usermod --add-subuids 300000-365535 --add-subgids 300000-365535 edgar-stack
+   sudo loginctl enable-linger edgar-stack
+   uid=$(id -u edgar-stack)
+   sudo -u edgar-stack XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus \
+     dockerd-rootless-setuptool.sh install --skip-iptables
+   ```
+
+   The daemon listens on `/run/user/<uid>/docker.sock`, owned by the stack user. The helper sets `DOCKER_HOST` to that socket itself and never reads it from anywhere else. A port a stack publishes on `127.0.0.1` is opened on the host's loopback by rootlesskit, so checks and sessions reach it there. The stack user must be able to read the workspace's project folders and the runs' checkouts, for example as a member of the service user's group.
+
+2. **Install the stack helper** next to the launcher. The sudo rule installed above already allows it, as `edgar-stack` only:
+
+   ```bash
+   sudo install -m 755 -o root -g root packages/runtime/host/edgar-stack-run /usr/local/sbin/edgar-stack-run
+   ```
+
+3. **Add three keys to `/etc/edgar-sessions.conf`**:
+
+   ```text
+   WORKSPACE_ROOT=/home/edgar/workspace
+   STACK_POOL_SIZE=4
+   STACK_USER=edgar-stack
+   ```
+
+   | Key               | Meaning                                                                                            |
+   | ----------------- | -------------------------------------------------------------------------------------------------- |
+   | `WORKSPACE_ROOT`  | The workspace folder, its own real path. The helper reads `projects/<project>/compose.yaml` there. |
+   | `STACK_POOL_SIZE` | The highest slot number any project's `[stack]` pool may use. The helper refuses a slot above it.  |
+   | `STACK_USER`      | The stack user. The helper refuses to run as anyone else.                                          |
+
+4. **Keep stack containers away from the cloud metadata address.** A stack runs code from the run's checkout, which an agent wrote, and can reach the internet. Session and check units reach only loopback (`IPAddressDeny=any`), but a container is not a unit. On a cloud VM, the metadata address `169.254.169.254` hands out a token for the VM's service account. Rootless Docker does not use the `DOCKER-USER` chain: a container's outbound connections are opened on the host by the stack user's network process (slirp4netns or pasta), so an nftables rule on the stack user's uid drops them, whichever of the two the daemon uses. Add it to `/etc/nftables.conf` so it survives a reboot:
+
+   ```bash
+   sudo nft add table inet edgar_stack
+   sudo nft 'add chain inet edgar_stack output { type filter hook output priority 0; policy accept; }'
+   sudo nft add rule inet edgar_stack output meta skuid edgar-stack ip daddr 169.254.169.254 counter drop
+   ```
+
+   The rule also stops the stack user's own processes from reaching the address, which none of them needs.
+
+The helper takes only a verb (`up`, `health` or `down`), a project name, a slot number and a run id, and builds every `docker compose` call itself. The compose file is always the project folder's `compose.yaml`, and the compose project is always `edgar-<project>-<slot>`. `edgard` hands it the stack's variables on stdin, so no file is shared between the two users; the helper keeps them in a folder of its own under the stack user's runtime folder, at mode 600, and refuses any line that is not `NAME='value'`. Calls on one slot run one at a time. Agent sessions and checks never get Docker, and cannot call the helper: `NoNewPrivileges` stops `sudo` in their units.
+
+EDGAR gives a stack only to a run the team started (a card written by a team member, or a feeder with `trust = "team"`). A run an outside author started gets `error_stack_untrusted` and no stack. After `up`, the helper checks that every published port is bound to `127.0.0.1` and that no container uses the host's network; otherwise it takes the stack down again (`error_stack_ports_public`). Publish each port in `compose.yaml` as `"127.0.0.1:${PORT}:<container port>"`.
+
+Whoever can change `compose.yaml` can run any container as the stack user, with that user's files and network, so keep the workspace's project folders writable only by people you trust with the host.
+
 ### Tools, Go modules and native libraries
 
 Nobody installs anything on the host per project. With `EDGAR_CACHE_ROOT` set, each new checkout is readied before agents start in it:
 
 1. **Tools.** `edgard` reads what the repository pins: `mise.toml`, `.tool-versions`, the `go` and `toolchain` lines of each `go.mod`, `.nvmrc` or `.node-version`, the node engine and `packageManager` of `package.json`, `rust-toolchain` or `rust-toolchain.toml`, and `.python-version`. It also reads the project's `[[checks]]` and `[[setup]]` commands, word by word, without running them, and takes the program each simple command starts, such as `actionlint` in `actionlint -color`. Every pinned tool, and every such program that is not on `EDGAR_SESSION_PATH` or in the checkout's `node_modules/.bin`, is installed with [mise](https://mise.jdx.dev): at the pinned version, or at the latest one for a program a command names. A program installs under its own name, so a check that runs `actionlint` gets the `actionlint` tool; `gofmt`, `npm`, `npx`, `pip`, `cargo` and a few others come with `go`, `node`, `python` and `rust`. mise installs only from the aqua registry, whose downloads it checks against the registry's checksums, and its own core tools such as `go`, `node` and `python`; every backend that would run a package manager or a plugin's scripts on the host is off, and mise reads no configuration file of the host or the repository. Each version is installed once per host, into `<EDGAR_CACHE_ROOT>/mise`, and its programs are linked first on the checkout's `PATH`. `edgard` downloads the mise release it pins into the same folder the first time it needs it, and checks its SHA-256 before it runs it. What was installed, with the version asked for, the version picked and what asked for it, is written to `toolchains.json` in the run's folder, and a tool that could not be installed is listed there with `error_toolchain_not_installed` or `error_toolchain_installer_unavailable` and how to fix it. The run goes on; the check that needs the tool then fails and says what is missing.
-2. **Go modules.** `edgard` runs `go mod download` with the installed Go for every Go module in the checkout, into `<EDGAR_CACHE_ROOT>/go/mod`. Sessions and checks then read only that cache. A private module cannot come from the Go proxy, so EDGAR fetches it from the workspace's own mirror when it can: a workspace mirror stands in for a private module of the same repository name. A required module whose last path element is the whole name of exactly one repository of the workspace's projects, such as `github.com/acme/billing-go` for a project repository `https://github.com/acme/billing-go` or a copy of it, is fetched from that repository's mirror on the host, with no token and no network. Other modules come from the Go proxy as before. EDGAR fetches that mirror first, and clones it when no run has used its repository yet.
+2. **Go modules.** `edgard` runs `go mod download` with the installed Go for every Go module in the checkout, into `<EDGAR_CACHE_ROOT>/go/mod`. A fetch still running after 10 minutes is killed and logged as `go modules not fetched`, and the run goes on. Sessions and checks then read only that cache. A private module cannot come from the Go proxy, so EDGAR fetches it from the workspace's own mirror when it can: a workspace mirror stands in for a private module of the same repository name. A required module whose last path element is the whole name of exactly one repository of the workspace's projects, such as `github.com/acme/billing-go` for a project repository `https://github.com/acme/billing-go` or a copy of it, is fetched from that repository's mirror on the host, with no token and no network. Other modules come from the Go proxy as before. EDGAR fetches that mirror first, and clones it when no run has used its repository yet.
 3. **Setup steps.** Then each `[[setup]]` step of the project runs in a session unit, with the checkout read-only and `EDGAR_PROJECT_CACHE`, `<EDGAR_CACHE_ROOT>/projects/<project>`, writable. Cargo, pip and npm reach their registries through the registry tunnel. See [Configuration](../reference/configuration.md#setup).
 
 The host needs the compilers the setup steps call, such as `cargo` and a C compiler, on `EDGAR_SESSION_PATH`, once for all projects.
@@ -199,6 +253,8 @@ ExecStart=/usr/local/bin/bun apps/edgard/src/main.ts work
 Restart=on-failure
 KillMode=mixed
 TimeoutStopSec=30
+WatchdogSec=10min
+NotifyAccess=all
 
 [Install]
 WantedBy=multi-user.target
@@ -211,6 +267,8 @@ journalctl -u edgar-work -f
 ```
 
 `edgard` writes JSON log lines to standard output, so journald keeps them. A value that looks like a token, a key or a URL's password is written as `[redacted]`; see [the security model](../concepts/security-model.md#how-secrets-are-kept). It exits with code 2 when an `EDGAR_` variable is wrong and 1 when a part does not start; `Restart=on-failure` brings it back. Start `edgar-work` first: it runs the migrations.
+
+With `WatchdogSec`, the worker tells systemd it is alive after each heartbeat that stamps its row, every 30 seconds while every pass is healthy and the database answers. A worker that stays stuck, lagging or cut off from its database for 10 minutes stops telling it, and systemd kills and restarts it. `NotifyAccess=all` lets the `systemd-notify` program the worker runs reach systemd. Without `WatchdogSec`, the worker sends nothing.
 
 On `systemctl stop` or a deploy, `edgard` stops claiming steps, stops the steps it holds with their agent sessions and checks, puts their runs back in the queue, and exits 0 within 20 seconds; the next process resumes each step once. `TimeoutStopSec=30` gives it that time, and `KillMode=mixed` sends the stop signal to `edgard` alone, so it stops its sessions and checks itself.
 

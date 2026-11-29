@@ -21,6 +21,7 @@ const Pull = z.object({
   mergeable: z.boolean().nullable().default(null),
   mergeable_state: z.string().max(50).nullable().default(null),
   head: z.object({ ref: z.string().max(255), sha: Sha }),
+  base: z.object({ repo: z.object({ private: z.boolean().optional() }) }).optional(),
   body: z.string().nullable().default(null),
 });
 
@@ -43,11 +44,12 @@ function mergeableOf(pull: z.output<typeof Pull>): NonNullable<PullRequest['merg
 }
 
 /**
- * Maps GitHub's pull request to the port's; merged only when GitHub gives a merge time, and only then with the commit it merged as, since GitHub also names a test merge for an open one.
+ * Maps GitHub's pull request to the port's; merged only when GitHub gives a merge time, and only then with the commit it merged as, since GitHub also names a test merge for an open one; private when its base repository is.
  * @param pull The pull request as GitHub sends it.
  * @returns The pull request.
  */
 function toPull(pull: z.output<typeof Pull>): PullRequest {
+  const hidden = pull.base?.repo.private;
   return {
     number: pull.number,
     url: pull.html_url,
@@ -56,6 +58,7 @@ function toPull(pull: z.output<typeof Pull>): PullRequest {
     draft: pull.draft,
     state: pull.merged_at === null ? pull.state : 'merged',
     mergeable: mergeableOf(pull),
+    ...(hidden === undefined ? {} : { private: hidden }),
     ...(pull.merged_at === null || pull.merge_commit_sha === null
       ? {}
       : { mergeCommit: pull.merge_commit_sha }),

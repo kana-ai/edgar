@@ -300,8 +300,12 @@ const routedPreset = parsePresetFile(
     '[checks]\nscripts = "bin"',
     '[[projects]]\nname = "api"\nrepositories = ["https://github.com/example/api"]',
     'protected = ["certs/**", "conf.json"]\nanalyze = true',
+    'bug_labels = ["defect", "regression"]\nprivate = true\nsign_off = true',
     'feeders = [{ mount = "linear", workflow = "card.to-pr" }]',
     '[projects.routing]\naliases = ["public-api", "gateway"]',
+    '[projects.stages.implement]\ntimeout_minutes = 90',
+    '[projects.approvals]\nadd = ["open_pr"]',
+    '[projects.slot_environment]\nmount = "github"',
     '[[projects]]\nname = "web"\nrepositories = ["https://github.com/example/web"]',
     'feeders = [{ mount = "linear", workflow = "card.to-pr" }]\n',
   ].join('\n'),
@@ -334,14 +338,26 @@ describe('a preset with access, workers, limits, routing and checks', () => {
         projects: [
           {
             file: {
-              project: { name: 'api', protected: ['certs/**', 'conf.json'], analyze: true },
+              project: {
+                name: 'api',
+                protected: ['certs/**', 'conf.json'],
+                analyze: true,
+                bug_labels: ['defect', 'regression'],
+              },
+              repositories: [{ private: true, sign_off: true }],
               routing: { aliases: ['public-api', 'gateway'] },
+              stages: { implement: { timeout_minutes: 90 } },
+              approvals: { add: ['open_pr'] },
+              slot_environment: { mount: 'github' },
             },
           },
           {
             file: {
-              project: { name: 'web', protected: [], analyze: false },
+              project: { name: 'web', protected: [], analyze: false, bug_labels: ['bug'] },
+              repositories: [{ private: false, sign_off: false }],
               routing: { aliases: [] },
+              stages: {},
+              approvals: { add: [] },
             },
           },
         ],
@@ -397,7 +413,7 @@ describe('the agents a fresh workspace holds', () => {
     folders.push(root);
     await writeWorkspace(root, files, { force: false });
     const workspace = await loadWorkspace(root);
-    const checks = await checkAgents(workspace.ok ? workspace.value : undefined);
+    const { checks } = await checkAgents(workspace.ok ? workspace.value : undefined);
     expect(checks.map((check) => [check.name, check.status])).toEqual([
       ['agents', 'pass'],
       ['skills', 'pass'],

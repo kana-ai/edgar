@@ -22,7 +22,8 @@
             },
             "creator": {
               "id": "0c9e2a51-3b7d-4e8f-a1c6-5d2b8f0e7a11",
-              "email": "ada@example.com"
+              "email": "ada@example.com",
+              "name": "Ada Lovelace"
             },
             "assignee": {
               "id": "3e8a1f20-6b4c-4d9e-8f17-2c5a9b0d6e21",

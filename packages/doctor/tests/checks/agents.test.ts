@@ -56,7 +56,9 @@ const shared = () =>
 
 describe('checkAgents', () => {
   test("lists each project's own skills", async () => {
-    expect(await checkAgents(await withProjectSkill('api-services'), shared)).toContainEqual({
+    expect(
+      (await checkAgents(await withProjectSkill('api-services'), shared)).checks,
+    ).toContainEqual({
       name: 'project skills',
       status: 'pass',
       detail: 'api: api-services',
@@ -64,14 +66,14 @@ describe('checkAgents', () => {
   });
 
   test('fails a project skill that takes a shared skill name', async () => {
-    expect(await checkAgents(await withProjectSkill('team-rules'), shared)).toMatchObject([
+    expect((await checkAgents(await withProjectSkill('team-rules'), shared)).checks).toMatchObject([
       { name: 'skills', status: 'fail', code: 'error_skill_project_shadowed' },
     ]);
   });
 
   test('lists no agents and no skills for a workspace without them', async () => {
     const empty = () => Promise.resolve(ok({ agents: [], skills: [] }));
-    expect(await checkAgents(workspace, empty)).toEqual([
+    expect((await checkAgents(workspace, empty)).checks).toEqual([
       { name: 'agents', status: 'pass', detail: 'none' },
       { name: 'skills', status: 'pass', detail: 'none' },
     ]);
@@ -89,7 +91,7 @@ describe('checkAgents', () => {
           },
         ]),
       );
-    expect(await checkAgents(workspace, broken)).toEqual([
+    expect((await checkAgents(workspace, broken)).checks).toEqual([
       {
         name: 'agents',
         status: 'fail',
@@ -101,6 +103,8 @@ describe('checkAgents', () => {
   });
 
   test('skips when the workspace did not load', async () => {
-    expect(await checkAgents(undefined)).toMatchObject([{ name: 'agents', status: 'skip' }]);
+    expect((await checkAgents(undefined)).checks).toMatchObject([
+      { name: 'agents', status: 'skip' },
+    ]);
   });
 });

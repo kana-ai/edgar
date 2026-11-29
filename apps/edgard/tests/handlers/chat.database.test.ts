@@ -24,6 +24,12 @@ afterAll(fresh.drop);
 const web = await seedProject(database, 'web');
 await seedProject(database, 'api');
 await seedProject(database, 'billing');
+const attic = await seedProject(database, 'attic');
+await database
+  .updateTable('projects')
+  .set({ archived_at: sql<Date>`now()` })
+  .where('id', '=', attic)
+  .execute();
 
 const access = AccessSection.parse({
   default_role: 'none',
@@ -38,6 +44,8 @@ const access = AccessSection.parse({
     { email: 'dan@example.com', role: 'viewer', project: 'web' },
     { email: 'dan@example.com', role: 'viewer', project: 'api' },
     { email: 'eve@example.com', role: 'operator', project: 'web' },
+    { email: 'fay@example.com', role: 'operator', project: 'attic' },
+    { email: 'fay@example.com', role: 'operator', project: 'web' },
   ],
 });
 
@@ -73,6 +81,7 @@ const ben = await signedIn('ben@example.com', 'Ben');
 const vic = await signedIn('vic@example.com', 'Vic');
 const cat = await signedIn('cat@example.com', 'Cat');
 const dan = await signedIn('dan@example.com', 'Dan');
+const fay = await signedIn('fay@example.com', 'Fay');
 const local = { scope: localScope(), signal: new AbortController().signal };
 const send = createChatSend({ database, release: 'test-release' });
 const threads = createChatThreads({ database });
@@ -321,6 +330,15 @@ describe('chatSend', () => {
     expect([benRun.slug, catRun.slug]).toEqual(['web', 'api']);
     expect(benRun.input).toMatchObject({ workspace: true });
     expect(benRun.facts).toContain('No spend in the last 7 days.');
+  });
+
+  test('never asks a workspace question in an archived project, where no worker would take its run', async () => {
+    const asked = await sent(
+      { messageId: crypto.randomUUID(), text: 'Which projects ran a check today?' },
+      fay.context,
+    );
+    if (!asked.ok) throw new Error('the workspace question was refused');
+    expect((await runOf(asked.value.runId)).slug).toBe('web');
   });
 
   test('reads the project a message names when the sender may ask in several', async () => {
