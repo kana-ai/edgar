@@ -16,6 +16,7 @@ const RUN_STORIES: Readonly<Record<string, readonly [title: string, name: string
 
 /** The batch 4 pages; each title's first story is named Light. */
 const PAGE_STORIES: Readonly<Record<string, string>> = {
+  '/releases': 'Screens/Releases',
   '/chat': 'Screens/Chat',
   '/agents': 'Screens/Agents',
   '/integrations': 'Screens/Integrations',

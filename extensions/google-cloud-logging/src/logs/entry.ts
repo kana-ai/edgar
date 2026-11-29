@@ -56,6 +56,31 @@ const Audit = z.object({
 
 const serviceLabels = ['service_name', 'module_id', 'function_name', 'container_name', 'job_name'];
 
+const environmentLabels = ['namespace_name', 'location'];
+
+const commitLabels = ['commit-sha', 'k8s-pod/commit-sha'];
+
+const fullCommit = /^[0-9a-f]{40}$/;
+
+/**
+ * Reads where an entry ran and on which build: its Kubernetes namespace, else its location, and a full commit id from a `commit-sha` label.
+ * @param entry The entry.
+ * @returns The environment and the commit, each left out when the entry does not carry it.
+ */
+function seenOf(entry: CloudEntry): Pick<LogEntry, 'environment' | 'commit'> {
+  const resource = entry.resource?.labels ?? {};
+  const environment = environmentLabels
+    .map((label) => resource[label])
+    .find((value) => value !== undefined && value !== '');
+  const commit = commitLabels
+    .map((label) => entry.labels?.[label])
+    .find((value) => value !== undefined && fullCommit.test(value));
+  return {
+    ...(environment === undefined ? {} : { environment }),
+    ...(commit === undefined ? {} : { commit }),
+  };
+}
+
 /**
  * Reads the text of an entry: its text payload, the message of its JSON payload, a summary of an audit payload, or its JSON payload as JSON.
  * @param entry The entry.
@@ -91,5 +116,6 @@ export function logEntryOf(entry: CloudEntry): LogEntry {
       resource: entry.resource?.type ?? 'unknown',
       insertId: entry.insertId,
     },
+    ...seenOf(entry),
   };
 }

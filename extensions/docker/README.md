@@ -44,6 +44,7 @@ The extension reads no environment variables.
 - It reads both the multiplexed stream and the raw stream of containers that use a TTY.
 - Severity comes from a JSON `level` or `severity` field, a `level=...` field, words such as `ERROR`, `FATAL`, `panic:` or `Traceback`, and otherwise from the stream: stderr is a warning, stdout is info.
 - One read takes at most the byte budget it is given, split evenly between containers, and covers at most 20 containers. Anything it skips for good, such as a container that went away, is reported as a gap.
+- A line's commit is its image's `org.opencontainers.image.revision` label, only when it is a full 40-character lowercase hex commit id. Lines carry no environment, since Docker names none.
 
 ## Incidents
 

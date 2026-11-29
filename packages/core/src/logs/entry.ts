@@ -35,7 +35,7 @@ export type LogCursor = Brand<string, 'LogCursor'>;
 /** Parses a log cursor. */
 export const logCursor = branded(z.string().min(1).max(1024), 'LogCursor');
 
-/** One log line: where it came from, when, how serious, and its text, which is always untrusted. */
+/** One log line: where it came from, when, how serious, and its text, which is always untrusted; `environment` names where it ran and `commit` the full commit id of the build that wrote it, each only when the source's entry says so. */
 export interface LogEntry {
   readonly source: string;
   readonly service: string;
@@ -43,6 +43,8 @@ export interface LogEntry {
   readonly severity: Severity;
   readonly text: UntrustedText;
   readonly labels: Readonly<Record<string, string>>;
+  readonly environment?: string;
+  readonly commit?: string;
 }
 
 /** Why a read skipped some log bytes for good: a byte budget, a line limit, more places than a read covers, a place that went away, or bytes that did not parse. */
