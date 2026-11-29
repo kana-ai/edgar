@@ -66,17 +66,24 @@ async function partsOf(
 }
 
 /**
- * Reads every run of the run's ticket, for the history panel.
+ * Reads every run of the run's ticket, page after page, for the history panel, so its count and total cover them all.
  * @param client The client for this request.
  * @param detail The run.
- * @returns The panel's data, or undefined when the list was refused.
+ * @returns The panel's data, or undefined when a page was refused.
  */
 async function historyFor(
   client: Client,
   detail: OutputOf<'runsGet'>,
 ): Promise<History | undefined> {
-  const runs = await client.call('runsList', { ticket: detail.ticket, limit: 50 });
-  return runs.ok ? historyOf(detail.ticket, runs.value.runs) : undefined;
+  const runs: OutputOf<'runsList'>['runs'][number][] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await client.call('runsList', { ticket: detail.ticket, cursor, limit: 200 });
+    if (!page.ok) return undefined;
+    runs.push(...page.value.runs);
+    cursor = page.value.nextCursor ?? undefined;
+  } while (cursor !== undefined);
+  return historyOf(detail.ticket, runs);
 }
 
 /**

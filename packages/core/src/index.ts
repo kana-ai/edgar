@@ -66,6 +66,7 @@ export {
   savedPosition,
   silenceReason,
   upstreamId,
+  type Assignee,
   type FeedComment,
   type FeedItem,
   type FeedPosition,
@@ -76,13 +77,15 @@ export {
   type Trust,
   type UpstreamId,
 } from './sources/feeder';
-export type {
-  Channel,
-  ChannelEvent,
-  ChannelOutcome,
-  ChatActor,
-  ChatAsk,
-  ChatOption,
+export {
+  askedBy,
+  askedLine,
+  type Channel,
+  type ChannelEvent,
+  type ChannelOutcome,
+  type ChatActor,
+  type ChatAsk,
+  type ChatOption,
 } from './sources/chat';
 export { fence, untrusted, type Fenced, type UntrustedText } from './sources/fence';
 export {

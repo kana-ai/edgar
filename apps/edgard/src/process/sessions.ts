@@ -101,7 +101,7 @@ export function repositoryNameOf(url: string): string {
 const SeenInput = z.object({ item: z.object({ seenCommit: z.string().regex(/^[0-9a-f]{40}$/) }) });
 
 /**
- * Finds the repository a run works on: the first repository of its project in the workspace, with the project's name, the commands of its checks, the timeouts its stages name, and the commit the run's item was seen on when it names one.
+ * Finds the repository a run works on: the first repository of its project in the workspace, with the project's name, its checks, the timeouts its stages name, and the commit the run's item was seen on when it names one.
  * @param database The worker's database.
  * @param projects The workspace's projects.
  * @returns A lookup by run, with the project's protected globs when it lists some, refusing a run whose project the workspace no longer has.
@@ -132,7 +132,7 @@ export function repositoryOf(
     return ok({
       repository,
       project: project.file.project.name,
-      checks: project.file.checks.map((check) => check.run),
+      checks: project.file.checks.map(({ run, cwd }) => ({ run, cwd })),
       stages: project.file.stages,
       ...(globs.length === 0 ? {} : { protected: globs }),
       ...(first.branch === undefined ? {} : { base: first.branch }),

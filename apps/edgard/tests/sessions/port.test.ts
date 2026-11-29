@@ -360,7 +360,7 @@ function portWith(
           repository: { name: 'example', url: 'https://example.com/octo/example.git' },
           base,
           project: 'example',
-          checks: ['bun test'],
+          checks: [{ run: 'bun test' }, { run: 'npm test', cwd: 'web' }],
           stages: {},
         }),
       ),
@@ -562,7 +562,7 @@ describe('createAgentPort open', () => {
     const opened = await sessions.port.open(requestFor('coder'), signal);
     expect(trace.guards[0]?.checks).toEqual({
       folder: `/srv/slots/${runId}`,
-      commands: ['bun test'],
+      commands: [{ run: 'bun test' }, { run: 'npm test', cwd: 'web' }],
     });
     trace.guards[0]?.record(
       { type: 'tool.decided', callId: 'call-1', decision: 'deny', clearedBy: 'policy' },

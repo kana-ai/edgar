@@ -22,7 +22,7 @@ export const RunState = z.enum([
 /** A parsed run state. */
 export type RunState = z.output<typeof RunState>;
 
-/** One row of a run list; `ticket` is the tracker's id that filters and the ticket's other runs go by, `ticketKey` the short name people know the card by, such as ENG-412, when the run kept one, and `ticketUrl` the ticket's page in its tracker, when the run stored one. */
+/** One row of a run list; `ticket` is the tracker's id that filters and the ticket's other runs go by, `ticketKey` the short name people know the card by, such as ENG-412, when the run or another run of its ticket kept one, `ticketUrl` the ticket's page in its tracker, when one of them stored it, `source` what started the run, the first word of its trigger key (`linear`, `revise`, `retry`), and `revision` which revision of its ticket the run is, from 1. */
 export const RunListItem = z.strictObject({
   runId: Identifier,
   version: Version,
@@ -30,6 +30,8 @@ export const RunListItem = z.strictObject({
   ticket: z.string().max(40),
   ticketKey: z.string().min(1).max(40).optional(),
   ticketUrl: WebLink.optional(),
+  source: z.string().max(40),
+  revision: z.number().int().min(1).optional(),
   title: z.string().max(200),
   detail: z.string().max(300),
   needs: z.enum(['question', 'approval']).nullable(),
@@ -41,13 +43,14 @@ export const RunListItem = z.strictObject({
   elapsedSeconds: z.number().min(0),
   createdAt: Instant,
   startedAt: Instant.nullable(),
+  finishedAt: Instant.nullable(),
 });
 
 /** A parsed run list row. */
 export type RunListItem = z.output<typeof RunListItem>;
 
 /** Home's open groups: `waiting` waits on a person, `running` is claimed, running or waiting on a signal or a time, and `queued` waits for a worker. */
-const RunPhase = z.enum(['waiting', 'running', 'queued']);
+const RunPhase = z.enum(['waiting', 'running', 'queued', 'finished']);
 
 /** The filters and page of a run list: `startedBy` keeps the runs the signed-in member (`me`) or the member with that email started, `repository` the runs whose ticket names that repository (`owner/name#12`), `since` the runs created at or after that time, and `offset` skips that many runs, so a page can be reached by its number. */
 export const RunsQuery = z.strictObject({
@@ -58,6 +61,7 @@ export const RunsQuery = z.strictObject({
   ticket: z.string().max(40).optional(),
   repository: Repository.optional(),
   since: Instant.optional(),
+  finishedSince: Instant.optional(),
   cursor: Cursor.optional(),
   offset: z.coerce.number<string | number>().int().min(0).max(100_000).optional(),
   limit: Limit,
@@ -108,7 +112,6 @@ export const OpenApproval = z.strictObject({
 export const RunDetail = z.strictObject({
   ...RunListItem.shape,
   workflow: z.string().max(120),
-  finishedAt: Instant.nullable(),
   failure: z.string().max(2000).nullable(),
   retryOf: Identifier.nullable(),
   question: OpenQuestion.nullable(),
