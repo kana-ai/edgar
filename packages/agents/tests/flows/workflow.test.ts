@@ -1003,10 +1003,10 @@ function moves(state: World): readonly string[] {
 }
 
 describe('card status', () => {
-  test('moves a team card to working, review when the pull request is ready, and testing on the merge, all on its source', async () => {
+  test('moves a team card to working, review when the pull request is ready, and done on the merge when nothing watches its release, all on its source', async () => {
     const state = world();
     await drive(flow(state), state, team);
-    expect(moves(state)).toEqual(['working', 'review', 'testing']);
+    expect(moves(state)).toEqual(['working', 'review', 'done']);
     expect(state.toSource.filter((slot) => slot === 'status')).toHaveLength(3);
   });
 
@@ -1023,11 +1023,11 @@ describe('card status', () => {
       'waiting',
       'working',
       'review',
-      'testing',
+      'done',
     ]);
   });
 
-  test('moves the card to done once its merged fix runs, and leaves it in testing when the deploy is overdue', async () => {
+  test('moves the card to testing on the merge and to done once its merged fix runs, and leaves it in testing when the deploy is overdue', async () => {
     const live = world();
     live.project = { ...live.project, releases };
     live.closed = { ...live.closed, mergeCommit: mergedAs };
@@ -1063,7 +1063,7 @@ describe('card status', () => {
     });
     state.answers.push({ answer: 'ship' });
     await drive(flow(state), state, team);
-    expect(moves(state)).toEqual(['working', 'waiting', 'working', 'review', 'testing']);
+    expect(moves(state)).toEqual(['working', 'waiting', 'working', 'review', 'done']);
   });
 
   test("never moves an outside author's card", async () => {
