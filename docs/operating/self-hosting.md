@@ -153,7 +153,15 @@ Skip this section unless a project has [`[stack]`](../reference/configuration.md
 
    The rule also stops the stack user's own processes from reaching the address, which none of them needs.
 
-The helper takes only a verb (`up`, `health` or `down`), a project name, a slot number and a run id, and builds every `docker compose` call itself. The compose file is always the project folder's `compose.yaml`, and the compose project is always `edgar-<project>-<slot>`. `edgard` hands it the stack's variables on stdin, so no file is shared between the two users; the helper keeps them in a folder of its own under the stack user's runtime folder, at mode 600, and refuses any line that is not `NAME='value'`. Calls on one slot run one at a time. Agent sessions and checks never get Docker, and cannot call the helper: `NoNewPrivileges` stops `sudo` in their units.
+5. **For screenshots, make the capture folder.** Skip this step unless a project lists `[[stack.screenshots]]`. The helper writes each run's screenshots to `/var/lib/edgar-captures/<run id>/`, which the stack user owns and the service user's group reads:
+
+   ```bash
+   sudo install -d -m 2750 -o edgar-stack -g edgar /var/lib/edgar-captures
+   ```
+
+   The helper refuses to capture when the folder has any other owner or mode. It runs a headless Chromium image pinned by digest, on the stack user's rootless Docker, and pulls it the first time.
+
+The helper takes only a verb (`up`, `health`, `down` or `capture`), a project name, a slot number and a run id, and builds every `docker` call itself. `capture` also takes a screenshot name, a port and a path, opens only `http://127.0.0.1:<port><path>`, and only for a port a container of the run's stack publishes on 127.0.0.1; the browser refuses every other host. `down` also removes the run's screenshots. The compose file is always the project folder's `compose.yaml`, and the compose project is always `edgar-<project>-<slot>`. `edgard` hands it the stack's variables on stdin, so no file is shared between the two users; the helper keeps them in a folder of its own under the stack user's runtime folder, at mode 600, and refuses any line that is not `NAME='value'`. Calls on one slot run one at a time. Agent sessions and checks never get Docker, and cannot call the helper: `NoNewPrivileges` stops `sudo` in their units.
 
 EDGAR gives a stack only to a run the team started (a card written by a team member, or a feeder with `trust = "team"`). A run an outside author started gets `error_stack_untrusted` and no stack. After `up`, the helper checks that every published port is bound to `127.0.0.1` and that no container uses the host's network; otherwise it takes the stack down again (`error_stack_ports_public`). Publish each port in `compose.yaml` as `"127.0.0.1:${PORT}:<container port>"`.
 

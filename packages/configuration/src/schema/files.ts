@@ -366,41 +366,84 @@ const stackTemplate = z
     'use only the placeholders {slot} and {port:N}',
   );
 
-/** `[stack]` of a project file: the pool of stack slots its runs lease, how far apart each slot's ports are, how long a new stack may take to turn healthy, the template of the variables its checks and sessions get, and the free disk and memory one more stack needs. */
-const ProjectStack = z.strictObject({
-  pool: z
-    .int()
-    .min(1, 'give the stack a pool of at least 1 slot')
-    .max(16, 'give the stack a pool of at most 16 slots')
-    .default(1),
-  stride: z
-    .int()
-    .min(1, 'set stride to 1 or more')
-    .max(10_000, 'set stride to 10000 or less')
-    .default(1000),
-  health_timeout_seconds: z
-    .int()
-    .min(1, 'wait at least 1 second; set health_timeout_seconds to 1 or more')
-    .max(3600, 'wait at most an hour; set health_timeout_seconds to 3600 or less')
-    .default(300),
-  environment: z
-    .record(z.string(), stackTemplate)
-    .refine(
-      (values) =>
-        Object.keys(values).every(
-          (name) =>
-            /^[A-Z][A-Z0-9_]*$/.test(name) && !/^(COMPOSE_|DOCKER_|EDGAR_STACK_)/.test(name),
-        ),
-      'name each stack variable in upper snake case, not starting with COMPOSE_, DOCKER_ or EDGAR_STACK_',
+/** One `[[stack.screenshots]]` entry: the name of its image, the stack variable that holds the loopback port it opens, and the path it opens there. */
+const StackScreenshot = z.strictObject({
+  name: z
+    .string()
+    .regex(
+      /^[a-z0-9][a-z0-9-]{0,62}$/,
+      'name a screenshot in lowercase letters, digits and dashes',
+    ),
+  port_variable: z.string().regex(/^[A-Z][A-Z0-9_]*$/, 'name a variable of [stack.environment]'),
+  path: z
+    .string()
+    .regex(
+      /^\/[A-Za-z0-9._~/%?=&+-]{0,199}$/,
+      'use a path that starts with / and holds only letters, digits and ._~/%?=&+-',
     )
-    .default({}),
-  needs: z
-    .strictObject({
-      disk_gb: z.int().min(0).max(100_000).default(0),
-      memory_gb: z.int().min(0).max(10_000).default(0),
-    })
-    .default({ disk_gb: 0, memory_gb: 0 }),
+    .default('/'),
 });
+
+/**
+ * Says whether each screenshot has a name of its own and opens a port the stack owns: a variable of `[stack.environment]` whose template is one `{port:N}`.
+ * @param stack The parsed `[stack]`.
+ * @returns True when every screenshot is sound.
+ */
+function screenshotsSound(stack: {
+  readonly environment: Readonly<Record<string, string>>;
+  readonly screenshots: readonly { readonly name: string; readonly port_variable: string }[];
+}): boolean {
+  const names = new Set(stack.screenshots.map((shot) => shot.name));
+  return (
+    names.size === stack.screenshots.length &&
+    stack.screenshots.every((shot) =>
+      /^\{port:\d{1,5}\}$/.test(stack.environment[shot.port_variable] ?? ''),
+    )
+  );
+}
+
+/** `[stack]` of a project file: the pool of stack slots its runs lease, how far apart each slot's ports are, how long a new stack may take to turn healthy, the template of the variables its checks and sessions get, the free disk and memory one more stack needs, and the pages of the stack to take screenshots of for the pull request. */
+const ProjectStack = z
+  .strictObject({
+    pool: z
+      .int()
+      .min(1, 'give the stack a pool of at least 1 slot')
+      .max(16, 'give the stack a pool of at most 16 slots')
+      .default(1),
+    stride: z
+      .int()
+      .min(1, 'set stride to 1 or more')
+      .max(10_000, 'set stride to 10000 or less')
+      .default(1000),
+    health_timeout_seconds: z
+      .int()
+      .min(1, 'wait at least 1 second; set health_timeout_seconds to 1 or more')
+      .max(3600, 'wait at most an hour; set health_timeout_seconds to 3600 or less')
+      .default(300),
+    environment: z
+      .record(z.string(), stackTemplate)
+      .refine(
+        (values) =>
+          Object.keys(values).every(
+            (name) =>
+              /^[A-Z][A-Z0-9_]*$/.test(name) && !/^(COMPOSE_|DOCKER_|EDGAR_STACK_)/.test(name),
+          ),
+        'name each stack variable in upper snake case, not starting with COMPOSE_, DOCKER_ or EDGAR_STACK_',
+      )
+      .default({}),
+    needs: z
+      .strictObject({
+        disk_gb: z.int().min(0).max(100_000).default(0),
+        memory_gb: z.int().min(0).max(10_000).default(0),
+      })
+      .default({ disk_gb: 0, memory_gb: 0 }),
+    screenshots: z.array(StackScreenshot).max(10, 'take at most 10 screenshots').default([]),
+  })
+  .refine(screenshotsSound, {
+    message:
+      'give each screenshot its own name and a port_variable of [stack.environment] whose value is one {port:N}',
+    path: ['screenshots'],
+  });
 
 /** `projects/<name>/edgar.toml`. `protected` under `[project]` lists the path globs agents never edit: the session guard refuses an edit there, and a change that touches one waits for a person before its pull request; a repository without a branch uses its default branch, its `labels` go on every pull request Edgar opens there, and `private` lets those pull requests link the card; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; `[stages.<step>]` gives an agent step its own `timeout_minutes`; `[approvals]` `add` lists the gates a person must clear before Edgar acts, `push_branch` or `open_pr`, and only adds to the gates that always hold; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker; `[releases]` names the extension mount, service and environment a merged fix waits to run in, and how many days before the team is asked to check; `[slot_environment]` names the extension mount that gives each run of the project a running environment, such as a dev stack, once its checkout is set up; `[stack]` runs a dev stack for each run from the project folder's `compose.yaml`, on a slot leased from a pool, in place of `[slot_environment]`. */
 export const ProjectFile = z
