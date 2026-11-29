@@ -4,6 +4,14 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- A card now shows who it waits on and which stage runs, as earlier versions did: `edgar:working`, `edgar:needs-human` or `edgar:waiting`, and one `edgar:stage:<step>` label while an agent or a long check runs. EDGAR changes only its own labels, also on a card it feeds from, and creates one the team lacks. See [configuration](docs/reference/configuration.md).
+
+### Fixed
+
+- A review asking for changes, or a comment, on one of EDGAR's pull requests is now read for a project whose cards come from another tracker, such as Linear, so it starts a revision. Before, only a project that also had a feed from that forge read them.
+
 ## [0.1.0] - 2026-11-29
 
 The first release. This is what exists in the code today.

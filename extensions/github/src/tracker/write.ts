@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { notSent } from '../client/mapping';
 import { issueAddress, type IssueAddress } from '../client/rest';
 import { errors } from '../error';
+import { findGroup, setGroup } from './group';
 import {
   Issue,
   issueMove,
@@ -228,6 +229,7 @@ async function deliver(
   write: OwedWrite,
   signal: AbortSignal,
 ): Promise<Written> {
+  if (write.slot.startsWith('labels:')) return setGroup(context, write, signal);
   const address = issueAddress(write.target, `write.${write.slot}`);
   if (!address.ok) return address;
   if (write.slot === 'status') return setStatus(context, write, address.value, signal);
@@ -237,13 +239,16 @@ async function deliver(
 }
 
 /**
- * Builds the GitHub tracker: comments, the status label of a stage, open or closed, labels and the "seen" reaction, each read back on a lost answer.
+ * Builds the GitHub tracker: comments, the status label of a stage, open or closed, labels, groups of Edgar's own labels and the "seen" reaction, each read back on a lost answer.
  * @param context The token and the host's fetcher.
  * @returns The tracker.
  */
 export function githubTracker(context: GithubTrackerContext): Tracker {
   return {
     write: (write, signal) => deliver(context, write, signal),
-    find: (write, signal) => readBack(context, write, signal),
+    find: (write, signal) =>
+      write.slot.startsWith('labels:')
+        ? findGroup(context, write, signal)
+        : readBack(context, write, signal),
   };
 }

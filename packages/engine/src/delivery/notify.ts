@@ -17,7 +17,7 @@ import { z } from 'zod';
 import { deliveryRetryPolicy } from '../budget/budget';
 import { errors } from '../error';
 import { enqueue, type OutboxMessage, type OutboxSent } from './outbox';
-import { outward } from './owed';
+import { outward } from './owe';
 
 /** The outbox subscriber that posts notices for people through the first notifier mount, whose threads carry a question's updates. */
 export const notifierSubscriber = 'notifier';

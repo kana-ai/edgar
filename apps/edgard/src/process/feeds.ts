@@ -80,13 +80,17 @@ function teamOwned(write: OwedWrite): CallFailure {
 }
 
 /**
- * Tells the writes Edgar makes on a mount it feeds from: comments and its seen reaction, which only talk on the run's own item, whose id every flow takes from the run input, and the assignee, which only ever takes a card a team member asked Edgar to work on.
+ * Tells the writes Edgar makes on a mount it feeds from: comments and its seen reaction, which only talk on the run's own item, whose id every flow takes from the run input, the assignee, which only ever takes a card a team member asked Edgar to work on, and a group of Edgar's own labels, which says who the card waits on and which stage runs and never touches the team's labels.
  * @param write The owed write.
- * @returns True for a comment, the seen reaction or the assignee.
+ * @returns True for a comment, the seen reaction, the assignee or a group of Edgar's labels.
  */
 function conversational(write: OwedWrite): boolean {
+  const slot = write.slot;
   return (
-    write.slot.startsWith('comment:') || write.slot === 'reaction:seen' || write.slot === 'assignee'
+    slot.startsWith('comment:') ||
+    slot.startsWith('labels:') ||
+    slot === 'reaction:seen' ||
+    slot === 'assignee'
   );
 }
 

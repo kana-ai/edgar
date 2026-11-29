@@ -4,7 +4,7 @@ import { transaction, type Database } from '@edgar/database';
 import { freshDatabase, runStatement, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { enqueue } from '../../src/delivery/outbox';
-import { owe } from '../../src/delivery/owed';
+import { owe } from '../../src/delivery/owe';
 import { errors } from '../../src/error';
 import { purgeExpired, type RetentionDays } from '../../src/scheduler/retention';
 import { seedProject, seedRun, seedStep } from '../seed';

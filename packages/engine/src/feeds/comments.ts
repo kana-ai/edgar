@@ -10,7 +10,7 @@ import {
 import type { DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
 import { z } from 'zod';
-import { owe } from '../delivery/owed';
+import { owe } from '../delivery/owe';
 import type { Workflow, WorkflowTrigger } from '../steps/define';
 import { createRun, type NewRun } from '../store/runs';
 import { pullSignal, sendSignal } from '../store/signals';

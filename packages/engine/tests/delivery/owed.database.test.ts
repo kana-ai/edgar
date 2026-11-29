@@ -4,13 +4,8 @@ import { ok, type CallFailure, type Result } from '@edgar/core';
 import { transaction } from '@edgar/database';
 import { deliveryRetryPolicy } from '../../src/budget/budget';
 import { drain } from '../../src/delivery/drain';
-import {
-  owe,
-  owedLane,
-  resendOwed,
-  type OwedTarget,
-  type OwedWrite,
-} from '../../src/delivery/owed';
+import { owe } from '../../src/delivery/owe';
+import { owedLane, resendOwed, type OwedTarget, type OwedWrite } from '../../src/delivery/owed';
 import { newLeaseToken, tokenHash } from '../../src/store/leases';
 import { release } from '../seed';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';

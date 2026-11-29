@@ -274,7 +274,7 @@ trust = "team"
 batch = { max = 8, wait_minutes = 15 }
 ```
 
-On a mount a feeder reads, EDGAR writes only comments and its "seen" reaction, on the item a run came from: a run's question goes there whatever `tracker` says, with its answers in words, and a team member's reply answers it: its first line names an answer and the lines after it are an instruction. It never writes labels to a mount it feeds from, and writes status there only when the feeder sets `statuses`. When `tracker` names the same mount as a feeder that sets no `statuses`, `edgard` logs `team trackers take comments only`, posts the run's comments there and refuses its status and label writes. To write labels back, name a different mount id.
+On a mount a feeder reads, EDGAR writes only comments and its "seen" reaction, on the item a run came from: a run's question goes there whatever `tracker` says, with its answers in words, and a team member's reply answers it: its first line names an answer and the lines after it are an instruction. It never writes the team's labels to a mount it feeds from, and writes status there only when the feeder sets `statuses`. When `tracker` names the same mount as a feeder that sets no `statuses`, `edgard` logs `team trackers take comments only`, posts the run's comments there and refuses its status and label writes. To write labels back, name a different mount id.
 
 With `statuses`, a team run moves its card through the team's columns as it works, the way a person would:
 
@@ -292,6 +292,13 @@ statuses = { working = "In Progress", review = "In Review", waiting = "Waiting",
 | `waiting` | The run asks a person and waits for the answer.                                                                                                         |
 | `testing` | The pull request is merged, and the project's [`[releases]`](#releases) watch for it.                                                                   |
 | `done`    | The merged fix runs where the project deploys, or the pull request is merged in a project that names no releases, since nothing would move the card on. |
+
+While a run works a card, on any tracker, EDGAR keeps two of its own labels on the card, as earlier versions did, and never touches the card's other labels:
+
+- **Who the card waits on:** `edgar:working` while an agent or a long check runs, `edgar:needs-human` while the run waits on a person or after it failed, `edgar:waiting` while it waits on a time limit such as the pull request pace, and none while it waits on the pull request's merge or after it finished.
+- **The stage running:** `edgar:stage:<step>`, such as `edgar:stage:implement`, only while that agent or check runs, and none while the run waits or after it ends.
+
+A label the card's team or repository does not have yet is created. A run that answers a question asked on a card sets neither.
 
 A stage left out moves nothing. A move only goes forward: a card a person completed or canceled stays where it is, and so does a card already in the stage's state or in the state of a later stage (`review`, `testing`, `done` after `working`; `testing` and `done` after `review` or `waiting`). A waiting card moves back to `working` when its run goes on. An outside author's card is never moved. The `linear` tracker moves a card to the column with that name. The `github` tracker has no columns, so each name is a label: the issue carries the label of its stage and no other stage's, GitHub creates a label the repository does not have yet, and the move to `done` also closes the issue. An issue a person closed is never moved. Another tracker refuses the move as a value it cannot take.
 

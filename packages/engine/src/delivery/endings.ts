@@ -2,7 +2,7 @@ import type { QuestionUpdate, RunId, Slot } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { z } from 'zod';
 import { enqueueHealth, followThread } from './notify';
-import { owe } from './owed';
+import { owe } from './owe';
 
 /** How a run's thread hears it ended. */
 type EndedOutcome = Extract<QuestionUpdate, { readonly kind: 'ended' }>['outcome'];
