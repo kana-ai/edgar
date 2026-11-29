@@ -1,0 +1,15 @@
+{
+  "status": 413,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "errors": [
+      {
+        "field": null,
+        "message": "The JSON payload you have included in your request is too large.",
+        "help": null
+      }
+    ]
+  }
+}

@@ -10,15 +10,24 @@ import {
   type Result,
   type RunId,
 } from '@edgar/core';
-import { read, type Database, type DatabaseTransaction } from '@edgar/database';
+import { read, transaction, type Database, type DatabaseTransaction } from '@edgar/database';
 import { z } from 'zod';
 import { deliveryRetryPolicy } from '../budget/budget';
 import { errors } from '../error';
 import { enqueue, type OutboxMessage, type OutboxSent } from './outbox';
 import { outward } from './owed';
 
-/** The outbox subscriber that posts notices for people through the notifier extension. */
+/** The outbox subscriber that posts notices for people through the first notifier mount, whose threads carry a question's updates. */
 export const notifierSubscriber = 'notifier';
+
+/**
+ * The outbox subscriber of a notifier mount after the first: it gets a copy of each notice but a question's updates, with its own attempts.
+ * @param mountId The mount's id.
+ * @returns The subscriber, as notifier:<mount id>.
+ */
+export function extraNotifierSubscriber(mountId: string): string {
+  return `${notifierSubscriber}:${mountId}`;
+}
 
 /** A notice as a run queues it; an update names its question by the question's dedupe key, since only the question's post learns the thread. */
 export type QueuedNotice =
@@ -210,13 +219,43 @@ function withRun(notice: Notice, run: string | undefined): Notice {
 }
 
 /**
- * Delivers one notice once: with no notifier it is skipped; a retried row first asks the notifier whether its operation id was already posted, so a crash between the post and the settle never posts twice.
+ * Copies a first notifier's row to the outbox row of each other notifier mount, in one transaction; a repeat of the copy is kept once, and a question's update is never copied, since its thread belongs to the first notifier.
  * @param database The typed database.
- * @param notifier The notifier extension, or undefined when none is mounted.
+ * @param message The claimed row of the first notifier.
+ * @param kind The kind of its notice.
+ * @param extras The ids of the other notifier mounts, in mount order.
+ * @returns Nothing once copied, or the database failure.
+ */
+async function copyToExtras(
+  database: Database,
+  message: OutboxMessage,
+  kind: QueuedNotice['kind'],
+  extras: readonly string[],
+): Promise<Result<void, CallFailure>> {
+  if (message.subscriber !== notifierSubscriber || kind === 'question_update') return ok(undefined);
+  if (extras.length === 0) return ok(undefined);
+  return transaction(database, async (open) => {
+    for (const mountId of extras)
+      await enqueue(open, {
+        subscriber: extraNotifierSubscriber(mountId),
+        runId: message.runId,
+        dedupeKey: message.dedupeKey,
+        payload: message.payload,
+        maxAttempts: message.maxAttempts,
+      });
+    return ok(undefined);
+  });
+}
+
+/**
+ * Delivers one notice once: with no notifier it is skipped; a first notifier's row is first copied to every other notifier mount, on each attempt, so its failure never stops theirs; a retried row first asks the notifier whether its operation id was already posted, so a crash between the post and the settle never posts twice.
+ * @param database The typed database.
+ * @param notifier The notifier extension of the row's mount, or undefined when none is mounted.
  * @param message The claimed outbox message, whose id is the operation id.
  * @param signal Cancels the call.
  * @param runPage Links the message's run to its page in the web console, which the notice then carries.
- * @returns The thread the post opened or found, skipped, or why it failed.
+ * @param extras The ids of the notifier mounts after the first, which a first notifier's row is copied to.
+ * @returns The thread the post opened or found, skipped, or why it failed, a failed copy included.
  */
 export async function deliverNotice(
   database: Database,
@@ -224,11 +263,14 @@ export async function deliverNotice(
   message: OutboxMessage,
   signal: AbortSignal,
   runPage: RunPage = () => undefined,
+  extras: readonly string[] = [],
 ): Promise<Result<OutboxSent, CallFailure>> {
   if (notifier === undefined) return ok('skipped');
   const queued = queuedNotice.safeParse(message.payload);
   if (!queued.success)
     return err(unsendable(problem(errors, 'error_notice_invalid', { row: message.id })));
+  const copied = await copyToExtras(database, message, queued.data.kind, extras);
+  if (!copied.ok) return copied;
   const notice = await noticeOf(database, queued.data);
   if (!notice.ok) return notice;
   const run = message.runId === null ? undefined : runPage(message.runId);

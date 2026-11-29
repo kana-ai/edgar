@@ -29,6 +29,7 @@ Every page describes the code as it is today. Anything planned but not built say
 | [GitHub](guides/github.md)                             | Issues as work items, branches and draft pull requests.  |
 | [Linear](guides/linear.md)                             | Linear issues as work items.                             |
 | [Slack](guides/slack.md)                               | Notices for people. Hearing answers is not built yet.    |
+| [Email](guides/email.md)                               | The same notices by email, through SendGrid.             |
 | [Claude Code](guides/claude-code.md)                   | Agent sessions with the Claude Code command line.        |
 | [Claude Agent SDK](guides/claude-sdk.md)               | Agent sessions in process with the Claude Agent SDK.     |
 | [Codex](guides/codex.md)                               | Agent sessions with the Codex command line.              |

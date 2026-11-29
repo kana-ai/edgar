@@ -1,0 +1,15 @@
+{
+  "status": 401,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "errors": [
+      {
+        "field": null,
+        "message": "The provided authorization grant is invalid, expired, or revoked",
+        "help": null
+      }
+    ]
+  }
+}

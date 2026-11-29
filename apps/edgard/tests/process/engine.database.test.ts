@@ -10,6 +10,7 @@ import {
   type ProjectId,
   type RunId,
   type WorkerId,
+  type Notifier,
 } from '@edgar/core';
 import { createDatabase, defaultSessionLimits, transaction, type Database } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
@@ -17,6 +18,7 @@ import {
   builtInDelivery,
   builtInOwedTarget,
   claimRuns,
+  extraNotifierSubscriber,
   notifierSubscriber,
   silenceSubscriber,
   type OutboxMessage,
@@ -430,9 +432,50 @@ function messageTo(subscriber: string): OutboxMessage {
   };
 }
 
+/**
+ * A notifier that records each post under its name.
+ * @param name The notifier's name, which is also the thread of its posts.
+ * @param posted Where each post's name goes.
+ * @returns The notifier.
+ */
+function namedNotifier(name: string, posted: string[]): Notifier {
+  return {
+    post: async () => {
+      posted.push(name);
+      return ok({ thread: name });
+    },
+    find: async () => ok('absent'),
+  };
+}
+
 describe('deliveryOf', () => {
+  test('posts a notice to the first notifier and copies it to the others, each copy to its own mount, and skips a copy whose mount is gone', async () => {
+    const posted: string[] = [];
+    const notifiers = new Map([
+      ['chat', namedNotifier('chat', posted)],
+      ['mail', namedNotifier('mail', posted)],
+    ]);
+    const deliver = deliveryOf(current().database, notifiers, undefined);
+    const signal = new AbortController().signal;
+    const payload = { kind: 'question', card: { title: 'Fix the login' }, question: 'Keep it?' };
+    const notice = { ...messageTo(notifierSubscriber), dedupeKey: 'routed-1', payload };
+    expect(await deliver(notice, signal)).toEqual(ok({ thread: 'chat' }));
+    const copies = await current()
+      .database.selectFrom('outbox')
+      .select(['subscriber', 'payload'])
+      .where('dedupe_key', '=', 'routed-1')
+      .execute();
+    await current().database.deleteFrom('outbox').where('dedupe_key', '=', 'routed-1').execute();
+    const copy = { ...messageTo(extraNotifierSubscriber('mail')), payload };
+    expect(await deliver(copy, signal)).toEqual(ok({ thread: 'mail' }));
+    const gone = { ...messageTo(extraNotifierSubscriber('gone')), payload };
+    expect(await deliver(gone, signal)).toEqual(ok('skipped'));
+    expect(copies).toEqual([{ subscriber: 'notifier:mail', payload }]);
+    expect(posted).toEqual(['chat', 'mail']);
+  });
+
   test('skips a notice when no notifier is mounted, and refuses a subscriber nobody serves', async () => {
-    const deliver = deliveryOf(current().database, undefined, undefined);
+    const deliver = deliveryOf(current().database, new Map(), undefined);
     const signal = new AbortController().signal;
     expect(await deliver(messageTo(notifierSubscriber), signal)).toEqual(ok('skipped'));
     expect(await deliver(messageTo('nobody'), signal)).toMatchObject({ ok: false });
@@ -450,7 +493,7 @@ describe('deliveryOf', () => {
     };
     const deliver = deliveryOf(
       current().database,
-      undefined,
+      new Map(),
       undefined,
       new Map([['alerts', feeder]]),
     );

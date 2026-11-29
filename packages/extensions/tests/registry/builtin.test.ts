@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { builtInExtensions } from '../../src/registry/builtin';
+import { builtInExtensions, type BuiltInExtension } from '../../src/registry/builtin';
 
 const entries = Object.values(builtInExtensions);
 
@@ -22,8 +22,12 @@ describe('builtInExtensions', () => {
     expect(found).toEqual(entries.map(() => true));
   });
 
-  test('every extension but google-cloud-logging mounts with no options', () => {
-    const plain = entries.filter((entry) => entry !== builtInExtensions['google-cloud-logging']);
+  test('every extension but google-cloud-logging and email mounts with no options', () => {
+    const needy = new Set<BuiltInExtension>([
+      builtInExtensions['google-cloud-logging'],
+      builtInExtensions.email,
+    ]);
+    const plain = entries.filter((entry) => !needy.has(entry));
     expect(plain.map((entry) => entry.definition.options.safeParse(undefined).success)).toEqual(
       plain.map(() => true),
     );
@@ -33,6 +37,12 @@ describe('builtInExtensions', () => {
     const options = builtInExtensions['google-cloud-logging'].definition.options;
     expect(options.safeParse(undefined).success).toBe(false);
     expect(options.safeParse({ projectId: 'demo-project' }).success).toBe(true);
+  });
+
+  test('email needs the addresses it sends to', () => {
+    const options = builtInExtensions.email.definition.options;
+    expect(options.safeParse(undefined).success).toBe(false);
+    expect(options.safeParse({ to: ['team@example.com'] }).success).toBe(true);
   });
 
   test('claude-code needs one of its sign-in variables', () => {
