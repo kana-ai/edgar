@@ -54,11 +54,20 @@ const ahead = {
   done: [],
 } as const satisfies Record<CardStage, readonly CardStage[]>;
 
+/** The stages a move to each stage takes a card on from, even when the tracker counts that state as finished, as a team may count In Testing. */
+const behind = {
+  working: ['waiting'],
+  review: ['working', 'waiting'],
+  waiting: ['working', 'review'],
+  testing: ['working', 'review', 'waiting'],
+  done: ['working', 'review', 'waiting', 'testing'],
+} as const satisfies Record<CardStage, readonly CardStage[]>;
+
 /**
- * Turns a flow's move to a stage into the status its feed owes: the state the feed names for the stage, and the states of the stages after it, where a card stays.
+ * Turns a flow's move to a stage into the status its feed owes: the state the feed names for the stage, the states of the stages after it, where a card stays, and the states of the stages before it, which a card moves on from.
  * @param settings The settings of the run's feed.
  * @param desired The stage the flow moves the card to.
- * @returns A JSON object of `state` and `ahead`, or undefined when the feed sets no state for that stage.
+ * @returns A JSON object of `state`, `ahead` and `behind`, or undefined when the feed sets no state for that stage.
  */
 function statusMove(settings: unknown, desired: string): string | undefined {
   const feed = FeedMoves.safeParse(settings);
@@ -68,7 +77,8 @@ function statusMove(settings: unknown, desired: string): string | undefined {
   const state = names[stage.data];
   if (state === undefined) return undefined;
   const later = ahead[stage.data].flatMap((next) => names[next] ?? []);
-  return JSON.stringify({ state, ahead: later });
+  const earlier = behind[stage.data].flatMap((before) => names[before] ?? []);
+  return JSON.stringify({ state, ahead: later, behind: earlier });
 }
 
 /**

@@ -403,16 +403,22 @@ describe('the owe port for a move', () => {
   };
 
   test.each([
-    ['working', { state: 'In Progress', ahead: ['In Review', 'In Testing'] }],
-    ['review', { state: 'In Review', ahead: ['In Testing'] }],
-    ['waiting', { state: 'Waiting', ahead: ['In Testing'] }],
-    ['testing', { state: 'In Testing', ahead: [] }],
-  ])("owes the feed's state for %s, with the states of the later stages", async (stage, move) => {
-    const owed = await movedFor({ workflow: 'card.to-pr', tracker: 'none', statuses }, stage);
-    expect(owed).toEqual([
-      { extension: 'linear', target: 'WEB-2', slot: 'status', desired: JSON.stringify(move) },
-    ]);
-  });
+    ['working', { state: 'In Progress', ahead: ['In Review', 'In Testing'], behind: ['Waiting'] }],
+    ['review', { state: 'In Review', ahead: ['In Testing'], behind: ['In Progress', 'Waiting'] }],
+    ['waiting', { state: 'Waiting', ahead: ['In Testing'], behind: ['In Progress', 'In Review'] }],
+    [
+      'testing',
+      { state: 'In Testing', ahead: [], behind: ['In Progress', 'In Review', 'Waiting'] },
+    ],
+  ])(
+    "owes the feed's state for %s, with the states of the later and earlier stages",
+    async (stage, move) => {
+      const owed = await movedFor({ workflow: 'card.to-pr', tracker: 'none', statuses }, stage);
+      expect(owed).toEqual([
+        { extension: 'linear', target: 'WEB-2', slot: 'status', desired: JSON.stringify(move) },
+      ]);
+    },
+  );
 
   test('owes nothing for a feed that sets no statuses, a stage it does not name, or a value that is not a stage', async () => {
     expect(await movedFor({ workflow: 'card.to-pr', tracker: 'none' }, 'working')).toEqual([]);
