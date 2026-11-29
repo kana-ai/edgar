@@ -304,7 +304,7 @@ export function csvOf(data: UsageData, grain: ExportGrain): string {
  */
 async function pagesOf(
   client: Client,
-  span: { readonly from: string; readonly to: string },
+  span: { readonly from: string; readonly to: string; readonly zone: string },
   by: 'run' | 'step' | 'model',
   wanted: number,
 ): Promise<Outcome<Page>> {
