@@ -1,4 +1,4 @@
-import { openScope, rolesOf } from '@edgar/access';
+import { openScope, rolesOf, type Scope } from '@edgar/access';
 import type { AccessSection } from '@edgar/configuration';
 import { routes } from '@edgar/contracts';
 import {
@@ -16,17 +16,52 @@ import {
 } from '@edgar/core';
 import { read, type Database } from '@edgar/database';
 import { createQuestionsAnswer } from '../handlers/answers';
+import { createChatAsk, type ChatAsk } from '../handlers/chat';
 import type { Handler } from '../http/pipeline';
-import { fileAsk, type AskDependencies } from './asks';
+import { takeAsk, type AskDependencies } from './asks';
 import type { Logger } from './logger';
 
-/** What a reply from a chat is answered with: who may answer, the member an email names, the web answer route's own handler, how an ask is filed, and where refusals are logged. */
+/** What a reply from a chat is answered with: who may answer, the member an email names, the web answer route's own handler, the web app's chat send an ask starts, how an ask is taken, and where refusals are logged. */
 export interface ReplyDependencies {
   readonly access: AccessSection;
   readonly memberOf: (email: string) => Promise<Result<MemberId | undefined, Problem>>;
   readonly answer: Handler<'questionsAnswer'>;
-  readonly asks: AskDependencies;
+  readonly ask: ChatAsk;
+  readonly asks: Omit<AskDependencies, 'start'>;
   readonly logger: Logger;
+}
+
+/**
+ * Opens the scope of the member an email names, with the roles `[access]` gives them.
+ * @param dependencies `[access]` and the member lookup.
+ * @param email Their address.
+ * @returns The scope, or why not, as a code: not_member when no active member has the email.
+ */
+async function scopeOf(
+  dependencies: Pick<ReplyDependencies, 'access' | 'memberOf'>,
+  email: string,
+): Promise<Result<Scope, string>> {
+  const member = await dependencies.memberOf(email);
+  if (!member.ok) return err(member.error.code);
+  if (member.value === undefined) return err('not_member');
+  const scope = openScope(member.value, email, rolesOf(dependencies.access, email));
+  return scope.ok ? ok(scope.value) : err(scope.error.code);
+}
+
+/**
+ * Builds how an ask starts its chat answer: as the member the email names, through the web app's own chat send.
+ * shortcut: a person asks from a chat only once they have signed in to Edgar, so their member row exists; create members from chat addresses when teams ask before signing in.
+ * @param dependencies `[access]`, the member lookup and the chat send.
+ * @returns The start.
+ */
+function startOf(dependencies: ReplyDependencies): AskDependencies['start'] {
+  return async (email, ask) => {
+    const scope = await scopeOf(dependencies, email);
+    if (!scope.ok) return scope;
+    const { messageId, text, channel } = ask;
+    const sent = await dependencies.ask(scope.value, { messageId, text }, channel);
+    return sent.ok ? ok(undefined) : err(sent.error.code);
+  };
 }
 
 /** An answer a person gave in a chat. */
@@ -51,17 +86,14 @@ async function answered(
   const { questionId, optionId, text } = event;
   const input = routes.questionsAnswer.input.safeParse({ questionId, optionId, text });
   if (!input.success) return err('unreadable');
-  const member = await dependencies.memberOf(email);
-  if (!member.ok) return err(member.error.code);
-  if (member.value === undefined) return err('not_member');
-  const scope = openScope(member.value, email, rolesOf(dependencies.access, email));
-  if (!scope.ok) return err(scope.error.code);
+  const scope = await scopeOf(dependencies, email);
+  if (!scope.ok) return scope;
   const done = await dependencies.answer(input.data, { scope: scope.value, signal });
   return done.ok ? ok(undefined) : err(done.error.code);
 }
 
 /**
- * Builds the handler a channel hears people with: an answer goes through the web answer route, and a mention or direct message is filed as a card; an approval is refused.
+ * Builds the handler a channel hears people with: an answer goes through the web answer route, and a mention or direct message starts a chat answer, which answers it in its thread or files it as a card; an approval is refused.
  * shortcut: an approval is refused, since there is no approvals table yet; decide it here once there is one.
  * @param dependencies Who may answer, the member lookup, the answer route and the logger.
  * @param signal Ends answers when the worker stops.
@@ -87,11 +119,12 @@ export function replyHandler(
         return 'refused';
       }
       case 'message': {
-        const filed = await fromPromise(
-          () => fileAsk(dependencies.asks, event, signal),
+        const asks = { ...dependencies.asks, start: startOf(dependencies) };
+        const taken = await fromPromise(
+          () => takeAsk(asks, event),
           () => undefined,
         );
-        if (filed.ok) return filed.value;
+        if (taken.ok) return taken.value;
         dependencies.logger.log('error', 'chat ask refused', { reason: 'failed' });
         return 'refused';
       }
@@ -163,32 +196,34 @@ export async function hearReplies(
 }
 
 /**
- * Starts hearing replies on the workspace's channel, answering through the web answer route and filing asks with the sources' filing.
- * @param sources The channel, or undefined when none listens, and the filing asks go to.
- * @param options The database, the release, `[access]` and the logger.
+ * Starts hearing replies on the workspace's channel, answering through the web answer route and starting asks as chat answers.
+ * @param sources The channel, or undefined when none listens.
+ * @param options The database, the release, `[access]`, the `[limits] chat_answer_usd` cap of one answer, and the logger.
  * @param signal Stops listening; the worker aborts it on stop.
  * @returns Once listening ended.
  */
 export function startReplies(
-  sources: { readonly channel: Channel | undefined; readonly file: AskDependencies['file'] },
+  sources: { readonly channel: Channel | undefined },
   options: {
     readonly database: Database;
     readonly release: string;
     readonly access: AccessSection;
+    readonly chatAnswerUsd: number | undefined;
     readonly logger: Logger;
   },
   signal: AbortSignal,
 ): Promise<void> {
-  const { channel, file } = sources;
-  const { database, release, access, logger } = options;
+  const { channel } = sources;
+  const { database, release, access, chatAnswerUsd, logger } = options;
   const answer = createQuestionsAnswer({ database, release });
+  const ask = createChatAsk({ database, release, chatAnswerUsd });
   const reply = async (thread: string, text: string): Promise<void> => {
     const sent = await channel?.reply(thread, text, signal);
     if (sent?.ok === false) logger.log('warn', 'chat reply not posted', { code: sent.error.code });
   };
-  const asks = { mayAsk: (email: string) => mayAsk(access, email), file, reply, logger };
+  const asks = { mayAsk: (email: string) => mayAsk(access, email), reply, logger };
   const memberOf = membersOf(database);
-  const handler = replyHandler({ access, memberOf, answer, asks, logger }, signal);
+  const handler = replyHandler({ access, memberOf, answer, ask, asks, logger }, signal);
   return hearReplies(channel, handler, signal, logger);
 }
 
