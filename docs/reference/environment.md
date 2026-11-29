@@ -97,6 +97,8 @@ Each extension declares its variables in its environment schema. A mount can rea
 | `LINEAR_API_KEY`                      | `linear`                    | yes              | A Linear API key, at most 200 characters.                                                                           |
 | `SLACK_BOT_TOKEN`                     | `slack`                     | yes              | A Slack bot token. It starts with `xoxb-`.                                                                          |
 | `SLACK_APP_TOKEN`                     | `slack`                     | no               | A Slack app-level token for Socket Mode. It starts with `xapp-`. Without it, EDGAR posts but does not hear answers. |
+| `SENDGRID_API_KEY`                    | `email`                     | yes              | A SendGrid API key with the Mail Send permission. It starts with `SG.`.                                             |
+| `EDGAR_EMAIL_FROM`                    | `email`                     | yes              | The verified sender address of every mail.                                                                          |
 | `CLAUDE_CODE_OAUTH_TOKEN`             | `claude-code`, `claude-sdk` | one of the three | A Claude subscription token.                                                                                        |
 | `CLAUDE_CODE_OAUTH_TOKENS`            | `claude-code`, `claude-sdk` | one of the three | Several Claude subscription tokens, separated by commas or newlines.                                                |
 | `ANTHROPIC_API_KEY`                   | `claude-code`, `claude-sdk` | one of the three | An Anthropic API key.                                                                                               |

@@ -1,0 +1,15 @@
+{
+  "status": 500,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "errors": [
+      {
+        "field": null,
+        "message": "internal error",
+        "help": null
+      }
+    ]
+  }
+}

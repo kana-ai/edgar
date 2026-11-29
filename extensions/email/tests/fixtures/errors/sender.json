@@ -1,0 +1,15 @@
+{
+  "status": 403,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "errors": [
+      {
+        "field": "from",
+        "message": "The from address does not match a verified Sender Identity. Mail cannot be sent until this error is resolved.",
+        "help": null
+      }
+    ]
+  }
+}

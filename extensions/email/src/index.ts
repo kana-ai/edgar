@@ -1,0 +1,42 @@
+import { defineExtension, secret, type Notice } from '@edgar/core';
+import { z } from 'zod';
+import { emailNotifier } from './notifier/port';
+
+export { emailNotifier, type EmailContext } from './notifier/port';
+
+const kinds = [
+  'pulls_ready',
+  'review_done',
+  'question',
+  'declined',
+  'ask',
+  'question_update',
+] as const satisfies readonly Notice['kind'][];
+
+/**
+ * Email: sends the same notices as Slack, one mail per notice to a fixed list of addresses, through SendGrid.
+ * The addresses are deployment configuration, set per workspace in its config; nothing in this package names a real address, and its tests use example.com only.
+ */
+export const email = defineExtension({
+  name: 'email',
+  version: '0.1.0',
+  options: z.strictObject({
+    to: z.array(z.email()).min(1).max(20),
+    on: z
+      .array(z.enum(kinds))
+      .min(1)
+      .max(kinds.length)
+      .default(['pulls_ready', 'review_done', 'question', 'declined']),
+  }),
+  environment: z.object({
+    SENDGRID_API_KEY: z
+      .string()
+      .min(1)
+      .max(300)
+      .regex(/^SG\./, 'use a SendGrid API key, which starts with SG.')
+      .pipe(secret),
+    EDGAR_EMAIL_FROM: z.email(),
+  }),
+  hosts: ['api.sendgrid.com'],
+  notifier: emailNotifier,
+});

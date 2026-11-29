@@ -93,6 +93,7 @@ The same extension can be mounted twice with different ids. A project's `[[feede
 | [GitHub](../guides/github.md)                             | `@edgar/extension-github`               | feeder, tracker, forge | yes      |
 | [Linear](../guides/linear.md)                             | `@edgar/extension-linear`               | feeder, tracker        | yes      |
 | [Slack](../guides/slack.md)                               | `@edgar/extension-slack`                | notifier, channel      | yes      |
+| [Email](../guides/email.md)                               | `@edgar/extension-email`                | notifier               | yes      |
 | [Claude Code](../guides/claude-code.md)                   | `@edgar/extension-claude-code`          | runtime                | yes      |
 | [Claude Agent SDK](../guides/claude-sdk.md)               | `@edgar/extension-claude-sdk`           | runtime                | yes      |
 | [Codex](../guides/codex.md)                               | `@edgar/extension-codex`                | runtime                | yes      |

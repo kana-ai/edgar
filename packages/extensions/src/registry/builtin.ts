@@ -5,6 +5,7 @@ import { claudeSdk } from '@edgar/extension-claude-sdk';
 import { codex } from '@edgar/extension-codex';
 import { docker } from '@edgar/extension-docker';
 import { edgarSelf } from '@edgar/extension-edgar-self';
+import { email } from '@edgar/extension-email';
 import { github } from '@edgar/extension-github';
 import { googleCloudLogging } from '@edgar/extension-google-cloud-logging';
 import { googleIap } from '@edgar/extension-google-iap';
@@ -25,6 +26,7 @@ export const builtInNames = [
   'github',
   'linear',
   'slack',
+  'email',
   'claude-code',
   'claude-sdk',
   'codex',
@@ -56,6 +58,11 @@ export const builtInExtensions = {
     importFrom: '@edgar/extension-slack',
     exportName: 'slack',
     definition: slack.definition,
+  },
+  email: {
+    importFrom: '@edgar/extension-email',
+    exportName: 'email',
+    definition: email.definition,
   },
   'claude-code': {
     importFrom: '@edgar/extension-claude-code',

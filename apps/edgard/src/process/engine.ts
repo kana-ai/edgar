@@ -19,6 +19,7 @@ import {
   type Problem,
   type Problems,
   type Result,
+  type RunId,
 } from '@edgar/core';
 import {
   createDatabase,
@@ -37,6 +38,7 @@ import {
   builtInWorkflows,
   deliverNotice,
   deliverSilence,
+  extraNotifierSubscriber,
   keepDecision,
   failureLog,
   notifierSubscriber,
@@ -264,26 +266,37 @@ async function prepare(
   return feeds.ok ? ok({ sources: sources.value, mounts: mounts.value }) : err([feeds.error]);
 }
 
+/** The start of the subscriber of every notifier mount after the first. */
+const extraNotifiers = extraNotifierSubscriber('');
+
 /**
- * Routes a claimed outbox message: a notice to the mounted notifier, which skips it when none is mounted, a finding to close to the feeder of its mount, whose decision is then kept, and every other message to the built-in delivery.
+ * Routes a claimed outbox message: a notice to the first notifier mount, which copies it to the other notifier mounts, and a copy to its own mount's notifier, either skipped when its mount is gone or none is mounted; a finding to close to the feeder of its mount, whose decision is then kept; and every other message to the built-in delivery.
  * @param database The worker's database, where a notice's thread is kept.
- * @param notifier The mounted notifier, if any.
+ * @param notifiers The mounted notifiers by mount id, in mount order.
  * @param web The web console's address, which a notice links its run's page under, when it is set.
  * @param silencing The feeders that can close findings in their scanner, by mount id.
  * @returns The engine's delivery.
  */
 export function deliveryOf(
   database: Database,
-  notifier: Notifier | undefined,
+  notifiers: ReadonlyMap<string, Notifier>,
   web: string | undefined,
   silencing: ReadonlyMap<string, Feeder> = new Map(),
 ): (message: OutboxMessage, signal: AbortSignal) => Promise<Result<OutboxSent, CallFailure>> {
+  const [first, ...others] = [...notifiers];
+  const extras = new Map(
+    others.map(([mountId, notifier]) => [extraNotifierSubscriber(mountId), notifier]),
+  );
+  const copies = others.map(([mountId]) => mountId);
   return (message, signal) => {
+    const page = (run: RunId) => runPage(web, run);
     if (message.subscriber === silenceSubscriber)
       return closeAndKeep(database, silencing, message, signal);
-    return message.subscriber === notifierSubscriber
-      ? deliverNotice(database, notifier, message, signal, (run) => runPage(web, run))
-      : builtInDelivery(message);
+    if (message.subscriber === notifierSubscriber)
+      return deliverNotice(database, first?.[1], message, signal, page, copies);
+    if (message.subscriber.startsWith(extraNotifiers))
+      return deliverNotice(database, extras.get(message.subscriber), message, signal, page);
+    return builtInDelivery(message);
   };
 }
 
@@ -366,7 +379,7 @@ async function run(
     release,
     workflows,
     slots,
-    deliver: deliveryOf(database, sources.notifier, context.web, silencingOf(sources)),
+    deliver: deliveryOf(database, sources.notifiers, context.web, silencingOf(sources)),
     owed: sources.owed,
     signal,
     log: logger.log,

@@ -477,12 +477,21 @@ const notices = defineExtension({
   notifier: () => notifier,
 });
 
-describe('the notifier of a worker', () => {
+describe('the notifiers of a worker', () => {
   test('takes the notifier of the mount that declares one, and has none without such a mount', () => {
     const sources = sourcesOf([...mounts, notices({}, { id: 'chat' })], context, []);
     const bare = sourcesOf(mounts, context, []);
-    expect(sources.ok ? sources.value.notifier : undefined).toBe(notifier);
-    expect(bare.ok ? bare.value.notifier : notifier).toBeUndefined();
+    expect(sources.ok ? [...sources.value.notifiers] : []).toEqual([['chat', notifier]]);
+    expect(bare.ok ? bare.value.notifiers.size : 1).toBe(0);
+  });
+
+  test('takes the notifier of every mount that declares one, in mount order', () => {
+    const sources = sourcesOf(
+      [notices({}, { id: 'chat' }), ...mounts, notices({}, { id: 'mail' })],
+      context,
+      [],
+    );
+    expect(sources.ok ? [...sources.value.notifiers.keys()] : []).toEqual(['chat', 'mail']);
   });
 });
 

@@ -1,0 +1,143 @@
+import { describe, expect, test } from 'bun:test';
+import type { Notice, NoticePull } from '@edgar/core';
+import { mailOf } from '../../src/format/message';
+
+const card = {
+  id: 'ENG-1',
+  url: 'https://tracker.example.com/ENG-1',
+  title: 'Fix the login',
+  source: undefined,
+};
+const pull: NoticePull = {
+  repository: 'acme/web',
+  number: 13,
+  url: 'https://forge.example.com/acme/web/pull/13',
+  title: 'Stop the crash',
+};
+const run = 'https://edgar.example.com/runs/run-1';
+
+describe('mailOf', () => {
+  test('writes pulls ready with the card, the summary, each pull request once and the run page', () => {
+    const notice: Notice = {
+      kind: 'pulls_ready',
+      card,
+      change: 'bug_fix',
+      summary: 'Stop the crash on sign in',
+      source: undefined,
+      behalf: undefined,
+      pulls: [pull],
+      risk: undefined,
+      context: { run, pulls: [pull] },
+    };
+    const mail = mailOf(notice);
+    expect(mail.subject).toBe('Ready for review: ENG-1 - Fix the login');
+    expect(mail.text).toBe(
+      [
+        'ENG-1 - Fix the login',
+        'Stop the crash on sign in',
+        [
+          `ENG-1 - Fix the login: ${card.url}`,
+          `acme/web#13: Stop the crash: ${pull.url}`,
+          `Run page: ${run}`,
+        ].join('\n'),
+        'EDGAR',
+      ].join('\n\n'),
+    );
+    expect(mail.html).toContain(`<li><a href="${pull.url}">acme/web#13: Stop the crash</a></li>`);
+  });
+
+  test.each([
+    [
+      {
+        kind: 'review_done',
+        card: undefined,
+        summary: 'Looks fine',
+        behalf: undefined,
+        pulls: [],
+        risk: undefined,
+      },
+      'Review done: Looks fine',
+      'Looks fine',
+    ],
+    [
+      { kind: 'question', card, question: 'Keep the old sessions?' },
+      'Question: ENG-1 - Fix the login',
+      'Keep the old sessions?',
+    ],
+    [
+      { kind: 'declined', card, reason: 'A person must sign off.' },
+      'Needs a person: ENG-1 - Fix the login',
+      'A person must sign off.',
+    ],
+    [
+      {
+        kind: 'ask',
+        card,
+        question: 'Which way?',
+        ask: {
+          kind: 'question',
+          questionId: 'q-1',
+          options: [{ id: 'a', label: 'Left' }],
+          recommended: 'a',
+        },
+        people: [],
+        thread: undefined,
+      },
+      'Question: ENG-1 - Fix the login',
+      'Which way?',
+    ],
+    [
+      {
+        kind: 'question_update',
+        thread: 'op-1',
+        update: { kind: 'answered', by: { name: 'ada@example.com', email: undefined } },
+      },
+      'Update on a question',
+      'Answered by ada. Picking it back up.',
+    ],
+    [
+      { kind: 'question_update', thread: 'op-1', update: { kind: 'ended', outcome: 'timed_out' } },
+      'Update on a question',
+      'Stopped: the run ran out of time.',
+    ],
+  ] satisfies readonly (readonly [Notice, string, string])[])(
+    'writes %#: %p',
+    (notice, subject, line) => {
+      const mail = mailOf(notice);
+      expect(mail.subject).toBe(subject);
+      expect(mail.text).toContain(line);
+      expect(mail.text.endsWith('EDGAR')).toBe(true);
+    },
+  );
+
+  test('escapes every value put into html and keeps only web links', () => {
+    const notice: Notice = {
+      kind: 'question',
+      card: {
+        id: undefined,
+        url: 'javascript:alert(1)',
+        title: '<b>"x"</b> & \'y\'',
+        source: undefined,
+      },
+      question: 'Is <script>alert(1)</script> fine?\nSecond line',
+      context: { run: 'https://edgar.example.com/runs/1?a="b"' },
+    };
+    const mail = mailOf(notice);
+    expect(mail.html).not.toContain('<script>');
+    expect(mail.html).not.toContain('javascript:');
+    expect(mail.html).toContain('&lt;b&gt;&quot;x&quot;&lt;/b&gt; &amp; &#39;y&#39;');
+    expect(mail.html).toContain('fine?<br>Second line');
+    expect(mail.html).toContain('href="https://edgar.example.com/runs/1?a=&quot;b&quot;"');
+    expect(mail.text).not.toContain('javascript:');
+  });
+
+  test('folds the subject onto one short line', () => {
+    const mail = mailOf({
+      kind: 'question',
+      card: { ...card, title: `Fix\n${'a'.repeat(300)}` },
+      question: 'Why?',
+    });
+    expect(mail.subject).not.toContain('\n');
+    expect(mail.subject.length).toBeLessThanOrEqual(151);
+  });
+});

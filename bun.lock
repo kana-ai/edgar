@@ -151,6 +151,17 @@
         "@types/bun": "catalog:",
       },
     },
+    "extensions/email": {
+      "name": "@edgar/extension-email",
+      "dependencies": {
+        "@edgar/core": "workspace:*",
+        "zod": "catalog:",
+      },
+      "devDependencies": {
+        "@edgar/typescript-config": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
     "extensions/github": {
       "name": "@edgar/extension-github",
       "dependencies": {
@@ -346,6 +357,7 @@
         "@edgar/extension-codex": "workspace:*",
         "@edgar/extension-docker": "workspace:*",
         "@edgar/extension-edgar-self": "workspace:*",
+        "@edgar/extension-email": "workspace:*",
         "@edgar/extension-github": "workspace:*",
         "@edgar/extension-google-cloud-logging": "workspace:*",
         "@edgar/extension-google-iap": "workspace:*",
@@ -592,6 +604,8 @@
     "@edgar/extension-docker": ["@edgar/extension-docker@workspace:extensions/docker"],
 
     "@edgar/extension-edgar-self": ["@edgar/extension-edgar-self@workspace:extensions/edgar-self"],
+
+    "@edgar/extension-email": ["@edgar/extension-email@workspace:extensions/email"],
 
     "@edgar/extension-github": ["@edgar/extension-github@workspace:extensions/github"],
 
