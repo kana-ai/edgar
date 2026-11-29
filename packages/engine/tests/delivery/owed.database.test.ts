@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { sql } from 'kysely';
 import { ok, type CallFailure, type Result } from '@edgar/core';
 import { transaction } from '@edgar/database';
 import { defaultRetryPolicy } from '../../src/budget/budget';
@@ -125,6 +126,19 @@ async function drainOnce(system: OwedTarget): Promise<void> {
     maxBatches: 1,
     signal: new AbortController().signal,
   });
+}
+
+/**
+ * Moves a target's owed writes an hour out, so a test reads what is held back whatever the retry's random wait drew.
+ * @param target The outside object.
+ * @returns Once the rows moved.
+ */
+async function postpone(target: string): Promise<void> {
+  await database()
+    .updateTable('owed_writes')
+    .set({ ready_at: sql<Date>`now() + interval '1 hour'` })
+    .where('target', '=', target)
+    .execute();
 }
 
 /**
@@ -311,7 +325,9 @@ describe('owed writes', () => {
     await oweSlot(free, 'comment', 'comment');
     await oweSlot(free, 'done', 'status');
     const cards = ordered([blocked, free]);
-    for (let pass = 0; pass < 3; pass += 1) await drainOnce(cards.system);
+    await drainOnce(cards.system);
+    await postpone(blocked);
+    for (let pass = 0; pass < 2; pass += 1) await drainOnce(cards.system);
     expect(cards.writes).toEqual([`${blocked}:"flaky"`, `${free}:"comment"`, `${free}:"done"`]);
     expect(await slotsOf(blocked)).toEqual([
       { slot: 'comment', status: 'owed' },
