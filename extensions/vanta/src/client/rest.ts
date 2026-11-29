@@ -71,7 +71,7 @@ function vendorOf(json: unknown): {
  * @param request The call.
  * @param signal Cancels the call.
  * @param now The clock, in milliseconds.
- * @returns The answer of a 2xx, or the refusal with its reset.
+ * @returns The answer of a 2xx, with no JSON when its body is empty, or the refusal with its reset.
  */
 async function exchange(
   fetch: Fetcher,
@@ -101,6 +101,8 @@ async function exchange(
     (): unknown => JSON.parse(new TextDecoder().decode(read.value.bytes)),
     () => undefined,
   );
+  if (status >= 200 && status < 300 && read.value.bytes.length === 0)
+    return ok({ json: undefined, headers, bytes: 0 });
   if (status >= 200 && status < 300 && json.ok)
     return ok({ json: json.value, headers, bytes: read.value.bytes.length });
   if (status >= 200 && status < 300)
