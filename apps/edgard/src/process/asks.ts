@@ -13,7 +13,13 @@ import {
   type Tracker,
 } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
-import { deliveryRetryPolicy, enqueue, type OutboxMessage, type OutboxSent } from '@edgar/engine';
+import {
+  deliveryRetryPolicy,
+  enqueue,
+  settlementOf,
+  type OutboxMessage,
+  type OutboxSent,
+} from '@edgar/engine';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { errors } from '../error';
@@ -49,9 +55,14 @@ export const askLines = {
   failed: 'I could not file that as a card; the reason is in my log.',
 } as const;
 
+/** A mention of a Slack user, as Slack writes it in a message. */
 const mentions = /<@[A-Z0-9]+>/g;
 
+/** The most characters a card title from an ask keeps. */
 const titleLength = 80;
+
+/** The most characters of an ask that are asked and filed, within what an answer run and its card take. */
+const askLength = 4000;
 
 /**
  * Writes a card title from an ask: its words without the mentions, on one line, cut to 80 characters.
@@ -116,10 +127,10 @@ export async function takeAsk(
     return 'refused';
   }
   await reply(event.thread, askLines.working);
-  const text = event.text.replace(mentions, '').trim();
+  const text = event.text.replace(mentions, '').trim().slice(0, askLength);
   const card = { key: `chat:${event.id}`, title, body: `${text}\n\nAsked in chat by ${email}.` };
   const channel = { thread: event.thread, card };
-  const ask = { messageId: messageIdOf(event.id), text: text.slice(0, 4000), channel };
+  const ask = { messageId: messageIdOf(event.id), text, channel };
   const started = await start(email, ask);
   if (started.ok) {
     logger.log('info', 'chat ask taken', {});
@@ -174,31 +185,36 @@ export interface AskDelivery {
 }
 
 /**
- * Files an ask for work and words what happened.
+ * Files an ask for work and words what happened; a filing the outbox tries again says nothing yet, and only one given up says it failed.
  * @param file The filing, if a tracker files cards.
  * @param card The card.
+ * @param message The claimed outbox message, whose attempts tell whether it is tried again.
  * @param signal Cancels the filing.
- * @returns The line to post, and the filing's failure, if it failed.
+ * @returns The line to post, none while the filing is tried again, and the filing's failure, with its own retry state, if it failed.
  */
 async function filed(
   file: Tracker['file'],
   card: CardRequest,
+  message: OutboxMessage,
   signal: AbortSignal,
-): Promise<{ readonly text: string; readonly failure?: CallFailure }> {
+): Promise<{ readonly text: string | undefined; readonly failure?: CallFailure }> {
   if (file === undefined) return { text: askLines.unset };
   const done = await file(card, signal);
-  if (!done.ok) return { text: askLines.failed, failure: { ...done.error, retry: 'permanent' } };
+  if (!done.ok) {
+    const again = settlementOf(done, message.attempts, message.maxAttempts) === 'retrying';
+    return { text: again ? undefined : askLines.failed, failure: done.error };
+  }
   const { key, url } = done.value;
   return { text: `Filed ${key} and assigned it to myself - follow it there: ${url}` };
 }
 
 /**
- * Delivers an answered ask in its thread: an answer is posted, ending with where to continue in the web app when its address is set, and an ask for work is filed as its card, keyed by the ask's message, and where it is said; a failed post is handed back for the outbox to try again, which files the same card again.
+ * Delivers an answered ask in its thread: an answer is posted, ending with where to continue in the web app when its address is set, and an ask for work is filed as its card, keyed by the ask's message, and where it is said; a failed post, or a filing that fails for now, is handed back for the outbox to try again, which files the same card again.
  * shortcut: Slack keeps no idempotency key for a post, so an answer posted just before its worker stops can show twice; read the thread back before posting if that is seen.
  * @param dependencies The channel, the filing and the web app's address.
  * @param message The claimed outbox message.
  * @param signal Cancels the calls.
- * @returns Nothing once posted, skipped with no channel, the post's failure, the filing's failure for good once its failure is said, or error_chat_ask_invalid for good.
+ * @returns Nothing once posted, skipped with no channel, the post's failure, the filing's failure with its own retry state, said in the thread once it is given up, or error_chat_ask_invalid for good.
  */
 export async function deliverAsk(
   dependencies: AskDelivery,
@@ -215,8 +231,10 @@ export async function deliverAsk(
   const { thread, chat, text, work, card } = ask.data;
   const continued =
     web === undefined ? text : `${text}\n\nContinue in EDGAR: ${web}/chat?thread=${chat}`;
-  const said = work ? await filed(dependencies.file, card, signal) : { text: continued };
-  const sent = await channel.reply(thread, said.text, signal);
-  if (!sent.ok) return sent;
+  const said = work ? await filed(dependencies.file, card, message, signal) : { text: continued };
+  if (said.text !== undefined) {
+    const sent = await channel.reply(thread, said.text, signal);
+    if (!sent.ok) return sent;
+  }
   return said.failure === undefined ? ok(undefined) : err(said.failure);
 }

@@ -117,6 +117,15 @@ describe('takeAsk', () => {
     expect(said[0]).toBe(`${thread} ${askLines.working}`);
   });
 
+  test('cuts a long ask once, so its card and its answer carry the same words within their limits', async () => {
+    const { dependencies, started } = harness();
+    await takeAsk(dependencies, message(`<@U0BOT00001> ${'a'.repeat(12_000)}`));
+    const ask = started[0]?.ask;
+    expect(ask?.text).toHaveLength(4000);
+    expect(ask?.channel.card.body).toBe(`${ask?.text ?? ''}\n\nAsked in chat by ana@example.com.`);
+    expect(ask?.channel.card.body.length ?? 0).toBeLessThanOrEqual(10_000);
+  });
+
   test('keys each mention in one thread by its own message', async () => {
     const { dependencies, started } = harness();
     await takeAsk(
@@ -180,16 +189,17 @@ const request = { key: `chat:${thread}`, title: 'Fix the login', body: 'Fix it.'
 /**
  * Builds a claimed outbox row of an answered ask.
  * @param payload What the row keeps.
+ * @param attempts The attempts it has spent, this one included.
  * @returns The row.
  */
-function row(payload: Record<string, unknown>): OutboxMessage {
+function row(payload: Record<string, unknown>, attempts = 1): OutboxMessage {
   return {
     id: '7',
     subscriber: askSubscriber,
     runId: null,
     dedupeKey: 'reply:ui:m-1',
     payload: { thread, chat, text: 'Two runs failed.', work: false, card: request, ...payload },
-    attempts: 1,
+    attempts,
     maxAttempts: 10,
     lease: { epoch: 1, tokenHash: Buffer.alloc(32) },
   };
@@ -254,16 +264,23 @@ describe('deliverAsk', () => {
     ]);
   });
 
-  test('says filing is not set up without a tracker, and that a filing failed, keeping its code for good', async () => {
+  test('says filing is not set up without a tracker, and that a filing failed for good, keeping its code and retry state', async () => {
     const unset = delivery({ filed: 'none' });
     expect(await unset.deliver(row({ work: true }))).toEqual(ok(undefined));
     expect(unset.posted).toEqual([`${thread} ${askLines.unset}`]);
-    const failing = delivery({ filed: err(broken) });
-    expect(await failing.deliver(row({ work: true }))).toMatchObject({
-      ok: false,
-      error: { code: 'error_question_closed', retry: 'permanent' },
-    });
+    const refused = { ...broken, retry: 'permanent' } as const;
+    const failing = delivery({ filed: err(refused) });
+    expect(await failing.deliver(row({ work: true }))).toEqual(err(refused));
     expect(failing.posted).toEqual([`${thread} ${askLines.failed}`]);
+  });
+
+  test('hands back a filing that failed for now, saying nothing, so the outbox files the same card again, and says it failed on the last attempt', async () => {
+    const again = delivery({ filed: err(broken) });
+    expect(await again.deliver(row({ work: true }))).toEqual(err(broken));
+    expect(again.posted).toEqual([]);
+    const spent = delivery({ filed: err(broken) });
+    expect(await spent.deliver(row({ work: true }, 10))).toEqual(err(broken));
+    expect(spent.posted).toEqual([`${thread} ${askLines.failed}`]);
   });
 
   test('hands back a post that failed, so the outbox tries it again, and refuses a row it cannot read for good', async () => {

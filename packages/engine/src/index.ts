@@ -69,7 +69,10 @@ export {
   type Workflow,
   type WorkflowTrigger,
 } from './steps/define';
-export { drain, type DeliveryLease, type DrainLane, type Settlement } from './delivery/drain';
+export {
+  drain,
+  settlementOf,
+  type DeliveryLease, type DrainLane, type Settlement } from './delivery/drain';
 export {
   deliverNotice,
   enqueueHealth,
