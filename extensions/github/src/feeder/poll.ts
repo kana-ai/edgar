@@ -104,7 +104,8 @@ const Comment = z.object({
 
 type Comment = z.output<typeof Comment>;
 
-const Comments = z.array(Comment).max(commentPageSize);
+/** One page of issue or pull request comments as GitHub lists them. */
+export const Comments = z.array(Comment).max(commentPageSize);
 
 /** The issues whose context one call reads, so one issue with long comments cannot push the answer past its size cap for the rest. */
 const contextChunk = 10;
@@ -299,7 +300,7 @@ function toItem(repo: string, issue: Issue, viewer: number | undefined): FeedIte
  * @param comment The comment.
  * @returns The feed comment, or undefined when its issue URL names no number.
  */
-function toComment(repo: string, comment: Comment): FeedComment | undefined {
+export function toComment(repo: string, comment: Comment): FeedComment | undefined {
   const number = /\/issues\/([1-9][0-9]*)$/.exec(comment.issue_url)?.[1];
   if (number === undefined) return undefined;
   const onUrl = comment.html_url.split('#')[0] ?? comment.html_url;

@@ -132,7 +132,13 @@ export {
 } from './store/guard';
 export { leaseSeconds, releaseLease, renewLease, type Fence } from './store/leases';
 export { createRun, type CreatedRun, type NewRun } from './store/runs';
-export { consumeSignal, sendSignal, type SignalInput, type SignalReceipt } from './store/signals';
+export {
+  consumeSignal,
+  pullSignal,
+  sendSignal,
+  type SignalInput,
+  type SignalReceipt,
+} from './store/signals';
 export { type EngineLog } from './scheduler/holder';
 export {
   engineIntervals,
@@ -155,13 +161,7 @@ export {
   type WindowOptions,
   type WindowSchedule,
 } from './feeds/windows';
-export {
-  PullWatch,
-  pullSignal,
-  watchPulls,
-  type PullTally,
-  type WatchOptions,
-} from './feeds/pulls';
+export { PullWatch, watchPulls, type PullTally, type WatchOptions } from './feeds/pulls';
 export {
   DeployHeard,
   deploySignal,

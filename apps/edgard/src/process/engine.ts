@@ -51,8 +51,10 @@ import {
   type Engine,
   type OutboxMessage,
   type OutboxSent,
+  type PollOptions,
   type RetentionDays,
   type StageCap,
+  type WatchOptions,
   type Workflow,
 } from '@edgar/engine';
 import { resolveHostModule } from '@edgar/extensions';
@@ -100,6 +102,24 @@ export interface EngineContext {
 
 /** How often a worker logs its heartbeat and, while every pass is healthy, stamps its row in `workers`. */
 const heartbeatMilliseconds = 30_000;
+
+/**
+ * Builds the pull watch's options: the forges, the release, the stop signal, the pass size, and the comment intake that reads the comments on the pull requests it watches as the feeds' poll reads them.
+ * @param sources The forges and the extension each comes from.
+ * @param comments The poll's options, which the comment intake shares.
+ * @param release The release that sends.
+ * @param signal The stop signal.
+ * @returns The watch options.
+ */
+function watchOf(
+  sources: Sources,
+  comments: PollOptions,
+  release: string,
+  signal: AbortSignal,
+): WatchOptions {
+  const intake = { comments, kinds: sources.forgeKinds };
+  return { forges: sources.forges, release, signal, limit: 50, intake };
+}
 
 /**
  * Loads the mounted extensions of a workspace's `edgar.config.ts`.
@@ -394,7 +414,7 @@ async function run(
   const fixes = { releases: sources.releases, forges: sources.forges, held };
   const polled = { ...feeds, access: { grants: access.grants, bots: [] }, routes, fixes };
   const polling = pollLoop(() => pollFeed(database, polled), signal, logger);
-  const watch = { forges: sources.forges, release, signal, limit: 50 };
+  const watch = watchOf(sources, polled, release, signal);
   const watching = watchLoop('pull', () => watchPulls(database, watch), signal, logger);
   const deploys = { ...watch, releases: sources.releases, now: () => new Date(), held };
   const deploying = watchLoop('deploy', () => watchDeploys(database, deploys), signal, logger);

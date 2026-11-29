@@ -1,9 +1,23 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { err, ok, type Forge, type ProviderError, type PullRequest, type RunId } from '@edgar/core';
+import {
+  err,
+  microUsd,
+  ok,
+  untrusted,
+  upstreamId,
+  type FeedComment,
+  type Forge,
+  type ProviderError,
+  type PullRequest,
+  type RunId,
+} from '@edgar/core';
+import { transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
-import { pullSignal, watchPulls } from '../../src/feeds/pulls';
-import { release, runningRun, seedStep } from '../seed';
+import { watchPulls } from '../../src/feeds/pulls';
+import { pullSignal } from '../../src/store/signals';
+import { syncFeeds } from '../../src/feeds/sync';
+import { release, runningRun, seedProject, seedRun, seedStep, testWorkflow } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
 
@@ -200,5 +214,135 @@ describe('watchPulls', () => {
     expect(tally).toEqual(ok({ checked: 4, closed: 0, failed: 4 }));
     for (const run of [unread, unmounted, malformed, dotted])
       expect(await stateOf(run)).toEqual({ status: 'waiting', payloads: [] });
+  });
+});
+
+describe('watchPulls reading comments', () => {
+  const pullUrl = 'https://github.com/acme/app/pull/7';
+
+  /**
+   * A change-request review on the watched pull request, written after the wait began.
+   * @param id The comment id.
+   * @param author The author's numeric GitHub id.
+   * @returns The comment.
+   */
+  function review(id: string, author: string): FeedComment {
+    return {
+      commentId: id,
+      on: upstreamId.parse('acme/app#7'),
+      onUrl: pullUrl,
+      author: { id: author, email: undefined },
+      body: untrusted('Please document the new parameter in the README.'),
+      url: `${pullUrl}#${id}`,
+      createdAt: new Date(Date.now() + 60_000).toISOString(),
+      source: 'pull',
+    };
+  }
+
+  /**
+   * Seeds a project fed from a card tracker, not the forge, and its card run waiting for its pull request to merge.
+   * @returns The project id.
+   */
+  async function cardRunWaiting() {
+    await forgetPullWaits();
+    const project = await seedProject(database());
+    const feeders = [
+      { mount: 'cards', name: 'cards', poll_seconds: 60, workflow: 'test.flow', tracker: 'none' },
+    ];
+    await transaction(database(), async (open) =>
+      ok(await syncFeeds(open, [{ projectId: project, feeders }])),
+    );
+    const run = await seedRun(database(), project, 'cards:CARD-1');
+    const done = { status: 'succeeded', started_at: new Date(), finished_at: new Date() } as const;
+    await seedStep(database(), {
+      run_id: run,
+      name: 'draft',
+      kind: 'local',
+      ...done,
+      output: { pull: { number: 7, url: pullUrl } },
+    });
+    await seedStep(database(), {
+      run_id: run,
+      name: 'merge',
+      kind: 'wait',
+      status: 'waiting',
+      input: JSON.stringify({ mount: 'github', repository: 'acme/app', number: 7 }),
+    });
+    await database()
+      .updateTable('runs')
+      .set({
+        status: 'waiting',
+        ticket: 'CARD-1',
+        waiting_on: 'signal',
+        wait_signal: pullSignal,
+        wake_at: sql<Date>`now() + interval '14 days'`,
+        settings: JSON.stringify({ feed: 'cards', tracker: 'none', mode: 'feeder_team' }),
+      })
+      .where('id', '=', run)
+      .execute();
+    return project;
+  }
+
+  /**
+   * The watch options with a forge whose pull request stays open and whose comments are given, read by the comment intake with one team member's GitHub id.
+   * @param comments The comments the forge lists.
+   * @returns The options.
+   */
+  function reading(comments: readonly FeedComment[]) {
+    const forge: Forge = {
+      ...forgeOf(new Map([[7, 'computing']])),
+      comments: async () => ok(comments),
+    };
+    return {
+      forges: new Map([['github', forge]]),
+      release,
+      signal: new AbortController().signal,
+      limit: 10,
+      intake: {
+        kinds: new Map([['github', 'github']]),
+        comments: {
+          workflows: [
+            testWorkflow(),
+            { ...testWorkflow(), name: 'card.revise', triggers: ['revise' as const] },
+          ],
+          access: {
+            grants: [{ email: 'team@example.com', role: 'operator' as const, github_id: 4242 }],
+            bots: [],
+          },
+          release,
+          budget: microUsd.parse(1_000_000),
+          deadlineSeconds: 3600,
+        },
+      },
+    };
+  }
+
+  /**
+   * Reads the revise runs a project's comments started.
+   * @param project The project.
+   * @returns Their trigger keys.
+   */
+  async function revisions(project: string) {
+    const rows = await database()
+      .selectFrom('runs')
+      .select('trigger_key')
+      .where('project_id', '=', project)
+      .where('workflow', '=', 'card.revise')
+      .execute();
+    return rows.map((row) => row.trigger_key);
+  }
+
+  test("starts one revise run for a team member's review on the pull request of a run whose card came from another tracker", async () => {
+    const project = await cardRunWaiting();
+    const options = reading([review('review:1', '4242')]);
+    await watchPulls(database(), options);
+    await watchPulls(database(), options);
+    expect(await revisions(project)).toEqual(['revise:review:1']);
+  });
+
+  test('starts nothing for a review by someone with no grant', async () => {
+    const project = await cardRunWaiting();
+    await watchPulls(database(), reading([review('review:2', '999')]));
+    expect(await revisions(project)).toEqual([]);
   });
 });
