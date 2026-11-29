@@ -786,7 +786,41 @@ function seenOn(seenCommit: string): () => Partial<PortDependencies> {
   });
 }
 
+const pinnedSentence =
+  "The code you read is commit abc1234, which was running when the problem was seen; the change itself will be made on the project's current branch, so a plan must name paths that still exist there.";
+
+/**
+ * Reads a session spec's system prompt as text.
+ * @param spec The spec.
+ * @returns The prefix text.
+ */
+function prefixText(spec: SessionSpec | undefined): string {
+  return new TextDecoder().decode(spec?.prefix.bytes);
+}
+
 describe('the checkout of the commit a problem was seen on', () => {
+  test('tells a session on the pinned checkout which commit it reads, by its short id', async () => {
+    const { sessions, trace } = portWith(seenOn('abc1234'));
+    await sessions.port.open(requestFor('triage'), signal);
+    expect(prefixText(trace.specs[0])).toContain(pinnedSentence);
+  });
+
+  test('tells a session nothing of a seen commit when the commit is unknown and it reads the run checkout', async () => {
+    const { sessions, trace } = portWith(() => ({
+      ...seenOn('abc1234')(),
+      git: { run: () => Promise.resolve(ok('')) },
+    }));
+    await sessions.port.open(requestFor('triage'), signal);
+    expect(trace.specs[0]?.slot).toBe(`/srv/slots/${runId}`);
+    expect(prefixText(trace.specs[0])).not.toContain('was running when the problem was seen');
+  });
+
+  test('tells a session of a run with no seen commit nothing of one', async () => {
+    const { sessions, trace } = portWith();
+    await sessions.port.open(requestFor('triage'), signal);
+    expect(prefixText(trace.specs[0])).not.toContain('was running when the problem was seen');
+  });
+
   test('opens triage and the planner on one read-only checkout at the seen commit, with no shell or edit', async () => {
     const { sessions, trace } = portWith(seenOn('abc1234'));
     expect((await sessions.port.open(requestFor('triage'), signal)).ok).toBe(true);

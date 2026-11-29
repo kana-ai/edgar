@@ -111,7 +111,7 @@ interface PortState {
   readonly live: Set<SessionHandle>;
 }
 
-/** What a session is opened from once its agent, runtime, slot and project are known. */
+/** What a session is opened from once its agent, runtime, slot and project are known; `pinned` is the commit of a pinned checkout, undefined on the run checkout. */
 interface Prepared {
   readonly request: AgentRequest;
   readonly definition: AgentDefinition;
@@ -120,6 +120,7 @@ interface Prepared {
   readonly project: string;
   readonly tools: readonly ToolName[];
   readonly guidance: readonly Guidance[];
+  readonly pinned: string | undefined;
 }
 
 /**
@@ -210,14 +211,14 @@ function pinnedId(run: RunId): RunId {
  * @param run The run.
  * @param repository The run's repository.
  * @param seen The commit the problem was seen on, short or full.
- * @returns The slot's path, `error_seen_commit_unknown`, or why the slot could not be made.
+ * @returns The slot's path and the full commit it is at, `error_seen_commit_unknown`, or why the slot could not be made.
  */
 async function pinnedSlot(
   dependencies: PortDependencies,
   run: RunId,
   repository: Repository,
   seen: string,
-): Promise<Result<string, Problem>> {
+): Promise<Result<{ readonly path: string; readonly commit: string }, Problem>> {
   const id = pinnedId(run);
   const made = await dependencies.slots.create(id, repository);
   if (!made.ok) return made;
@@ -236,21 +237,21 @@ async function pinnedSlot(
     return err(problem(errors, 'error_seen_commit_unknown', facts));
   }
   const moved = await dependencies.git.run([...at, 'checkout', '--quiet', '--detach', commit]);
-  return moved.ok ? ok(made.value.path) : moved;
+  return moved.ok ? ok({ path: made.value.path, commit }) : moved;
 }
 
 /**
  * Borrows the slot a session reads: for an analysis agent of a run whose item names the commit it was seen on, the run's pinned checkout at that commit; otherwise, or when the pinned checkout cannot be made, which is logged with its code, the run's slot at the repository and base commit the workflow chose. The run owns the slot, so a failed open leaves it.
  * @param dependencies The repository resolver, the slots, git and the logger.
  * @param request The step's request.
- * @returns The slot path, whether it is the pinned checkout, and the run's project, or why the slot could not be made.
+ * @returns The slot path, the commit of the pinned checkout or undefined for the run's slot, and the run's project, or why the slot could not be made.
  */
 async function slotFor(
   dependencies: PortDependencies,
   request: AgentRequest,
 ): Promise<
   Result<
-    { readonly path: string; readonly project: string; readonly pinned: boolean },
+    { readonly path: string; readonly project: string; readonly pinned: string | undefined },
     ProviderError
   >
 > {
@@ -260,7 +261,7 @@ async function slotFor(
   const { repository, base, project, seenCommit } = target.value;
   if (seenCommit !== undefined && analysisAgents.has(request.agent)) {
     const pinned = await pinnedSlot(dependencies, runId, repository, seenCommit);
-    if (pinned.ok) return ok({ path: pinned.value, project, pinned: true });
+    if (pinned.ok) return ok({ path: pinned.value.path, project, pinned: pinned.value.commit });
     dependencies.logger.log('warn', 'analysis reads the run checkout, not the seen commit', {
       run: runId,
       code: pinned.error.code,
@@ -268,7 +269,7 @@ async function slotFor(
   }
   const slot = await dependencies.slots.create(runId, repository, base);
   return slot.ok
-    ? ok({ path: slot.value.path, project, pinned: false })
+    ? ok({ path: slot.value.path, project, pinned: undefined })
     : err(refused(slot.error, 'slot', repository.name));
 }
 
@@ -326,6 +327,17 @@ async function placeSkills(
 }
 
 /**
+ * Adds to an agent's instructions the commit its pinned checkout holds, so an agent is told of the commit only when its checkout really is at it, and never after a fallback to the run checkout.
+ * @param instructions The agent's instructions.
+ * @param commit The commit of the pinned checkout, or undefined on the run checkout.
+ * @returns The instructions, with one sentence more on a pinned checkout.
+ */
+function pinnedInstructions(instructions: string, commit: string | undefined): string {
+  if (commit === undefined) return instructions;
+  return `${instructions.trimEnd()}\n\nThe code you read is commit ${commit.slice(0, 7)}, which was running when the problem was seen; the change itself will be made on the project's current branch, so a plan must name paths that still exist there.`;
+}
+
+/**
  * Builds what a runtime needs to start a session; each skill is listed with the path of its copy in the slot.
  * @param dependencies The registry and workspace facts.
  * @param prepared The request, the agent and the slot.
@@ -358,7 +370,7 @@ function specOf(
     },
     access: accessOf(prepared.tools),
     prefix: buildPrefix({
-      instructions: definition.instructions,
+      instructions: pinnedInstructions(definition.instructions, prepared.pinned),
       skills,
       tools: prepared.tools,
       facts: dependencies.workspace,
@@ -541,8 +553,9 @@ async function open(
       runtime: runtime.value,
       slot: slot.value.path,
       project: slot.value.project,
-      tools: slot.value.pinned ? pinnedTools(tools.value) : tools.value,
+      tools: slot.value.pinned === undefined ? tools.value : pinnedTools(tools.value),
       guidance,
+      pinned: slot.value.pinned,
     },
     signal,
   );
