@@ -8,6 +8,7 @@ No release has been published yet. This is what exists in the code today.
 
 ### Fixed
 
+- Notices and card write-backs no longer give up after three tries over about half a minute, the same as a step's own retries. They now have their own retries: ten attempts, backing off from 5 seconds up to 10 minutes, so a short outage of Slack or the tracker no longer loses them. A notice queued before this change keeps the three attempts it was queued with.
 - A retry of a run from one stage no longer answers with the run an earlier retry of the same version made from another stage: each stage a run is retried from makes its own run, and only a repeat of the same retry finds the first.
 - Retrying a run from its start, or from a stage it never ran because it was itself a retry from a later stage, starts from the input of the run in its retry chain that ran that stage, instead of from the later stage's input, which failed at once with `error_step_input_invalid`.
 - A check whose program is not installed, or whose command is wrong, now ends the run at once with `error_check_command_missing` and a comment on the card, instead of sending the implementer through repair rounds that cannot fix it.

@@ -67,6 +67,8 @@ Two queues send writes after the transaction that caused them commits:
 
 Each comment EDGAR writes carries a hidden marker with an operation id, so a lost answer can be read back instead of posting twice.
 
+Both queues retry a send that failed for a reason that may pass, such as a rate limit or an outage, apart from the retries of steps: ten attempts, backing off from 5 seconds up to 10 minutes, about 20 minutes in all on average and at most 40. A message already in the outbox keeps the number of attempts it was queued with. A send that fails for good, or runs out of attempts, is recorded as `delivery_dead` in its run's journal.
+
 ## Money and time
 
 Each run has a spend cap, its spend so far and a deadline. The wait for a merge moves the deadline to its own end, since the run spends nothing while it waits. The model proxy meters each request and adds its cost to the run, priced by the dated price in force. A model with no price is refused by the proxy. See [Sessions and sandbox](sessions-and-sandbox.md).
