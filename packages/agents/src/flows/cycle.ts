@@ -260,8 +260,7 @@ export async function watched(
   if (stopped !== null) {
     const checks = stopped.checks.join(', ') || 'none';
     const found = problem(errors, 'error_ci_stopped', { reason: stopped.reason, checks });
-    const said = { event: 'ci_stopped', text: ciStoppedText(link, stopped) };
-    return ok(await halted(ports, context, state, said, found));
+    return ok(await halted(ports, context, state, ciStoppedText(link, stopped), found));
   }
   const { repository } = state.project;
   const pull = {

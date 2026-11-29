@@ -151,6 +151,21 @@ describe('the notifier subscriber', () => {
     expect((await rows()).map((row) => row.thread)).toEqual(['thread-1', 'thread-1']);
   });
 
+  test("posts a run's ended update into its question's thread", async () => {
+    const ended = { kind: 'ended', outcome: 'timed_out' } as const;
+    await queue([
+      ['question-1', question],
+      ['update-1', { kind: 'question_update', question: 'question-1', update: ended }],
+    ]);
+    const fake = fakeNotifier();
+    expect(await drainNotices(fake.notifier)).toEqual(ok({ sent: 2, dead: 0 }));
+    expect(fake.posts.map((post) => post.notice).at(-1)).toEqual({
+      kind: 'question_update',
+      thread: 'thread-1',
+      update: ended,
+    });
+  });
+
   test('skips every notice when no notifier is mounted, as no failure', async () => {
     await queue([
       ['question-1', question],
