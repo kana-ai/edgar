@@ -49,9 +49,6 @@ export default async function Page(props: {
       pages={settings.pages}
       zone={zone}
       waitingCount={waitingCount}
-      email={email}
-      members={settings.members}
-      checks={settings.checks}
     />
   );
 }

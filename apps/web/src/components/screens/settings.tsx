@@ -6,8 +6,6 @@ import {
   SettingsScreen,
   type ConfigChange,
   type Remote,
-  type DoctorCheck,
-  type Member,
   type NewModelKey,
   type Role,
   type SettingsData,
@@ -18,27 +16,20 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { applySettings } from '#web/library/actions/settings/apply';
 import { pauseNewWork, resumeNewWork } from '#web/library/actions/settings/pause';
-import { loadChecks } from '#web/library/actions/settings/checks';
 import { addKey, removeKey, testKey } from '#web/library/actions/settings/keys';
-import { loadMembers } from '#web/library/actions/settings/members';
 import { previewSettings } from '#web/library/actions/settings/preview';
 import { confirmationOf, sentenceOf } from '#web/library/rules/outcome';
 import {
   changeStateOf,
-  checkRowsOf,
-  memberRowsOf,
-  pageNote,
   pageOf,
   problemOf,
   settingProblemOf,
   testNoteOf,
   withGrant,
-  type PageMark,
   type SavedSettings,
   type ShownPage,
   type ShownPages,
 } from '#web/library/services/settings';
-import { usePages } from '#web/components/shell/pages';
 import { copyText, useScreenNav } from '#web/components/shell/navigation';
 import { useShell } from '#web/components/shell/provider';
 import { say } from '#web/components/shell/toasts';
@@ -49,10 +40,6 @@ export type SettingsViewProps = {
   readonly saved: SavedSettings | undefined;
   readonly page: ShownPage;
   readonly waitingCount: number;
-  /** The signed-in email, to mark your own row on a later page of members. */
-  readonly email: string;
-  readonly members: PageMark;
-  readonly checks: PageMark;
   /** The pages this person may open. */
   readonly pages: ShownPages;
   /** The zone clocks are shown in. */
@@ -284,51 +271,6 @@ function withDraft(
 }
 
 /**
- * Puts the members and checks loaded after the first page under the first page's rows.
- * @param settings Settings' data.
- * @param members The later members.
- * @param checks The later checks.
- * @returns The data with every loaded row.
- */
-function withLater(
-  settings: Remote<SettingsData, 'unavailable'>,
-  members: readonly Member[],
-  checks: readonly DoctorCheck[],
-): Remote<SettingsData, 'unavailable'> {
-  if (settings.state === 'loading' || !settings.result.ok) return settings;
-  const data = settings.result.value;
-  const general = { ...data.general, checks: [...(data.general.checks ?? []), ...checks] };
-  const value = { ...data, general, members: [...data.members, ...members] };
-  return { state: 'loaded', result: { ok: true, value } };
-}
-
-/**
- * Holds the later pages of Members and of General's checks, and their Load more while there is a next page.
- * @param props Settings' data and where each list stands.
- * @returns The data with every loaded row, and each list's Load more.
- */
-function useLater(props: SettingsViewProps) {
-  const members = usePages(props.settings, props.members, loadMembers);
-  const checks = usePages(props.settings, props.checks, loadChecks);
-  const memberRows = memberRowsOf(members.rows, props.email, props.saved?.content ?? '');
-  const settings = withLater(props.settings, memberRows, checkRowsOf(checks.rows));
-  const data =
-    settings.state === 'loaded' && settings.result.ok ? settings.result.value : undefined;
-  const shown = { members: data?.members.length ?? 0, checks: data?.general.checks?.length ?? 0 };
-  return {
-    settings,
-    membersMore:
-      members.more === undefined
-        ? undefined
-        : { ...members.more, note: pageNote(shown.members, props.members.count, 'members') },
-    checksMore:
-      checks.more === undefined
-        ? undefined
-        : { ...checks.more, note: pageNote(shown.checks, props.checks.count, 'checks') },
-  };
-}
-
-/**
  * Settings wired to the address and the settings actions: General, Members and Files for an admin, with one change at a time saved to edgar.toml and members' roles as its [access] grants, and Model keys for everyone.
  * shortcut: Budgets, Reminders and Pause have no route, so the kit does not list them; list them when their routes land.
  * @param props Settings' data and the page.
@@ -348,7 +290,6 @@ export function SettingsView(props: SettingsViewProps) {
   const grants = useGrants(props.saved);
   const pause = usePause();
   const keys = useKeys(props.zone);
-  const later = useLater(props);
   return (
     <SettingsScreen
       {...unbacked}
@@ -360,9 +301,7 @@ export function SettingsView(props: SettingsViewProps) {
       nav={nav}
       waitingCount={props.waitingCount}
       accountName={accountName}
-      settings={withDraft(later.settings, files.draft)}
-      membersMore={later.membersMore}
-      checksMore={later.checksMore}
+      settings={withDraft(props.settings, files.draft)}
       page={props.page}
       pages={props.pages}
       onPage={(next) => {

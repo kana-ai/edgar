@@ -37,7 +37,6 @@ export default async function Page() {
   return (
     <IntegrationsView
       integrations={integrations.integrations}
-      page={{ nextCursor: integrations.nextCursor, count: integrations.count }}
       choices={integrations.choices}
       canManage={!viewer}
       waitingCount={waitingCount}

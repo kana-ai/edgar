@@ -129,68 +129,80 @@ const found = {
 };
 
 describe('readMemory', () => {
-  test('maps each found memory onto an entry, best first, with the next cursor', async () => {
-    const { client, asked } = routedClient(() =>
-      accepted({ memories: [found], nextCursor: '20', degraded: null }),
+  test('maps each found memory onto an entry, best first, reading every page', async () => {
+    const later = { ...found, memoryId: '00000000-0000-4000-8000-000000000002', score: 0.01 };
+    const { client, asked } = routedClient((path) =>
+      path.includes('cursor=')
+        ? accepted({ memories: [later], nextCursor: null, degraded: null })
+        : accepted({ memories: [found], nextCursor: '200', degraded: null }),
     );
-    const page = await readMemory(client, 'staging', undefined);
-    expect([asked, page]).toEqual([
-      ['/v1/memories?q=staging&limit=20'],
+    const results = await readMemory(client, 'staging');
+    expect([asked, results]).toEqual([
+      ['/v1/memories?q=staging&limit=200', '/v1/memories?q=staging&cursor=200&limit=200'],
       {
         ok: true,
         value: {
-          results: {
-            query: 'staging',
-            entries: [
-              {
-                id: found.memoryId,
-                content: found.content,
-                kind: 'fact',
-                project: 'acme',
-                score: 0.03,
-              },
-            ],
-            degraded: null,
-          },
-          nextCursor: '20',
+          query: 'staging',
+          entries: [
+            {
+              id: found.memoryId,
+              content: found.content,
+              kind: 'fact',
+              project: 'acme',
+              score: 0.03,
+            },
+            {
+              id: later.memoryId,
+              content: later.content,
+              kind: 'fact',
+              project: 'acme',
+              score: 0.01,
+            },
+          ],
+          degraded: null,
         },
       },
     ]);
   });
 
-  test('asks for the page after a cursor and keeps the words-only note', async () => {
-    const { client, asked } = routedClient(() =>
+  test('keeps the words-only note', async () => {
+    const { client } = routedClient(() =>
       accepted({ memories: [], nextCursor: null, degraded: 'embedding_unavailable: error_x' }),
     );
-    const page = await readMemory(client, 'staging', '20');
-    expect([asked, page]).toMatchObject([
-      ['/v1/memories?q=staging&cursor=20&limit=20'],
-      { ok: true, value: { results: { degraded: 'embedding_unavailable: error_x' } } },
-    ]);
+    expect(await readMemory(client, 'staging')).toMatchObject({
+      ok: true,
+      value: { degraded: 'embedding_unavailable: error_x' },
+    });
   });
 
-  test('passes the refusal on with its code', async () => {
-    const { client } = routedClient(() => refused);
-    const page = await readMemory(client, 'staging', undefined);
-    expect(page).toMatchObject({ ok: false, error: { code: 'not_permitted' } });
+  test('passes the refusal on with its code, even from a later page', async () => {
+    const { client } = routedClient((path) =>
+      path.includes('cursor=')
+        ? refused
+        : accepted({ memories: [found], nextCursor: '200', degraded: null }),
+    );
+    expect(await readMemory(client, 'staging')).toMatchObject({
+      ok: false,
+      error: { code: 'not_permitted' },
+    });
   });
 });
 
 describe('searchedOf', () => {
   const results = { query: 'staging', entries: [], degraded: null };
 
-  test('shows the results and keeps the next cursor', () => {
-    expect(searchedOf({ ok: true, value: { results, nextCursor: '50' } })).toEqual({
-      memory: { state: 'loaded', result: { ok: true, value: results } },
-      next: '50',
+  test('shows the results', () => {
+    expect(searchedOf({ ok: true, value: results })).toEqual({
+      state: 'loaded',
+      result: { ok: true, value: results },
     });
   });
 
-  test('turns a refusal into its sentence with no next page', () => {
+  test('turns a refusal into its sentence', () => {
     const error: Refusal = { code: 'not_permitted', message: 'No.', fix: 'Ask an admin.' };
     expect(searchedOf({ ok: false, error })).toEqual({
-      memory: { state: 'loaded', result: { ok: false, error: 'No. Ask an admin.' } },
-      next: null,
+      state: 'loaded',
+      result: { ok: false, error: 'No. Ask an admin.' },
     });
   });
 });
