@@ -1,5 +1,4 @@
 import {
-  fromThrowing,
   ok,
   operationId,
   problem,
@@ -405,10 +404,7 @@ export async function confirmed(
   reply: Reply,
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Confirmed>, CallFailure>> {
-  const json = fromThrowing(
-    (): unknown => JSON.parse(reply.text),
-    () => undefined,
-  );
+  const json = replyJson(reply.text);
   const verdict = parseTriage(json.ok ? json.value : undefined);
   const commits = verdict.facts.flatMap((fact) => (fact.kind === 'commit' ? [fact] : []));
   if (verdict.decision !== 'nothing' || commits.length === 0)
