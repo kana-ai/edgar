@@ -553,6 +553,32 @@ describe('releases', () => {
   });
 });
 
+describe('evidence', () => {
+  const screens = defineExtension({
+    name: 'screens',
+    version: '1.0.0',
+    options: z.strictObject({}).default({}),
+    environment: z.object({ SCREENS_TOKEN: z.string().min(1) }),
+    evidence: () => ({ collect: async () => ok({ section: '', files: [] }) }),
+  });
+
+  test('builds every mounted evidence provider in mount order, needing no project to name it', () => {
+    const sources = sourcesOf(
+      [screens({}, { id: 'phone' }), ...mounts, screens({}, { id: 'desktop' })],
+      { ...context, environment: { ...context.environment, SCREENS_TOKEN: 'token' } },
+      [],
+    );
+    expect(sources.ok && [...sources.value.evidence.keys()]).toEqual(['phone', 'desktop']);
+  });
+
+  test('refuses an evidence provider that cannot be built', () => {
+    expect(sourcesOf([screens()], context, [])).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_extension_setup_invalid' }],
+    });
+  });
+});
+
 describe('watchLoop', () => {
   test('logs a pass under the name of what it watches', async () => {
     const controller = new AbortController();

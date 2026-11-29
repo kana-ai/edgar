@@ -61,6 +61,7 @@ const input: BodyInput = {
   vetting: { risk: 'low', riskReason: "Only the button's click handler changes" },
   card: null,
   parts: [],
+  evidence: [],
 };
 
 const rendered = [
@@ -440,5 +441,40 @@ describe('pullTitle', () => {
     const title = pullTitle({ ...input.plan, title: long });
     expect(title).toBe('Stop the save button on the settings page from sending the same form');
     expect(title.length).toBeLessThanOrEqual(72);
+  });
+});
+
+describe('evidence', () => {
+  test('puts each section after how it was checked, dropping what must never reach a pull request and quieting mentions', () => {
+    const section = [
+      '### Screens',
+      '<!-- edgar:hidden -->',
+      '![desktop](desktop-light.png) taken from /Users/acme/web for @octocat',
+      'Mail ops@example.com.',
+    ].join('\n');
+    const { body } = pullText({ ...input, evidence: [{ mount: 'screens', section, files: [] }] });
+    expect(body).toContain(
+      '## Evidence\n### Screens\n\n![desktop](desktop-light.png) taken from  for `@octocat`\nMail ops@example.com.\n\n## Code review',
+    );
+    expect(body.indexOf('## How it was checked')).toBeLessThan(body.indexOf('## Evidence'));
+    expect(body).not.toContain('<!--');
+    expect(body).not.toContain('/Users/');
+  });
+
+  test('a provider that gave none leaves one line with its code, and an empty section leaves nothing', () => {
+    const { body } = pullText({
+      ...input,
+      evidence: [
+        { mount: 'empty', section: '  ', files: [] },
+        { mount: 'screens', failure: 'error_unexpected' },
+      ],
+    });
+    expect(body).toContain(
+      '## Evidence\n- The evidence from `screens` could not be collected: `error_unexpected`.\n\n## Code review',
+    );
+    expect(body).not.toContain('empty');
+    expect(
+      pullText({ ...input, evidence: [{ mount: 'empty', section: '', files: [] }] }).body,
+    ).not.toContain('## Evidence');
   });
 });

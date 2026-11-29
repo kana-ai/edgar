@@ -15,6 +15,7 @@ import {
   type Tracker,
   type Channel,
   type Releases,
+  type EvidenceProvider,
 } from '../../src/index';
 
 const base = {
@@ -334,5 +335,27 @@ describe('releases slot', () => {
       new AbortController().signal,
     );
     expect(placement).toEqual({ ok: true, value: { kind: 'empty' } });
+  });
+});
+
+describe('evidence slot', () => {
+  const evidence: EvidenceProvider = { collect: async () => ok({ section: '', files: [] }) };
+
+  test('checks a built evidence capability against its port', () => {
+    const whole = defineExtension({ ...base, name: 'screens', evidence: () => evidence });
+    const hollow = defineExtension({
+      ...base,
+      name: 'blank',
+      evidence: () => new Proxy<EvidenceProvider>(evidence, { get: () => undefined }),
+    });
+    expect(whole().evidence).toBeDefined();
+    expect(capabilityProblems(whole(), context)).toEqual([]);
+    expect(capabilityProblems(hollow(), context).map((found) => found.code)).toEqual([
+      'error_capability_invalid',
+    ]);
+  });
+
+  test('leaves the slot empty when the extension declares no evidence', () => {
+    expect(defineExtension(base)().evidence).toBeUndefined();
   });
 });

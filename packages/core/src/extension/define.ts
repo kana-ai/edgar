@@ -227,6 +227,7 @@ function portsOf<Options extends z.ZodType, Variables extends z.ZodObject>(
     channel: slot('channel', definition.channel),
     logs: slot('logs', definition.logs),
     releases: slot('releases', definition.releases),
+    evidence: slot('evidence', definition.evidence),
   };
 }
 
