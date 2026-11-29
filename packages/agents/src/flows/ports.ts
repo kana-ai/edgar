@@ -28,6 +28,12 @@ export interface TreeFacts {
   readonly text: string;
 }
 
+/** What merging the base into a checkout of the pull request's head left: the checkout's folder, and the paths git could not merge, none when it merged cleanly. */
+export interface MergeFacts {
+  readonly path: string;
+  readonly conflicts: readonly string[];
+}
+
 /** One answer a person wait accepts: the value the wait parses, and how it reads. */
 export interface QuestionOption {
   readonly optionId: string;
@@ -86,6 +92,13 @@ export interface CardPorts {
     base: string,
     signal: AbortSignal,
   ) => Promise<Result<string, CallFailure>>;
+  /** Puts the run's checkout at the pull request's head and merges the base commit into it with git, never a rebase, leaving the merge uncommitted, with any conflict markers in its files, and the change recorded against the base commit; each call starts again from the head. */
+  readonly merge: (
+    context: StepContext,
+    repository: RepositoryName,
+    commits: { readonly head: string; readonly base: string },
+    signal: AbortSignal,
+  ) => Promise<Result<MergeFacts, CallFailure>>;
   /** Runs project checks in session units on the slot. */
   readonly checks: (slot: SlotFacts) => RunCheck;
   /** Runs project checks in session units on a copy of the base commit as it is, to tell a failure the change made from one already there. */

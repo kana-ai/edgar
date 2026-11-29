@@ -23,12 +23,14 @@ import {
   type Workflow,
 } from '@edgar/engine';
 import { z } from 'zod';
-import { again, cycled, ended, merged, opened, readied, rechecked, watched } from './cycle';
+import { behind, cycled, ended, merged, opened, readied, rechecked, watched } from './cycle';
 import { deployed } from './deploy';
 import {
+  again,
   answered,
   asked,
   checked,
+  conflicted,
   confirmed,
   Confirmed,
   decided,
@@ -36,15 +38,18 @@ import {
   recycled,
   released,
   repaired,
+  resolved,
   triaged,
   unblocked,
   unparked,
+  unstuck,
   vetted,
 } from './loop';
 import type { CardPorts } from './ports';
 import {
   analyzePrompt,
   bouncePrompt,
+  catchUpPrompt,
   fixPrompt,
   implementPrompt,
   planPrompt,
@@ -82,6 +87,7 @@ import {
   Planned,
   Proved,
   PullClosed,
+  PullConflict,
   Refused,
   RetryAnswer,
   Reviewable,
@@ -129,6 +135,7 @@ export const cardAgents = {
   bounce: 'bouncer',
   fix: 'fixer',
   verify: 'verifier',
+  catchUp: 'merger',
 } as const satisfies Record<string, string>;
 
 /** The answer each person wait of card.to-pr reads, by wait step, so an answer is checked before it is kept. */
@@ -138,6 +145,7 @@ export const cardAnswers = {
   park: ParkAnswer,
   hold: HoldAnswer,
   'ci-park': RetryAnswer,
+  'catch-up-park': RetryAnswer,
 };
 
 /** How long a run waits for a person to merge or close its pull request, past the run's deadline, so a team member's comments revise it all that time. */
@@ -657,10 +665,10 @@ function repairSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       name: 'ci-again',
       stage: 7,
       kind: 'local',
-      jumps: ['ci-1'],
+      jumps: ['ci-1', 'catch-up-merge', 'catch-up-park'],
       input: Drafted,
       output: Drafted,
-      run: async (_context, state) => again(state),
+      run: (context, state) => again(ports, context, state),
     }),
     ...parkSteps(ports),
   ];
@@ -683,6 +691,51 @@ function parkSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       input: cardAnswers['ci-park'],
       output: z.union([Drafted, Halt]),
       run: (context, answer) => unparked(ports, context, answer),
+    }),
+  ];
+}
+
+/**
+ * The catch-up of a ready pull request that conflicts with its base: the base merged into a checkout of its head, never a rebase, the merger for the conflicts git leaves, then the CI repair's checks and push as a merge commit, and CI, ready and the merge wait again; a second failed catch-up parks on a person with no limit.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function catchUpSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    idempotent(
+      'catch-up-merge',
+      7,
+      { input: Drafted, output: Drafted },
+      (state) => state.branch,
+      (context, state, signal) => behind(ports, context, state, signal),
+      checksSeconds,
+    ),
+    defineLocalStep({
+      name: 'catch-up-merged',
+      stage: 7,
+      kind: 'local',
+      jumps: ['ci-verify'],
+      input: Drafted,
+      output: Drafted,
+      run: async (_context, state) => conflicted(state),
+    }),
+    agentStep('catch-up', 7, cardAgents.catchUp, Drafted, catchUpPrompt),
+    carry('caught-up', 7, Drafted, (context, reply) => resolved(ports, context, reply), [
+      'ci-verify',
+      'catch-up',
+      'catch-up-merge',
+      'catch-up-park',
+    ]),
+    personWait('catch-up-park', 7, Drafted, cardAnswers['catch-up-park']),
+    defineLocalStep({
+      name: 'catch-up-answered',
+      stage: 7,
+      kind: 'local',
+      show: true,
+      jumps: ['catch-up-merge', 'ended'],
+      input: cardAnswers['catch-up-park'],
+      output: z.union([Drafted, Halt]),
+      run: (context, answer) => unstuck(ports, context, answer),
     }),
   ];
 }
@@ -720,7 +773,7 @@ function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       timeoutSeconds: mergeWaitSeconds,
       outlivesDeadline: true,
       input: PullWatch,
-      output: PullClosed,
+      output: z.union([PullClosed, PullConflict]),
     }),
   ];
 }
@@ -737,9 +790,9 @@ function endSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 8,
       kind: 'local',
       show: true,
-      jumps: ['ended'],
-      input: PullClosed,
-      output: z.union([DeployWatch, PullClosed, Halt]),
+      jumps: ['ended', 'catch-up-merge'],
+      input: z.union([PullClosed, PullConflict]),
+      output: z.union([DeployWatch, PullClosed, Halt, Drafted]),
       run: (context, closed) => merged(ports, context, closed),
     }),
     defineWaitStep({
@@ -775,7 +828,7 @@ function endSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The card.to-pr workflow: from a card to a ready pull request a person merges. Every outside effect comes through the ports; the forge, and so the push credentials, is called only from remote steps on the host, never from an agent. Each loop stops when stuck or when its limit (`max_attempts`, `review_passes`, `max_repairs`) is spent, and parks on a person. Every run ends at the last step, after the card was told how it ended.
+ * The card.to-pr workflow: from a card to a ready pull request a person merges, caught up with its base when it conflicts. Every outside effect comes through the ports; the forge, and so the push credentials, is called only from remote steps on the host, never from an agent. Each loop stops when stuck or when its limit (`max_attempts`, `review_passes`, `max_repairs`) is spent, and parks on a person. Every run ends at the last step, after the card was told how it ended.
  * @param ports Every outside effect.
  * @returns The checked workflow, or the first problem with its definition.
  */
@@ -791,6 +844,7 @@ export function cardToPr(ports: CardPorts): Result<Workflow, Problem> {
       ...draftSteps(ports),
       ...ciSteps(ports),
       ...repairSteps(ports),
+      ...catchUpSteps(ports),
       ...mergeSteps(ports),
       ...endSteps(ports),
     ],

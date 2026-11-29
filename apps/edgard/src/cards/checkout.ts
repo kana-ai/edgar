@@ -232,6 +232,63 @@ export function slotOf(context: CheckoutContext): CardPorts['slot'] {
   };
 }
 
+/** The identity git needs to start a merge; it never commits, since the forge makes the merge commit. */
+const mergeIdentity = ['-c', 'user.name=Edgar', '-c', 'user.email=edgar@example.invalid'];
+
+/**
+ * Merges a base commit into a checkout at a head with git, never a rebase: the checkout fetches its mirror, takes the head over anything it held, drops files git does not track or ignore, merges without a commit, lists what git could not merge, and puts the index back at the head with the merged files left in the tree.
+ * @param git The git port.
+ * @param path The checkout.
+ * @param commits The pull request's head and the base commit to merge.
+ * @returns The unmerged paths, none for a clean merge, or git's failure, a merge it refused for another reason too.
+ */
+async function mergedIn(
+  git: GitPort,
+  path: string,
+  commits: { readonly head: string; readonly base: string },
+): Promise<Result<readonly string[], Problem>> {
+  const at = ['-C', path];
+  const prepare = [
+    ['fetch', '--quiet', 'origin'],
+    ['reset', '--quiet', '--hard', commits.head],
+    ['clean', '--quiet', '--force', '-d'],
+  ];
+  for (const args of prepare) {
+    const ran = await git.run([...at, ...args]);
+    if (!ran.ok) return ran;
+  }
+  const merge = ['merge', '--no-commit', '--no-ff', '--quiet', commits.base];
+  const merged = await git.run([...at, ...mergeIdentity, ...merge]);
+  const unmerged = await git.run([...at, 'diff', '--name-only', '--diff-filter=U', '-z']);
+  if (!unmerged.ok) return unmerged;
+  const conflicts = unmerged.value.split('\0').filter((entry) => entry !== '');
+  if (!merged.ok && conflicts.length === 0) return merged;
+  const reset = await git.run([...at, 'reset', '--quiet']);
+  return reset.ok ? ok(conflicts) : reset;
+}
+
+/**
+ * Builds the port that puts the run's checkout at the pull request's head and merges the base commit into it, never a rebase, from the run's mirror fetched fresh; the merged change is recorded against the base, so the agent, the checks and the forge's merge commit read it against the commit it merges.
+ * shortcut: the abort signal is not passed to git, which reads local folders only.
+ * @param context The slot service, git, the run's repository and the runs folder.
+ * @returns The port.
+ */
+export function mergeOf(context: CheckoutContext): CardPorts['merge'] {
+  return async (step, repository, commits, signal) => {
+    const found = await context.repositoryOf(step.runId);
+    if (!found.ok) return err(failure(found.error));
+    const fetched = await context.slots.fetchMirror(found.value.repository);
+    if (!fetched.ok) return err(gitFailure(fetched.error));
+    const path = await slotOf(context)(step, repository, commits.head, signal);
+    if (!path.ok) return path;
+    const merged = await mergedIn(context.git, path.value, commits);
+    if (!merged.ok) return err(gitFailure(merged.error));
+    const recorded = await recordChanges(context, { path: path.value, base: commits.base });
+    if (!recorded.ok) return err(failure(recorded.error));
+    return ok({ path: path.value, conflicts: merged.value });
+  };
+}
+
 /**
  * Tells a missing file from any other failure to reach it.
  * @param thrown What the file system threw.

@@ -83,6 +83,24 @@ describe('commitByTree', () => {
     ]);
   });
 
+  test("makes a merge commit whose parents are the expected head and the merged commit, on the merged commit's tree, and moves the ref without force", async () => {
+    const merge = 'aa218f56b14c9653891f9e74264a383fa43fefbd';
+    const { context, sent } = contextWith(await gitData());
+    expect(await commitByTree(context, { ...request, merge }, signal)).toMatchObject({ ok: true });
+    expect(sent.map((each) => `${each.init.method} ${new URL(each.url).pathname}`)).toEqual([
+      `GET /repos/octo/example/git/commits/${merge}`,
+      'POST /repos/octo/example/git/blobs',
+      'POST /repos/octo/example/git/trees',
+      'POST /repos/octo/example/git/commits',
+      'PATCH /repos/octo/example/git/refs/heads/edgar/run-1',
+    ]);
+    expect(sent[3]?.body).toMatchObject({ parents: [expectedHead, merge] });
+    expect(sent[4]?.body).toEqual({
+      sha: '7638417db6d59f3c431d3e1f261cc637155684cd',
+      force: false,
+    });
+  });
+
   test('maps a ref update that is not a fast forward to a permanent conflict', async () => {
     const answers = await gitData();
     answers[4] = await fixture('forge/commit/behind');

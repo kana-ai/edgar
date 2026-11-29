@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import {
+  mergeOf,
   readOf,
   recordChanges,
   scanOf,
@@ -185,6 +186,79 @@ describe('the slot port', () => {
     expect(await lostPort(step, 'octo/web', base, signal)).toMatchObject({
       ok: false,
       error: { code: 'error_slot_home_failed', retry: 'permanent' },
+    });
+  });
+});
+
+/** The base commit a catch-up merges into the pull request's head. */
+const moved = 'c'.repeat(40);
+
+/**
+ * Builds a git port for a merge that answers the merge as given, lists the unmerged paths, and logs every call.
+ * @param merge What git merge answers.
+ * @param unmerged The unmerged paths as git prints them, each ended by a NUL.
+ * @returns The port and its calls.
+ */
+function mergeGit(
+  merge: Result<string, Problem>,
+  unmerged: string,
+): { readonly git: GitPort; readonly calls: string[][] } {
+  const calls: string[][] = [];
+  const git: GitPort = {
+    run: async (args) => {
+      calls.push([...args]);
+      if (args.includes('merge')) return merge;
+      return ok(args.includes('--diff-filter=U') ? unmerged : '');
+    },
+    exists: async () => false,
+    remove: async () => undefined,
+    folder: async () => ok(undefined),
+  };
+  return { git, calls };
+}
+
+/** A merge git stopped on conflicts, which it reports as a failed command. */
+const stopped = err(
+  problem(runtimeErrors, 'error_git_failed', { operation: 'merge', target: 'x' }),
+);
+
+describe('the merge port', () => {
+  test("checks the pull request's head out over the checkout and merges the base into it without a commit, never a rebase, recording the change against the base", async () => {
+    const { git, calls } = mergeGit(ok(''), '');
+    const port = mergeOf(contextWith({ git }));
+    expect(await port(step, 'octo/web', { head: base, base: moved }, signal)).toEqual({
+      ok: true,
+      value: { path: slot.path, conflicts: [] },
+    });
+    const verbs = calls.map((args) => args.slice(2).filter((arg) => !arg.startsWith('user.')));
+    expect(verbs.slice(0, 6)).toEqual([
+      ['fetch', '--quiet', 'origin'],
+      ['reset', '--quiet', '--hard', base],
+      ['clean', '--quiet', '--force', '-d'],
+      ['-c', '-c', 'merge', '--no-commit', '--no-ff', '--quiet', moved],
+      ['diff', '--name-only', '--diff-filter=U', '-z'],
+      ['reset', '--quiet'],
+    ]);
+    expect(calls.flat()).not.toContain('rebase');
+    expect(calls.some((args) => args.includes('diff') && args.includes(moved))).toBe(true);
+  });
+
+  test('lists the paths git could not merge, and puts the index back at the head', async () => {
+    const { git, calls } = mergeGit(stopped, 'src/a.ts\0docs/read me.md\0');
+    const port = mergeOf(contextWith({ git }));
+    expect(await port(step, 'octo/web', { head: base, base: moved }, signal)).toEqual({
+      ok: true,
+      value: { path: slot.path, conflicts: ['src/a.ts', 'docs/read me.md'] },
+    });
+    expect(calls.map((args) => args.slice(2).join(' '))).toContain('reset --quiet');
+  });
+
+  test('passes on a merge git refused with nothing unmerged as a failure to retry', async () => {
+    const { git } = mergeGit(stopped, '');
+    const port = mergeOf(contextWith({ git }));
+    expect(await port(step, 'octo/web', { head: base, base: moved }, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_git_failed', retry: 'temporary' },
     });
   });
 });

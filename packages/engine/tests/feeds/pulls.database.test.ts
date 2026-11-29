@@ -38,12 +38,15 @@ const unavailable: ProviderError = {
   cause: undefined,
 };
 
+/** What the fake forge says of a pull request: its state, or an open one that conflicts or whose mergeable state is still unknown. */
+type Said = PullRequest['state'] | 'conflicting' | 'computing';
+
 /**
  * A forge whose only working read is `pull`, answering each pull number with a state, or failing for numbers it does not know.
- * @param states The state of each pull request by number.
+ * @param states What the forge says of each pull request by number.
  * @returns The forge.
  */
-function forgeOf(states: ReadonlyMap<number, PullRequest['state']>): Forge {
+function forgeOf(states: ReadonlyMap<number, Said>): Forge {
   const never = async () => err(unavailable);
   return {
     head: never,
@@ -55,17 +58,18 @@ function forgeOf(states: ReadonlyMap<number, PullRequest['state']>): Forge {
     rerun: never,
     ready: never,
     pull: async (_repository, number) => {
-      const state = states.get(number);
-      return state === undefined
-        ? err(unavailable)
-        : ok({
-            number,
-            url: `https://github.com/octo/example/pull/${number}`,
-            head: `edgar/${number}`,
-            headSha: 'a'.repeat(40),
-            draft: false,
-            state,
-          });
+      const said = states.get(number);
+      if (said === undefined) return err(unavailable);
+      const open = said === 'conflicting' || said === 'computing';
+      return ok({
+        number,
+        url: `https://github.com/octo/example/pull/${number}`,
+        head: `edgar/${number}`,
+        headSha: 'a'.repeat(40),
+        draft: false,
+        state: open ? 'open' : said,
+        ...(open ? { mergeable: said === 'conflicting' ? 'conflicting' : 'unknown' } : {}),
+      });
     },
   };
 }
@@ -160,6 +164,24 @@ describe('watchPulls', () => {
       payloads: [{ number: 2, state: 'closed' }],
     });
     expect(await stateOf(open)).toEqual({ status: 'waiting', payloads: [] });
+  });
+
+  test('wakes the run whose open pull request conflicts, once per head, and leaves one whose mergeable state is unknown waiting', async () => {
+    await forgetPullWaits();
+    const conflicting = await waitingOn({ mount: 'github', repository: 'octo/example', number: 4 });
+    const computing = await waitingOn({ mount: 'github', repository: 'octo/example', number: 5 });
+    const said = new Map<number, Said>([
+      [4, 'conflicting'],
+      [5, 'computing'],
+    ]);
+    const forges = new Map([['github', forgeOf(said)]]);
+    const options = { forges, release, signal: new AbortController().signal, limit: 50 };
+    expect(await watchPulls(database(), options)).toEqual(ok({ checked: 2, closed: 1, failed: 0 }));
+    expect(await stateOf(conflicting)).toMatchObject({
+      status: 'pending',
+      payloads: [{ number: 4, state: 'conflicting', head: 'a'.repeat(40) }],
+    });
+    expect(await stateOf(computing)).toEqual({ status: 'waiting', payloads: [] });
   });
 
   test('counts a failed read, an unknown mount and a malformed input as failed and signals nothing', async () => {

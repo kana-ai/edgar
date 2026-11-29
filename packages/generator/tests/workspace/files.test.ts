@@ -465,6 +465,7 @@ describe('the agents a fresh workspace holds', () => {
       bouncer: 'high',
       fixer: 'high',
       implementer: 'max',
+      merger: 'high',
       answerer: 'unset',
       investigator: 'unset',
       orchestrator: 'unset',

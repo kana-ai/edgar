@@ -26,7 +26,7 @@ team-linear-github/
 7. **Review.** The `reviewer` lists findings. The `bouncer` keeps only those it can reproduce. The `fixer` fixes them, and EDGAR verifies again.
 8. **Draft.** EDGAR pushes a branch and opens a draft pull request with the GitHub token. No agent ever holds that token.
 9. **CI and ready.** EDGAR waits for up to three CI cycles, then marks the pull request ready.
-10. **Merge.** A person merges it. EDGAR waits up to 14 days, then ends the run.
+10. **Merge.** A person merges it. EDGAR waits up to 14 days, then ends the run. If another merge makes the pull request conflict with `main` first, EDGAR merges `main` into it, the `merger` agent resolves the conflicts, and EDGAR checks and pushes the merge commit, then waits again.
 
 The feeder names no `tracker`. Today `edgard` does not write back to a mount it feeds from, so Linear gets no comments from this run. See [Configuration](../../docs/reference/configuration.md#feeders).
 

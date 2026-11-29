@@ -307,6 +307,12 @@ export const errors = {
     description: 'CI stopped the pull request: #{reason} (#{checks}).',
     fix: 'Fix the failing checks, then start a new run.',
   },
+  error_catch_up_stopped: {
+    kind: 'rejected',
+    description:
+      'A person answered stop when pull request #{number} could not catch up with its base, so the run ended and the pull request stays open.',
+    fix: 'Resolve the conflicts on the pull request by hand, or close it.',
+  },
   error_pull_closed: {
     kind: 'rejected',
     description: 'Pull request #{number} was closed without a merge.',

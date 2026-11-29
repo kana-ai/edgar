@@ -78,7 +78,7 @@ function inputOf(request: CommitRequest): Readonly<Record<string, unknown>> {
 }
 
 /**
- * Commits files on a branch whose message is final, inline or through the Git Data API by size.
+ * Commits files on a branch whose message is final, inline or through the Git Data API by size; a merge commit always goes through the Git Data API, since createCommitOnBranch gives a commit one parent.
  * @param context The token and the fetcher.
  * @param request The commit.
  * @param signal Cancels the calls.
@@ -95,7 +95,8 @@ async function sendCommit(
       total + (file.contents === null ? 0 : Math.ceil(file.contents.byteLength / 3) * 4),
     0,
   );
-  if (encoded > maximumInlineBytes) return commitByTree(context, request, signal);
+  if (encoded > maximumInlineBytes || request.merge !== undefined)
+    return commitByTree(context, request, signal);
   const variables = { input: inputOf(request) };
   const created = await query(
     context,
@@ -123,6 +124,7 @@ export async function commit(
     ['repository', request.repository],
     ['branch', request.branch],
     ['commit', request.expectedHead],
+    ['commit', request.merge ?? request.expectedHead],
   ]);
   if (!named.ok) return named;
   const signed = await signedOff(context, request, signal);

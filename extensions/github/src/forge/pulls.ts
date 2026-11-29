@@ -18,6 +18,8 @@ const Pull = z.object({
   draft: z.boolean().default(false),
   merged_at: z.iso.datetime().nullable(),
   merge_commit_sha: Sha.nullable().default(null),
+  mergeable: z.boolean().nullable().default(null),
+  mergeable_state: z.string().max(50).nullable().default(null),
   head: z.object({ ref: z.string().max(255), sha: Sha }),
   body: z.string().nullable().default(null),
 });
@@ -29,6 +31,16 @@ const markReady = `mutation ($input: MarkPullRequestReadyForReviewInput!) {
 const Ready = z.object({
   markPullRequestReadyForReview: z.object({ pullRequest: z.object({ isDraft: z.literal(false) }) }),
 });
+
+/**
+ * Reads GitHub's word on whether a pull request merges into its base: a conflict only when it says not mergeable and dirty; null, which GitHub sends while it computes and in lists, is unknown.
+ * @param pull The pull request as GitHub sends it.
+ * @returns Mergeable, conflicting or unknown.
+ */
+function mergeableOf(pull: z.output<typeof Pull>): NonNullable<PullRequest['mergeable']> {
+  if (pull.mergeable === true) return 'mergeable';
+  return pull.mergeable === false && pull.mergeable_state === 'dirty' ? 'conflicting' : 'unknown';
+}
 
 /**
  * Maps GitHub's pull request to the port's; merged only when GitHub gives a merge time, and only then with the commit it merged as, since GitHub also names a test merge for an open one.
@@ -43,6 +55,7 @@ function toPull(pull: z.output<typeof Pull>): PullRequest {
     headSha: pull.head.sha,
     draft: pull.draft,
     state: pull.merged_at === null ? pull.state : 'merged',
+    mergeable: mergeableOf(pull),
     ...(pull.merged_at === null || pull.merge_commit_sha === null
       ? {}
       : { mergeCommit: pull.merge_commit_sha }),
