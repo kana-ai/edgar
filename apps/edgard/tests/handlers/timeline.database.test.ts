@@ -236,6 +236,8 @@ describe('runsTimeline', () => {
         stage: 0,
         kind: 'local',
         status: 'succeeded',
+        started_at: started,
+        finished_at: later(1),
       });
       await database
         .insertInto('owed_writes')
