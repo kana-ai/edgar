@@ -3,8 +3,9 @@
 # builds every unit property itself, so the caller passes checked values, never properties.
 # Each session runs as a free user of the agent pool, held by a lock for the unit's whole
 # life, and only that user is granted the slot. A setup step also gets --cache: its project's
-# folder under CACHE_ROOT, the one extra path it may write.
-# Usage: edgar-session-run <session-id> <ro|rw> <slot> <memory-max-bytes> <tasks-max> <runtime-max-seconds> [--cache <folder>] -- <command...>
+# folder under CACHE_ROOT, the one extra path it may write. Each --read-only path, such as a
+# project's protected file, is a path in the slot's working tree the session may not write.
+# Usage: edgar-session-run <session-id> <ro|rw> <slot> <memory-max-bytes> <tasks-max> <runtime-max-seconds> [--cache <folder>] [--read-only <path>]... -- <command...>
 #        edgar-session-run stop <session-id>
 #        edgar-session-run remove <run-id>
 set -euo pipefail
@@ -68,7 +69,7 @@ if [[ ${1:-} == remove ]]; then
   exit 0
 fi
 
-(($# >= 7)) || refuse 'usage: edgar-session-run <session-id> <ro|rw> <slot> <memory-max-bytes> <tasks-max> <runtime-max-seconds> [--cache <folder>] -- <command...>'
+(($# >= 7)) || refuse 'usage: edgar-session-run <session-id> <ro|rw> <slot> <memory-max-bytes> <tasks-max> <runtime-max-seconds> [--cache <folder>] [--read-only <path>]... -- <command...>'
 id=$1 access=$2 slot=$3 memory=$4 tasks=$5 runtime=$6
 shift 6
 cache=''
@@ -77,6 +78,12 @@ if [[ $1 == --cache ]]; then
   cache=$2
   shift 2
 fi
+read_only=()
+while [[ $1 == --read-only ]]; do
+  (($# >= 3)) || refuse 'expected a path after --read-only'
+  read_only+=("$2")
+  shift 2
+done
 [[ $1 == -- ]] || refuse 'expected -- before the command'
 shift 1
 (($# > 0)) || refuse 'there is no command'
@@ -107,6 +114,11 @@ if [[ -n $cache ]]; then
   [[ ${cache#"$cache_root"/projects/} =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || refuse "the cache is not a project folder under $cache_root/projects"
   [[ -d $cache && $(realpath -e -- "$cache" 2>/dev/null) == "$cache" ]] || refuse 'the cache does not exist or is not its own real path'
 fi
+for path in "${read_only[@]}"; do
+  [[ $path =~ ^/[A-Za-z0-9._/-]+$ ]] || refuse 'a read-only path is not a plain absolute path'
+  [[ $(realpath -e -- "$path" 2>/dev/null) == "$path" ]] || refuse 'a read-only path does not exist or is not its own real path'
+  [[ $path == "$slot"/* && $path != "$git" && $path != "$git"/* ]] || refuse "a read-only path is not in the slot's working tree"
+done
 limit memory-max-bytes "$memory" "$memory_cap"
 limit tasks-max "$tasks" "$tasks_cap"
 limit runtime-max-seconds "$runtime" "$runtime_cap"
@@ -153,6 +165,7 @@ else
   paths=(--property="ReadOnlyPaths=$slot" --property="ReadWritePaths=$home")
 fi
 if [[ -n $cache ]]; then paths+=(--property="ReadWritePaths=$cache"); fi
+for path in "${read_only[@]}"; do paths+=(--property="ReadOnlyPaths=$path"); done
 
 code=0
 systemd-run \
