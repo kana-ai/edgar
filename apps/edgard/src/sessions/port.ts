@@ -36,6 +36,7 @@ import {
   type SessionHandle,
   type SessionSpec,
   type Slots,
+  type ToolDecided,
   type TurnWatch,
   type Wait,
 } from '@edgar/runtime';
@@ -45,7 +46,15 @@ import { errors } from '../error';
 import { startWithFallback } from './fallback';
 import { readGuidance, withGuidance, type Guidance } from './guidance';
 import type { Logger } from '../process/logger';
-import { accessOf, askerOf, openGuard, pinnedTools, policyOf, type Listen } from './guard';
+import {
+  accessOf,
+  askerOf,
+  journalDenials,
+  openGuard,
+  pinnedTools,
+  policyOf,
+  type Listen,
+} from './guard';
 import { runtimeHost, type HostDependencies } from './host';
 import type { ModelProxy } from './proxy';
 
@@ -82,6 +91,7 @@ export interface PortDependencies {
         readonly repository: Repository;
         readonly base?: string;
         readonly project: string;
+        readonly checks: readonly string[];
         readonly stages: Stages;
         readonly seenCommit?: string;
         readonly protected?: readonly string[];
@@ -130,6 +140,7 @@ interface Prepared {
   readonly runtime: Runtime;
   readonly slot: string;
   readonly project: string;
+  readonly checks: readonly string[];
   readonly timeoutMinutes: number;
   readonly protected: readonly string[];
   readonly tools: readonly ToolName[];
@@ -262,7 +273,7 @@ async function pinnedSlot(
  * Borrows the slot a session reads: for an analysis agent of a run whose item names the commit it was seen on, the run's pinned checkout at that commit; otherwise, or when the pinned checkout cannot be made, which is logged with its code, the run's slot at the repository and base commit the workflow chose. The run owns the slot, so a failed open leaves it.
  * @param dependencies The repository resolver, the slots, git and the logger.
  * @param request The step's request.
- * @returns The slot path, the commit of the pinned checkout or undefined for the run's slot, the run's project, its protected globs and its stages, or why the slot could not be made.
+ * @returns The slot path, the commit of the pinned checkout or undefined for the run's slot, the run's project, its protected globs, its check commands and its stages, or why the slot could not be made.
  */
 async function slotFor(
   dependencies: PortDependencies,
@@ -274,6 +285,7 @@ async function slotFor(
       readonly project: string;
       readonly pinned: string | undefined;
       readonly protected: readonly string[];
+      readonly checks: readonly string[];
       readonly stages: Stages;
     },
     ProviderError
@@ -282,7 +294,15 @@ async function slotFor(
   const { runId } = request;
   const target = await dependencies.repositoryOf(runId);
   if (!target.ok) return err(refused(target.error, 'slot', runId));
-  const { repository, base, project, stages, seenCommit, protected: globs = [] } = target.value;
+  const {
+    repository,
+    base,
+    project,
+    checks,
+    stages,
+    seenCommit,
+    protected: globs = [],
+  } = target.value;
   if (seenCommit !== undefined && analysisAgents.has(request.agent)) {
     const pinned = await pinnedSlot(dependencies, runId, repository, seenCommit);
     if (pinned.ok)
@@ -291,6 +311,7 @@ async function slotFor(
         project,
         pinned: pinned.value.commit,
         protected: globs,
+        checks,
         stages,
       });
     dependencies.logger.log('warn', 'analysis reads the run checkout, not the seen commit', {
@@ -300,7 +321,7 @@ async function slotFor(
   }
   const slot = await dependencies.slots.create(runId, repository, base);
   return slot.ok
-    ? ok({ path: slot.value.path, project, pinned: undefined, protected: globs, stages })
+    ? ok({ path: slot.value.path, project, pinned: undefined, protected: globs, checks, stages })
     : err(refused(slot.error, 'slot', repository.name));
 }
 
@@ -418,10 +439,11 @@ function specOf(
 }
 
 /**
- * Wraps a started session so each turn is watched for silence and its step's timeout, and disposing it disposes the session, then the guard, then revokes the token, once.
+ * Wraps a started session so each turn carries the guard's denials into the step's journal and is watched for silence and its step's timeout, and disposing it disposes the session, then the guard, then revokes the token, once.
  * @param session The runtime's session.
  * @param close Stops the guard and revokes the token.
  * @param live The sessions still open.
+ * @param denials The denials the guard journaled that no turn has passed on yet.
  * @param watch The watch over each turn.
  * @returns The handle the engine holds.
  */
@@ -429,6 +451,7 @@ function closing(
   session: SessionHandle,
   close: () => Promise<void>,
   live: Set<SessionHandle>,
+  denials: ToolDecided[],
   watch: TurnWatch,
 ): SessionHandle {
   let closed: Promise<void> | undefined;
@@ -439,7 +462,8 @@ function closing(
   };
   const handle: SessionHandle = {
     id: session.id,
-    turn: (input, signal) => watchTurn((inner) => session.turn(input, inner), watch, signal),
+    turn: (input, signal) =>
+      watchTurn((inner) => journalDenials(session.turn(input, inner), denials), watch, signal),
     [Symbol.asyncDispose]: async () => {
       closed ??= dispose();
       await closed;
@@ -449,29 +473,53 @@ function closing(
   return handle;
 }
 
+/** A session's open guard: its socket, the denials it journaled that no turn has passed on yet, and a stop that also disposes the session's reviewer. */
+interface OpenGuard {
+  readonly socket: string;
+  readonly denials: ToolDecided[];
+  readonly stop: () => Promise<void>;
+}
+
 /**
- * Opens a session's guard on a socket of its own in the guard folder, never in the slot or the session's home, where a session could swap it for a fake guard; the name is new on each open, so a socket a crash left never blocks a resume, and the socket is shared with the agent user only after it is bound, since the folder guards it.
+ * Opens a session's guard, with its reviewer, on a socket of its own in the guard folder, never in the slot or the session's home, where a session could swap it for a fake guard; the name is new on each open, so a socket a crash left never blocks a resume, and the socket is shared with the agent user only after it is bound, since the folder guards it. The project's checks, run in the slot, are allowed without the reviewer.
  * @param dependencies The session root, the guard starter, the reviewer and the logger.
- * @param sessionId The session.
+ * @param prepared The request, the slot and the project's checks.
  * @param policy The session's permission policy.
- * @returns The socket and a stop, or `error_session_guard_unavailable`.
+ * @returns The open guard, or `error_session_guard_unavailable`.
  */
 async function guardFor(
   dependencies: PortDependencies,
-  sessionId: string,
+  prepared: Prepared,
   policy: PermissionPolicy,
-  ask: Asker,
-): Promise<Result<{ readonly socket: string; readonly stop: () => Promise<void> }, ProviderError>> {
+): Promise<Result<OpenGuard, ProviderError>> {
   const { logger } = dependencies;
+  const sessionId = prepared.request.sessionId;
+  const reviewer = dependencies.reviewer?.(prepared.request);
+  const ask = askerOf(reviewer?.ask, logger, sessionId);
   const name = `${sessionId}.${crypto.randomUUID().slice(0, 8)}.sock`;
   const socket = join(dependencies.guardRoot, name);
-  const guard = openGuard(dependencies.listen, { socket, policy, ask, logger, sessionId });
-  if (!guard.ok) return err(refused(guard.error, 'guard', socket));
+  const denials: ToolDecided[] = [];
+  const guard = openGuard(dependencies.listen, {
+    socket,
+    policy,
+    ask,
+    logger,
+    sessionId,
+    checks: { folder: prepared.slot, commands: prepared.checks },
+    journal: (event) => {
+      denials.push(event);
+    },
+  });
+  if (!guard.ok) {
+    await reviewer?.dispose();
+    return err(refused(guard.error, 'guard', socket));
+  }
   const stop = async (): Promise<void> => {
     await guard.value[Symbol.asyncDispose]();
+    await reviewer?.dispose();
   };
   const shared = dependencies.share(socket);
-  if (shared.ok) return ok({ socket, stop });
+  if (shared.ok) return ok({ socket, denials, stop });
   await stop();
   const reason = `it could not be shared with the agent user: ${shared.error}`;
   return err(
@@ -567,18 +615,9 @@ async function startSession(
   const { request, definition, runtime } = prepared;
   const { proxy } = dependencies;
   const policy = policyOf(prepared.tools, { root: prepared.slot, globs: prepared.protected });
-  const reviewer = dependencies.reviewer?.(request);
-  const ask = askerOf(reviewer?.ask, dependencies.logger, request.sessionId);
-  const guard = await guardFor(dependencies, request.sessionId, policy, ask);
-  if (!guard.ok) {
-    await reviewer?.dispose();
-    return guard;
-  }
-  const { socket, stop: stopListening } = guard.value;
-  const stopGuard = async (): Promise<void> => {
-    await stopListening();
-    await reviewer?.dispose();
-  };
+  const guard = await guardFor(dependencies, prepared, policy);
+  if (!guard.ok) return guard;
+  const { socket, stop: stopGuard, denials } = guard.value;
   const spec = specOf(dependencies, prepared, { socket, policy });
   const launches: Launches = { request, runtime, spec, tokens: [] };
   const started = await startWithFallback({
@@ -601,7 +640,7 @@ async function startSession(
     model: answered().model,
     prefixSha256: spec.prefix.sha256,
     definitionSha256: definition.definitionSha256,
-    handle: closing(guided, close, state.live, watchOf(dependencies, prepared)),
+    handle: closing(guided, close, state.live, denials, watchOf(dependencies, prepared)),
     runFolder: join(dependencies.runsRoot, request.runId),
     redact: (value) => redactor([...proxy.secrets(), ...launches.tokens])(value),
     answered,
@@ -651,6 +690,7 @@ async function open(
       runtime: runtime.value,
       slot: slot.value.path,
       project: slot.value.project,
+      checks: slot.value.checks,
       timeoutMinutes:
         slot.value.stages[request.step]?.timeout_minutes ?? DEFAULT_STAGE_TIMEOUT_MINUTES,
       protected: slot.value.protected,

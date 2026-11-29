@@ -146,7 +146,9 @@ function fakeRuntime(
             id: spec.sessionId,
             turn: (input) => {
               trace.turns.push(turnText(input));
-              return (async function* () {})();
+              return (async function* (): AsyncGenerator<RuntimeEvent> {
+                yield { type: 'turn.ended', outcome: 'completed' };
+              })();
             },
             [Symbol.asyncDispose]: () => {
               trace.steps.push('session');
@@ -356,6 +358,7 @@ function portWith(
           repository: { name: 'example', url: 'https://example.com/octo/example.git' },
           base,
           project: 'example',
+          checks: ['bun test'],
           stages: {},
         }),
       ),
@@ -524,6 +527,32 @@ describe('createAgentPort open', () => {
     expect(trace.specs[1] === undefined ? true : 'effort' in trace.specs[1].agent).toBe(false);
   });
 
+  test("lets the guard run the project's checks in the run's slot, and journals each denial in the session's turn", async () => {
+    const { sessions, trace } = portWith();
+    const opened = await sessions.port.open(requestFor('coder'), signal);
+    expect(trace.guards[0]?.checks).toEqual({
+      folder: `/srv/slots/${runId}`,
+      commands: ['bun test'],
+    });
+    trace.guards[0]?.record(
+      { type: 'tool.decided', callId: 'call-1', decision: 'deny', clearedBy: 'policy' },
+      'policy deny: shell curl',
+    );
+    const events = opened.ok
+      ? await Array.fromAsync(opened.value.handle.turn({ message: 'go', context: '' }, signal))
+      : [];
+    expect(events).toEqual([
+      {
+        type: 'tool.decided',
+        callId: 'call-1',
+        decision: 'deny',
+        clearedBy: 'policy',
+        reason: 'policy deny: shell curl',
+      },
+      { type: 'turn.ended', outcome: 'completed' },
+    ]);
+  });
+
   test("watches each turn with its stage's timeout from the project, four hours for a stage it gives none, and 30 minutes of silence", async () => {
     const asked: number[] = [];
     const { sessions } = portWith(() => ({
@@ -532,6 +561,7 @@ describe('createAgentPort open', () => {
           ok({
             repository: { name: 'example', url: 'https://example.com/octo/example.git' },
             project: 'example',
+            checks: [],
             stages: { implement: { timeout_minutes: 90 } },
           }),
         ),
@@ -589,6 +619,7 @@ describe('createAgentPort open', () => {
             repository: { name: 'example', url: 'https://example.com/octo/example.git' },
             base,
             project: 'example',
+            checks: [],
             stages: {},
             protected: ['certs/**'],
           }),
@@ -917,6 +948,7 @@ function seenOn(seenCommit: string): () => Partial<PortDependencies> {
           repository: { name: 'example', url: 'https://example.com/octo/example.git' },
           base,
           project: 'example',
+          checks: [],
           stages: {},
           seenCommit,
         }),
