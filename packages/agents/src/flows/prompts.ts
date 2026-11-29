@@ -255,7 +255,7 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
     ...recurrenceNote(state.input),
     'This card was assigned to Edgar, so Edgar works on it: "work" is the default, and no person is asked first. Decide "nothing" only when the card asks for no code change at all, and "person" when no code change can resolve it and a person must act instead, such as recording a justification or changing a setting outside the code. Say why, and for "person" say what the person must do.',
     voice,
-    'Reply with one JSON object: {"decision": "work" | "nothing" | "person", "reason": string, "facts": []}. A reply that cannot be read counts as "work".',
+    'Reply with one JSON object: {"decision": "work" | "nothing" | "person", "reason": string, "facts": []}. A reply that cannot be read counts as "person".',
     card(state),
     ...discussion(state),
     ...otherCards(
