@@ -46,7 +46,7 @@ Git runs with no system or global config. Slots are cloned with no hooks, no fsm
 
 - A session calls the proxy with its session token. The proxy checks the token, then sends the call to the provider with the real key.
 - The proxy reads `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKENS`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` from the workspace environment, and members' stored credentials when `EDGAR_SECRET_KEY` is set. It sends subscriptions (Claude subscription tokens and members' ChatGPT logins) before API keys (see [Environment: model providers](../reference/environment.md#model-providers)), holds every credential in memory and never prints one.
-- It records each request's tokens and cost against the run. It refuses a call to a model with no price, and a call once the session has reached its spend cap.
+- It records each request's tokens and cost against the run. It refuses a call to a model with no price, which `edgar doctor` checks for each model an agent names, and a call once the session has reached its spend cap.
 - When the session ends, its token is revoked.
 
 ## The guard
