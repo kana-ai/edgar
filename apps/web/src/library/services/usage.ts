@@ -129,7 +129,7 @@ function tokensOf(entry: Row) {
 }
 
 /**
- * Names each run on the page by its short ticket, or by the start of its id when it has none or shares it with another run on the page.
+ * Names each run on the page by its short ticket, "No card" when it has none, and a count after the first run of the same name, so revisions of one card stay apart.
  * @param rows The run rows, costliest first.
  * @param runs The runs read for them.
  * @returns The table rows and the run behind each name.
@@ -139,18 +139,21 @@ function runsOf(
   runs: readonly Run[],
 ): { readonly table: readonly RunCost[]; readonly runIds: UsageShown['runIds'] } {
   const named: Record<string, string> = {};
+  const seen = new Map<string, number>();
   const table = rows.flatMap((entry) => {
     const run = runs.find((candidate) => candidate.runId === entry.key);
     if (run === undefined) return [];
     const link = ticketOf(run.ticket, run.ticketUrl, run.ticketKey);
-    const shared = link.label === '' || link.label in named;
-    const ticket = shared ? run.runId.slice(0, 8) : link.label;
+    const base = link.label === '' ? 'No card' : link.label;
+    seen.set(base, (seen.get(base) ?? 0) + 1);
+    const count = seen.get(base) ?? 1;
+    const ticket = count === 1 ? base : `${base} · ${count}`;
     named[ticket] = run.runId;
     const { tokensIn, tokensOut } = tokensOf(entry);
     return [
       {
         ticket,
-        href: shared ? undefined : link.href,
+        href: link.href,
         title: run.title,
         startedBy: starterOf(run.who),
         status: { state: run.state },
@@ -165,20 +168,13 @@ function runsOf(
 }
 
 /**
- * Carries today, the month and the per-run limit into the budget row.
- * shortcut: edgar.toml sets no daily or monthly limit, and the kit's budget has no way to say so, so both limits are infinite and their meters stay empty; give the kit's Budget an optional limit when workspace limits exist.
+ * Carries today and the month into the budget row. edgar.toml sets no daily, monthly or per-run money limit (its [limits] cap attempts, rounds, CI and pull requests), so every limit is null and the row says none is set; a run's own cap shows on its row and its Run page.
  * @param window The window.
  * @param days The days of the window.
  * @param total The month's spend.
- * @param runs The runs read, whose newest budget is the per-run limit.
  * @returns The budget.
  */
-function budgetOf(
-  window: UsageWindow,
-  days: readonly DayCost[],
-  total: number,
-  runs: readonly Run[],
-): Budget {
+function budgetOf(window: UsageWindow, days: readonly DayCost[], total: number): Budget {
   const [year, month] = [Number(window.today.slice(0, 4)), Number(window.today.slice(5, 7))];
   const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
   return {
@@ -187,7 +183,7 @@ function budgetOf(
     monthCents: total,
     dailyLimitCents: null,
     monthlyLimitCents: null,
-    runLimitCents: runs.find((run) => run.budgetCents !== null)?.budgetCents ?? null,
+    runLimitCents: null,
     dayOfMonth: days.length,
     daysInMonth,
     monthEnd: short.format(
@@ -226,7 +222,7 @@ function breakdownOf(answers: UsageAnswers): {
 
 /**
  * Maps this month's pages and one page of runs onto the Usage screen.
- * shortcut: the steps and models tables page through their first 50 groups only, and a drilled day lists no runs, since no route groups by day and run; read further pages when a workspace has more.
+ * shortcut: a drilled day lists no runs yet; read them with the usage route for that one day when the day panel can show loading and failure.
  * @param window The window.
  * @param answers The pages by day, step and model, and the runs of the page shown.
  * @param runs The runs read for the run rows.
@@ -248,12 +244,12 @@ export function usageOf(
     range: 'This month',
     summary: `${formatCents(total)} · ${count} ${count === 1 ? 'run' : 'runs'}`,
     runCount: count,
-    budget: budgetOf(window, days, total, runs),
+    budget: budgetOf(window, days, total),
     chart: chartOf(days),
     meta: {
       run: `${count} ${count === 1 ? 'run' : 'runs'}`,
-      stage: `${stages.length} of ${answers.steps.count} steps`,
-      model: `${models.length} of ${answers.models.count} models`,
+      stage: `${stages.length} ${stages.length === 1 ? 'step' : 'steps'}`,
+      model: `${models.length} ${models.length === 1 ? 'model' : 'models'}`,
       day: `${days.length} days`,
     },
     runs: {
@@ -299,7 +295,34 @@ export function csvOf(data: UsageData, grain: ExportGrain): string {
 }
 
 /**
- * Reads the window's spend by run, costliest first, page after page until the page shown is in hand, then keeps only that page.
+ * Reads the window's spend in one grouping, page after page, until it holds `wanted` rows or the last page.
+ * @param client The client for this request.
+ * @param span The window.
+ * @param by The grouping.
+ * @param wanted How many rows are needed, from the first.
+ * @returns The rows read with the window's count and total, or the refusal.
+ */
+async function pagesOf(
+  client: Client,
+  span: { readonly from: string; readonly to: string },
+  by: 'run' | 'step' | 'model',
+  wanted: number,
+): Promise<Outcome<Page>> {
+  const first = await client.call('usage', { ...span, by, limit: fullPage });
+  if (!first.ok) return first;
+  let rows = first.value.rows;
+  let cursor = first.value.nextCursor;
+  while (cursor !== null && rows.length < wanted) {
+    const next = await client.call('usage', { ...span, by, limit: fullPage, cursor });
+    if (!next.ok) return next;
+    rows = [...rows, ...next.value.rows];
+    cursor = next.value.nextCursor;
+  }
+  return { ok: true, value: { ...first.value, rows, nextCursor: null } };
+}
+
+/**
+ * Reads the window's spend by run, costliest first, until the page shown is in hand, then keeps only that page.
  * @param client The client for this request.
  * @param span The window.
  * @param paging The page shown and its size.
@@ -311,21 +334,16 @@ async function runPageOf(
   paging: UsagePaging,
 ): Promise<Outcome<Page>> {
   const start = (paging.page - 1) * paging.size;
-  const first = await client.call('usage', { ...span, by: 'run', limit: fullPage });
-  if (!first.ok) return first;
-  let rows = first.value.rows;
-  let cursor = first.value.nextCursor;
-  while (cursor !== null && rows.length < start + paging.size) {
-    const next = await client.call('usage', { ...span, by: 'run', limit: fullPage, cursor });
-    if (!next.ok) return next;
-    rows = [...rows, ...next.value.rows];
-    cursor = next.value.nextCursor;
-  }
-  return { ok: true, value: { ...first.value, rows: rows.slice(start, start + paging.size) } };
+  const read = await pagesOf(client, span, 'run', start + paging.size);
+  if (!read.ok) return read;
+  return {
+    ok: true,
+    value: { ...read.value, rows: read.value.rows.slice(start, start + paging.size) },
+  };
 }
 
 /**
- * Reads this month's usage by day, step and model, one page of runs by spend, and each run on that page, for the Usage screen.
+ * Reads this month's usage by day, every step and model, one page of runs by spend, and each run on that page, for the Usage screen; any refusal makes the whole page unavailable, so no row is dropped silently.
  * @param client The client for this request.
  * @param now The moment the page is drawn.
  * @param zone The zone days are counted in.
@@ -343,8 +361,8 @@ export async function loadUsage(
   const [days, runs, steps, models] = await Promise.all([
     client.call('usage', { ...span, by: 'day', limit: 31 }),
     runPageOf(client, span, paging),
-    client.call('usage', { ...span, by: 'step', limit: 50 }),
-    client.call('usage', { ...span, by: 'model', limit: 50 }),
+    pagesOf(client, span, 'step', Number.POSITIVE_INFINITY),
+    pagesOf(client, span, 'model', Number.POSITIVE_INFINITY),
   ]);
   if (!days.ok || !runs.ok || !steps.ok || !models.ok) {
     return { usage: { state: 'loaded', result: { ok: false, error: 'unavailable' } }, runIds: {} };
@@ -352,6 +370,9 @@ export async function loadUsage(
   const read = await Promise.all(
     runs.value.rows.map(async (entry) => client.call('runsGet', { runId: entry.key })),
   );
+  if (!read.every((run) => run.ok)) {
+    return { usage: { state: 'loaded', result: { ok: false, error: 'unavailable' } }, runIds: {} };
+  }
   const shown = usageOf(
     window,
     { days: days.value, runs: runs.value, steps: steps.value, models: models.value },

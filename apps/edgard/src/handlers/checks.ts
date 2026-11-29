@@ -8,21 +8,22 @@ import type { Handler } from '../http/pipeline';
 import { shown } from './folder';
 import { findRun } from './runs';
 
-/** What the latest `verify` step of card.to-pr stores of Edgar's checks: their verdicts, or the refusal that ended the stage with the end of each failed check's output, which a refusal stored before outputs were kept lacks. Only the fields read here are checked, strictly; the rest of the workflow state is dropped. */
+/** One check's result as the verify step stores it. */
+const StoredCheck = z.strictObject({
+  name: z.string(),
+  verdict: z.enum(['passed', 'failed', 'pending', 'unavailable']),
+  exitCode: z.int().nullable(),
+  failsOnBase: z.literal(true).optional(),
+  advisory: z.literal(true).optional(),
+  seconds: z.int().nonnegative().optional(),
+});
+
+/** What the latest `verify` step of card.to-pr stores of Edgar's checks: their verdicts, or the refusal that ended the stage with the end of each failed check's output and each check's result, which a refusal stored before they were kept lacks. Only the fields read here are checked, strictly; the rest of the workflow state is dropped. */
 export const VerifyOutput = z.union([
   z.object({
     verify: z.strictObject({
       verdict: z.enum(['passed', 'no_checks']),
-      checks: z.array(
-        z.strictObject({
-          name: z.string(),
-          verdict: z.enum(['passed', 'failed', 'pending', 'unavailable']),
-          exitCode: z.int().nullable(),
-          failsOnBase: z.literal(true).optional(),
-          advisory: z.literal(true).optional(),
-          seconds: z.int().nonnegative().optional(),
-        }),
-      ),
+      checks: z.array(StoredCheck),
     }),
   }),
   z.object({
@@ -36,6 +37,12 @@ export const VerifyOutput = z.union([
         }),
       )
       .default([]),
+    verify: z
+      .strictObject({
+        verdict: z.enum(['failed', 'pending', 'unavailable']),
+        checks: z.array(StoredCheck),
+      })
+      .optional(),
   }),
 ]);
 
@@ -55,12 +62,12 @@ const ListedChecks = z.object({
 });
 
 /**
- * Maps the stored verify output to the route: a check that did not pass is failed, one that fails the same way on the base commit says so, and a check stored before durations were kept shows 0 seconds; a refused verify shows each failed check with the end of its output, or, when it kept none, one failed check carrying the refusal's message.
+ * Maps a refused verify stored before each check's result was kept: each failed check with the end of its output, or, when it kept none, one failed check carrying the refusal's message.
  * @param output The parsed output of the verify step.
- * @returns The checks, failed first.
+ * @returns The checks, all failed.
  */
-function verdictsOf(output: z.output<typeof VerifyOutput>): OutputOf<'runsChecks'> {
-  if ('refusal' in output && output.outputs.length > 0) {
+function keptOf(output: Extract<z.output<typeof VerifyOutput>, { refusal: unknown }>) {
+  if (output.outputs.length > 0) {
     const failed = output.outputs.slice(0, listLimit).map((kept, index) => ({
       id: `failed-${index + 1}`,
       name: kept.check.slice(0, 200),
@@ -69,20 +76,46 @@ function verdictsOf(output: z.output<typeof VerifyOutput>): OutputOf<'runsChecks
     }));
     return { failed, passed: [] };
   }
-  if ('refusal' in output) {
-    const error = shown(output.refusal.message, errorLimit).text;
-    return { failed: [{ id: 'verify', name: 'verify', durationSeconds: 0, error }], passed: [] };
-  }
-  const rows = output.verify.checks.map((check, index) => ({
-    passed: check.verdict === 'passed',
-    row: {
-      id: String(index + 1),
-      name: check.name.slice(0, 200),
-      durationSeconds: check.seconds ?? 0,
-      ...(check.failsOnBase === true ? { error: baseNote } : {}),
-      ...(check.advisory === true ? { error: advisoryNote } : {}),
-    },
-  }));
+  const error = shown(output.refusal.message, errorLimit).text;
+  return { failed: [{ id: 'verify', name: 'verify', durationSeconds: 0, error }], passed: [] };
+}
+
+/**
+ * What the run page says under a check: why a failure does not block the change, or, for a verify a refusal ended, the end of the failed check's output or the refusal's message.
+ * @param check The stored check.
+ * @param output The parsed output of the verify step.
+ * @returns The text, or undefined for none.
+ */
+function errorOf(
+  check: z.output<typeof StoredCheck>,
+  output: z.output<typeof VerifyOutput>,
+): string | undefined {
+  if (check.failsOnBase === true) return baseNote;
+  if (check.advisory === true) return advisoryNote;
+  if (!('refusal' in output) || check.verdict === 'passed') return undefined;
+  const kept = output.outputs.find((each) => each.check === check.name);
+  return shown(kept?.tail ?? output.refusal.message, errorLimit).text;
+}
+
+/**
+ * Maps the stored verify output to the route: a check that did not pass is failed, one that fails the same way on the base commit says so, and a check stored before durations were kept shows 0 seconds; a refused verify shows the end of each failed check's output, or the refusal's message.
+ * @param output The parsed output of the verify step.
+ * @returns The checks, failed first.
+ */
+function verdictsOf(output: z.output<typeof VerifyOutput>): OutputOf<'runsChecks'> {
+  if ('refusal' in output && output.verify === undefined) return keptOf(output);
+  const rows = (output.verify?.checks ?? []).map((check, index) => {
+    const error = errorOf(check, output);
+    return {
+      passed: check.verdict === 'passed',
+      row: {
+        id: String(index + 1),
+        name: check.name.slice(0, 200),
+        durationSeconds: check.seconds ?? 0,
+        ...(error === undefined ? {} : { error }),
+      },
+    };
+  });
   return {
     failed: rows
       .filter((check) => !check.passed)
@@ -106,7 +139,7 @@ export function checksOf(
   listed?: readonly string[],
 ): OutputOf<'runsChecks'> {
   const ran = output === undefined ? { failed: [], passed: [] } : verdictsOf(output);
-  const unset = output !== undefined && 'verify' in output && output.verify.verdict === 'no_checks';
+  const unset = output?.verify?.verdict === 'no_checks';
   if (unset || listed?.length === 0) return { ...ran, listed: false };
   const seen = new Set([...ran.failed, ...ran.passed].map((check) => check.name));
   const notRun = (listed ?? [])
