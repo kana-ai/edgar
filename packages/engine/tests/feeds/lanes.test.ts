@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { ok, runId, type OwedWrite as TrackerWrite, type Tracker } from '@edgar/core';
+import {
+  ok,
+  operationId,
+  runId,
+  type CardRequest,
+  type OwedWrite as TrackerWrite,
+  type Tracker,
+} from '@edgar/core';
 import type { OwedWrite } from '../../src/delivery/owed';
 import { settlementOf } from '../../src/delivery/drain';
 import { trackerMounts, trackerTarget } from '../../src/feeds/lanes';
@@ -185,6 +192,52 @@ describe('trackerTarget', () => {
     calls.length = 0;
     expect(await target.write(owed({ slot: 'status' }), signal)).toEqual(ok(undefined));
     expect(calls).toEqual(['write status']);
+  });
+});
+
+describe('trackerTarget file', () => {
+  const card = {
+    title: 'Database timeouts',
+    body: 'The api times out.',
+    labels: ['incident'],
+    assign: false,
+  };
+  const filed = ok({ key: 'ENG-9', url: 'https://example.com/ENG-9' });
+
+  test('files the card a row owes under the row operation id, the same key on a resend, and never reads back', async () => {
+    const asked: CardRequest[] = [];
+    const filer: Tracker = {
+      ...tracker,
+      file: async (request) => {
+        asked.push(request);
+        return filed;
+      },
+    };
+    const filing = trackerTarget(new Map([['cards', filer]]));
+    const write = owed({
+      slot: 'file',
+      target: 'run-1:0123456789abcdef',
+      desired: JSON.stringify(card),
+    });
+    expect(await filing.find({ ...write, possiblySent: true }, signal)).toEqual(ok('absent'));
+    expect(await filing.write(write, signal)).toEqual(ok(undefined));
+    expect(await filing.write(write, signal)).toEqual(ok(undefined));
+    const key = operationId(write.id, write.version);
+    expect(asked).toEqual([
+      { ...card, key },
+      { ...card, key },
+    ]);
+  });
+
+  test('refuses a file row on a tracker that files no cards, or with a value that is no card', async () => {
+    const refused = { ok: false, error: { code: 'error_owed_unwritable', retry: 'permanent' } };
+    const write = owed({ slot: 'file', desired: JSON.stringify(card) });
+    expect(await target.write(write, signal)).toMatchObject(refused);
+    const filer: Tracker = { ...tracker, file: async () => filed };
+    const filing = trackerTarget(new Map([['cards', filer]]));
+    expect(await filing.write({ ...write, desired: '{"title":""}' }, signal)).toMatchObject(
+      refused,
+    );
   });
 });
 

@@ -47,6 +47,7 @@ import {
   type Routing,
 } from './routes';
 import { feedSettings } from './sync';
+import { endTakenRuns } from './taken';
 import {
   seenOf,
   sightingKey,
@@ -85,7 +86,7 @@ interface UntoldNote {
   readonly reason: string;
 }
 
-/** What one tick did to one feed: pages committed, items stored, runs started, how it ended, the items of a shared mount that routed nowhere or whose labels named two projects, the sightings told to no card, and the items closed upstream again on a person's earlier word, when there were any. */
+/** What one tick did to one feed: pages committed, items stored, runs started, how it ended, the items of a shared mount that routed nowhere or whose labels named two projects, the sightings told to no card, and the items closed upstream again on a person's earlier word, when there were any; `takenCheck` is the code of the failure that kept the tick from learning which waiting cards a person took. */
 export interface PollTally {
   readonly feed: string;
   readonly pages: number;
@@ -95,6 +96,7 @@ export interface PollTally {
   readonly routing?: readonly RouteNote[];
   readonly untold?: readonly UntoldNote[];
   readonly renewed?: readonly string[];
+  readonly takenCheck?: string;
 }
 
 /** What the items of one page are routed with: each project's feed on the polled mount, by slug, the routes worth logging, the sightings of fixed cards decided before the page's transaction, those told to no card, and the items closed upstream again. */
@@ -425,7 +427,21 @@ async function renewed(
 }
 
 /**
- * The item as a run carries it, its text plain stored text, with its short key, comments and links when the feeder gave them, so a run of an item with none carries the shape it had before they existed.
+ * Whose request the item is, as a run carries it: their name and address cleaned and bounded, and nobody when no name is left.
+ * @param item The item.
+ * @returns The run's requestedBy, or nothing.
+ */
+function requestedOf(item: StoredItem) {
+  const person = item.requestedBy;
+  if (person === undefined) return {};
+  const name = clipBytes(clean(person.name), 200);
+  if (name.trim() === '') return {};
+  const email = person.email === undefined ? undefined : clipBytes(clean(person.email), 320);
+  return { requestedBy: { name, ...(email === undefined ? {} : { email }) } };
+}
+
+/**
+ * The item as a run carries it, its text plain stored text, with its short key, whose request it is, comments and links when the feeder gave them, so a run of an item with none carries the shape it had before they existed.
  * @param item The item, its text clipped.
  * @returns The run's copy of the item.
  */
@@ -441,6 +457,7 @@ function itemInput(item: StoredItem) {
     url: item.url,
     state: item.state,
     ...seenOf(item),
+    ...requestedOf(item),
     ...(item.findings === undefined || item.findings.length === 0
       ? {}
       : { findings: [...item.findings] }),
@@ -848,7 +865,7 @@ async function failed(
 }
 
 /**
- * Runs one poll tick: claims the feed due longest and reads it page by page, each page committed with its items, runs and cursor in one transaction.
+ * Runs one poll tick: claims the feed due longest and reads it page by page, each page committed with its items, runs and cursor in one transaction, then ends the waiting runs of the cards a person took; a failure of that last check is named in the tally and fails nothing.
  * @param database The typed database.
  * @param options The feeders, workflows, trust rules, run defaults and bounds.
  * @returns What the tick did, undefined when no feed was due, or the database failure.
@@ -864,5 +881,9 @@ export async function pollFeed(
   const parsed = parseRow(claimedFeed, 'feeds', row.feed_id, row);
   if (!parsed.ok)
     return failed(database, row, parsed.error, { feed: row.name, pages: 0, stored: 0, started: 0 });
-  return pages(database, parsed.value, options);
+  const polled = await pages(database, parsed.value, options);
+  if (!polled.ok) return polled;
+  const feeder = options.feeders.get(row.extension)?.feeder;
+  const taken = await endTakenRuns(database, parsed.value, feeder, options);
+  return taken.ok ? polled : ok({ ...polled.value, takenCheck: taken.error.code });
 }

@@ -7,6 +7,7 @@ export {
 export {
   agentName,
   modelAlias,
+  modelOf,
   reservedPrefixes,
   runtimeNames,
   skillName,

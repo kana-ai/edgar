@@ -110,6 +110,14 @@ describe('account', () => {
     ]);
   });
 
+  test('counts no person waits for a member who may only read', async () => {
+    expect(await accountOf('bob@example.com', access)).toEqual({
+      email: 'bob@example.com',
+      role: 'viewer',
+      waitingOnYou: 0,
+    });
+  });
+
   test('passes a database failure through', async () => {
     const answer = await createAccount({ database: unreachable })(
       {},

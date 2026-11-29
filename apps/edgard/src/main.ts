@@ -3,6 +3,7 @@ import { checkWorkspace } from '@edgar/doctor';
 import { parseConfiguration } from './configuration';
 import { exitOnFatal, stopOnSignals } from './process/lifecycle';
 import { createLogger } from './process/logger';
+import { watchdogOf } from './process/watchdog';
 import { parseRole, startRole, workerCount } from './process/roles';
 
 const logger = createLogger();
@@ -29,7 +30,15 @@ if (workspace.workspace === undefined) {
     details: workspace.checks.map((check) => check.detail),
   });
 }
-const context = { configuration: configuration.value, environment, workspace, logger, fatal };
+const watchdog = watchdogOf(process.env, logger);
+const context = {
+  configuration: configuration.value,
+  environment,
+  workspace,
+  logger,
+  fatal,
+  watchdog,
+};
 const started = await startRole(role.value, context);
 if (!started.ok) {
   logger.log('fatal', `${started.error.part} did not start`, { details: started.error.details });

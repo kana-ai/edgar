@@ -23,10 +23,11 @@ export const keyShapes = {
 /** The name of one key shape. */
 export type KeyRule = keyof typeof keyShapes;
 
-/** Every key shape, plus a bearer header value, which has no fixed prefix and so is redacted but never refuses a push. */
+/** Every key shape, plus a bearer header value and the password of a URL's user part, which have no fixed prefix and so are redacted but never refuse a push. */
 const redacted: readonly RegExp[] = [
   ...Object.values(keyShapes),
   /Bearer\s+[A-Za-z0-9._~+/-]{16,}=*/,
+  /(?<=\b[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s/:@]*:)[^\s/@]+(?=@)/,
 ].map((shape) => new RegExp(shape, 'g'));
 
 /** Turns any value into a redacted copy that is safe to journal. */

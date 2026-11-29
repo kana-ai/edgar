@@ -6,6 +6,7 @@ export {
   shellTools,
   startGuard,
   type Asker,
+  type DeclaredCheck,
   type DeclaredChecks,
   type GuardOptions,
   type GuardServer,
@@ -199,6 +200,7 @@ export {
 } from './sandbox/environment';
 export {
   agentUser,
+  readOnlyPaths,
   sessionSlice,
   sessionUnit,
   unitPrefix,

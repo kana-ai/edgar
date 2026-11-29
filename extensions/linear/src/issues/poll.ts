@@ -1,4 +1,5 @@
 import {
+  askedBy,
   cardContext,
   err,
   feedPosition,
@@ -19,6 +20,7 @@ import {
 import { z } from 'zod';
 import { graphql } from '../client/graphql';
 import { badAnswer, type Call } from '../client/mapping';
+import { assigneesOf } from './assignees';
 
 /** What the Linear feeder is built from: the mount's options, its API key and the host's fetcher. */
 export interface LinearFeedContext {
@@ -53,7 +55,7 @@ const feedQuery = `query Feed($filter: IssueFilter!, $first: Int!, $after: Strin
       url
       updatedAt
       state { type }
-      creator { id email }
+      creator { id email name }
       assignee { id email }
       labels(first: 50) { nodes { name } }
     }
@@ -78,7 +80,8 @@ const contextQuery = `query Context($ids: [ID!]!, $first: Int!) {
   issues(filter: { id: { in: $ids } }, first: $first) {
     nodes {
       id
-      comments(first: 50) { nodes { body } }
+      comments(first: 50) { nodes { body createdAt user { id email name } } }
+      history(last: 50) { nodes { createdAt actor { id email name } toAssignee { id } } }
       attachments(first: 10) { nodes { url } }
       relations(first: 10) { nodes { relatedIssue { url } } }
       inverseRelations(first: 10) { nodes { issue { url } } }
@@ -93,6 +96,14 @@ const Linked = z.object({ url: z.url().max(2048) });
 
 const Attachment = z.object({ url: z.string().max(8192) });
 
+const Person = z.object({
+  id: z.string().min(1).max(100),
+  email: z.string().max(320),
+  name: z.string().max(200).optional(),
+});
+
+type Person = z.output<typeof Person>;
+
 const ContextAnswer = z.object({
   issues: z.object({
     nodes: z
@@ -100,7 +111,26 @@ const ContextAnswer = z.object({
         z.object({
           id: z.string().min(1).max(100),
           comments: z.object({
-            nodes: z.array(z.object({ body: z.string().max(1_048_576) })).max(50),
+            nodes: z
+              .array(
+                z.object({
+                  body: z.string().max(1_048_576),
+                  createdAt: z.iso.datetime(),
+                  user: Person.nullable(),
+                }),
+              )
+              .max(50),
+          }),
+          history: z.object({
+            nodes: z
+              .array(
+                z.object({
+                  createdAt: z.iso.datetime(),
+                  actor: Person.nullable(),
+                  toAssignee: z.object({ id: z.string().min(1).max(100) }).nullable(),
+                }),
+              )
+              .max(50),
           }),
           attachments: z.object({ nodes: z.array(Attachment).max(10) }),
           relations: z.object({ nodes: z.array(z.object({ relatedIssue: Linked })).max(10) }),
@@ -137,7 +167,7 @@ const Issue = z.object({
   url: z.url().max(2048),
   updatedAt: z.iso.datetime(),
   state: z.object({ type: z.string().max(50) }),
-  creator: z.object({ id: z.string().min(1).max(100), email: z.string().max(320) }).nullable(),
+  creator: Person.nullable(),
   assignee: z.object({ id: z.string().min(1).max(100), email: z.string().max(320) }).nullable(),
   labels: z.object({ nodes: z.array(z.object({ name: z.string().max(200) })).max(50) }),
 });
@@ -320,6 +350,58 @@ function advance(
 }
 
 /**
+ * Picks the newest of some dated entries.
+ * @param entries The entries.
+ * @returns The newest, or undefined when there are none.
+ */
+function newest<T extends { readonly createdAt: string }>(entries: readonly T[]): T | undefined {
+  return entries.reduce<T | undefined>(
+    (found, entry) => (found === undefined || entry.createdAt > found.createdAt ? entry : found),
+    undefined,
+  );
+}
+
+/**
+ * Names who last handed an issue to the API key's user: whoever assigned it, or, when that user took it itself on a mention, the author of the newest comment that asked it for work.
+ * shortcut: reads the newest 50 history entries and the 50 comments the context holds, page further back when a card's hand-over is older.
+ * @param read The issue's context.
+ * @param viewer The API key's user.
+ * @returns The person, or undefined when nobody handed it over.
+ */
+function handedBy(read: IssueContext, viewer: Viewer): Person | undefined {
+  const handover = newest(read.history.nodes.filter((entry) => entry.toAssignee?.id === viewer.id));
+  if (handover === undefined) return undefined;
+  if (handover.actor !== null && handover.actor.id !== viewer.id) return handover.actor;
+  const asks = read.comments.nodes.filter(
+    (comment) =>
+      comment.user !== null && comment.user.id !== viewer.id && asksForWork(comment.body, viewer),
+  );
+  return newest(asks)?.user ?? undefined;
+}
+
+/**
+ * Names whose request an issue is: whoever handed it to the API key's user, else its creator; on an issue that user created, whoever asked in chat, from the line Edgar ended it with; nobody otherwise. A person is named by name, or by address when Linear gives none.
+ * @param issue The issue.
+ * @param viewer The API key's user.
+ * @param read The issue's context, if it was read.
+ * @returns The item's requestedBy, or nothing.
+ */
+function requested(
+  issue: Issue,
+  viewer: Viewer,
+  read: IssueContext | undefined,
+): Pick<FeedItem, 'requestedBy'> {
+  const creator = issue.creator?.id === viewer.id ? undefined : (issue.creator ?? undefined);
+  const person = (read === undefined ? undefined : handedBy(read, viewer)) ?? creator;
+  if (person !== undefined) {
+    const name = person.name?.trim() ?? '';
+    return { requestedBy: { name: name === '' ? person.email : name, email: person.email } };
+  }
+  const asker = issue.creator === null ? undefined : askedBy(issue.description ?? '');
+  return asker === undefined ? {} : { requestedBy: { name: asker, email: asker } };
+}
+
+/**
  * Maps one Linear issue to a feed item, with its text untrusted, its short key such as ENG-412, and its link rebuilt on linear.app, flagged when it is assigned to the API key's own user.
  * @param issue The issue.
  * @param viewer The id of the API key's user.
@@ -408,23 +490,27 @@ function contextOf(
  * Maps a page's kept issues to feed items, each open one with its context.
  * @param context The key and the fetcher.
  * @param issues The kept issues.
- * @param viewer The id of the API key's user.
+ * @param viewer The API key's user.
  * @param signal Cancels the context calls.
  * @returns The feed items, or the classified failure of a context call.
  */
 async function itemsOf(
   context: LinearFeedContext,
   issues: readonly Issue[],
-  viewer: string,
+  viewer: Viewer,
   signal: AbortSignal,
 ): Promise<Result<readonly FeedItem[], ProviderError>> {
   const contexts = await contextsOf(context, issues, signal);
   if (!contexts.ok) return contexts;
   return ok(
-    issues.map((issue) => ({
-      ...toItem(issue, viewer),
-      ...contextOf(issue, contexts.value.get(issue.id)),
-    })),
+    issues.map((issue) => {
+      const read = contexts.value.get(issue.id);
+      return {
+        ...toItem(issue, viewer.id),
+        ...requested(issue, viewer, read),
+        ...contextOf(issue, read),
+      };
+    }),
   );
 }
 
@@ -478,7 +564,7 @@ async function pollPage(
   );
   const viewer = answer.data.viewer;
   const assigned = context.options.assigned === 'me';
-  const items = await itemsOf(context, kept, viewer.id, signal);
+  const items = await itemsOf(context, kept, viewer, signal);
   if (!items.ok) return items;
   return ok({
     items: items.value,
@@ -489,10 +575,12 @@ async function pollPage(
 }
 
 /**
- * Builds the Linear feeder: issues of the configured teams carrying the label, or assigned to the API key's user, each open one with its newest comments, attachment links and linked issues, and the comments on them, oldest changes first, one page per poll.
+ * Builds the Linear feeder: issues of the configured teams carrying the label, or assigned to the API key's user, each open one with its newest comments, attachment links and linked issues, and the comments on them, oldest changes first, one page per poll. On a mount that takes only the cards assigned to that user, it also reads who cards are assigned to now, so a card a person took from it is known; on any other mount a card may be a person's from the start, so it reads none.
  * @param context The options, the API key and the host's fetcher.
  * @returns The feeder.
  */
 export function linearFeeder(context: LinearFeedContext): Feeder {
-  return { poll: (position, signal) => pollPage(context, position, signal) };
+  const poll: Feeder['poll'] = (position, signal) => pollPage(context, position, signal);
+  if (context.options.assigned !== 'me') return { poll };
+  return { poll, assignees: (ids, signal) => assigneesOf(context, ids, signal) };
 }

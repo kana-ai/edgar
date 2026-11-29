@@ -1,6 +1,7 @@
 import { fence, untrusted } from '@edgar/core';
 import type { z } from 'zod';
 import { cutAtWord } from './messages';
+import { factName } from './triage';
 import { siblingsOf } from './parts';
 import type { RoundFacts } from './review';
 import { advisoryText, failsOnBaseText } from './verify';
@@ -69,16 +70,19 @@ function discussion(state: Pick<z.infer<typeof Seen>, 'input'>): string[] {
 }
 
 /**
- * Fences the project's other open cards Edgar has runs for, so a duplicate of one is spotted.
+ * Fences the project's other open cards Edgar has runs for, each with the pull request its run opened, so a duplicate of one is spotted.
  * @param state Any state with the other cards.
  * @param ask What the step does with a card that duplicates one of them.
  * @returns The note and the fenced cards, or nothing when there are none.
  */
 function otherCards(state: Pick<z.infer<typeof Seen>, 'others'>, ask: string): string[] {
   if (state.others.length === 0) return [];
-  const lines = state.others.map((other) => `- ${other.title} (${other.url})`);
+  const lines = state.others.map(
+    ({ title, url, pull }) =>
+      `- ${title} (${url})${pull === undefined ? '' : `; Edgar's pull request: ${pull.title} (${pull.url})`}`,
+  );
   return [
-    `Other open cards of this project that Edgar already has runs for (${state.others.length}). ${ask}`,
+    `Other open cards of this project that Edgar already has runs for (${state.others.length}), each with the pull request Edgar opened for it, if any. ${ask}`,
     fence(untrusted(lines.join('\n')), 'the other open cards', { maxBytes: 32_768 }),
   ];
 }
@@ -255,14 +259,25 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
     ...recurrenceNote(state.input),
     'This card was assigned to Edgar, so Edgar works on it: "work" is the default, and no person is asked first. Decide "nothing" only when the card asks for no code change at all, and "person" when no code change can resolve it and a person must act instead, such as recording a justification or changing a setting outside the code. Say why, and for "person" say what the person must do.',
     voice,
-    'Reply with one JSON object: {"decision": "work" | "nothing" | "person", "reason": string, "facts": []}. A reply that cannot be read counts as "work".',
+    'Reply with one JSON object: {"decision": "work" | "nothing" | "person", "reason": string, "facts": []}. When you decide "nothing" because the change is already made, list in "facts" each commit that made it, as {"kind": "commit", "repository": "owner/name", "sha": its full 40-character id}. Edgar checks that each is on the default branch, and works the card when one is not, or when a decline rests on a fact it cannot check. A reply that cannot be read counts as "person".',
     card(state),
     ...discussion(state),
     ...otherCards(
       state,
-      'When this card asks for the same change as one of them, decide "nothing" and name that card and its link in the reason.',
+      'When this card asks for the same change as one of them, or the pull request Edgar opened for one of them already makes it, decide "nothing" and name that card and its link in the reason.',
     ),
   ].join('\n\n');
+}
+
+/**
+ * Triage's reason, followed by the facts it cited, when it cited any.
+ * @param state The triaged state.
+ * @returns The reason and the facts.
+ */
+function triageReason(state: z.infer<typeof Triaged>): string {
+  const { facts = [] } = state;
+  if (facts.length === 0) return state.reason;
+  return `${state.reason}\n\nFacts triage cited:\n${facts.map((fact) => `- ${factName(fact)}`).join('\n')}`;
 }
 
 /**
@@ -274,7 +289,7 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
   const { replan } = state;
   return [
     'Triage chose to work on this card, for this reason:',
-    fence(untrusted(state.reason), 'triage'),
+    fence(untrusted(triageReason(state)), 'triage'),
     ...analysed(state),
     ...(replan === null
       ? []
@@ -352,7 +367,8 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
     planned(state),
     fence(untrusted(findings.join('\n') || 'No findings.'), 'the reviewer'),
     ...history(state.rounds),
-    'Reply with one JSON object: {"upheld": [ids], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, "summary": string}]}. Name every finding above in upheld or dropped. Put in "own" each blocking problem you found yourself and reproduced, or leave it [].',
+    'Rate the risk of the change as it will ship once the upheld findings are fixed: how likely merging it gives the people who own the code something they do not want, or breaks something. Say why in riskReason, in one sentence.',
+    'Reply with one JSON object: {"upheld": [ids], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, "summary": string}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding above in upheld or dropped. Put in "own" each blocking problem you found yourself and reproduced, or leave it [].',
     card(state),
   ].join('\n\n');
 }
@@ -432,7 +448,21 @@ function baseLine(state: z.infer<typeof Reviewed>): string {
 }
 
 /**
- * The verify prompt, with the card, the plan, the diff stat, each check with its command and verdict, the implementer's test with its base result, and, with no CI, the rule to hold code no check reaches.
+ * Fences the risk the bouncer gave the change as it will ship, in the last review round, so the verifier weighs it.
+ * @param state The reviewed state.
+ * @returns The note and the fenced risk, or nothing when no bouncer rated the last round.
+ */
+function bouncerRisk(state: z.infer<typeof Reviewed>): string[] {
+  const risk = state.rounds.at(-1)?.risk;
+  if (risk === undefined) return [];
+  return [
+    'The bouncer rated the risk of the change as it will ship, after the last review round:',
+    fence(untrusted(`${risk.level}: ${risk.reason}`), 'the bouncer'),
+  ];
+}
+
+/**
+ * The verify prompt, with the card, the plan, the diff stat, each check with its command and verdict, the implementer's test with its base result, the bouncer's risk, and, with no CI, the rule to hold code no check reaches.
  * @param state The reviewed state.
  * @returns The prompt.
  */
@@ -449,10 +479,11 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
     `Diff: ${round?.diffLines ?? 0} lines across ${round?.changedPaths.join(', ') || 'no paths'}.`,
     ['Checks:', ...(checks.length === 0 ? ['The project lists no checks.'] : checks)].join('\n'),
     baseLine(state),
+    ...bouncerRisk(state),
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),
     "A changed path whose tests no check's command runs is untested: read each command to see which directories and modules it reaches, and list every changed path outside them.",
-    'Choose "hold" only when a person should decide before a pull request opens: a high risk no check covered, or an untested path that could lose or expose data. Otherwise choose "ship"; what is untested still goes into the pull request.',
+    'Choose "hold" only when a person should decide before a pull request opens: a high risk no check covered, or an untested path that could lose or expose data. Otherwise choose "ship"; what is untested still goes into the pull request. With "hold", also write "question": the one question a person must answer to decide, in plain words, and "recommendation": "ship" or "stop", the answer you would give.',
     ...(state.project.ci === 'none'
       ? [
           'This repository has no CI, so these checks are all that runs before a merge: choose "hold" when a changed file holds code that no check\'s command reaches.',
@@ -460,7 +491,7 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
       : []),
     'Write "changed" for the pull request: what the diff does, in plain sentences, from the diff you read and never from the plan; leave out anything the plan meant to do that the diff does not.',
     voice,
-    'Reply with one JSON object: {"untested": [{"what": string, "why": string}], "risk": "low" | "medium" | "high", "riskReason": string, "verdict": "ship" | "hold", "changed": string of at most 2000 characters}.',
+    'Reply with one JSON object: {"untested": [{"what": string, "why": string}], "risk": "low" | "medium" | "high", "riskReason": string, "verdict": "ship" | "hold", "changed": string of at most 2000 characters, "question"?: string of at most 300 characters, "recommendation"?: "ship" | "stop"}.',
     card(state),
   ].join('\n\n');
 }
