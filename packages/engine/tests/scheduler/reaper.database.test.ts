@@ -8,7 +8,7 @@ import { reap, reapLease } from '../../src/scheduler/reaper';
 import { cancelRun } from '../../src/store/cancel';
 import { commit } from '../../src/store/guard';
 import { releaseLease, renewLease, type Fence } from '../../src/store/leases';
-import { release, runningRun } from '../seed';
+import { endedNotice, release, runningRun, seedCardThread, toldOf } from '../seed';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 
 const fresh: { current?: FreshDatabase } = {};
@@ -53,7 +53,7 @@ describe('reapLease', () => {
     await race(
       database(),
       async (open, meet) => {
-        const asked = await cancelRun(open, fence.runId, by, release);
+        const asked = await cancelRun(open, fence.runId, { kind: 'member', id: by }, release);
         await meet();
         await pause(300, new AbortController().signal);
         return asked;
@@ -142,6 +142,23 @@ describe('reapLease', () => {
     expect(reaped).toEqual(ok(undefined));
     expect(run).toEqual({ status: 'parked', park_reason: 'crash_budget' });
     expect(lease).toBeUndefined();
+  });
+
+  test('tells the card and the thread once when it parks a run, and a second pass tells nothing more', async () => {
+    const fence = await runningRun(database());
+    await seedCardThread(database(), fence.runId);
+    await database()
+      .updateTable('runs')
+      .set({ internal_retries: 2 })
+      .where('id', '=', fence.runId)
+      .execute();
+    await expire(fence);
+    await reap(database(), options);
+    await reap(database(), options);
+    expect(await toldOf(database(), fence.runId)).toEqual({
+      comments: [1],
+      notices: [endedNotice(fence.runId, 'failed')],
+    });
   });
 
   test('cancels a run whose cancel was requested before its holder died', async () => {

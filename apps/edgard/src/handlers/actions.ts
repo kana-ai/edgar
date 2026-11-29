@@ -105,7 +105,7 @@ export function createRunsCancel(dependencies: ActionDependencies): Handler<'run
       const cancelled = await cancelRun(
         open,
         id,
-        context.scope.key,
+        { kind: 'member', id: context.scope.key },
         dependencies.release,
         input.reason,
       );
