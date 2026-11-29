@@ -24,10 +24,10 @@ email({ to: ['team@example.com'] });
 
 ## Options
 
-| Option | Default                                              | What it is                                                                                                         |
-| ------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `to`   | none                                                 | The addresses each mail goes to, 1 to 20.                                                                          |
-| `on`   | `pulls_ready`, `review_done`, `question`, `declined` | The notices sent. Also `ask`, `question_update` and `health`. A notice of another kind is not sent, as no failure. |
+| Option | Default                                              | What it is                                                                                                                  |
+| ------ | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `to`   | none                                                 | The addresses each mail goes to, 1 to 20.                                                                                   |
+| `on`   | `pulls_ready`, `review_done`, `question`, `declined` | The notices sent. Also `ask`, `ended`, `question_update` and `health`. A notice of another kind is not sent, as no failure. |
 
 ## Environment
 
