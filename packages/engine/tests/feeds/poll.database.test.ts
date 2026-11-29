@@ -765,7 +765,10 @@ const unanswered = async () => err(rateLimited);
  * @param running What the releases answer, counted.
  * @returns The checks, and how many times the releases were asked.
  */
-function fixChecks(running: Releases['running']): { readonly checks: FixChecks; readonly asked: number[] } {
+function fixChecks(running: Releases['running']): {
+  readonly checks: FixChecks;
+  readonly asked: number[];
+} {
   const asked: number[] = [];
   const forge: Forge = {
     head: unanswered,
@@ -787,7 +790,11 @@ function fixChecks(running: Releases['running']): { readonly checks: FixChecks; 
   };
   return {
     asked,
-    checks: { releases: new Map([['deploys', releases]]), forges: new Map([['code', forge]]), held: new Map() },
+    checks: {
+      releases: new Map([['deploys', releases]]),
+      forges: new Map([['code', forge]]),
+      held: new Map(),
+    },
   };
 }
 
@@ -831,14 +838,15 @@ async function fixedRun(project: ProjectId, id: string, released: boolean = true
 /**
  * Reads the writes owed to a card.
  * @param id The card's upstream id.
- * @returns The extension, slot and run of each.
+ * @returns The extension of each, whether its slot is a recurrence comment, and its run.
  */
 async function owedTo(id: string) {
-  return database()
+  const rows = await database()
     .selectFrom('owed_writes')
     .select(['extension', 'slot', 'run_id'])
     .where('target', '=', id)
     .execute();
+  return rows.map((row) => [row.extension, row.slot.startsWith('comment:recurrence:'), row.run_id]);
 }
 
 describe('pollFeed on a sighting of a fixed card', () => {
@@ -854,11 +862,12 @@ describe('pollFeed on a sighting of a fixed card', () => {
     const first = await pollFeed(database(), { ...options(source.feeder), fixes: checks });
     await due(project);
     await pollFeed(database(), { ...options(source.feeder), fixes: checks });
-    expect(first).toEqual(ok({ feed: 'cards', pages: 1, stored: 1, started: 0, outcome: 'caught_up' }));
+    expect(first).toEqual(
+      ok({ feed: 'cards', pages: 1, stored: 1, started: 0, outcome: 'caught_up' }),
+    );
     expect(await keysOf(project)).toEqual([`cards:${id}`]);
     expect(asked).toEqual([]);
-    const owed = await owedTo(id);
-    expect(owed).toEqual([{ extension: 'tracker', slot: expect.stringMatching(/^comment:recurrence:/), run_id: fixed }]);
+    expect(await owedTo(id)).toEqual([['tracker', true, fixed]]);
   });
 
   test('tells the fixed card why when the build seen cannot be placed, and starts no run', async () => {
@@ -871,9 +880,7 @@ describe('pollFeed on a sighting of a fixed card', () => {
     expect(tally).toMatchObject(ok({ stored: 1, started: 0, outcome: 'caught_up' }));
     expect(asked).toEqual([1]);
     expect(await keysOf(project)).toEqual([`cards:${id}`]);
-    expect(await owedTo(id)).toEqual([
-      { extension: 'tracker', slot: expect.stringMatching(/^comment:recurrence:/), run_id: fixed },
-    ]);
+    expect(await owedTo(id)).toEqual([['tracker', true, fixed]]);
   });
 
   test('starts a recurrence of the fixed run when the build seen holds the fix, carrying the sighting', async () => {
@@ -887,7 +894,10 @@ describe('pollFeed on a sighting of a fixed card', () => {
     expect(tally).toMatchObject(ok({ stored: 1, started: 1 }));
     const stored = await storedFor(project);
     const recurrence = stored.runs.find((run) => run.trigger_key === `cards:${id}:recurrence:1`);
-    expect(recurrence?.input).toMatchObject({ recurrenceOf: fixed, item: { upstreamId: id, ...seen } });
+    expect(recurrence?.input).toMatchObject({
+      recurrenceOf: fixed,
+      item: { upstreamId: id, ...seen },
+    });
     expect(stored.items.map((item) => item.run_id)).toEqual([recurrence?.id ?? null]);
     expect(await owedTo(id)).toEqual([]);
   });

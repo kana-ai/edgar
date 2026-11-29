@@ -119,9 +119,8 @@ async function fixedRunOf(
       ]),
     )
     .orderBy('created_at', 'desc');
-  const family = await (project === undefined
-    ? query
-    : query.where('project_id', '=', project)
+  const family = await (
+    project === undefined ? query : query.where('project_id', '=', project)
   ).execute();
   const latest = family[0];
   if (latest?.status !== 'succeeded') return undefined;
@@ -141,7 +140,10 @@ async function fixedRunOf(
       ? undefined
       : { extension, target: latest.ticket };
   const recurrences = new Set(family.map((run) => run.trigger_key).filter((each) => each !== key));
-  return { fixed: { id: runId.parse(latest.id), card, watch: watch.data }, n: recurrences.size + 1 };
+  return {
+    fixed: { id: runId.parse(latest.id), card, watch: watch.data },
+    n: recurrences.size + 1,
+  };
 }
 
 /**
@@ -266,7 +268,11 @@ export async function sightingsOf(
       sightingKey(item),
       verdict.kind === 'holds'
         ? { kind: 'recurred', fixed: fix.fixed, n: fix.n }
-        : { kind: 'told', fixed: fix.fixed, text: toldText(verdict, fields, fix.fixed.watch.commit) },
+        : {
+            kind: 'told',
+            fixed: fix.fixed,
+            text: toldText(verdict, fields, fix.fixed.watch.commit),
+          },
     );
   }
   return ok(sightings);

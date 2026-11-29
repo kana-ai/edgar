@@ -625,12 +625,13 @@ async function pages(
     if (!page.ok) return failed(database, current, page.error, summary());
     const sightings = await sightingsFor(database, current, page.value, options);
     if (!sightings.ok) return failed(database, current, sightings.error, summary());
-    if (sightings.value === undefined) return ok({ ...summary(), outcome: 'more' });
+    const decided = sightings.value;
+    if (decided === undefined) return ok({ ...summary(), outcome: 'more' });
     const more = !page.value.complete && page.value.next !== current.position;
     const last = tally.pages + 1 >= options.maxPages;
     const due = !more ? current.poll_seconds : last ? 0 : leaseSeconds(options);
     const committed = await transaction(database, (open) =>
-      commitPage(open, current, page.value, due, options, sightings.value),
+      commitPage(open, current, page.value, due, options, decided),
     );
     if (!committed.ok) return failed(database, current, committed.error, summary());
     if (committed.value === undefined) return ok({ ...summary(), outcome: 'lost' });
