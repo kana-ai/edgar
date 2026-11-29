@@ -203,6 +203,7 @@ function factsOf(project: Project, forges: readonly string[]): Result<ProjectFac
     labels: first.labels,
     protected: project.file.project.protected,
     analyze: project.file.project.analyze,
+    bugLabels: project.file.project.bug_labels,
     private: first.private,
     configuration: { repository: { url: first.url, branch: first.branch ?? null }, checks },
     ...(releases === undefined

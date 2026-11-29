@@ -809,6 +809,35 @@ describe('fails on base', () => {
     expect(state.log).not.toContain('base:test');
   });
 
+  test("proves a card with one of the project's bug labels fails on base, and only those labels", async () => {
+    const labelled = world();
+    labelled.project = { ...labelled.project, bugLabels: ['Regression'] };
+    labelled.replies.plan = planReply({ type: 'improvement' });
+    await drive(flow(labelled), labelled, {
+      ...team,
+      item: { ...team.item, labels: ['regression'] },
+    });
+    const plain = world();
+    plain.project = { ...plain.project, bugLabels: ['regression'] };
+    plain.replies.plan = planReply({ type: 'improvement' });
+    await drive(flow(plain), plain, team);
+    expect(labelled.log).toContain('base:test');
+    expect(plain.log).not.toContain('base:test');
+  });
+
+  test("puts the implementer's reason for no base proof in the pull request body", async () => {
+    const state = world();
+    state.replies.plan = planReply({ type: 'improvement' });
+    state.replies.implement = JSON.stringify({
+      test: { name: 'button', run: 'bun test tests/button.test.ts' },
+      proofSkipped: 'the change adds an option, so nothing fails before it',
+    });
+    await drive(flow(state), state, { ...team, item: { ...team.item, labels: [] } });
+    expect(state.drafts.at(-1)?.body).toContain(
+      'No test was shown to fail before the change: the change adds an option, so nothing fails before it.',
+    );
+  });
+
   test.each(['security-fix', 'performance-fix', 'bug-fix'])(
     'a %s whose plan names a test proves it fails on base without a bug label',
     async (type) => {

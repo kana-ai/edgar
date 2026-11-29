@@ -366,6 +366,11 @@ export const ProjectFile = z.strictObject({
       .max(50, 'protect at most 50 globs; cover a folder with one glob such as certs/**')
       .default([]),
     analyze: z.boolean().default(false),
+    bug_labels: z
+      .array(z.string().min(1).max(50))
+      .min(1, 'list at least one bug label, or leave bug_labels out for "bug"')
+      .max(10, 'list at most 10 bug labels')
+      .default(['bug']),
   }),
   repositories: z
     .array(

@@ -98,6 +98,7 @@ export function textOf(
     })),
     largeDiffLines,
     notes: state.work.notes,
+    proofSkipped: state.work.proofSkipped,
     cause: state.reason,
     vetting: { risk: state.vetting.risk, riskReason: state.vetting.riskReason },
     card: state.project.private ? state.input.item.url : null,
