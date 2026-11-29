@@ -406,12 +406,41 @@ describe('the owe port for a move', () => {
   };
 
   test.each([
-    ['working', { state: 'In Progress', ahead: ['In Review', 'In Testing'], behind: ['Waiting'] }],
-    ['review', { state: 'In Review', ahead: ['In Testing'], behind: ['In Progress', 'Waiting'] }],
-    ['waiting', { state: 'Waiting', ahead: ['In Testing'], behind: ['In Progress', 'In Review'] }],
+    [
+      'working',
+      {
+        state: 'In Progress',
+        ahead: ['In Review', 'In Testing'],
+        behind: ['Waiting'],
+        stage: 'working',
+      },
+    ],
+    [
+      'review',
+      {
+        state: 'In Review',
+        ahead: ['In Testing'],
+        behind: ['In Progress', 'Waiting'],
+        stage: 'review',
+      },
+    ],
+    [
+      'waiting',
+      {
+        state: 'Waiting',
+        ahead: ['In Testing'],
+        behind: ['In Progress', 'In Review'],
+        stage: 'waiting',
+      },
+    ],
     [
       'testing',
-      { state: 'In Testing', ahead: [], behind: ['In Progress', 'In Review', 'Waiting'] },
+      {
+        state: 'In Testing',
+        ahead: [],
+        behind: ['In Progress', 'In Review', 'Waiting'],
+        stage: 'testing',
+      },
     ],
   ])(
     "owes the feed's state for %s, with the states of the later and earlier stages",
