@@ -3,7 +3,19 @@ import type { LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import type { CardPorts } from './ports';
 
-/** A comment Edgar was asked about, as the comment intake hands it (D117): its id, its author, its text already fenced as untrusted, the question or run it is about, where it was written, and the thread it sits in. A chat message from the web app comes as source ui, with the id ui:<message id> and its in-app thread as the item, and carries the facts Edgar's records held when it was sent, the thread so far, and whether it is a workspace question, about no run and naming no project; a comment and a run stored before these carry none. A revise run's item also carries the revised card's short key, when its run kept one. */
+/** Where an ask heard on a chat channel goes back to: its thread in the chat, and the card it files when the answerer reads it as an ask for work. */
+const ThreadChannel = z.strictObject({
+  thread: z.string().min(1).max(300),
+  card: z.strictObject({
+    key: z.string().min(1).max(300),
+    title: z.string().min(1).max(200),
+    body: z.string().max(10_000),
+  }),
+});
+/** Where an ask heard on a chat channel goes back to. */
+export type ThreadChannel = z.infer<typeof ThreadChannel>;
+
+/** A comment Edgar was asked about, as the comment intake hands it (D117): its id, its author, its text already fenced as untrusted, the question or run it is about, where it was written, and the thread it sits in. A chat message from the web app comes as source ui, with the id ui:<message id> and its in-app thread as the item, and carries the facts Edgar's records held when it was sent, the thread so far, and whether it is a workspace question, about no run and naming no project; a comment and a run stored before these carry none. An ask heard on a chat channel comes as a chat message that also carries its channel. A revise run's item also carries the revised card's short key, when its run kept one. */
 export const ThreadInput = z.strictObject({
   trust: z.enum(['team', 'outside']),
   commentId: z.string().min(1).max(290),
@@ -22,6 +34,7 @@ export const ThreadInput = z.strictObject({
   facts: z.string().max(10_000).optional(),
   history: z.string().max(10_000).optional(),
   workspace: z.boolean().optional(),
+  channel: ThreadChannel.optional(),
 });
 /** A comment Edgar was asked about. */
 export type ThreadInput = z.infer<typeof ThreadInput>;
@@ -35,6 +48,8 @@ export interface ThreadReply {
   readonly parentId: string;
   readonly text: string;
   readonly queuedAt: Date;
+  /** The chat channel the ask was heard on, when it was, and whether the answerer read it as an ask for work. */
+  readonly channel?: ThreadChannel & { readonly work: boolean };
 }
 
 /** The ports a run that replies on a thread uses: card.to-pr's, plus the thread reply. */
@@ -53,11 +68,12 @@ export function fencedComment(input: ThreadInput): Fenced {
 }
 
 /**
- * Owes the reply to the asked comment in its thread, once per comment id.
+ * Owes the reply to the asked comment in its thread, once per comment id, with the chat channel it was heard on, if any.
  * @param ports The ports.
  * @param context The step's context, whose transaction the reply joins.
  * @param input The comment.
  * @param text What the reply says.
+ * @param work Whether the answerer read the comment as an ask for work.
  * @returns Nothing.
  */
 export async function replyTo(
@@ -65,12 +81,15 @@ export async function replyTo(
   context: LocalContext,
   input: ThreadInput,
   text: string,
+  work = false,
 ): Promise<void> {
+  const { channel } = input;
   await ports.comment(context, {
     key: `reply:${input.commentId}`,
     item: input.item,
     parentId: input.parentId ?? input.commentId,
     text,
     queuedAt: ports.now(),
+    ...(channel === undefined ? {} : { channel: { ...channel, work } }),
   });
 }
