@@ -387,7 +387,7 @@ function cardOf(item: NoticeItem): NoticeCard {
 }
 
 /**
- * The Slack notice that a pull request is ready for review; shortcut: the run does not know who asked, so it names nobody on whose behalf, add the requester once the feeder passes a name or email.
+ * The Slack notice that a pull request is ready for review, on behalf of whoever the card is a request of, when the feeder named one.
  * @param input The run input.
  * @param plan The plan, for the kind of change, the title and the risk.
  * @param pull The ready pull request.
@@ -400,7 +400,10 @@ export function pullsReady(input: RunInput, plan: Plan, pull: NoticePull): Queue
     change: changes[plan.type],
     summary: pull.title,
     source: undefined,
-    behalf: undefined,
+    behalf:
+      input.item.requestedBy === undefined
+        ? undefined
+        : { name: input.item.requestedBy.name, email: input.item.requestedBy.email },
     pulls: [pull],
     risk: { level: levels[plan.risk], reasons: [plan.riskReason], notices: [] },
   };
