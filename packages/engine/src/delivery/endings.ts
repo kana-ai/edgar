@@ -1,7 +1,7 @@
 import type { QuestionUpdate, RunId, Slot } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { z } from 'zod';
-import { enqueueNotice, notifierSubscriber } from './notify';
+import { followThread } from './notify';
 import { owe } from './owed';
 
 /** How a run's thread hears it ended. */
@@ -80,40 +80,6 @@ async function tellCard(open: DatabaseTransaction, run: RunId, text: string): Pr
 }
 
 /**
- * Queues one update to the run's latest thread saying it stopped; a run that never posted a notice gets none, so no new thread is opened.
- * shortcut: a notice still waiting to post when the run ends has no thread yet and is not followed up; follow it once runs end before their first post lands.
- * @param open The transaction that ends the run.
- * @param run The run.
- * @param outcome How the thread hears it ended.
- * @returns Once the update is queued or skipped.
- */
-async function tellThread(
-  open: DatabaseTransaction,
-  run: RunId,
-  outcome: EndedOutcome,
-): Promise<void> {
-  const posted = await open
-    .selectFrom('outbox')
-    .select('dedupe_key')
-    .where('subscriber', '=', notifierSubscriber)
-    .where('run_id', '=', run)
-    .where('thread', 'is not', null)
-    .orderBy('created_at', 'desc')
-    .orderBy('id', 'desc')
-    .executeTakeFirst();
-  if (posted === undefined) return;
-  await enqueueNotice(open, {
-    runId: run,
-    dedupeKey: `${run}:ended`,
-    notice: {
-      kind: 'question_update',
-      question: posted.dedupe_key,
-      update: { kind: 'ended', outcome },
-    },
-  });
-}
-
-/**
  * Tells a run's card, once, why the engine ended it, and its thread, once, that it stopped, in the transaction that ends it; a second pass owes nothing more.
  * shortcut: only the run's own card is told, not the other cards its batch carries; tell those too once batched runs end this way often.
  * @param open The transaction that ends the run.
@@ -128,5 +94,5 @@ export async function tellEnded(
 ): Promise<void> {
   const said = endings[ending];
   await tellCard(open, run, said.text);
-  await tellThread(open, run, said.outcome);
+  await followThread(open, run, `${run}:ended`, { kind: 'ended', outcome: said.outcome });
 }
