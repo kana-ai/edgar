@@ -16,6 +16,7 @@ import { declinedText, planRejectedText } from './messages';
 import { freeze, Plan, PlanDecline, verifyFrozen } from './plan';
 import type { CardPorts } from './ports';
 import {
+  Analysis,
   Bounced,
   Findings,
   Implemented,
@@ -349,6 +350,28 @@ export async function planned(
     await ports.owe(context, write);
   }
   return ok({ ...state, plan, frozen });
+}
+
+/**
+ * Reads the analyst's answer into the triaged state; one that does not parse goes back to the analyst once, and a second is a stop.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param reply The analyst's reply.
+ * @returns The triaged state with the analysis, the jump back to the analyst, or the stop.
+ */
+export async function analyzed(
+  ports: CardPorts,
+  context: LocalContext,
+  reply: Reply,
+): Promise<
+  Result<z.infer<typeof Triaged> | Jump<'analyze', z.infer<typeof Triaged>>, CallFailure>
+> {
+  const stored = await carried(ports, context, 'analyze', Triaged);
+  if (!stored.ok) return stored;
+  const read = reread('analyze', reply, Analysis, stored.value);
+  if (!read.ok) return read;
+  if (read.value instanceof Jump) return ok(read.value);
+  return ok({ ...read.value.state, analysis: read.value.value });
 }
 
 /**

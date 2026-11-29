@@ -206,10 +206,11 @@ run = "bun test"
 
 ### [project]
 
-| Key           | Type                         | Default  | Meaning                                                       |
-| ------------- | ---------------------------- | -------- | ------------------------------------------------------------- |
-| `name`        | text                         | required | Must equal the folder name. Same rules as the workspace name. |
-| `description` | text, at most 500 characters | none     | A short description.                                          |
+| Key           | Type                         | Default  | Meaning                                                                                                                                                     |
+| ------------- | ---------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`        | text                         | required | Must equal the folder name. Same rules as the workspace name.                                                                                               |
+| `description` | text, at most 500 characters | none     | A short description.                                                                                                                                        |
+| `analyze`     | boolean                      | `false`  | `true` runs the analyst after triage decides to work: it finds the root cause, read-only, and the plan, the implementer and the reviewer see what it found. |
 
 ### [[repositories]]
 

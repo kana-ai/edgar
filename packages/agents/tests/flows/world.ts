@@ -137,6 +137,7 @@ export function world(): World {
       signOff: false,
       labels: [],
       configuration: { checks: ['unit'] },
+      analyze: false,
     },
     replies: {
       triage: JSON.stringify({ decision: 'work', reason: 'The button submits twice.', facts: [] }),

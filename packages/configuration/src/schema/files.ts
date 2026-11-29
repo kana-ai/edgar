@@ -278,6 +278,7 @@ export const ProjectFile = z.strictObject({
   project: z.strictObject({
     name: ProjectName,
     description: z.string().max(500).optional(),
+    analyze: z.boolean().default(false),
   }),
   repositories: z
     .array(

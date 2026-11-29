@@ -36,6 +36,43 @@ export function card(state: Pick<z.infer<typeof Seen>, 'input'>): string {
 }
 
 /**
+ * Fences what the analyst found, for the agents after it.
+ * @param state A triaged state.
+ * @returns The note and the fenced analysis, or nothing when no analyst ran.
+ */
+function analysed(state: z.infer<typeof Triaged>): readonly string[] {
+  const { analysis } = state;
+  if (analysis === undefined) return [];
+  const where = analysis.locations.map((entry) => `- ${entry.path}:${entry.line} ${entry.why}`);
+  return [
+    'Before the plan, the analyst looked for the root cause; check it against the code, since it can be wrong.',
+    fence(
+      untrusted(
+        [`Cause: ${analysis.cause}`, 'Where:', ...where, `Evidence: ${analysis.evidence}`].join(
+          '\n',
+        ),
+      ),
+      'the analysis',
+    ),
+  ];
+}
+
+/**
+ * The analyze prompt: find the root cause, read-only, before anyone plans a change.
+ * @param state The triaged state.
+ * @returns The prompt.
+ */
+export function analyzePrompt(state: z.infer<typeof Triaged>): string {
+  return [
+    'Find the root cause of what this card asks about before anyone plans a change. Read the code and run read-only commands; change nothing.',
+    fence(untrusted(state.reason), "triage's reason"),
+    voice,
+    'Reply with one JSON object: {"cause": string, "locations": [{"path": repository path, "line": number, "why": string}], "evidence": string}. "cause" says in plain words why the problem happens; "locations" names at most 20 places in the code, each with why it matters; "evidence" is what you read or ran that shows it. Keep cause and evidence to 2,000 characters each.',
+    card(state),
+  ].join('\n\n');
+}
+
+/**
  * Lists the plan for a prompt.
  * @param state A planned state.
  * @returns The plan as lines.
@@ -141,6 +178,7 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
   const { replan } = state;
   return [
     `Triage chose to work on this card: ${state.reason}`,
+    ...analysed(state),
     ...(replan === null
       ? []
       : [
@@ -167,6 +205,7 @@ export function implementPrompt(state: z.infer<typeof Slotted>): string {
   return [
     'Implement the plan in the checkout. A bug fix adds a test that fails before the fix.',
     planned(state),
+    ...analysed(state),
     ...(refusal === undefined
       ? []
       : [
@@ -190,6 +229,7 @@ export function reviewPrompt(state: z.infer<typeof Reviewable>): string {
   return [
     'Review the change against its base commit: its diff is below, and the checkout holds the rest. Do not edit anything.',
     planned(state),
+    ...analysed(state),
     ...(cut ? ['The diff is cut at a line; read the rest in the checkout.'] : []),
     fence(untrusted(text || 'The diff is empty.'), 'the diff', { maxBytes: diffLimit * 3 }),
     ...history(state.rounds),

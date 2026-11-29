@@ -49,6 +49,7 @@ export const ProjectFacts = z.strictObject({
   signOff: z.boolean().default(false),
   labels: z.array(z.string().min(1).max(50)).max(10).default([]),
   configuration: json,
+  analyze: z.boolean().default(false),
   releases: z
     .strictObject({
       mount: z.string().min(1),
@@ -97,8 +98,29 @@ const Replan = z.strictObject({
   instructions,
 });
 
-/** After triage decided to work; `replan` is set when the implementer sent the plan back, which happens once. */
-export const Triaged = Seen.extend({ reason: z.string(), replan: Replan.nullable() });
+/** What the analyst found before the plan: why the problem happens, where in the code, and what shows it. */
+export const Analysis = z.strictObject({
+  cause: z.string().min(1).max(2000),
+  locations: z
+    .array(
+      z.strictObject({
+        path: z.string().min(1).max(500),
+        line: z.int().min(1),
+        why: z.string().min(1).max(500),
+      }),
+    )
+    .max(20),
+  evidence: z.string().min(1).max(2000),
+});
+/** What the analyst found before the plan. */
+export type Analysis = z.infer<typeof Analysis>;
+
+/** After triage decided to work; `replan` is set when the implementer sent the plan back, which happens once; `analysis` is the analyst's, when the project turns analysis on. */
+export const Triaged = Seen.extend({
+  reason: z.string(),
+  replan: Replan.nullable(),
+  analysis: Analysis.optional(),
+});
 
 /** After triage asked a person first: its reason, which ends with the question. */
 export const Asking = Seen.extend({ question: z.string() });

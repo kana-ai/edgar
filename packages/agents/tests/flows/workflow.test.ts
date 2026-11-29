@@ -121,8 +121,8 @@ const loopOnly = new Set([
   'ci-answered',
 ]);
 
-/** The steps only a project that names its releases reaches. */
-const deployOnly = new Set(['deploy', 'deployed']);
+/** The steps only a project that names its releases reaches, or turns analysis on. */
+const deployOnly = new Set(['deploy', 'deployed', 'analyze', 'analyzed']);
 
 /** A project's `[releases]` as its facts carry it, and the commit a merge put on main. */
 const releases = { mount: 'ledger', service: 'web', environment: 'production', waitDays: 14 };
@@ -710,6 +710,64 @@ async function askingOf(state: World, question: string): Promise<unknown> {
   return { ...Seen.parse(seenOnly.stored.get('triage')), question };
 }
 
+describe('the analyst', () => {
+  const analysis = JSON.stringify({
+    cause: 'The click handler and the form both submit.',
+    locations: [
+      { path: 'src/button.ts', line: 12, why: 'Calls submit after the form already did.' },
+    ],
+    evidence: 'Clicking once sends two requests in tests/button.test.ts.',
+  });
+
+  test('a project with analysis on runs the analyst after triage, and its cause reaches the plan, the implementer and the reviewer, fenced', async () => {
+    const state = world();
+    state.project = { ...state.project, analyze: true };
+    state.replies.analyze = analysis;
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.slice(0, driven.reached.indexOf('plan') + 1)).toEqual([
+      'seen',
+      'triage',
+      'confirmed',
+      'triaged',
+      'analyze',
+      'analyzed',
+      'plan',
+    ]);
+    const cause = 'src/button.ts:12 Calls submit after the form already did.';
+    for (const start of ['Triage chose to work', 'Implement the plan', 'Review the change']) {
+      const prompt = state.prompts.find((entry) => entry.startsWith(start));
+      expect(prompt).toContain(cause);
+      expect(prompt).toContain('The click handler and the form both submit.');
+    }
+  });
+
+  test('with analysis off, as it is by default, no analyst runs', async () => {
+    const state = world();
+    const driven = await drive(flow(state), state, team);
+    expect(driven.reached).not.toContain('analyze');
+    expect(state.prompts.some((prompt) => prompt.startsWith('Find the root cause'))).toBe(false);
+  });
+
+  test('an analysis that does not parse goes back to the analyst once, naming its problems', async () => {
+    const state = world();
+    state.project = { ...state.project, analyze: true };
+    state.replies.analyze = JSON.stringify({ cause: 'Somewhere.' });
+    state.effects.analyze = [
+      () => undefined,
+      (next) => {
+        next.replies.analyze = analysis;
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.filter((step) => step === 'analyze')).toHaveLength(2);
+    expect(
+      state.prompts.find((prompt) => prompt.includes('Your last reply did not match')),
+    ).toContain('locations');
+  });
+});
+
 describe('fails on base', () => {
   test('a bug test that passes on the base commit sends the refusal back to the implementer', async () => {
     const state = world();
@@ -1022,6 +1080,7 @@ describe('who may push', () => {
     const agents = workflow.steps.filter((step) => step.kind === 'agent');
     expect(agents.map((step) => (step.kind === 'agent' ? step.agent : undefined))).toEqual([
       cardAgents.triage,
+      cardAgents.analyze,
       cardAgents.plan,
       cardAgents.implement,
       cardAgents.review,
