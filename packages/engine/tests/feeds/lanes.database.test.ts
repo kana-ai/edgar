@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { redactor } from '@edgar/runtime';
 import { err, ok, operationId, type ProviderError, type Tracker } from '@edgar/core';
 import { transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
@@ -106,11 +107,15 @@ async function drainThrough(tracker: Tracker): Promise<void> {
     .set({ ready_at: new Date(Date.now() - 1000) })
     .where('status', '=', 'owed')
     .execute();
-  await drain(database(), owedLane(trackerTarget(new Map([['cards', tracker]])), release), {
-    batch: 50,
-    maxBatches: 1,
-    signal,
-  });
+  await drain(
+    database(),
+    owedLane(trackerTarget(new Map([['cards', tracker]])), release, redactor([])),
+    {
+      batch: 50,
+      maxBatches: 1,
+      signal,
+    },
+  );
 }
 
 /**

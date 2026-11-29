@@ -1,6 +1,8 @@
 import { runId, type CallFailure, type Problem, type Result, type RunId } from '@edgar/core';
 import { jsonb, type DatabaseTransaction, type JsonValue } from '@edgar/database';
+import type { Redact } from '@edgar/runtime';
 import { sql } from 'kysely';
+import { z } from 'zod';
 import { backoffSeconds, defaultRetryPolicy } from '../budget/budget';
 import { failureJson } from '../store/guard';
 import {
@@ -182,20 +184,23 @@ async function settle(
 }
 
 /**
- * Builds the outbox lane over a sender.
+ * Builds the outbox lane over a sender, which gets each message's payload redacted.
  * @param send Delivers one message, passing its dedupe key on as the idempotency key; it makes one attempt and the lane owns retries.
  * @param release The release writing.
+ * @param redact Removes credential values and key shapes from a payload before it is sent.
  * @returns The lane `drain` runs.
  */
 export function outboxLane(
   send: (message: OutboxMessage, signal: AbortSignal) => Promise<Result<OutboxSent, CallFailure>>,
   release: string,
+  redact: Redact,
 ): DrainLane<OutboxMessage, OutboxSent> {
   return {
     name: 'outbox',
     release,
     claim: (open, limit, hash) => claim(open, limit, hash, release),
-    send,
+    send: (message, signal) =>
+      send({ ...message, payload: z.json().parse(redact(message.payload)) }, signal),
     settle,
   };
 }

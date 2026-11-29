@@ -9,7 +9,9 @@ import {
   type RunId,
 } from '@edgar/core';
 import { jsonb, type DatabaseTransaction, type JsonValue } from '@edgar/database';
+import type { Redact } from '@edgar/runtime';
 import { sql } from 'kysely';
+import { z } from 'zod';
 import { backoffSeconds, defaultRetryPolicy } from '../budget/budget';
 import { errors } from '../error';
 import { failureJson } from '../store/guard';
@@ -297,17 +299,23 @@ export async function resendOwed(
 }
 
 /**
- * Builds the owed-writes lane over an outside system.
+ * Builds the owed-writes lane over an outside system, which gets each write's desired state redacted, both to look it up and to write it.
  * @param target The outside system; it makes one attempt per call and the lane owns retries.
  * @param release The release writing.
+ * @param redact Removes credential values and key shapes from a desired state before it is sent.
  * @returns The lane `drain` runs.
  */
-export function owedLane(target: OwedTarget, release: string): DrainLane<OwedWrite> {
+export function owedLane(
+  target: OwedTarget,
+  release: string,
+  redact: Redact,
+): DrainLane<OwedWrite> {
   return {
     name: 'owed_writes',
     release,
     claim: (open, limit, hash) => claim(open, limit, hash, release),
-    send: (write, signal) => send(target, write, signal),
+    send: (write, signal) =>
+      send(target, { ...write, desired: z.json().parse(redact(write.desired)) }, signal),
     settle,
   };
 }

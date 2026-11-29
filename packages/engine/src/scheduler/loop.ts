@@ -13,6 +13,7 @@ import {
   type DatabaseFailure,
   type DatabaseURL,
 } from '@edgar/database';
+import { redactor } from '@edgar/runtime';
 import { sql } from 'kysely';
 import { drain } from '../delivery/drain';
 import { outboxLane, type OutboxMessage, type OutboxSent } from '../delivery/outbox';
@@ -26,7 +27,7 @@ import { reap } from './reaper';
 import { purgeExpired, type ReadRetention } from './retention';
 import { openWaker, pause, wakeDue, type Waker } from './wake';
 
-/** Everything the engine of one process needs; `agents` reaches the runtimes, and a workflow with an agent step needs it; `retention` rereads the workspace's retention setting on each pass. */
+/** Everything the engine of one process needs; `agents` reaches the runtimes, and a workflow with an agent step needs it; `retention` rereads the workspace's retention setting on each pass; `secrets` are the credential values every outbox message and owed write is redacted of before it is sent, beside the key shapes. */
 export interface EngineOptions {
   readonly database: Database;
   readonly url: DatabaseURL;
@@ -38,6 +39,7 @@ export interface EngineOptions {
     signal: AbortSignal,
   ) => Promise<Result<OutboxSent, CallFailure>>;
   readonly owed: OwedTarget;
+  readonly secrets: readonly string[];
   readonly signal: AbortSignal;
   readonly log: EngineLog;
   readonly retention: ReadRetention;
@@ -237,6 +239,19 @@ async function adoptAgain(
 }
 
 /**
+ * Builds both delivery lanes, each redacting what it sends of the engine's secrets and every key shape.
+ * @param options The engine options.
+ * @returns The outbox and owed-writes lanes.
+ */
+function lanesOf(options: EngineOptions) {
+  const redact = redactor(options.secrets);
+  return {
+    outbox: outboxLane(options.deliver, options.release, redact),
+    owed: owedLane(options.owed, options.release, redact),
+  };
+}
+
+/**
  * Starts the engine: opens the wake listener, registers the worker, adopts or fails the runs a deploy stranded, then runs the claim loop, the reaper, the waker, both delivery drains and, from shortly after start, the daily retention pass until the signal aborts.
  * @param options The engine options; aborting `signal` stops it, and `stopped` settles once every holder let go.
  * @returns The running engine, or the database failure that kept it from starting.
@@ -265,8 +280,7 @@ export async function startEngine(
   const retention = { ...retentionBounds, read: options.retention, signal: options.signal };
   const passes = { ...options, lastSuccess };
   const drains = { batch: 20, maxBatches: 1, signal: options.signal };
-  const outbox = outboxLane(options.deliver, options.release);
-  const owed = owedLane(options.owed, options.release);
+  const { outbox, owed } = lanesOf(options);
   const stopped = Promise.all([
     claimLoop(passes, worker.value, waker.value, new Set()),
     every('reap', engineIntervals.reap, passes, () =>

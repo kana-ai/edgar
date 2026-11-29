@@ -50,7 +50,7 @@ import {
 } from '@edgar/engine';
 import { resolveHostModule } from '@edgar/extensions';
 import { gitPort, slots } from '@edgar/runtime';
-import { cardWorkflows } from '../cards/ports';
+import { cardWorkflows, secretsOf } from '../cards/ports';
 import type { SessionSettings } from '../configuration';
 import { releaseSlot } from '../sessions/host';
 import { syncAgents } from './agents';
@@ -299,6 +299,7 @@ interface RunOptions {
   readonly workflows: readonly Workflow[];
   readonly cap: StageCap;
   readonly routes: ReadonlyMap<string, MountRouting>;
+  readonly secrets: readonly string[];
 }
 
 /**
@@ -324,6 +325,7 @@ async function run(
     slots,
     deliver: deliveryOf(database, sources.notifier),
     owed: sources.owed,
+    secrets: options.secrets,
     signal,
     log: logger.log,
     retention: () => retentionOf(root),
@@ -483,6 +485,7 @@ async function launch(
       workflows: workflows.value,
       cap: triageCap(workspace.file.limits.triage_concurrency),
       routes: routesOf(workspace.file, workspace.projects),
+      secrets: secretsOf(environment),
     },
     context,
   );

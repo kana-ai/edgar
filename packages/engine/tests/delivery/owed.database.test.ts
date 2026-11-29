@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { redactor } from '@edgar/runtime';
 import { sql } from 'kysely';
 import { ok, type CallFailure, type Result } from '@edgar/core';
 import { transaction } from '@edgar/database';
@@ -83,7 +84,7 @@ async function drainNow(target: string, system: OwedTarget): Promise<void> {
     .set({ ready_at: new Date(Date.now() - 1000) })
     .where('target', '=', target)
     .execute();
-  await drain(database(), owedLane(system, release), {
+  await drain(database(), owedLane(system, release, redactor([])), {
     batch: 50,
     maxBatches: 1,
     signal: new AbortController().signal,
@@ -121,7 +122,7 @@ function ordered(targets: readonly string[]): {
  * @returns Once the pass ended.
  */
 async function drainOnce(system: OwedTarget): Promise<void> {
-  await drain(database(), owedLane(system, release), {
+  await drain(database(), owedLane(system, release, redactor([])), {
     batch: 50,
     maxBatches: 1,
     signal: new AbortController().signal,
@@ -208,12 +209,45 @@ describe('owed writes', () => {
     expect(parents.toSorted()).toEqual(['thread-1:c-1:true', 'thread-2:none:false']);
   });
 
+  test('looks up and writes a desired state redacted of the credential values and key shapes', async () => {
+    const target = `issue-${crypto.randomUUID()}`;
+    const key = ['gh', 'p_', 'b'.repeat(36)].join('');
+    await oweSlot(target, `Set the token to hunter2-value, or ${key}.`, 'comment:summary');
+    await database()
+      .updateTable('owed_writes')
+      .set({ possibly_sent: true })
+      .where('target', '=', target)
+      .execute();
+    const seen: unknown[] = [];
+    const system: OwedTarget = {
+      find: async (write) => {
+        if (write.target === target) seen.push(['find', write.desired]);
+        return ok('absent');
+      },
+      write: async (write) => {
+        if (write.target === target) seen.push(['write', write.desired]);
+        return ok(undefined);
+      },
+    };
+    await drain(database(), owedLane(system, release, redactor(['hunter2-value'])), {
+      batch: 50,
+      maxBatches: 1,
+      signal: new AbortController().signal,
+    });
+    const redacted = 'Set the token to [redacted], or [redacted].';
+    expect(seen).toEqual([
+      ['find', redacted],
+      ['write', redacted],
+    ]);
+  });
+
   test('keeps a version owed during the send owed, so an older send never settles it', async () => {
     const target = `issue-${crypto.randomUUID()}`;
     await oweSlot(target, 'in progress');
     const lane = owedLane(
       recorder(target, { find: 'absent', write: ok(undefined) }).system,
       release,
+      redactor([]),
     );
     const claimed = await transaction(database(), async (open) =>
       ok((await lane.claim(open, 50, tokenHash(newLeaseToken()))).rows),
@@ -243,13 +277,21 @@ describe('owed writes', () => {
     });
     const landed = recorder(target, { find: 'present', write: ok(undefined) });
     const signal = new AbortController().signal;
-    await drain(database(), owedLane(lost.system, release), { batch: 50, maxBatches: 1, signal });
+    await drain(database(), owedLane(lost.system, release, redactor([])), {
+      batch: 50,
+      maxBatches: 1,
+      signal,
+    });
     await database()
       .updateTable('owed_writes')
       .set({ ready_at: new Date(Date.now() - 1000) })
       .where('target', '=', target)
       .execute();
-    await drain(database(), owedLane(landed.system, release), { batch: 50, maxBatches: 1, signal });
+    await drain(database(), owedLane(landed.system, release, redactor([])), {
+      batch: 50,
+      maxBatches: 1,
+      signal,
+    });
     expect(lost.calls.filter((call) => call !== 'other')).toEqual(['write:"done"']);
     expect(landed.calls.filter((call) => call !== 'other')).toEqual(['find']);
     expect(await slotOf(target)).toEqual({ status: 'settled', version: 1, delivered_version: 1 });
@@ -305,7 +347,7 @@ describe('owed writes', () => {
       await oweSlot(target, 'comment', 'comment');
       await oweSlot(target, 'done', 'status');
     }
-    const lane = owedLane(ordered(targets).system, release);
+    const lane = owedLane(ordered(targets).system, release, redactor([]));
     const claimed = await transaction(database(), async (open) =>
       ok((await lane.claim(open, 50, tokenHash(newLeaseToken()))).rows),
     );

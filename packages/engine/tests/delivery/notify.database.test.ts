@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { redactor } from '@edgar/runtime';
 import {
   ok,
   problem,
@@ -88,6 +89,7 @@ async function drainNotices(notifier: Notifier | undefined) {
   const lane = outboxLane(
     (message, signal) => deliverNotice(database(), notifier, message, signal),
     release,
+    redactor([]),
   );
   return drain(database(), lane, {
     batch: 20,
@@ -112,7 +114,7 @@ describe('the notifier subscriber', () => {
   test('posts a notice once when the process died between the post and its settle', async () => {
     await queue([['question-1', question]]);
     const fake = fakeNotifier();
-    const lane = outboxLane(async () => ok(undefined), release);
+    const lane = outboxLane(async () => ok(undefined), release, redactor([]));
     const claimed = await transaction(database(), async (open) =>
       ok((await lane.claim(open, 20, tokenHash(newLeaseToken()))).rows),
     );
