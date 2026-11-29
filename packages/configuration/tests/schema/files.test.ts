@@ -318,6 +318,7 @@ describe('[limits] in a workspace file', () => {
           prs_per_day: 40,
           triage_concurrency: 3,
           review_passes: 3,
+          large_diff_lines: 200,
         },
       },
     });
@@ -344,7 +345,14 @@ describe('[limits] in a workspace file', () => {
       prs_per_day: 40,
       triage_concurrency: 3,
       review_passes: 3,
+      large_diff_lines: 200,
     });
+  });
+
+  test('turn the large-change notice off with large_diff_lines = 0', () => {
+    const text = `${workspace}[limits]\nlarge_diff_lines = 0\n`;
+    const parsed = parseTomlFile('edgar.toml', text, WorkspaceFile);
+    expect(parsed.ok && parsed.value.limits.large_diff_lines).toBe(0);
   });
 
   test.each([
@@ -354,6 +362,8 @@ describe('[limits] in a workspace file', () => {
     ['an unknown key', 'max_cost = 12', 'error_unknown_key'],
     ['a chat answer cap of zero', 'chat_answer_usd = 0', 'error_invalid_value'],
     ['a chat answer cap over the ceiling', 'chat_answer_usd = 1001', 'error_invalid_value'],
+    ['a negative large_diff_lines', 'large_diff_lines = -1', 'error_invalid_value'],
+    ['a large_diff_lines over the ceiling', 'large_diff_lines = 100001', 'error_invalid_value'],
   ])('refuse %s with a fix', (_case, line, code) => {
     const parsed = parseTomlFile('edgar.toml', `${workspace}[limits]\n${line}\n`, WorkspaceFile);
     expect(parsed).toMatchObject({ ok: false, error: [{ code }] });
@@ -518,6 +528,40 @@ describe('the forge and sign-off of a repository', () => {
         ],
       },
     });
+  });
+
+  test('labels no pull request unless the repository names its labels', () => {
+    const text = `${project}[[repositories]]\nurl = "https://example.com/qb"\nlabels = ["agent-authored", "needs-review"]\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({
+      ok: true,
+      value: {
+        repositories: [
+          { url: 'https://example.com/qa', labels: [] },
+          { url: 'https://example.com/qb', labels: ['agent-authored', 'needs-review'] },
+        ],
+      },
+    });
+  });
+
+  test.each([
+    [
+      'more than 10 labels',
+      `[${Array.from({ length: 11 }, (_, index) => `"l${index}"`).join(', ')}]`,
+    ],
+    ['a label over 50 characters', `["${'a'.repeat(51)}"]`],
+    ['an empty label', '[""]'],
+  ])('refuses %s', (_case, labels) => {
+    const text = `${project}[[repositories]]\nurl = "https://example.com/qb"\nlabels = ${labels}\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_invalid_value' }],
+    });
+  });
+
+  test('accepts 10 labels of 50 characters', () => {
+    const labels = Array.from({ length: 10 }, (_, index) => `"${String(index).padEnd(50, 'a')}"`);
+    const text = `${project}[[repositories]]\nurl = "https://example.com/qb"\nlabels = [${labels.join(', ')}]\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile).ok).toBe(true);
   });
 
   test('refuses a forge that is not a mount id', () => {

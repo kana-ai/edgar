@@ -132,6 +132,7 @@ describe('the project port', () => {
         checks: [{ name: 'unit', run: 'bun test' }],
         ci: 'expected',
         signOff: false,
+        labels: [],
         configuration: {
           repository: { url: 'https://github.com/octo/web.git', branch: null },
           checks: [{ name: 'unit', run: 'bun test' }],
@@ -179,7 +180,9 @@ describe('the project port', () => {
       ...web,
       file: ProjectFile.parse({
         project: { name: 'web' },
-        repositories: [{ url: 'https://github.com/octo/web.git', forge, sign_off: true }],
+        repositories: [
+          { url: 'https://github.com/octo/web.git', forge, sign_off: true, labels: ['triaged'] },
+        ],
       }),
     });
     const forges = ['github', 'github-public'];
@@ -190,7 +193,7 @@ describe('the project port', () => {
       });
     expect(await read('github-public')).toMatchObject({
       ok: true,
-      value: { mount: 'github-public', signOff: true },
+      value: { mount: 'github-public', signOff: true, labels: ['triaged'] },
     });
     expect(await read('gitlab')).toMatchObject({
       ok: false,

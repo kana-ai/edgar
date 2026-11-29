@@ -115,6 +115,7 @@ describe('the card ports', () => {
       prsPerHour: 10,
       prsPerDay: 40,
       reviewPasses: 3,
+      largeDiffLines: 200,
     });
     const file = WorkspaceFile.parse({
       workspace: { name: 'team' },

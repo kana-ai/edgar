@@ -341,6 +341,75 @@ describe('cardToPr', () => {
     expect(signed.commits[0]?.signOff).toBe(true);
   });
 
+  test('labels the pull request it opens when the repository names labels, and none when unset', async () => {
+    const plain = world();
+    await drive(flow(plain), plain, team);
+    expect(plain.log).not.toContain('forge:label');
+    const labeled = world();
+    labeled.project = { ...labeled.project, labels: ['agent-authored', 'needs-review'] };
+    await drive(flow(labeled), labeled, team);
+    expect(labeled.labeled).toEqual([{ number: 7, labels: ['agent-authored', 'needs-review'] }]);
+    const draft = labeled.log.indexOf('forge:openDraft');
+    expect(labeled.log.slice(draft + 1, draft + 2)).toEqual(['forge:label']);
+  });
+
+  test('labels the open pull request it finds after a crash', async () => {
+    const state = world();
+    state.project = { ...state.project, labels: ['agent-authored'] };
+    state.open = {
+      number: 9,
+      url: 'https://example.com/octo/example/pull/9',
+      head: `edgar/${run}`,
+      headSha: made,
+      draft: true,
+      state: 'open',
+    };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).not.toContain('forge:openDraft');
+    expect(state.labeled).toEqual([{ number: 9, labels: ['agent-authored'] }]);
+  });
+
+  test('labels the pull request a lost draft answer left', async () => {
+    const state = world();
+    state.project = { ...state.project, labels: ['agent-authored'] };
+    const workflow = flow(state);
+    await drive(workflow, state, team);
+    const step = workflow.steps.find((entry) => entry.name === 'draft');
+    if (step?.kind !== 'remote' || step.delivery !== 'lookup')
+      throw new Error('draft has no lookup');
+    const key = callKey.parse('d'.repeat(64));
+    const signal = new AbortController().signal;
+    const found = await step.lookup({ runId: run, step: 'draft' }, key, signal);
+    expect(found.ok && found.value !== 'absent').toBe(true);
+    expect(state.labeled).toEqual([
+      { number: 7, labels: ['agent-authored'] },
+      { number: 7, labels: ['agent-authored'] },
+    ]);
+  });
+
+  test('a label the forge refuses fails the draft step', async () => {
+    const state = world();
+    state.project = { ...state.project, labels: ['agent-authored'] };
+    const refused: ProviderError = {
+      code: 'error_forge_denied',
+      kind: 'denied',
+      message: 'The token may not write labels.',
+      fix: 'none',
+      retry: 'permanent',
+      progress: 'refused',
+      provider: 'fake',
+      operation: 'labels.add',
+      vendorCode: '403',
+      target: 'octo/example',
+      cause: undefined,
+    };
+    state.label = { ok: false, error: refused };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.reached.at(-1)).toBe('draft');
+    expect(driven.failure?.code).toBe('error_forge_denied');
+  });
+
   test('starts from the base commit the run input names instead of the default branch head', async () => {
     const state = world();
     const older = 'c'.repeat(40);

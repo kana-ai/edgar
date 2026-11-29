@@ -2,12 +2,12 @@ import type { Forge } from '@edgar/core';
 import { checks, log, rerun } from './checks';
 import { commit } from './commit';
 import { contains } from './compare';
-import { findPull, openDraft, pull, ready } from './pulls';
+import { findPull, label, openDraft, pull, ready } from './pulls';
 import { branch, head } from './refs';
 import type { GithubForgeContext } from './request';
 
 /**
- * Builds the GitHub forge: branches, commits, draft pull requests, checks and what a check reports, every name checked before a request.
+ * Builds the GitHub forge: branches, commits, draft pull requests and their labels, checks and what a check reports, every name checked before a request.
  * @param context The token and the host's fetcher.
  * @returns The forge.
  */
@@ -25,5 +25,7 @@ export function githubForge(context: GithubForgeContext): Forge {
     contains: (repository, ancestor, sha, signal) =>
       contains(context, repository, ancestor, sha, signal),
     ready: (repository, number, signal) => ready(context, repository, number, signal),
+    label: (repository, number, labels, signal) =>
+      label(context, repository, number, labels, signal),
   };
 }
