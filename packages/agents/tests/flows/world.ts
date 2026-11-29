@@ -108,6 +108,8 @@ export interface World {
   readonly log: string[];
   readonly commits: CommitRequest[];
   readonly drafts: DraftRequest[];
+  readonly labeled: { readonly number: number; readonly labels: readonly string[] }[];
+  label: Result<void, ProviderError>;
   readonly prompts: string[];
   parent: unknown;
   logTail: Result<string, ProviderError>;
@@ -131,6 +133,7 @@ export function world(): World {
       checks: [{ name: 'unit', run: 'bun test' }],
       ci: 'expected',
       signOff: false,
+      labels: [],
       configuration: { checks: ['unit'] },
     },
     replies: {
@@ -197,6 +200,8 @@ export function world(): World {
     log: [],
     commits: [],
     drafts: [],
+    labeled: [],
+    label: ok(undefined),
     prompts: [],
     parent: undefined,
     logTail: ok('error: unused variable x'),
@@ -209,6 +214,7 @@ export function world(): World {
       prsPerHour: 10,
       prsPerDay: 40,
       reviewPasses: 3,
+      largeDiffLines: 200,
     },
     paces: [{ lastHour: 0, lastDay: 0, deadline: new Date('2026-01-03T03:04:05Z') }],
     now: new Date('2026-01-02T03:04:05Z'),
@@ -274,6 +280,11 @@ function forge(state: World): Forge {
       logged(state, `forge:checks:${sha === base ? 'base' : 'head'}`, nextChecks(state)),
     rerun: async (_repository, check) => logged(state, `forge:rerun:${check}`, undefined),
     ready: async () => logged(state, 'forge:ready', undefined),
+    label: async (_repository, number, labels) => {
+      state.log.push('forge:label');
+      state.labeled.push({ number, labels });
+      return state.label;
+    },
   };
 }
 

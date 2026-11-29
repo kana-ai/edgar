@@ -8,7 +8,7 @@ import type { VerifyOutcome } from './verify';
 /** The forge's CI as the body reports it: no CI, still running, or the ready decision. */
 export type CiState = { readonly kind: 'none' } | { readonly kind: 'running' } | ReadyAction;
 
-/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, and the other cards of its batch. */
+/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, and the diff lines past which the body calls it a large change, off at 0. */
 export interface BodyInput {
   readonly plan: Plan;
   readonly cardTitle: UntrustedText;
@@ -19,6 +19,7 @@ export interface BodyInput {
   readonly untested: readonly { readonly what: string; readonly why: string }[];
   readonly closes: number | null;
   readonly alsoFixes: readonly { readonly title: UntrustedText; readonly url: string }[];
+  readonly largeDiffLines: number;
 }
 
 const denied = [
@@ -189,6 +190,19 @@ function reviewLines(rounds: readonly RoundFacts[]): string[] {
 }
 
 /**
+ * Tells a reviewer the change is large when the last round's diff is over the limit; never blocks it.
+ * @param input The rounds and the limit, 0 for no notice.
+ * @param files How many paths the change touches.
+ * @returns The section's lines, or none.
+ */
+function largeLines(input: BodyInput, files: number): string[] {
+  const lines = input.rounds.at(-1)?.diffLines ?? 0;
+  if (input.largeDiffLines === 0 || lines <= input.largeDiffLines) return [];
+  const across = `${files} ${files === 1 ? 'file' : 'files'}`;
+  return ['## Large change', `${lines} lines across ${across}. Read it in parts.`, ''];
+}
+
+/**
  * The pull request's title from the plan: scrubbed, with no type prefix, cut at a word within 72 characters.
  * @param plan The plan.
  * @returns The title.
@@ -198,7 +212,7 @@ export function pullTitle(plan: Plan): string {
 }
 
 /**
- * Builds a pull request's title and body: why first, then the files changed, how it was checked, the
+ * Builds a pull request's title and body: why first, a notice when the change is large, then the files changed, how it was checked, the
  * review, what was not verified, the risk and the new tests a reviewer should read.
  * @param input The plan, the card's title, verify's outcome, the CI state, the base proof, the rounds, the untested list and the issue it closes.
  * @returns The title, at most 72 characters, and the markdown body.
@@ -218,6 +232,7 @@ export function pullText(input: BodyInput): { readonly title: string; readonly b
           ...input.alsoFixes.map((other) => `- ${code(other.title)}: ${scrub(other.url)}`),
           '',
         ]),
+    ...largeLines(input, changed.length),
     '## What changed',
     paragraphs(plan.summary),
     '',

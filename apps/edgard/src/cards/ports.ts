@@ -89,6 +89,7 @@ function limitsOf(workspace: Workspace): RunLimits {
     prsPerHour: limits.prs_per_hour,
     prsPerDay: limits.prs_per_day,
     reviewPasses: limits.review_passes,
+    largeDiffLines: limits.large_diff_lines,
   };
 }
 

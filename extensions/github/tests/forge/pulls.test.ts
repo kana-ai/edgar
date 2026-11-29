@@ -1,6 +1,6 @@
 import { Secret } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
-import { findPull, openDraft, pull, ready } from '../../src/forge/pulls';
+import { findPull, label, openDraft, pull, ready } from '../../src/forge/pulls';
 import { answer, fixture, replay } from '../fixtures/replay';
 
 const token = 'ghp_forge_token_never_logged';
@@ -129,6 +129,43 @@ describe('openDraft', () => {
       ok: false,
       error: { code: 'error_github_conflict', retry: 'permanent', vendorCode: 'custom' },
     });
+  });
+});
+
+describe('label', () => {
+  const labels = ['agent-authored', 'needs-review'];
+
+  test('adds the labels to the pull request as an issue', async () => {
+    const added = labels.map((name, index) => ({ id: index + 1, name, color: 'ededed' }));
+    const { context, sent } = contextWith([answer(200, added)]);
+    expect(await label(context, 'octo/example', 42, labels, signal)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(sent[0]).toMatchObject({ init: { method: 'POST' }, body: { labels } });
+    expect(new URL(sent[0]?.url ?? '').pathname).toBe('/repos/octo/example/issues/42/labels');
+  });
+
+  test('maps a token that may not write issues to a permanent denial', async () => {
+    const refused = {
+      message: 'Resource not accessible by integration',
+      documentation_url: 'https://docs.github.com/rest/issues/labels#add-labels-to-an-issue',
+      status: '403',
+    };
+    const { context } = contextWith([answer(403, refused)]);
+    expect(await label(context, 'octo/example', 42, labels, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_denied', retry: 'permanent', progress: 'refused' },
+    });
+  });
+
+  test('refuses a pull number that is not positive without a request', async () => {
+    const { context, sent } = contextWith([]);
+    expect(await label(context, 'octo/example', 0, labels, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_name_invalid' },
+    });
+    expect(sent).toHaveLength(0);
   });
 });
 

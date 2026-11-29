@@ -4,7 +4,7 @@ The `github` extension connects EDGAR to GitHub with a token, or as a GitHub App
 
 - a **feeder** that reads the issues of up to 25 repositories, as work items;
 - a **tracker** that writes comments, labels, status and the "seen" reaction back to an issue;
-- a **forge** that makes branches, commits and draft pull requests, reads check runs, reruns them and marks a pull request ready. It also says which commit a merged pull request merged as, and whether one commit holds another.
+- a **forge** that makes branches, commits and draft pull requests, labels them, reads check runs, reruns them and marks a pull request ready. It also says which commit a merged pull request merged as, and whether one commit holds another.
 
 ## The smallest example
 
@@ -63,15 +63,15 @@ An App acts as its own bot account, so EDGAR's comments and pull requests do not
 1. Create an App under your account or organization settings, in Developer settings, GitHub Apps, or reuse one you have. It needs no webhook and no callback URL.
 2. Give it these repository permissions:
 
-   | Permission        | Access         | Used for                                                    |
-   | ----------------- | -------------- | ----------------------------------------------------------- |
-   | Contents          | Read and write | Branches, commits, and Git fetches of private repositories. |
-   | Pull requests     | Read and write | Draft pull requests and marking them ready.                 |
-   | Issues            | Read and write | The feeder, comments, labels and the "seen" reaction.       |
-   | Checks            | Read and write | Reading check runs, and rerunning them.                     |
-   | Commit statuses   | Read           | Reading the status of a commit.                             |
-   | Metadata          | Read           | Required by GitHub for every App.                           |
-   | Dependabot alerts | Read           | Only for a mount with `feed = "dependabot"`.                |
+   | Permission        | Access         | Used for                                                                           |
+   | ----------------- | -------------- | ---------------------------------------------------------------------------------- |
+   | Contents          | Read and write | Branches, commits, and Git fetches of private repositories.                        |
+   | Pull requests     | Read and write | Draft pull requests and marking them ready.                                        |
+   | Issues            | Read and write | The feeder, comments, labels on issues and pull requests, and the "seen" reaction. |
+   | Checks            | Read and write | Reading check runs, and rerunning them.                                            |
+   | Commit statuses   | Read           | Reading the status of a commit.                                                    |
+   | Metadata          | Read           | Required by GitHub for every App.                                                  |
+   | Dependabot alerts | Read           | Only for a mount with `feed = "dependabot"`.                                       |
 
 3. Generate a private key on the App's page. GitHub downloads it as a `.pem` file.
 4. Install the App on the account that owns the repositories, for all of them or only the ones you list. The installation id is the number at the end of the installation's settings URL.
@@ -92,6 +92,7 @@ EDGAR signs a short JWT with the key, trades it for an installation token, keeps
 - The feeder visits the repositories in turn, one page per poll. It drops pull requests: only issues become work items.
 - An item's author id is the numeric GitHub user id. Add `github_id` to a grant in `[access]` so EDGAR knows the author. See [Configuration](../reference/configuration.md#access).
 - Every comment EDGAR writes carries a hidden marker, so a lost answer is read back, not posted twice. Only comments by EDGAR's own account count.
+- The forge adds the `labels` of a project's `[[repositories]]` entry to each draft pull request it opens or finds again after a crash. GitHub creates a label the repository does not have yet, so the token, or the App's Issues permission, must write issues. A refused label fails the step, which is tried again; adding a label twice changes nothing. See [Configuration](../reference/configuration.md#repositories).
 - The forge never follows a redirect.
 
 ## Dependabot alerts as work items
