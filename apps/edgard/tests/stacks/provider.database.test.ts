@@ -32,11 +32,12 @@ const everything: HostFacts = {
 };
 
 /**
- * Seeds a run of the project.
+ * Seeds a run of the project, by default one the team started.
+ * @param input The run's input, which names its trust.
  * @returns The run's id.
  */
-async function newRun(): Promise<RunId> {
-  return runId.parse(await seedRun(fresh.database, projectId));
+async function newRun(input: Readonly<Record<string, string>> = { trust: 'team' }): Promise<RunId> {
+  return runId.parse(await seedRun(fresh.database, projectId, { input }));
 }
 
 /**
@@ -272,6 +273,27 @@ describe('a stack that cannot be given', () => {
       expect(await codeOf(stacks, 'timed', run)).toBe(code);
       await stacks.release(run);
     }
+  });
+
+  test('refuses a run an outside author started, or one whose trust is unknown, before any lease or helper call', async () => {
+    const host = hostOf();
+    const stacks = stacksOf([one], host);
+    for (const input of [{ trust: 'outside' }, {}]) {
+      const run = await newRun(input);
+      expect(await codeOf(stacks, 'solo', run)).toBe('error_stack_untrusted');
+      expect(await heldLease(fresh.database, run)).toEqual(ok(undefined));
+    }
+    expect(host.log).toEqual([]);
+  });
+
+  test('answers error_stack_ports_public when the helper took a stack down for a port published beyond loopback', async () => {
+    const run = await newRun();
+    const open = stacked('open', { environment: { API_URL: 'http://127.0.0.1:{port:3000}' } });
+    const host = hostOf({ up: [65] });
+    const stacks = stacksOf([open], host);
+    expect(await codeOf(stacks, 'open', run)).toBe('error_stack_ports_public');
+    expect(host.log).toEqual(['up open 1']);
+    await stacks.release(run);
   });
 
   test('keeps a worker from starting when two slots of a pool would share a port', () => {

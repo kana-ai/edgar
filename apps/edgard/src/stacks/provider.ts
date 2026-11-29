@@ -24,13 +24,14 @@ import type { Logger } from '../process/logger';
 import {
   callHelper,
   notHealthyYet,
+  portsPublic,
   stackFailure,
   type HelperContext,
   type HelperExit,
   type StackTarget,
   type StackVerb,
 } from './helper';
-import { freeSlot, heldLease, leaseSlot } from './leases';
+import { freeSlot, heldLease, leaseSlot, teamRun } from './leases';
 import { portsProblem, stackVariables, type StackSection } from './template';
 
 /** The free disk and memory of the host, in bytes. */
@@ -103,6 +104,18 @@ function helperFailed(verb: StackVerb, target: StackTarget, exit: HelperExit): P
 }
 
 /**
+ * Names a stack the helper took down because it published a port beyond loopback.
+ * @param target The project, slot and run.
+ * @param exit How the helper exited, naming the ports.
+ * @returns `error_stack_ports_public`.
+ */
+function publicPorts(target: StackTarget, exit: HelperExit): ProviderError {
+  const ports = outputTail(exit.output, []).trim().split('\n').at(-1) ?? '';
+  const found = problem(errors, 'error_stack_ports_public', { project: target.project, ports });
+  return stackFailure(found, 'up', 'permanent', 'bad_answer');
+}
+
+/**
  * Finds the need of one more stack that the host's free room cannot meet.
  * @param project The project's name.
  * @param needs The project's `[stack.needs]`.
@@ -138,11 +151,11 @@ interface ProjectStack {
 }
 
 /**
- * Gets a run's slot: the one its stored lease holds, or, once the host has room for one more stack, the lowest free slot of the project's pool.
+ * Gets the slot of a run the team started: the one its stored lease holds, or, once the host has room for one more stack, the lowest free slot of the project's pool. A run an outside author started gets none, since its stack would run the run's code with the network the run's units lack.
  * @param context The stacks' context.
  * @param target The project and its `[stack]`.
  * @param run The run.
- * @returns The slot, `error_stack_room_short`, `error_stack_pool_full`, or the database failure.
+ * @returns The slot, `error_stack_untrusted`, `error_stack_room_short`, `error_stack_pool_full`, or the database failure.
  */
 async function slotOf(
   context: StackContext,
@@ -150,6 +163,12 @@ async function slotOf(
   run: RunId,
 ): Promise<Result<number, ProviderError>> {
   const { project, stack } = target;
+  const trusted = await teamRun(context.database, run);
+  if (!trusted.ok) return err(leaseFailed(trusted.error, 'lease'));
+  if (!trusted.value) {
+    const refused = problem(errors, 'error_stack_untrusted', { project, run });
+    return err(stackFailure(refused, 'lease', 'permanent', 'not_sent'));
+  }
   const held = await heldLease(context.database, run);
   if (!held.ok) return err(leaseFailed(held.error, 'lease'));
   if (held.value !== undefined) return ok(held.value.slot);
@@ -236,6 +255,7 @@ async function acquireStack(
   const variables = stackVariables(target.stack, slot.value);
   const up = await callHelper(context, 'up', stackTarget, variables);
   if (!up.ok) return up;
+  if (up.value.code === portsPublic) return err(publicPorts(stackTarget, up.value));
   if (up.value.code !== 0) return err(helperFailed('up', stackTarget, up.value));
   const wait = { seconds: target.stack.health_timeout_seconds, signal: request.signal };
   const healthy = await healthOf(context, stackTarget, variables, wait);

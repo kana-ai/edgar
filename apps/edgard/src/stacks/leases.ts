@@ -1,6 +1,10 @@
 import { ok, type Result, type RunId } from '@edgar/core';
 import { read, transaction, type Database, type DatabaseFailure } from '@edgar/database';
 import { sql } from 'kysely';
+import { z } from 'zod';
+
+/** The part of a run's input that says the team started it: a team member wrote its card, or a feeder that trusts its machine-written items started it. */
+const TeamRun = z.object({ trust: z.literal('team') });
 
 /** A run's lease: its project and the slot of the project's stack pool it holds. */
 export interface StackLease {
@@ -32,6 +36,22 @@ export function heldLease(
       .where('run_id', '=', run)
       .executeTakeFirst(),
   );
+}
+
+/**
+ * Says whether the team started a run, the only runs a stack may run code from.
+ * @param database The database.
+ * @param run The run.
+ * @returns True for a run whose input names team trust, false for any other run or none, or the database failure.
+ */
+export async function teamRun(
+  database: Database,
+  run: RunId,
+): Promise<Result<boolean, DatabaseFailure>> {
+  const found = await read(database, (open) =>
+    open.selectFrom('runs').select('input').where('id', '=', run).executeTakeFirst(),
+  );
+  return found.ok ? ok(TeamRun.safeParse(found.value?.input).success) : found;
 }
 
 /**

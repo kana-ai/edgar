@@ -41,6 +41,18 @@ export const errors = {
     description: 'The stack helper cannot be called with #{field}: #{reason}.',
     fix: 'Use a project name in lowercase letters, digits and dashes, a slot from 1 to 999, and a lowercase run id.',
   },
+  error_stack_untrusted: {
+    kind: 'denied',
+    description:
+      "Run #{run} of project #{project} was not started by the team, so it gets no stack: a stack runs the run's code with network access.",
+    fix: 'Run the card as a team member, or from a feeder with trust = "team", to give it a stack.',
+  },
+  error_stack_ports_public: {
+    kind: 'invalid',
+    description:
+      'The compose.yaml of project #{project} publishes a port beyond loopback, so its stack was taken down: #{ports}',
+    fix: 'Publish every port of the compose.yaml of project #{project} as "127.0.0.1:${PORT}:<container port>", and use no host network.',
+  },
   error_stack_pool_full: {
     kind: 'unavailable',
     description:

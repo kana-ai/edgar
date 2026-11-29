@@ -25,6 +25,9 @@ export type StackVerb = (typeof stackVerbs)[number];
 /** The exit code the helper's health answers with while the stack is still turning healthy. */
 export const notHealthyYet = 75;
 
+/** The exit code the helper's up answers with when it took the stack down again because a port was published beyond loopback. */
+export const portsPublic = 65;
+
 /** A run's stack: its project, the slot of the project's pool it leased, and the run. */
 export interface StackTarget {
   readonly project: string;

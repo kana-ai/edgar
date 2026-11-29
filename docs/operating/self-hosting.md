@@ -128,7 +128,15 @@ Skip this section unless a project has [`[stack]`](../reference/configuration.md
    | `WORKSPACE_ROOT`  | The workspace folder, its own real path. The helper reads `projects/<project>/compose.yaml` there. |
    | `STACK_POOL_SIZE` | The highest slot number any project's `[stack]` pool may use. The helper refuses a slot above it.  |
 
+3. **Keep stack containers away from the cloud metadata address.** A stack runs code from the run's checkout, which an agent wrote, on Docker's own network, where it can reach the internet. Session and check units reach only loopback (`IPAddressDeny=any`), but a container is not a unit. On a cloud VM, the metadata address `169.254.169.254` hands out a token for the VM's service account, so drop container traffic to it in Docker's `DOCKER-USER` chain, and keep the rule across reboots, for example with `iptables-persistent`:
+
+   ```bash
+   sudo iptables -I DOCKER-USER -d 169.254.169.254/32 -j DROP
+   ```
+
 The helper takes only a verb (`up`, `health` or `down`), a project name, a slot number and a run id, and builds every `docker compose` call itself. The compose file is always the project folder's `compose.yaml`, and the compose project is always `edgar-<project>-<slot>`. It reads the stack's variables from a file `edgard` writes in `SESSION_ROOT` at mode 600, and refuses any line that is not `NAME='value'`. Calls on one slot run one at a time. Agent sessions and checks never get Docker, and cannot call the helper: `NoNewPrivileges` stops `sudo` in their units.
+
+EDGAR gives a stack only to a run the team started (a card written by a team member, or a feeder with `trust = "team"`). A run an outside author started gets `error_stack_untrusted` and no stack. After `up`, the helper checks that every published port is bound to `127.0.0.1` and that no container uses the host's network; otherwise it takes the stack down again (`error_stack_ports_public`). Publish each port in `compose.yaml` as `"127.0.0.1:${PORT}:<container port>"`.
 
 Whoever can change `compose.yaml` can run any container as root on the host, so keep the workspace's project folders writable only by people you trust with the host.
 
