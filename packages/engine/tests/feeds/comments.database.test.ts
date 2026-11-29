@@ -12,11 +12,17 @@ import {
 import { transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
-import { answerWorkflow, reviseWorkflow } from '../../src/feeds/comments';
 import { pollFeed, type PollOptions } from '../../src/feeds/poll';
 import type { Routing } from '../../src/feeds/routes';
 import { syncFeeds } from '../../src/feeds/sync';
+import type { Workflow } from '../../src/steps/define';
 import { release, seedProject, seedRun, seedStep, testWorkflow } from '../seed';
+
+/** The workflow a revising comment starts in these tests. */
+const reviseWorkflow = 'card.revise';
+
+/** The workflow a question starts in these tests. */
+const answerWorkflow = 'card.answer';
 
 const fresh: { current?: FreshDatabase } = {};
 
@@ -39,10 +45,10 @@ afterAll(async () => {
 
 const pullUrl = 'https://forge.example.com/acme/app/pull/7';
 const threadKeys = ['author', 'body', 'commentId', 'item', 'runId', 'source', 'trust'];
-const workflows = [
+const workflows: readonly Workflow[] = [
   testWorkflow(),
-  { ...testWorkflow(), name: reviseWorkflow },
-  { ...testWorkflow(), name: answerWorkflow },
+  { ...testWorkflow(), name: reviseWorkflow, triggers: ['revise'] },
+  { ...testWorkflow(), name: answerWorkflow, triggers: ['answer'] },
 ];
 
 /**

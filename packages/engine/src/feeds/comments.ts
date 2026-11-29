@@ -11,19 +11,13 @@ import type { DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { owe } from '../delivery/owed';
-import type { Workflow } from '../steps/define';
+import type { Workflow, WorkflowTrigger } from '../steps/define';
 import { createRun, type NewRun } from '../store/runs';
 import { sendSignal } from '../store/signals';
 import { pullSignal } from './pulls';
 import { leadOf, ownerOf, type ProjectFeed, type Routing } from './routes';
 import type { FeedSettings } from './sync';
 import { commentIntake, type TrustRules } from './trust';
-
-/** The workflow a team member's comment on a ready run's pull request or card starts. */
-export const reviseWorkflow = 'card.revise';
-
-/** The workflow a question for Edgar starts: a comment that mentions it, or a chat message. */
-export const answerWorkflow = 'card.answer';
 
 /** What makes a comment a question for Edgar when its feed names nothing else. */
 export const defaultMentions: readonly string[] = ['@edgar'];
@@ -100,13 +94,24 @@ export function mentioned(text: string, words: readonly string[]): boolean {
 }
 
 /**
- * Finds a workflow this release runs.
- * @param options The workflows.
- * @param name The workflow's name.
- * @returns The workflow, or undefined when this release does not run it.
+ * Names the workflows a comment starts, whose runs a comment never revises.
+ * @param options The intake's options, with the workflows.
+ * @returns The names.
  */
-function workflowOf(options: CommentOptions, name: string): Workflow | undefined {
-  return options.workflows.find((workflow) => workflow.name === name);
+function triggeredNames(options: CommentOptions): readonly string[] {
+  return options.workflows
+    .filter((workflow) => workflow.triggers.length > 0)
+    .map((workflow) => workflow.name);
+}
+
+/**
+ * Finds the workflow a trigger starts among the ones this worker runs.
+ * @param options The intake's options, with the workflows.
+ * @param trigger The trigger: a revising comment or a question.
+ * @returns The workflow, or undefined when no workflow this worker runs starts on it.
+ */
+function workflowFor(options: CommentOptions, trigger: WorkflowTrigger): Workflow | undefined {
+  return options.workflows.find((workflow) => workflow.triggers.includes(trigger));
 }
 
 /**
@@ -114,12 +119,14 @@ function workflowOf(options: CommentOptions, name: string): Workflow | undefined
  * @param open The page's transaction.
  * @param feed The comment's feed.
  * @param comment The comment.
+ * @param triggered The workflows a comment starts, whose runs never count.
  * @returns The newest such run, or undefined.
  */
 async function revisableRun(
   open: DatabaseTransaction,
   feed: CommentFeed,
   comment: FeedComment,
+  triggered: readonly string[],
 ): Promise<Revisable | undefined> {
   const pull = sql<string>`steps.output->'pull'->>'url'`;
   const row = await open
@@ -127,7 +134,7 @@ async function revisableRun(
     .innerJoin('steps', 'steps.run_id', 'runs.id')
     .select(['runs.id', 'runs.title', 'runs.ticket'])
     .where('runs.project_id', '=', feed.project_id)
-    .where('runs.workflow', 'not in', [reviseWorkflow, answerWorkflow])
+    .$if(triggered.length > 0, (query) => query.where('runs.workflow', 'not in', triggered))
     .where(pull, 'is not', null)
     .where((where) =>
       where.or([
@@ -499,7 +506,7 @@ export async function storeComments(
       kept === undefined ? 'skipped' : await actEach(open, speakers, kept, page, options),
     );
   }
-  const workflow = workflowOf(options, reviseWorkflow);
+  const workflow = workflowFor(options, 'revise');
   for (const revision of revisions.values()) {
     const run = workflow === undefined ? undefined : reviseRun(workflow, revision, options);
     if (run === undefined) continue;
@@ -609,8 +616,9 @@ async function act(
     await link(open, [item], answered);
     return 'signalled';
   }
-  const parent = trust === 'team' ? await revisableRun(open, feed, comment) : undefined;
-  if (parent !== undefined && workflowOf(options, reviseWorkflow) !== undefined) {
+  const parent =
+    trust === 'team' ? await revisableRun(open, feed, comment, triggeredNames(options)) : undefined;
+  if (parent !== undefined && workflowFor(options, 'revise') !== undefined) {
     const revision = page.revisions.get(parent.id) ?? {
       parent,
       feed,
@@ -624,7 +632,7 @@ async function act(
     page.revisions.set(parent.id, revision);
     return 'stored';
   }
-  const workflow = workflowOf(options, answerWorkflow);
+  const workflow = workflowFor(options, 'answer');
   if (workflow === undefined || !mentioned(comment.body, feed.settings.mentions ?? defaultMentions))
     return 'stored';
   if (!(await speaksFor(open, feed, comment.on, options))) return 'stored';

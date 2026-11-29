@@ -137,6 +137,11 @@ export const errors = {
     description: 'The step name "#{step}" in #{workflow} is not lowercase words joined by dashes.',
     fix: 'Rename the step, for example "open-pull-request".',
   },
+  error_workflow_trigger_conflict: {
+    kind: 'invalid',
+    description: 'The workflows #{first} and #{second} both start on #{trigger}.',
+    fix: 'Mount one workflow for each trigger: remove one of the two, or the extension that brings it.',
+  },
   error_workflow_step_duplicate: {
     kind: 'invalid',
     description: 'The workflow #{workflow} names the step #{step} twice.',

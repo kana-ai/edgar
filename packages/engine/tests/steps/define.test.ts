@@ -4,6 +4,7 @@ import { callKey, ok, runId } from '@edgar/core';
 import { z } from 'zod';
 import { defaultRetryPolicy } from '../../src/budget/budget';
 import {
+  checkTriggers,
   defineLocalStep,
   defineRemoteStep,
   defineWaitStep,
@@ -155,5 +156,33 @@ describe('defineWorkflow', () => {
       RemoteStep<string, string>
     >();
     expectTypeOf<LookupStep<string, string>>().toExtend<RemoteStep<string, string>>();
+  });
+});
+
+describe('workflow triggers', () => {
+  test('keeps the triggers outside the fingerprint, so a run pinned before them still matches', () => {
+    const plain = defineWorkflow({ name: 'card.revise', steps: [prepare, comment] });
+    const triggered = defineWorkflow({
+      name: 'card.revise',
+      steps: [prepare, comment],
+      triggers: ['revise', 'revise'],
+    });
+    expect(triggered).toMatchObject({ ok: true, value: { triggers: ['revise'] } });
+    expect(
+      plain.ok && triggered.ok && plain.value.fingerprint === triggered.value.fingerprint,
+    ).toBe(true);
+    expect(plain).toMatchObject({ ok: true, value: { triggers: [] } });
+  });
+
+  test('refuses two workflows that start on the same trigger, and passes one each', () => {
+    const revise = defineWorkflow({ name: 'card.revise', steps: [prepare], triggers: ['revise'] });
+    const other = defineWorkflow({ name: 'team.revise', steps: [prepare], triggers: ['revise'] });
+    const answer = defineWorkflow({ name: 'card.answer', steps: [prepare], triggers: ['answer'] });
+    if (!revise.ok || !other.ok || !answer.ok) throw new Error('the test workflows did not define');
+    expect(checkTriggers([revise.value, answer.value])).toEqual(ok(undefined));
+    expect(checkTriggers([revise.value, answer.value, other.value])).toMatchObject({
+      ok: false,
+      error: { code: 'error_workflow_trigger_conflict' },
+    });
   });
 });

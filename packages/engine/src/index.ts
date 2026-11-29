@@ -49,6 +49,7 @@ export {
   defineLocalStep,
   defineRemoteStep,
   defineWaitStep,
+  checkTriggers,
   defineWorkflow,
   deriveCallKey,
   Cancel,
@@ -65,6 +66,7 @@ export {
   type StepContext,
   type WaitStep,
   type Workflow,
+  type WorkflowTrigger,
 } from './steps/define';
 export { drain, type DeliveryLease, type DrainLane, type Settlement } from './delivery/drain';
 export {
@@ -134,7 +136,7 @@ export {
 } from './scheduler/loop';
 export { builtInDelivery, builtInOwedTarget, builtInWorkflows } from './workflows/builtin';
 export { demoHoldLimitSeconds, demoSubscriber, demoWorkflow, startDemo } from './workflows/demo';
-export { answerWorkflow, defaultMentions, mentioned, reviseWorkflow } from './feeds/comments';
+export { defaultMentions, mentioned } from './feeds/comments';
 export { trackerMounts, trackerTarget } from './feeds/lanes';
 export { failureLog } from './feeds/failures';
 export { pollFeed, type PollOptions, type PollTally } from './feeds/poll';

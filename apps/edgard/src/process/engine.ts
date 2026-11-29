@@ -32,6 +32,7 @@ import {
 } from '@edgar/database';
 import { databaseURLs, workerPoolSize, type Check } from '@edgar/doctor';
 import {
+  checkTriggers,
   builtInDelivery,
   builtInWorkflows,
   deliverNotice,
@@ -457,7 +458,10 @@ function workflowsOf(
     logger: context.logger,
     registryProxyUrl: sessions.registryProxyUrl,
   });
-  return cards.ok ? ok([...builtIn, ...cards.value]) : cards;
+  if (!cards.ok) return cards;
+  const workflows = [...builtIn, ...cards.value];
+  const triggers = checkTriggers(workflows);
+  return triggers.ok ? ok(workflows) : triggers;
 }
 
 /**

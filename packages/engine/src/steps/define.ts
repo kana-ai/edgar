@@ -151,10 +151,14 @@ export type Step<I, O> =
   | AgentStep<I, O>
   | WaitStep<I, O>;
 
-/** A checked workflow with the fingerprint that pins runs to its shape. */
+/** What starts a workflow besides a feed or a retry: a team member's comment on a ready run's pull request or card (`revise`), or a question for Edgar (`answer`). */
+export type WorkflowTrigger = 'revise' | 'answer';
+
+/** A checked workflow with the triggers that start it and the fingerprint that pins runs to its shape; the triggers are not part of the shape. */
 export interface Workflow {
   readonly name: string;
   readonly steps: readonly Step<unknown, unknown>[];
+  readonly triggers: readonly WorkflowTrigger[];
   readonly fingerprint: string;
 }
 
@@ -332,12 +336,13 @@ function checkJumps(
 
 /**
  * Checks a workflow once at startup, so a bad definition is refused before any run starts.
- * @param definition The stable workflow name and its ordered steps.
+ * @param definition The stable workflow name, its ordered steps and the triggers that start it, none by default.
  * @returns The frozen workflow with its fingerprint, or the first problem.
  */
 export function defineWorkflow(definition: {
   readonly name: string;
   readonly steps: readonly Step<unknown, unknown>[];
+  readonly triggers?: readonly WorkflowTrigger[];
 }): Result<Workflow, Problem> {
   const { name, steps } = definition;
   if (!workflowName.test(name))
@@ -362,7 +367,31 @@ export function defineWorkflow(definition: {
     Object.freeze({
       name,
       steps: Object.freeze([...steps]),
+      triggers: Object.freeze([...new Set(definition.triggers ?? [])]),
       fingerprint: workflowFingerprint(steps),
     }),
   );
+}
+
+/**
+ * Checks that no two workflows a worker runs claim the same trigger, so a comment always starts one known workflow.
+ * @param workflows The workflows the worker runs.
+ * @returns Nothing, or error_workflow_trigger_conflict naming the trigger and both workflows.
+ */
+export function checkTriggers(workflows: readonly Workflow[]): Result<void, Problem> {
+  const owners = new Map<WorkflowTrigger, string>();
+  for (const workflow of workflows)
+    for (const trigger of workflow.triggers) {
+      const owner = owners.get(trigger);
+      if (owner !== undefined)
+        return err(
+          problem(errors, 'error_workflow_trigger_conflict', {
+            trigger,
+            first: owner,
+            second: workflow.name,
+          }),
+        );
+      owners.set(trigger, workflow.name);
+    }
+  return ok(undefined);
 }
