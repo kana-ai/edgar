@@ -6,7 +6,7 @@ import {
   type DatabaseFailure,
   type DatabaseTransaction,
 } from '@edgar/database';
-import { sql } from 'kysely';
+import { sql, type RawBuilder } from 'kysely';
 import { tellEnded } from '../delivery/endings';
 import { errors } from '../error';
 import type { StepKind, StepStatus } from '../machine/step';
@@ -138,7 +138,38 @@ async function adoptOne(
 }
 
 /**
- * Finds runs a deploy stranded, pending, waiting or parked under a workflow this release runs but with an older fingerprint, and adopts each one into the current definition or fails it with a plain reason; safe to run from many workers at once, each run in its own transaction.
+ * Keeps the runs whose fingerprint this release or an older one set: the release that created the run, or the one that last adopted it. Releases are ordered by when their first worker started, so a worker never takes back a run a newer release created or adopted during a rolling update, and leaves a run of a release it has never seen alone; a newer release with no worker that is running and beat in the last 10 minutes is gone, as after a rollback, and its runs are adopted.
+ * @param release This worker's release.
+ * @returns The condition on `runs`.
+ */
+function setByThisOrOlder(release: string): RawBuilder<boolean> {
+  return sql<boolean>`(
+    WITH setter AS (
+      SELECT coalesce(
+        (SELECT e.release FROM step_events e
+          WHERE e.run_id = runs.id AND e.type = 'run_resumed'
+            AND e.data->'adopted'->>'to' = runs.workflow_fingerprint
+          ORDER BY e.n DESC LIMIT 1),
+        runs.release
+      ) AS release
+    )
+    SELECT setter.release = ${release}
+      OR (SELECT min(w.started_at) FROM workers w WHERE w.release = setter.release)
+        < (SELECT min(w.started_at) FROM workers w WHERE w.release = ${release})
+      OR (
+        EXISTS (SELECT 1 FROM workers w WHERE w.release = setter.release)
+        AND NOT EXISTS (
+          SELECT 1 FROM workers w
+          WHERE w.release = setter.release AND w.stopped_at IS NULL
+            AND w.heartbeat_at > now() - interval '10 minutes'
+        )
+      )
+    FROM setter
+  )`;
+}
+
+/**
+ * Finds runs a deploy stranded, pending, waiting or parked under a workflow this release runs but with a fingerprint this release or an older one set, and adopts each one into the current definition or fails it with a plain reason; safe to run from many workers at once, each run in its own transaction.
  * @param database The typed database.
  * @param options The release writing and the workflows it runs.
  * @returns How many runs were adopted and failed, or the database failure that stopped the pass.
@@ -164,6 +195,7 @@ export async function adoptRuns(
         .where(
           sql<boolean>`(workflow, workflow_fingerprint) NOT IN (SELECT * FROM unnest(${names}::text[], ${fingerprints}::text[]))`,
         )
+        .where(setByThisOrOlder(options.release))
         .where('id', '>', from)
         .orderBy('id')
         .limit(page)
