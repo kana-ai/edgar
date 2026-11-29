@@ -33,8 +33,9 @@ export interface IncidentPage {
 /** The shape of UptimeRobot's opaque cursor. */
 export const cursorShape = /^[A-Za-z0-9_-]{1,512}$/;
 
+/** A page of the incident list; UptimeRobot leaves `nextLink` out on the last page, or sends it as null. */
 const Listed = z.object({
-  nextLink: z.string().max(4096).nullable(),
+  nextLink: z.string().max(4096).nullable().optional(),
   data: z.array(z.unknown()).max(pageLimit),
 });
 
@@ -78,7 +79,7 @@ export async function readPage(
   return ok({
     incidents,
     unreadable: parsed.length - incidents.length,
-    next: cursorOf(listed.data.nextLink),
+    next: cursorOf(listed.data.nextLink ?? null),
     bytes: answer.value.bytes,
   });
 }

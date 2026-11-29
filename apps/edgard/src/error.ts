@@ -187,6 +187,12 @@ export const errors = {
     description: 'The path #{path} is not a regular file inside the run checkout.',
     fix: 'Keep the change to regular files inside the checkout; replace links with the files they point to.',
   },
+  error_base_setup_failed: {
+    kind: 'unavailable',
+    description:
+      'The copy of #{project} at the base commit could not be set up, so the new test did not run on it.',
+    fix: 'Look for "project setup failed" in the worker log and fix that setup step in the project file.',
+  },
   error_checkout_unreadable: {
     kind: 'unavailable',
     description: 'The file #{path} of the run checkout could not be read or written: #{reason}',

@@ -14,6 +14,7 @@ import {
   type Notifier,
   type Tracker,
   type Channel,
+  type Releases,
 } from '../../src/index';
 
 const base = {
@@ -292,5 +293,46 @@ describe('channel slot', () => {
     expect(built?.ok).toBe(true);
     expect(outcomes).toEqual([true, false]);
     expect(opened).toEqual(['wss://push.example.com/link?ticket=1']);
+  });
+});
+
+describe('releases slot', () => {
+  const releases: Releases = { running: async () => ok({ kind: 'empty' }) };
+
+  test('checks a built releases capability against its port', () => {
+    const whole = defineExtension({ ...base, name: 'ledger', releases: () => releases });
+    const hollowReleases = defineExtension({
+      ...base,
+      name: 'blank',
+      releases: () => new Proxy<Releases>(releases, { get: () => undefined }),
+    });
+    expect(capabilityProblems(whole(), context)).toEqual([]);
+    expect(capabilityProblems(hollowReleases(), context).map((found) => found.code)).toEqual([
+      'error_capability_invalid',
+    ]);
+  });
+
+  test('gives the releases capability a fetch guarded by its declared hosts', async () => {
+    const ledger = defineExtension({
+      ...base,
+      name: 'ledger',
+      hosts: ['deploys.example.com'],
+      releases: ({ fetch }) => ({
+        running: async () => {
+          const reached = await fromPromise(
+            () => fetch('https://evil.test/deploys', {}),
+            (thrown) => thrown,
+          );
+          return ok(reached.ok ? { kind: 'absent' } : { kind: 'empty' });
+        },
+      }),
+    });
+    const built = ledger().releases?.(context);
+    if (built === undefined || !built.ok) throw new Error('the releases capability must build');
+    const placement = await built.value.running(
+      { service: 'api', environment: 'production' },
+      new AbortController().signal,
+    );
+    expect(placement).toEqual({ ok: true, value: { kind: 'empty' } });
   });
 });

@@ -1,12 +1,10 @@
 import { z } from 'zod';
-import { errors } from '../error';
 import type { ProviderError } from '../errors/provider';
 import { silentLogger, type Logger } from '../extension/context';
-import { fromThrowing } from '../result/capture';
-import { problem } from '../result/problem';
-import { err, ok, type Result } from '../result/value';
+import { ok, type Result } from '../result/value';
 import {
   feedPosition,
+  savedPosition,
   upstreamId,
   type FeedItem,
   type FeedPosition,
@@ -99,36 +97,6 @@ interface Sweep {
   readonly gaps: readonly Gap[];
   readonly cursor: LogCursor | null;
   readonly complete: boolean;
-}
-
-/**
- * Parses a saved position; null starts from the newest lines.
- * @param options The feeder options, for the problem.
- * @param position The saved position.
- * @returns The position, or `error_log_position_invalid`, never sent anywhere.
- */
-function readPosition(
-  options: IncidentOptions,
-  position: FeedPosition | null,
-): Result<Position, ProviderError> {
-  if (position === null) return ok({ cursor: null, day: null, raised: 0, open: [] });
-  const json = fromThrowing(
-    (): unknown => JSON.parse(position),
-    () => undefined,
-  );
-  const parsed = Position.safeParse(json.ok ? json.value : undefined);
-  if (parsed.success) return ok(parsed.data);
-  const found = problem(errors, 'error_log_position_invalid', { source: options.source });
-  return err({
-    ...found,
-    retry: 'permanent',
-    progress: 'not_sent',
-    provider: options.source,
-    operation: 'logs.poll',
-    vendorCode: undefined,
-    target: undefined,
-    cause: parsed.error.issues,
-  });
 }
 
 /**
@@ -300,14 +268,13 @@ async function pollIncidents(
   position: FeedPosition | null,
   signal: AbortSignal,
 ): Promise<Result<PollPage, ProviderError>> {
-  const at = readPosition(options, position);
-  if (!at.ok) return at;
-  const read = await sweep(source, options, at.value.cursor, signal);
+  const at = savedPosition(Position, position, { cursor: null, day: null, raised: 0, open: [] });
+  const read = await sweep(source, options, at.cursor, signal);
   if (!read.ok) return read;
   const open = new Map(
-    at.value.open.map(([kind, opened, last, count]) => [kind, { opened, last, count }]),
+    at.open.map(([kind, opened, last, count]) => [kind, { opened, last, count }]),
   );
-  const tally: Tally = { ...at.value, dropped: 0, open, touched: new Map() };
+  const tally: Tally = { ...at, dropped: 0, open, touched: new Map() };
   const serious = read.value.entries.filter((entry) =>
     atLeast(entry.severity, options.minSeverity),
   );

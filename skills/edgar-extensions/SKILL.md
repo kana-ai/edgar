@@ -37,7 +37,7 @@ extensions/<name>/
     index.ts          defineExtension and the public exports
     error.ts          the error catalog, codes error_<name>_*
     client/           mapping.ts and the transport (rest.ts or graphql.ts)
-    <slot folders>    such as feeder/, tracker/, forge/, notifier/, channel/, logs/
+    <slot folders>    such as feeder/, tracker/, forge/, notifier/, channel/, logs/, releases/
   tests/              mirrors src/, with fixtures/
 ```
 
@@ -87,20 +87,22 @@ Every port method takes an `AbortSignal` and returns a `Result` whose error is a
 
 **feeder** (`packages/core/src/sources/feeder.ts`): `poll(position, signal)` returns one `PollPage`: `items`, the `next` position, and `complete` when caught up.
 
-- The position is opaque, at most 16384 characters, written and read only by this extension. A position that does not parse is a catalog problem such as `error_github_position_invalid`, not a crash.
-- Each `FeedItem` has a stable `upstreamId`, a `version` that changes when the item changes, the `author` by a stable id (and email only when the vendor verifies it), `title` and `body` through `untrusted()`, `labels`, `url` and `state`. When several projects read one mount, the engine routes each item to one project by its `labels` and text (`packages/engine/src/feeds/routes.ts`), so keep labels as the vendor names them.
+- The position is opaque, at most 16384 characters, written and read only by this extension. Read it with `savedPosition(schema, position, fresh)` from `@edgar/core`: a position that does not parse starts the feed over like a fresh one (a null position), never an error and never a crash.
+- Each `FeedItem` has a stable `upstreamId`, a `version` that changes when the item changes, the `author` by a stable id (and email only when the vendor verifies it), `title` and `body` through `untrusted()`, `labels`, `url` and `state`. When several projects read one mount, the engine polls it once per interval and routes each item to one project by its `labels` and text (`packages/engine/src/feeds/routes.ts`), so keep labels as the vendor names them.
 - A `FeedComment` sets `adopt` when it asks EDGAR's own account to take a card not yet assigned to it. The engine then owes an `assignee` write to the same mount, for a team member's comment only.
 - A log source becomes a feeder through `incidentFeeder` (`packages/core/src/logs/incidents.ts`), as Docker and Google Cloud Logging do.
 
 **tracker** (`sources/tracker.ts`): `write(owed, signal)` sets one slot (`comment:<name>`, `status`, `labels`, `reaction:seen` or `assignee`, whose desired value `self` means EDGAR's own account) to its desired value and returns the `remoteId`. A `status` from a feeder's `statuses` is a JSON object `{"state": ..., "ahead": [...]}`: move the card to `state` only when it is not completed, canceled, already there or in an `ahead` state, as `extensions/linear/src/issues/write.ts` does. `find(owed, signal)` answers `present` or `absent` for a write whose answer was lost. A comment carries `marker(owed.operationId)`, and `find` counts only markers on comments written by EDGAR's own account.
 
-**forge** (`sources/forge.ts`): `head`, `branch`, `commit`, `pull`, `findPull`, `openDraft`, `checks`, `rerun` and `ready`. A branch that already points at the commit is success; a commit refuses a moved head as a conflict; a pull request is merged only when the forge says so; `openDraft` always opens a draft; a check with no conclusion is `pending` and one the forge could not report is `unavailable`, never `passed`. There is no merge method.
+**forge** (`sources/forge.ts`): `head`, `branch`, `commit`, `pull`, `findPull`, `openDraft`, `checks`, `rerun` and `ready`, and optionally `log` and `contains`. A branch that already points at the commit is success; a commit refuses a moved head as a conflict; a pull request is merged only when the forge says so, and only then carries its `mergeCommit`; `contains` says whether a commit holds another, itself included; `openDraft` always opens a draft; a check with no conclusion is `pending` and one the forge could not report is `unavailable`, never `passed`. There is no merge method.
 
 **notifier** (`sources/notifier.ts`): `post(delivery, signal)` posts one `Notice` and returns its `thread`; `find(delivery, signal)` returns the thread, or `absent`, counting only EDGAR's own posts that carry the operation id. Handle every `Notice` kind with an exhaustive switch.
 
 **channel** (`sources/chat.ts`): `listen(handler, signal)` hears answers, approvals and messages until the signal aborts, reconnects by itself, and ends early only on a failure a retry cannot fix. The handler must not reject. Free text is `UntrustedText`, and each `ChatActor` carries `trust`.
 
 **logs** (`packages/core/src/logs/entry.ts`): `read(query)` returns a `LogPage`: `entries`, a `cursor` (opaque, at most 1024 characters), `gaps`, `bytes` and `complete`. Honour `limit`, `maxBytes` and the signal; never take more than `readBytes` in one read; report every skipped part as a `Gap` with a `GapReason`. Entry text is `UntrustedText`.
+
+**releases** (`sources/releases.ts`): `running(target, signal)` answers what a service runs in one environment: `placed` with each fleet's `commit` and `deployedAt`, `empty` when the provider knows the service but nothing runs there, or `absent` when it does not know it. A provider that cannot tell returns a failure, never `empty`, so EDGAR never takes "cannot tell" for "not deployed".
 
 **authentication**: a function from request headers to `Result<VerifiedIdentity, Problem>`. Declare its `hosts`; with none it keeps the host's unguarded fetcher.
 
@@ -156,8 +158,7 @@ body: issue.body,
 A position:
 
 ```ts
-const position = Position.safeParse(JSON.parse(raw));
-if (!position.success) return err(notSent(problem(errors, 'error_github_position_invalid'), call));
+const at = savedPosition(Position, position, { turn: 0, repos: [] });
 ```
 
 ```ts

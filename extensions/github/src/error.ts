@@ -79,11 +79,6 @@ export const errors = {
       'GitHub answered #{operation} with status #{status}, which Edgar does not classify.',
     fix: 'Report it with the logged cause so the mapping table can learn it.',
   },
-  error_github_position_invalid: {
-    kind: 'invalid',
-    description: 'The saved GitHub feed position cannot be read.',
-    fix: 'Reset the feed cursor; the next poll starts the sweep over.',
-  },
   error_github_target_invalid: {
     kind: 'invalid',
     description: '#{target} does not name a GitHub issue as owner/name#number.',

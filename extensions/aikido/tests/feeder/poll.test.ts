@@ -258,12 +258,15 @@ describe('aikidoFeeder', () => {
     });
   });
 
-  test('refuses a position it did not write without calling Aikido', async () => {
-    const { result, queries } = await poll([], '{"open":"all"}');
-    expect(result).toMatchObject({
-      ok: false,
-      error: { code: 'error_aikido_position_invalid', progress: 'not_sent' },
-    });
-    expect(queries).toHaveLength(0);
+  test('starts over from a position it did not write as from no position', async () => {
+    const seen = ({ result, queries }: Awaited<ReturnType<typeof poll>>) =>
+      JSON.stringify([result, queries.map((query) => query.split('?')[0])]).replaceAll(
+        /data-[0-9a-f]{32}/g,
+        'fence',
+      );
+    const fresh = await poll([[issue()]]);
+    const unread = await poll([[issue()]], '{"open":"all"}');
+    expect(fresh.result.ok).toBe(true);
+    expect(seen(unread)).toBe(seen(fresh));
   });
 });

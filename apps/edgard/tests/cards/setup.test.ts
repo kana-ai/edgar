@@ -85,9 +85,9 @@ function contextWith(
 const signal = new AbortController().signal;
 
 describe('setupOf', () => {
-  test("runs each setup step in a unit with the slot read-only and the project's cache writable", async () => {
+  test("runs each setup step in a unit with the slot read-only and the project's cache writable, and says the checkout is ready", async () => {
     const { context, asked } = contextWith([]);
-    await setupOf(context, [web])(slot, 'web', signal);
+    expect(await setupOf(context, [web])(slot, 'web', signal)).toBe(true);
     const cache = join(root, 'projects', 'web');
     expect((await stat(cache)).isDirectory()).toBe(true);
     expect(asked.log).toEqual([
@@ -99,9 +99,9 @@ describe('setupOf', () => {
     expect(asked.files[0]).toContain('GOMODCACHE="/srv/cache/go/mod"');
   });
 
-  test('logs a failed step with the end of its output and goes on to the next', async () => {
+  test('logs a failed step with the end of its output, goes on to the next, and says the checkout is not ready', async () => {
     const { context, asked } = contextWith([2]);
-    await setupOf(context, [web])(slot, 'web', signal);
+    expect(await setupOf(context, [web])(slot, 'web', signal)).toBe(false);
     expect(asked.log).toHaveLength(2);
     expect(asked.logged).toEqual([
       'warn project setup failed {"project":"web","step":"lancedb","code":2,"output":"error: linker cc not found"}',
@@ -109,25 +109,25 @@ describe('setupOf', () => {
     ]);
   });
 
-  test('logs a step the launcher refuses, and runs nothing once the signal fired', async () => {
+  test('logs a step the launcher refuses, and runs nothing once the signal fired; neither checkout is ready', async () => {
     const refused = contextWith([64, 0]);
-    await setupOf(refused.context, [web])(slot, 'web', signal);
+    expect(await setupOf(refused.context, [web])(slot, 'web', signal)).toBe(false);
     expect(refused.asked.logged[0]).toBe(
       'warn project setup failed {"project":"web","step":"lancedb","reason":"error_check_refused"}',
     );
     const stopped = contextWith([]);
     const controller = new AbortController();
     controller.abort();
-    await setupOf(stopped.context, [web])(slot, 'web', controller.signal);
+    expect(await setupOf(stopped.context, [web])(slot, 'web', controller.signal)).toBe(false);
     expect(stopped.asked.log).toEqual([]);
   });
 
-  test('runs nothing for a project with no setup steps, and skips them with no cache folder', async () => {
+  test('runs nothing for a project with no setup steps, which is ready, and skips them with no cache folder, which is not', async () => {
     const plain = contextWith([]);
-    await setupOf(plain.context, [web])(slot, 'api', signal);
+    expect(await setupOf(plain.context, [web])(slot, 'api', signal)).toBe(true);
     expect(plain.asked.log).toEqual([]);
     const uncached = contextWith([], false);
-    await setupOf(uncached.context, [web])(slot, 'web', signal);
+    expect(await setupOf(uncached.context, [web])(slot, 'web', signal)).toBe(false);
     expect(uncached.asked.log).toEqual([]);
     expect(uncached.asked.logged).toEqual([
       'warn project setup skipped {"project":"web","reason":"no cache folder is set"}',
@@ -136,7 +136,7 @@ describe('setupOf', () => {
 });
 
 describe('prepareOf', () => {
-  test('readies the toolchains before it runs the setup steps', async () => {
+  test('readies the toolchains before it runs the setup steps, and says what the setup said', async () => {
     const order: string[] = [];
     const prepare = prepareOf(
       async (path) => {
@@ -145,9 +145,10 @@ describe('prepareOf', () => {
       },
       async (path, project) => {
         order.push(`setup ${path} ${project}`);
+        return false;
       },
     );
-    await prepare(slot, 'web', signal);
+    expect(await prepare(slot, 'web', signal)).toBe(false);
     expect(order).toEqual([`toolchains ${slot}`, `setup ${slot} web`]);
   });
 });

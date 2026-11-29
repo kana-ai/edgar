@@ -25,6 +25,7 @@ const capabilities = [
   'notifier',
   'channel',
   'logs',
+  'releases',
   'tools',
   'routes',
   'skills',

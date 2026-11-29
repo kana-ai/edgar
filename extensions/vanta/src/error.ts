@@ -53,9 +53,4 @@ export const errors = {
       'Vanta answered #{operation} with status #{status} and code #{code}, which Edgar does not classify.',
     fix: 'Report it with the logged cause so the mapping table can learn it.',
   },
-  error_vanta_position_invalid: {
-    kind: 'invalid',
-    description: 'The saved Vanta feed position cannot be read.',
-    fix: 'Reset the feed cursor; the next poll starts a new sweep of the tests.',
-  },
 } as const satisfies ErrorCatalog;

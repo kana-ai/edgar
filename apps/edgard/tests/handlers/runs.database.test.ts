@@ -162,7 +162,7 @@ describe('runsList', () => {
 
   test('never lists a run a Chat message started, nor counts it, yet reads it by id', async () => {
     const chats = await seedProject(database, 'chat');
-    const about = { ticket: 'acme/sym-go-workers#20' };
+    const about = { ticket: 'acme/web#20' };
     const card = await seedRun(database, chats, { ...about, created_at: at(40) });
     const answer = { ...about, workflow: 'card.answer' };
     const comment = await seedRun(database, chats, {

@@ -1,9 +1,8 @@
 import {
   err,
   feedPosition,
-  fromThrowing,
   ok,
-  problem,
+  savedPosition,
   type FeedPosition,
   type Feeder,
   type Placement,
@@ -12,9 +11,8 @@ import {
   type Result,
 } from '@edgar/core';
 import { z } from 'zod';
-import { badAnswer, notSent, type Call } from '../client/mapping';
+import { badAnswer, type Call } from '../client/mapping';
 import type { Session } from '../client/token';
-import { errors } from '../error';
 import { closedItem, Issue, meets, openItem, type Severity } from './item';
 
 /** What the Aikido feeder is built from: its session, the web address of the account's region, the clock, and, when the mount sets them, how places route, the least severity kept and the most new groups raised in one poll. */
@@ -52,22 +50,6 @@ const call: Call = { operation: 'issues.export', target: undefined };
 interface Open {
   readonly issues: readonly Issue[];
   readonly whole: boolean;
-}
-
-/**
- * Parses a saved position: the open issue groups the last poll saw.
- * @param position The saved position; null starts with none.
- * @returns The position, or `error_aikido_position_invalid`, never sent.
- */
-function readPosition(position: FeedPosition | null): Result<Position, ProviderError> {
-  if (position === null) return ok({ open: [] });
-  const json = fromThrowing(
-    (): unknown => JSON.parse(position),
-    () => undefined,
-  );
-  const parsed = Position.safeParse(json.ok ? json.value : undefined);
-  if (parsed.success) return ok(parsed.data);
-  return err(notSent(problem(errors, 'error_aikido_position_invalid'), call, parsed.error.issues));
 }
 
 /**
@@ -154,22 +136,21 @@ async function pollOpen(
   position: FeedPosition | null,
   signal: AbortSignal,
 ): Promise<Result<PollPage, ProviderError>> {
-  const at = readPosition(position);
-  if (!at.ok) return at;
+  const at = savedPosition(Position, position, { open: [] });
   const read = await readOpen(context, signal);
   if (!read.ok) return read;
   const { whole } = read.value;
   const floor = context.minSeverity ?? 'low';
   const groups = groupsOf(read.value.issues.filter((issue) => meets(issue, floor)));
-  const gone = whole ? at.value.open.filter((id) => !groups.has(id)) : [];
-  const raised = raisedOf(groups, at.value.open, context.maxPerPoll);
+  const gone = whole ? at.open.filter((id) => !groups.has(id)) : [];
+  const raised = raisedOf(groups, at.open, context.maxPerPoll);
   const seen = new Date(context.now()).toISOString();
   const placement = context.placement ?? { places: {} };
   const items = [
     ...[...raised].map(([id, issues]) => openItem(id, issues, context.app, placement)),
     ...gone.map((id) => closedItem(id, seen, context.app)),
   ];
-  const kept = whole ? [] : at.value.open;
+  const kept = whole ? [] : at.open;
   const open = [...new Set([...kept, ...raised.keys()])].slice(0, trackedLimit);
   return ok({ items, next: feedPosition.parse(JSON.stringify({ open })), complete: true });
 }

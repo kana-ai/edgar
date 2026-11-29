@@ -121,7 +121,7 @@ async function failedRuns(
       sql<boolean>`(${bounds.until}::timestamptz IS NULL OR r.finished_at < ${bounds.until}::timestamptz)`,
     )
     .where(
-      sql<boolean>`NOT EXISTS (SELECT 1 FROM feed_items i JOIN feeds f ON f.id = i.feed_id WHERE f.extension = ${mountId} AND f.project_id = r.project_id AND i.upstream_id = r.ticket)`,
+      sql<boolean>`NOT EXISTS (SELECT 1 FROM feed_items i JOIN feeds f ON f.id = i.feed_id WHERE f.extension = ${mountId} AND i.upstream_id = r.ticket)`,
     )
     .orderBy('r.finished_at')
     .orderBy('r.id')

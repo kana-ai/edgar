@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { feedPosition, upstreamId } from '../../src/sources/feeder';
+import { z } from 'zod';
+import { feedPosition, savedPosition, upstreamId } from '../../src/sources/feeder';
 import { operationId } from '../../src/sources/tracker';
 
 describe('source values', () => {
@@ -13,6 +14,19 @@ describe('source values', () => {
       feedPosition.safeParse('x'.repeat(16_384)).success,
       feedPosition.safeParse('x'.repeat(16_385)).success,
     ]).toEqual([true, false]);
+  });
+
+  it('reads a saved position, and starts fresh from one that is missing, not JSON or refused', () => {
+    const Position = z.strictObject({ page: z.int() });
+    const fresh = { page: 0 };
+    const read = (text: string | null) =>
+      savedPosition(Position, text === null ? null : feedPosition.parse(text), fresh);
+    expect([read(null), read('not json'), read('{"page":"one"}'), read('{"page":3}')]).toEqual([
+      fresh,
+      fresh,
+      fresh,
+      { page: 3 },
+    ]);
   });
 
   it('derives the same operation id for the same row and version, and another for the next version', () => {

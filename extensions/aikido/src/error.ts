@@ -53,9 +53,4 @@ export const errors = {
       'Aikido answered #{operation} with status #{status} and code #{code}, which Edgar does not classify.',
     fix: 'Report it with the logged cause so the mapping table can learn it.',
   },
-  error_aikido_position_invalid: {
-    kind: 'invalid',
-    description: 'The saved Aikido feed position cannot be read.',
-    fix: 'Reset the feed cursor; the next poll reads the open issues again.',
-  },
 } as const satisfies ErrorCatalog;

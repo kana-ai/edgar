@@ -172,7 +172,7 @@ Each item of a shared mount starts one run, in one project, by these rules in or
 
 The `github` Dependabot feeder labels each alert `svc:<repository name>`, and `aikido` and `vanta` label each finding with the project of each place it names, so give a project the names its repositories, images or resources go by as aliases.
 
-A card stays with the project that first ran it, even when a later edit names another. Comments act in one project too: a mention or a request to take the card counts in the project that ran the card, or else in the default project, or else the first project that reads the mount. Routing reads only what the item carries, so it works for any feeder whose items have labels and text. Each project still polls the shared mount on its own, so a mount three projects read costs three times the requests; raise `poll_seconds` when the vendor limits them.
+A card stays with the project that first ran it, even when a later edit names another. Comments act in one project too: a mention or a request to take the card counts in the project that ran the card, or else in the default project, or else the first project that reads the mount. Routing reads only what the item carries, so it works for any feeder whose items have labels and text. A shared mount is polled once per interval, by the feed of its lead project (the default project when it reads the mount, else the first), and each item is stored once. The run an item starts still takes the trust, `workflow`, `tracker` and `mentions` of the `[[feeders]]` entry of the project it routes to, so `poll_seconds` is the lead project's.
 
 ## projects/<name>/edgar.toml
 
@@ -283,7 +283,7 @@ At most 10. Shell commands that build what the checks need and the repository do
 
 A setup step runs like a check: in its own session unit, as an agent pool user, for at most an hour, with no model token, and with network only to the package registries (Go, npm, PyPI and crates.io). It differs in what it may write: the checkout is read-only, and the one folder it may write is the project's cache, `<EDGAR_CACHE_ROOT>/projects/<name>`, given as `EDGAR_PROJECT_CACHE`. The project's checks and agent sessions get the same variable and only read that folder. Setup steps need `EDGAR_CACHE_ROOT`; without it `edgard` logs `project setup skipped` and runs none.
 
-Caching is the command's own job: key what it builds by what it is built from, such as a dependency's commit, and exit at once when that is already there. A setup step that fails is logged as `project setup failed` with the end of its output, and the run goes on; the check that needs what it builds then fails and says why. See [Self-hosting](../operating/self-hosting.md#private-go-modules-and-native-libraries) for a worked example.
+Caching is the command's own job: key what it builds by what it is built from, such as a dependency's commit, and exit at once when that is already there. A setup step that fails is logged as `project setup failed` with the end of its output, and the run goes on; the check that needs what it builds then fails and says why. On the copy of the base commit, a setup that did not finish runs no test, so the proof on base says the test could not run rather than proving the fix. See [Self-hosting](../operating/self-hosting.md#private-go-modules-and-native-libraries) for a worked example.
 
 ### [[checks]]
 

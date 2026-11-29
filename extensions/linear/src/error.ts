@@ -48,11 +48,6 @@ export const errors = {
       'Linear answered #{operation} with status #{status} and code #{code}, which Edgar does not classify.',
     fix: 'Report it with the logged cause so the mapping table can learn it.',
   },
-  error_linear_position_invalid: {
-    kind: 'invalid',
-    description: 'The saved Linear feed position cannot be read.',
-    fix: 'Reset the feed cursor; the next poll starts the sweep over.',
-  },
   error_linear_state_unknown: {
     kind: 'invalid',
     description: 'The Linear team of #{target} has no state named #{state}.',

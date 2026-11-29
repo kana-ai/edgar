@@ -19,7 +19,7 @@ export interface CommitRequest {
   readonly files: readonly CommitFile[];
 }
 
-/** A pull request as the forge reports it. */
+/** A pull request as the forge reports it; `mergeCommit` is the commit a merge put on the base branch, set only once the forge says it was merged. */
 export interface PullRequest {
   readonly number: number;
   readonly url: string;
@@ -27,6 +27,7 @@ export interface PullRequest {
   readonly headSha: string;
   readonly draft: boolean;
   readonly state: 'open' | 'closed' | 'merged';
+  readonly mergeCommit?: string;
 }
 
 /** What Edgar asks the forge to open: always a draft, from a branch Edgar pushed, into the base branch. */
@@ -100,6 +101,13 @@ export interface Forge {
     check: string,
     signal: AbortSignal,
   ) => Promise<Result<string, ProviderError>>;
+  /** Whether `commit` holds `ancestor`, as itself or a descendant; optional, since not every forge can compare commits. */
+  readonly contains?: (
+    repository: RepositoryName,
+    ancestor: string,
+    commit: string,
+    signal: AbortSignal,
+  ) => Promise<Result<boolean, ProviderError>>;
   /** Marks a draft ready for review; a pull request already ready is success. */
   readonly ready: (
     repository: RepositoryName,

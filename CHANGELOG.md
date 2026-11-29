@@ -8,7 +8,9 @@ No release has been published yet. This is what exists in the code today.
 
 ### Fixed
 
+- A feeder mount several projects share is read once per interval and each item is stored once, by the lead project's feed, then routed to one project, instead of being polled and stored by every project. A vendor that keeps one live token per application, such as Vanta, no longer refuses the extra sign-ins.
 - Retrying a run from a stage it first entered by a jump (for example a run a person stopped, whose last stage holds only its end step) is refused with `error_run_stage_unreached`, instead of starting a run that fails at once because the stage's first step gets the wrong input.
+- A feeder whose saved position it cannot read, such as a Dependabot alerts feed that inherited the position of an earlier issues feed of the same name, starts the feed over as a new feed does, instead of failing every poll with a `position_invalid` problem.
 
 ### Added
 

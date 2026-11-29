@@ -321,12 +321,19 @@ describe('vantaFeeder', () => {
     });
   });
 
-  test('refuses a position it did not write without calling Vanta', async () => {
-    const { result, queries } = await poll([], { since: 'yesterday', started: null, cursor: null });
-    expect(result).toMatchObject({
-      ok: false,
-      error: { code: 'error_vanta_position_invalid', progress: 'not_sent' },
+  test('starts over from a position it did not write as from no position', async () => {
+    const seen = ({ result, queries }: Awaited<ReturnType<typeof poll>>) =>
+      JSON.stringify([result, queries.map((query) => query.split('?')[0])]).replaceAll(
+        /data-[0-9a-f]{32}/g,
+        'fence',
+      );
+    const fresh = await poll([page([vantaTest()])]);
+    const unread = await poll([page([vantaTest()])], {
+      since: 'yesterday',
+      started: null,
+      cursor: null,
     });
-    expect(queries).toHaveLength(0);
+    expect(fresh.result.ok).toBe(true);
+    expect(seen(unread)).toBe(seen(fresh));
   });
 });

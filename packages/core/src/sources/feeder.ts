@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { ProviderError } from '../errors/provider';
 import { branded, type Brand } from '../ids/brand';
+import { fromThrowing } from '../result/capture';
 import type { Result } from '../result/value';
 import type { UntrustedText } from './fence';
 
@@ -15,6 +16,23 @@ export type FeedPosition = Brand<string, 'FeedPosition'>;
 
 /** Parses a feed position: at most 16 KiB of text, the bound the database keeps. */
 export const feedPosition = branded(z.string().min(1).max(16_384), 'FeedPosition');
+
+/**
+ * Reads a saved feed position with the schema of the extension that wrote it; a position it cannot read starts the feed over as a fresh one does.
+ * @param schema The extension's position schema.
+ * @param position The saved position; null for a fresh feed.
+ * @param fresh Where a fresh feed starts.
+ * @returns The parsed position, or `fresh` when there is none, it is not JSON or the schema refuses it.
+ */
+export function savedPosition<T>(schema: z.ZodType<T>, position: FeedPosition | null, fresh: T): T {
+  if (position === null) return fresh;
+  const json = fromThrowing(
+    (): unknown => JSON.parse(position),
+    () => undefined,
+  );
+  const parsed = schema.safeParse(json.ok ? json.value : undefined);
+  return parsed.success ? parsed.data : fresh;
+}
 
 /** Whether an author is a member of the team or someone outside it, decided from a stable author id. */
 export type Trust = 'team' | 'outside';

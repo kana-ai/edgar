@@ -116,6 +116,13 @@ function followed(next: string) {
 const opened = seconds('2026-11-28T09:40:00.000Z');
 
 describe('uptimeFeeder', () => {
+  test('reads a last page with no nextLink at all, as UptimeRobot sends when nothing is open', async () => {
+    const { result } = await poll([{ data: [] }, { data: [incident(7)] }]);
+    expect(result).toMatchObject({ ok: true, value: { items: [], complete: true } });
+    const down = await poll([{ data: [incident(7)] }]);
+    expect(down.result.ok && down.result.value.items.map((item) => item.state)).toEqual(['open']);
+  });
+
   test('never raises a monitor the mount skips, by id or by a part of its name, case aside', async () => {
     const named = {
       ...incident(800123458),
@@ -272,12 +279,15 @@ describe('uptimeFeeder', () => {
     expect(result).toMatchObject({ ok: false, error: { code: 'error_uptimerobot_bad_answer' } });
   });
 
-  test('refuses a position it did not write without calling UptimeRobot', async () => {
-    const { result, queries } = await poll([], [[0, 1, 2]]);
-    expect(result).toMatchObject({
-      ok: false,
-      error: { code: 'error_uptimerobot_position_invalid', progress: 'not_sent' },
-    });
-    expect(queries).toHaveLength(0);
+  test('starts over from a position it did not write as from no position', async () => {
+    const seen = ({ result, queries }: Awaited<ReturnType<typeof poll>>) =>
+      JSON.stringify([result, queries.map((query) => query.split('?')[0])]).replaceAll(
+        /data-[0-9a-f]{32}/g,
+        'fence',
+      );
+    const fresh = await poll([page([incident(800123456)])]);
+    const unread = await poll([page([incident(800123456)])], [[0, 1, 2]]);
+    expect(fresh.result.ok).toBe(true);
+    expect(seen(unread)).toBe(seen(fresh));
   });
 });
