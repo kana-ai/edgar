@@ -126,13 +126,18 @@ type ClaimedFeed = z.output<typeof claimedFeed>;
 
 type PolledFeed = ClaimedFeed & { readonly kind: string };
 
-type StoredItem = Omit<FeedItem, 'title' | 'body'> & {
+type StoredItem = Omit<FeedItem, 'title' | 'body' | 'comments' | 'links'> & {
   readonly title: string;
   readonly body: string;
+  readonly comments: readonly string[];
+  readonly links: readonly string[];
 };
 
 const titleBytes = 4096;
 const bodyBytes = 65_536;
+const commentBytes = 8192;
+const linkBytes = 2048;
+const contextItems = 50;
 const columnCharacters = 300;
 const backoffCapSeconds = 3600;
 const nul = String.fromCodePoint(0);
@@ -310,7 +315,23 @@ async function cancelClosed(
 }
 
 /**
- * The item as a run carries it, its text plain stored text, with its short key when the feeder gave one.
+ * Cleans and bounds the comments and links a feeder gave an item.
+ * @param raw The item as the feeder read it.
+ * @returns The item's comments and links, none when the feeder gave none.
+ */
+function contextOf(raw: FeedItem): Pick<StoredItem, 'comments' | 'links'> {
+  return {
+    comments: (raw.comments ?? [])
+      .slice(0, contextItems)
+      .map((text) => clipBytes(clean(text), commentBytes)),
+    links: (raw.links ?? [])
+      .slice(0, contextItems)
+      .map((link) => clipBytes(clean(link), linkBytes)),
+  };
+}
+
+/**
+ * The item as a run carries it, its text plain stored text, with its short key, comments and links when the feeder gave them, so a run of an item with none carries the shape it had before they existed.
  * @param item The item, its text clipped.
  * @returns The run's copy of the item.
  */
@@ -325,6 +346,8 @@ function itemInput(item: StoredItem) {
     labels: [...item.labels],
     url: item.url,
     state: item.state,
+    ...(item.comments.length === 0 ? {} : { comments: [...item.comments] }),
+    ...(item.links.length === 0 ? {} : { links: [...item.links] }),
   };
 }
 
@@ -433,11 +456,12 @@ async function storeItem(
 ): Promise<'skipped' | 'stored' | 'started'> {
   const trust = intake(raw, rulesOf(feed, options));
   if (trust === 'dropped') return 'skipped';
-  const item = {
+  const item: StoredItem = {
     ...raw,
     title: clipBytes(clean(raw.title), titleBytes),
     body: clipBytes(clean(raw.body), bodyBytes),
     labels: raw.labels.map(clean),
+    ...contextOf(raw),
   };
   const inserted = await open
     .insertInto('feed_items')
