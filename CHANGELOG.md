@@ -8,6 +8,7 @@ No release has been published yet. This is what exists in the code today.
 
 ### Fixed
 
+- A card closed upstream, such as a Linear card a person cancels, now cancels its unfinished runs and the retries of them, with the reason in the run's journal, instead of leaving them to work on. A run that already opened a pull request is left alone, so a card closed by the merge of that pull request does not stop the run waiting for its release.
 - Triage can no longer close a card as already done on a commit that is not on the project's default branch, or that is in another repository: Edgar compares each commit a decline cites with the default branch first, and works the card when one does not hold, saying why on the plan.
 - A retry of a run from one stage no longer answers with the run an earlier retry of the same version made from another stage: each stage a run is retried from makes its own run, and only a repeat of the same retry finds the first.
 - Retrying a run from its start, or from a stage it never ran because it was itself a retry from a later stage, starts from the input of the run in its retry chain that ran that stage, instead of from the later stage's input, which failed at once with `error_step_input_invalid`.
