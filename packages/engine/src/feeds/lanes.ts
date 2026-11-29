@@ -18,16 +18,23 @@ import type { FeedSettings } from './sync';
 const noTracker = 'none';
 
 /**
- * The failure of an owed write whose card, slot or value a tracker cannot take.
+ * The failure of an owed write this release cannot turn into a tracker write: a slot it does not know may come from a newer release during an update, so it is tried again later; a card or value that does not fit never becomes a write.
  * @param write The owed write.
- * @returns A permanent, unsent failure naming its slot and card.
+ * @returns error_owed_slot_unknown, temporary, or error_owed_unwritable, permanent, both unsent and naming the slot and card.
  */
 function unwritable(write: OwedWrite): CallFailure {
-  const found = problem(errors, 'error_owed_unwritable', {
-    slot: write.slot,
-    target: write.target,
-  });
-  return { ...found, retry: 'permanent', progress: 'not_sent' };
+  const names = { slot: write.slot, target: write.target };
+  if (!isSlot(write.slot))
+    return {
+      ...problem(errors, 'error_owed_slot_unknown', names),
+      retry: 'temporary',
+      progress: 'not_sent',
+    };
+  return {
+    ...problem(errors, 'error_owed_unwritable', names),
+    retry: 'permanent',
+    progress: 'not_sent',
+  };
 }
 
 const fixedSlots: ReadonlySet<string> = new Set(['status', 'labels', 'reaction:seen', 'assignee']);

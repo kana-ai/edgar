@@ -112,13 +112,16 @@ describe('deliverSilence', () => {
       'a feeder that cannot close findings',
       new Map([['github-alerts', { poll: async () => err(unreachable) }]]),
     ],
-  ] as const)('refuses for good a mount with %s', async (_name, feeders) => {
-    const sent = await deliverSilence(feeders, messageOf(owed), signal);
-    expect(sent).toMatchObject({
-      ok: false,
-      error: { code: 'error_silence_unsupported', retry: 'permanent', progress: 'not_sent' },
-    });
-  });
+  ] as const)(
+    'retries a mount with %s, as a worker with a newer release or settings may close it',
+    async (_name, feeders) => {
+      const sent = await deliverSilence(feeders, messageOf(owed), signal);
+      expect(sent).toMatchObject({
+        ok: false,
+        error: { code: 'error_silence_unsupported', retry: 'temporary', progress: 'not_sent' },
+      });
+    },
+  );
 
   const { mount: _mount, ...unmounted } = owed;
   const malformed: readonly JsonValue[] = [
