@@ -26,6 +26,7 @@ export interface GithubFeedContext {
   readonly options: {
     readonly repos?: readonly string[] | undefined;
     readonly label?: string | undefined;
+    readonly upstream?: boolean | undefined;
   };
   readonly environment: GithubVariables;
   readonly fetch: Fetcher;

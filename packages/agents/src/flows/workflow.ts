@@ -43,6 +43,7 @@ import {
 } from './loop';
 import type { CardPorts } from './ports';
 import {
+  analyzePrompt,
   bouncePrompt,
   fixPrompt,
   implementPrompt,
@@ -93,6 +94,7 @@ import {
   type Reask,
 } from './state';
 import {
+  analyzed,
   bounced,
   implemented,
   judged,
@@ -120,6 +122,7 @@ export function triageCap(limit: number): StageCap {
 /** The agents card.to-pr runs, by role; each names an AGENT.md in the workspace. */
 export const cardAgents = {
   triage: 'triage',
+  analyze: 'analyst',
   plan: 'planner',
   implement: 'implementer',
   review: 'reviewer',
@@ -251,7 +254,7 @@ function triageSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       name: 'triaged',
       stage: 0,
       kind: 'local',
-      jumps: ['plan', 'ended', 'triage'],
+      jumps: ['analyze', 'plan', 'ended', 'triage'],
       input: Confirmed,
       output: z.union([Triaged, Asking, Halt, Seen]),
       run: (context, reply) => triaged(ports, context, reply),
@@ -260,7 +263,7 @@ function triageSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The steps from the card to the run's checkout: seen, triage, the question triage may ask a person first, plan, slot.
+ * The steps from the card to the run's checkout: seen, triage, the question triage may ask a person first, the analysis a project may turn on, plan, slot.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -281,11 +284,13 @@ function changeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 0,
       kind: 'local',
       show: true,
-      jumps: ['ended'],
+      jumps: ['analyze', 'plan', 'ended'],
       input: cardAnswers.ask,
       output: z.union([Triaged, Halt]),
       run: (context, answer) => asked(ports, context, answer),
     }),
+    agentStep('analyze', 1, cardAgents.analyze, Triaged, analyzePrompt),
+    carry('analyzed', 1, Triaged, (context, reply) => analyzed(ports, context, reply), ['analyze']),
     agentStep('plan', 1, cardAgents.plan, Triaged, planPrompt),
     carry(
       'planned',

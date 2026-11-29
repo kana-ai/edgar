@@ -135,6 +135,7 @@ describe('the project port', () => {
         signOff: false,
         labels: [],
         protected: [],
+        analyze: false,
         private: false,
         configuration: {
           repository: { url: 'https://github.com/octo/web.git', branch: null },

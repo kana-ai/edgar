@@ -203,15 +203,19 @@ run = "make -C native build"
 [[checks]]
 name = "unit-tests"
 run = "bun test"
+
+[stages.implement]
+timeout_minutes = 120
 ```
 
 ### [project]
 
-| Key           | Type                           | Default  | Meaning                                                                                   |
-| ------------- | ------------------------------ | -------- | ----------------------------------------------------------------------------------------- |
-| `name`        | text                           | required | Must equal the folder name. Same rules as the workspace name.                             |
-| `description` | text, at most 500 characters   | none     | A short description.                                                                      |
-| `protected`   | list of path globs, at most 50 | `[]`     | Paths agents never edit, such as `certs/**` or `include/generated.h`. See the note below. |
+| Key           | Type                           | Default  | Meaning                                                                                                                                                     |
+| ------------- | ------------------------------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`        | text                           | required | Must equal the folder name. Same rules as the workspace name.                                                                                               |
+| `description` | text, at most 500 characters   | none     | A short description.                                                                                                                                        |
+| `protected`   | list of path globs, at most 50 | `[]`     | Paths agents never edit, such as `certs/**` or `include/generated.h`. See the note below.                                                                   |
+| `analyze`     | boolean                        | `false`  | `true` runs the analyst after triage decides to work: it finds the root cause, read-only, and the plan, the implementer and the reviewer see what it found. |
 
 Each `protected` glob is a path relative to the repository root, 1 to 200 characters, matched as `Bun.Glob` reads it: `certs/**` covers the folder, `*.pem` covers only files at the root. An absolute path or a `..` segment is refused. An agent session refuses an edit of a protected path, a shell redirect into one, and a `cp`, `mv`, `rm`, `tee`, `touch`, `sed` or other file-writing command that names one; the agent is told the path is protected. Before a `card.to-pr` run opens its pull request, a change that still touches a protected path waits for a person with a question that names the paths (`error_protected_path`): `ship` opens the pull request as it is, `stop` ends the run. A protected path the question did not show, such as one changed after it, is refused at the push with `error_protected_path`, which names only those paths. A `card.revise` push that touches a protected path is refused with `error_protected_path` and pushes nothing. A project without `protected` works as before.
 
@@ -318,6 +322,16 @@ At most 20. The shell commands run in the checkout before a pull request opens. 
 The verify step runs every check. A run goes on only when all of them pass, or when there are none.
 
 A check needs no tool installed by hand. Each program a check or setup step starts that the session `PATH` does not hold, such as `actionlint`, is installed on the checkout at its latest version, and every tool the repository pins, such as Go from `go.mod` or a tool in `mise.toml`, at its pinned version. See [Self-hosting](../operating/self-hosting.md#tools-go-modules-and-native-libraries).
+
+### [stages]
+
+Optional. One table per agent step, such as `[stages.implement]`, named after the step: `triage`, `plan`, `implement`, `review`, `bounce`, `fix` and `vet` in `card.to-pr`.
+
+| Key               | Type                   | Default | Meaning                                                                                                                                    |
+| ----------------- | ---------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `timeout_minutes` | whole number, 1 to 240 | `240`   | How long one turn of the step's agent session may run. Past it, EDGAR stops the session and the step fails with `error_runtime_timed_out`. |
+
+Every agent step has this limit, 240 minutes when its stage names none, which is also the most a session unit lives. A session that sends no event for 30 minutes, such as one stuck on a tool call that never returns, is stopped too: its turn ends with `error_runtime_silent`, and the step is tried again on its next attempt, resuming the same session.
 
 ### [releases]
 

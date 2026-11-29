@@ -142,6 +142,7 @@ export function world(): World {
       protected: [],
       private: false,
       configuration: { checks: ['unit'] },
+      analyze: false,
     },
     replies: {
       triage: JSON.stringify({ decision: 'work', reason: 'The button submits twice.', facts: [] }),
