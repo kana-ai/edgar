@@ -69,7 +69,7 @@ describe('questionText (Q1)', () => {
   });
 
   test('shows a long question whole, with its question mark and where to answer', () => {
-    const question = `I tried 3 times and my change still fails the same checks: ${'the build cannot find the module it needs, '.repeat(3).trim()} Should I try one more round, or stop? Reply on the card, or answer in Edgar's web app.`;
+    const question = `I tried 3 times and my change still fails the same checks: ${'the build cannot find the module it needs, '.repeat(3).trim()} Should I try one more round, or stop? Reply on the card, or answer in EDGAR's web app.`;
     const asked = (questionText(card, question).split('\n')[1] ?? '').slice(
       '*Requires a human:* '.length,
     );

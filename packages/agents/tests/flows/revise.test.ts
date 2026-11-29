@@ -243,7 +243,7 @@ describe('cardRevise', () => {
       {
         waitStep: 'question',
         prompt:
-          "Should the constant live in the button or in the form? Reply on the card, or answer in Edgar's web app.",
+          "Should the constant live in the button or in the form? Reply on the card, or answer in EDGAR's web app.",
         options: [],
       },
     ]);
