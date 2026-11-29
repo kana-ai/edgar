@@ -254,13 +254,20 @@ describe('watchPulls reading comments', () => {
     );
     const run = await seedRun(database(), project, 'cards:CARD-1');
     const done = { status: 'succeeded', started_at: new Date(), finished_at: new Date() } as const;
-    await seedStep(database(), {
-      run_id: run,
-      name: 'draft',
-      kind: 'local',
-      ...done,
-      output: { pull: { number: 7, url: pullUrl } },
-    });
+    await database()
+      .insertInto('steps')
+      .values({
+        run_id: run,
+        seq: 1,
+        stage: 0,
+        display: 'tool',
+        max_attempts: 3,
+        name: 'draft',
+        kind: 'local',
+        ...done,
+        output: JSON.stringify({ pull: { number: 7, url: pullUrl } }),
+      })
+      .execute();
     await seedStep(database(), {
       run_id: run,
       name: 'merge',
