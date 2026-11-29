@@ -37,7 +37,7 @@ import { errors } from '../error';
 import type { Logger } from './logger';
 import { syncProjects } from './projects';
 
-/** What the feeds of a worker read from and write back to: the feeders by mount, the owed-write target with the private trackers, the forges whose pull requests it watches, the releases its projects' merged fixes wait on, the notifiers that post notices for people by mount id in mount order, the first one's threads carrying a question's updates, and the channel that hears their replies. */
+/** What the feeds of a worker read from and write back to: the feeders by mount, the owed-write target with the private trackers, the forges whose pull requests it watches, the releases its projects' merged fixes wait on, the notifiers that post notices for people by mount id in mount order, the first one's threads carrying a question's updates, the channel that hears their replies, and the filing of the first tracker Edgar feeds from that files cards, which chat asks go to. */
 export interface Sources {
   readonly feeders: PollOptions['feeders'];
   readonly forges: ReadonlyMap<string, Forge>;
@@ -47,6 +47,7 @@ export interface Sources {
   readonly refused: readonly string[];
   readonly notifiers: ReadonlyMap<string, Notifier>;
   readonly channel: Channel | undefined;
+  readonly file: NonNullable<Tracker['file']> | undefined;
 }
 
 /** The bounds of each poll tick and of the runs it starts; runs have no money cap, so the budget is the largest a run can hold. */
@@ -270,6 +271,7 @@ export function sourcesOf(
     refused,
     notifiers,
     channel,
+    file: [...conversations.values()].find((tracker) => tracker.file !== undefined)?.file,
   });
 }
 

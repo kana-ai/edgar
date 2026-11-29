@@ -3,11 +3,9 @@
 The `slack` extension lets EDGAR talk with people in Slack. It gives two capabilities:
 
 - a **notifier** that posts pull requests ready for review, reviews done, questions and approvals;
-- a **channel** that hears answers: a button, a reply in the thread, or a direct message.
+- a **channel** that hears answers (a button, a reply in the thread, or a direct message) and asks for work (a mention or a direct message).
 
 It listens with Socket Mode, so EDGAR needs no public URL.
-
-> **Partly built.** Today `edgard` uses the notifier: it posts notices. It does not start the channel yet, so answers given in Slack do not reach EDGAR. Answer with `edgar answer` or the web console instead.
 
 ## The smallest example
 
@@ -65,8 +63,23 @@ The extension may reach `slack.com` and any single name under it, such as `wss-p
 - When a member answers a question, from Slack, the web app or a comment on the card, the run's latest thread says "Answered by <name>. Picking it back up." once. An answer from someone who is not a member names nobody.
 - Text from someone outside `domains` is passed on as untrusted, and never starts a code change.
 - When Slack drops the connection, EDGAR connects again, waiting longer after each failure, from one second up to five minutes.
+- Each event Slack sends is logged by its type and event type, such as `app_mention`, and each event EDGAR handles by its kind and outcome. The text is never logged.
 
-Not done yet: replying in a direct message, hearing a mention inside a thread EDGAR did not start, and editing an answered question in place.
+## Ask EDGAR for work
+
+Mention EDGAR in a channel it is in, or send it a direct message, with what you want done:
+
+```text
+@EDGAR In the playground, the health check should also report the uptime in seconds.
+```
+
+EDGAR answers in the thread with "On it.", files a card with your words, assigned to itself, in the first team of the first tracker it reads cards from that can file cards (today Linear, in the first team of its `teams` option), and then answers "Filed ENG-12 and assigned it to myself - follow it there:" with the card's link. The card says who asked. That tracker's feeder takes the card on its next poll and starts its run, as for any card assigned to EDGAR. The card is keyed by the message, so a message Slack delivers twice files one card.
+
+Only a colleague may ask: someone whose Slack address is at one of `domains`. Anyone else gets "Sorry - I only answer colleagues in this workspace." and nothing is filed.
+
+Every ask is filed as work today. A run's triage declines a card that asks for nothing to change, and says why on the card. Answering a question in the thread instead is not built yet.
+
+Not done yet: answering a question in the thread, hearing a mention inside a thread EDGAR did not start, and editing an answered question in place.
 
 ## When something fails
 

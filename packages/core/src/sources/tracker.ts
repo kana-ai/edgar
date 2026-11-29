@@ -70,6 +70,19 @@ export interface OwedWrite {
   readonly parentId?: string;
 }
 
+/** A card to file for a person: a key the same ask always gives, so filing it twice files one card, its title, and its text. */
+export interface CardRequest {
+  readonly key: string;
+  readonly title: string;
+  readonly body: string;
+}
+
+/** A card filed: its short key, such as ENG-412, and its link. */
+export interface FiledCard {
+  readonly key: string;
+  readonly url: string;
+}
+
 /** Writes back to a tracker once, and reads back a write whose answer was lost. */
 export interface Tracker {
   readonly write: (
@@ -81,6 +94,11 @@ export interface Tracker {
     write: OwedWrite,
     signal: AbortSignal,
   ) => Promise<Result<'present' | 'absent', ProviderError>>;
+  /** Files a card assigned to Edgar's own account, once per request key; a tracker that files no cards leaves it out. */
+  readonly file?: (
+    card: CardRequest,
+    signal: AbortSignal,
+  ) => Promise<Result<FiledCard, ProviderError>>;
 }
 
 /**

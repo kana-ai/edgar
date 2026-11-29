@@ -153,7 +153,7 @@ const ports = {
     ready: callable,
   }),
   notifier: z.object({ post: callable, find: callable }),
-  channel: z.object({ listen: callable }),
+  channel: z.object({ listen: callable, reply: callable }),
   logs: z.object({ read: callable }),
   releases: z.object({ running: callable }),
 } as const;

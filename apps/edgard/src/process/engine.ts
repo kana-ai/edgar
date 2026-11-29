@@ -455,7 +455,7 @@ async function run(
   const watching = watchLoop('pull', () => watchPulls(database, watch), signal, logger);
   const deploys = { ...watch, releases: sources.releases, now: () => new Date(), held };
   const deploying = watchLoop('deploy', () => watchDeploys(database, deploys), signal, logger);
-  const hearing = startReplies(sources.channel, { database, release, access, logger }, signal);
+  const hearing = startReplies(sources, { database, release, access, logger }, signal);
   const sweeping = sweepOf(root, database, context, signal);
   const heartbeat = setInterval(() => {
     beat(database, engine.value, logger).then(undefined, context.fatal);

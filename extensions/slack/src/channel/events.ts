@@ -32,6 +32,18 @@ const MessageEvent = z.looseObject({
 
 const Callback = z.looseObject({ event: MessageEvent });
 
+const Typed = z.looseObject({ event: z.looseObject({ type: z.string().max(60) }) });
+
+/**
+ * Reads the type of the event an envelope carries, such as app_mention, for the log.
+ * @param payload The envelope's payload.
+ * @returns The event type, or undefined when the payload carries none.
+ */
+export function eventTypeOf(payload: unknown): string | undefined {
+  const parsed = Typed.safeParse(payload);
+  return parsed.success ? parsed.data.event.type : undefined;
+}
+
 const Actions = z.looseObject({
   type: z.literal('block_actions'),
   user: z.looseObject({ id }),
@@ -118,11 +130,11 @@ export function said(payload: unknown, self: string, asks: readonly OpenAsk[]): 
       }));
     }
     if (message.parent_user_id !== self) return undefined;
-    return said((actor) => ({ kind: 'message', text, actor, thread }));
+    return said((actor) => ({ kind: 'message', text, actor, thread, opens: false }));
   }
   const direct = message.type === 'message' && message.channel_type === 'im';
   const mention = message.type === 'app_mention';
   return parent === undefined && (direct || mention)
-    ? said((actor) => ({ kind: 'message', text, actor, thread }))
+    ? said((actor) => ({ kind: 'message', text, actor, thread, opens: true }))
     : undefined;
 }

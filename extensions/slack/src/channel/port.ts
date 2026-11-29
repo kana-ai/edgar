@@ -18,7 +18,8 @@ import { notSent } from '../client/mapping';
 import { errors } from '../error';
 import { accounts, type Accounts } from '../notifier/people';
 import { changeAsks, readAsks } from './asks';
-import { pressed, said, type Envelope, type Heard } from './events';
+import { eventTypeOf, pressed, said, type Envelope, type Heard } from './events';
+import { reply } from './reply';
 import { remind, type ReminderContext } from './remind';
 import { backoff, connection, socketUrl } from './socket';
 
@@ -108,7 +109,7 @@ interface Listening {
 }
 
 /**
- * Hands one envelope to the handler as an event, then closes the ask it answered when the handler accepted it.
+ * Hands one envelope to the handler as an event, then closes the ask it answered when the handler accepted it; each envelope is logged by its type and event type, and each event by its kind and outcome, never by its text.
  * @param listening What this listen shares.
  * @param envelope The envelope, already acknowledged.
  * @param signal Cancels the lookups.
@@ -119,7 +120,7 @@ async function handle(
   envelope: Envelope,
   signal: AbortSignal,
 ): Promise<void> {
-  const { context, handler } = listening;
+  const { context } = listening;
   let heard: Heard | undefined =
     envelope.type === 'interactive' ? pressed(envelope.payload) : undefined;
   if (envelope.type === 'events_api') {
@@ -127,13 +128,36 @@ async function handle(
     if (!read.ok) context.log.warn('slack asks unreadable', { code: read.error.code });
     heard = said(envelope.payload, listening.self, read.ok ? read.value.asks : []);
   }
+  const event = eventTypeOf(envelope.payload);
+  context.log.info('slack envelope', {
+    type: envelope.type,
+    event: event ?? 'none',
+    heard: heard !== undefined,
+  });
   if (heard === undefined) return;
+  return deliverHeard(listening, heard, signal);
+}
+
+/**
+ * Finishes a heard event with its actor, hands it to the handler, and closes the ask an accepted answer or decision settles.
+ * @param listening What this listen shares.
+ * @param heard What the person did.
+ * @param signal Cancels the lookups.
+ * @returns Nothing; a handler that rejects is logged, a bug in the caller.
+ */
+async function deliverHeard(
+  listening: Listening,
+  heard: Heard,
+  signal: AbortSignal,
+): Promise<void> {
+  const { context, handler } = listening;
   const event = heard.event(await listening.actorOf(heard.user, signal));
   const done = await fromPromise(
     () => handler(event),
     () => undefined,
   );
   if (!done.ok) return context.log.error('slack event handler rejected', { kind: event.kind });
+  context.log.info('slack event handled', { kind: event.kind, outcome: done.value });
   if (done.value === 'refused' || event.kind === 'message') return;
   const id = event.kind === 'answer' ? event.questionId : `${event.approvalId}:${event.version}`;
   const closed = await changeAsks(context.state, (asks) =>
@@ -266,5 +290,6 @@ export function slackChannel(context: ChannelContext, clock: Clock = systemClock
       await Promise.all([chain, reminding]);
       return result;
     },
+    reply: (thread, text, signal) => reply(context, thread, text, signal),
   };
 }

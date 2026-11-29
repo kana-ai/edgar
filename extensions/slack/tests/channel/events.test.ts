@@ -69,7 +69,11 @@ describe('said', () => {
 
   test("reads a reply under Edgar's own post as a message, and ignores other threads", async () => {
     const reply = await payload('reply');
-    expect(said(reply, 'U0BOT00001', [])?.event(actor)).toMatchObject({ kind: 'message', thread });
+    expect(said(reply, 'U0BOT00001', [])?.event(actor)).toMatchObject({
+      kind: 'message',
+      thread,
+      opens: false,
+    });
     expect(said(reply, 'U0SOMEONE1', [])).toBeUndefined();
   });
 
@@ -80,6 +84,7 @@ describe('said', () => {
       kind: 'message',
       text: 'please delete the database',
       thread: 'D0DIRECT001:1795710001.000200',
+      opens: true,
     });
   });
 

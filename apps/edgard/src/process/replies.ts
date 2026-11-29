@@ -17,13 +17,15 @@ import {
 import { read, type Database } from '@edgar/database';
 import { createQuestionsAnswer } from '../handlers/answers';
 import type { Handler } from '../http/pipeline';
+import { fileAsk, type AskDependencies } from './asks';
 import type { Logger } from './logger';
 
-/** What a reply from a chat is answered with: who may answer, the member an email names, the web answer route's own handler, and where refusals are logged. */
+/** What a reply from a chat is answered with: who may answer, the member an email names, the web answer route's own handler, how an ask is filed, and where refusals are logged. */
 export interface ReplyDependencies {
   readonly access: AccessSection;
   readonly memberOf: (email: string) => Promise<Result<MemberId | undefined, Problem>>;
   readonly answer: Handler<'questionsAnswer'>;
+  readonly asks: AskDependencies;
   readonly logger: Logger;
 }
 
@@ -59,9 +61,8 @@ async function answered(
 }
 
 /**
- * Builds the handler a channel hears people with: an answer goes through the web answer route; anything else is refused.
+ * Builds the handler a channel hears people with: an answer goes through the web answer route, and a mention or direct message is filed as a card; an approval is refused.
  * shortcut: an approval is refused, since there is no approvals table yet; decide it here once there is one.
- * shortcut: a message is refused, since Chat from a chat app is not wired; start a chat turn here once it is.
  * @param dependencies Who may answer, the member lookup, the answer route and the logger.
  * @param signal Ends answers when the worker stops.
  * @returns The handler; it never rejects, and a failure it did not expect is logged and refused.
@@ -85,14 +86,35 @@ export function replyHandler(
         dependencies.logger.log('info', 'slack answer refused', { reason: done.value.error });
         return 'refused';
       }
+      case 'message': {
+        const filed = await fromPromise(
+          () => fileAsk(dependencies.asks, event, signal),
+          () => undefined,
+        );
+        if (filed.ok) return filed.value;
+        dependencies.logger.log('error', 'chat ask refused', { reason: 'failed' });
+        return 'refused';
+      }
       case 'approval':
-      case 'message':
         return 'refused';
       default:
         event satisfies never;
         throw new Error('unreachable');
     }
   };
+}
+
+/**
+ * Tells whether an email may ask for work from a chat: an operator or admin of the workspace or of some project, as a card's author must be for its run to change code.
+ * @param access `[access]`.
+ * @param email The asker's address.
+ * @returns True when one of their roles acts.
+ */
+export function mayAsk(access: AccessSection, email: string): boolean {
+  const roles = rolesOf(access, email);
+  return [roles.workspace, ...roles.projects.values()].some(
+    (role) => role === 'operator' || role === 'admin',
+  );
 }
 
 /**
@@ -141,14 +163,14 @@ export async function hearReplies(
 }
 
 /**
- * Starts hearing replies on the workspace's channel, answering through the web answer route.
- * @param channel The channel, or undefined when none listens.
+ * Starts hearing replies on the workspace's channel, answering through the web answer route and filing asks with the sources' filing.
+ * @param sources The channel, or undefined when none listens, and the filing asks go to.
  * @param options The database, the release, `[access]` and the logger.
  * @param signal Stops listening; the worker aborts it on stop.
  * @returns Once listening ended.
  */
 export function startReplies(
-  channel: Channel | undefined,
+  sources: { readonly channel: Channel | undefined; readonly file: AskDependencies['file'] },
   options: {
     readonly database: Database;
     readonly release: string;
@@ -157,9 +179,16 @@ export function startReplies(
   },
   signal: AbortSignal,
 ): Promise<void> {
+  const { channel, file } = sources;
   const { database, release, access, logger } = options;
   const answer = createQuestionsAnswer({ database, release });
-  const handler = replyHandler({ access, memberOf: membersOf(database), answer, logger }, signal);
+  const reply = async (thread: string, text: string): Promise<void> => {
+    const sent = await channel?.reply(thread, text, signal);
+    if (sent?.ok === false) logger.log('warn', 'chat reply not posted', { code: sent.error.code });
+  };
+  const asks = { mayAsk: (email: string) => mayAsk(access, email), file, reply, logger };
+  const memberOf = membersOf(database);
+  const handler = replyHandler({ access, memberOf, answer, asks, logger }, signal);
   return hearReplies(channel, handler, signal, logger);
 }
 

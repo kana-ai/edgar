@@ -216,7 +216,26 @@ describe('slackChannel.listen', () => {
     sockets.handlers[0]?.message(await frame('pressed'));
     expect(await listening).toEqual({ ok: true, value: undefined });
     expect(events.map((event) => event.kind)).toEqual(['approval']);
-    expect(logger.lines).toEqual(['error slack event not handled error_slack_event_unhandled']);
+    expect(logger.lines.filter((line) => !line.startsWith('info '))).toEqual([
+      'error slack event not handled error_slack_event_unhandled',
+    ]);
+  });
+
+  test('logs each envelope and each handled event, never their text', async () => {
+    const stopper = new AbortController();
+    const { clock } = fakeClock(stopper);
+    const answers = [await fixture('identity'), await fixture('connection'), await fixture('user')];
+    const { channel, sockets, logger } = build(answers, { clock });
+    const listening = channel.listen(async () => {
+      stopper.abort();
+      return 'refused';
+    }, stopper.signal);
+    await opened(sockets);
+    sockets.handlers[0]?.message(await frame('direct'));
+    await listening;
+    expect(logger.lines).toContain('info slack envelope ');
+    expect(logger.lines).toContain('info slack event handled ');
+    expect(logger.lines.join('\n')).not.toContain('please delete the database');
   });
 
   test('logs a reminder pass that broke, and keeps listening', async () => {
