@@ -6,10 +6,10 @@ Workflows are TypeScript code today. There is no workflow file format.
 
 ## The workflows that exist
 
-| Workflow     | Where                                   | Loaded by `edgard`                                                                                                                                                            |
-| ------------ | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `edgar.demo` | `packages/engine/src/workflows/demo.ts` | Yes. Start it with `edgar run demo`.                                                                                                                                          |
-| `card.to-pr` | `packages/agents/src/flows/workflow.ts` | Only by a worker that has the session variables, since every step after the first needs an agent session. A worker without them does not poll feeders that name `card.to-pr`. |
+| Workflow     | Where                                   | Loaded by `edgard`                                                                                                                                                                                                                                 |
+| ------------ | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `edgar.demo` | `packages/engine/src/workflows/demo.ts` | Yes. Start it with `edgar run demo`.                                                                                                                                                                                                               |
+| `card.to-pr` | `packages/agents/src/flows/workflow.ts` | Only by a worker that has the session variables, since every step after the first needs an agent session. A worker without them does not poll feeders that name `card.to-pr`, and says so at start: a `feeders not polled` warning names each one. |
 
 ## Step kinds
 
