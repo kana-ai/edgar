@@ -119,6 +119,7 @@ export function createQuestionsAnswer(
           payload,
           sender: { kind: 'member', id: context.scope.key },
           release: dependencies.release,
+          answeredBy: context.scope.email,
         });
         return sent.ok ? ok(id) : sent;
       },

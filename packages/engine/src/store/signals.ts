@@ -11,6 +11,7 @@ import {
 import { jsonb, type DatabaseTransaction, type JsonValue } from '@edgar/database';
 import { sql } from 'kysely';
 import { errors } from '../error';
+import { followThread } from '../delivery/notify';
 import { notifyWake } from '../scheduler/wake';
 import { append, commit, type JournalActor } from './guard';
 
@@ -22,6 +23,8 @@ export interface SignalInput {
   readonly payload: JsonValue;
   readonly sender: JournalActor;
   readonly release: string;
+  /** The email of the person who answered, when a person's answer is the signal; the question's thread hears who it was, if they are a member. */
+  readonly answeredBy?: string;
 }
 
 /** The receipt of a signal; a repeat returns the first signal's id. */
@@ -40,7 +43,7 @@ export const rearmed = {
 };
 
 /**
- * Keeps a signal for a run once, a refused one aside, and wakes the run when it waits on a signal of this name; waking it from a person wait grants its deadline window again.
+ * Keeps a signal for a run once, a refused one aside, and wakes the run when it waits on a signal of this name; waking it from a person wait grants its deadline window again, and tells the question's thread which member answered.
  * @param transaction The sender's transaction.
  * @param input The signal.
  * @returns The receipt, or error_run_not_found.
@@ -121,7 +124,36 @@ async function wake(
   });
   if (!woken.ok) return woken;
   await notifyWake(transaction);
+  if (run.waiting_on === 'person' && input.answeredBy !== undefined)
+    await tellAnswered(transaction, input.runId, input.dedupeKey, input.answeredBy);
   return ok(undefined);
+}
+
+/**
+ * Queues "Answered by" to the run's latest thread, once per answer, when the email belongs to an active member; nobody else is named.
+ * @param transaction The sender's transaction.
+ * @param run The run the answer woke.
+ * @param answer The answer's dedupe key.
+ * @param email Who answered.
+ * @returns Once the update is queued or skipped.
+ */
+async function tellAnswered(
+  transaction: DatabaseTransaction,
+  run: RunId,
+  answer: string,
+  email: string,
+): Promise<void> {
+  const member = await transaction
+    .selectFrom('members')
+    .select(['display_name', 'email'])
+    .where('email', '=', email)
+    .where('archived_at', 'is', null)
+    .executeTakeFirst();
+  if (member === undefined) return;
+  await followThread(transaction, run, `${run}:answered:${answer}`, {
+    kind: 'answered',
+    by: { name: member.display_name, email: member.email },
+  });
 }
 
 /**
