@@ -1,7 +1,8 @@
 import { Secret } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
-import { findPull, label, openDraft, pull, ready } from '../../src/forge/pulls';
-import { answer, fixture, replay } from '../fixtures/replay';
+import { editBody, findPull, label, openDraft, pull, ready } from '../../src/forge/pulls';
+import { z } from 'zod';
+import { answer, captured, fixture, replay } from '../fixtures/replay';
 
 const token = 'ghp_forge_token_never_logged';
 
@@ -191,5 +192,46 @@ describe('ready', () => {
       value: undefined,
     });
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe('editBody', () => {
+  const edit = {
+    repository: 'octo/example',
+    pull: 43,
+    body: 'The CI passed.',
+    operationId: '0123456789abcdef0123456789abcdef',
+  } as const;
+  const stamp = '<!-- edgar:op=0123456789abcdef0123456789abcdef -->';
+
+  test('sends the body with the operation marker at its end', async () => {
+    const { context, sent } = contextWith([
+      await fixture('forge/pulls/open'),
+      await fixture('forge/pulls/open'),
+    ]);
+    expect(await editBody(context, edit, signal)).toEqual({ ok: true, value: undefined });
+    expect(new URL(sent[1]?.url ?? '').pathname).toBe('/repos/octo/example/pulls/43');
+    expect(sent[1]).toMatchObject({
+      init: { method: 'PATCH' },
+      body: { body: `The CI passed.\n\n${stamp}` },
+    });
+  });
+
+  test('takes a body that already carries the marker as written, with no second edit', async () => {
+    const open = await captured('forge/pulls/open');
+    const payload = z.looseObject({}).parse(open.body);
+    const marked = answer(open.status, { ...payload, body: `Edited by a person.\n\n${stamp}` });
+    const { context, sent } = contextWith([marked]);
+    expect(await editBody(context, edit, signal)).toEqual({ ok: true, value: undefined });
+    expect(sent).toHaveLength(1);
+  });
+
+  test('refuses a pull number that is not positive without a request', async () => {
+    const { context, sent } = contextWith([]);
+    expect(await editBody(context, { ...edit, pull: 0 }, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_name_invalid' },
+    });
+    expect(sent).toHaveLength(0);
   });
 });

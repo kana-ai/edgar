@@ -8,7 +8,7 @@ import {
 } from '@edgar/core';
 import { errors } from '../error';
 
-/** What a call is about: its operation and its target. Every call only reads or asks for a token, so a temporary row stays temporary. */
+/** What a call is about: its operation and its target. Every call reads, asks for a token or deactivates, which is safe to repeat, so a temporary row stays temporary. */
 export interface Call {
   readonly operation: string;
   readonly target: string | undefined;
@@ -200,5 +200,36 @@ export function badAnswer(call: Call, cause: unknown): ProviderError {
     progress: 'bad_answer',
     vendorCode: undefined,
     cause,
+  });
+}
+
+/**
+ * Builds the failure of a write Vanta will not let this application make: the token lacks the write scope, or Vanta forbade the call.
+ * @param call The write.
+ * @param progress not_sent when the token lacks the scope, refused when Vanta forbade the call.
+ * @returns A permanent refusal.
+ */
+export function refusedWrite(call: Call, progress: 'not_sent' | 'refused'): ProviderError {
+  const found = problem(errors, 'error_vanta_write_refused', { operation: call.operation });
+  return provider(found, call, {
+    retry: 'permanent',
+    progress,
+    vendorCode: undefined,
+    cause: undefined,
+  });
+}
+
+/**
+ * Builds a permanent failure, never sent, from a problem the extension found itself.
+ * @param found The problem.
+ * @param call The call it stopped.
+ * @returns The provider error.
+ */
+export function notSent(found: Problem, call: Call): ProviderError {
+  return provider(found, call, {
+    retry: 'permanent',
+    progress: 'not_sent',
+    vendorCode: undefined,
+    cause: undefined,
   });
 }

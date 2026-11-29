@@ -87,6 +87,7 @@ export type {
 export { fence, untrusted, type Fenced, type UntrustedText } from './sources/fence';
 export { defaultLabel, placeLabels, projectLabel, type Placement } from './sources/routing';
 export {
+  type BodyEdit,
   type CheckRun,
   type CheckVerdict,
   type CommitFile,

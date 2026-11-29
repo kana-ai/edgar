@@ -108,6 +108,7 @@ async function poll(
       const answer: Answer = { json: next, headers: new Headers(), bytes: 0 };
       return ok(answer);
     },
+    post: async () => ok({ json: undefined, headers: new Headers(), bytes: 0 }),
   };
   const saved = position === null ? null : feedPosition.parse(JSON.stringify(position));
   const result = await vantaFeeder({ session: reader, now: () => now, ...mount }).poll(
@@ -186,7 +187,7 @@ describe('vantaFeeder', () => {
 
   test('is machine-written, so a feeder entry may trust its tests', () => {
     const answer: Answer = { json: null, headers: new Headers(), bytes: 0 };
-    const reader: Session = { get: async () => ok(answer) };
+    const reader: Session = { get: async () => ok(answer), post: async () => ok(answer) };
     expect(vantaFeeder({ session: reader, now: () => now }).machine).toBe(true);
   });
 

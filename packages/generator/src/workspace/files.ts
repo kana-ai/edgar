@@ -64,7 +64,7 @@ function accessLines(access: Preset['access']): string[] {
 }
 
 /**
- * Writes the root `edgar.toml`: every run limit, with the preset's values over the defaults, and the access, workers, routing and agents sections the preset sets.
+ * Writes the root `edgar.toml`: every run limit, with the preset's values over the defaults, and the access, workers, routing, checks and agents sections the preset sets.
  * @param preset The preset.
  * @returns The file's text.
  */
@@ -82,6 +82,7 @@ function rootToml(preset: Preset): string {
     ...accessLines(preset.access),
     ...(preset.workers === undefined ? [] : sectionOf('workers', preset.workers)),
     ...(preset.routing === undefined ? [] : sectionOf('routing', preset.routing)),
+    ...(preset.checks === undefined ? [] : sectionOf('checks', preset.checks)),
     ...(preset.skills === undefined || preset.skills.length === 0
       ? []
       : sectionOf('agents', { skills: preset.skills })),

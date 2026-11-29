@@ -6,6 +6,7 @@ export {
   shellTools,
   startGuard,
   type Asker,
+  type DeclaredChecks,
   type GuardOptions,
   type GuardServer,
 } from './admission/guard';
@@ -191,6 +192,7 @@ export {
   sessionEnvironment,
   slotTrust,
   toolchainFolder,
+  scriptsFolder,
   sessionPath,
   type EnvironmentInput,
 } from './sandbox/environment';

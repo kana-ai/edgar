@@ -121,6 +121,23 @@ export const LimitsSection = z.strictObject({
 /** `[limits]`, parsed. */
 export type LimitsSection = z.infer<typeof LimitsSection>;
 
+/** `[checks]` of the workspace file: `scripts`, a folder relative to the workspace root whose top-level files every project check and setup step finds first on its PATH, as read-only copies; unset by default. */
+const ChecksSection = z.strictObject({
+  scripts: z
+    .string()
+    .min(1, 'name a folder inside the workspace, such as bin')
+    .max(200, 'keep the scripts folder to 200 characters')
+    .refine(
+      (folder) => !folder.includes('\0') && !/^([/\\]|[A-Za-z]:)/.test(folder),
+      'use a folder relative to the workspace root, such as bin',
+    )
+    .refine(
+      (folder) => folder.split(/[/\\]/).every((part) => part !== '..' && part !== '.'),
+      "keep the scripts folder inside the workspace; remove '.' and '..'",
+    )
+    .optional(),
+});
+
 /** The variable that holds the database URL when edgar.toml names none. */
 export const DEFAULT_DATABASE_URL_VARIABLE = 'EDGAR_DATABASE_URL';
 
@@ -163,6 +180,7 @@ export const WorkspaceFile = z.strictObject({
     .strictObject({ skills: z.array(skillName).max(32).default([]) })
     .default({ skills: [] }),
   routing: z.strictObject({ default_project: ProjectName.optional() }).optional(),
+  checks: ChecksSection.optional(),
 });
 /** The root `edgar.toml` of a workspace, parsed. */
 export type WorkspaceFile = z.infer<typeof WorkspaceFile>;
@@ -308,7 +326,7 @@ const ProjectRouting = z.strictObject({
     .default([]),
 });
 
-/** `projects/<name>/edgar.toml`. `protected` under `[project]` lists the path globs agents never edit: the session guard refuses an edit there, and a change that touches one waits for a person before its pull request; a repository without a branch uses its default branch, and its `labels` go on every pull request Edgar opens there; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; `[stages.<step>]` gives an agent step its own `timeout_minutes`; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker; `[releases]` names the extension mount, service and environment a merged fix waits to run in, and how many days before the team is asked to check. */
+/** `projects/<name>/edgar.toml`. `protected` under `[project]` lists the path globs agents never edit: the session guard refuses an edit there, and a change that touches one waits for a person before its pull request; a repository without a branch uses its default branch, its `labels` go on every pull request Edgar opens there, and `private` lets those pull requests link the card; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; `[stages.<step>]` gives an agent step its own `timeout_minutes`; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker; `[releases]` names the extension mount, service and environment a merged fix waits to run in, and how many days before the team is asked to check. */
 export const ProjectFile = z.strictObject({
   project: z.strictObject({
     name: ProjectName,
@@ -327,6 +345,7 @@ export const ProjectFile = z.strictObject({
         ci: z.boolean().default(true),
         forge: MountId.optional(),
         sign_off: z.boolean().default(false),
+        private: z.boolean().default(false),
         labels: z
           .array(
             z.string().min(1, 'give each label a name').max(50, 'keep each label to 50 characters'),

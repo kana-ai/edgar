@@ -80,6 +80,14 @@ describe('transport', () => {
     });
   });
 
+  test('takes a 202 with no body, as Vanta answers a deactivation, as an empty answer', async () => {
+    const fake = replay([new Response(null, { status: 202 })]);
+    expect(await transport(fake.fetch, () => 0).send(request, signal)).toMatchObject({
+      ok: true,
+      value: { json: undefined, bytes: 0 },
+    });
+  });
+
   test('maps a 2xx that is not JSON to a bad answer', async () => {
     const fake = replay([new Response('<html>', { status: 200 })]);
     expect(await transport(fake.fetch, () => 0).send(request, signal)).toMatchObject({
