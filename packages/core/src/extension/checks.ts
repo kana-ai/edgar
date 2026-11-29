@@ -157,6 +157,7 @@ const ports = {
   logs: z.object({ read: callable }),
   releases: z.object({ running: callable }),
   evidence: z.object({ collect: callable }),
+  slotEnvironment: z.object({ acquire: callable }),
 } as const;
 
 /**
@@ -177,6 +178,7 @@ export function capabilityProblems(mount: ExtensionMount, context: MountContext)
       'logs',
       'releases',
       'evidence',
+      'slotEnvironment',
     ] as const
   ).flatMap((slot) => {
     const built = mount[slot]?.(context);

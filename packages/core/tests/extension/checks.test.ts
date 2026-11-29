@@ -8,6 +8,7 @@ import {
   fromPromise,
   fromThrowing,
   ok,
+  runId,
   type ExtensionCapabilities,
   type Feeder,
   type Forge,
@@ -16,6 +17,7 @@ import {
   type Channel,
   type Releases,
   type EvidenceProvider,
+  type SlotEnvironment,
 } from '../../src/index';
 
 const base = {
@@ -357,5 +359,52 @@ describe('evidence slot', () => {
 
   test('leaves the slot empty when the extension declares no evidence', () => {
     expect(defineExtension(base)().evidence).toBeUndefined();
+  });
+});
+
+describe('slot environment slot', () => {
+  const lease = {
+    variables: { API_URL: 'http://127.0.0.1:3001' },
+    release: async () => ok(undefined),
+  };
+  const stack: SlotEnvironment = { acquire: async () => ok(lease) };
+
+  test('checks a built slot environment against its port', () => {
+    const whole = defineExtension({ ...base, name: 'stack', slotEnvironment: () => stack });
+    const hollowStack = defineExtension({
+      ...base,
+      name: 'blank',
+      slotEnvironment: () => new Proxy<SlotEnvironment>(stack, { get: () => undefined }),
+    });
+    expect(capabilityProblems(whole(), context)).toEqual([]);
+    expect(capabilityProblems(hollowStack(), context).map((found) => found.code)).toEqual([
+      'error_capability_invalid',
+    ]);
+  });
+
+  test('builds the slot environment once per context with the mount and its options, and leaves it out when none is declared', async () => {
+    const seen: string[] = [];
+    const stacked = defineExtension({
+      ...base,
+      name: 'stack',
+      options: z.strictObject({ pool: z.int().default(2) }).default({ pool: 2 }),
+      slotEnvironment: ({ mountId, options }) => {
+        seen.push(`${mountId} ${String(options.pool)}`);
+        return stack;
+      },
+    });
+    const mount = stacked({ pool: 4 }, { id: 'acme-stack' });
+    const built = mount.slotEnvironment?.(context);
+    expect(mount.slotEnvironment?.(context)).toBe(built);
+    expect(seen).toEqual(['acme-stack 4']);
+    if (built === undefined || !built.ok) throw new Error('the slot environment must build');
+    const request = {
+      project: 'web',
+      runId: runId.parse('0195f0a0-0000-7000-8000-0000000000a1'),
+      checkout: '/srv/slots/0195f0a0-0000-7000-8000-0000000000a1',
+      signal: new AbortController().signal,
+    };
+    expect(await built.value.acquire(request)).toEqual({ ok: true, value: lease });
+    expect(defineExtension(base)().slotEnvironment).toBeUndefined();
   });
 });
