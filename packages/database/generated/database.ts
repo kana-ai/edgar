@@ -44,6 +44,7 @@ export interface Artifacts {
   id: Generated<string>;
   kind: string;
   path: string;
+  public_name: string | null;
   run_id: string;
   sha256: Buffer;
   step_id: string | null;

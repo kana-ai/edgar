@@ -155,5 +155,6 @@ export const artifactRow = z.strictObject({
   path: z.string(),
   sha256: bytes,
   bytes: z.int().min(0),
+  public_name: z.string().nullable(),
   created_at: timestamp,
 });

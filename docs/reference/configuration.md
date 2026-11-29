@@ -360,7 +360,7 @@ Optional. One table per agent step, such as `[stages.implement]`, named after th
 | ----------------- | ---------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `timeout_minutes` | whole number, 1 to 240 | `240`   | How long one turn of the step's agent session may run. Past it, EDGAR stops the session and the step fails with `error_runtime_timed_out`. |
 
-Every agent step has this limit, 240 minutes when its stage names none, which is also the most a session unit lives. A session that sends no event for 30 minutes, such as one stuck on a tool call that never returns, is stopped too: its turn ends with `error_runtime_silent`, and the step is tried again on its next attempt, resuming the same session.
+Every agent step has this limit, 240 minutes when its stage names none, which is also the most a session unit lives. When a step reaches it, the run ends and its card is told that the step ran out of time and that a higher `timeout_minutes` under its stage gives it more. A turn also stops at the run's deadline when that comes first; the run then fails with `error_run_deadline_passed`, as if the next step had found the deadline passed. A session that sends no event for 30 minutes, such as one stuck on a tool call that never returns, is stopped too: its turn ends with `error_runtime_silent`, and the step is tried again on its next attempt, resuming the same session.
 
 ### [approvals]
 
@@ -374,6 +374,29 @@ Optional. Gates a person must clear before EDGAR acts on this project. They only
 [approvals]
 add = ["open_pr"]
 ```
+
+### [[investigate]]
+
+Each entry reads the last whole window of a log source and files what the `investigator` agent finds on a tracker. Log text is untrusted.
+
+```toml
+[[investigate]]
+source = "logs"
+tracker = "cards"
+every_minutes = 15
+```
+
+| Key             | Value                   | What it does                                                             |
+| --------------- | ----------------------- | ------------------------------------------------------------------------ |
+| `source`        | mount id                | The mount whose logs slot is read. Each entry needs its own source.      |
+| `tracker`       | mount id                | The tracker the findings go to.                                          |
+| `every_minutes` | whole number, 5 to 1440 | How long each window is. Every worker lines the windows up the same way. |
+
+A worker with agent sessions checks the entries every minute and starts one `window.investigate` run for each window that ended, once, whatever the number of workers. A window missed while no worker ran is skipped.
+
+Before it asks the agent, a run reads the open cards on the tracker that wear the `incident` label. A finding of an incident that is still open becomes a comment on that card. Any other finding becomes a new card, which wears the `incident` label and names the incident in a hidden marker, so the next window finds it. A card is filed once and assigned to nobody: a retry finds the card the first try filed. The log lines a finding rests on go on its card or comment only when the project's first repository sets `private = true`; otherwise the card shows the finding, how often it was seen and the window, and never a log line. On Linear the card goes to the mount's first team.
+
+The tracker must be able to file cards and list them by label, as the `linear` tracker can. An entry whose tracker cannot never starts a run: a worker says so once at start, with an `investigate entries not filed` warning that names the entry.
 
 ### [releases]
 

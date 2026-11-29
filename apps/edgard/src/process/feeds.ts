@@ -39,7 +39,7 @@ import { errors } from '../error';
 import type { Logger } from './logger';
 import { syncProjects } from './projects';
 
-/** What the feeds of a worker read from and write back to: the feeders by mount, the owed-write target with the private trackers, the forges whose pull requests it watches, the releases its projects' merged fixes wait on, the evidence providers a pull request's body shows, the notifiers that post notices for people by mount id in mount order, the first one's threads carrying a question's updates, the channel that hears their replies, and the filing of the first tracker Edgar feeds from that files cards, which chat asks go to. */
+/** What the feeds of a worker read from and write back to: the feeders by mount, the owed-write target with the private trackers, the forges whose pull requests it watches, the releases its projects' merged fixes wait on, the evidence providers a pull request's body shows, the notifiers that post notices for people by mount id in mount order, the first one's threads carrying a question's updates, the channel that hears their replies, the filing of the first tracker Edgar feeds from that files cards, which chat asks go to, the log sources the `[[investigate]]` entries read, and every tracker built, by mount id. */
 export interface Sources {
   readonly feeders: PollOptions['feeders'];
   readonly forges: ReadonlyMap<string, Forge>;
@@ -52,6 +52,8 @@ export interface Sources {
   readonly notifiers: ReadonlyMap<string, Notifier>;
   readonly channel: Channel | undefined;
   readonly file: NonNullable<Tracker['file']> | undefined;
+  readonly logs: ReadonlyMap<string, LogSource>;
+  readonly trackers: ReadonlyMap<string, Tracker>;
 }
 
 /** The bounds of each poll tick and of the runs it starts; runs have no money cap, so the budget is the largest a run can hold. */
@@ -85,9 +87,9 @@ function teamOwned(write: OwedWrite): CallFailure {
 }
 
 /**
- * Tells the writes Edgar makes on a mount it feeds from: comments and its seen reaction, which only talk on the run's own item, whose id every flow takes from the run input, the assignee, which only ever takes a card a team member asked Edgar to work on, and a group of Edgar's own labels, which says who the card waits on and which stage runs and never touches the team's labels.
+ * Tells the writes Edgar makes on a mount it feeds from: comments and its seen reaction, which only talk on the run's own item, whose id every flow takes from the run input, the assignee, which only ever takes a card a team member asked Edgar to work on, a group of Edgar's own labels, which says who the card waits on and which stage runs and never touches the team's labels, and a new card, which an `[[investigate]]` entry files and which touches no card a person wrote.
  * @param write The owed write.
- * @returns True for a comment, the seen reaction, the assignee or a group of Edgar's labels.
+ * @returns True for a comment, the seen reaction, the assignee, a group of Edgar's labels or a new card.
  */
 function conversational(write: OwedWrite): boolean {
   const slot = write.slot;
@@ -95,12 +97,13 @@ function conversational(write: OwedWrite): boolean {
     slot.startsWith('comment:') ||
     slot.startsWith('labels:') ||
     slot === 'reaction:seen' ||
-    slot === 'assignee'
+    slot === 'assignee' ||
+    slot === 'file'
   );
 }
 
 /**
- * Routes an owed write to the private tracker of its mount; on a mount Edgar feeds from, only comments, the seen reaction, the assignee and, on a mount whose feeder sets `statuses`, the status go to its tracker and every other write is refused; any other write goes to the built-in target.
+ * Routes an owed write to the private tracker of its mount; on a mount Edgar feeds from, only comments, the seen reaction, the assignee, a new card and, on a mount whose feeder sets `statuses`, the status go to its tracker and every other write is refused; any other write goes to the built-in target.
  * shortcut: the status gate is per mount, and the owe port owes a status only for a run whose own feeder sets `statuses`; gate per feeder here too if another path ever owes a status to a feeder mount.
  * @param trackers The private trackers by mount id.
  * @param conversations The trackers of the mounts Edgar feeds from, by mount id.
@@ -250,7 +253,7 @@ function projectedOf(
 }
 
 /**
- * Sorts the mounts the projects' feeders name: the mounts they read, the trackers they name, the mounts whose cards a feeder moves, and the named trackers refused as team trackers, read by a feeder that moves no card there.
+ * Sorts the mounts the projects' feeders name: the mounts they read, the trackers they or an `[[investigate]]` entry name, the mounts whose cards a feeder moves, and the trackers feeders name that are refused as team trackers, read by a feeder that moves no card there.
  * @param projects The workspace's projects.
  * @returns The four sets of mount ids.
  */
@@ -267,7 +270,10 @@ function feederMounts(projects: readonly Project[]): {
     entries.filter((entry) => entry.statuses !== undefined).map((entry) => entry.mount),
   );
   const refused = [...named].filter((mount) => read.has(mount) && !moves.has(mount));
-  return { read, named, moves, refused };
+  const filed = projects.flatMap((project) =>
+    project.file.investigate.map((entry) => entry.tracker),
+  );
+  return { read, named: new Set([...named, ...filed]), moves, refused };
 }
 
 /**
@@ -288,20 +294,14 @@ export function sourcesOf(
   const built = forgesOf(mounts, context);
   const shown = evidenceOf(mounts, context);
   const projected = projectedOf(mounts, context, projects);
-  const problems: Problem[] = [...built.problems, ...shown.problems, ...projected.problems];
+  const sourced = logsOf(mounts, context, projects);
+  const { notifiers, channel, ...heard } = noticesOf(mounts, context);
+  const parts = [built, shown, sourced, heard, projected];
+  const problems: Problem[] = parts.flatMap((part) => part.problems);
   const feeders = new Map<string, { readonly feeder: Feeder; readonly kind: string }>();
   const trackers = new Map<string, Tracker>();
   const conversations = new Map<string, Tracker>();
-  const notifiers = new Map<string, Notifier>();
-  let channel: Channel | undefined;
-  const listens = (context.environment['SLACK_APP_TOKEN'] ?? '') !== '';
   for (const mount of mounts) {
-    const posts = mount.notifier?.(context);
-    if (posts?.ok === true) notifiers.set(mount.mountId, posts.value);
-    if (posts?.ok === false) problems.push(posts.error);
-    const hears = channel === undefined && listens ? mount.channel?.(context) : undefined;
-    if (hears?.ok === true) channel = hears.value;
-    if (hears?.ok === false) problems.push(hears.error);
     const feeder = read.has(mount.mountId) ? mount.feeder?.(context) : undefined;
     if (feeder?.ok === true)
       feeders.set(mount.mountId, { feeder: feeder.value, kind: mount.definition.name });
@@ -329,7 +329,31 @@ export function sourcesOf(
     notifiers,
     channel,
     file: [...conversations.values()].find((tracker) => tracker.file !== undefined)?.file,
+    logs: sourced.logs,
+    trackers: new Map([...trackers, ...conversations]),
   });
+}
+
+/**
+ * Builds the notifier of every mount that has one, by mount id in mount order, and the channel of the first mount that offers one, heard only when SLACK_APP_TOKEN is set.
+ * @param mounts The mounts.
+ * @param context What a mount is built from.
+ * @returns The notifiers, the channel, and the problems of the ones that failed to build.
+ */
+function noticesOf(mounts: readonly ExtensionMount[], context: MountContext) {
+  const notifiers = new Map<string, Notifier>();
+  const problems: Problem[] = [];
+  let channel: Channel | undefined;
+  const listens = (context.environment['SLACK_APP_TOKEN'] ?? '') !== '';
+  for (const mount of mounts) {
+    const posts = mount.notifier?.(context);
+    if (posts?.ok === true) notifiers.set(mount.mountId, posts.value);
+    if (posts?.ok === false) problems.push(posts.error);
+    const hears = channel === undefined && listens ? mount.channel?.(context) : undefined;
+    if (hears?.ok === true) channel = hears.value;
+    if (hears?.ok === false) problems.push(hears.error);
+  }
+  return { notifiers, channel, problems };
 }
 
 /**
@@ -347,6 +371,31 @@ function evidenceOf(mounts: readonly ExtensionMount[], context: MountContext) {
     if (built?.ok === false) problems.push(built.error);
   }
   return { evidence, problems };
+}
+
+/**
+ * Builds the log source of each mount an `[[investigate]]` entry reads, by mount id; a mount with no logs slot is left out, and its windows stop at their first step.
+ * @param mounts The mounts.
+ * @param context What a mount is built from.
+ * @param projects The workspace's projects.
+ * @returns The log sources, and the problems of the ones that failed to build.
+ */
+function logsOf(
+  mounts: readonly ExtensionMount[],
+  context: MountContext,
+  projects: readonly Project[],
+) {
+  const read = new Set(
+    projects.flatMap((project) => project.file.investigate.map((entry) => entry.source)),
+  );
+  const logs = new Map<string, LogSource>();
+  const problems: Problem[] = [];
+  for (const mount of mounts) {
+    const source = read.has(mount.mountId) ? mount.logs?.(context) : undefined;
+    if (source?.ok === true) logs.set(mount.mountId, source.value);
+    if (source?.ok === false) problems.push(source.error);
+  }
+  return { logs, problems };
 }
 
 /**
@@ -424,7 +473,7 @@ export function unservedFeeders(
 }
 
 /**
- * Lists the `[[investigate]]` entries a worker leaves unrun because it does not run window.investigate; their windows are never read on it.
+ * Lists the `[[investigate]]` entries a worker leaves unrun because it does not run window.investigate, as on a worker without agent sessions; their windows are never read on it.
  * @param projects The workspace's projects.
  * @param workflows The names of the workflows this worker runs.
  * @returns Each such entry as `<project>/investigate: <source>`.

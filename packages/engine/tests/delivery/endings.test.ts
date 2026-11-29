@@ -17,7 +17,11 @@ describe('endedText', () => {
     ],
     ['unanswered', 'Once it has come, retry the run from its page and I will pick it up again.'],
     ['changed', 'Retry it to start again.'],
-  ])('hands a %s run back with what a person does next: a retry', (ending, next) => {
+    [
+      { stage: 'plan' },
+      "If it needs longer, raise timeout_minutes under [stages.plan] in the project's edgar.toml, then retry the run from its page.",
+    ],
+  ])('hands a %p run back with what a person does next: a retry', (ending, next) => {
     expect(endedText(ending)).toStartWith('I stopped: ');
     expect(endedText(ending)).toEndWith(next);
   });
@@ -31,5 +35,10 @@ describe('endedText', () => {
   ])('hands a %s run back to a person, never with a retry it cannot take', (ending, next) => {
     expect(endedText(ending)).toEndWith(next);
     expect(endedText(ending)).not.toContain('retry');
+  });
+
+  test('says a step that reached its stage limit ran out of time, never that it was a fault in EDGAR', () => {
+    expect(endedText({ stage: 'plan' })).toStartWith('I stopped: the plan step ran out of time.');
+    expect(endedText({ stage: 'plan' })).not.toContain('fault');
   });
 });

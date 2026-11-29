@@ -66,6 +66,10 @@ await database
 const r = run.id;
 const s = step.id;
 const hash = sql`decode(repeat('ab', 32), 'hex')`;
+const shown = `${'c'.repeat(32)}.png`;
+
+await sql`INSERT INTO artifacts (run_id, kind, path, sha256, bytes, public_name)
+  VALUES (${r}, 'file', 'evidence/screens/desktop.png', ${hash}, 1, ${shown})`.execute(database);
 
 /**
  * Builds an event insert with the given type and actor.
@@ -156,6 +160,10 @@ const checks = [
     'artifacts_bytes_check',
     sql`INSERT INTO artifacts (run_id, kind, path, sha256, bytes) VALUES (${r}, 'log', 'a', ${hash}, -1)`,
   ],
+  [
+    'artifacts_public_name_check',
+    sql`INSERT INTO artifacts (run_id, kind, path, sha256, bytes, public_name) VALUES (${r}, 'file', 'a', ${hash}, 1, '../desktop.png')`,
+  ],
 ] as const;
 
 const uniques = [
@@ -175,6 +183,10 @@ const uniques = [
   [
     'signals_dedupe_unique',
     sql`INSERT INTO signals (run_id, name, dedupe_key, payload, sent_by) VALUES (${r}, 'answer', 'k1', '{}', 'engine')`,
+  ],
+  [
+    'artifacts_public_name_unique',
+    sql`INSERT INTO artifacts (run_id, kind, path, sha256, bytes, public_name) VALUES (${r}, 'file', 'evidence/screens/phone.png', ${hash}, 1, ${shown})`,
   ],
 ] as const;
 

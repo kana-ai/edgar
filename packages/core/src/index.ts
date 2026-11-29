@@ -121,6 +121,7 @@ export {
 export type { FleetRelease, ReleasePlacement, ReleaseTarget, Releases } from './sources/releases';
 export {
   evidenceSectionLimit,
+  EvidenceImageName,
   RunEvidence,
   type EvidenceProvider,
   type EvidenceRequest,
@@ -128,12 +129,18 @@ export {
 export type { EnvironmentLease, EnvironmentRequest, SlotEnvironment } from './sources/environment';
 export {
   groupChange,
+  incidentMarker,
   LabelGroup,
   labelGroupOf,
+  markedIncident,
   marker,
+  cardRequestOf,
+  CardRequest,
   operationId,
-  type CardRequest,
   type FiledCard,
+  type CardPage,
+  type CardQuery,
+  type ListedCard,
   type OwedWrite,
   type Slot,
   type Tracker,

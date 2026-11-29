@@ -8,7 +8,7 @@ There is no installer yet. Each step below is done by hand.
 
 | Part                                   | What it does                                                                | Runs as                             |
 | -------------------------------------- | --------------------------------------------------------------------------- | ----------------------------------- |
-| `edgard serve`                         | The HTTP API, `/mcp` and `/health`.                                         | the service user                    |
+| `edgard serve`                         | The HTTP API, `/mcp`, `/health` and `/pub/`.                                | the service user                    |
 | `edgard work`                          | The engine: migrations, feeders, steps, the model proxy and agent sessions. | the service user                    |
 | Postgres with `pg_search` and `vector` | All state.                                                                  | its own container or server         |
 | `edgar-session-run`                    | Starts each agent session as a locked-down systemd unit.                    | root, through `sudo`                |
@@ -66,7 +66,8 @@ Skip this section if you only run workflows with no agent steps.
 2. **Make the agent pool users.** Each session runs as a free one, so two sessions never share a user. Make as many as `[workers]` slots in total, for example:
 
    ```bash
-   for n in 1 2 3 4; do sudo useradd --system --no-create-home --shell /usr/sbin/nologin "edgar-agent$n"; done
+   sudo groupadd --system edgar-agents
+   for n in 1 2 3 4; do sudo useradd --system --no-create-home --shell /usr/sbin/nologin --groups edgar-agents "edgar-agent$n"; done
    ```
 
 3. **Make the folders**, owned by `edgar`:
@@ -74,7 +75,10 @@ Skip this section if you only run workflows with no agent steps.
    ```bash
    sudo install -d -m 700 -o edgar -g edgar /var/lib/edgar/sessions /var/lib/edgar/mirrors /var/lib/edgar/runs /var/lib/edgar/guard
    sudo install -d -m 755 -o edgar -g edgar /var/lib/edgar/slots /var/lib/edgar/cache
+   sudo setfacl -m g:edgar-agents:x /var/lib/edgar/guard
    ```
+
+   The guard folder stays closed to listing, but the agent users must be able to pass through it to reach their session's guard socket. Without the `setfacl` line, every tool call of a session fails with "the guard is unreachable".
 
    `/var/lib/edgar/cache` is `EDGAR_CACHE_ROOT`. Leave it out if you do not set that variable.
 
@@ -248,6 +252,7 @@ The worker count follows `[workers] processes`. Run `bun apps/edgard/src/main.ts
 3. Make a load balancer backend service for the machine and turn on IAP for it.
 4. Let only the load balancer and IAP's health checks reach the machine's port. Nothing else may reach `edgard`.
 5. Grant roles in `[access]` in `edgar.toml`.
+6. If an evidence provider is mounted, let `GET /pub/*` through without sign-in, for example as its own path rule on the load balancer with IAP off. A forge fetches the images of a pull request from there with no sign-in. `edgard` serves under `/pub/` only kept images by their 32-character random names, and answers 404 to anything else. Then set `EDGAR_PUBLIC_URL` on `edgar-work` to the address this proxy answers at, such as `https://edgar.example.com`, and give `edgar-serve` the same six session variables as `edgar-work`, so it can read the runs folder. Without `EDGAR_PUBLIC_URL`, a pull request says "(image kept with the run)" in place of each image.
 
 Check it:
 

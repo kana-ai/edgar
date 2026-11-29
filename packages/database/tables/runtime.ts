@@ -127,7 +127,7 @@ export interface StackLeasesTable {
   readonly leased_at: Generated<Date>;
 }
 
-/** The tables of migrations 0007 and 0014, and the stack leases of 0027. */
+/** The tables of migrations 0007 and 0014, and the stack leases of 0028. */
 export interface RuntimeTables {
   readonly prices: PricesTable;
   readonly sessions: SessionsTable;

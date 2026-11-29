@@ -574,13 +574,13 @@ describe('cardToPr', () => {
     JSON.stringify({ decision: 'decline', reason: 'r', facts: [] }),
     JSON.stringify({ decision: 'ask', reason: 'Which form? 1. Login 2. Signup', facts: [] }),
   ])(
-    'a triage reply that cannot be read goes back to triage once, and a second goes on to the plan with no question, since an assigned card means work (%#)',
+    'a triage reply that cannot be read goes back to triage once, and a second ends the run and asks a person where questions go, never working the card (%#)',
     async (reply) => {
       const state = world();
       state.replies.triage = reply;
       const driven = await drive(flow(state), state, team);
-      expect(driven.failure).toBeUndefined();
-      expect(driven.reached.slice(0, 8)).toEqual([
+      expect([driven.failure, driven.cancelled?.code]).toEqual([undefined, 'error_flow_declined']);
+      expect(driven.reached).toEqual([
         'seen',
         'triage',
         'confirmed',
@@ -588,18 +588,18 @@ describe('cardToPr', () => {
         'triage',
         'confirmed',
         'triaged',
-        'plan',
+        'ended',
       ]);
-      expect(state.log.slice(0, 5)).toEqual([
-        'owe:reaction:seen',
+      expect(state.log.filter((entry) => entry.startsWith('agent:'))).toEqual([
         'agent:triage',
         'agent:triage',
-        'owe:status',
-        'agent:plan',
       ]);
-      expect(state.asked).toEqual([]);
       expect(state.prompts[1]).toContain('Your last reply did not match the format');
-      expect(state.prompts[2]).toContain('The triage answer could not be read');
+      expect(state.notified).toMatchObject([{ key: 'declined', notice: { kind: 'declined' } }]);
+      const [notice] = state.notified;
+      expect(JSON.stringify(notice)).toContain(
+        'so a person should decide whether Edgar works on the card',
+      );
     },
   );
 
@@ -2814,6 +2814,24 @@ describe('evidence', () => {
     ]);
     const order = ['agent:vet', 'evidence:screens', 'keep:screens', 'forge:branch'];
     expect(state.log.filter((entry) => order.includes(entry))).toEqual(order);
+  });
+
+  test("an image the provider refers to is linked at the server's public address, and its public name stays with the run", async () => {
+    const state = world();
+    const name = `${'b'.repeat(32)}.png`;
+    state.keep = ok({ 'desktop-light.png': name });
+    state.publicAddress = 'https://edgar.example.com';
+    state.evidence.set('screens', {
+      collect: async () => ok({ section: '![desktop](evidence:desktop-light.png)', files: [shot] }),
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.drafts[0]?.body).toContain(`![desktop](https://edgar.example.com/pub/${name})`);
+    expect(state.stored.get('branch')).toMatchObject({
+      evidence: [
+        { mount: 'screens', files: ['desktop-light.png'], images: { 'desktop-light.png': name } },
+      ],
+    });
   });
 
   test('a failing provider leaves a one-line note, and the pull request still opens', async () => {

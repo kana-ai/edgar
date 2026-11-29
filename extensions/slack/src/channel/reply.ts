@@ -2,13 +2,14 @@ import { err, ok, problem, type ProviderError, type Result } from '@edgar/core';
 import { slack } from '../client/api';
 import { notSent } from '../client/mapping';
 import { errors } from '../error';
+import { escaped } from '../format/markup';
 import type { SlackAccess } from '../notifier/people';
 import { partsOf } from '../notifier/thread';
 
 const operation = 'chat.postMessage';
 
 /**
- * Posts plain text under a thread an event named, unfurling nothing.
+ * Posts plain text under a thread an event named, escaped so nothing in it is read as a mention, a broadcast or a link, unfurling nothing.
  * @param context The bot token and the fetcher.
  * @param thread The thread, as channel:timestamp.
  * @param text The text.
@@ -30,7 +31,7 @@ export async function reply(
   }
   const body = {
     channel: place.channel,
-    text,
+    text: escaped(text),
     thread_ts: place.parent,
     unfurl_links: false,
     unfurl_media: false,
