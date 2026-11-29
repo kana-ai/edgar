@@ -40,15 +40,14 @@ const props = (overrides: Partial<RunTabsProps>): RunTabsProps => ({
 });
 
 describe('RunTabs', () => {
-  test('the file list shows 20 files at a time, and Load more shows the rest', () => {
+  test('the file list pages 20 files at a time with the same pager as every list', () => {
     render(<RunTabs {...props({ tab: 'changes' })} />);
     const list = screen.getByRole('list', { name: 'Changed files' });
     expect(within(list).getAllByRole('button')).toHaveLength(20);
-    expect(screen.getByText('20 of 60 files').tagName).toBe('SPAN');
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
-    expect(within(list).getAllByRole('button')).toHaveLength(40);
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
-    expect(within(list).getAllByRole('button')).toHaveLength(60);
+    expect(screen.getByText('1–20 of 60 files')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Page 3' }));
+    expect(screen.getByText('41–60 of 60 files')).toBeInTheDocument();
+    expect(within(list).getByText('src/file-41.ts')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
   });
 
