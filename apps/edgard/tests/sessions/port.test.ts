@@ -15,6 +15,7 @@ import {
 } from '@edgar/core';
 import type { AgentRequest } from '@edgar/engine';
 import {
+  decide,
   defineRuntime,
   errors as runtimeErrors,
   proxyHandler,
@@ -551,6 +552,26 @@ describe('createAgentPort open', () => {
     expect(spec?.access).toBe('read-only');
     expect(trace.guards[0]?.policy).toEqual(spec?.policy);
     expect(JSON.stringify(spec?.policy)).not.toContain('fs.edit');
+  });
+
+  test("denies the session's guard every write to the project's protected paths in its slot", async () => {
+    const { sessions, trace } = portWith(() => ({
+      repositoryOf: () =>
+        Promise.resolve(
+          ok({
+            repository: { name: 'example', url: 'https://example.com/octo/example.git' },
+            base,
+            project: 'example',
+            protected: ['certs/**'],
+          }),
+        ),
+    }));
+    await sessions.port.open(requestFor('coder'), signal);
+    const policy = trace.guards[0]?.policy ?? { version: 1, rules: [] };
+    const slot = `/srv/slots/${runId}`;
+    expect(decide(policy, { tool: 'fs.edit', args: [`${slot}/certs/key.pem`] })).toBe('deny');
+    expect(decide(policy, { tool: 'fs.edit', args: [`${slot}/src/a.ts`] })).toBe('allow');
+    expect(trace.specs[0]?.policy).toEqual(policy);
   });
 
   test("keeps a team run's write tools", async () => {

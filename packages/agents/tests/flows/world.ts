@@ -139,6 +139,7 @@ export function world(): World {
       ci: 'expected',
       signOff: false,
       labels: [],
+      protected: [],
       private: false,
       configuration: { checks: ['unit'] },
     },

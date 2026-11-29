@@ -167,7 +167,7 @@ export function parentOf(database: Database): RevisePorts['parent'] {
 }
 
 /**
- * Reads what the workflow needs of a project: its first repository, the forge mount it names or the only one mounted, whether its commits are signed off, the labels its pull requests get, whether it is private, its checks and the configuration a plan freezes.
+ * Reads what the workflow needs of a project: its first repository, the forge mount it names or the only one mounted, whether its commits are signed off, the labels its pull requests get, whether it is private, its protected globs, its checks and the configuration a plan freezes.
  * shortcut: a repository with no branch is taken as main; add the default branch to the project file when a target needs it.
  * @param project The project.
  * @param forges The mounted forges by mount id.
@@ -194,6 +194,7 @@ function factsOf(project: Project, forges: readonly string[]): Result<ProjectFac
     ci: first.ci ? 'expected' : 'none',
     signOff: first.sign_off,
     labels: first.labels,
+    protected: project.file.project.protected,
     private: first.private,
     configuration: { repository: { url: first.url, branch: first.branch ?? null }, checks },
     ...(releases === undefined

@@ -14,6 +14,39 @@ describe('placeLabels', () => {
     expect(placeLabels(['registry/images/worker', '  '], { places: {} })).toEqual(['svc:worker']);
   });
 
+  test('names an image by its path without its tag or digest, and a pull request by its repository without its number', () => {
+    const placement = {
+      places: { 'registry.example.com/acme/images/api': 'web', 'acme/tools': 'api' },
+    };
+    expect(
+      placeLabels(
+        [
+          'registry.example.com/acme/images/api:1.4.2',
+          'registry.example.com/acme/images/api@sha256:0a1b2c3d4e5f',
+          'acme/tools#12',
+        ],
+        placement,
+      ),
+    ).toEqual(['svc:web', 'svc:api']);
+    expect(
+      placeLabels(['acme/web#7', 'registry.example.com/acme/worker:2.0'], { places: {} }),
+    ).toEqual(['svc:web', 'svc:worker']);
+  });
+
+  test('keeps a name with several colons in its last segment whole, as a cloud resource name', () => {
+    expect(
+      placeLabels(['arn:aws:s3:::acme-logs', 'arn:aws:s3:::acme-data'], { places: {} }),
+    ).toEqual(['svc:arn:aws:s3:::acme-logs', 'svc:arn:aws:s3:::acme-data']);
+  });
+
+  test('prefers the whole name, tag included, to the name without it', () => {
+    const placement = { places: { 'acme/api:legacy': 'old', 'acme/api': 'web' } };
+    expect(placeLabels(['acme/api:legacy', 'acme/api:2.0'], placement)).toEqual([
+      'svc:old',
+      'svc:web',
+    ]);
+  });
+
   test('adds the default project as a default: label, also when no place is named', () => {
     expect(placeLabels([], { places: {}, defaultProject: 'api' })).toEqual(['default:api']);
     expect(placeLabels(['acme/web'], { places: {}, defaultProject: 'api' })).toEqual([

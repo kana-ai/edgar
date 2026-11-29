@@ -172,7 +172,7 @@ Each item of a shared mount starts one run, in one project, by these rules in or
 4. The default project, when it reads the mount.
 5. Otherwise no run starts, and the poll logs `items not routed by name` once for that version of the item.
 
-The `github` Dependabot feeder labels each alert `svc:<repository name>`, and `aikido` and `vanta` label each finding with the project of each place it names, so give a project the names its repositories, images or resources go by as aliases.
+The `github` Dependabot feeder labels each alert `svc:<repository name>`, and `aikido` and `vanta` label each finding with the project of each place it names, so give a project the names its repositories, images or resources go by as aliases. An image tag or digest and a pull request number are dropped first, so `registry.example.com/acme/api:1.2` and `acme/api#12` both label `svc:api`.
 
 A card stays with the project that first ran it, even when a later edit names another. Comments act in one project too: a mention or a request to take the card counts in the project that ran the card, or else in the default project, or else the first project that reads the mount. Routing reads only what the item carries, so it works for any feeder whose items have labels and text. A shared mount is polled once per interval, by the feed of its lead project (the default project when it reads the mount, else the first), and each item is stored once. The run an item starts still takes the trust, `workflow`, `tracker` and `mentions` of the `[[feeders]]` entry of the project it routes to, so `poll_seconds` is the lead project's.
 
@@ -182,6 +182,7 @@ A card stays with the project that first ran it, even when a later edit names an
 [project]
 name = "api"
 description = "The public API."
+protected = ["certs/**", "include/generated.h"]
 
 [[repositories]]
 url = "https://github.com/acme/api"
@@ -206,10 +207,13 @@ run = "bun test"
 
 ### [project]
 
-| Key           | Type                         | Default  | Meaning                                                       |
-| ------------- | ---------------------------- | -------- | ------------------------------------------------------------- |
-| `name`        | text                         | required | Must equal the folder name. Same rules as the workspace name. |
-| `description` | text, at most 500 characters | none     | A short description.                                          |
+| Key           | Type                           | Default  | Meaning                                                                                   |
+| ------------- | ------------------------------ | -------- | ----------------------------------------------------------------------------------------- |
+| `name`        | text                           | required | Must equal the folder name. Same rules as the workspace name.                             |
+| `description` | text, at most 500 characters   | none     | A short description.                                                                      |
+| `protected`   | list of path globs, at most 50 | `[]`     | Paths agents never edit, such as `certs/**` or `include/generated.h`. See the note below. |
+
+Each `protected` glob is a path relative to the repository root, 1 to 200 characters, matched as `Bun.Glob` reads it: `certs/**` covers the folder, `*.pem` covers only files at the root. An absolute path or a `..` segment is refused. An agent session refuses an edit of a protected path, a shell redirect into one, and a `cp`, `mv`, `rm`, `tee`, `touch`, `sed` or other file-writing command that names one; the agent is told the path is protected. Before a `card.to-pr` run opens its pull request, a change that still touches a protected path waits for a person with a question that names the paths (`error_protected_path`): `ship` opens the pull request as it is, `stop` ends the run. A protected path the question did not show, such as one changed after it, is refused at the push with `error_protected_path`, which names only those paths. A `card.revise` push that touches a protected path is refused with `error_protected_path` and pushes nothing. A project without `protected` works as before.
 
 ### [[repositories]]
 
