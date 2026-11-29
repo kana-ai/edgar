@@ -34,6 +34,7 @@ const PresetFile = z
           repositories: z.array(z.url({ protocol: /^https$/, error: 'use an https URL' })).min(1),
           branch: ProjectFile.shape.repositories.element.shape.branch,
           ci: ProjectFile.shape.repositories.element.shape.ci,
+          labels: ProjectFile.shape.repositories.element.shape.labels,
           feeders: ProjectFile.shape.feeders,
           setup: ProjectFile.shape.setup,
           checks: ProjectFile.shape.checks,
@@ -84,7 +85,7 @@ function callOf(name: BuiltInName, options: Readonly<Record<string, unknown>> | 
 }
 
 /**
- * Reads the projects of a parsed preset file, carrying a project's branch and ci to each of its repositories.
+ * Reads the projects of a parsed preset file, carrying a project's branch, ci and labels to each of its repositories.
  * @param projects The parsed projects.
  * @returns The preset projects.
  */
@@ -95,6 +96,7 @@ function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] 
       repositories,
       branch,
       ci,
+      labels,
       feeders,
       setup,
       checks,
@@ -107,6 +109,7 @@ function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] 
         url,
         ...(branch === undefined ? {} : { branch }),
         ...(ci ? {} : { ci }),
+        ...(labels.length === 0 ? {} : { labels }),
       })),
       feeders,
       setup,

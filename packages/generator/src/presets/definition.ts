@@ -1,11 +1,12 @@
 import type { AccessSection, ProjectFile, WorkspaceFile } from '@edgar/configuration';
 import type { BuiltInExtension } from '@edgar/extensions';
 
-/** A repository a project works on; without a branch it uses the default branch, and without ci it has CI. */
+/** A repository a project works on; without a branch it uses the default branch, without ci it has CI, and its labels go on every pull request opened there. */
 export interface PresetRepository {
   readonly url: string;
   readonly branch?: string;
   readonly ci?: boolean;
+  readonly labels?: readonly string[];
 }
 
 /** A project `edgar init` writes, with the feeders, setup steps, checks, routing aliases, log investigations and releases its edgar.toml carries; none unless set. */
