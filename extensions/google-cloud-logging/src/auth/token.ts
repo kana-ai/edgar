@@ -16,7 +16,7 @@ import { readKey, type ServiceKey } from './key';
 /** Google's OAuth token endpoint. */
 export const tokenEndpoint = 'https://oauth2.googleapis.com/token';
 
-/** The one scope Edgar asks for: reading logs. */
+/** The scope this extension asks for: reading logs. */
 export const loggingScope = 'https://www.googleapis.com/auth/logging.read';
 
 /** Hands out an access token, exchanging a fresh one only when the cached one is within a minute of expiring. */
@@ -47,12 +47,17 @@ function base64url(data: string | ArrayBuffer): string {
 }
 
 /**
- * Signs the JWT a service account sends to ask for a token: RS256, for the logging read scope, valid for an hour.
+ * Signs the JWT a service account sends to ask for a token: RS256, for one scope, valid for an hour.
  * @param key The service account key.
  * @param issuedAt When it is signed, in unix seconds.
+ * @param scope The OAuth scope the token is for.
  * @returns The signed JWT.
  */
-export async function signAssertion(key: ServiceKey, issuedAt: number): Promise<string> {
+export async function signAssertion(
+  key: ServiceKey,
+  issuedAt: number,
+  scope: string,
+): Promise<string> {
   const header = {
     alg: 'RS256',
     typ: 'JWT',
@@ -60,7 +65,7 @@ export async function signAssertion(key: ServiceKey, issuedAt: number): Promise<
   };
   const claims = {
     iss: key.email,
-    scope: loggingScope,
+    scope,
     aud: tokenEndpoint,
     iat: issuedAt,
     exp: issuedAt + lifetimeSeconds,
@@ -79,6 +84,7 @@ export async function signAssertion(key: ServiceKey, issuedAt: number): Promise<
  * @param fetch The guarded fetcher.
  * @param credentials The service account key.
  * @param now The clock, in milliseconds.
+ * @param scope The OAuth scope the token is for.
  * @param signal Cancels the call.
  * @returns The token and when it expires, or the classified failure.
  */
@@ -86,6 +92,7 @@ async function exchange(
   fetch: Fetcher,
   credentials: Secret,
   now: () => number,
+  scope: string,
   signal: AbortSignal,
 ): Promise<Result<{ readonly token: Secret; readonly expires: number }, ProviderError>> {
   const key = await readKey(credentials);
@@ -94,7 +101,7 @@ async function exchange(
       notSent(problem(errors, 'error_google_logging_credentials_invalid'), call, key.error),
     );
   const started = now();
-  const assertion = await signAssertion(key.value, Math.floor(started / 1000));
+  const assertion = await signAssertion(key.value, Math.floor(started / 1000), scope);
   const body = new URLSearchParams({
     grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
     assertion,
@@ -124,15 +131,21 @@ async function exchange(
  * @param credentials The JSON key file, as a secret.
  * @param fetch The guarded fetcher.
  * @param now The clock, in milliseconds.
+ * @param scope The OAuth scope the token is for; reading logs unless set.
  * @returns The token source, which caches a token until a minute before it expires.
  */
-export function tokenSource(credentials: Secret, fetch: Fetcher, now: () => number): TokenSource {
+export function tokenSource(
+  credentials: Secret,
+  fetch: Fetcher,
+  now: () => number,
+  scope: string = loggingScope,
+): TokenSource {
   let cached: { readonly token: Secret; readonly expires: number } | undefined;
   return {
     token: async (signal) => {
       if (cached !== undefined && now() < cached.expires - marginMilliseconds)
         return ok(cached.token);
-      const fresh = await exchange(fetch, credentials, now, signal);
+      const fresh = await exchange(fetch, credentials, now, scope, signal);
       if (!fresh.ok) return fresh;
       cached = fresh.value;
       return ok(fresh.value.token);

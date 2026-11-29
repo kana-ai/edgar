@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { upstreamId } from '@edgar/core';
-import { answerWhere, blockedQuestion, questionNotice } from '../../src/flows/messages';
+import { answerWhere, upstreamId, type NoticePull } from '@edgar/core';
+import { blockedQuestion, questionNotice } from '../../src/flows/messages';
 
 const item = {
   upstreamId: upstreamId.parse('00000000-0000-4000-8000-000000000412'),
@@ -25,6 +25,22 @@ describe('questionNotice', () => {
       card: { id: undefined, url: item.url, title: item.title, source: undefined },
       question: 'Should I stop?',
     });
+  });
+});
+
+describe('questionNotice with an open pull request', () => {
+  test('carries the open pull requests, and no context when there are none', () => {
+    const pull: NoticePull = {
+      repository: 'acme/web',
+      number: 13,
+      url: 'https://github.com/acme/web/pull/13',
+      title: 'Stop the crash',
+    };
+    const asked = questionNotice(item, 'question', 1, 'Which?', [pull]);
+    expect(asked.notice).toMatchObject({ kind: 'question', context: { pulls: [pull] } });
+    expect(Object.keys(questionNotice(item, 'question', 1, 'Which?', []).notice)).not.toContain(
+      'context',
+    );
   });
 });
 

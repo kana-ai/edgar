@@ -158,6 +158,7 @@ export function world(): World {
         dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
       }),
       fix: JSON.stringify({ changed: 'Ignored the second submit.' }),
+      'ci-fix': JSON.stringify({ changed: 'Removed the unused variable.' }),
       vet: JSON.stringify({
         untested: [],
         risk: 'low',
@@ -283,6 +284,10 @@ function forge(state: World): Forge {
     checks: async (_repository, sha) =>
       logged(state, `forge:checks:${sha === base ? 'base' : 'head'}`, nextChecks(state)),
     rerun: async (_repository, check) => logged(state, `forge:rerun:${check}`, undefined),
+    log: async (_repository, check) => {
+      state.log.push(`forge:log:${check}`);
+      return state.logTail;
+    },
     ready: async () => logged(state, 'forge:ready', undefined),
     contains: async (_repository, ancestor) =>
       logged(state, `forge:contains:${ancestor.slice(0, 7)}`, state.onMain.has(ancestor)),

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { NoticeCard, QuestionUpdate } from '@edgar/core';
+import { answerWhere, type NoticeCard, type NoticePull, type QuestionUpdate } from '@edgar/core';
 import { declinedText, questionText, updateText } from '../../src/format/question';
 
 const card: NoticeCard = {
@@ -188,5 +188,46 @@ describe('updateText (Q3-Q6)', () => {
     ['timed_out', 'I stopped: the run ran out of time.'],
   ] as const)('says in the thread that a run that %s stopped', (outcome, text) => {
     expect(updateText({ kind: 'ended', outcome }, undefined)).toBe(text);
+  });
+});
+
+describe('questionText with the run known (Q1)', () => {
+  const run = 'https://edgar.example.com/runs/00000000-0000-4000-8000-000000000412';
+  const pull: NoticePull = {
+    repository: 'acme/web',
+    number: 13,
+    url: 'https://github.com/acme/web/pull/13',
+    title: 'unused',
+  };
+
+  test('lists each open pull request after the question, one bullet each', () => {
+    expect(
+      questionText(card, 'Ok?', {
+        pulls: [pull, { ...pull, number: 14, url: 'https://github.com/acme/web/pull/14' }],
+      }),
+    ).toBe(
+      '<https://tracker.example.com/issue/ENG-123|ENG-123> - Improvement: tidy the export (audit)\n*Requires a human:* Ok?\n• <https://github.com/acme/web/pull/13|acme/web#13>\n• <https://github.com/acme/web/pull/14|acme/web#14>',
+    );
+  });
+
+  test("links where to answer to the run's page, and keeps it plain when the page is unknown", () => {
+    const question = `Should I stop? ${answerWhere}`;
+    expect(questionText(card, question, { run }).split('\n')[1]).toBe(
+      `*Requires a human:* Should I stop? Reply on the card, or <${run}|answer in EDGAR's web app>.`,
+    );
+    expect(questionText(card, question, {}).split('\n')[1]).toBe(
+      `*Requires a human:* Should I stop? ${answerWhere}`,
+    );
+  });
+
+  test('links where to answer when a question is asked again (Q3)', () => {
+    const update: QuestionUpdate = {
+      kind: 'asked_again',
+      question: `Still? ${answerWhere}`,
+      by: undefined,
+    };
+    expect(updateText(update, 'U0123ABCD', run)).toBe(
+      `*Requires a human again* (<@U0123ABCD>): Still? Reply on the card, or <${run}|answer in EDGAR's web app>.`,
+    );
   });
 });

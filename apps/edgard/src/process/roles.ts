@@ -130,6 +130,7 @@ async function work(context: RoleContext): Promise<Result<DaemonEngine, StartFai
     logger,
     fatal,
     sessions: configuration.sessions,
+    web: configuration.web,
   });
   if (!engine.ok) return err({ part: 'engine', details: engine.error.map((entry) => entry.code) });
   const check = engine.value.check();

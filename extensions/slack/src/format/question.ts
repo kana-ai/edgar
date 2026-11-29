@@ -1,5 +1,5 @@
-import type { NoticeCard, QuestionUpdate } from '@edgar/core';
-import { escaped, link, shortened, shownName } from './markup';
+import { answerWhere, type NoticeCard, type NoticeContext, type QuestionUpdate } from '@edgar/core';
+import { escaped, link, pullName, shortened, shownName } from './markup';
 
 /** The longest stretch of prose shown before it is cut at a word: well past the longest question a workflow builds, which already shortens the model's own text, so a question keeps its question mark and where to answer, and only a runaway one is cut. */
 const longestProse = 1000;
@@ -48,11 +48,24 @@ function codeBlock(text: string): string {
 }
 
 /**
- * A question as it is shown: its prose cut at a word and escaped, and each log in it, at most two, as a closed code block of its last lines.
+ * Links where a shown question says to answer to the run's page.
+ * @param shown The shown question.
+ * @param run The run's page, if known.
+ * @returns The question with its answer line linked, or as it was when the page is unknown.
+ */
+function answerLinked(shown: string, run: string | undefined): string {
+  if (run === undefined) return shown;
+  const linked = `Reply on the card, or ${link(run, "answer in EDGAR's web app")}.`;
+  return shown.replaceAll(escaped(answerWhere), linked);
+}
+
+/**
+ * A question as it is shown: its prose cut at a word and escaped, each log in it, at most two, as a closed code block of its last lines, and where to answer linked to the run's page when it is known.
  * @param question The question.
+ * @param run The run's page, if known.
  * @returns The shown question.
  */
-function asked(question: string): string {
+function asked(question: string, run: string | undefined): string {
   const parts: string[] = [];
   let from = 0;
   let blocks = 0;
@@ -63,7 +76,7 @@ function asked(question: string): string {
     from = match.index + match[0].length;
   }
   parts.push(prose(question.slice(from)));
-  return parts.filter((part) => part !== '').join('\n');
+  return answerLinked(parts.filter((part) => part !== '').join('\n'), run);
 }
 
 /**
@@ -84,13 +97,15 @@ function headline(card: NoticeCard): string {
 }
 
 /**
- * Writes the question put to the channel: the card's headline, then what a person must answer.
+ * Writes the question put to the channel: the card's headline, what a person must answer, then each open pull request of the run.
  * @param card The card the question is about.
  * @param question The question, in one sentence.
+ * @param context The run's page and open pull requests, when known.
  * @returns The message text.
  */
-export function questionText(card: NoticeCard, question: string): string {
-  return `${headline(card)}\n*Requires a human:* ${asked(question)}`;
+export function questionText(card: NoticeCard, question: string, context?: NoticeContext): string {
+  const pulls = (context?.pulls ?? []).map((pull) => `\n• ${pullName(pull)}`).join('');
+  return `${headline(card)}\n*Requires a human:* ${asked(question, context?.run)}${pulls}`;
 }
 
 /**
@@ -111,17 +126,19 @@ export function declinedText(card: NoticeCard, reason: string): string {
  * Writes what became of a question, said in its thread.
  * @param update What became of it.
  * @param mention The Slack user id of whoever answered before, for a question asked again.
+ * @param run The run's page, if known, which a question asked again links where to answer to.
  * @returns The reply text, or undefined for a question asked again of nobody Slack knows.
  */
 export function updateText(
   update: QuestionUpdate,
   mention: string | undefined,
+  run?: string,
 ): string | undefined {
   switch (update.kind) {
     case 'asked_again':
       return mention === undefined
         ? undefined
-        : `*Requires a human again* (<@${mention}>): ${asked(update.question)}`;
+        : `*Requires a human again* (<@${mention}>): ${asked(update.question, run)}`;
     case 'answered':
       return `Answered by ${shownName(update.by)}. Picking it back up.`;
     case 'taken':
