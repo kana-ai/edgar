@@ -59,6 +59,15 @@ describe('run wire types', () => {
     expect(RunsQuery.safeParse({ since: 'yesterday' }).success).toBe(false);
   });
 
+  it('takes up to 100 run ids joined by commas', () => {
+    const id = '0b7c3f2e-8a4d-4e1f-9c2a-5d6e7f8a9b0c';
+    expect(RunsQuery.safeParse({ ids: `${id},${id}` }).success).toBe(true);
+    expect(RunsQuery.safeParse({ ids: Array(100).fill(id).join(',') }).success).toBe(true);
+    expect(RunsQuery.safeParse({ ids: Array(101).fill(id).join(',') }).success).toBe(false);
+    expect(RunsQuery.safeParse({ ids: `${id},` }).success).toBe(false);
+    expect(RunsQuery.safeParse({ ids: 'run-1' }).success).toBe(false);
+  });
+
   it('reads the list limit from a query string and caps it', () => {
     expect(RunsQuery.parse({ limit: '20' }).limit).toBe(20);
     expect(RunsQuery.parse({}).limit).toBe(50);

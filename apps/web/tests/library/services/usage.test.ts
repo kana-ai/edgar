@@ -1,7 +1,7 @@
 import type { OutputOf } from '@edgar/contracts';
 import { describe, expect, test } from 'bun:test';
 import { csvOf, loadUsage, usageOf, windowOf } from '#web/library/services/usage';
-import { accepted, detail, refused, routedClient } from '#tests/fixtures/runs';
+import { accepted, detail, listItem, refused, routedClient, runPage } from '#tests/fixtures/runs';
 
 /**
  * Builds one usage row.
@@ -216,8 +216,9 @@ describe('loadUsage', () => {
     const empty = page([], 0, 0);
     const { client, asked } = routedClient((path) => {
       const query = new URL(path, 'http://edgard.test').searchParams;
-      if (path.startsWith('/v1/runs/')) {
-        return accepted(detail({ runId: path.slice('/v1/runs/'.length) }));
+      if (path.startsWith('/v1/runs?')) {
+        const ids = query.get('ids')?.split(',') ?? [];
+        return accepted(runPage(ids.map((id) => listItem({ runId: id }))));
       }
       if (query.get('by') !== 'run') return accepted(empty);
       const rows = query.has('cursor') ? keys.slice(200) : keys.slice(0, 200);
@@ -235,9 +236,9 @@ describe('loadUsage', () => {
       page: 11,
       size: 20,
     });
-    const read = asked.filter((path) => path.startsWith('/v1/runs/'));
+    const read = asked.filter((path) => path.startsWith('/v1/runs'));
     expect([read, load.usage]).toMatchObject([
-      keys.slice(200, 215).map((key) => `/v1/runs/${key}`),
+      [`/v1/runs?${new URLSearchParams({ ids: keys.slice(200, 215).join(','), limit: '15' })}`],
       {
         state: 'loaded',
         result: { ok: true, value: { runs: { page: { index: 11, size: 20, total: 215 } } } },
@@ -261,7 +262,16 @@ describe('loadUsage', () => {
 describe('loadUsage, every row from the source', () => {
   test('says Usage is unavailable when a run on the page does not load, instead of dropping its row', async () => {
     const { client } = routedClient((path) => {
-      if (path.startsWith('/v1/runs/')) return refused;
+      if (path.startsWith('/v1/runs?')) return refused;
+      return accepted(page([row(run.runId, 10)], 1, 10));
+    });
+    const load = await loadUsage(client, new Date('2026-11-03T12:00:00Z'), 'UTC', firstPage);
+    expect(load.usage).toEqual({ state: 'loaded', result: { ok: false, error: 'unavailable' } });
+  });
+
+  test('says Usage is unavailable when the run list leaves out a run on the page', async () => {
+    const { client } = routedClient((path) => {
+      if (path.startsWith('/v1/runs?')) return accepted(runPage([]));
       return accepted(page([row(run.runId, 10)], 1, 10));
     });
     const load = await loadUsage(client, new Date('2026-11-03T12:00:00Z'), 'UTC', firstPage);
@@ -272,7 +282,7 @@ describe('loadUsage, every row from the source', () => {
     const steps = Array.from({ length: 230 }, (_unused, index) => `step-${index}`);
     const { client } = routedClient((path) => {
       const query = new URL(path, 'http://edgard.test').searchParams;
-      if (path.startsWith('/v1/runs/')) return accepted(run);
+      if (path.startsWith('/v1/runs?')) return accepted(runPage([listItem({ runId: run.runId })]));
       if (query.get('by') !== 'step') return accepted(page([], 0, 0));
       const rows = query.has('cursor') ? steps.slice(200) : steps.slice(0, 200);
       return accepted({

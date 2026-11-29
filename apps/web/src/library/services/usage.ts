@@ -18,7 +18,7 @@ import { starterOf, ticketOf } from '#web/library/rules/runs';
 
 type Page = OutputOf<'usage'>;
 type Row = Page['rows'][number];
-type Run = OutputOf<'runsGet'>;
+type Run = OutputOf<'runsList'>['runs'][number];
 
 /** The days Usage covers: the first of this month to today, in the shown zone. */
 export type UsageWindow = { readonly first: string; readonly today: string };
@@ -344,7 +344,22 @@ async function runPageOf(
 }
 
 /**
- * Reads this month's usage by day, every step and model, one page of runs by spend, and each run on that page, for the Usage screen; any refusal makes the whole page unavailable, so no row is dropped silently.
+ * Reads the runs behind a page of run rows in one list call.
+ * @param client The client for this request.
+ * @param rows The run rows, each keyed by its run id.
+ * @returns The runs, or the refusal.
+ */
+async function runsNamed(client: Client, rows: readonly Row[]): Promise<Outcome<readonly Run[]>> {
+  if (rows.length === 0) return { ok: true, value: [] };
+  const listed = await client.call('runsList', {
+    ids: rows.map((entry) => entry.key).join(','),
+    limit: rows.length,
+  });
+  return listed.ok ? { ok: true, value: listed.value.runs } : listed;
+}
+
+/**
+ * Reads this month's usage by day, every step and model, one page of runs by spend, and the runs on that page in one list call, for the Usage screen; any refusal, or a run the list leaves out, makes the whole page unavailable, so no row is dropped silently.
  * @param client The client for this request.
  * @param now The moment the page is drawn.
  * @param zone The zone days are counted in.
@@ -368,16 +383,14 @@ export async function loadUsage(
   if (!days.ok || !runs.ok || !steps.ok || !models.ok) {
     return { usage: { state: 'loaded', result: { ok: false, error: 'unavailable' } }, runIds: {} };
   }
-  const read = await Promise.all(
-    runs.value.rows.map(async (entry) => client.call('runsGet', { runId: entry.key })),
-  );
-  if (!read.every((run) => run.ok)) {
+  const named = await runsNamed(client, runs.value.rows);
+  if (!named.ok || named.value.length !== runs.value.rows.length) {
     return { usage: { state: 'loaded', result: { ok: false, error: 'unavailable' } }, runIds: {} };
   }
   const shown = usageOf(
     window,
     { days: days.value, runs: runs.value, steps: steps.value, models: models.value },
-    read.flatMap((run) => (run.ok ? [run.value] : [])),
+    named.value,
     paging,
   );
   return { usage: remoteOf({ ok: true, value: shown.data }), runIds: shown.runIds };
