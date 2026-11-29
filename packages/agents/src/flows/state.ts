@@ -1,4 +1,11 @@
-import { runId, upstreamId, type CallFailure, type ErrorKind, type Problem } from '@edgar/core';
+import {
+  evidenceSectionLimit,
+  runId,
+  upstreamId,
+  type CallFailure,
+  type ErrorKind,
+  type Problem,
+} from '@edgar/core';
 import { PullWatch } from '@edgar/engine';
 import { z } from 'zod';
 import { Plan, type Json } from './plan';
@@ -288,8 +295,23 @@ export const Vetting = z.strictObject({
   changed: z.string().trim().min(1).max(2000).optional(),
 });
 
-/** After the verifier read the change. */
-export const Vetted = Reviewed.extend({ vetting: Vetting });
+/** What one evidence provider gave the run, by its mount: the markdown section for the pull request body with the names of its files kept in the run's folder, or the code of the failure that leaves only a note. */
+export const EvidenceEntry = z.union([
+  z.strictObject({
+    mount: z.string().min(1).max(64),
+    section: z.string().max(evidenceSectionLimit),
+    files: z.array(z.string().min(1).max(100)).max(20),
+  }),
+  z.strictObject({ mount: z.string().min(1).max(64), failure: z.string().min(1).max(100) }),
+]);
+/** What one evidence provider gave the run. */
+export type EvidenceEntry = z.infer<typeof EvidenceEntry>;
+
+/** After the verifier read the change, with what the evidence providers gave once it was collected; a state from before evidence, or a workspace that mounts no provider, has none. */
+export const Vetted = Reviewed.extend({
+  vetting: Vetting,
+  evidence: z.array(EvidenceEntry).max(32).exactOptional(),
+});
 
 /** After the run's branch was created at the base commit. */
 export const Branched = Vetted.extend({ branch: z.string().min(1) });

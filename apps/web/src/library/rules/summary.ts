@@ -62,6 +62,7 @@ const cardSteps: ReadonlyMap<string, string> = new Map([
   ['vetted', 'Read what was not proved'],
   ['hold', 'Asked you to release it'],
   ['released', 'Read your release'],
+  ['evidence', 'Collected evidence for the pull request'],
   ['branch', 'Pushed the branch'],
   ['commit', 'Made the commit'],
   ['pace', 'Counted the pull requests opened lately'],

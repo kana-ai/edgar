@@ -26,6 +26,7 @@ const capabilities = [
   'channel',
   'logs',
   'releases',
+  'evidence',
   'tools',
   'routes',
   'skills',
