@@ -297,6 +297,7 @@ const routedPreset = parsePresetFile(
     '[[access.grants]]\nemail = "ada@example.com"\nrole = "operator"\nproject = "web"\ngithub_id = 583231',
     '[workers]\nslots = 8\n[limits]\nmax_attempts = 10\nprs_per_hour = 1000\nchat_answer_usd = 2.5',
     '[routing]\ndefault_project = "api"',
+    '[checks]\nscripts = "bin"',
     '[[projects]]\nname = "api"\nrepositories = ["https://github.com/example/api"]',
     'feeders = [{ mount = "linear", workflow = "card.to-pr" }]',
     '[projects.routing]\naliases = ["public-api", "gateway"]',
@@ -305,7 +306,7 @@ const routedPreset = parsePresetFile(
   ].join('\n'),
 );
 
-describe('a preset with access, workers, limits and routing', () => {
+describe('a preset with access, workers, limits, routing and checks', () => {
   test('writes them into edgar.toml files that load as one workspace with the same values', async () => {
     const root = await mkdtemp(join(tmpdir(), 'edgar-init-'));
     folders.push(root);
@@ -327,6 +328,7 @@ describe('a preset with access, workers, limits and routing', () => {
           workers: { processes: 'auto', slots: 8 },
           limits: { max_attempts: 10, prs_per_hour: 1000, prs_per_day: 40, chat_answer_usd: 2.5 },
           routing: { default_project: 'api' },
+          checks: { scripts: 'bin' },
         },
         projects: [
           { file: { project: { name: 'api' }, routing: { aliases: ['public-api', 'gateway'] } } },
@@ -336,14 +338,15 @@ describe('a preset with access, workers, limits and routing', () => {
     });
   });
 
-  test('writes no [routing] or [workers] for a preset that sets none', () => {
+  test('writes no [routing], [workers] or [checks] for a preset that sets none', () => {
     const root = files.find((file) => file.path === 'edgar.toml')?.content ?? '';
     const project = files.find((file) => file.path.startsWith('projects/'))?.content ?? '';
     expect([
       root.includes('[routing]'),
       root.includes('[workers]'),
+      root.includes('[checks]'),
       project.includes('[routing]'),
-    ]).toEqual([false, false, false]);
+    ]).toEqual([false, false, false, false]);
   });
 });
 
