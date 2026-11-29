@@ -171,6 +171,7 @@ function toItem(repo: string, issue: Issue, viewer: number | undefined): FeedIte
   return {
     ...(assigned ? { assignedToEdgar: true } : {}),
     upstreamId: upstreamId.parse(`${repo}#${issue.number}`),
+    key: `${repo}#${issue.number}`,
     version: issue.updated_at,
     author: { id: issue.user === null ? 'unknown' : String(issue.user.id), email: undefined },
     title: untrusted(issue.title),

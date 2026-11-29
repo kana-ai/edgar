@@ -65,29 +65,44 @@ function asked(question: string): string {
 }
 
 /**
- * Writes the question put to the channel: the card linked with its title and source, then what a person must answer.
+ * Writes a card's headline: its short key linked, then its title and source; a card with no short key links its title instead, so no tracker id such as a UUID is ever shown.
+ * @param card The card.
+ * @returns The headline.
+ */
+function headline(card: NoticeCard): string {
+  const name = card.title.trim();
+  const source = card.source?.trim().toLowerCase() ?? '';
+  const named = source === '' || name.toLowerCase().endsWith(`(${source})`);
+  const from = named ? '' : ` (${escaped(source)})`;
+  const head =
+    card.id === undefined
+      ? link(card.url, escaped(name))
+      : `${link(card.url, escaped(card.id))} - ${escaped(name)}`;
+  return `${head}${from}`;
+}
+
+/**
+ * Writes the question put to the channel: the card's headline, then what a person must answer.
  * @param card The card the question is about.
  * @param question The question, in one sentence.
  * @returns The message text.
  */
 export function questionText(card: NoticeCard, question: string): string {
-  const name = card.title.trim();
-  const source = card.source?.trim().toLowerCase() ?? '';
-  const named = source === '' || name.toLowerCase().endsWith(`(${source})`);
-  const from = named ? '' : ` (${escaped(source)})`;
-  const id = link(card.url, escaped(card.id));
-  return `${id} - ${escaped(name)}${from}\nRequires a human: ${asked(question)}`;
+  return `${headline(card)}\n*Requires a human:* ${asked(question)}`;
 }
 
 /**
- * Writes the note for a card only a person can resolve: the card as a question shows it, then what the person must do.
+ * Writes the note for a card only a person can resolve: the card's headline, a bold line saying a person must act, then the reason as a quote, so a long reason reads apart from the card.
  * @param card The card.
  * @param reason What the person must do.
  * @returns The message text.
  */
 export function declinedText(card: NoticeCard, reason: string): string {
-  const [head = ''] = questionText(card, '').split('\n');
-  return `${head}\nNeeds a person, not code: ${escaped(reason.trim())}`;
+  const quoted = prose(reason)
+    .split('\n')
+    .map((line) => `>${line}`)
+    .join('\n');
+  return `${headline(card)}\n*Needs a person, not code.*\n${quoted}`;
 }
 
 /**
@@ -104,7 +119,7 @@ export function updateText(
     case 'asked_again':
       return mention === undefined
         ? undefined
-        : `Requires a human again (<@${mention}>): ${asked(update.question)}`;
+        : `*Requires a human again* (<@${mention}>): ${asked(update.question)}`;
     case 'answered':
       return `Answered by ${shownName(update.by)}. Picking it back up.`;
     case 'taken':
