@@ -155,7 +155,7 @@ describe('sourcesOf', () => {
     expect(await sources.value.owed.write(owed('notes'), signal)).toEqual(ok(undefined));
     expect(await sources.value.owed.write(owed('spare'), signal)).toMatchObject({
       ok: false,
-      error: { code: 'error_owed_unroutable', kind: 'not_found', retry: 'permanent' },
+      error: { code: 'error_owed_unroutable', kind: 'not_found', retry: 'temporary' },
     });
     expect(calls).toEqual(['write notes']);
   });
