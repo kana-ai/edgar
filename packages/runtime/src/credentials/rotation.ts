@@ -37,8 +37,9 @@ export type Mark =
   | { readonly state: 'broken' }
   | { readonly state: 'limited'; readonly until: Date };
 
-/** What a rotating store reads and writes: the stored candidates in order, the workspace credentials, the marks, who paid, the renewal of a stored ChatGPT login that saves it before it is used, the renewals in flight, and the rests of workspace subscription tokens. */
+/** What a rotating store reads and writes: the stored candidates in order, the workspace credentials, the marks, who paid, the renewal of a stored ChatGPT login that saves it before it is used, the renewals in flight, the rests of workspace subscription tokens, and the hosts whose limits hold per model. */
 export interface RotationPorts {
+  readonly perModel?: (host: string) => boolean;
   readonly candidates: (host: string) => Promise<Result<readonly Candidate[], Problem>>;
   readonly workspace: (host: string) => readonly WorkspaceCredential[];
   readonly mark: (id: string, mark: Mark) => Promise<Result<void, Problem>>;
@@ -104,12 +105,27 @@ function fingerprint(value: string): string {
 }
 
 /**
- * Lists the credentials a request may try, each once: stored subscription tokens, workspace subscription tokens that do not rest, stored API keys, then workspace API keys.
+ * Names the rest of a credential on one model, for a host whose limits hold per model.
+ * @param candidate The credential.
+ * @param model The model.
+ * @returns The key its rest on that model is kept under, a hash of the value and the model.
+ */
+function modelRest(candidate: Candidate, model: string): string {
+  return `${fingerprint(candidate.value)}:${model}`;
+}
+
+/**
+ * Lists the credentials a request may try, each once: stored subscription tokens, workspace subscription tokens that do not rest, stored API keys, then workspace API keys; a credential resting on the request's model is left out.
  * @param ports The store's ports.
  * @param host The upstream host.
+ * @param model The request's model, when the proxy knows it.
  * @returns The candidates, or `error_credential_missing` when none is left.
  */
-async function chainOf(ports: RotationPorts, host: string): Promise<Result<Candidate[], Problem>> {
+async function chainOf(
+  ports: RotationPorts,
+  host: string,
+  model: string | undefined,
+): Promise<Result<Candidate[], Problem>> {
   const stored = await ports.candidates(host);
   if (!stored.ok) return stored;
   const workspace = ports.workspace(host).map((entry): Candidate => ({
@@ -126,6 +142,8 @@ async function chainOf(ports: RotationPorts, host: string): Promise<Result<Candi
   const now = ports.now();
   const awake = (candidate: Candidate) =>
     (ports.rests.get(fingerprint(candidate.value)) ?? 0) <= now;
+  const fresh = (candidate: Candidate) =>
+    model === undefined || (ports.rests.get(modelRest(candidate, model)) ?? 0) <= now;
   const of = (list: readonly Candidate[], kind: CredentialKind) =>
     list.filter((candidate) => candidate.kind === kind);
   const ordered = [
@@ -135,7 +153,8 @@ async function chainOf(ports: RotationPorts, host: string): Promise<Result<Candi
     ...of(workspace, 'api_key'),
   ];
   const chain = ordered.filter(
-    (candidate, index) => ordered.findIndex((other) => other.value === candidate.value) === index,
+    (candidate, index) =>
+      fresh(candidate) && ordered.findIndex((other) => other.value === candidate.value) === index,
   );
   return chain.length > 0 ? ok(chain) : err(problem(errors, 'error_credential_missing', { host }));
 }
@@ -165,6 +184,26 @@ async function park(ports: RotationPorts, candidate: Candidate, mark: Mark): Pro
       fingerprint(candidate.value),
       mark.state === 'limited' ? mark.until.getTime() : ports.now() + longestRest,
     );
+}
+
+/**
+ * Rests a candidate after a 429 or a 401: on a host whose limits hold per model, a 429 rests it in memory on the request's model only, so another model, such as a fallback, may still use it; anything else is parked as before.
+ * @param ports The store's ports.
+ * @param candidate The candidate.
+ * @param mark What the answer did to it.
+ * @param call The request, with its host and model.
+ * @returns Once rested.
+ * shortcut: a rest on one model lives in this worker's memory only, so each worker meets a model's limit once; record it with the credential if that costs too many requests.
+ */
+async function rest(
+  ports: RotationPorts,
+  candidate: Candidate,
+  mark: Mark,
+  call: Call,
+): Promise<void> {
+  if (mark.state === 'limited' && call.model !== undefined && ports.perModel?.(call.host) === true)
+    ports.rests.set(modelRest(candidate, call.model), mark.until.getTime());
+  else await park(ports, candidate, mark);
 }
 
 /**
@@ -221,11 +260,12 @@ async function current(
   return ok({ ...candidate, value: renewed.value.accessToken, login: renewed.value });
 }
 
-/** What a request needs to be sent: the upstream host, the sender and the request key. */
+/** What a request needs to be sent: the upstream host, the sender, the request key and the model it names. */
 interface Call {
   readonly host: string;
   readonly send: Authorized;
   readonly requestKey: string | undefined;
+  readonly model: string | undefined;
 }
 
 /**
@@ -304,7 +344,7 @@ async function attempt(
       await note(ports, ports.paid(candidate.id, call.requestKey));
     return ok(response);
   }
-  await park(ports, candidate, mark);
+  await rest(ports, candidate, mark, call);
   if (others.length === 0) return ok(response);
   await drop(response);
   return attempt(ports, others, call);
@@ -321,9 +361,10 @@ export function rotatingStore(ports: RotationPorts): CredentialStore {
       host: string,
       send: Authorized,
       requestKey?: string,
+      model?: string,
     ): Promise<Result<Response, Problem>> => {
-      const chain = await chainOf(ports, host);
-      return chain.ok ? attempt(ports, chain.value, { host, send, requestKey }) : chain;
+      const chain = await chainOf(ports, host, model);
+      return chain.ok ? attempt(ports, chain.value, { host, send, requestKey, model }) : chain;
     },
     secrets: () => [...ports.seen],
     toJSON: () => secretMark,
