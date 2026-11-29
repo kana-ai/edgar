@@ -1,0 +1,62 @@
+import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { createLogger } from '../../src/process/logger';
+import { reportStop } from '../../src/process/replies';
+
+const fresh: { current?: FreshDatabase } = {};
+
+/**
+ * The test database, once beforeAll made it.
+ * @returns The fresh database.
+ */
+function current(): FreshDatabase {
+  if (fresh.current === undefined) throw new Error('beforeAll did not run');
+  return fresh.current;
+}
+
+beforeAll(async () => {
+  fresh.current = await freshDatabase(2);
+});
+
+afterAll(async () => {
+  await fresh.current?.drop();
+});
+
+describe('reportStop', () => {
+  test('queues one unhealthy notice per outage, naming the code and never logging a failure', async () => {
+    const lines: string[] = [];
+    const logger = createLogger((line) => {
+      lines.push(line);
+    });
+    const { database } = current();
+    await reportStop(database, '0.2.0', 'error_slack_auth', logger);
+    await reportStop(database, '0.2.0', undefined, logger);
+    const rows = await database
+      .selectFrom('outbox')
+      .select(['subscriber', 'dedupe_key', 'payload'])
+      .where('dedupe_key', 'like', 'health:replies:%')
+      .orderBy('id')
+      .execute();
+    expect(rows.map((row) => [row.subscriber, row.payload])).toEqual([
+      [
+        'notifier',
+        {
+          kind: 'health',
+          state: 'unhealthy',
+          summary:
+            'A worker of EDGAR 0.2.0 stopped hearing Slack (error_slack_auth), so answers and asks in Slack wait. It listens again on its own, waiting up to 10 minutes between tries.',
+        },
+      ],
+      [
+        'notifier',
+        {
+          kind: 'health',
+          state: 'unhealthy',
+          summary:
+            'A worker of EDGAR 0.2.0 stopped hearing Slack, so answers and asks in Slack wait. It listens again on its own, waiting up to 10 minutes between tries.',
+        },
+      ],
+    ]);
+    expect(lines.join('\n')).not.toContain('health notice not queued');
+  });
+});
