@@ -15,12 +15,13 @@ import {
 
 const memoryAccess = z.enum(['none', 'recall', 'recall+capture']);
 
-/** The front matter of an AGENT.md: plain YAML, every key known, tools and skills empty unless named, and no effort unless set, which keeps the runtime's own default. */
+/** The front matter of an AGENT.md: plain YAML, every key known, tools and skills empty unless named, no effort unless set, which keeps the runtime's own default, and no fallback model unless set. */
 export const AgentFrontmatter = z.strictObject({
   name: agentName,
   description: z.string().min(1).max(300),
   runtime: z.enum(runtimeNames),
   model: modelAlias,
+  fallback_model: modelAlias.optional(),
   effort: z.enum(effortLevels).optional(),
   tools: z.array(ToolName).max(32).default([]),
   skills: z.array(skillName).max(32).default([]),

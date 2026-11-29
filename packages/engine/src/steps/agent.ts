@@ -82,7 +82,13 @@ export interface AgentRequest {
   ) => Promise<Result<{ readonly spent: MicroUsd }, Problem | DatabaseFailure>>;
 }
 
-/** An opened session, what its row pins, and where its transcript goes. */
+/** The model that answered a session, and whether it is the agent's fallback model. */
+export interface Answered {
+  readonly model: string;
+  readonly fallback: boolean;
+}
+
+/** An opened session, what its row pins, where its transcript goes, and the model that answered it so far. */
 export interface OpenedSession {
   readonly runtime: RuntimeName;
   readonly resumes: boolean;
@@ -92,6 +98,7 @@ export interface OpenedSession {
   readonly handle: SessionHandle;
   readonly runFolder: string;
   readonly redact: Redact;
+  readonly answered: () => Answered;
 }
 
 /** How the engine reaches the runtimes: the host builds the session spec, guard, slot and proxy token of each request. */
@@ -431,10 +438,10 @@ async function closeSession(
 }
 
 /**
- * Settles the step from how its turn ended: completed succeeds with the reply, budget_stopped asks a person, a runtime failure retries or fails, a cancel cancels the run, anything else fails it.
+ * Settles the step from how its turn ended: completed succeeds with the reply and the model that answered, budget_stopped asks a person, a runtime failure retries or fails, a cancel cancels the run, anything else fails it.
  * @param open The transaction.
  * @param execution The execution.
- * @param step The definition, the running step row at its current attempt, and its session.
+ * @param step The definition, the running step row at its current attempt, its session, and the model that answered it.
  * @param ended How the turn ended.
  * @returns Where the step and run ended up, or the refusal that rolls back.
  */
@@ -445,6 +452,7 @@ async function settleTurn(
     readonly definition: AgentStep<unknown, unknown>;
     readonly row: StepRow;
     readonly session: SessionId;
+    readonly answered: Answered;
   },
   ended: Ended,
 ): Promise<Result<StepOutcome, Problem>> {
@@ -467,7 +475,7 @@ async function settleTurn(
     return cancelHeld(open, execution);
   const output =
     ended.outcome === 'completed'
-      ? outputJson(definition.output, definition.name, { text: ended.text })
+      ? outputJson(definition.output, definition.name, { text: ended.text, ...step.answered })
       : undefined;
   if (output?.ok === true) {
     const succeeded = await commit(open, {
@@ -652,7 +660,12 @@ async function runSession(
   if (!ended.ok) return ended;
   if (interruption(execution.signal) === 'hand_back') return err(leaseLost(fence));
   return await transaction(database, (open) =>
-    settleTurn(open, execution, { definition, row: started.value, session: id }, ended.value),
+    settleTurn(
+      open,
+      execution,
+      { definition, row: started.value, session: id, answered: opened.value.answered() },
+      ended.value,
+    ),
   );
 }
 
