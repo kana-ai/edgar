@@ -2,7 +2,7 @@
 
 Turns open Aikido security issues into work items. It fills one slot, the **feeder**, and only reads.
 
-- Each issue group, as Aikido groups them, becomes one work item. Code, dependency, cloud and container findings are all included.
+- Each issue group, as Aikido groups them, becomes one work item, or one per project when its places name several. Code, dependency, cloud and container findings are all included.
 - The item carries the worst severity of the group, its type, and every place Aikido found it: repository, image or cloud, file and line, package, installed and fixed versions, and CVE.
 - When a group is no longer open, because it was fixed, ignored or snoozed, its work item is archived.
 
@@ -58,9 +58,10 @@ From the public API reference at apidocs.aikido.dev:
 
 - Each poll reads every open issue, 500 a page, at most 4 pages, and groups them by `group_id`.
 - An item's version is the newest `actionable_at` of its issues, so a group that changes or opens again becomes a new version.
-- The position remembers the open groups of the last poll. A group missing from a full read is archived. A read that stops at the page bound, or has an issue that does not parse, archives nothing.
+- The position remembers the open items of the last poll. An item missing from a full read is archived, so a gone group archives all of its items. A read that stops at the page bound, or has an issue that does not parse, archives nothing.
 - Every place is vendor text. It is fenced as untrusted data before an agent sees it.
-- Each item is labelled `svc:<project>` for every place, mapped through `locations` or else by its last path segment without a tag, digest or number, and `default:<project>` when `defaultProject` is set. The engine routes a shared mount's items by these labels.
+- Each item is labelled `svc:<project>` for every place, mapped through `locations` or else by its last path segment, and `default:<project>` when `defaultProject` is set. The engine routes a shared mount's items by these labels.
+- When a group's places name more than one project, it becomes one work item per project, with the upstream id `<group>:<project>`, that project's places, the issues that name no place, and only that project's `svc:` label. A group whose places name one project keeps its plain `<group>` id. Once split, a group stays split while it is open, and a project that no longer has open issues in it has its item archived. Two aliases of one project, or a place that names no project, still make items of their own, so map such places in `locations` to the project's name.
 - Issues below `minSeverity` are left out before grouping, so a group that falls below the floor is archived like a closed one.
 - A group none of whose issues names a repository, image or cloud is left out unless its type is in `placelessTypes`, so it starts no run and is archived if an earlier poll raised it.
 - With `maxPerPoll`, every group the last poll raised is kept up to date, and new groups are raised worst first up to the cap. The rest are raised by later polls.
@@ -68,7 +69,7 @@ From the public API reference at apidocs.aikido.dev:
 ## Limits
 
 - At most 2,000 open issues are read per poll, and each answer is cut at 8 MiB.
-- The position follows at most 150 open groups. A group past that bound is still raised, but it is not archived when it closes.
+- The position follows at most 150 open groups and 100 items of split groups. An item past that bound is still raised, but it is not archived when it closes.
 - Aikido allows 20 calls a minute per workspace. A rate limit's `Retry-After` holds every call until it passes; other failures back off with the feed.
 - An Aikido item is written by `finding:aikido` and the feeder is machine-written, so it starts a read-only run unless its feeder entry sets `trust = "team"`. The finding text stays fenced as untrusted data either way.
 - Closing a finding in Aikido once its fix merges is not yet built.

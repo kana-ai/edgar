@@ -56,11 +56,17 @@ const input: BodyInput = {
   alsoFixes: [],
   largeDiffLines: 200,
   notes: null,
+  cause: 'The handler sends a request on every click.',
+  vetting: { risk: 'low', riskReason: "Only the button's click handler changes" },
+  card: null,
 };
 
 const rendered = [
   '## Why',
   'This change answers the request `The save button submits the form twice`.',
+  '',
+  '## Cause',
+  'The handler sends a request on every click.',
   '',
   '## What changed',
   'Stop the button from submitting twice.',
@@ -78,6 +84,8 @@ const rendered = [
   "Edgar marks this pull request ready for review only after the repository's CI passes.",
   '',
   '## Code review',
+  '2 review rounds: 1 finding upheld, 1 fixed, 1 dropped.',
+  '',
   'Fixed after review:',
   '- `src/button.ts`: Double submit on Enter.',
   '',
@@ -153,7 +161,9 @@ describe('pullText', () => {
 
   test('a review that found nothing says so, and open findings shipped as they are are named', () => {
     const clean = pullText({ ...input, rounds: [round(1)] }).body;
-    expect(clean).toContain('## Code review\nThe review found nothing to fix.\n\n## Risk');
+    expect(clean).toContain(
+      '## Code review\n1 review round: 0 findings upheld, 0 fixed, 0 dropped.\n\nThe review found nothing to fix.\n\n## Risk',
+    );
     const shipped = pullText({
       ...input,
       rounds: [
@@ -164,6 +174,8 @@ describe('pullText', () => {
     expect(shipped).toContain(
       [
         '## Code review',
+        '2 review rounds: 2 findings upheld, 1 fixed, 1 dropped.',
+        '',
         'Fixed after review:',
         '- `src/button.ts`: Double submit on Enter.',
         '',
@@ -199,6 +211,8 @@ describe('pullText', () => {
     expect(body).toContain(
       [
         '## Code review',
+        '1 review round: 1 finding upheld, 1 fixed, 0 dropped.',
+        '',
         'The last review could not run on the final version, and a person opened it as it is; an earlier round reviewed an earlier version.',
         'Fixed after review:',
         '- `src/button.ts`: Double submit on Enter.',
@@ -217,6 +231,8 @@ describe('pullText', () => {
     expect(body).toContain(
       [
         '## Code review',
+        '1 review round: 0 findings upheld, 0 fixed, 2 dropped.',
+        '',
         'Nothing was fixed after review.',
         '',
         'Set aside by a second reading, not fixed:',
@@ -253,7 +269,7 @@ describe('pullText', () => {
 
   test('closes the issue the change answers when it is in the same repository, and only then', () => {
     expect(pullText({ ...input, closes: 18 }).body).toContain(
-      'This change answers the request `The save button submits the form twice`.\n\nCloses #18.\n\n## What changed',
+      'This change answers the request `The save button submits the form twice`.\n\nCloses #18.\n\n## Cause',
     );
     expect(pullText(input).body).not.toContain('Closes');
   });
@@ -304,6 +320,74 @@ describe('pullText', () => {
   test('a plan with no tests has no reviewer section', () => {
     const { body } = pullText({ ...input, plan: { ...input.plan, tests: [] } });
     expect(body.endsWith("## Risk\nLow: Only the button's click handler changes.")).toBe(true);
+  });
+});
+
+describe('the deeper body', () => {
+  test('gives the cause from triage, and leaves the section out when triage gave none', () => {
+    const { body } = pullText({
+      ...input,
+      cause: 'The handler fires twice.\n\nNothing guards it.',
+    });
+    expect(body).toContain(
+      '## Cause\nThe handler fires twice.\n\nNothing guards it.\n\n## What changed',
+    );
+    expect(pullText({ ...input, cause: ' ' }).body).not.toContain('## Cause');
+  });
+
+  test("shows the verifier's risk when it differs from the plan's, and only then", () => {
+    const vetting = { risk: 'medium', riskReason: 'The retry path has no test' } as const;
+    const { body } = pullText({ ...input, plan: { ...input.plan, tests: [] }, vetting });
+    expect(
+      body.endsWith(
+        "## Risk\nLow: Only the button's click handler changes.\n\nThe verifier rated it Medium: The retry path has no test.",
+      ),
+    ).toBe(true);
+    expect(pullText(input).body).not.toContain('The verifier rated it');
+  });
+
+  test('links the card only when one is given, as the repository is private', () => {
+    const card = 'https://linear.app/acme/issue/ABC-123/save';
+    const { body } = pullText({ ...input, card });
+    expect(body).toContain(
+      'This change answers the request `The save button submits the form twice`.\n\nThe card: <https://linear.app/acme/issue/ABC-123/save>\n\n## Cause',
+    );
+    expect(pullText(input).body).not.toContain('The card:');
+    expect(pullText({ ...input, card: 'javascript:alert(1)' }).body).not.toContain('The card:');
+  });
+
+  test('gives no account of rounds when no review read the change', () => {
+    const { body } = pullText({ ...input, rounds: [round(1, { unreviewed: 'No guide.' })] });
+    expect(body).not.toContain('review round');
+  });
+
+  test('states the CI outcome once CI finished', () => {
+    const passed = pullText({
+      ...input,
+      ci: { kind: 'ready', basis: 'forge', flaky: [], baseFailing: [] },
+    }).body;
+    expect(passed).toContain("The repository's CI passed on the head commit.");
+    const late = pullText({
+      ...input,
+      ci: { kind: 'stopped', reason: 'timed_out', checks: ['e2e'] },
+    });
+    expect(late.body).toContain(
+      "The repository's CI did not finish in the time this workspace allows: `e2e` still ran. The pull request stays a draft.",
+    );
+    const failed = pullText({
+      ...input,
+      ci: { kind: 'stopped', reason: 'real_failures', checks: ['build', 'lint'] },
+    });
+    expect(failed.body).toContain(
+      "The repository's CI failed on the head commit: `build`, `lint`. The pull request stays a draft.",
+    );
+    const unverified = pullText({
+      ...input,
+      ci: { kind: 'stopped', reason: 'unverified', checks: [] },
+    });
+    expect(unverified.body).toContain(
+      'This repository has no CI and Edgar ran no checks, so nothing tested this change. The pull request stays a draft.',
+    );
   });
 });
 

@@ -1,6 +1,6 @@
 # Aikido
 
-The `aikido` extension turns open Aikido security issues into work items. It is a **feeder** and only reads. Each issue group, as Aikido groups them, is one work item with its severity and every repository, image, file and package where Aikido found it. When a group is fixed, ignored or snoozed, its work item is archived.
+The `aikido` extension turns open Aikido security issues into work items. It is a **feeder** and only reads. Each issue group, as Aikido groups them, is one work item, or one per project when its places name several, with its severity and every repository, image, file and package where Aikido found it. When a group is fixed, ignored or snoozed, its work item is archived.
 
 ## The smallest example
 
@@ -50,7 +50,7 @@ The extension may reach only the Aikido host of its region.
 
 ## What it does
 
-Each poll reads every open issue and groups them. A group's text is fenced as untrusted data. A group that disappears from a full read is archived. A group that names no repository, image or cloud is raised only when its type is in `placelessTypes`. Each group is labelled `svc:<project>` for every place it names, and `default:<project>` when `defaultProject` is set, so several projects can share one mount through [`[routing]`](../reference/configuration.md#routing). Limits and endpoints are in the package's [README](../../extensions/aikido/README.md).
+Each poll reads every open issue and groups them. A group's text is fenced as untrusted data. A group that disappears from a full read is archived. A group that names no repository, image or cloud is raised only when its type is in `placelessTypes`. Each group is labelled `svc:<project>` for every place it names, and `default:<project>` when `defaultProject` is set. When a group's places name more than one project, it becomes one work item per project, with the upstream id `<group>:<project>`, that project's places, the issues that name no place, and only that project's `svc:` label. A group whose places name one project keeps its plain `<group>` id. Once split, a group stays split while it is open, and a project that no longer has open issues in it has its item archived. Map the places that are aliases of one project in `locations` to its name, so they make one item. Items are labelled this way so several projects can share one mount through [`[routing]`](../reference/configuration.md#routing). Limits and endpoints are in the package's [README](../../extensions/aikido/README.md).
 
 ## Let findings open pull requests
 

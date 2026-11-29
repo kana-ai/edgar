@@ -1,6 +1,7 @@
 import {
   err,
   ok,
+  operationId,
   problem,
   type CallFailure,
   type CheckRun,
@@ -17,12 +18,12 @@ import {
 } from '@edgar/engine';
 import type { z } from 'zod';
 import { errors } from '../error';
-import { pullTitle } from './body';
+import { pullTitle, type CiState } from './body';
 import { decideCi, type CiInput } from './ci';
 import { deployWatchOf } from './deploy';
 import { ciStoppedText, closedText, openedText, pullLink, pullsReady } from './messages';
 import type { CardPorts } from './ports';
-import { forgeOf } from './push';
+import { forgeOf, textOf } from './push';
 import { carried, comment, current, halted, moved, teamOnly, verified } from './steps';
 import { Drafted, later, stop, type Halt, type PullClosed } from './state';
 
@@ -305,24 +306,62 @@ export async function opened(
 }
 
 /**
- * Marks the draft ready once CI decided so, and leaves a draft CI stopped as it is for the next step to report; a cycle that never decided ends the run.
+ * Updates the pull request's body with CI's outcome, once per head: the operation id comes from the run and the head, so a replay asks the forge for the write it already made, which the forge skips; a forge that cannot edit pull requests keeps the body it opened with.
  * @param ports The ports.
+ * @param context The step's context, for the run id.
+ * @param forge The forge.
  * @param state The drafted state after the CI cycles.
+ * @param ci CI's outcome.
  * @param signal Stops the call.
+ * @returns Nothing, or the failure.
+ */
+async function described(
+  ports: CardPorts,
+  context: StepContext,
+  forge: Forge,
+  state: DraftedState,
+  ci: CiState,
+  signal: AbortSignal,
+): Promise<Result<void, CallFailure>> {
+  if (forge.editBody === undefined) return ok(undefined);
+  const { body } = textOf(state, ports.limits.largeDiffLines, ci);
+  return forge.editBody(
+    {
+      repository: state.project.repository,
+      pull: state.pull.number,
+      body,
+      operationId: operationId(`${context.runId}:body:${state.head}`, 0),
+    },
+    signal,
+  );
+}
+
+/**
+ * Writes CI's outcome into the body, then marks the draft ready once CI decided so, and leaves a draft CI stopped as it is for the next step to report; a cycle that never decided ends the run.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The drafted state after the CI cycles.
+ * @param signal Stops the calls.
  * @returns The state, or the failure.
  */
 export async function readied(
   ports: CardPorts,
+  context: StepContext,
   state: DraftedState,
   signal: AbortSignal,
 ): Promise<Result<DraftedState, CallFailure>> {
   const team = teamOnly(state);
   if (!team.ok) return team;
-  if (state.ci.stopped !== null) return ok(state);
-  if (state.ci.ready === null)
+  const { ready, stopped } = state.ci;
+  const outcome: CiState | null =
+    stopped === null ? ready : { kind: 'stopped', reason: stopped.reason, checks: stopped.checks };
+  if (outcome === null)
     return err(stop(problem(errors, 'error_ci_stopped', { reason: 'undecided', checks: 'none' })));
   const forge = forgeOf(ports, state.project.mount);
   if (!forge.ok) return forge;
+  const edited = await described(ports, context, forge.value, state, outcome, signal);
+  if (!edited.ok) return edited;
+  if (stopped !== null) return ok(state);
   const made = await forge.value.ready(state.project.repository, state.pull.number, signal);
   return made.ok ? ok(state) : made;
 }

@@ -96,7 +96,7 @@ describe('aikidoFeeder', () => {
         issue(),
         issue({
           id: 1002,
-          code_repo_name: 'acme/web',
+          code_repo_name: 'Acme/API',
           severity: 'critical',
           severity_score: 95,
           actionable_at: 1795100000,
@@ -123,13 +123,13 @@ describe('aikidoFeeder', () => {
       version: new Date(1795100000 * 1000).toISOString(),
       author: { id: 'finding:aikido' },
       title: 'critical open_source: lodash',
-      labels: ['security', 'critical', 'open_source', 'svc:api', 'svc:web'],
+      labels: ['security', 'critical', 'open_source', 'svc:api'],
       url: 'https://app.aikido.dev/issues/24/detail',
       state: 'open',
     });
     expect(first?.body).toContain('<<<data-');
     expect(first?.body).toContain(
-      '- acme/web package-lock.json lodash at 4.17.20 fixed in 4.17.21 CVE-2026-12345',
+      '- Acme/API package-lock.json lodash at 4.17.20 fixed in 4.17.21 CVE-2026-12345',
     );
     expect(first?.batch).toBe('dependencies');
     expect(second).toMatchObject({ upstreamId: '31', title: 'high sast: SQL injection' });
@@ -159,6 +159,74 @@ describe('aikidoFeeder', () => {
     const listed = await poll([issues], null, { placement, placelessTypes: ['scm_security'] });
     if (!listed.result.ok) throw new Error(listed.result.error.code);
     expect(listed.result.value.items.map((item) => String(item.upstreamId))).toEqual(['40', '42']);
+  });
+
+  test('makes one item per project when a group names places of several, each with only its own places and label', async () => {
+    const { result } = await poll(
+      [
+        [
+          issue(),
+          issue({
+            id: 1002,
+            code_repo_name: 'acme/web',
+            severity: 'critical',
+            severity_score: 95,
+            actionable_at: 1795100000,
+          }),
+          issue({ id: 1003, code_repo_name: null, affected_package: 'left-pad' }),
+        ],
+      ],
+      JSON.stringify({ open: [24] }),
+      { placement: { places: {}, defaultProject: 'api' } },
+    );
+    if (!result.ok) throw new Error(result.error.code);
+    const [api, web, plain] = result.value.items;
+    expect(api).toMatchObject({
+      upstreamId: '24:api',
+      title: 'high open_source: lodash',
+      labels: ['security', 'high', 'open_source', 'svc:api'],
+      version: new Date(1795000000 * 1000).toISOString(),
+      state: 'open',
+    });
+    expect(api?.body).toContain('- acme/api package-lock.json');
+    expect(api?.body).toContain('- package-lock.json left-pad');
+    expect(api?.body).not.toContain('acme/web');
+    expect(web).toMatchObject({
+      upstreamId: '24:web',
+      title: 'critical open_source: lodash',
+      labels: ['security', 'critical', 'open_source', 'svc:web'],
+    });
+    expect(web?.body).not.toContain('acme/api');
+    expect(plain).toMatchObject({ upstreamId: '24', state: 'closed' });
+    expect(JSON.parse(result.value.next)).toEqual({ open: [], split: ['24:api', '24:web'] });
+  });
+
+  test('closes the item of a project that drops out of a group, and every item of a group that is gone', async () => {
+    const { result } = await poll(
+      [[issue()]],
+      JSON.stringify({ open: [], split: ['24:api', '24:web', '31:api', '31:web'] }),
+    );
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.items.map((item) => [String(item.upstreamId), item.state])).toEqual([
+      ['24:api', 'open'],
+      ['24:web', 'closed'],
+      ['31:api', 'closed'],
+      ['31:web', 'closed'],
+    ]);
+    expect(result.value.items[3]?.url).toBe('https://app.aikido.dev/issues/31/detail');
+    expect(JSON.parse(result.value.next)).toEqual({ open: [], split: ['24:api'] });
+  });
+
+  test('closes no split item and keeps them all when the read is partial', async () => {
+    const { result } = await poll(
+      [[issue(), { id: 'x' }]],
+      JSON.stringify({ open: [], split: ['24:web'] }),
+    );
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.items.map((item) => [String(item.upstreamId), item.state])).toEqual([
+      ['24:api', 'open'],
+    ]);
+    expect(JSON.parse(result.value.next)).toEqual({ open: [], split: ['24:web', '24:api'] });
   });
 
   test('is machine-written, so a feeder entry may trust its findings', () => {

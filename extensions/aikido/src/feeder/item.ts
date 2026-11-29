@@ -2,6 +2,7 @@ import {
   fence,
   findingAuthor,
   placeLabels,
+  projectLabel,
   untrusted,
   upstreamId,
   type FeedItem,
@@ -103,12 +104,12 @@ export function raisable(issues: readonly Issue[], placeless: readonly string[])
 }
 
 /**
- * Says where one issue is: its repository, image or cloud, its file and line, its package, its fix and its CVE.
+ * Says where one issue is: the place given, its file and line, its package, its fix and its CVE.
  * @param issue The issue.
+ * @param place The repository, image or cloud to name, if any.
  * @returns One line.
  */
-function whereOf(issue: Issue): string {
-  const place = issue.code_repo_name ?? issue.container_repo_name ?? issue.cloud_name;
+function whereOf(issue: Issue, place: string | undefined): string {
   const file =
     issue.affected_file === null || issue.affected_file === undefined
       ? undefined
@@ -128,65 +129,134 @@ function whereOf(issue: Issue): string {
 /** Aikido's issue types that are a dependency to move, so one change may fix several of them; its code, secret and cloud findings are each worked alone. */
 const dependencyTypes = new Set(['open_source', 'docker_container']);
 
+/** The longest project name or alias, so a longer label names no project and is cut in an item id. */
+const projectLimit = 80;
+
+/** An issue with the place an item names it by, if any. */
+interface Listed {
+  readonly issue: Issue;
+  readonly place: string | undefined;
+}
+
+/** An issue with each of its places and the project that place labels. */
+interface Placed {
+  readonly issue: Issue;
+  readonly places: readonly { readonly place: string; readonly project: string }[];
+}
+
 /**
- * Builds the work item of one open Aikido issue group: its worst issue names it, its newest actionable change versions it, every place Aikido found it is fenced as data, its places become routing labels, and a dependency finding may share a change with others.
- * @param id The issue group id.
- * @param issues The group's open issues, at least one.
- * @param app The web address of the account's region.
- * @param placement The map of places to projects and the default project.
+ * Pairs each place of an issue with the project it labels, lower case and cut to the longest project name.
+ * @param issue The issue.
+ * @param places The map of places to projects.
+ * @returns The issue and its places.
+ */
+function placedOf(issue: Issue, places: Placement['places']): Placed {
+  return {
+    issue,
+    places: placesOf([issue]).flatMap((place) =>
+      placeLabels([place], { places }).map((label) => ({
+        place,
+        project: label.slice(projectLabel.length).toLowerCase().slice(0, projectLimit),
+      })),
+    ),
+  };
+}
+
+/**
+ * Builds one open work item from issues of a group: its worst issue names it, its newest actionable change versions it, every place listed is fenced as data, and a dependency finding may share a change with others.
+ * @param upstream The item's upstream id.
+ * @param group The issue group id.
+ * @param listed The issues, at least one, each with the place to name it by.
+ * @param context The web address of the account's region and the item's routing labels.
  * @returns The feed item.
  */
-export function openItem(
-  id: number,
-  issues: readonly Issue[],
-  app: string,
-  placement: Placement,
+function itemOf(
+  upstream: string,
+  group: number,
+  listed: readonly Listed[],
+  context: { readonly app: string; readonly labels: readonly string[] },
 ): FeedItem {
+  const issues = listed.map((entry) => entry.issue);
   const worst = issues.reduce((top, issue) =>
     issue.severity_score > top.severity_score ? issue : top,
   );
   const changed = Math.max(
     ...issues.map((issue) => Math.max(issue.actionable_at, issue.first_detected_at)),
   );
-  const headline = worst.rule ?? worst.affected_package ?? worst.cve_id ?? `issue group ${id}`;
-  const places = issues.slice(0, listedLimit).map(whereOf);
-  const more = issues.length - places.length;
+  const headline = worst.rule ?? worst.affected_package ?? worst.cve_id ?? `issue group ${group}`;
+  const places = listed.slice(0, listedLimit).map((entry) => whereOf(entry.issue, entry.place));
+  const more = listed.length - places.length;
   const body = [
-    `Aikido issue group ${id}: ${issues.length} open issues, severity ${worst.severity} (score ${worst.severity_score}), type ${worst.type}.`,
+    `Aikido issue group ${group}: ${issues.length} open issues, severity ${worst.severity} (score ${worst.severity_score}), type ${worst.type}.`,
     'Where Aikido found it:',
     fence(
       untrusted([...places, ...(more > 0 ? [`and ${more} more`] : [])].join('\n')),
-      `aikido issue group ${id}`,
+      `aikido issue group ${group}`,
     ),
   ];
   return {
-    upstreamId: upstreamId.parse(String(id)),
+    upstreamId: upstreamId.parse(upstream),
     version: new Date(changed * 1000).toISOString(),
     author: { id: `${findingAuthor}aikido`, email: undefined },
     title: untrusted(`${worst.severity} ${worst.type}: ${headline}`),
     body: untrusted(body.join('\n')),
-    labels: ['security', worst.severity, worst.type, ...placeLabels(placesOf(issues), placement)],
-    url: `${app}/issues/${id}/detail`,
+    labels: ['security', worst.severity, worst.type, ...context.labels],
+    url: `${context.app}/issues/${group}/detail`,
     state: 'open',
     ...(dependencyTypes.has(worst.type) ? { batch: 'dependencies' } : {}),
   };
 }
 
 /**
- * Builds the work item of an Aikido issue group that is no longer open: fixed, ignored or snoozed, so its work item is archived.
- * @param id The issue group id.
+ * Builds the work items of one open Aikido issue group: one item, with the group's id, when its places label at most one project and it was never split; else one item per project, with the id <group>:<project>, holding that project's places, the issues that name no place, and only that project's label.
+ * shortcut: a group splits by the names its places label, so two aliases of one project, or a place that names no project, make items of their own; map such places in `locations` to the project's name, until the feeder can see the workspace's projects.
+ * @param group The issue group id.
+ * @param issues The group's open issues, at least one.
+ * @param context The web address of the account's region, the map of places to projects and the default project, and whether the group was split before.
+ * @returns The feed items.
+ */
+export function openItems(
+  group: number,
+  issues: readonly Issue[],
+  context: { readonly app: string; readonly placement: Placement; readonly split: boolean },
+): readonly FeedItem[] {
+  const placed = issues.map((issue) => placedOf(issue, context.placement.places));
+  const projects = [...new Set(placed.flatMap((entry) => entry.places.map((at) => at.project)))];
+  if (projects.length === 0 || (projects.length === 1 && !context.split)) {
+    const listed = placed.map((entry) => ({ issue: entry.issue, place: entry.places[0]?.place }));
+    const labels = placeLabels(placesOf(issues), context.placement);
+    return [itemOf(String(group), group, listed, { app: context.app, labels })];
+  }
+  return projects.map((project) => {
+    const listed = placed.flatMap((entry) => {
+      const own = entry.places.find((at) => at.project === project);
+      return own === undefined && entry.places.length > 0
+        ? []
+        : [{ issue: entry.issue, place: own?.place }];
+    });
+    const labels = [`${projectLabel}${project}`];
+    return itemOf(`${group}:${project}`, group, listed, { app: context.app, labels });
+  });
+}
+
+/**
+ * Builds the closed work item of an Aikido issue group that is no longer open, fixed, ignored or snoozed, or of a project that no longer has open issues in a group, so its work item is archived.
+ * @param upstream The item's upstream id: the group id, or <group>:<project>.
  * @param seen When the feeder saw it gone, in ISO form.
  * @param app The web address of the account's region.
  * @returns The closed feed item.
  */
-export function closedItem(id: number, seen: string, app: string): FeedItem {
+export function closedItem(upstream: string, seen: string, app: string): FeedItem {
+  const [id = upstream, project] = upstream.split(':');
   return {
-    upstreamId: upstreamId.parse(String(id)),
+    upstreamId: upstreamId.parse(upstream),
     version: seen,
     author: { id: `${findingAuthor}aikido`, email: undefined },
     title: untrusted(`Aikido issue group ${id}`),
     body: untrusted(
-      `Aikido issue group ${id} is no longer open: it was fixed, ignored or snoozed.`,
+      project === undefined
+        ? `Aikido issue group ${id} is no longer open: it was fixed, ignored or snoozed.`
+        : `Aikido issue group ${id} has no open issue in ${project} any more: it was fixed, ignored, snoozed or moved.`,
     ),
     labels: ['security'],
     url: `${app}/issues/${id}/detail`,

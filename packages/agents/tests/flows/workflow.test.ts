@@ -1,4 +1,4 @@
-import { callKey, err, ok, type ProviderError } from '@edgar/core';
+import { callKey, err, ok, operationId, type ProviderError } from '@edgar/core';
 import { DeployWatch, deploySignal, PullWatch, pullSignal, type Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { questionComment } from '../../src/flows/messages';
@@ -205,6 +205,7 @@ describe('cardToPr', () => {
       'forge:findPull',
       'forge:openDraft',
       `owe:comment:opened:${run}`,
+      'forge:editBody',
       'forge:ready',
       'owe:status',
       `owe:comment:merged:${run}`,
@@ -1941,6 +1942,63 @@ describe('CI', () => {
     expect(driven.failure).toMatchObject({ code: 'error_ci_pending', retry: 'temporary' });
   });
 
+  test('after CI decides, the body is updated once with its outcome, keyed by the head, before ready', async () => {
+    const state = world();
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.edits).toHaveLength(1);
+    expect(state.edits[0]).toMatchObject({
+      repository: 'octo/example',
+      pull: 7,
+      operationId: operationId(`${run}:body:${made}`, 0),
+    });
+    expect(state.edits[0]?.body).toContain("The repository's CI passed on the head commit.");
+    expect(state.drafts[0]?.body).not.toContain('CI passed');
+    expect(state.log.indexOf('forge:editBody')).toBeLessThan(state.log.indexOf('forge:ready'));
+  });
+
+  test('a replayed ready step owes the same body update under the same key, so the forge writes it once', async () => {
+    const state = world();
+    const workflow = flow(state);
+    await drive(workflow, state, team);
+    const step = workflow.steps.find((entry) => entry.name === 'ready');
+    if (step?.kind !== 'remote') throw new Error('the workflow has no ready step');
+    const input = step.input.parse(state.stored.get('ready'));
+    const key = callKey.parse('c'.repeat(64));
+    await step.call({ runId: run, step: 'ready' }, input, key, new AbortController().signal);
+    expect(state.edits).toHaveLength(2);
+    expect(state.edits[1]).toEqual(state.edits[0]);
+  });
+
+  test('after a CI fix the body update is owed once, for the new head', async () => {
+    const state = world();
+    const fixedHead = 'c'.repeat(40);
+    state.checks = failingCi();
+    state.effects['ci-fix'] = [
+      (next) => {
+        next.checks = [[{ ...failedBuild, verdict: 'passed' }]];
+        next.commit = ok({ sha: fixedHead });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.edits.map((entry) => entry.operationId)).toEqual([
+      operationId(`${run}:body:${fixedHead}`, 0),
+    ]);
+  });
+
+  test('CI that never finished is written into the body, and the pull request stays a draft', async () => {
+    const state = world();
+    state.limits = { ...state.limits, ciWaitMinutes: 0 };
+    state.checks = [[{ id: '1', name: 'build', verdict: 'pending' }]];
+    await drive(flow(state), state, team);
+    expect(state.edits).toHaveLength(1);
+    expect(state.edits[0]?.body).toContain(
+      "The repository's CI did not finish in the time this workspace allows. The pull request stays a draft.",
+    );
+    expect(state.log).not.toContain('forge:ready');
+  });
+
   test('with no CI, ready rests on Edgar verify and the body says so', async () => {
     const state = world();
     state.project = { ...state.project, ci: 'none' };
@@ -1949,6 +2007,33 @@ describe('CI', () => {
     expect(driven.failure).toBeUndefined();
     expect(state.drafts[0]?.body).toContain('This repository has no CI.');
     expect(state.stored.get('ready')).toMatchObject({ ci: { ready: { basis: 'edgar_verify' } } });
+  });
+});
+
+describe('pull request body', () => {
+  test("gives triage's reason as the cause and the verifier's risk when it differs from the plan's", async () => {
+    const state = world();
+    await drive(flow(state), state, team);
+    const body = state.drafts[0]?.body ?? '';
+    expect(body).toContain('## Cause\nThe button submits twice.\n\n');
+    expect(body).toContain(
+      'The verifier rated it Low: The new test covers the only path that changed.',
+    );
+    expect(body).toContain(
+      '## Code review\n1 review round: 0 findings upheld, 0 fixed, 1 dropped.',
+    );
+  });
+
+  test('links the card only when the project says its repository is private', async () => {
+    const open = world();
+    await drive(flow(open), open, team);
+    expect(open.drafts[0]?.body).not.toContain('The card:');
+    const closed = world();
+    closed.project = { ...closed.project, private: true };
+    await drive(flow(closed), closed, team);
+    expect(closed.drafts[0]?.body).toContain(
+      'The card: <https://example.com/octo/example/issues/12>',
+    );
   });
 });
 
