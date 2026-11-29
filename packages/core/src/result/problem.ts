@@ -46,20 +46,44 @@ export interface Problem {
 /** Every problem an operation found, never empty when returned as a failure. */
 export type Problems = readonly Problem[];
 
-const placeholder = /#\{([^}]+)\}/g;
-
 /**
- * Replaces each `#{name}` in a text with its value.
+ * Replaces each `#{name}` in a text with its value, reading the text once from start to end.
  * @param text The catalog text.
  * @param params One value per placeholder.
  * @returns The rendered text.
  */
 function render(text: string, params: Readonly<Record<string, string | number>>): string {
-  return text.replace(placeholder, (_match, name: string) => {
-    const value = params[name];
-    if (value === undefined) throw new Error(`missing parameter "${name}" for "${text}"`);
-    return String(value);
-  });
+  const parts: string[] = [];
+  let from = 0;
+  let open = text.indexOf('#{');
+  while (open !== -1) {
+    const close = text.indexOf('}', open + 2);
+    if (close === -1) break;
+    if (close > open + 2) {
+      parts.push(text.slice(from, open), valueOf(text, params, text.slice(open + 2, close)));
+      from = close + 1;
+    }
+    open = text.indexOf('#{', Math.max(from, open + 1));
+  }
+  parts.push(text.slice(from));
+  return parts.join('');
+}
+
+/**
+ * Reads the value of one placeholder; a missing one is a bug in the caller.
+ * @param text The catalog text, named when the value is missing.
+ * @param params One value per placeholder.
+ * @param name The placeholder.
+ * @returns The value as text.
+ */
+function valueOf(
+  text: string,
+  params: Readonly<Record<string, string | number>>,
+  name: string,
+): string {
+  const value = params[name];
+  if (value === undefined) throw new Error(`missing parameter "${name}" for "${text}"`);
+  return String(value);
 }
 
 /**

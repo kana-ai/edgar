@@ -20,7 +20,9 @@ export function requestOf(
   values: Readonly<Record<string, unknown>>,
 ): PreparedRequest {
   const route = routes[name];
-  const base = origin.replace(/\/+$/, '');
+  let end = origin.length;
+  while (origin.endsWith('/', end)) end -= 1;
+  const base = origin.slice(0, end);
   const used = new Set<string>();
   const path = route.path
     .split('/')

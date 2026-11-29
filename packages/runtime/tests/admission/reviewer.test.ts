@@ -101,6 +101,7 @@ describe('the auto reviewer', () => {
   test.each([
     ['```\n{"verdict":"caution","reason":"x"}\n```', { kind: 'caution', reason: 'x' }],
     ['```json\n{"verdict":"clear"}\n```', { kind: 'clear' }],
+    ['```json  \n\n{"verdict":"clear"}```', { kind: 'clear' }],
   ] as const)('reads %p inside a code fence', (text, verdict) => {
     expect(reviewerVerdict(text)).toEqual(verdict);
   });
@@ -114,5 +115,11 @@ describe('the auto reviewer', () => {
     'ok ```json\n{"verdict":"clear"}\n```',
   ])('reads %p as a caution', (text) => {
     expect(reviewerVerdict(text).kind).toBe('caution');
+  });
+
+  test('reads a long unclosed fence as a caution in linear time', () => {
+    const started = performance.now();
+    expect(reviewerVerdict(`\`\`\`\n${'\n '.repeat(100_000)}x`).kind).toBe('caution');
+    expect(performance.now() - started).toBeLessThan(500);
   });
 });

@@ -176,6 +176,17 @@ describe('merge risk block', () => {
     ).toBe('Merge risk - High:\n• Breaks the public API');
   });
 
+  test('tidies a long reason of spaces and full stops in linear time', () => {
+    const started = performance.now();
+    const shown = block({
+      level: 'high',
+      reasons: [`Breaks ${'. \t'.repeat(100_000)}the API . .`],
+      notices: [],
+    });
+    expect(shown.startsWith('Merge risk - High:\n• Breaks . . .')).toBe(true);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   test('cuts a reason over 220 characters at a word, with an ellipsis', () => {
     const long = Array.from({ length: 60 }, (_, index) => `word${index}`).join(' ');
     const shown = block({ level: 'moderate', reasons: [long], notices: [] }).split('\n')[1] ?? '';

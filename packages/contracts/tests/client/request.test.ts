@@ -31,6 +31,16 @@ describe('request building', () => {
     expect(request.url).toBe('https://edgar.test/v1/account');
   });
 
+  it('drops many trailing slashes, and reads a long origin in linear time', () => {
+    const started = performance.now();
+    expect(requestOf(`https://edgar.test${'/'.repeat(100_000)}`, 'account', {}).url).toBe(
+      'https://edgar.test/v1/account',
+    );
+    const slashes = `https://edgar.test/${'/'.repeat(100_000)}x`;
+    expect(requestOf(slashes, 'account', {}).url).toBe(`${slashes}/v1/account`);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   it('encodes a path parameter so it cannot leave its segment', () => {
     const request = requestOf('https://edgar.test', 'memoriesAccept', { memoryId: '../x' });
     expect(request.url).toBe('https://edgar.test/v1/memories/..%2Fx/acceptances');
