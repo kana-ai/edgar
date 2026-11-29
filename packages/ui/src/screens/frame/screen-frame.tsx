@@ -81,6 +81,7 @@ const FrameSidebar = ({
         onSearch={closing(nav.onSearch)}
         onTheme={nav.onTheme}
         onSettings={closing(nav.onSettings)}
+        onSignOut={nav.onSignOut === undefined ? undefined : closing(nav.onSignOut)}
         onCollapse={close === undefined ? nav.onCollapse : undefined}
         collapsed={close === undefined ? nav.collapsed : false}
       />

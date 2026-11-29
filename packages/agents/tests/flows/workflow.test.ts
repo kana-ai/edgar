@@ -17,7 +17,7 @@ import {
   type Workflow,
 } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
-import { approvalQuestion, questionComment } from '../../src/flows/messages';
+import { approvalQuestion, questionComment, recommended } from '../../src/flows/messages';
 import { Drafted, Seen, Triaged } from '../../src/flows/state';
 import {
   cardAgents,
@@ -151,10 +151,12 @@ const releases = { mount: 'ledger', service: 'web', environment: 'production', w
 const mergedAs = '7638417db6d59f3c431d3e1f261cc637155684cd';
 
 /** The reviewer's finding the bouncer upholds, and the bouncer's verdicts. */
-const upheld = JSON.stringify({ upheld: ['f1'], dropped: [] });
+const rated = { risk: 'low', riskReason: 'Only the click handler changes' };
+const upheld = JSON.stringify({ upheld: ['f1'], dropped: [], ...rated });
 const clean = JSON.stringify({
   upheld: [],
   dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
+  ...rated,
 });
 
 /**
@@ -1128,6 +1130,8 @@ describe('card status', () => {
       risk: 'high',
       riskReason: 'No check drove the payment path',
       verdict: 'hold',
+      question: 'Should a person test the payment path first',
+      recommendation: 'stop',
     });
     state.answers.push({ answer: 'ship' });
     await drive(flow(state), state, team);
@@ -1297,6 +1301,7 @@ describe('review loop', () => {
           { optionId: 'ship', label: 'Ship as it is' },
           { optionId: 'stop', label: 'Stop' },
         ],
+        recommendation: 'stop',
       },
     ]);
     expect(state.toSource).toEqual(['status', `comment:question:${run}:park:1`, 'status']);
@@ -1363,8 +1368,9 @@ describe('review loop', () => {
     expect(driven.waiting).toBe('park');
     expect(driven.reached.slice(-3)).toEqual(['fix', 'fixed', 'park']);
     expect(state.asked.map((entry) => entry.prompt)).toEqual([
-      `I couldn't fix what the review found. The finding asks for a change to the public API. Should I try one more round, ship it as it is, or stop? ${answerWhere}`,
+      `I couldn't fix what the review found. The finding asks for a change to the public API. Should I try one more round, ship it as it is, or stop? I recommend: Stop. ${answerWhere}`,
     ]);
+    expect(state.asked.map((entry) => entry.recommendation)).toEqual(['stop']);
     expect(state.notified.map((entry) => entry.key)).toEqual(['question:park']);
   });
 
@@ -1388,6 +1394,7 @@ describe('review loop', () => {
     state.replies.bounce = JSON.stringify({
       upheld: ['f1'],
       dropped: [{ id: 'f2', reason: 'The colour matches the design.' }],
+      ...rated,
     });
     state.effects.fix = [fixTo('tree-2', clean)];
     await drive(flow(state), state, team);
@@ -1484,11 +1491,50 @@ describe('review loop', () => {
   });
 });
 
+describe('questions with a recommendation', () => {
+  test('every review park recommends one of its answers, and never ship', async () => {
+    const stuck = world();
+    stuck.replies.bounce = upheld;
+    stuck.effects.fix = [fixTo('tree-2', upheld), fixTo('tree-1', upheld)];
+    const passes = world();
+    passes.replies.bounce = upheld;
+    passes.effects.fix = [
+      fixTo('tree-2', upheld),
+      fixTo('tree-3', upheld),
+      fixTo('tree-4', upheld),
+    ];
+    const unread = world();
+    unread.replies.review = JSON.stringify({ unreviewed: 'The read-only shell failed to start.' });
+    const refused = world();
+    refused.replies.bounce = upheld;
+    refused.replies.fix = JSON.stringify({
+      refusal: 'The finding asks for a change to the public API',
+    });
+    const parks = [];
+    for (const state of [stuck, passes, unread, refused]) {
+      const driven = await drive(flow(state), state, team);
+      expect(driven.waiting).toBe('park');
+      parks.push(...state.asked);
+    }
+    expect(parks.map((entry) => entry.recommendation)).toEqual([
+      'stop',
+      'stop',
+      'one_more_round',
+      'stop',
+    ]);
+    for (const park of parks) {
+      const ids = park.options.map((option) => option.optionId);
+      expect(ids).toContain(park.recommendation ?? '');
+      expect(park.recommendation).not.toBe('ship');
+    }
+  });
+});
+
 describe('the bouncer', () => {
   test('a verdict that leaves a finding out goes back to the bouncer once, naming it, instead of dropping it', async () => {
     const state = world();
     const good = state.replies.bounce ?? '';
-    state.replies.bounce = JSON.stringify({ upheld: [], dropped: [] });
+    state.replies.bounce = JSON.stringify({ upheld: [], dropped: [], ...rated });
     state.effects.bounce = [
       () => undefined,
       (next) => {
@@ -1509,10 +1555,51 @@ describe('the bouncer', () => {
       upheld: [],
       dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
       own: [{ id: 'f1', path: 'src/form.ts', summary: 'The form resets before the submit ends.' }],
+      ...rated,
     });
     await drive(flow(state), state, team);
     const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each upheld review finding'));
     expect(fix).toContain('bouncer-f1 src/form.ts: The form resets before the submit ends.');
+  });
+
+  test('a verdict that leaves out its risk goes back to the bouncer once, naming it', async () => {
+    const state = world();
+    const good = state.replies.bounce ?? '';
+    state.replies.bounce = JSON.stringify({
+      upheld: [],
+      dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
+    });
+    state.effects.bounce = [
+      () => undefined,
+      (next) => {
+        next.replies.bounce = good;
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.filter((step) => step === 'bounce')).toHaveLength(2);
+    const reasked = state.prompts.filter((prompt) => prompt.includes('did not match the format'));
+    expect(reasked).toHaveLength(1);
+    expect(reasked[0]).toContain('- risk:');
+    expect(reasked[0]).toContain('- riskReason:');
+  });
+
+  test("the bouncer's risk of the change as it ships reaches the verifier's prompt", async () => {
+    const state = world();
+    state.replies.bounce = JSON.stringify({
+      upheld: [],
+      dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
+      risk: 'medium',
+      riskReason: 'Enter now submits from every field, which forms with a textarea may not want',
+    });
+    await drive(flow(state), state, team);
+    const vet = state.prompts.find((prompt) => prompt.includes('list what no check proved')) ?? '';
+    expect(vet).toContain(
+      'medium: Enter now submits from every field, which forms with a textarea may not want',
+    );
+    const bounce =
+      state.prompts.find((prompt) => prompt.startsWith('Reproduce each finding')) ?? '';
+    expect(bounce).toContain('"risk": "low" | "medium" | "high"');
   });
 });
 
@@ -1567,6 +1654,43 @@ describe('implementer accounting', () => {
       failures: [{ code: 'error_work_unfinished' }, { code: 'error_work_unfinished' }],
     });
   });
+
+  const undone = (notDone: string[]) => (next: World) => {
+    next.replies.implement = JSON.stringify({
+      test: { name: 'button', run: 'bun test tests/button.test.ts' },
+      notDone,
+    });
+  };
+
+  test('work left undone goes back to the implementer while the list shrinks', async () => {
+    const state = world();
+    state.effects.implement = [
+      undone(['guard the Enter key', 'reset the form']),
+      undone(['guard the Enter key']),
+      undone([]),
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.filter((step) => step === 'implement')).toHaveLength(3);
+    expect(driven.reached).toContain('review');
+  });
+
+  test.each([
+    ['changes', ['reset the form']],
+    ['grows', ['guard the Enter key', 'reset the form']],
+  ])(
+    'work left undone parks on a person when the list %s but does not shrink',
+    async (_how, second) => {
+      const state = world();
+      state.effects.implement = [undone(['guard the Enter key']), undone(second)];
+      const driven = await drive(flow(state), state, team);
+      expect(driven.waiting).toBe('blocked');
+      expect(driven.reached.filter((step) => step === 'implement')).toHaveLength(2);
+      expect(state.stored.get('blocked')).toMatchObject({
+        failures: [{ code: 'error_work_unfinished' }, { code: 'error_work_unfinished' }],
+      });
+    },
+  );
 });
 
 describe('implementer retry', () => {
@@ -1692,6 +1816,7 @@ describe('implementer retry', () => {
           { optionId: 'one_more_round', label: 'One more round' },
           { optionId: 'stop', label: 'Stop' },
         ],
+        recommendation: 'stop',
       },
     ]);
     expect(state.notified).toEqual([
@@ -1866,8 +1991,9 @@ describe('CI', () => {
     expect(state.log).not.toContain('agent:review');
     expect(state.log).not.toContain('forge:branch');
     expect(state.asked.map((entry) => entry.prompt)).toEqual([
-      `No check ran on my change. This project lists no checks and the repository has no CI, so nothing proves the change works, and I won't open a pull request without that. Should I try one more round, or stop? ${answerWhere}`,
+      `No check ran on my change. This project lists no checks and the repository has no CI, so nothing proves the change works, and I won't open a pull request without that. Should I try one more round, or stop? I recommend: Stop. ${answerWhere}`,
     ]);
+    expect(state.asked.map((entry) => entry.recommendation)).toEqual(['stop']);
     state.answers.push({ answer: 'stop' });
     const ended = await drive(flow(state), state, team);
     expect(ended.failure?.code).toBe('error_flow_stopped');
@@ -2211,11 +2337,16 @@ describe('pull request body', () => {
 });
 
 describe('verify', () => {
-  const hold = JSON.stringify({
+  const held = {
     untested: [{ what: 'The retry after a timeout', why: 'No test makes the request time out' }],
     risk: 'high',
     riskReason: 'The submit path also writes payments, and no check drove it',
     verdict: 'hold',
+  };
+  const hold = JSON.stringify({
+    ...held,
+    question: 'Is a charge sent again after a timeout safe for the payments service',
+    recommendation: 'stop',
   });
 
   test("the verifier's prompt carries the card, the plan, the diff stat, the checks and the test's base result", async () => {
@@ -2303,7 +2434,7 @@ describe('verify', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.waiting).toBe('hold');
     expect(state.log).not.toContain('forge:branch');
-    const prompt = `Before opening a pull request, I found a risk a person should judge. The submit path also writes payments, and no check drove it. Should I open the pull request anyway, or stop? ${answerWhere}`;
+    const prompt = `Before opening a pull request, I found a risk a person should judge. The submit path also writes payments, and no check drove it. Is a charge sent again after a timeout safe for the payments service? Should I open the pull request anyway, or stop? I recommend: Stop. ${answerWhere}`;
     expect(state.asked).toEqual([
       {
         waitStep: 'hold',
@@ -2312,6 +2443,7 @@ describe('verify', () => {
           { optionId: 'ship', label: 'Ship as it is' },
           { optionId: 'stop', label: 'Stop' },
         ],
+        recommendation: 'stop',
       },
     ]);
     expect(comments(state)).toEqual([
@@ -2326,6 +2458,25 @@ describe('verify', () => {
     expect(state.notified).toEqual([
       { key: 'question:hold', notice: { kind: 'question', card: noticeCard, question: prompt } },
     ]);
+  });
+
+  test('a hold with no question or no recommendation goes back to the verifier once, naming what is missing', async () => {
+    const state = world();
+    state.replies.vet = JSON.stringify(held);
+    state.effects.vet = [
+      () => undefined,
+      (next) => {
+        next.replies.vet = hold;
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('hold');
+    expect(driven.reached.filter((step) => step === 'vet')).toHaveLength(2);
+    const reasked = state.prompts.filter((prompt) => prompt.includes('did not match the format'));
+    expect(reasked).toHaveLength(1);
+    expect(reasked[0]).toContain('- question:');
+    expect(reasked[0]).toContain('- recommendation:');
+    expect(state.asked.map((entry) => entry.recommendation)).toEqual(['stop']);
   });
 
   test('a held change opens its pull request when a person answers ship, and ends when they answer stop', async () => {
@@ -2355,6 +2506,8 @@ describe('verify', () => {
     expect(state.asked[0]?.prompt).toContain('protected');
     expect(state.asked[0]?.prompt).toContain('src/button.ts');
     expect(state.asked[0]?.prompt).not.toContain('tests/button.test.ts');
+    expect(state.asked[0]?.recommendation).toBe('ship');
+    expect(state.asked[0]?.prompt).toContain('I recommend: Ship as it is.');
   });
 
   test('a change to a protected path opens its pull request once a person answers ship', async () => {
@@ -2392,7 +2545,10 @@ describe('verify', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.waiting).toBe('hold');
     expect(state.log).not.toContain('forge:branch');
-    expect(state.asked.map((entry) => entry.prompt)).toEqual([approvalQuestion]);
+    expect(state.asked.map((entry) => entry.prompt)).toEqual([
+      recommended(approvalQuestion, 'Ship as it is'),
+    ]);
+    expect(state.asked.map((entry) => entry.recommendation)).toEqual(['ship']);
   });
 
   test('an approved change opens its pull request once a person answers ship', async () => {
@@ -2995,6 +3151,8 @@ describe('evidence', () => {
       risk: 'high',
       riskReason: 'No check drove the payment path',
       verdict: 'hold',
+      question: 'Should a person test the payment path first',
+      recommendation: 'stop',
     });
     state.answers.push({ answer: 'ship' });
     state.evidence.set('screens', { collect: async () => ok({ section, files: [shot] }) });

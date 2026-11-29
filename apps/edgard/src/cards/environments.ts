@@ -62,12 +62,12 @@ async function leaseOf(
 
 /**
  * Wraps a slot remover so a run's slot environment is given back before its slot goes.
- * @param environments The runs' slot environments.
+ * @param environments What gives back a run's slot environment, such as the runs' slot environments or the stacks.
  * @param remove Removes a run's slot.
  * @returns The remover.
  */
 export function releaseBefore(
-  environments: RunEnvironments,
+  environments: Pick<RunEnvironments, 'release'>,
   remove: (run: RunId) => Promise<void>,
 ): (run: RunId) => Promise<void> {
   return async (run) => {
