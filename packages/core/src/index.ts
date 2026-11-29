@@ -56,7 +56,7 @@ export {
   type Retry,
 } from './errors/provider';
 export { inside } from './git/inside';
-export { recordedPaths, type RecordedPaths } from './git/paths';
+export { protectedPaths, recordedPaths, type RecordedPaths } from './git/paths';
 export type { Brand } from './ids/brand';
 export {
   cardContext,
