@@ -499,12 +499,6 @@ name: workspace-rules
 description: The rules every agent of this workspace follows.
 ---
 
-### projects/<name>/skills/<skill>/SKILL.md
-
-A project's own skills, in the same format as the shared ones. Every agent of that project's runs reads all of them, whether or not its `AGENT.md` names them; runs of other projects never see them. Use them for what only one repository needs: its services, how to start it, its test commands, the files that must change together.
-
-A project skill may not take the name of a shared skill or of one of EDGAR's own, and may not start with `edgar`; the worker refuses to start, and `edgar doctor` fails the skills line, naming the file.
-
 # Workspace rules
 
 - Propose the next step; the engine decides and acts.
@@ -516,3 +510,9 @@ A project skill may not take the name of a shared skill or of one of EDGAR's own
 | `description` | 1 to 300 characters.                                                                                                                                        |
 
 EDGAR reads only the front matter to build its catalog. When a session of an agent that names the skill starts, EDGAR copies the whole skill folder, `SKILL.md` and the files beside it, into the session's home and lists its `SKILL.md` path in the session's instructions, so the agent reads it there. A file the skill refers to must sit inside its folder: a link that leads outside it is refused.
+
+### projects/<name>/skills/<skill>/SKILL.md
+
+A project's own skills, in the same format as the shared ones. Every agent of that project's runs reads all of them, whether or not its `AGENT.md` names them; runs of other projects never see them. Use them for what only one repository needs: its services, how to start it, its test commands, the files that must change together.
+
+A project skill may not take the name of a shared skill or of one of EDGAR's own, and may not be `edgar` or start with `edgar-`; the worker refuses to start, and `edgar doctor` fails the skills line, naming the file.
