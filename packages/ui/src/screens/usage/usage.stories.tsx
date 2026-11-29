@@ -9,6 +9,7 @@ import {
   USAGE_LIMIT_REACHED,
   USAGE_LIVE,
   USAGE_NEAR_LIMIT,
+  USAGE_NOV_25,
 } from '#ui/screens/fixtures/index';
 import type { UsageData } from './types';
 import { UsageScreen, type UsageScreenProps } from './usage-screen';
@@ -201,16 +202,37 @@ export const LiveRuns: Story = {
   },
 };
 
+/** A day whose runs did not load says so, and Try again opens the same day again. */
+export const DayFailed: Story = {
+  name: 'One day, runs did not load',
+  args: {
+    usage: loaded(USAGE_DAY_OPEN),
+    tab: 'stage',
+    panel: { kind: 'day', key: '2026-11-25' },
+    dayRuns: { state: 'loaded', result: { ok: false, error: 'unavailable' } },
+  },
+  play: async ({ args, canvasElement }) => {
+    const panel = await panelOf(canvasElement, 'Wednesday, Nov 25');
+    await expect(panel.getByRole('heading', { name: 'Runs didn’t load' })).toBeVisible();
+    await userEvent.click(panel.getByRole('button', { name: 'Try again' }));
+    await expect(args.onPanel).toHaveBeenCalledWith({ kind: 'day', key: '2026-11-25' });
+  },
+};
+
 export const DayDrilled: Story = {
   name: 'One day drilled in',
-  args: { usage: loaded(USAGE_DAY_OPEN), tab: 'stage' },
+  args: {
+    usage: loaded(USAGE_DAY_OPEN),
+    tab: 'stage',
+    dayRuns: { state: 'loaded', result: { ok: true, value: USAGE_NOV_25 } },
+  },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
     await userEvent.click(canvas.getByRole('button', { name: /^Nov 25, \$84\.10/ }));
     await expect(args.onPanel).toHaveBeenCalledWith({ kind: 'day', key: '2026-11-25' });
     const panel = await panelOf(canvasElement, 'Wednesday, Nov 25');
     await expect(panel.getAllByRole('listitem')).toHaveLength(10);
-    await expect(panel.getByText('10 rows, all settled')).toBeVisible();
+    await expect(panel.getByText('10 runs')).toBeVisible();
     await userEvent.click(panel.getByRole('button', { name: 'Next day' }));
     await panelOf(canvasElement, 'Thursday, Nov 26');
     await userEvent.click(within(canvasElement).getByRole('button', { name: 'Previous day' }));
