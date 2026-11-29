@@ -11,7 +11,7 @@ export const commitId = z.string().regex(/^[0-9a-f]{40}$/);
 /** A check's verdict. */
 export const checkVerdict = z.enum(['passed', 'failed', 'pending', 'unavailable']);
 
-/** The card a feeder run carries, as the engine's poll builds it, with where and when it was seen when it is a sighting. */
+/** The card a feeder run carries, as the engine's poll builds it, with where and when it was seen, and what stays the same across its sightings, when it is a sighting. */
 const CardItem = z.strictObject({
   upstreamId,
   key: z.string().min(1).max(100).exactOptional(),
@@ -25,6 +25,7 @@ const CardItem = z.strictObject({
   seenAt: z.iso.datetime({ offset: true }).exactOptional(),
   seenCommit: commitId.exactOptional(),
   environment: z.string().min(1).max(100).exactOptional(),
+  fingerprint: z.string().min(1).max(200).exactOptional(),
 });
 
 /** The input a card.to-pr run starts with; `base` replays the run from an older commit when given, and `riders` are the other findings of a batch the same change fixes, none for a run stored before batches; `recurrenceOf` names the run whose fix did not hold, when the card was seen again on a build that holds it. */

@@ -1006,3 +1006,82 @@ describe('pollFeed on a sighting of a fixed card', () => {
     expect(moved).toMatchObject(ok({ pages: 1, stored: 21, started: 0 }));
   });
 });
+
+/**
+ * Seeds the run that fixed a log incident: as a fixed card, under its own trigger key, its input carrying the incident's fingerprint.
+ * @param project The project.
+ * @param id The incident's upstream id.
+ * @param key The run's trigger key.
+ * @param fingerprint What stays the same across sightings of the incident.
+ * @returns The run id.
+ */
+async function fixedIncident(
+  project: ProjectId,
+  id: string,
+  key: string,
+  fingerprint: string,
+): Promise<RunId> {
+  const run = await fixedRun(project, id);
+  await database()
+    .updateTable('runs')
+    .set({
+      trigger_key: key,
+      input: jsonb({ trust: 'team', item: { upstreamId: id, fingerprint } }),
+    })
+    .where('id', '=', run)
+    .execute();
+  return run;
+}
+
+describe('pollFeed on an incident seen again after its quiet window', () => {
+  test('judges a reopened incident by the newest run of its fingerprint, and counts its recurrence over that fingerprint', async () => {
+    const project = await oneFeed();
+    const kind = crypto.randomUUID().replaceAll('-', '').slice(0, 16);
+    await fixedIncident(project, `${kind}-1`, `cards:${kind}-1`, kind);
+    const fixed = await fixedIncident(project, `${kind}-2`, `cards:${kind}-2:recurrence:1`, kind);
+    const { checks } = fixChecks(shippedEverywhere);
+    const seen = { fingerprint: kind, seenAt: '2026-06-01T00:00:00.000Z' };
+    const source = feeder([ok(page([card(`${kind}-3`, seen)], 'p-1'))]);
+    const tally = await pollFeed(database(), { ...options(source.feeder), fixes: checks });
+    expect(tally).toMatchObject(ok({ stored: 1, started: 1 }));
+    expect(await keysOf(project)).toEqual([
+      `cards:${kind}-1`,
+      `cards:${kind}-2:recurrence:1`,
+      `cards:${kind}-3:recurrence:2`,
+    ]);
+    const recurrence = (await storedFor(project)).runs.find(
+      (run) => run.trigger_key === `cards:${kind}-3:recurrence:2`,
+    );
+    expect(recurrence?.input).toMatchObject({
+      recurrenceOf: fixed,
+      item: { upstreamId: `${kind}-3`, ...seen },
+    });
+  });
+
+  test('tells the run that fixed its fingerprint, and starts no run, when the build seen lacks the fix', async () => {
+    const project = await oneFeed();
+    const kind = crypto.randomUUID().replaceAll('-', '').slice(0, 16);
+    const fixed = await fixedIncident(project, `${kind}-1`, `cards:${kind}-1`, kind);
+    const { checks } = fixChecks(shippedEverywhere);
+    const seen = { fingerprint: kind, seenCommit: older };
+    const source = feeder([ok(page([card(`${kind}-2`, seen)], 'p-1'))]);
+    const tally = await pollFeed(database(), { ...options(source.feeder), fixes: checks });
+    expect(tally).toMatchObject(ok({ stored: 1, started: 0 }));
+    expect(await keysOf(project)).toEqual([`cards:${kind}-1`]);
+    expect(await owedTo(`${kind}-1`)).toEqual([['tracker', true, fixed]]);
+  });
+
+  test('starts a plain run for a new incident id without a fingerprint, as before', async () => {
+    const project = await oneFeed();
+    const kind = crypto.randomUUID().replaceAll('-', '').slice(0, 16);
+    await fixedIncident(project, `${kind}-1`, `cards:${kind}-1`, kind);
+    const { checks, asked } = fixChecks(shippedEverywhere);
+    const source = feeder([
+      ok(page([card(`${kind}-2`, { seenAt: '2026-06-01T00:00:00.000Z' })], 'p-1')),
+    ]);
+    const tally = await pollFeed(database(), { ...options(source.feeder), fixes: checks });
+    expect(tally).toMatchObject(ok({ stored: 1, started: 1 }));
+    expect(asked).toEqual([]);
+    expect(await keysOf(project)).toEqual([`cards:${kind}-1`, `cards:${kind}-2`]);
+  });
+});
