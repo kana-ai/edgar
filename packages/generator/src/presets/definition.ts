@@ -8,9 +8,11 @@ export interface PresetRepository {
   readonly labels?: readonly string[];
 }
 
-/** A project `edgar init` writes, with the feeders, setup steps, checks, routing aliases, log investigations and releases its edgar.toml carries; none unless set. */
+/** A project `edgar init` writes, with the protected paths, analysis checkout, feeders, setup steps, checks, routing aliases, log investigations and releases its edgar.toml carries; none unless set. */
 export interface PresetProject {
   readonly name: string;
+  readonly protected?: readonly string[];
+  readonly analyze?: boolean;
   readonly repositories: readonly PresetRepository[];
   readonly feeders?: ProjectFile['feeders'];
   readonly setup?: ProjectFile['setup'];

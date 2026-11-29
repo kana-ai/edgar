@@ -154,6 +154,8 @@ function projectToml(project: PresetProject): string {
   return [
     '[project]',
     `name = ${toml(project.name)}`,
+    ...(project.protected === undefined ? [] : [`protected = ${valueOf(project.protected)}`]),
+    ...(project.analyze === true ? ['analyze = true'] : []),
     ...repositories,
     ...feeders,
     ...setup,
