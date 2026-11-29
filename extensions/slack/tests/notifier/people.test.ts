@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { Secret } from '@edgar/core';
-import { accounts } from '../../src/notifier/people';
+import { ok, Secret } from '@edgar/core';
+import { accounts, mentions, type Accounts } from '../../src/notifier/people';
 import { fixture, replay } from '../fixtures/replay';
 
 const signal = new AbortController().signal;
@@ -52,5 +52,39 @@ describe('accounts.mention', () => {
     await people.mention('p0@example.com', signal);
     await people.mention('p1000@example.com', signal);
     expect(fake.sent).toHaveLength(1002);
+  });
+});
+
+/**
+ * Builds accounts that count how many lookups run at once.
+ * @param running The counts, written by each lookup.
+ * @returns The accounts; each address is its own id.
+ */
+function counting(running: { now: number; most: number }): Accounts {
+  return {
+    mention: async (email) => {
+      running.now += 1;
+      running.most = Math.max(running.most, running.now);
+      await Bun.sleep(2);
+      running.now -= 1;
+      return email;
+    },
+    own: () => Promise.resolve(ok({ userId: 'U0EDGAR001', botId: 'B0EDGAR001' })),
+  };
+}
+
+describe('mentions', () => {
+  test('looks up at most four people at once, in order', async () => {
+    const running = { now: 0, most: 0 };
+    const emails = Array.from({ length: 20 }, (_, index) => `p${index}@example.com`);
+    expect(await mentions(counting(running), emails, signal)).toEqual(emails);
+    expect(running.most).toBe(4);
+  });
+
+  test('names nobody once the lookups are cancelled', async () => {
+    const running = { now: 0, most: 0 };
+    const cancelled = AbortSignal.abort();
+    expect(await mentions(counting(running), ['ada@example.com'], cancelled)).toEqual([]);
+    expect(running.most).toBe(0);
   });
 });
