@@ -9,6 +9,7 @@ import {
   defineLocalStep,
   defineRemoteStep,
   defineWaitStep,
+  Cancel,
   Jump,
   type Step,
 } from '../../src/steps/define';
@@ -267,6 +268,50 @@ describe('executeStep', () => {
       .executeTakeFirstOrThrow();
     expect(done).toEqual(ok({ step: 'succeeded', run: 'running' }));
     expect(run.title).toBe('issue-7');
+  });
+
+  test('cancels the run when a local step returns a cancel, keeping its writes and the reason on the run', async () => {
+    const fence = await runningRun(database());
+    const reason = {
+      code: 'error_flow_declined',
+      kind: 'rejected',
+      message: 'Edgar declined the card at triage: nothing to change',
+      fix: 'Nothing to do.',
+    } as const;
+    const decline = defineLocalStep({
+      name: 'decline',
+      stage: 0,
+      kind: 'local',
+      input: z.string(),
+      output: z.string(),
+      run: async (context) => {
+        await context.transaction
+          .updateTable('runs')
+          .set({ title: 'Declined title' })
+          .where('id', '=', context.runId)
+          .execute();
+        return ok(new Cancel(reason));
+      },
+    });
+    const done = await executeStep(execution(fence), decline, await stepOf(fence, decline));
+    const run = await database()
+      .selectFrom('runs')
+      .select(['title', 'status', 'failure'])
+      .where('id', '=', fence.runId)
+      .executeTakeFirstOrThrow();
+    const step = await database()
+      .selectFrom('steps')
+      .select('status')
+      .where('run_id', '=', fence.runId)
+      .executeTakeFirstOrThrow();
+    expect(done).toEqual(ok({ step: 'cancelled', run: 'cancelled' }));
+    expect(run).toMatchObject({
+      title: 'Declined title',
+      status: 'cancelled',
+      failure: { code: 'error_flow_declined', message: reason.message },
+    });
+    expect(step.status).toBe('cancelled');
+    expect((await journal(fence)).at(-1)).toBe('run_cancelled');
   });
 
   test('releases the lease and sets wake_at when a wait starts', async () => {

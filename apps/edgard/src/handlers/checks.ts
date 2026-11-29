@@ -8,7 +8,7 @@ import type { Handler } from '../http/pipeline';
 import { shown } from './folder';
 import { findRun } from './runs';
 
-/** What the latest `verify` step of card.to-pr stores of Edgar's checks: their verdicts, or the refusal that ended the stage. Only the fields read here are checked, strictly; the rest of the workflow state is dropped. */
+/** What the latest `verify` step of card.to-pr stores of Edgar's checks: their verdicts, or the refusal that ended the stage with the end of each failed check's output, which a refusal stored before outputs were kept lacks. Only the fields read here are checked, strictly; the rest of the workflow state is dropped. */
 export const VerifyOutput = z.union([
   z.object({
     verify: z.strictObject({
@@ -22,7 +22,10 @@ export const VerifyOutput = z.union([
       ),
     }),
   }),
-  z.object({ refusal: z.strictObject({ code: z.string().min(1), message: z.string() }) }),
+  z.object({
+    refusal: z.strictObject({ code: z.string().min(1), message: z.string() }),
+    outputs: z.array(z.strictObject({ check: z.string(), tail: z.string() })).default([]),
+  }),
 ]);
 
 const listLimit = 200;
@@ -35,11 +38,20 @@ const ListedChecks = z.object({
 });
 
 /**
- * Maps the stored verify output to the route: a check that did not pass is failed. No log or duration is stored, so durations are 0 and errors absent; a refused verify shows as one failed check carrying the refusal's message.
+ * Maps the stored verify output to the route: a check that did not pass is failed. No duration is stored, so durations are 0; a refused verify shows each failed check with the end of its output, or, when it kept none, one failed check carrying the refusal's message.
  * @param output The parsed output of the verify step.
  * @returns The checks, failed first.
  */
 function verdictsOf(output: z.output<typeof VerifyOutput>): OutputOf<'runsChecks'> {
+  if ('refusal' in output && output.outputs.length > 0) {
+    const failed = output.outputs.slice(0, listLimit).map((kept, index) => ({
+      id: `failed-${index + 1}`,
+      name: kept.check.slice(0, 200),
+      durationSeconds: 0,
+      error: shown(kept.tail, errorLimit).text,
+    }));
+    return { failed, passed: [] };
+  }
   if ('refusal' in output) {
     const error = shown(output.refusal.message, errorLimit).text;
     return { failed: [{ id: 'verify', name: 'verify', durationSeconds: 0, error }], passed: [] };

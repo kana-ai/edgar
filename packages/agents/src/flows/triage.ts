@@ -4,7 +4,7 @@ import { FactRef } from '../orchestrator/proposal';
 
 /** What triage decides about a card assigned to Edgar: "work" goes on to a plan, and "nothing" ends the run with the reason on the card; it never asks first, since an assigned card means go. */
 export const TriageAnswer = z.strictObject({
-  decision: z.enum(['work', 'nothing']),
+  decision: z.enum(['work', 'nothing', 'person']),
   reason: z.string().min(1).max(1000),
   facts: z.array(FactRef).max(20),
 });

@@ -5,7 +5,7 @@ import type { QuestionOption } from './ports';
 import type { RunInput } from './state';
 
 /** Where every question tells a person to answer; shortcut: the flow knows no link to the question, so it names the place, link the question once the web app's URL reaches the flow. */
-export const answerWhere = "Answer in Edgar's web app.";
+export const answerWhere = "Reply on the card, or answer in Edgar's web app.";
 
 /** The choice a parked review loop offers, in the order of its answers. */
 export const parkChoice = 'Should I try one more round, ship it as it is, or stop?';
@@ -388,6 +388,16 @@ export function pullsReady(input: RunInput, plan: Plan, pull: NoticePull): Queue
     pulls: [pull],
     risk: { level: levels[plan.risk], reasons: [plan.riskReason], notices: [] },
   };
+}
+
+/**
+ * The notice for a card triage declined because only a person can resolve it, posted where questions go.
+ * @param input The run's input, whose item is the card.
+ * @param reason What the person must do, in triage's words.
+ * @returns The notice.
+ */
+export function declinedNotice(input: RunInput, reason: string): QueuedNotice {
+  return { kind: 'declined', card: cardOf(input.item), reason };
 }
 
 /**
