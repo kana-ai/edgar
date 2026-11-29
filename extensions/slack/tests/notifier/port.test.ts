@@ -41,7 +41,7 @@ describe('slackNotifier', () => {
     expect(fake.sent[1]?.body).toMatchObject({
       channel: 'C0QUESTION1',
       thread_ts: '1795701157.992089',
-      text: 'For <@U0ADA00001>:\nENG-1 - Fix it\n*Requires a human:* Which way?',
+      text: 'For <@U0ADA00001>:\nENG-1 - Fix it\n*Requires a human:* Which way?\nEDGAR',
       blocks: [{ type: 'section' }, { type: 'actions' }, { type: 'context' }],
       metadata: { event_type: 'edgar_notice', event_payload: { op: 'op-9' } },
     });

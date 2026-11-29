@@ -54,6 +54,15 @@ describe('askedOf', () => {
     ]);
   });
 
+  test("drops the answer line Slack links to the run's page", () => {
+    const asked = 'Should I try one more round, or stop?';
+    expect(
+      askedOf(
+        `My change failed. ${asked} Reply on the card, or <https://edgar.example.com/runs/00000000-0000-4000-8000-000000000412|answer in EDGAR's web app>.`,
+      ),
+    ).toEqual({ text: asked, context: [{ kind: 'prose', text: 'My change failed.' }] });
+  });
+
   test('a question of one sentence has nothing more to explain', () => {
     expect(askedOf('Which export format?')).toEqual({ text: 'Which export format?', context: [] });
   });

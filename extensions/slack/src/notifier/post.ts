@@ -4,6 +4,7 @@ import {
   problem,
   type Notice,
   type NoticeDelivery,
+  type NoticePull,
   type ProviderError,
   type Result,
 } from '@edgar/core';
@@ -13,6 +14,7 @@ import { badAnswer, notSent } from '../client/mapping';
 import { errors } from '../error';
 import { announcement } from '../format/announce';
 import { askBlocks, askText } from '../format/ask';
+import { footer } from '../format/markup';
 import { declinedText, questionText, updateText } from '../format/question';
 import type { Accounts, SlackAccess } from './people';
 import { channelPattern, placeOf, threadOf, type Channels } from './thread';
@@ -51,7 +53,7 @@ async function textOf(
     case 'review_done':
       return ok(announcement(notice, await people.mention(notice.behalf?.email, signal)));
     case 'question':
-      return ok(questionText(notice.card, notice.question));
+      return ok(questionText(notice.card, notice.question, notice.context));
     case 'declined':
       return ok(declinedText(notice.card, notice.reason));
     case 'ask': {
@@ -60,12 +62,12 @@ async function textOf(
           .slice(0, askPeopleLimit)
           .map(async (person) => [person, await people.mention(person.email, signal)] as const),
       );
-      return ok(askText(notice.card, notice.question, named));
+      return ok(askText(notice.card, notice.question, named, notice.context));
     }
     case 'question_update': {
       const update = notice.update;
       const email = update.kind === 'asked_again' ? update.by?.email : undefined;
-      const text = updateText(update, await people.mention(email, signal));
+      const text = updateText(update, await people.mention(email, signal), notice.context?.run);
       if (text !== undefined) return ok(text);
       const found = problem(errors, 'error_slack_nobody_to_ask');
       return err(notSent(found, { operation, target: notice.thread, read: false }));
@@ -74,6 +76,17 @@ async function textOf(
       notice satisfies never;
       throw new Error('unreachable');
   }
+}
+
+/**
+ * The pull requests a notice's own text already shows: an announcement's list, and a question's bullets.
+ * @param notice The notice.
+ * @returns The pull requests shown.
+ */
+function shownPulls(notice: Notice): readonly NoticePull[] {
+  if (notice.kind === 'pulls_ready' || notice.kind === 'review_done') return notice.pulls;
+  if (notice.kind === 'question' || notice.kind === 'ask') return notice.context?.pulls ?? [];
+  return [];
 }
 
 /**
@@ -92,15 +105,14 @@ export async function post(
 ): Promise<Result<{ readonly thread: string }, ProviderError>> {
   const place = placeOf(delivery.notice, context.options, operation);
   if (!place.ok) return place;
-  const text = await textOf(delivery.notice, people, signal);
-  if (!text.ok) return text;
+  const written = await textOf(delivery.notice, people, signal);
+  if (!written.ok) return written;
+  const text = `${written.value}\n${footer(delivery.notice.context, shownPulls(delivery.notice))}`;
   const { channel, parent } = place.value;
   const body = {
     channel,
-    text: text.value,
-    ...(delivery.notice.kind === 'ask'
-      ? { blocks: askBlocks(text.value, delivery.notice.ask) }
-      : {}),
+    text,
+    ...(delivery.notice.kind === 'ask' ? { blocks: askBlocks(text, delivery.notice.ask) } : {}),
     ...(parent === undefined ? {} : { thread_ts: parent }),
     unfurl_links: false,
     unfurl_media: false,

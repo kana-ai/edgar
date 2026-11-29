@@ -54,6 +54,31 @@ describe('the sessions wiring', () => {
     });
   });
 
+  test("reads the commit a run's item was seen on, and leaves out a value that is not a commit id", async () => {
+    const project = await seedProject(fresh.database, 'seen');
+    const seen = await seedRun(fresh.database, project, {
+      input: { item: { seenCommit: 'abc1234'.padEnd(40, '0') } },
+    });
+    const odd = await seedRun(fresh.database, project, {
+      input: { item: { seenCommit: 'main' } },
+    });
+    const find = repositoryOf(fresh.database, [
+      {
+        folder: '/w/projects/seen',
+        file: ProjectFile.parse({
+          project: { name: 'seen' },
+          repositories: [{ url: 'https://example.com/acme/seen.git', branch: 'trunk' }],
+        }),
+      },
+    ]);
+    expect(await find(runIdSchema.parse(seen))).toMatchObject({
+      ok: true,
+      value: { base: 'trunk', seenCommit: 'abc1234'.padEnd(40, '0') },
+    });
+    const found = await find(runIdSchema.parse(odd));
+    expect(found.ok ? 'seenCommit' in found.value : undefined).toBe(false);
+  });
+
   test('reads the mode a run was started in, and refuses a run that is gone or whose mode is unknown', async () => {
     const project = await seedProject(fresh.database, 'moded');
     const outside = await seedRun(fresh.database, project);
