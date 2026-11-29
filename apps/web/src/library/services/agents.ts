@@ -148,9 +148,9 @@ export function agentPageOf(detail: OutputOf<'agentsGet'>, now: Date, zone: stri
     ],
     description: detail.description,
     metrics: [
-      { label: 'Sessions this week', value: String(week.sessions) },
+      { label: 'Sessions, last 7 days', value: String(week.sessions) },
       { label: 'Completed', value: successOf(week), suffix: `· of ${week.finished} ended` },
-      { label: 'Cost this week', value: formatCents(week.costCents) },
+      { label: 'Cost, last 7 days', value: formatCents(week.costCents) },
       {
         label: 'Per session',
         value: week.sessions === 0 ? '—' : formatCents(Math.round(week.costCents / week.sessions)),
