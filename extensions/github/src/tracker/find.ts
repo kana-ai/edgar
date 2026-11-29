@@ -38,7 +38,8 @@ const Comments = z
   )
   .max(commentPage);
 
-const Issue = z.object({
+/** The state and labels of an issue, as GitHub answers for it. */
+export const Issue = z.object({
   state: z.string().max(20),
   labels: z.array(z.object({ name: z.string().max(200) })).max(100),
 });
@@ -48,6 +49,23 @@ const Reactions = z.array(z.object({ user: z.object({ id: z.int() }).nullable() 
 const Viewer = z.object({ id: z.int() });
 
 const DesiredLabels = z.array(z.string().min(1).max(200)).max(50);
+
+const DesiredMove = z.strictObject({
+  state: z.string().min(1).max(200),
+  ahead: z.array(z.string().min(1).max(200)).max(10),
+  behind: z.array(z.string().min(1).max(200)).max(10).default([]),
+  stage: z.string().min(1).max(20).optional(),
+});
+
+/** A move of an issue to the label of a stage: the label it sets, the labels of the later stages it leaves an issue in, the labels of the earlier stages it takes off, and the stage, whose `done` closes the issue. */
+export type StatusMove = z.output<typeof DesiredMove>;
+
+/** What a move changes on an issue: the labels it adds, the labels it takes off, and whether it closes the issue. */
+export interface IssueMove {
+  readonly add: readonly string[];
+  readonly remove: readonly string[];
+  readonly close: boolean;
+}
 
 /**
  * Sends one call about an owed write's issue and parses the answer.
@@ -104,6 +122,41 @@ export function labelNames(write: OwedWrite): Result<readonly string[], Provider
       parsed.error.issues,
     ),
   );
+}
+
+/**
+ * Parses the move a `status` write makes through its feeder's `statuses`, a JSON object of `state`, `ahead`, `behind` and an optional `stage`.
+ * @param write The owed write.
+ * @returns The move, or undefined when `desired` is no move, such as `open` or `closed`.
+ */
+export function statusMove(write: OwedWrite): StatusMove | undefined {
+  const json = fromThrowing(
+    (): unknown => JSON.parse(write.desired),
+    () => undefined,
+  );
+  const parsed = DesiredMove.safeParse(json.ok ? json.value : undefined);
+  return parsed.success ? parsed.data : undefined;
+}
+
+/**
+ * Plans a move on an issue, since GitHub has no columns: the issue keeps one status label at a time. A closed issue, which a person or the move to done closed, never moves, and neither does an issue with the label of a later stage; otherwise the move adds its label when missing, takes off the labels of earlier stages, and closes the issue on done.
+ * @param issue The issue's state and labels.
+ * @param move The move.
+ * @returns What to change; nothing at all when the issue stays as it is.
+ */
+export function issueMove(issue: z.output<typeof Issue>, move: StatusMove): IssueMove {
+  const still = { add: [], remove: [], close: false };
+  if (issue.state === 'closed') return still;
+  const same = (name: string, other: string) => name.toLowerCase() === other.toLowerCase();
+  const names = issue.labels.map((label) => label.name);
+  const present = (wanted: readonly string[]) =>
+    names.filter((name) => wanted.some((other) => same(name, other)));
+  if (present(move.ahead).length > 0) return still;
+  return {
+    add: present([move.state]).length > 0 ? [] : [move.state],
+    remove: present(move.behind).filter((name) => !same(name, move.state)),
+    close: move.stage === 'done',
+  };
 }
 
 /**
@@ -197,7 +250,7 @@ async function findSeen(
 }
 
 /**
- * Reads back a status or labels write by comparing the issue's field with the desired value.
+ * Reads back a status or labels write by comparing the issue's field with the desired value; a move through the feeder's `statuses` is present when it would change nothing.
  * @param context The token and the fetcher.
  * @param write The owed write.
  * @param address The issue.
@@ -220,6 +273,12 @@ async function findField(
     signal,
   );
   if (!issue.ok) return issue;
+  const move = write.slot === 'status' ? statusMove(write) : undefined;
+  if (move !== undefined) {
+    const planned = issueMove(issue.value, move);
+    const still = planned.add.length === 0 && planned.remove.length === 0 && !planned.close;
+    return ok(still ? 'present' : 'absent');
+  }
   if (write.slot === 'status')
     return ok(issue.value.state === write.desired ? 'present' : 'absent');
   const have = new Set(issue.value.labels.map((label) => label.name));
