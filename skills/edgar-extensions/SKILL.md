@@ -87,7 +87,7 @@ Every port method takes an `AbortSignal` and returns a `Result` whose error is a
 
 **feeder** (`packages/core/src/sources/feeder.ts`): `poll(position, signal)` returns one `PollPage`: `items`, the `next` position, and `complete` when caught up.
 
-- The position is opaque, at most 16384 characters, written and read only by this extension. A position that does not parse is a catalog problem such as `error_github_position_invalid`, not a crash.
+- The position is opaque, at most 16384 characters, written and read only by this extension. Read it with `savedPosition(schema, position, fresh)` from `@edgar/core`: a position that does not parse starts the feed over like a fresh one (a null position), never an error and never a crash.
 - Each `FeedItem` has a stable `upstreamId`, a `version` that changes when the item changes, the `author` by a stable id (and email only when the vendor verifies it), `title` and `body` through `untrusted()`, `labels`, `url` and `state`. When several projects read one mount, the engine routes each item to one project by its `labels` and text (`packages/engine/src/feeds/routes.ts`), so keep labels as the vendor names them.
 - A `FeedComment` sets `adopt` when it asks EDGAR's own account to take a card not yet assigned to it. The engine then owes an `assignee` write to the same mount, for a team member's comment only.
 - A log source becomes a feeder through `incidentFeeder` (`packages/core/src/logs/incidents.ts`), as Docker and Google Cloud Logging do.
@@ -156,8 +156,7 @@ body: issue.body,
 A position:
 
 ```ts
-const position = Position.safeParse(JSON.parse(raw));
-if (!position.success) return err(notSent(problem(errors, 'error_github_position_invalid'), call));
+const at = savedPosition(Position, position, { turn: 0, repos: [] });
 ```
 
 ```ts

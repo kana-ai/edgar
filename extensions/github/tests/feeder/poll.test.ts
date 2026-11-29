@@ -319,13 +319,15 @@ describe('githubFeeder', () => {
         repos: [{ repo: 'octocat/..', since: null, newest: null, page: 1, etag: null }],
       }),
     ],
-  ])('refuses a position holding %s without calling GitHub', async (_case, text) => {
-    const { feeder, sent } = feederWith([]);
-    expect(await feeder.poll(feedPosition.parse(text), signal)).toMatchObject({
-      ok: false,
-      error: { code: 'error_github_position_invalid', progress: 'not_sent' },
-    });
-    expect(sent).toHaveLength(0);
+  ])('starts over from a position holding %s as from no position', async (_case, text) => {
+    const run = async (position: FeedPosition | null) => {
+      const { feeder, sent } = feederWith([answer(200, []), noComments()]);
+      const result = await feeder.poll(position, signal);
+      return { result, paths: sent.map((each) => new URL(each.url).pathname) };
+    };
+    const fresh = await run(null);
+    expect(fresh.result.ok).toBe(true);
+    expect(await run(feedPosition.parse(text))).toEqual(fresh);
   });
 
   test('flags only the issue assigned to the token account, reading that account once', async () => {

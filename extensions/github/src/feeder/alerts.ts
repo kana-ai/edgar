@@ -3,10 +3,9 @@ import {
   err,
   fence,
   feedPosition,
-  fromThrowing,
   ok,
   placeLabels,
-  problem,
+  savedPosition,
   untrusted,
   upstreamId,
   type FeedItem,
@@ -17,10 +16,9 @@ import {
   type Result,
 } from '@edgar/core';
 import { z } from 'zod';
-import { alertsOperation, badAnswer, notSent, type Call } from '../client/mapping';
+import { alertsOperation, badAnswer, type Call } from '../client/mapping';
 import { rest } from '../client/rest';
 import { credentialOf } from '../client/token';
-import { errors } from '../error';
 import {
   maximumRepositories,
   overlapMilliseconds,
@@ -77,23 +75,6 @@ const Alert = z.object({
 type Alert = z.output<typeof Alert>;
 
 const Page = z.array(Alert).max(alertPageSize);
-
-/**
- * Parses a saved position; `null` starts every repository from its newest alert.
- * @param position The saved position.
- * @param call The call it is for.
- * @returns The position, or `error_github_position_invalid`.
- */
-function readPosition(position: FeedPosition | null, call: Call): Result<Position, ProviderError> {
-  if (position === null) return ok({ turn: 0, repos: [] });
-  const json = fromThrowing(
-    (): unknown => JSON.parse(position),
-    () => undefined,
-  );
-  const parsed = Position.safeParse(json.ok ? json.value : undefined);
-  if (parsed.success) return ok(parsed.data);
-  return err(notSent(problem(errors, 'error_github_position_invalid'), call, parsed.error.issues));
-}
 
 /**
  * Reads the cursor of the next page from GitHub's Link header.
@@ -225,14 +206,13 @@ async function pollAlerts(
   signal: AbortSignal,
 ): Promise<Result<PollPage, ProviderError>> {
   const repos = context.options.repos ?? [];
-  const at = readPosition(position, { operation: alertsOperation, target: undefined, read: true });
-  if (!at.ok) return at;
-  const turn = at.value.turn % Math.max(repos.length, 1);
+  const at = savedPosition(Position, position, { turn: 0, repos: [] });
+  const turn = at.turn % Math.max(repos.length, 1);
   const repo = repos[turn];
   if (repo === undefined)
     return ok({ items: [], next: feedPosition.parse('{"turn":0,"repos":[]}'), complete: true });
-  const sweeps = repos.map((name) => sweepOf(at.value, name));
-  const sweep = sweeps[turn] ?? sweepOf(at.value, repo);
+  const sweeps = repos.map((name) => sweepOf(at, name));
+  const sweep = sweeps[turn] ?? sweepOf(at, repo);
   const call: Call = { operation: alertsOperation, target: repo, read: true };
   const token = credentialOf(context);
   const path = pathOf(sweep);

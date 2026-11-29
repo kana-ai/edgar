@@ -202,19 +202,3 @@ export function badAnswer(call: Call, cause: unknown): ProviderError {
     cause,
   });
 }
-
-/**
- * Builds the failure of a call Edgar refused to send.
- * @param found The problem that stopped it.
- * @param call The call.
- * @param cause The detail, if any.
- * @returns A permanent, unsent failure.
- */
-export function notSent(found: Problem, call: Call, cause?: unknown): ProviderError {
-  return provider(found, call, {
-    retry: 'permanent',
-    progress: 'not_sent',
-    vendorCode: undefined,
-    cause,
-  });
-}

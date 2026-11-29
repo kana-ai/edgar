@@ -292,14 +292,15 @@ describe('linearFeeder', () => {
       JSON.stringify({ updatedAfter: null, newest: null, after: null, extra: 1 }),
     ],
     ['a bad time', JSON.stringify({ updatedAfter: 'yesterday', newest: null, after: null })],
-  ])('refuses a position holding %s without calling Linear', async (_case, text) => {
-    const { feeder, sent } = feederWith([]);
-    const result = await feeder.poll(feedPosition.parse(text), signal);
-    expect(result).toMatchObject({
-      ok: false,
-      error: { code: 'error_linear_position_invalid', progress: 'not_sent', retry: 'permanent' },
-    });
-    expect(sent).toHaveLength(0);
+  ])('starts over from a position holding %s as from no position', async (_case, text) => {
+    const run = async (position: FeedPosition | null) => {
+      const { feeder, sent } = feederWith([await page({ hasNextPage: false, endCursor: null })]);
+      const result = await feeder.poll(position, signal);
+      return { result, paths: sent.map((each) => new URL(each.url).pathname) };
+    };
+    const fresh = await run(null);
+    expect(fresh.result.ok).toBe(true);
+    expect(await run(feedPosition.parse(text))).toEqual(fresh);
   });
 
   test('rebuilds a link on linear.app and keeps an issue without a creator as unknown', async () => {
