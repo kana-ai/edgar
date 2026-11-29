@@ -250,6 +250,31 @@ describe('pollFeed', () => {
     );
   });
 
+  test("carries an item's comments and links into its run, cleaned and bounded, and none for an item with neither", async () => {
+    const project = await oneFeed();
+    const comments = [untrusted('Newest\u{0} note.'), untrusted('x'.repeat(9000))];
+    const source = feeder([
+      ok(
+        page(
+          [card('c-1', { comments, links: ['https://example.com/pull/9'] }), card('c-2')],
+          'p-1',
+        ),
+      ),
+    ]);
+    await pollFeed(database(), options(source.feeder));
+    const stored = await storedFor(project);
+    const carried = z
+      .object({
+        item: z.object({ comments: z.array(z.string()).optional(), links: z.unknown() }),
+      })
+      .parse(stored.runs[0]?.input);
+    expect(carried.item.comments?.map((text) => text.length)).toEqual([12, 8192]);
+    expect(carried.item.comments?.[0]).toBe('Newest note.');
+    expect(carried.item.links).toEqual(['https://example.com/pull/9']);
+    expect(stored.runs[1]?.input).not.toHaveProperty('item.comments');
+    expect(stored.runs[1]?.input).not.toHaveProperty('item.links');
+  });
+
   test('creates nothing new from a replayed page, and links a new version to the run it already started', async () => {
     const project = await oneFeed();
     const first = page([card('c-1')], 'p-1');

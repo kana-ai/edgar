@@ -20,6 +20,7 @@ export {
   outcomeUnknownText,
   type AgentPort,
   type AgentRequest,
+  type Answered,
   type OpenedSession,
 } from './steps/agent';
 export { decide, type Decision, type DecideContext, type StepSnapshot } from './machine/decide';
