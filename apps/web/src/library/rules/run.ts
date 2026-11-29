@@ -6,6 +6,7 @@ import type {
   RunAction,
   RunMetric,
   RunPage,
+  RunTab,
   StepBlock,
   StepDetail,
 } from '@edgar/ui/screens';
@@ -16,7 +17,7 @@ import { starterOf, ticketOf } from './runs';
 import { plainTimeline, shownStateOf, stagesOf } from './summary';
 import { waitBlocksOf } from './wait';
 
-/** What the run page is built from; a part that did not load is undefined and its tab stays out. */
+/** What the run page is built from; a part that did not load is undefined, and its tab is named in `failed`. */
 export type RunParts = {
   readonly detail: OutputOf<'runsGet'>;
   readonly timeline: OutputOf<'runsTimeline'> | undefined;
@@ -26,6 +27,8 @@ export type RunParts = {
   readonly transcript: OutputOf<'runsTranscript'> | undefined;
   /** The step open in the panel, when the address names one and it loaded. */
   readonly step?: OutputOf<'runsStep'> | undefined;
+  /** The tabs whose part was refused, which offer Try again instead of their empty text. */
+  readonly failed?: readonly RunTab[] | undefined;
 };
 
 /** What the header offers in each state. */
@@ -552,6 +555,7 @@ export function pageOf(parts: RunParts, zone: string): RunPage {
     changes: changesOf(parts),
     checks: checksOf(parts.checks),
     transcript: transcriptOf(parts.transcript, zone, detail.runId, parts.timeline, timeline),
+    failed: parts.failed,
     queue:
       detail.state === 'pending'
         ? {
