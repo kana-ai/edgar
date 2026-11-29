@@ -488,5 +488,6 @@ export function cardRevise(ports: RevisePorts): Result<Workflow, Problem> {
   return defineWorkflow({
     name: 'card.revise',
     steps: [...reviseSteps(ports), ...pushSteps(ports)],
+    triggers: ['revise'],
   });
 }
