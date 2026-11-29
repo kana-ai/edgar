@@ -16,6 +16,7 @@ export {
   stricter,
   type Effect,
   type ParsedCall,
+  type PathGlobs,
   type PermissionPolicy,
   type Rule,
 } from './admission/policy';

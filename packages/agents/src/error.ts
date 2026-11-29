@@ -251,6 +251,11 @@ export const errors = {
     description: 'These checks did not pass: #{checks}.',
     fix: 'Fix the change so every check passes.',
   },
+  error_work_unfinished: {
+    kind: 'invalid',
+    description: 'The implementer left part of the plan undone: #{items}.',
+    fix: 'Finish what is listed, or say in a replan why the plan cannot be done as written.',
+  },
   error_check_command_missing: {
     kind: 'invalid',
     description: 'The check #{check} could not start: the program it runs was not found.',
@@ -270,6 +275,11 @@ export const errors = {
     kind: 'denied',
     description: 'The credential scan refused the push: #{reason}.',
     fix: 'Remove the credential from the change; nothing was pushed.',
+  },
+  error_protected_path: {
+    kind: 'denied',
+    description: 'The change touches paths the project marks protected: #{paths}.',
+    fix: 'A person decides: answer the question to let the change through, or make it by hand.',
   },
   error_forge_unknown: {
     kind: 'not_found',

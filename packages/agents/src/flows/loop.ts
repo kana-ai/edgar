@@ -1,33 +1,39 @@
 import {
-  fromThrowing,
   ok,
   operationId,
   problem,
   type CallFailure,
+  type NoticePull,
   type Problem,
   type Result,
 } from '@edgar/core';
 import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
+import { settled } from './cycle';
 import {
   blockedQuestion,
+  ciFailingQuestion,
+  ciStoppedAskedText,
   declinedNotice,
   declinedText,
   holdQuestion,
+  pullLink,
   questionComment,
   questionNotice,
+  recommended,
   refusedQuestion,
   stoppedText,
   uncheckedQuestion,
   type NoticeItem,
 } from './messages';
 import type { AskedQuestion, CardPorts, QuestionOption } from './ports';
-import { forgeOf } from './push';
-import { nextRound, parkQuestion, reviewLimits } from './review';
+import { forgeOf, touchedProtected } from './push';
+import { nextRound, parkQuestion, parkRecommendation, reviewLimits } from './review';
 import {
   AskOption,
   Asking,
+  Drafted,
   HoldOption,
   ParkOption,
   Reviewed,
@@ -65,7 +71,7 @@ const FixAnswer = z.union([
 
 /** The question a person wait shows: the wait, its text and its answers. */
 interface Question {
-  readonly waitStep: 'blocked' | 'park' | 'hold';
+  readonly waitStep: 'blocked' | 'park' | 'hold' | 'ci-park';
   readonly prompt: string;
   readonly options: readonly QuestionOption[];
 }
@@ -84,16 +90,16 @@ function optionsOf(answers: readonly (keyof typeof answerLabels)[]): readonly Qu
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param item The card the question goes on.
- * @param question The wait it is for, its text, its options, and how many questions that wait asked with this one.
+ * @param question The wait it is for, its text, its options, how many questions that wait asked with this one, and the run's open pull requests the notice lists.
  * @returns Nothing.
  */
 export async function raise(
   ports: Pick<CardPorts, 'ask' | 'owe' | 'notify' | 'now'>,
   context: LocalContext,
   item: NoticeItem,
-  question: AskedQuestion & { readonly count: number },
+  question: AskedQuestion & { readonly count: number; readonly pulls?: readonly NoticePull[] },
 ): Promise<void> {
-  const { count, ...asked } = question;
+  const { count, pulls, ...asked } = question;
   await ports.ask(context, asked);
   await ports.owe(
     context,
@@ -106,7 +112,7 @@ export async function raise(
     },
     'source',
   );
-  const { notice, key } = questionNotice(item, asked.waitStep, count, asked.prompt);
+  const { notice, key } = questionNotice(item, asked.waitStep, count, asked.prompt, pulls);
   await ports.notify(context, notice, key);
 }
 
@@ -190,6 +196,7 @@ export async function checked(
     refusal.message,
     outputs,
     repeated ? undefined : next.failures.length,
+    answerLabels[repeated ? 'stop' : 'one_more_round'],
   );
   const options = optionsOf(RetryOption.options);
   return ok(await ask(ports, context, next, { waitStep: 'blocked', prompt, options }));
@@ -213,7 +220,11 @@ export async function decided(
   const next = nextRound(state.rounds, limits, state.plan.paths);
   if (next.continue) return ok(state);
   if (next.stop.kind === 'clean') return ok(new Jump('vet', state));
-  const prompt = parkQuestion(next.stop, state.rounds.at(-1)?.upheld ?? []).question;
+  const advice = answerLabels[parkRecommendation(next.stop, state.rounds)];
+  const prompt = recommended(
+    parkQuestion(next.stop, state.rounds.at(-1)?.upheld ?? []).question,
+    advice,
+  );
   const options = optionsOf(ParkOption.options);
   return ok(
     new Jump('park', await ask(ports, context, state, { waitStep: 'park', prompt, options })),
@@ -326,7 +337,7 @@ export async function unblocked(
 }
 
 /**
- * Reads the verifier's reply: ship goes on to the branch with what no check proved; hold owes one plain question and parks on a person before any branch.
+ * Reads the verifier's reply: ship goes on to the branch with what no check proved; hold, or a change to a protected path, owes one plain question and parks on a person before any branch.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
  * @param reply The verifier's reply.
@@ -350,8 +361,13 @@ export async function vetted(
   if (read.value instanceof Jump) return ok(read.value);
   const { value: vetting, state } = read.value;
   const next = { ...state, vetting };
-  if (vetting.verdict === 'ship') return ok(new Jump('branch', next));
-  const prompt = holdQuestion(vetting.riskReason);
+  const touched = touchedProtected(next);
+  if (vetting.verdict === 'ship' && touched.length === 0) return ok(new Jump('branch', next));
+  const reason =
+    touched.length === 0
+      ? vetting.riskReason
+      : problem(errors, 'error_protected_path', { paths: touched.join(', ') }).message;
+  const prompt = holdQuestion(reason);
   const options = optionsOf(HoldOption.options);
   return ok(await ask(ports, context, next, { waitStep: 'hold', prompt, options }));
 }
@@ -399,10 +415,7 @@ export async function confirmed(
   reply: Reply,
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Confirmed>, CallFailure>> {
-  const json = fromThrowing(
-    (): unknown => JSON.parse(reply.text),
-    () => undefined,
-  );
+  const json = replyJson(reply.text);
   const verdict = parseTriage(json.ok ? json.value : undefined);
   const commits = verdict.facts.flatMap((fact) => (fact.kind === 'commit' ? [fact] : []));
   if (verdict.decision !== 'nothing' || commits.length === 0)
@@ -510,4 +523,86 @@ export async function asked(
   }
   const found = problem(errors, 'error_flow_stopped', { step: 'the question from triage' });
   return ok(await halted(ports, context, seen, stoppedText, found));
+}
+
+/**
+ * Sends a CI stage on after its cycles: undecided goes back to its last cycle, so a check gets every rerun `max_repairs` allows; a real failure goes on to the fixer, up to `max_repairs` fixes, then owes one question and parks on a person; a decided stage goes on to ready.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the question joins.
+ * @param state The drafted state after a cycle.
+ * @returns The state for the fixer, or a jump to the last cycle, to ready or to the park.
+ */
+export async function recycled(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Drafted>,
+): Promise<
+  Result<
+    z.infer<typeof Drafted> | Jump<'ci-3' | 'ready' | 'ci-park', z.infer<typeof Drafted>>,
+    CallFailure
+  >
+> {
+  const { failing } = state.ci;
+  if (failing === null) return ok(new Jump(settled(state.ci) ? 'ready' : 'ci-3', state));
+  if (state.repairs < ports.limits.maxRepairs) return ok(state);
+  const prompt = ciFailingQuestion(failing.check, state.repairs);
+  const options = optionsOf(RetryOption.options);
+  return ok(
+    new Jump('ci-park', await ask(ports, context, state, { waitStep: 'ci-park', prompt, options })),
+  );
+}
+
+/**
+ * Reads the CI fixer's reply: a fix goes on to the checks and the push, counted against `max_repairs`; a refusal parks on a person right away with the fixer's reason.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the question joins.
+ * @param reply The fixer's reply.
+ * @returns The state for the checks, a jump to the park, the jump back to the fixer for a reply that does not match, or the failure.
+ */
+export async function repaired(
+  ports: CardPorts,
+  context: LocalContext,
+  reply: Reply,
+): Promise<
+  Result<z.infer<typeof Drafted> | Jump<'ci-fix' | 'ci-park', z.infer<typeof Drafted>>, CallFailure>
+> {
+  const stored = await carried(ports, context, 'ci-fix', Drafted);
+  if (!stored.ok) return stored;
+  const read = reread('ci-fix', reply, FixAnswer, stored.value);
+  if (!read.ok) return read;
+  if (read.value instanceof Jump) return ok(read.value);
+  const { value: said, state } = read.value;
+  if ('refusal' in said) {
+    const check = state.ci.failing?.check ?? 'CI';
+    const prompt = ciFailingQuestion(check, state.repairs, said.refusal);
+    const options = optionsOf(RetryOption.options);
+    const parked = await ask(ports, context, state, { waitStep: 'ci-park', prompt, options });
+    return ok(new Jump('ci-park', parked));
+  }
+  return ok({ ...state, repairs: state.repairs + 1, ci: { ...state.ci, failing: null } });
+}
+
+/**
+ * Follows a person's answer to a parked CI repair: one more round goes back to the fixer with the person's instruction kept; stop tells the card the pull request stays a draft and ends the run.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param answer The person's answer.
+ * @returns A jump to the fixer or to the end, or the failure.
+ */
+export async function unparked(
+  ports: CardPorts,
+  context: LocalContext,
+  answer: z.infer<typeof RetryAnswer>,
+): Promise<
+  Result<Jump<'ci-fix' | 'ended', z.infer<typeof Drafted> | z.infer<typeof Halt>>, CallFailure>
+> {
+  const state = await carried(ports, context, 'ci-park', Drafted);
+  if (!state.ok) return state;
+  if (answer.answer === 'one_more_round') {
+    await moved(ports, context, state.value, 'working');
+    return ok(new Jump('ci-fix', heard(state.value, answer.text)));
+  }
+  const found = problem(errors, 'error_flow_stopped', { step: 'the question about failing CI' });
+  const link = pullLink(state.value.project.repository, state.value.pull);
+  return ok(await halted(ports, context, state.value, ciStoppedAskedText(link), found));
 }

@@ -55,6 +55,7 @@ const input: BodyInput = {
   closes: null,
   alsoFixes: [],
   largeDiffLines: 200,
+  notes: null,
 };
 
 const rendered = [
@@ -133,6 +134,7 @@ describe('pullText', () => {
       '## Not verified\n- The retry after a timeout: No test makes the request time out.\n\n## Risk',
     );
     expect(pullText(input).body).not.toContain('Not verified');
+    expect(pullText(input).body).not.toContain('Notes from the implementer');
   });
 
   test('lists the files the last round changed, never the planned paths', () => {

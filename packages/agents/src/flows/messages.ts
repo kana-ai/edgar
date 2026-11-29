@@ -1,11 +1,20 @@
-import type { ChangeKind, NoticeCard, NoticePull } from '@edgar/core';
+import { answerWhere, type ChangeKind, type NoticeCard, type NoticePull } from '@edgar/core';
 import type { QueuedNotice } from '@edgar/engine';
 import type { Plan } from './plan';
 import type { QuestionOption } from './ports';
 import type { RunInput } from './state';
 
-/** Where every question tells a person to answer; shortcut: the flow knows no link to the question, so it names the place, link the question once the web app's URL reaches the flow. */
-export const answerWhere = "Reply on the card, or answer in Edgar's web app.";
+/**
+ * Adds Edgar's recommended answer to a question, just before where to answer.
+ * @param prompt The question.
+ * @param label The recommended answer's label.
+ * @returns The question with the recommendation.
+ */
+export function recommended(prompt: string, label: string): string {
+  const said = `I recommend: ${label}.`;
+  const at = prompt.lastIndexOf(answerWhere);
+  return at === -1 ? `${prompt} ${said}` : `${prompt.slice(0, at)}${said} ${prompt.slice(at)}`;
+}
 
 /** The choice a parked review loop offers, in the order of its answers. */
 export const parkChoice = 'Should I try one more round, ship it as it is, or stop?';
@@ -212,19 +221,21 @@ function lastLines(text: string, room: number): string {
  * @param refusal The refusal's sentence, from the error catalog.
  * @param outputs The end of each failed check's output, when checks refused the change.
  * @param attempts The attempts spent when the limit parked it, or undefined for a repeat.
+ * @param advice The label of the answer Edgar recommends, said just before where to answer.
  * @returns The question, then the logs, then where to answer, so the answer line is the last thing read.
  */
 export function blockedQuestion(
   refusal: string,
   outputs: readonly { readonly check: string; readonly tail: string }[] = [],
   attempts?: number,
+  advice?: string,
 ): string {
   const opening =
     attempts === undefined
       ? 'My change failed the same way twice in a row.'
       : `I tried ${attempts} times, the most this workspace allows, and my change still fails.`;
   let text = `${opening} ${sentence(clip(refusal, 140))} Should I try one more round, or stop?`;
-  const answer = `\n\n${answerWhere}`;
+  const answer = `\n\n${advice === undefined ? '' : `I recommend: ${advice}. `}${answerWhere}`;
   for (const output of outputs) {
     const head = `\n\nThe last lines of ${output.check}:\n\`\`\`\n`;
     const room = longestQuestion - text.length - answer.length - head.length - 4;
@@ -408,6 +419,7 @@ export function declinedNotice(input: RunInput, reason: string): QueuedNotice {
  * @param waitStep The wait the question is for.
  * @param count How many questions for that wait were asked, this one included.
  * @param question The question.
+ * @param pulls The run's open pull requests, in order, none before the first one opens.
  * @returns The notice and the key that keeps it once.
  */
 export function questionNotice(
@@ -415,10 +427,37 @@ export function questionNotice(
   waitStep: string,
   count: number,
   question: string,
+  pulls: readonly NoticePull[] = [],
 ): { readonly notice: QueuedNotice; readonly key: string } {
   const first = `question:${waitStep}`;
+  const notice: QueuedNotice = { kind: 'question', card: cardOf(item), question };
   return {
     key: count <= 1 ? first : `${first}:${count}`,
-    notice: { kind: 'question', card: cardOf(item), question },
+    notice: pulls.length === 0 ? notice : { ...notice, context: { pulls } },
   };
+}
+
+/**
+ * The question a parked CI repair asks: after as many fixes as `max_repairs` allows CI still fails, or the fixer would not fix it.
+ * @param check The checks that failed for real.
+ * @param fixes The fixes pushed so far.
+ * @param refusal The fixer's reason, when it would not fix the failure.
+ * @returns The question, with where to answer last.
+ */
+export function ciFailingQuestion(check: string, fixes: number, refusal?: string): string {
+  const named = clip(check, 120);
+  const opening =
+    refusal === undefined
+      ? `CI still fails after ${fixes} ${fixes === 1 ? 'fix' : 'fixes'}: ${named}.`
+      : `I couldn't fix the failing CI check ${named}. ${sentence(clip(refusal, 120))}`;
+  return `${opening} Should I try once more, or stop? ${answerWhere}`;
+}
+
+/**
+ * What a card says when a person answered stop to a parked CI repair: the pull request is open and stays a draft.
+ * @param link The pull request's link.
+ * @returns The comment.
+ */
+export function ciStoppedAskedText(link: string): string {
+  return `Stopped as asked. My pull request ${link} stays a draft.`;
 }

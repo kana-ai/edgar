@@ -51,7 +51,7 @@ import {
 import { resolveHostModule } from '@edgar/extensions';
 import { gitPort, slots } from '@edgar/runtime';
 import { cardWorkflows } from '../cards/ports';
-import type { SessionSettings } from '../configuration';
+import { runPage, type SessionSettings } from '../configuration';
 import { releaseSlot } from '../sessions/host';
 import { syncAgents } from './agents';
 import {
@@ -88,6 +88,7 @@ export interface EngineContext {
   readonly fatal: (thrown: unknown) => void;
   readonly load?: LoadMounts;
   readonly sessions?: SessionSettings | undefined;
+  readonly web?: string | undefined;
 }
 
 /** How often a worker logs its heartbeat and, while every pass is healthy, stamps its row in `workers`. */
@@ -262,15 +263,17 @@ async function prepare(
  * Routes a claimed outbox message: a notice to the mounted notifier, which skips it when none is mounted, and every other message to the built-in delivery.
  * @param database The worker's database, where a notice's thread is kept.
  * @param notifier The mounted notifier, if any.
+ * @param web The web console's address, which a notice links its run's page under, when it is set.
  * @returns The engine's delivery.
  */
 export function deliveryOf(
   database: Database,
   notifier: Notifier | undefined,
+  web: string | undefined,
 ): (message: OutboxMessage, signal: AbortSignal) => Promise<Result<OutboxSent, CallFailure>> {
   return (message, signal) =>
     message.subscriber === notifierSubscriber
-      ? deliverNotice(database, notifier, message, signal)
+      ? deliverNotice(database, notifier, message, signal, (run) => runPage(web, run))
       : builtInDelivery(message);
 }
 
@@ -322,7 +325,7 @@ async function run(
     release,
     workflows,
     slots,
-    deliver: deliveryOf(database, sources.notifier),
+    deliver: deliveryOf(database, sources.notifier, context.web),
     owed: sources.owed,
     signal,
     log: logger.log,
@@ -333,11 +336,13 @@ async function run(
   if (!engine.ok) return err([engine.error]);
   logger.log('info', 'engine started', { worker: engine.value.workerId, release, slots });
   const feeds = { ...pollBounds, feeders: sources.feeders, workflows, release, signal };
-  const polled = { ...feeds, access: { grants: access.grants, bots: [] }, routes };
+  const held = new Map<string, boolean>();
+  const fixes = { releases: sources.releases, forges: sources.forges, held };
+  const polled = { ...feeds, access: { grants: access.grants, bots: [] }, routes, fixes };
   const polling = pollLoop(() => pollFeed(database, polled), signal, logger);
   const watch = { forges: sources.forges, release, signal, limit: 50 };
   const watching = watchLoop('pull', () => watchPulls(database, watch), signal, logger);
-  const deploys = { ...watch, releases: sources.releases, now: () => new Date(), held: new Map() };
+  const deploys = { ...watch, releases: sources.releases, now: () => new Date(), held };
   const deploying = watchLoop('deploy', () => watchDeploys(database, deploys), signal, logger);
   const hearing = startReplies(sources.channel, { database, release, access, logger }, signal);
   const sweeping = sweepOf(root, database, context, signal);

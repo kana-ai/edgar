@@ -8,7 +8,7 @@ import { failsOnBaseText, type VerifyOutcome } from './verify';
 /** The forge's CI as the body reports it: no CI, still running, or the ready decision. */
 export type CiState = { readonly kind: 'none' } | { readonly kind: 'running' } | ReadyAction;
 
-/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, and the diff lines past which the body calls it a large change, off at 0. */
+/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, and the implementer's notes, or null. */
 export interface BodyInput {
   readonly plan: Plan;
   readonly cardTitle: UntrustedText;
@@ -20,6 +20,7 @@ export interface BodyInput {
   readonly closes: number | null;
   readonly alsoFixes: readonly { readonly title: UntrustedText; readonly url: string }[];
   readonly largeDiffLines: number;
+  readonly notes: string | null;
 }
 
 const denied = [
@@ -254,6 +255,7 @@ export function pullText(input: BodyInput): { readonly title: string; readonly b
           ...input.untested.map((entry) => `- ${plain(entry.what)}: ${sentence(plain(entry.why))}`),
           '',
         ]),
+    ...(input.notes === null ? [] : ['## Notes from the implementer', paragraphs(input.notes), '']),
     '## Risk',
     `${riskNames[plan.risk]}: ${sentence(plain(plan.riskReason))}`,
     ...(plan.tests.length === 0

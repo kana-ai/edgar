@@ -38,7 +38,7 @@ import type {
 } from '../../src/flows/ports';
 import type { RevisePorts } from '../../src/flows/revise';
 import type { ThreadReply } from '../../src/flows/thread';
-import type { ProjectFacts } from '../../src/flows/state';
+import type { OtherCard, ProjectFacts } from '../../src/flows/state';
 import type { CheckExit } from '../../src/flows/verify';
 
 /** The run every flow test drives. */
@@ -119,6 +119,7 @@ export interface World {
   readonly replied: Map<string, ThreadReply>;
   limits: RunLimits;
   paces: PullPace[];
+  others: OtherCard[];
   now: Date;
 }
 
@@ -136,6 +137,7 @@ export function world(): World {
       ci: 'expected',
       signOff: false,
       labels: [],
+      protected: [],
       configuration: { checks: ['unit'] },
     },
     replies: {
@@ -158,6 +160,7 @@ export function world(): World {
         dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
       }),
       fix: JSON.stringify({ changed: 'Ignored the second submit.' }),
+      'ci-fix': JSON.stringify({ changed: 'Removed the unused variable.' }),
       vet: JSON.stringify({
         untested: [],
         risk: 'low',
@@ -221,6 +224,7 @@ export function world(): World {
       largeDiffLines: 200,
     },
     paces: [{ lastHour: 0, lastDay: 0, deadline: new Date('2026-01-03T03:04:05Z') }],
+    others: [],
     now: new Date('2026-01-02T03:04:05Z'),
   };
 }
@@ -283,6 +287,10 @@ function forge(state: World): Forge {
     checks: async (_repository, sha) =>
       logged(state, `forge:checks:${sha === base ? 'base' : 'head'}`, nextChecks(state)),
     rerun: async (_repository, check) => logged(state, `forge:rerun:${check}`, undefined),
+    log: async (_repository, check) => {
+      state.log.push(`forge:log:${check}`);
+      return state.logTail;
+    },
     ready: async () => logged(state, 'forge:ready', undefined),
     contains: async (_repository, ancestor) =>
       logged(state, `forge:contains:${ancestor.slice(0, 7)}`, state.onMain.has(ancestor)),
@@ -322,6 +330,7 @@ export function ports(state: World): CardPorts {
     },
     forges: new Map([['github', forge(state)]]),
     limits: state.limits,
+    others: async () => state.others,
     pace: async () => {
       state.log.push('pace');
       const pace = state.paces.length > 1 ? state.paces.shift() : state.paces[0];

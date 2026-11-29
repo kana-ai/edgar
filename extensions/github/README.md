@@ -54,5 +54,6 @@ github({ repos: ['acme/oss'] }, { id: 'oss', environment: { GITHUB_TOKEN: 'OSS_G
 - On a mount it also feeds from, `edgard` writes only comments and its "seen" reaction, and the status labels when the feeder sets `statuses`, never other labels. A feeder that names the same mount as its `tracker` gets the run's comments, and `edgard` logs `team trackers take comments only`.
 - A Dependabot alert's author is `dependabot:<owner/name>`; it starts a team run only on a feeder with `trust = "team"`. A run's question on an alert item fails with `error_github_target_invalid`, since an alert is not an issue.
 - An issue author is known by numeric GitHub id. Add `github_id` to their grant in `[access]`, or their issues start read-only runs.
+- The feeder reads the reviews asking for changes on the open pull requests of EDGAR's `edgar/` branches, the newest 30 that changed since its last visit, as comments on those pull requests.
 
 More: [GitHub guide](../../docs/guides/github.md) and the `error_github_*` codes in [Error codes](../../docs/reference/errors.md#github-extension).

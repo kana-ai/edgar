@@ -1,4 +1,13 @@
-import { err, ok, problem, type Environment, type Problems, type Result } from '@edgar/core';
+import { EdgarAddress } from '@edgar/configuration';
+import {
+  err,
+  ok,
+  problem,
+  type Environment,
+  type Problems,
+  type Result,
+  type RunId,
+} from '@edgar/core';
 import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { errors } from './error';
@@ -49,6 +58,7 @@ const Variables = z.object({
     .string()
     .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/)
     .default('development'),
+  EDGAR_WEB_URL: EdgarAddress.transform((address) => address.replace(/\/+$/, '')).optional(),
 });
 
 /** Where Edgar keeps the tools and modules it installs for projects. */
@@ -77,6 +87,17 @@ export interface Configuration {
   readonly release: string;
   readonly socket: string | undefined;
   readonly sessions: SessionSettings | undefined;
+  readonly web: string | undefined;
+}
+
+/**
+ * Links a run to its page in the web console.
+ * @param web The web console's address with no trailing slash, when it is set.
+ * @param run The run.
+ * @returns The run's page, or undefined when the console's address is unset.
+ */
+export function runPage(web: string | undefined, run: RunId): string | undefined {
+  return web === undefined ? undefined : `${web}/runs/${run}`;
 }
 
 /**
@@ -169,6 +190,7 @@ export function parseConfiguration(
       release: parsed.data.EDGAR_RELEASE,
       socket: parsed.data.EDGAR_SOCKET,
       sessions: sessions.value,
+      web: parsed.data.EDGAR_WEB_URL,
     }),
   );
 }

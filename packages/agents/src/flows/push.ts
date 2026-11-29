@@ -2,6 +2,7 @@ import {
   err,
   ok,
   problem,
+  protectedPaths,
   recordedPaths,
   untrusted,
   type CallFailure,
@@ -23,6 +24,7 @@ import {
   stop,
   type Halt,
   type ProjectFacts,
+  type Reviewed,
   type RunInput,
   type Stop,
   type Vetted,
@@ -93,6 +95,7 @@ function textOf(
       url: rider.url,
     })),
     largeDiffLines,
+    notes: state.work.notes,
   });
 }
 
@@ -143,24 +146,42 @@ export async function branchFound(
   return head.value === undefined ? ok('absent') : ok({ ...state.value, branch });
 }
 
+/**
+ * Lists the protected paths the change touched when the review loop last read its tree, which the question before the pull request puts to a person.
+ * @param state A reviewed state.
+ * @returns The touched paths, relative to the checkout.
+ */
+export function touchedProtected(
+  state: Pick<z.infer<typeof Reviewed>, 'slot' | 'project' | 'rounds'>,
+): readonly string[] {
+  const changed = state.rounds.at(-1)?.changedPaths ?? [];
+  return protectedPaths(state.slot.path, state.project.protected, changed);
+}
+
 /** What a push to a branch needs: who asked, the project, the checkout and the branch. */
 export interface PushTarget {
   readonly input: { readonly trust: RunInput['trust'] };
   readonly project: ProjectFacts;
   readonly slot: SlotFacts;
   readonly branch: string;
+  /** The commit the branch is at once the run pushed to it, for a later push; the checkout's commit without it. */
+  readonly onto?: string;
+  /** The protected paths a person was shown at the question before the pull request and let through; a push refuses every other protected path it touches. */
+  readonly cleared?: readonly string[];
 }
 
 /**
- * Lists the files to commit: only paths recorded before the checks ran, scanned for credentials first, read from the slot.
+ * Lists the files to commit: only paths recorded before the checks ran, none of them protected unless a person cleared it, scanned for credentials first, read from the slot.
  * @param ports The ports.
  * @param slot The checkout.
+ * @param guarded The project's protected globs and the protected paths a person cleared.
  * @param signal Stops the reads and the scan.
  * @returns The files, or the stop.
  */
 async function filesOf(
   ports: CardPorts,
   slot: SlotFacts,
+  guarded: { readonly globs: readonly string[]; readonly cleared: readonly string[] },
   signal: AbortSignal,
 ): Promise<Result<readonly CommitFile[], CallFailure>> {
   const tree = await ports.tree(slot, signal);
@@ -168,6 +189,11 @@ async function filesOf(
   const paths = recordedPaths({ root: slot.path, paths: tree.value.recorded }, tree.value.changed);
   if (!paths.ok)
     return err(stop(problem(errors, 'error_paths_unrecorded', { paths: paths.error.join(', ') })));
+  const touched = protectedPaths(slot.path, guarded.globs, paths.value).filter(
+    (path) => !guarded.cleared.includes(path),
+  );
+  if (touched.length > 0)
+    return err(stop(problem(errors, 'error_protected_path', { paths: touched.join(', ') })));
   const scanned = await ports.scan(slot, paths.value, signal);
   if (!scanned.ok) return err(stop(problem(errors, 'error_scan_refused', scanned.error)));
   const files: CommitFile[] = [];
@@ -180,7 +206,7 @@ async function filesOf(
 }
 
 /**
- * Commits the recorded paths on a branch with the checkout's commit as the expected head, after the credential scan, signed off when the project's repository asks for it; a branch that moved is a conflict that ends the run.
+ * Commits the recorded paths on a branch with the checkout's commit, or the commit it is pushed onto, as the expected head, after the credential scan, signed off when the project's repository asks for it; a protected path no person cleared, and a branch that moved, end the run.
  * @param ports The ports.
  * @param target Who asked, the project, the checkout and the branch.
  * @param message The commit message.
@@ -197,13 +223,14 @@ export async function pushed(
   if (!team.ok) return team;
   const forge = forgeOf(ports, target.project.mount);
   if (!forge.ok) return forge;
-  const files = await filesOf(ports, target.slot, signal);
+  const guarded = { globs: target.project.protected, cleared: target.cleared ?? [] };
+  const files = await filesOf(ports, target.slot, guarded, signal);
   if (!files.ok) return files;
   const made = await forge.value.commit(
     {
       repository: target.project.repository,
       branch: target.branch,
-      expectedHead: target.slot.base,
+      expectedHead: target.onto ?? target.slot.base,
       message,
       files: files.value,
       signOff: target.project.signOff,
@@ -214,7 +241,7 @@ export async function pushed(
 }
 
 /**
- * Looks up a push whose answer was lost: the branch moved off the checkout's commit, which only this run does, or it did not.
+ * Looks up a push whose answer was lost: the branch moved off the checkout's commit, or the commit it is pushed onto, which only this run does, or it did not.
  * @param ports The ports.
  * @param target The project, the checkout and the branch.
  * @param signal Stops the read.
@@ -229,12 +256,13 @@ export async function pushFound(
   if (!forge.ok) return forge;
   const head = await forge.value.head(target.project.repository, target.branch, signal);
   if (!head.ok) return head;
-  if (head.value === undefined || head.value === target.slot.base) return ok('absent');
+  if (head.value === undefined || head.value === (target.onto ?? target.slot.base))
+    return ok('absent');
   return ok({ head: head.value });
 }
 
 /**
- * Commits the recorded paths on the run's branch with the base as the expected head; a branch that moved is a conflict that ends the run.
+ * Commits the recorded paths on the run's branch with the base as the expected head, under the implementer's commit message or else the pull request's title; only the protected paths the question before it showed a person go through; a branch that moved is a conflict that ends the run.
  * @param ports The ports.
  * @param state The branched state.
  * @param signal Stops the call.
@@ -246,7 +274,8 @@ export async function committed(
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Committed>, CallFailure>> {
   const { title } = textOf(state, ports.limits.largeDiffLines);
-  const head = await pushed(ports, state, title, signal);
+  const target = { ...state, cleared: touchedProtected(state) };
+  const head = await pushed(ports, target, state.work.commitMessage ?? title, signal);
   return head.ok ? ok({ ...state, head: head.value }) : head;
 }
 
@@ -276,7 +305,72 @@ export async function commitFound(
  */
 function fresh(ports: Pick<CardPorts, 'now'>): z.infer<typeof Drafted>['ci'] {
   const startedAt = ports.now().toISOString();
-  return { startedAt, reruns: {}, base: null, baseRerun: false, ready: null, stopped: null };
+  return {
+    startedAt,
+    reruns: {},
+    base: null,
+    baseRerun: false,
+    ready: null,
+    stopped: null,
+    failing: null,
+  };
+}
+
+/** The message of a commit that fixes a real CI failure. */
+const repairMessage = 'Fix the checks that failed in CI';
+
+/**
+ * The state after a CI fix was pushed: the new head, whose CI starts over from now.
+ * @param ports The ports, for the time.
+ * @param state The drafted state before the push.
+ * @param head The new head.
+ * @returns The state.
+ */
+function repushedTo(
+  ports: Pick<CardPorts, 'now'>,
+  state: z.infer<typeof Drafted>,
+  head: string,
+): z.infer<typeof Drafted> {
+  return { ...state, head, ci: fresh(ports) };
+}
+
+/**
+ * Pushes the CI fixer's change onto the pull request's head, after the credential scan; a fix the checks refused passes on, for the CI stage to send back to the fixer. Only the protected paths a person cleared go through, since the push commits the whole change again; the session guard keeps the fixer off them, and a further edit of a cleared path is not asked about again.
+ * @param ports The ports.
+ * @param state The drafted state after the checks ran on the fix.
+ * @param signal Stops the call.
+ * @returns The state with the new head and fresh CI progress, or the failure.
+ */
+export async function repushed(
+  ports: CardPorts,
+  state: z.infer<typeof Drafted>,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Drafted>, CallFailure>> {
+  if (state.ci.failing !== null) return ok(state);
+  const cleared = touchedProtected(state);
+  const head = await pushed(ports, { ...state, onto: state.head, cleared }, repairMessage, signal);
+  return head.ok ? ok(repushedTo(ports, state, head.value)) : head;
+}
+
+/**
+ * Looks up a CI fix push whose answer was lost: the branch moved off the pull request's head, which only this run does, or it did not.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param signal Stops the read.
+ * @returns The state with the new head, absent, or the failure.
+ */
+export async function repushFound(
+  ports: CardPorts,
+  context: StepContext,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Drafted> | 'absent', CallFailure>> {
+  const state = await carried(ports, context, context.step, Drafted);
+  if (!state.ok) return state;
+  const head = await pushFound(ports, { ...state.value, onto: state.value.head }, signal);
+  if (!head.ok) return head;
+  return head.value === 'absent'
+    ? ok('absent')
+    : ok(repushedTo(ports, state.value, head.value.head));
 }
 
 /** How long a run over the pull request limit waits before it counts again. */
@@ -377,7 +471,7 @@ export async function drafted(
   const pull = { number: opened.value.number, url: opened.value.url };
   const tagged = await labeled(forge.value, state.project, pull.number, signal);
   if (!tagged.ok) return tagged;
-  return ok({ ...state, pull, ci: fresh(ports) });
+  return ok({ ...state, pull, ci: fresh(ports), repairs: 0 });
 }
 
 /**
@@ -409,5 +503,6 @@ export async function draftFound(
     ...state.value,
     pull: { number: found.value.number, url: found.value.url },
     ci: fresh(ports),
+    repairs: 0,
   });
 }

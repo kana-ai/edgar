@@ -1,7 +1,7 @@
 import { defineExtension, secret } from '@edgar/core';
 import { z } from 'zod';
 import { session } from './client/token';
-import { severities } from './feeder/item';
+import { placelessDefault, severities } from './feeder/item';
 import { aikidoFeeder } from './feeder/poll';
 
 export { session, type Session, type SessionContext } from './client/token';
@@ -22,7 +22,7 @@ const projectName = z
   .min(1)
   .max(80, 'keep a project name or alias to 80 characters');
 
-/** Aikido: open security issues, one work item per issue group, archived when the group is fixed, ignored or snoozed; each group's places name the project it routes to. */
+/** Aikido: open security issues, one work item per issue group that names a place or is of a placeless type, archived when the group is fixed, ignored or snoozed; each group's places name the project it routes to. */
 export const aikido = defineExtension({
   name: 'aikido',
   version: '0.1.0',
@@ -36,6 +36,10 @@ export const aikido = defineExtension({
       defaultProject: projectName.optional(),
       minSeverity: z.enum(severities).default('low'),
       maxPerPoll: z.int().min(1).max(500).optional(),
+      placelessTypes: z
+        .array(z.string().trim().min(1).max(50))
+        .max(20)
+        .default([...placelessDefault]),
     })
     .prefault({}),
   environment: z.object({
@@ -55,6 +59,7 @@ export const aikido = defineExtension({
       placement: { places: options.locations, defaultProject: options.defaultProject },
       minSeverity: options.minSeverity,
       maxPerPoll: options.maxPerPoll,
+      placelessTypes: options.placelessTypes,
     });
   },
 });
