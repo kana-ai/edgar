@@ -12,6 +12,7 @@ import {
 } from '@edgar/core';
 import {
   enforceable,
+  readOnlyPaths,
   removeSlot,
   sessionEnvironment,
   sessionUnit,
@@ -80,7 +81,7 @@ export interface HostDependencies {
 }
 
 /**
- * Builds the unit of one session command and writes its environment file, which holds the session token, at mode 600; the variables of the run's slot environment go under the session's own, which they never replace.
+ * Builds the unit of one session command and writes its environment file, which holds the session token, at mode 600; the project's protected paths that exist in the slot as the unit starts are made read-only in it; the variables of the run's slot environment go under the session's own, which they never replace.
  * @param dependencies The proxy, the session root, the limits and the effects.
  * @param properties The unit properties this host enforces.
  * @param spec The session.
@@ -111,10 +112,13 @@ function preparedUnit(
   });
   const searchPath =
     slot === '' ? dependencies.searchPath : `${toolchainFolder(slot)}:${dependencies.searchPath}`;
+  const readOnly = readOnlyPaths(slot, slot === '' ? [] : (spec.protected ?? []));
+  if (!readOnly.ok) return readOnly;
   const unit = sessionUnit(
     {
       sessionId: spec.sessionId,
       slot,
+      ...(readOnly.value.length === 0 ? {} : { readOnly: readOnly.value }),
       sessionRoot: dependencies.sessionRoot,
       access: spec.access,
       limits: dependencies.limits,
@@ -250,8 +254,14 @@ function pipeProcess(
   return ok({ stdin, stdout: child.stdout, exited: child.exited, kill });
 }
 
+/** How long a launcher call, such as a unit's stop or a slot's removal, may run before it is killed. */
+const runMilliseconds = 2 * 60_000;
+
+/** How long a read, such as a tool install, a version read or a Go module fetch, may run before it is killed. */
+const readMilliseconds = 10 * 60_000;
+
 /**
- * Runs one host command, such as the launcher's stop, and resolves its exit code; a program that cannot start exits 127.
+ * Runs one host command, such as the launcher's stop, and resolves its exit code; a program that cannot start exits 127, and one killed after two minutes exits 137.
  * @param argv The command.
  * @returns The exit code.
  */
@@ -263,6 +273,8 @@ async function runCommand(argv: readonly string[]): Promise<number> {
         stdin: 'ignore',
         stdout: 'ignore',
         stderr: 'ignore',
+        timeout: runMilliseconds,
+        killSignal: 'SIGKILL',
       }).exited,
     () => 127,
   );
@@ -304,10 +316,26 @@ async function captureCommand(
 }
 
 /**
- * Runs one host command and reads its output.
+ * Says why a read host command gave no output: killed at its time limit, or its exit code, with the end of what it wrote to stderr.
+ * @param ended How it ended: its exit code, whether it was killed at the limit, and the end of its stderr.
+ * @returns The reason.
+ */
+export function readFailure(ended: {
+  readonly code: number;
+  readonly killed: boolean;
+  readonly stderr: string;
+}): string {
+  const why = ended.killed
+    ? `it ran past ${readMilliseconds / 60_000} minutes and was killed`
+    : `it exited ${ended.code}`;
+  return ended.stderr === '' ? why : `${why}: ${ended.stderr}`;
+}
+
+/**
+ * Runs one host command and reads its output; a command still running after ten minutes is killed.
  * @param argv The command.
  * @param environment Its environment.
- * @returns The output of a command that exits 0, or why it did not, with the end of what it wrote to stderr.
+ * @returns The output of a command that exits 0, or why it did not.
  */
 async function readCommand(
   argv: readonly string[],
@@ -319,17 +347,19 @@ async function readCommand(
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'pipe',
+      timeout: readMilliseconds,
+      killSignal: 'SIGKILL',
     });
     const [output, stderr] = await Promise.all([
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
     ]);
-    return { output, stderr: stderr.trim().slice(-2000), code: await child.exited };
+    const code = await child.exited;
+    return { output, stderr: stderr.trim().slice(-2000), code, killed: child.killed };
   }, describeThrown);
   if (!ran.ok) return ran;
-  const { output, stderr, code } = ran.value;
-  if (code === 0) return ok(output);
-  return err(stderr === '' ? `it exited ${code}` : `it exited ${code}: ${stderr}`);
+  if (ran.value.code === 0 && !ran.value.killed) return ok(ran.value.output);
+  return err(readFailure(ran.value));
 }
 
 /** The real host effects: a private file write, the launcher spawned plain or piped, and host commands run or read. */
