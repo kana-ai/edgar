@@ -12,6 +12,7 @@ import {
   type stepStatuses,
   type Tables,
 } from '@edgar/database';
+import { pullSignal } from '@edgar/engine';
 import type { Expression, ExpressionBuilder, SqlBool } from 'kysely';
 import { z } from 'zod';
 import { errors } from '../error';
@@ -289,6 +290,24 @@ export async function findRun(
 /** The where-builder of a query on runs. */
 type RunsWhere = ExpressionBuilder<Tables, 'runs'>;
 
+/**
+ * Builds the condition of a run that waits on a person: an answer or an approval, or the merge of the pull request it opened.
+ * @param where The where-builder.
+ * @returns The condition.
+ */
+export function waitsOnPerson(where: RunsWhere): Expression<SqlBool> {
+  return where.and([
+    where('status', '=', 'waiting'),
+    where.or([
+      where('waiting_on', '=', 'person'),
+      where.and([
+        where('waiting_on', '=', 'signal'),
+        where('wait_signal', 'is not distinct from', pullSignal),
+      ]),
+    ]),
+  ]);
+}
+
 /** What one run list query filters by, already checked: its input, the visible projects asked for, the place after the page before, and the member it keeps runs of. */
 interface ListFilter {
   readonly input: Parameters<Handler<'runsList'>>[0];
@@ -298,10 +317,10 @@ interface ListFilter {
 }
 
 /**
- * Builds the condition of one Home group. The database holds `waiting_on` set exactly when a run waits, so a person wait is a waiting run.
+ * Builds the condition of one Home group.
  * @param where The where-builder.
  * @param phase The group.
- * @returns A person wait; claimed, running or waiting on a signal or a time; or pending.
+ * @returns A wait on a person or on the merge of the run's pull request; claimed, running or any other wait; or pending.
  */
 function phaseOf(
   where: RunsWhere,
@@ -309,11 +328,11 @@ function phaseOf(
 ): Expression<SqlBool> {
   switch (phase) {
     case 'waiting':
-      return where('waiting_on', '=', 'person');
+      return waitsOnPerson(where);
     case 'running':
       return where.or([
         where('status', 'in', ['claimed', 'running']),
-        where.and([where('status', '=', 'waiting'), where('waiting_on', '!=', 'person')]),
+        where.and([where('status', '=', 'waiting'), where.not(waitsOnPerson(where))]),
       ]);
     case 'queued':
       return where('status', '=', 'pending');
