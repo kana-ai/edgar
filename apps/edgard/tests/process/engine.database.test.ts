@@ -429,7 +429,7 @@ function messageTo(subscriber: string): OutboxMessage {
 
 describe('deliveryOf', () => {
   test('skips a notice when no notifier is mounted, and refuses a subscriber nobody serves', async () => {
-    const deliver = deliveryOf(current().database, undefined);
+    const deliver = deliveryOf(current().database, undefined, undefined);
     const signal = new AbortController().signal;
     expect(await deliver(messageTo(notifierSubscriber), signal)).toEqual(ok('skipped'));
     expect(await deliver(messageTo('nobody'), signal)).toMatchObject({ ok: false });
