@@ -292,7 +292,7 @@ describe('cardToPr', () => {
       deadline: '2026-01-16T03:04:05.000Z',
     });
     expect(comments(state).at(-1)).toEqual([
-      'comment:live',
+      `comment:live:${run}`,
       'This fix now runs in production: every fleet runs a build with it, the last since 2026-01-05 09:30 UTC.',
     ]);
   });
@@ -306,7 +306,7 @@ describe('cardToPr', () => {
     expect(driven.failure).toBeUndefined();
     expect(driven.reached.slice(-2)).toEqual(['deployed', 'ended']);
     expect(comments(state).at(-1)).toEqual([
-      'comment:overdue',
+      `comment:overdue:${run}`,
       'This was merged 14 days ago, but production still does not run a build with it. Please check the deploy.',
     ]);
   });
