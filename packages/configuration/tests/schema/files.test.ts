@@ -692,6 +692,27 @@ describe('[releases] in a project file', () => {
   });
 });
 
+describe('[slot_environment] in a project file', () => {
+  const path = 'projects/qa/edgar.toml';
+
+  test('is absent unless the project names it, and keeps the mount it names', () => {
+    const parsed = parseTomlFile(path, project, ProjectFile);
+    expect(parsed.ok && parsed.value.slot_environment).toBeUndefined();
+    const text = `${project}[slot_environment]\nmount = "acme-stack"\n`;
+    expect(parseTomlFile(path, text, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { slot_environment: { mount: 'acme-stack' } },
+    });
+  });
+
+  test('refuses a table with no mount or an unknown key', () => {
+    const bare = parseTomlFile(path, `${project}[slot_environment]\n`, ProjectFile);
+    const extra = `${project}[slot_environment]\nmount = "acme-stack"\npool = 4\n`;
+    expect(bare).toMatchObject({ ok: false });
+    expect(JSON.stringify(parseTomlFile(path, extra, ProjectFile))).toContain('unknown key');
+  });
+});
+
 describe('routing', () => {
   test('gives a project no aliases by default and keeps the ones it lists', () => {
     const listed = `${project}[routing]\naliases = ["backend", "svc:api"]\n`;
