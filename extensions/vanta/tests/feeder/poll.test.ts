@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { err, feedPosition, ok, type ProviderError } from '@edgar/core';
 import { z } from 'zod';
+import type { GithubReader } from '../../src/client/github';
 import type { Answer } from '../../src/client/rest';
 import type { Session } from '../../src/client/token';
 import {
@@ -96,9 +97,13 @@ function isFailure(value: unknown): value is ProviderError {
 async function poll(
   answers: readonly unknown[],
   position: unknown = null,
-  mount: Pick<VantaFeedContext, 'placement' | 'internalRepositories'> = {},
+  mount: Pick<
+    VantaFeedContext,
+    'placement' | 'internalRepositories' | 'internalPulls' | 'github' | 'upstream' | 'log'
+  > = {},
 ) {
   const queries: string[] = [];
+  const posts: { path: string; body: unknown }[] = [];
   const queue = [...answers];
   const reader: Session = {
     get: async (_call, path, query) => {
@@ -108,14 +113,17 @@ async function poll(
       const answer: Answer = { json: next, headers: new Headers(), bytes: 0 };
       return ok(answer);
     },
-    post: async () => ok({ json: undefined, headers: new Headers(), bytes: 0 }),
+    post: async (_call, path, body) => {
+      posts.push({ path, body });
+      return ok({ json: undefined, headers: new Headers(), bytes: 0 });
+    },
   };
   const saved = position === null ? null : feedPosition.parse(JSON.stringify(position));
   const result = await vantaFeeder({ session: reader, now: () => now, ...mount }).poll(
     saved,
     signal,
   );
-  return { result, queries };
+  return { result, queries, posts };
 }
 
 const Position = z.object({
@@ -356,5 +364,117 @@ describe('vantaFeeder', () => {
     });
     expect(fresh.result.ok).toBe(true);
     expect(seen(unread)).toBe(seen(fresh));
+  });
+
+  test('deactivates the pull requests of a listed test merged in an internal repository without an approval, and files only the rest', async () => {
+    const reviews = vantaTest({ id: 'github-pr-approvals', name: 'Code changes are approved' });
+    const own = {
+      id: 'e-own',
+      displayName: 'Bump the linter',
+      responseType: 'GitHub Pull Request',
+    };
+    const other = {
+      id: 'e-other',
+      displayName: 'Ship the login page',
+      responseType: 'GitHub Pull Request',
+    };
+    const asked: string[] = [];
+    const github: GithubReader = {
+      get: async (_call, path, query) => {
+        asked.push(path);
+        const title = query.get('q') ?? '';
+        const items = title.startsWith('"Bump the linter"')
+          ? [
+              {
+                number: 12,
+                title: 'Bump the linter',
+                repository_url: 'https://api.github.com/repos/acme/tools',
+              },
+            ]
+          : [];
+        const answers: Record<string, unknown> = {
+          '/orgs/acme': { public_repos: 1, total_private_repos: 1 },
+          '/search/repositories': { total_count: 2, incomplete_results: false, items: [] },
+          '/search/issues': { total_count: items.length, incomplete_results: false, items },
+          '/repos/acme/tools/pulls/12/reviews': [],
+        };
+        return ok({ json: answers[path], headers: new Headers(), bytes: 0 });
+      },
+    };
+    const mount = {
+      internalRepositories: ['acme/tools'],
+      internalPulls: {
+        tests: ['github-pr-approvals'],
+        reason: 'Internal tooling, merged without review by design.',
+      },
+      github,
+      upstream: true,
+    };
+    const mixed = await poll([page([reviews]), page([own, other])], fresh, mount);
+    const only = await poll([page([reviews]), page([own])], fresh, mount);
+    const unlisted = await poll([page([vantaTest()]), page([own])], fresh, mount);
+    if (!mixed.result.ok || !only.result.ok || !unlisted.result.ok)
+      throw new Error('a poll failed');
+    expect(mixed.posts).toEqual([
+      {
+        path: '/v1/tests/github-pr-approvals/entities/e-own/deactivate',
+        body: { deactivateReason: 'Internal tooling, merged without review by design.' },
+      },
+    ]);
+    const body = mixed.result.value.items[0]?.body ?? '';
+    expect(body).toContain('Ship the login page');
+    expect(body).not.toContain('Bump the linter');
+    expect(only.posts).toHaveLength(1);
+    expect(only.result.value.items).toEqual([]);
+    expect(unlisted.posts).toEqual([]);
+    expect(unlisted.result.value.items).toHaveLength(1);
+  });
+
+  test('asks again on the next poll when GitHub fails for now, and files the test as before when it fails for good', async () => {
+    const reviews = vantaTest({ id: 'github-pr-approvals' });
+    const own = { id: 'e-own', displayName: 'acme/tools#12', responseType: 'Pull request' };
+    const failure = (retry: 'temporary' | 'permanent'): GithubReader => ({
+      get: async (call) =>
+        err({
+          code:
+            retry === 'temporary'
+              ? 'error_vanta_github_unavailable'
+              : 'error_vanta_github_unauthenticated',
+          kind: retry === 'temporary' ? 'unavailable' : 'unauthenticated',
+          message: 'GitHub failed.',
+          fix: 'Wait.',
+          retry,
+          progress: 'refused',
+          provider: 'github',
+          operation: call.operation,
+          target: call.target,
+          vendorCode: undefined,
+          cause: undefined,
+        }),
+    });
+    const warned: string[] = [];
+    const log = {
+      info: () => undefined,
+      warn: (line: string) => {
+        warned.push(line);
+      },
+      error: () => undefined,
+    };
+    const mount = (retry: 'temporary' | 'permanent') => ({
+      internalRepositories: ['acme/tools'],
+      internalPulls: { tests: ['github-pr-approvals'], reason: 'Internal tooling.' },
+      github: failure(retry),
+      upstream: true,
+      log,
+    });
+    const later = await poll([page([reviews]), page([own])], fresh, mount('temporary'));
+    const never = await poll([page([reviews]), page([own])], fresh, mount('permanent'));
+    expect(later.result).toMatchObject({
+      ok: false,
+      error: { code: 'error_vanta_github_unavailable' },
+    });
+    expect(never.result).toMatchObject({ ok: true });
+    expect(never.posts).toEqual([]);
+    expect(warned).toHaveLength(1);
   });
 });

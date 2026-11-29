@@ -18,12 +18,13 @@ workflow = "card.to-pr"
 
 ## Options
 
-| Option                 | Default | Meaning                                                                                                                                                                                                                                                                                                       |
-| ---------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `assets`               | `{}`    | A map from a failing resource's name (case aside) to a project name or alias. At most 200. A name is tried whole, then without an image tag or digest (`:1.2`, `@sha256:...`) or a pull request number (`#12`), then by the last path segment of that. A resource not in the map routes by that last segment. |
-| `defaultProject`       | none    | The project a test falls back to when no label or text routes it, before the workspace's `default_project`. A test whose resources were not read gets only this.                                                                                                                                              |
-| `internalRepositories` | `[]`    | Repositories, as `owner/name`, whose resources are left out of a test, such as tooling that never reaches production. A test that fails only on them is not raised. At most 50.                                                                                                                               |
-| `upstream`             | `false` | When true, a team member's word deactivates a test's failing resources in Vanta. See [Close a finding on a person's word](#close-a-finding-on-a-persons-word).                                                                                                                                                |
+| Option                 | Default | Meaning                                                                                                                                                                                                                                                                                                                                                                          |
+| ---------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `assets`               | `{}`    | A map from a failing resource's name (case aside) to a project name or alias. At most 200. A name is tried whole, then without an image tag or digest (`:1.2`, `@sha256:...`) or a pull request number (`#12`), then by the last path segment of that. A resource not in the map routes by that last segment.                                                                    |
+| `defaultProject`       | none    | The project a test falls back to when no label or text routes it, before the workspace's `default_project`. A test whose resources were not read gets only this.                                                                                                                                                                                                                 |
+| `internalRepositories` | `[]`    | Repositories, as `owner/name`, whose resources are left out of a test, such as tooling that never reaches production. A test that fails only on them is not raised. At most 50.                                                                                                                                                                                                  |
+| `upstream`             | `false` | When true, a team member's word deactivates a test's failing resources in Vanta. See [Close a finding on a person's word](#close-a-finding-on-a-persons-word).                                                                                                                                                                                                                   |
+| `internalPulls`        | none    | `{ tests, reason }`: the tests, by Vanta test id (at most 50), whose pull requests merged without an approval in one of `internalRepositories` are deactivated in Vanta with `reason` (at most 300 characters), and never filed. Needs `upstream: true`, `internalRepositories` and `GITHUB_TOKEN`. See [Deactivate internal pull requests](#deactivate-internal-pull-requests). |
 
 ```ts
 vanta({
@@ -35,12 +36,13 @@ vanta({
 
 ## Environment
 
-| Variable              | Required | Meaning                                                                                                                                       |
-| --------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `VANTA_CLIENT_ID`     | yes      | The client id of a Manage Vanta API application. EDGAR asks for `vanta-api.all:read`, and also `vanta-api.all:write` when `upstream` is true. |
-| `VANTA_CLIENT_SECRET` | yes      | The secret of that application. Do not share the application with another service.                                                            |
+| Variable              | Required             | Meaning                                                                                                                                       |
+| --------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VANTA_CLIENT_ID`     | yes                  | The client id of a Manage Vanta API application. EDGAR asks for `vanta-api.all:read`, and also `vanta-api.all:write` when `upstream` is true. |
+| `VANTA_CLIENT_SECRET` | yes                  | The secret of that application. Do not share the application with another service.                                                            |
+| `GITHUB_TOKEN`        | with `internalPulls` | A GitHub token that reads every repository of the owners of `internalRepositories`, their pull requests and reviews, and their organization.  |
 
-The extension may reach only `api.vanta.com`.
+The extension may reach only `api.vanta.com`, and `api.github.com` with `internalPulls`.
 
 ## What it does
 
@@ -65,13 +67,36 @@ vanta({ upstream: true });
 - The close is owed through the outbox, so it is retried after an outage. When it fails for good, the resources stay failing and the run's page shows why.
 - Once a close is delivered, EDGAR keeps the decision for this mount, by what the finding is: the test and each failing resource's name without its tag or digest, so the next push of an image is deactivated again. A test whose failing resources were not all read in that poll names no findings, and starts a run. When a later sweep opens a newer record whose findings all have a kept decision, EDGAR owes the same close again, with the same words and reason, instead of starting a run. The poll's log lists such items as `renewed`. A record with any finding nobody decided starts a run as before.
 
+## Deactivate internal pull requests
+
+Some repositories never reach production, and their pull requests are merged without a second review by design, such as tooling. A test that checks reviews fails on those merges. List the repositories in `internalRepositories`, and the tests and a short reason in `internalPulls`:
+
+```ts
+vanta({
+  upstream: true,
+  internalRepositories: ['acme/tools'],
+  internalPulls: {
+    tests: ['github-pr-approvals'],
+    reason: 'Internal tooling that never reaches production, merged without review by design.',
+  },
+});
+```
+
+- When a listed test starts failing, EDGAR reads the pull requests it fails on and asks GitHub about each. One that was merged without an approval in one of `internalRepositories` is deactivated in Vanta with `reason`, and left out of the test. No run starts and nobody is asked. A test left with nothing else failing is not raised. A test with other failing resources is raised with only those.
+- Vanta's API reference does not say how it names a pull request. Vanta has named one by its title, and by `owner/name#number`. A pull request named `owner/name#number` is read directly.
+- A pull request named by its title counts only when GitHub has it merged under that exact title in one of `internalRepositories`, and in nothing else the owners of those repositories hold. That is only certain when the token sees every repository of each owner. EDGAR checks it: each owner must be an organization, and the repositories the token can find must match the organization's own count of public and private repositories. Otherwise no title counts, and the test is filed as before. Give a title as many merges as items: two failing items under one title need two such merges.
+- A failing pull request that GitHub has not shown yet, or that was approved, or that was also merged under its title somewhere else, stays in the test.
+- When GitHub cannot answer for now, the poll asks again later. When it refuses for good, such as for an expired token, `edgard` logs a warning, and the test is filed as before. When Vanta refuses the deactivation for good, such as with `error_vanta_write_refused`, the pull request stays in the test.
+- Without `GITHUB_TOKEN`, `edgard` logs a warning at start, and these pull requests are filed as before.
+
 ## When something fails
 
-| You see                       | What to do                                                                          |
-| ----------------------------- | ----------------------------------------------------------------------------------- |
-| `error_vanta_unauthenticated` | The secret was rotated, or another service minted a token for the same application. |
-| `error_vanta_denied`          | Use an application that may request `vanta-api.all:read`.                           |
-| `error_vanta_rate_limited`    | Vanta allows 50 calls a minute. Poll less often.                                    |
-| `error_vanta_write_refused`   | Let the application request `vanta-api.all:write`, or set `upstream` to false.      |
+| You see                       | What to do                                                                                   |
+| ----------------------------- | -------------------------------------------------------------------------------------------- |
+| `error_vanta_unauthenticated` | The secret was rotated, or another service minted a token for the same application.          |
+| `error_vanta_denied`          | Use an application that may request `vanta-api.all:read`.                                    |
+| `error_vanta_rate_limited`    | Vanta allows 50 calls a minute. Poll less often.                                             |
+| `error_vanta_write_refused`   | Let the application request `vanta-api.all:write`, or set `upstream` to false.               |
+| `error_vanta_github_denied`   | Give `GITHUB_TOKEN` read access to every repository of the owners of `internalRepositories`. |
 
 Every code is in [Error codes](../reference/errors.md#vanta-extension).

@@ -1,0 +1,161 @@
+import {
+  problem,
+  type Fetcher,
+  type MappingRow,
+  type Problem,
+  type Progress,
+  type ProviderError,
+  type Result,
+  type Retry,
+  type Secret,
+} from '@edgar/core';
+import { errors } from '../error';
+import { type Call, type Failed, type Vendor } from './mapping';
+import { transport, type Answer } from './rest';
+
+/** Reads GitHub's REST API, to tell where a pull request Vanta fails on was merged. */
+export interface GithubReader {
+  readonly get: (
+    call: Call,
+    path: string,
+    query: URLSearchParams,
+    signal: AbortSignal,
+  ) => Promise<Result<Answer, ProviderError>>;
+}
+
+/** What a GitHub reader is built from: the guarded fetcher, a token and the clock. */
+export interface GithubContext {
+  readonly fetch: Fetcher;
+  readonly token: Secret;
+  readonly now: () => number;
+}
+
+type GithubCode =
+  | 'error_vanta_github_unauthenticated'
+  | 'error_vanta_github_denied'
+  | 'error_vanta_github_not_found'
+  | 'error_vanta_github_invalid'
+  | 'error_vanta_github_rate_limited'
+  | 'error_vanta_github_unavailable';
+
+const statusRows: ReadonlyMap<string, MappingRow<GithubCode>> = new Map(
+  Object.entries({
+    '401': { code: 'error_vanta_github_unauthenticated', retry: 'permanent', progress: 'refused' },
+    '403': { code: 'error_vanta_github_denied', retry: 'permanent', progress: 'refused' },
+    '404': { code: 'error_vanta_github_not_found', retry: 'permanent', progress: 'refused' },
+    '422': { code: 'error_vanta_github_invalid', retry: 'permanent', progress: 'refused' },
+    '429': { code: 'error_vanta_github_rate_limited', retry: 'temporary', progress: 'refused' },
+    '500': { code: 'error_vanta_github_unavailable', retry: 'temporary', progress: 'bad_answer' },
+    '502': { code: 'error_vanta_github_unavailable', retry: 'temporary', progress: 'bad_answer' },
+    '503': { code: 'error_vanta_github_unavailable', retry: 'temporary', progress: 'bad_answer' },
+    '504': {
+      code: 'error_vanta_github_unavailable',
+      retry: 'temporary',
+      progress: 'sent_without_answer',
+    },
+  } satisfies Record<string, MappingRow<GithubCode>>),
+);
+
+/**
+ * Builds a GitHub provider error from a problem and the facts of the call.
+ * @param found The problem a person reads.
+ * @param call The call that failed.
+ * @param facts The retry state, how far the request got and the original.
+ * @returns The provider error.
+ */
+function provider(
+  found: Problem,
+  call: Call,
+  facts: { readonly retry: Retry; readonly progress: Progress; readonly cause: unknown },
+): ProviderError {
+  return {
+    ...found,
+    ...facts,
+    vendorCode: undefined,
+    provider: 'github',
+    operation: call.operation,
+    target: call.target,
+  };
+}
+
+/**
+ * Classifies a failed GitHub answer by its status; a 403 that spent the rate limit is a rate limit, and anything unlisted is unexpected and permanent.
+ * @param call The call that failed.
+ * @param failed The status, the reset and the cause.
+ * @returns The provider error.
+ */
+function githubFailure(call: Call, failed: Failed): ProviderError {
+  const { status, cause } = failed;
+  const limited = status === 403 && failed.reset !== undefined;
+  const row = statusRows.get(limited ? '429' : String(status));
+  if (row === undefined) {
+    const found = problem(errors, 'error_vanta_github_unexpected', {
+      operation: call.operation,
+      status,
+    });
+    return provider(found, call, { retry: 'permanent', progress: 'bad_answer', cause });
+  }
+  const found = problem(errors, row.code, { operation: call.operation });
+  return provider(found, call, { retry: row.retry, progress: row.progress, cause });
+}
+
+/** How GitHub's failures are built. */
+export const githubVendor: Vendor = {
+  failure: githubFailure,
+  held: (call) =>
+    provider(
+      problem(errors, 'error_vanta_github_rate_limited', { operation: call.operation }),
+      call,
+      {
+        retry: 'temporary',
+        progress: 'not_sent',
+        cause: undefined,
+      },
+    ),
+  unanswered: (call, cause) =>
+    provider(
+      problem(errors, 'error_vanta_github_unavailable', { operation: call.operation }),
+      call,
+      {
+        retry: 'temporary',
+        progress: 'sent_without_answer',
+        cause,
+      },
+    ),
+  badAnswer: (call, cause) =>
+    provider(
+      problem(errors, 'error_vanta_github_bad_answer', { operation: call.operation }),
+      call,
+      {
+        retry: 'permanent',
+        progress: 'bad_answer',
+        cause,
+      },
+    ),
+};
+
+/**
+ * Builds the GitHub reader of one mount: one transport that holds calls while a rate limit lasts, and the token in each call's header only.
+ * @param context The fetcher, the token and the clock.
+ * @returns The reader.
+ */
+export function githubReader(context: GithubContext): GithubReader {
+  const http = transport(context.fetch, context.now, githubVendor);
+  return {
+    get: (call, path, query, signal) =>
+      http.send(
+        {
+          ...call,
+          url: `https://api.github.com${path}?${query.toString()}`,
+          method: 'GET',
+          headers: {
+            accept: 'application/vnd.github+json',
+            authorization: `Bearer ${context.token.reveal()}`,
+            'x-github-api-version': '2022-11-28',
+            'user-agent': 'edgar-vanta',
+          },
+        },
+        signal,
+      ),
+  };
+}

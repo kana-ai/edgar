@@ -6,24 +6,36 @@ import {
   type FeedItem,
   type FeedPosition,
   type Feeder,
+  type Logger,
   type Placement,
   type PollPage,
   type ProviderError,
   type Result,
 } from '@edgar/core';
 import { z } from 'zod';
+import type { GithubReader } from '../client/github';
 import { badAnswer, type Call } from '../client/mapping';
 import type { Session } from '../client/token';
 import { changedAt, Entity, internal, stateOf, Test, testItem, type Failing } from './item';
+import { internalMerges } from './merges';
 import { deactivateFailing } from './silence';
 
-/** What the Vanta feeder is built from: its session, the clock and, when the mount sets them, how resources route, which repositories are internal and whether a person's word closes findings in Vanta. */
+/** The tests whose failing pull requests merged in an internal repository without an approval are deactivated in Vanta, never filed, and the reason Vanta records. */
+interface InternalPulls {
+  readonly tests: readonly string[];
+  readonly reason: string;
+}
+
+/** What the Vanta feeder is built from: its session, the clock and, when the mount sets them, how resources route, which repositories are internal, whether a person's word closes findings in Vanta, which tests deactivate internal merges, the GitHub reader that finds them and the mount's log. */
 export interface VantaFeedContext {
   readonly session: Session;
   readonly now: () => number;
   readonly placement?: Placement;
   readonly internalRepositories?: readonly string[];
   readonly upstream?: boolean;
+  readonly internalPulls?: InternalPulls;
+  readonly github?: GithubReader;
+  readonly log?: Logger;
 }
 
 /** The tests asked for in one page. */
@@ -111,7 +123,53 @@ function outsideOf(failing: Failing, repositories: readonly string[]): Failing |
 }
 
 /**
- * Builds the items of the tests that changed, reading the failing resources of newly failing tests up to the bound; the first sweep reads none, since its items are history; a test that fails only on internal repositories is not raised.
+ * Deactivates in Vanta, with the mount's reason, the pull requests a listed test fails on that were merged in an internal repository without an approval, and leaves them out of the test; a GitHub failure for now is returned so the poll asks again, one for good is logged and the test stays as read.
+ * @param context The session, the GitHub reader, the internal repositories, the listed tests and the log.
+ * @param test The test.
+ * @param failing The resources read.
+ * @param signal Cancels the calls.
+ * @returns The other resources, undefined when none is left and no more were to read, or the temporary failure.
+ */
+async function settledOf(
+  context: VantaFeedContext,
+  test: Test,
+  failing: Failing,
+  signal: AbortSignal,
+): Promise<Result<Failing | undefined, ProviderError>> {
+  const { internalPulls: pulls, github } = context;
+  if (pulls === undefined || github === undefined || context.upstream !== true) return ok(failing);
+  if (!pulls.tests.includes(test.id)) return ok(failing);
+  const found = await internalMerges(
+    github,
+    context.internalRepositories ?? [],
+    failing.entities,
+    signal,
+  );
+  if (!found.ok && found.error.retry === 'temporary') return found;
+  if (!found.ok)
+    context.log?.warn('vanta: GitHub could not say which pull requests are internal', {
+      test: test.id,
+      code: found.error.code,
+    });
+  const internal = found.ok ? found.value : new Set<string>();
+  const call: Call = { operation: 'tests.deactivate', target: test.id };
+  const kept: Entity[] = [];
+  for (const entity of failing.entities) {
+    if (!internal.has(entity.id)) {
+      kept.push(entity);
+      continue;
+    }
+    const path = `/v1/tests/${encodeURIComponent(test.id)}/entities/${encodeURIComponent(entity.id)}/deactivate`;
+    const sent = await context.session.post(call, path, { deactivateReason: pulls.reason }, signal);
+    if (!sent.ok && sent.error.retry === 'temporary') return sent;
+    if (!sent.ok && sent.error.code !== 'error_vanta_not_found') kept.push(entity);
+  }
+  const none = kept.length === 0 && failing.entities.length > 0 && !failing.more;
+  return ok(none ? undefined : { entities: kept, more: failing.more });
+}
+
+/**
+ * Builds the items of the tests that changed, reading the failing resources of newly failing tests up to the bound; the first sweep reads none, since its items are history; a test that fails only on internal repositories, or only on internal merges it deactivated, is not raised.
  * @param context The session.
  * @param tests The tests that changed.
  * @param history Whether this is the first sweep.
@@ -133,7 +191,10 @@ async function itemsOf(
       reads += 1;
       const read = await failingOf(context, test, signal);
       if (!read.ok) return read;
-      failing = outsideOf(read.value, context.internalRepositories ?? []);
+      const settled = await settledOf(context, test, read.value, signal);
+      if (!settled.ok) return settled;
+      if (settled.value === undefined) continue;
+      failing = outsideOf(settled.value, context.internalRepositories ?? []);
       if (failing === undefined) continue;
     }
     items.push(testItem(test, state, failing, placement));

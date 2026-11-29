@@ -9,7 +9,7 @@ import {
   type Result,
 } from '@edgar/core';
 import { z } from 'zod';
-import { vantaFailure, badAnswer, held, resetOf, unanswered, type Call } from './mapping';
+import { resetOf, vantaVendor, type Call, type Vendor } from './mapping';
 
 /** How long one call may take before it is abandoned. */
 const timeoutMilliseconds = 15_000;
@@ -32,7 +32,7 @@ export interface Answer {
   readonly bytes: number;
 }
 
-/** Sends calls to Vanta, once each, and holds every call while the last Retry-After lasts. */
+/** Sends calls, once each, and holds every call while the last Retry-After lasts. */
 export interface Transport {
   readonly send: (request: Request, signal: AbortSignal) => Promise<Result<Answer, ProviderError>>;
 }
@@ -70,15 +70,16 @@ function vendorOf(json: unknown): {
  * @param fetch The guarded fetcher.
  * @param request The call.
  * @param signal Cancels the call.
- * @param now The clock, in milliseconds.
+ * @param clock The clock, in milliseconds, and how the vendor's failures are built.
  * @returns The answer of a 2xx, with no JSON when its body is empty, or the refusal with its reset.
  */
 async function exchange(
   fetch: Fetcher,
   request: Request,
   signal: AbortSignal,
-  now: () => number,
+  clock: { readonly now: () => number; readonly vendor: Vendor },
 ): Promise<Result<Answer, Refusal>> {
+  const { now, vendor } = clock;
   const init: RequestInit = {
     method: request.method,
     redirect: 'manual',
@@ -90,13 +91,13 @@ async function exchange(
     () => fetch(request.url, init),
     (thrown) => thrown,
   );
-  if (!sent.ok) return err({ error: unanswered(request, sent.error), reset: undefined });
+  if (!sent.ok) return err({ error: vendor.unanswered(request, sent.error), reset: undefined });
   const { status, headers } = sent.value;
   const read = await readBounded(sent.value.body, maximumBytes);
-  if (!read.ok) return err({ error: unanswered(request, read.error), reset: undefined });
+  if (!read.ok) return err({ error: vendor.unanswered(request, read.error), reset: undefined });
   const reason = `the body is over ${maximumBytes} bytes`;
   if (read.value.cut)
-    return err({ error: badAnswer(request, { status, reason }), reset: undefined });
+    return err({ error: vendor.badAnswer(request, { status, reason }), reset: undefined });
   const json = fromThrowing(
     (): unknown => JSON.parse(new TextDecoder().decode(read.value.bytes)),
     () => undefined,
@@ -106,25 +107,30 @@ async function exchange(
   if (status >= 200 && status < 300 && json.ok)
     return ok({ json: json.value, headers, bytes: read.value.bytes.length });
   if (status >= 200 && status < 300)
-    return err({ error: badAnswer(request, { status }), reset: undefined });
+    return err({ error: vendor.badAnswer(request, { status }), reset: undefined });
   const reset = resetOf(headers, now());
   const { vendorCode, error } = vendorOf(json.ok ? json.value : undefined);
   const failed = { status, vendorCode, reset, cause: { status, error } };
-  return err({ error: vantaFailure(request, failed), reset });
+  return err({ error: vendor.failure(request, failed), reset });
 }
 
 /**
- * Builds the transport of one mount: it sends each call once, and while a Retry-After Vanta gave has not passed, it refuses calls without sending them.
+ * Builds the transport of one mount and vendor: it sends each call once, and while a Retry-After the vendor gave has not passed, it refuses calls without sending them.
  * @param fetch The guarded fetcher.
  * @param now The clock, in milliseconds.
+ * @param vendor How the vendor's failures are built; Vanta's unless given.
  * @returns The transport.
  */
-export function transport(fetch: Fetcher, now: () => number): Transport {
+export function transport(
+  fetch: Fetcher,
+  now: () => number,
+  vendor: Vendor = vantaVendor,
+): Transport {
   let until = 0;
   return {
     send: async (request, signal) => {
-      if (now() < until) return err(held(request, until));
-      const answer = await exchange(fetch, request, signal, now);
+      if (now() < until) return err(vendor.held(request, until));
+      const answer = await exchange(fetch, request, signal, { now, vendor });
       if (answer.ok) return answer;
       if (answer.error.reset !== undefined) until = answer.error.reset;
       return err(answer.error.error);
