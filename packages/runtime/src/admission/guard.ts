@@ -51,12 +51,13 @@ export interface GuardServer extends AsyncDisposable {
 }
 
 /**
- * Reads the calls a request makes: each command of a shell line with the file its redirections read or write, or the tool itself.
+ * Reads the calls a request makes: each command of a shell line with the file its redirections read or write, or the tool itself with the file it names.
  * @param request The request.
  * @returns The calls, or why the shell line cannot be read.
  */
 export function callsOf(request: GuardRequest): Result<readonly ParsedCall[], Problem> {
-  if (!shellTools.has(request.tool)) return { ok: true, value: [{ tool: request.tool, args: [] }] };
+  if (!shellTools.has(request.tool))
+    return { ok: true, value: [{ tool: request.tool, args: fileOf(request.input) }] };
   const command = request.input['command'];
   if (typeof command !== 'string')
     return {
@@ -75,6 +76,19 @@ export function callsOf(request: GuardRequest): Result<readonly ParsedCall[], Pr
       ...parsed.redirects.flatMap(redirectCall),
     ]),
   };
+}
+
+/** The input keys a file tool names its file by: Claude's file tools, then Edgar's own. */
+const fileKeys = ['file_path', 'notebook_path', 'path'] as const;
+
+/**
+ * Reads the file a file tool's input names, so a rule can match it.
+ * @param input The tool's input.
+ * @returns The file as the call's one word, or no word.
+ */
+function fileOf(input: GuardRequest['input']): readonly string[] {
+  const named = fileKeys.map((key) => input[key]).find((value) => typeof value === 'string');
+  return typeof named === 'string' ? [named] : [];
 }
 
 /**

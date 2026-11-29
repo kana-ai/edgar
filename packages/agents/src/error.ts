@@ -276,6 +276,11 @@ export const errors = {
     description: 'The credential scan refused the push: #{reason}.',
     fix: 'Remove the credential from the change; nothing was pushed.',
   },
+  error_protected_path: {
+    kind: 'denied',
+    description: 'The change touches paths the project marks protected: #{paths}.',
+    fix: 'A person decides: answer the question to let the change through, or make it by hand.',
+  },
   error_forge_unknown: {
     kind: 'not_found',
     description: 'No forge is mounted as #{mount}.',

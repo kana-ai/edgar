@@ -45,6 +45,7 @@ import {
   commentOf,
   failure,
   notifyOf,
+  othersOf,
   oweOf,
   paceOf,
   parentOf,
@@ -168,18 +169,16 @@ export function cardPorts(context: CardContext): CardPorts {
     prepare: prepareOf(toolPrepareOf(context, slotService), setupOf(units, workspace.projects)),
   };
   const checks = { ...units, checkout };
+  const forges = [...context.forges.keys()];
   return {
     stored: storedOf(database),
-    project: projectOf({
-      database,
-      projects: workspace.projects,
-      forges: [...context.forges.keys()],
-    }),
+    project: projectOf({ database, projects: workspace.projects, forges }),
     owe: oweOf(),
     ask: askOf(),
     notify: notifyOf(),
     forges: context.forges,
     limits: limitsOf(workspace),
+    others: othersOf(),
     pace: paceOf(),
     slot: slotOf(checkout),
     checks: checksOf(checks),

@@ -8,6 +8,7 @@ import {
   askOf,
   commentOf,
   notifyOf,
+  othersOf,
   oweOf,
   paceOf,
   parentOf,
@@ -133,6 +134,7 @@ describe('the project port', () => {
         ci: 'expected',
         signOff: false,
         labels: [],
+        protected: [],
         configuration: {
           repository: { url: 'https://github.com/octo/web.git', branch: null },
           checks: [{ name: 'unit', run: 'bun test' }],
@@ -560,6 +562,67 @@ describe('the parent port', () => {
       { ok: false, error: { code: 'error_step_input_missing', retry: 'permanent' } },
       { ok: false, error: { code: 'error_step_input_missing', retry: 'permanent' } },
     ]);
+  });
+});
+
+describe('the others port', () => {
+  /**
+   * Seeds a card run of a project.
+   * @param project The project id.
+   * @param ticket The run's card.
+   * @param columns The status, age, workflow and input that differ from an unfinished card run.
+   * @returns The run id.
+   */
+  async function carded(
+    project: string,
+    ticket: string,
+    columns: {
+      readonly status?: 'running' | 'succeeded' | 'cancelled';
+      readonly minutes?: number;
+      readonly workflow?: string;
+      readonly input?: JsonValue;
+    } = {},
+  ): Promise<RunId> {
+    const run = await seedRun(fresh.database, project, {
+      ticket,
+      title: `Card ${ticket}`,
+      status: columns.status ?? 'running',
+      ...(columns.status === undefined || columns.status === 'running'
+        ? {}
+        : { finished_at: new Date() }),
+      created_at: new Date(Date.now() - (columns.minutes ?? 0) * 60_000),
+      input: columns.input ?? { item: { url: `https://tracker.example.com/${ticket}` } },
+    });
+    await fresh.database
+      .updateTable('runs')
+      .set({ workflow: columns.workflow ?? 'card.to-pr' })
+      .where('id', '=', run)
+      .execute();
+    return runIdSchema.parse(run);
+  }
+
+  test("lists the project's other cards with an unfinished card run once each, newest first, by title and link", async () => {
+    const project = await seedProject(fresh.database, 'others');
+    const elsewhere = await seedProject(fresh.database, 'others-elsewhere');
+    const asking = await carded(project, 'c-own');
+    await carded(project, 'c-own', { minutes: 1 });
+    await carded(project, 'c-old', { minutes: 30 });
+    await carded(project, 'c-new', { minutes: 5 });
+    await carded(project, 'c-new', { minutes: 20 });
+    await carded(project, 'c-done', { status: 'succeeded' });
+    await carded(project, 'c-stopped', { status: 'cancelled' });
+    await carded(project, 'c-revise', { workflow: 'card.revise' });
+    await carded(project, 'c-bare', { input: {} });
+    await carded(elsewhere, 'c-away');
+    const listed = await transaction(fresh.database, async (open) =>
+      ok(await othersOf()({ runId: asking, step: 'seen', transaction: open })),
+    );
+    expect(listed).toEqual(
+      ok([
+        { title: 'Card c-new', url: 'https://tracker.example.com/c-new' },
+        { title: 'Card c-old', url: 'https://tracker.example.com/c-old' },
+      ]),
+    );
   });
 });
 

@@ -1,4 +1,5 @@
 import {
+  cardContext,
   err,
   feedPosition,
   ok,
@@ -16,7 +17,7 @@ import {
 } from '@edgar/core';
 import { z } from 'zod';
 import { badAnswer, type Call } from '../client/mapping';
-import { rest } from '../client/rest';
+import { graphql, rest } from '../client/rest';
 import { accountPath, credentialOf, type GithubVariables } from '../client/token';
 import { readReviews } from './reviews';
 
@@ -104,6 +105,114 @@ const Comment = z.object({
 type Comment = z.output<typeof Comment>;
 
 const Comments = z.array(Comment).max(commentPageSize);
+
+/** The issues whose context one call reads, so one issue with long comments cannot push the answer past its size cap for the rest. */
+const contextChunk = 10;
+
+const Linked = z.object({ url: z.url().max(2048) }).partial();
+
+const IssueContext = z.object({
+  comments: z.object({
+    nodes: z.array(z.object({ body: z.string().max(1_048_576) })).max(50),
+  }),
+  timelineItems: z.object({
+    nodes: z
+      .array(z.object({ source: Linked.nullable(), subject: Linked.nullable() }).partial())
+      .max(25),
+  }),
+});
+
+type IssueContext = z.output<typeof IssueContext>;
+
+const ContextAnswer = z.object({
+  repository: z.record(z.string(), IssueContext.nullable()),
+});
+
+/** What every issue's context reads: its newest 50 comments and the issues and pull requests that link to it. */
+const contextFragment = `fragment context on Issue {
+  comments(last: 50) { nodes { body } }
+  timelineItems(last: 25, itemTypes: [CROSS_REFERENCED_EVENT, CONNECTED_EVENT]) {
+    nodes {
+      ... on CrossReferencedEvent { source { ... on Issue { url } ... on PullRequest { url } } }
+      ... on ConnectedEvent { subject { ... on Issue { url } ... on PullRequest { url } } }
+    }
+  }
+}`;
+
+/**
+ * Builds the GraphQL document that reads the context of some issues of one repository, one alias per issue number.
+ * @param numbers The issue numbers.
+ * @returns The document.
+ */
+function contextQuery(numbers: readonly number[]): string {
+  const issues = numbers.map((number) => `    i${number}: issue(number: ${number}) { ...context }`);
+  return [
+    'query Context($owner: String!, $name: String!) {',
+    '  repository(owner: $owner, name: $name) {',
+    ...issues,
+    '  }',
+    '}',
+    contextFragment,
+  ].join('\n');
+}
+
+/**
+ * Reads the comments and linking issues and pull requests of the open issues of a page, ten issues a call. An answer too big or malformed to read leaves those issues without context rather than stopping the feed; any other failure fails the page.
+ * @param context The token and the fetcher.
+ * @param repo The repository.
+ * @param issues The page's issues.
+ * @param signal Cancels the calls.
+ * @returns Each read issue's context by number, or the classified failure.
+ */
+async function contextsOf(
+  context: GithubFeedContext,
+  repo: string,
+  issues: readonly Issue[],
+  signal: AbortSignal,
+): Promise<Result<ReadonlyMap<number, IssueContext>, ProviderError>> {
+  const open = issues.filter((issue) => issue.state !== 'closed').map((issue) => issue.number);
+  const [owner, name] = repo.split('/');
+  const found = new Map<number, IssueContext>();
+  for (let start = 0; start < open.length; start += contextChunk) {
+    const numbers = open.slice(start, start + contextChunk);
+    const data = await graphql(
+      {
+        operation: 'issues.context',
+        target: repo,
+        fetch: context.fetch,
+        token: credentialOf(context),
+        query: contextQuery(numbers),
+        variables: { owner, name },
+      },
+      signal,
+    );
+    if (!data.ok && data.error.code !== 'error_github_bad_answer') return data;
+    const parsed = ContextAnswer.safeParse(data.ok ? data.value : undefined);
+    for (const number of numbers) {
+      const read = parsed.success ? parsed.data.repository[`i${number}`] : undefined;
+      if (read !== undefined && read !== null) found.set(number, read);
+    }
+  }
+  return ok(found);
+}
+
+/**
+ * Turns an issue's read context into its feed item's comments, newest first, and the links of the issues and pull requests that link to it.
+ * @param issue The issue.
+ * @param read The issue's context, if it was read.
+ * @returns The feed item's comments and links.
+ */
+function contextOf(
+  issue: Issue,
+  read: IssueContext | undefined,
+): Pick<FeedItem, 'comments' | 'links'> {
+  if (read === undefined) return {};
+  const comments = read.comments.nodes.map((comment) => comment.body).toReversed();
+  const links = read.timelineItems.nodes.flatMap(
+    (node) => node.source?.url ?? node.subject?.url ?? [],
+  );
+  return cardContext(issue.body ?? '', comments, links);
+}
 
 /**
  * Builds the issues query of one page of a sweep, oldest change first.
@@ -284,6 +393,32 @@ async function commentsAfter(
 }
 
 /**
+ * Maps a page's issues to feed items, each open one with its context.
+ * @param context The token and the fetcher.
+ * @param repo The repository.
+ * @param issues The page's issues, pull requests dropped.
+ * @param viewer The id of the token's account, when it was read.
+ * @param signal Cancels the context calls.
+ * @returns The feed items, or the classified failure of a context call.
+ */
+async function itemsOf(
+  context: GithubFeedContext,
+  repo: string,
+  issues: readonly Issue[],
+  viewer: number | undefined,
+  signal: AbortSignal,
+): Promise<Result<readonly FeedItem[], ProviderError>> {
+  const contexts = await contextsOf(context, repo, issues, signal);
+  if (!contexts.ok) return contexts;
+  return ok(
+    issues.map((issue) => ({
+      ...toItem(repo, issue, viewer),
+      ...contextOf(issue, contexts.value.get(issue.number)),
+    })),
+  );
+}
+
+/**
  * Finds a repository's saved sweep, or starts one.
  * @param position The saved position.
  * @param repo The repository.
@@ -295,7 +430,7 @@ function sweepOf(position: Position, repo: string): Sweep {
 }
 
 /**
- * Reads one page of one repository's issues, visiting the repositories in turn.
+ * Reads one page of one repository's issues with the context of its open ones, visiting the repositories in turn.
  * @param context The options, the token and the fetcher.
  * @param viewerOf Reads the token's account id, once per feeder.
  * @param position Where the last page ended.
@@ -339,7 +474,8 @@ async function pollPage(
   const anyAssigned = issues.some((issue) => (issue.assignees ?? []).length > 0);
   const viewer = anyAssigned ? await viewerOf(signal) : undefined;
   if (viewer !== undefined && !viewer.ok) return viewer;
-  const items = issues.map((issue) => toItem(repo, issue, viewer?.value));
+  const items = await itemsOf(context, repo, issues, viewer?.value, signal);
+  if (!items.ok) return items;
   const read = await commentsAfter(context, repo, sweep, step, signal);
   if (!read.ok) return read;
   const swept = step.done && read.value.done;
@@ -350,11 +486,12 @@ async function pollPage(
     repos: sweeps.map((each, index) => (index === turn ? kept : each)),
   };
   const comments = read.value.comments;
-  return ok({ items, comments, next: feedPosition.parse(JSON.stringify(next)), complete });
+  const resume = feedPosition.parse(JSON.stringify(next));
+  return ok({ items: items.value, comments, next: resume, complete });
 }
 
 /**
- * Builds the GitHub feeder: issues of the configured repositories, pull requests dropped, one page per poll; an issue assigned to Edgar's own account, the token's user or the App's bot, is flagged as assigned to Edgar.
+ * Builds the GitHub feeder: issues of the configured repositories, pull requests dropped, one page per poll, each open issue with its newest comments and the links of the issues and pull requests linking to it; an issue assigned to Edgar's own account, the token's user or the App's bot, is flagged as assigned to Edgar.
  * @param context The options, the token and the host's fetcher.
  * @returns The feeder.
  */
