@@ -155,6 +155,7 @@ const ports = {
   notifier: z.object({ post: callable, find: callable }),
   channel: z.object({ listen: callable }),
   logs: z.object({ read: callable }),
+  releases: z.object({ running: callable }),
 } as const;
 
 /**
@@ -165,7 +166,16 @@ const ports = {
  */
 export function capabilityProblems(mount: ExtensionMount, context: MountContext): Problem[] {
   return (
-    ['authentication', 'feeder', 'tracker', 'forge', 'notifier', 'channel', 'logs'] as const
+    [
+      'authentication',
+      'feeder',
+      'tracker',
+      'forge',
+      'notifier',
+      'channel',
+      'logs',
+      'releases',
+    ] as const
   ).flatMap((slot) => {
     const built = mount[slot]?.(context);
     if (built === undefined) return [];

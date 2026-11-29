@@ -207,6 +207,30 @@ function slotMaker<Options extends z.ZodType, Variables extends z.ZodObject>(
 }
 
 /**
+ * Wraps each port builder a definition declares, for one mount.
+ * @param definition The definition as written.
+ * @param slot The mount's slot maker.
+ * @param signIn The fetcher narrowing for authentication: the host guard when hosts are declared, else the host's own fetcher.
+ * @returns One mount capability per port, undefined where the definition declares none.
+ */
+function portsOf<Options extends z.ZodType, Variables extends z.ZodObject>(
+  definition: ExtensionCapabilities<Options, Variables>,
+  slot: ReturnType<typeof slotMaker<Options, Variables>>,
+  signIn: (fetch: Fetcher) => Fetcher,
+) {
+  return {
+    authentication: slot('authentication', definition.authentication, signIn),
+    feeder: slot('feeder', definition.feeder),
+    tracker: slot('tracker', definition.tracker),
+    forge: slot('forge', definition.forge),
+    notifier: slot('notifier', definition.notifier),
+    channel: slot('channel', definition.channel),
+    logs: slot('logs', definition.logs),
+    releases: slot('releases', definition.releases),
+  };
+}
+
+/**
  * Copies a mount's variable map and freezes the copy, dropping entries left undefined.
  * @param mount The factory's mount argument, if any.
  * @returns The frozen map, empty when none was given.
@@ -245,14 +269,18 @@ export function defineExtension<
     ExtensionCapabilities<Options, Variables>,
 ): ExtensionFactory<Name, Options, Variables> {
   checkDefinition(definition);
-  const { hosts, tools, routes, skills, screens, ...capabilities } = definition;
-  const { authentication, feeder, tracker, forge, notifier, channel, logs, runtime, ...declared } =
-    capabilities;
-  const allowed = frozenCopy(hosts);
-  const [toolList, routeList] = [frozenCopy(tools), frozenCopy(routes)];
-  const [skillList, screenList] = [frozenCopy(skills), frozenCopy(screens)];
+  const allowed = frozenCopy(definition.hosts);
+  const [toolList, routeList] = [frozenCopy(definition.tools), frozenCopy(definition.routes)];
+  const [skillList, screenList] = [frozenCopy(definition.skills), frozenCopy(definition.screens)];
+  const { name, version } = definition;
+  const fields = {
+    name,
+    version,
+    options: definition.options,
+    environment: definition.environment,
+  };
   const frozen: ExtensionDefinition<Name> = Object.freeze(
-    allowed === undefined ? declared : { ...declared, hosts: allowed },
+    allowed === undefined ? fields : { ...fields, hosts: allowed },
   );
   const guard = (fetch: Fetcher): Fetcher => guardedFetch(allowed ?? [], fetch);
   const factory = (options?: unknown, mount?: MountArgument): ExtensionMount<Name> => {
@@ -265,13 +293,7 @@ export function defineExtension<
       options,
       environment,
       definition: frozen,
-      authentication: slot('authentication', authentication, allowed ? guard : (fetch) => fetch),
-      feeder: slot('feeder', feeder),
-      tracker: slot('tracker', tracker),
-      forge: slot('forge', forge),
-      notifier: slot('notifier', notifier),
-      channel: slot('channel', channel),
-      logs: slot('logs', logs),
+      ...portsOf(definition, slot, allowed ? guard : (fetch) => fetch),
       tools: slot(
         'tools',
         toolList && ((context) => toolList.map((tool) => mountTool(mountId, tool, context))),
@@ -282,7 +304,7 @@ export function defineExtension<
       ),
       skills: skillList,
       screens: screenList,
-      runtime,
+      runtime: definition.runtime,
     });
     return remembered(created);
   };

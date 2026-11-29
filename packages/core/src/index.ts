@@ -100,6 +100,7 @@ export type {
   Notifier,
   QuestionUpdate,
 } from './sources/notifier';
+export type { FleetRelease, ReleasePlacement, ReleaseTarget, Releases } from './sources/releases';
 export { marker, operationId, type OwedWrite, type Slot, type Tracker } from './sources/tracker';
 export {
   agentId,
