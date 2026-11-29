@@ -1,10 +1,14 @@
-import { problem, type CheckVerdict, type Problem, type Result } from '@edgar/core';
+import { problem, protectedPaths, type CheckVerdict, type Problem, type Result } from '@edgar/core';
 import { errors } from '../error';
 
-/** One check from the project file: a name and the command it runs. */
+/** One check from the project file: a name, the command it runs, and, when set, whether a failure blocks the change, how many seconds it may run, the path globs it watches and the repository folder it runs in. */
 export interface ProjectCheck {
   readonly name: string;
   readonly run: string;
+  readonly required?: boolean | undefined;
+  readonly timeoutSeconds?: number | undefined;
+  readonly paths?: readonly string[] | undefined;
+  readonly cwd?: string | undefined;
 }
 
 /** How a check's command ended, with the redacted end of its output when it failed and how many whole seconds it ran; a null exit code means it gave none. */
@@ -30,7 +34,11 @@ export interface CheckOutcome {
   readonly output?: string;
   readonly seconds?: number | undefined;
   readonly failsOnBase?: true | undefined;
+  readonly advisory?: true | undefined;
 }
+
+/** How a pull request and the verifier's prompt name a failed check whose project marks it not required. */
+export const advisoryText = 'advisory, so it does not block the change';
 
 /** How a pull request and the verifier's prompt name a check that was already failing on the base commit. */
 export const failsOnBaseText = 'fails the same way on the base commit';
@@ -103,7 +111,28 @@ async function runOne(
     exitCode: exit.value.exitCode,
     ...(output === undefined ? {} : { output }),
     ...(seconds === undefined ? {} : { seconds }),
+    ...(check.required === false && verdict !== 'passed' ? { advisory: true } : {}),
   };
+}
+
+/**
+ * Keeps the checks that apply to a change: those with no path globs, and those whose globs match a changed path.
+ * @param checks The project's checks.
+ * @param root The checkout's folder.
+ * @param changed The paths the change touches, relative to the checkout.
+ * @returns The checks to run, in order.
+ */
+export function dueChecks(
+  checks: readonly ProjectCheck[],
+  root: string,
+  changed: readonly string[],
+): readonly ProjectCheck[] {
+  return checks.filter(
+    (check) =>
+      check.paths === undefined ||
+      check.paths.length === 0 ||
+      protectedPaths(root, check.paths, changed).length > 0,
+  );
 }
 
 /**
@@ -125,13 +154,14 @@ export async function runChecks(
 }
 
 /**
- * The worst verdict of the outcomes; a check already failing on the base commit counts as passed.
+ * The worst verdict of the outcomes; a check already failing on the base commit, or an advisory one, counts as passed.
  * @param outcomes The checks' outcomes.
  * @returns The verdict.
  */
 function worstOf(outcomes: readonly CheckOutcome[]): CheckVerdict {
   return outcomes.reduce<CheckVerdict>((worst, outcome) => {
-    const verdict = outcome.failsOnBase === true ? 'passed' : outcome.verdict;
+    const verdict =
+      outcome.failsOnBase === true || outcome.advisory === true ? 'passed' : outcome.verdict;
     return rank[verdict] > rank[worst] ? verdict : worst;
   }, 'passed');
 }
@@ -151,7 +181,13 @@ async function againstBaseOne(
   runOnBase: RunCheck,
   signal: AbortSignal,
 ): Promise<CheckOutcome> {
-  if (outcome.verdict !== 'failed' || check === undefined || signal.aborted) return outcome;
+  if (
+    outcome.verdict !== 'failed' ||
+    outcome.advisory === true ||
+    check === undefined ||
+    signal.aborted
+  )
+    return outcome;
   const exit = await runOnBase(check, signal);
   const same =
     exit.ok &&

@@ -215,6 +215,20 @@ describe('the checks port', () => {
     expect(ran).not.toContain('--cache');
   });
 
+  test('runs a check in its folder for at most its timeout, and calls a check stopped at that limit timed out', async () => {
+    const { context, asked } = contextWith({
+      run: async () => {
+        await Bun.sleep(1100);
+        return 1;
+      },
+    });
+    const scoped = { ...check, timeoutSeconds: 1, cwd: 'web' };
+    const exit = await checksOf(context)(slot)(scoped, signal);
+    const ran = asked.log.find((line) => line.startsWith('run ')) ?? '';
+    expect(ran.endsWith(` 1024 1 -- /bin/sh -c cd 'web' && bun test`)).toBe(true);
+    expect(exit).toMatchObject({ ok: true, value: { exitCode: 1, timedOut: true } });
+  });
+
   test("answers a check's own exit code", async () => {
     const { context } = contextWith({ run: async () => 3 });
     expect(await checksOf(context)(slot)(check, signal)).toEqual({

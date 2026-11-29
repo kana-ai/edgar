@@ -19,6 +19,7 @@ export const VerifyOutput = z.union([
           verdict: z.enum(['passed', 'failed', 'pending', 'unavailable']),
           exitCode: z.int().nullable(),
           failsOnBase: z.literal(true).optional(),
+          advisory: z.literal(true).optional(),
           seconds: z.int().nonnegative().optional(),
         }),
       ),
@@ -44,6 +45,9 @@ const errorLimit = 20_000;
 
 /** What the run page says of a failed check that fails the same way on the base commit, so it does not block the change. */
 const baseNote = 'It fails the same way on the base commit, so it does not block this change.';
+
+/** What the run page says of a failed check the project marks not required. */
+const advisoryNote = 'The project marks this check advisory, so it does not block this change.';
 
 /** The part of a step's input that holds the checks its project lists, as the workflow froze them. */
 const ListedChecks = z.object({
@@ -76,6 +80,7 @@ function verdictsOf(output: z.output<typeof VerifyOutput>): OutputOf<'runsChecks
       name: check.name.slice(0, 200),
       durationSeconds: check.seconds ?? 0,
       ...(check.failsOnBase === true ? { error: baseNote } : {}),
+      ...(check.advisory === true ? { error: advisoryNote } : {}),
     },
   }));
   return {
