@@ -22,6 +22,18 @@ describe('parseConfiguration', () => {
     });
   });
 
+  test('takes the public address without its trailing slash, and refuses plain http off loopback', () => {
+    expect(parseConfiguration({ EDGAR_PUBLIC_URL: 'https://edgar.example.com/' })).toMatchObject({
+      ok: true,
+      value: { publicAddress: 'https://edgar.example.com' },
+    });
+    expect(parseConfiguration({})).toMatchObject({ ok: true, value: { publicAddress: undefined } });
+    expect(parseConfiguration({ EDGAR_PUBLIC_URL: 'http://edgar.example.com' })).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_configuration_invalid' }],
+    });
+  });
+
   test('refuses a port that is not a port and a host that is not an address', () => {
     expect(parseConfiguration({ EDGAR_PORT: '99999', EDGAR_HOST: 'not a host' })).toMatchObject({
       ok: false,

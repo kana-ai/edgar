@@ -136,12 +136,14 @@ export interface CardPorts {
   ) => Promise<Result<undefined, { readonly reason: string }>>;
   /** The mounted evidence providers by mount id, asked once the checks passed and before the pull request opens. */
   readonly evidence: ReadonlyMap<string, EvidenceProvider>;
-  /** Writes one provider's files to the run's folder, in a folder of that mount's own, replacing what an earlier try wrote there. */
+  /** Writes one provider's files to the run's folder, in a folder of that mount's own, replacing what an earlier try wrote there, and gives each image among them a public name, returned by file name. */
   readonly keep: (
     context: StepContext,
     mount: string,
     files: RunEvidence['files'],
-  ) => Promise<Result<undefined, Problem>>;
+  ) => Promise<Result<Readonly<Record<string, string>>, Problem>>;
+  /** The address the server's public image route is reached at, with no trailing slash, or null when it is not set, so the body links no image. */
+  readonly publicAddress: string | null;
   readonly now: () => Date;
 }
 
