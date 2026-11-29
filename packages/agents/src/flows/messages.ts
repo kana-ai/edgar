@@ -221,8 +221,8 @@ export function blockedQuestion(
 ): string {
   const opening =
     attempts === undefined
-      ? 'I hit the same problem twice in a row.'
-      : `My change was refused ${attempts} times, as many attempts as this workspace allows.`;
+      ? 'My change failed the same way twice in a row.'
+      : `I tried ${attempts} times, the most this workspace allows, and my change still fails.`;
   let text = `${opening} ${sentence(clip(refusal, 140))} Should I try one more round, or stop?`;
   const answer = `\n\n${answerWhere}`;
   for (const output of outputs) {
@@ -240,11 +240,11 @@ export function blockedQuestion(
  * @returns The question, with where to answer.
  */
 export function unreviewedQuestion(reason: string): string {
-  return `I could not review my change, so no one has checked it yet: ${sentence(clip(reason, 160))} One more round reviews it again. ${parkChoice} ${answerWhere}`;
+  return `I couldn't review my change, so nobody has checked it yet. ${sentence(clip(reason, 160))} Another round would review it again. ${parkChoice} ${answerWhere}`;
 }
 
 /** The question a change parks on when no check ran on it: the project lists no checks and the repository has no CI. */
-export const uncheckedQuestion = `No check ran on my change: the project lists no checks and the repository has no CI, so nothing shows that it works, and I don't open a pull request on that. Should I try one more round, or stop? ${answerWhere}`;
+export const uncheckedQuestion = `No check ran on my change. This project lists no checks and the repository has no CI, so nothing proves the change works, and I won't open a pull request without that. Should I try one more round, or stop? ${answerWhere}`;
 
 /**
  * The question a fixer's refusal parks the review loop with.
@@ -252,7 +252,7 @@ export const uncheckedQuestion = `No check ran on my change: the project lists n
  * @returns The question, with where to answer.
  */
 export function refusedQuestion(reason: string): string {
-  return `I could not fix the review findings: ${sentence(clip(reason, 120))} ${parkChoice} ${answerWhere}`;
+  return `I couldn't fix what the review found. ${sentence(clip(reason, 120))} ${parkChoice} ${answerWhere}`;
 }
 
 /**
@@ -283,7 +283,7 @@ export type NoticeItem = Pick<RunInput['item'], 'upstreamId' | 'key' | 'url' | '
  * @returns The question, with where to answer.
  */
 export function holdQuestion(riskReason: string): string {
-  return `I checked my change before opening a pull request, and a person should decide first: ${sentence(clip(riskReason, 160))} Should I open the pull request anyway, or stop? ${answerWhere}`;
+  return `Before opening a pull request, I found a risk a person should judge. ${sentence(clip(riskReason, 160))} Should I open the pull request anyway, or stop? ${answerWhere}`;
 }
 
 /**
