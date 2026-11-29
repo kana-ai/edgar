@@ -98,19 +98,20 @@ async function runOne(
   if (signal.aborted) return { ...base, verdict: 'pending' };
   const exit = await runCheck(check, signal);
   if (!exit.ok) return { ...base, verdict: 'unavailable', problem: exit.error };
-  if (exit.value.exitCode !== 0 && !exit.value.timedOut && commandMissing(check, exit.value)) {
+  const { exitCode, seconds } = exit.value;
+  const timed = seconds === undefined ? {} : { seconds };
+  if (exitCode !== 0 && !exit.value.timedOut && commandMissing(check, exit.value)) {
     const missing = problem(errors, 'error_check_command_missing', { check: check.name });
-    return { ...base, verdict: 'unavailable', exitCode: exit.value.exitCode, problem: missing };
+    return { ...base, verdict: 'unavailable', exitCode, problem: missing, ...timed };
   }
   const verdict = verdictOf(exit.value);
   const output = verdict === 'failed' ? exit.value.output : undefined;
-  const { seconds } = exit.value;
   return {
     ...base,
     verdict,
-    exitCode: exit.value.exitCode,
+    exitCode,
     ...(output === undefined ? {} : { output }),
-    ...(seconds === undefined ? {} : { seconds }),
+    ...timed,
     ...(check.required === false && verdict !== 'passed' ? { advisory: true } : {}),
   };
 }
