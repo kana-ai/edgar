@@ -183,11 +183,11 @@ export function teamOnly(state: {
 }
 
 /**
- * The first step: owes the "seen" reaction before any model runs, and reads the project.
+ * The first step: owes the "seen" reaction before any model runs, and reads the project and its other open cards Edgar has runs for.
  * @param ports The ports.
  * @param context The step's context, whose transaction the owed write joins.
  * @param input The run input.
- * @returns The run input and the project.
+ * @returns The run input, the project and the other cards.
  */
 export async function seen(
   ports: CardPorts,
@@ -203,7 +203,7 @@ export async function seen(
         : operationId(`${context.runId}:seen${card.suffix}`, 0);
     await ports.owe(context, seenWrite(card.target, operation, ports.now()));
   }
-  return ok({ input, project: project.value });
+  return ok({ input, project: project.value, others: [...(await ports.others(context))] });
 }
 
 /**
@@ -446,10 +446,10 @@ export async function implemented(
     return ok(new Jump('checked', refused({ ...state, work }, found)));
   }
   const reason = named.replan;
-  const { input, project, plan, slot, asked, instructions } = state;
+  const { input, project, others, plan, slot, asked, instructions } = state;
   if (state.replan === null) {
     const replan = { reason, previous: plan.summary, slot, asked, instructions };
-    return ok(new Jump('plan', { input, project, reason: state.reason, replan }));
+    return ok(new Jump('plan', { input, project, others, reason: state.reason, replan }));
   }
   const found = problem(errors, 'error_plan_rejected', { reason });
   return ok(await halted(ports, context, state, planRejectedText(reason), found));
