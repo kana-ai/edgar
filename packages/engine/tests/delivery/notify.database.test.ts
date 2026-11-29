@@ -12,7 +12,7 @@ import { transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { drain } from '../../src/delivery/drain';
 import { deliverNotice, enqueueNotice, type QueuedNotice } from '../../src/delivery/notify';
-import { outboxLane } from '../../src/delivery/outbox';
+import { enqueue, outboxLane } from '../../src/delivery/outbox';
 import { errors } from '../../src/error';
 import { tokenHash, newLeaseToken } from '../../src/store/leases';
 import { release, seedProject, seedRun } from '../seed';
@@ -41,6 +41,25 @@ const question: QueuedNotice = {
   card: { id: 'card-1', url: undefined, title: 'Fix the login', source: undefined },
   question: 'Should the old sessions stay valid?',
 };
+
+/**
+ * A failure of the notifier's post.
+ * @param retry Whether a later attempt may succeed.
+ * @returns The failure.
+ */
+function failure(retry: ProviderError['retry']): ProviderError {
+  return {
+    ...problem(errors, 'error_notice_invalid', { row: 'fake' }),
+    kind: 'unavailable',
+    retry,
+    progress: 'refused',
+    provider: 'fake',
+    operation: 'post',
+    vendorCode: undefined,
+    target: undefined,
+    cause: undefined,
+  };
+}
 
 /** A fake notifier: what it posted, by operation id, and the thread each post opened. */
 function fakeNotifier(failure?: ProviderError) {
@@ -236,17 +255,6 @@ describe('the notifier subscriber', () => {
   });
 
   test('retries a temporary failure and gives up on a permanent one at once', async () => {
-    const failure = (retry: ProviderError['retry']): ProviderError => ({
-      ...problem(errors, 'error_notice_invalid', { row: 'fake' }),
-      kind: 'unavailable',
-      retry,
-      progress: 'refused',
-      provider: 'fake',
-      operation: 'post',
-      vendorCode: undefined,
-      target: undefined,
-      cause: undefined,
-    });
     await queue([['question-1', question]]);
     await drainNotices(fakeNotifier(failure('temporary')).notifier);
     const retried = await rows();
@@ -254,5 +262,33 @@ describe('the notifier subscriber', () => {
     await drainNotices(fakeNotifier(failure('permanent')).notifier);
     expect(retried.map((row) => [row.status, row.attempts])).toEqual([['pending', 1]]);
     expect((await rows()).map((row) => [row.status, row.attempts])).toEqual([['dead', 2]]);
+  });
+
+  test('keeps retrying a notice past three temporary failures, while a row queued with three attempts still stops at three', async () => {
+    const run = await queue([['question-1', question]]);
+    await transaction(database(), async (open) => {
+      await enqueue(open, {
+        subscriber: 'notifier',
+        runId: null,
+        dedupeKey: 'queued-before',
+        payload: { kind: 'question', card: { title: 'Fix the login' }, question: 'Queued before?' },
+        maxAttempts: 3,
+      });
+      return ok(undefined);
+    });
+    const failing = fakeNotifier(failure('temporary')).notifier;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await database().updateTable('outbox').set({ ready_at: new Date() }).execute();
+      await drainNotices(failing);
+    }
+    const kept = await database()
+      .selectFrom('outbox')
+      .select(['run_id', 'status', 'attempts', 'max_attempts'])
+      .orderBy('id')
+      .execute();
+    expect(kept).toEqual([
+      { run_id: run, status: 'pending', attempts: 3, max_attempts: 10 },
+      { run_id: null, status: 'dead', attempts: 3, max_attempts: 3 },
+    ]);
   });
 });

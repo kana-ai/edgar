@@ -93,6 +93,7 @@ function textOf(
       url: rider.url,
     })),
     largeDiffLines,
+    notes: state.work.notes,
   });
 }
 
@@ -237,7 +238,7 @@ export async function pushFound(
 }
 
 /**
- * Commits the recorded paths on the run's branch with the base as the expected head; a branch that moved is a conflict that ends the run.
+ * Commits the recorded paths on the run's branch with the base as the expected head, under the implementer's commit message or else the pull request's title; a branch that moved is a conflict that ends the run.
  * @param ports The ports.
  * @param state The branched state.
  * @param signal Stops the call.
@@ -249,7 +250,7 @@ export async function committed(
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Committed>, CallFailure>> {
   const { title } = textOf(state, ports.limits.largeDiffLines);
-  const head = await pushed(ports, state, title, signal);
+  const head = await pushed(ports, state, state.work.commitMessage ?? title, signal);
   return head.ok ? ok({ ...state, head: head.value }) : head;
 }
 

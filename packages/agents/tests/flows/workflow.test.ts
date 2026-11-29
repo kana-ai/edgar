@@ -529,6 +529,20 @@ describe('cardToPr', () => {
     },
   );
 
+  test('a fenced triage decline still has its commit checked, and a commit not on the default branch works the card', async () => {
+    const state = world();
+    const reply = JSON.stringify({
+      decision: 'nothing',
+      reason: 'Already fixed',
+      facts: [{ kind: 'commit', repository: 'octo/example', sha: 'e'.repeat(40) }],
+    });
+    state.replies.triage = `\`\`\`json\n${reply}\n\`\`\``;
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached.slice(0, 5)).toEqual(['seen', 'triage', 'confirmed', 'triaged', 'plan']);
+    expect(state.prompts[1]).toContain('eeeeeeeeeeee is not on main');
+  });
+
   test.each([
     'I think this is a no-op.',
     JSON.stringify({ decision: 'decline', reason: 'r', facts: [] }),
@@ -1287,6 +1301,50 @@ describe('review loop', () => {
     await drive(flow(state), state, team);
     expect(state.stored.get('branch')).toMatchObject({
       rounds: [{ dropped: [{ reason: 'The bouncer did not reproduce it.' }] }],
+    });
+  });
+});
+
+describe('implementer accounting', () => {
+  const unfinished = JSON.stringify({
+    test: { name: 'button', run: 'bun test tests/button.test.ts' },
+    notDone: ['guard the Enter key'],
+  });
+
+  test('work left undone goes back to the implementer, and the finished reply commits under its own message with its notes in the pull request', async () => {
+    const state = world();
+    state.replies.implement = unfinished;
+    state.effects.implement = [
+      () => undefined,
+      (next) => {
+        next.replies.implement = JSON.stringify({
+          test: { name: 'button', run: 'bun test tests/button.test.ts' },
+          notDone: [],
+          commitMessage: 'Submit the form once per click',
+          notes: 'The Enter key now goes through the same guard.',
+        });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached).toContain('checked');
+    expect(state.prompts.find((prompt) => prompt.includes('guard the Enter key'))).toContain(
+      'Your last attempt was refused',
+    );
+    expect(state.commits[0]?.message).toBe('Submit the form once per click');
+    expect(state.drafts[0]?.body).toContain(
+      '## Notes from the implementer\nThe Enter key now goes through the same guard.',
+    );
+  });
+
+  test('the same work left undone twice parks on a person instead of trying again', async () => {
+    const state = world();
+    state.replies.implement = unfinished;
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('blocked');
+    expect(state.commits).toEqual([]);
+    expect(state.stored.get('blocked')).toMatchObject({
+      failures: [{ code: 'error_work_unfinished' }, { code: 'error_work_unfinished' }],
     });
   });
 });
