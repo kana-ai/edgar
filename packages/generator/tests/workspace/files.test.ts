@@ -453,3 +453,28 @@ describe('the agents a fresh workspace holds', () => {
     });
   });
 });
+
+describe('a preset project with log investigations and releases', () => {
+  test('writes [[investigate]] and [releases] into a project file that loads with the same values', () => {
+    const text = [
+      '[workspace]\nname = "team"\nextensions = ["github", "linear", "google-cloud-logging"]',
+      '[options.google-cloud-logging]\nprojectId = "demo-project"',
+      '[[projects]]\nname = "api"\nrepositories = ["https://github.com/example/api"]',
+      '[[projects.investigate]]\nsource = "google-cloud-logging"\ntracker = "linear"\nevery_minutes = 60',
+      '[projects.releases]\nmount = "github"\nservice = "api"\n',
+    ].join('\n');
+    const preset = parsePresetFile('team.toml', text);
+    const project = (preset.ok ? workspaceFiles(preset.value) : []).find(
+      (generated) => generated.path === 'projects/api/edgar.toml',
+    );
+    expect(
+      parseTomlFile('projects/api/edgar.toml', project?.content ?? '', ProjectFile),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        investigate: [{ source: 'google-cloud-logging', tracker: 'linear', every_minutes: 60 }],
+        releases: { mount: 'github', service: 'api', environment: 'production', wait_days: 14 },
+      },
+    });
+  });
+});
