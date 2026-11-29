@@ -21,6 +21,7 @@ export interface CredentialStore {
     host: string,
     send: Authorized,
     requestKey?: string,
+    model?: string,
   ) => Promise<Result<Response, Problem>>;
   readonly secrets: () => readonly string[];
   readonly toJSON: () => string;
