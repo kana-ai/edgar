@@ -135,6 +135,21 @@ describe('commit', () => {
     expect(sent.map((each) => new URL(each.url).pathname)).not.toContain('/graphql');
   });
 
+  test('sends a merge commit through the Git Data API whatever its size, since createCommitOnBranch gives a commit one parent', async () => {
+    const { context, sent } = contextWith([
+      await fixture('forge/commit/base'),
+      await fixture('forge/commit/blob'),
+      await fixture('forge/commit/tree'),
+      await fixture('forge/commit/commit'),
+      await fixture('forge/commit/updated'),
+    ]);
+    const merge = '9fb037999f264ba9a7fc6274d15fa3ae2ab98312';
+    const files = [{ path: 'README.md', contents: new TextEncoder().encode('Hello.\n') }];
+    expect(await commit(context, { ...request, files, merge }, signal)).toMatchObject({ ok: true });
+    expect(sent.map((each) => new URL(each.url).pathname)).not.toContain('/graphql');
+    expect(sent[3]?.body).toMatchObject({ parents: [expectedHead, merge] });
+  });
+
   test('refuses a bad branch name without a request', async () => {
     const { context, sent } = contextWith([]);
     expect(await commit(context, { ...request, branch: 'a..b' }, signal)).toMatchObject({

@@ -88,6 +88,9 @@ export interface World {
     readonly mergeCommit?: string;
   };
   heard: unknown;
+  pulls: unknown[];
+  conflicts: readonly string[];
+  readonly contents: Map<string, string>;
   onBase: CheckExit;
   baseline: CheckExit;
   verifyExit: CheckExit;
@@ -173,6 +176,9 @@ export function world(): World {
       }),
     },
     closed: { number: 7, state: 'merged', url: pullUrl },
+    pulls: [],
+    conflicts: [],
+    contents: new Map(),
     heard: {
       outcome: 'live',
       environment: 'production',
@@ -359,8 +365,13 @@ export function ports(state: World): CardPorts {
       state.log.push('base:check');
       return ok(state.baseline);
     },
+    merge: async (_context, _repository, commits) => {
+      state.log.push(`merge:${commits.head}:${commits.base}`);
+      return ok({ path: `/slots/${run}`, conflicts: state.conflicts });
+    },
     tree: async () => ok(state.tree),
-    read: async (_slot, path) => ok(new TextEncoder().encode(`contents of ${path}`)),
+    read: async (_slot, path) =>
+      ok(new TextEncoder().encode(state.contents.get(path) ?? `contents of ${path}`)),
     scan: async () => {
       state.log.push('scan');
       return state.scan;
@@ -380,7 +391,7 @@ export interface Driven {
 }
 
 /**
- * Runs one step the way the engine would; a later is answered by running the call again.
+ * Runs one step the way the engine would; a later is answered by running the call again, and an agent or wait step first applies the next effect the test set for it.
  * @param state The world.
  * @param step The step.
  * @param input The parsed input.
@@ -411,8 +422,9 @@ async function runStep(
       state.prompts.push(step.task(input).prompt);
       return ok({ text: state.replies[step.name] ?? '' });
     case 'wait':
+      state.effects[step.name]?.shift()?.(state);
       if (step.on === 'person') return ok(state.answers.shift());
-      return ok(step.signal === deploySignal ? state.heard : state.closed);
+      return ok(step.signal === deploySignal ? state.heard : (state.pulls.shift() ?? state.closed));
     default:
       step satisfies never;
       throw new Error('unreachable');

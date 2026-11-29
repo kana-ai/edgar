@@ -21,6 +21,7 @@ import {
   Branched,
   Committed,
   Drafted,
+  noCatchUp,
   stop,
   type Halt,
   type ProjectFacts,
@@ -173,6 +174,8 @@ export interface PushTarget {
   readonly onto?: string;
   /** The protected paths a person was shown at the question before the pull request and let through; a push refuses every other protected path it touches. */
   readonly cleared?: readonly string[];
+  /** The base commit a merge commit merges into the branch, its second parent; the checkout's commit is that base then, so the files are the change against it. */
+  readonly merge?: string;
 }
 
 /**
@@ -239,6 +242,7 @@ export async function pushed(
       message,
       files: files.value,
       signOff: target.project.signOff,
+      ...(target.merge === undefined ? {} : { merge: target.merge }),
     },
     signal,
   );
@@ -340,21 +344,38 @@ function repushedTo(
 }
 
 /**
- * Pushes the CI fixer's change onto the pull request's head, after the credential scan; a fix the checks refused passes on, for the CI stage to send back to the fixer. Only the protected paths a person cleared go through, since the push commits the whole change again; the session guard keeps the fixer off them, and a further edit of a cleared path is not asked about again.
+ * Says why a push was refused, in the problem's words when it has them.
+ * @param failure The refusal.
+ * @returns The reason.
+ */
+function refusalOf(failure: CallFailure): string {
+  const said = 'message' in failure ? failure.message : undefined;
+  return typeof said === 'string' ? said : `The forge refused the push (${failure.kind}).`;
+}
+
+/**
+ * Pushes the CI fixer's change onto the pull request's head, after the credential scan; a fix the checks refused passes on, for the CI stage to send back to the fixer. Only the protected paths a person cleared go through, since the push commits the whole change again; the session guard keeps the fixer off them, and a further edit of a cleared path is not asked about again. During a catch-up the push is a merge commit whose second parent is the base it merged, and a refusal that will not pass is kept as the catch-up's failure, which a failed check or a conflict left behind skips.
  * @param ports The ports.
- * @param state The drafted state after the checks ran on the fix.
+ * @param state The drafted state after the checks ran on the fix or the merge.
  * @param signal Stops the call.
- * @returns The state with the new head and fresh CI progress, or the failure.
+ * @returns The state with the new head and fresh CI progress, the state with the catch-up's failure, or the failure.
  */
 export async function repushed(
   ports: CardPorts,
   state: z.infer<typeof Drafted>,
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Drafted>, CallFailure>> {
-  if (state.ci.failing !== null) return ok(state);
+  const { catchUp } = state;
+  if (state.ci.failing !== null || catchUp.failure !== null) return ok(state);
   const cleared = touchedProtected(state);
-  const head = await pushed(ports, { ...state, onto: state.head, cleared }, repairMessage, signal);
-  return head.ok ? ok(repushedTo(ports, state, head.value)) : head;
+  const merge = catchUp.merging === null ? {} : { merge: catchUp.merging };
+  const message =
+    catchUp.merging === null ? repairMessage : `Merge branch '${state.project.defaultBranch}'`;
+  const target = { ...state, onto: state.head, cleared, ...merge };
+  const head = await pushed(ports, target, message, signal);
+  if (head.ok) return ok(repushedTo(ports, state, head.value));
+  if (catchUp.merging === null || head.error.retry !== 'permanent') return head;
+  return ok({ ...state, catchUp: { ...catchUp, failure: refusalOf(head.error) } });
 }
 
 /**
@@ -480,7 +501,7 @@ export async function drafted(
   const pull = { number: opened.value.number, url: opened.value.url };
   const tagged = await labeled(forge.value, state.project, pull.number, signal);
   if (!tagged.ok) return tagged;
-  return ok({ ...state, pull, ci: fresh(ports), repairs: 0 });
+  return ok({ ...state, pull, ci: fresh(ports), repairs: 0, catchUp: noCatchUp });
 }
 
 /**
@@ -513,5 +534,6 @@ export async function draftFound(
     pull: { number: found.value.number, url: found.value.url },
     ci: fresh(ports),
     repairs: 0,
+    catchUp: noCatchUp,
   });
 }

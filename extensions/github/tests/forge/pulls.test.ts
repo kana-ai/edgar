@@ -28,6 +28,7 @@ const draft = {
   headSha: '7638417db6d59f3c431d3e1f261cc637155684cd',
   draft: true,
   state: 'open',
+  mergeable: 'unknown',
 } as const;
 
 describe('pull', () => {
@@ -56,6 +57,26 @@ describe('pull', () => {
       const read = await pull(context, 'octo/example', 43, signal);
       expect(read.ok && 'mergeCommit' in read.value).toBe(false);
     }
+  });
+
+  test('reads the mergeable fields: a dirty pull request conflicts, a clean one merges, and null is unknown, never a conflict', async () => {
+    const conflicting = contextWith([await fixture('forge/pulls/conflicting')]).context;
+    const computing = contextWith([await fixture('forge/pulls/open')]).context;
+    const found = await captured('forge/pulls/open');
+    const body = { ...z.record(z.string(), z.unknown()).parse(found.body), mergeable: true };
+    const clean = contextWith([answer(200, { ...body, mergeable_state: 'clean' })]).context;
+    expect(await pull(conflicting, 'octo/example', 46, signal)).toMatchObject({
+      ok: true,
+      value: { state: 'open', mergeable: 'conflicting' },
+    });
+    expect(await pull(computing, 'octo/example', 43, signal)).toMatchObject({
+      ok: true,
+      value: { state: 'open', mergeable: 'unknown' },
+    });
+    expect(await pull(clean, 'octo/example', 43, signal)).toMatchObject({
+      ok: true,
+      value: { mergeable: 'mergeable' },
+    });
   });
 
   test('maps a missing pull request to a permanent not found', async () => {

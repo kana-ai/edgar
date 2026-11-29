@@ -1,9 +1,16 @@
-import { ok, runId, type Forge, type RepositoryName, type Result } from '@edgar/core';
-import { transaction, type Database, type DatabaseFailure } from '@edgar/database';
+import {
+  ok,
+  runId,
+  type Forge,
+  type PullRequest,
+  type RepositoryName,
+  type Result,
+} from '@edgar/core';
+import { transaction, type Database, type DatabaseFailure, type JsonValue } from '@edgar/database';
 import { z } from 'zod';
 import { sendSignal } from '../store/signals';
 
-/** The signal a run waits on until a person merges or closes its pull request. */
+/** The signal a run waits on until a person merges or closes its pull request, or the pull request conflicts with its base. */
 export const pullSignal = 'pull.closed';
 
 const repositoryPattern = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[A-Za-z0-9_.-]{1,100}$/;
@@ -17,7 +24,7 @@ export const PullWatch = z.strictObject({
   number: z.int().min(1),
 });
 
-/** What one watch pass did: pull requests read, runs signalled, and reads or sends that failed. */
+/** What one watch pass did: pull requests read, runs signalled on a merge, a close or a conflict, and reads or sends that failed. */
 export interface PullTally {
   readonly checked: number;
   readonly closed: number;
@@ -61,11 +68,38 @@ export function waitingRuns(database: Database, signal: string, limit: number) {
 }
 
 /**
- * Reads one watched pull request and signals its run once the forge says it was merged or closed.
+ * What the forge's word on a watched pull request tells its run: merged or closed ends the wait; an open one that conflicts with its base wakes it to catch up, once per head; an open one that merges, or whose mergeable state is unknown, as while the forge works it out, waits for the next pass.
+ * @param pull The pull request as the forge reports it.
+ * @returns The signal's dedupe key and payload, or undefined while the run keeps waiting.
+ */
+export function wordOf(
+  pull: PullRequest,
+): { readonly dedupeKey: string; readonly payload: JsonValue } | undefined {
+  const { number, state, url } = pull;
+  if (state === 'open')
+    return pull.mergeable === 'conflicting'
+      ? {
+          dedupeKey: `${number}:conflicting:${pull.headSha}`,
+          payload: { number, state: 'conflicting', url, head: pull.headSha },
+        }
+      : undefined;
+  return {
+    dedupeKey: `${number}:${state}`,
+    payload: {
+      number,
+      state,
+      url,
+      ...(pull.mergeCommit === undefined ? {} : { mergeCommit: pull.mergeCommit }),
+    },
+  };
+}
+
+/**
+ * Reads one watched pull request and signals its run once the forge says it was merged, closed or conflicts with its base.
  * @param database The typed database.
  * @param row The waiting run and its step input.
  * @param options The forges, release and stop signal.
- * @returns 'open' while it stays open, 'closed' once signalled, 'failed' when the input, the read or the send failed.
+ * @returns 'open' while it keeps waiting, 'closed' once signalled, 'failed' when the input, the read or the send failed.
  */
 async function watchOne(
   database: Database,
@@ -77,19 +111,13 @@ async function watchOne(
   if (!watch.success || forge === undefined) return 'failed';
   const pull = await forge.pull(watch.data.repository, watch.data.number, options.signal);
   if (!pull.ok) return 'failed';
-  if (pull.value.state === 'open') return 'open';
-  const { number, state } = pull.value;
+  const word = wordOf(pull.value);
+  if (word === undefined) return 'open';
   const sent = await transaction(database, (open) =>
     sendSignal(open, {
       runId: runId.parse(row.runId),
       name: pullSignal,
-      dedupeKey: `${number}:${state}`,
-      payload: {
-        number,
-        state,
-        url: pull.value.url,
-        ...(pull.value.mergeCommit === undefined ? {} : { mergeCommit: pull.value.mergeCommit }),
-      },
+      ...word,
       sender: { kind: 'engine', id: 'pulls' },
       release: options.release,
     }),
@@ -98,7 +126,7 @@ async function watchOne(
 }
 
 /**
- * One watch pass: each run waiting on `pull.closed` gets the forge's word on its pull request; merged or closed sends the signal once, so the run goes on and decides.
+ * One watch pass: each run waiting on `pull.closed` gets the forge's word on its pull request; merged, closed or a conflict sends the signal once, so the run goes on and decides.
  * @param database The typed database.
  * @param options The forges, release, stop signal and pass size.
  * @returns The tally, or the database failure of the read.

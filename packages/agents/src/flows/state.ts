@@ -107,7 +107,7 @@ export const Seen = z.strictObject({
 export const slotFacts = z.strictObject({ path: z.string().min(1), base: commitId });
 
 /** Which person wait each question so far was for, oldest first, so a repeat of a wait's question goes under the first one's notice. */
-const asked = z.array(z.enum(['blocked', 'park', 'hold', 'ci-park']));
+const asked = z.array(z.enum(['blocked', 'park', 'hold', 'ci-park', 'catch-up-park']));
 
 /** The instructions people gave with their answers, oldest first, for every later round; a state stored before they existed reads as none. */
 const instructions = z.array(z.string()).default([]);
@@ -306,11 +306,26 @@ const CiProgress = z.strictObject({
     .default(null),
 });
 
-/** After the draft pull request was opened, with the CI stage's progress and the fixes pushed for real CI failures, none for a state drafted before repairs. */
+/** No catch-up begun or failed, and none under way. */
+export const noCatchUp = { count: 0, failures: 0, merging: null, conflicts: [], failure: null };
+
+/** The catch-ups of a pull request that conflicted with its base: how many began and failed, and for the one under way the base commit it merges, the paths git could not merge, and why it failed, if it did; a state drafted before catch-ups has none. */
+const CatchUp = z
+  .strictObject({
+    count: z.int().min(0),
+    failures: z.int().min(0),
+    merging: commitId.nullable(),
+    conflicts: z.array(z.string().min(1)).max(1000),
+    failure: z.string().max(2000).nullable(),
+  })
+  .default(noCatchUp);
+
+/** After the draft pull request was opened, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, and its catch-ups with the base. */
 export const Drafted = Committed.extend({
   pull: z.strictObject({ number: z.int().min(1), url: z.string() }),
   ci: CiProgress,
   repairs: z.int().min(0).default(0),
+  catchUp: CatchUp,
 });
 
 /** A person's instruction for the next round, given beside an option or alone. */
@@ -370,6 +385,14 @@ export const PullClosed = z.object({
     .string()
     .regex(/^[0-9a-f]{40}$/)
     .optional(),
+});
+
+/** What the merge wait ends with when the pull request conflicts with its base: its number, link and the head the forge read. */
+export const PullConflict = z.strictObject({
+  number: z.int(),
+  state: z.literal('conflicting'),
+  url: z.string(),
+  head: commitId,
 });
 
 const errorKinds = [

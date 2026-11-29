@@ -52,6 +52,7 @@ export {
 } from './flows/evidence';
 export type {
   CardPorts,
+  MergeFacts,
   PullPace,
   RunLimits,
   SlotFacts,

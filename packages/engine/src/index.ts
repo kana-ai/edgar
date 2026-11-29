@@ -95,6 +95,7 @@ export {
   type OwedWrite,
   type ResentWrite,
 } from './delivery/owed';
+export { adoptable, type RecordedRun, type RecordedStep } from './scheduler/adopt';
 export { reap, type ReapOptions } from './scheduler/reaper';
 export {
   notifyWake,

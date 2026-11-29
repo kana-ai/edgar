@@ -386,6 +386,18 @@ const cardAgents: readonly CardAgent[] = [
     instructions: 'Stay inside the plan paths, and run the project checks before you finish.',
   },
   {
+    name: 'merger',
+    title: 'Merger',
+    description:
+      "Resolves the conflicts git leaves when it merges the base branch into Edgar's open pull request.",
+    runtime: 'claude-code',
+    model: 'opus',
+    effort: 'high',
+    tools: editing,
+    instructions:
+      "Resolve each conflict so the result keeps what both sides meant: the base branch's change and the pull request's. Remove every conflict marker and change nothing else. When both cannot hold, refuse with the reason instead of guessing.",
+  },
+  {
     name: 'verifier',
     title: 'Verifier',
     description:

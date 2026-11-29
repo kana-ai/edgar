@@ -1,5 +1,13 @@
 import { callKey, err, ok, operationId, type ProviderError } from '@edgar/core';
-import { DeployWatch, deploySignal, PullWatch, pullSignal, type Workflow } from '@edgar/engine';
+import {
+  adoptable,
+  DeployWatch,
+  deploySignal,
+  PullWatch,
+  pullSignal,
+  type RecordedStep,
+  type Workflow,
+} from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { questionComment } from '../../src/flows/messages';
 import { Seen } from '../../src/flows/state';
@@ -119,6 +127,12 @@ const loopOnly = new Set([
   'ci-again',
   'ci-park',
   'ci-answered',
+  'catch-up-merge',
+  'catch-up-merged',
+  'catch-up',
+  'caught-up',
+  'catch-up-park',
+  'catch-up-answered',
 ]);
 
 /** The steps only a project that names its releases reaches, or turns analysis on. */
@@ -1056,6 +1070,7 @@ describe('who may push', () => {
       ['base', checksSeconds],
       ['verify', checksSeconds],
       ['ci-verify', checksSeconds],
+      ['catch-up-merge', checksSeconds],
     ]);
     expect(checksSeconds).toBe(4 * 3600);
   });
@@ -1080,6 +1095,7 @@ describe('who may push', () => {
       'idempotent',
       'lookup',
       'idempotent',
+      'idempotent',
     ]);
     const agents = workflow.steps.filter((step) => step.kind === 'agent');
     expect(agents.map((step) => (step.kind === 'agent' ? step.agent : undefined))).toEqual([
@@ -1092,6 +1108,7 @@ describe('who may push', () => {
       cardAgents.fix,
       cardAgents.verify,
       cardAgents.fix,
+      cardAgents.catchUp,
     ]);
     for (const step of agents) {
       const input = state.stored.get(step.name);
@@ -2243,6 +2260,206 @@ describe('the merge wait', () => {
   test("outlives the run's deadline, so a pull request open for days still takes a team member's revisions", () => {
     const merge = flow(world()).steps.find((step) => step.name === 'merge');
     expect(merge?.kind === 'wait' && merge.outlivesDeadline === true).toBe(true);
+  });
+});
+
+/** The base branch's head once another pull request merged first. */
+const moved = 'c'.repeat(40);
+
+/** The steps a catch-up adds; a run recorded before them has none. */
+const catchUpSteps = new Set([
+  'catch-up-merge',
+  'catch-up-merged',
+  'catch-up',
+  'caught-up',
+  'catch-up-park',
+  'catch-up-answered',
+]);
+
+/** The merger's reply when it resolved the conflicts. */
+const resolved = JSON.stringify({ resolved: 'Kept the new handler and the renamed import.' });
+
+/**
+ * Builds a world whose pull request conflicts once the run waits for the merge, since main moved on.
+ * @param conflicts The paths git cannot merge.
+ * @returns The world.
+ */
+function behind(conflicts: readonly string[]): World {
+  const state = world();
+  state.pulls = [{ number: 7, state: 'conflicting', url: pullUrl, head: made }];
+  state.conflicts = conflicts;
+  state.replies['catch-up'] = resolved;
+  state.effects.merge = [
+    (next) => {
+      next.heads.set('main', moved);
+    },
+  ];
+  return state;
+}
+
+/**
+ * Lists the steps a run reached from the first merge wait on.
+ * @param reached The steps reached.
+ * @returns The steps from the merge wait.
+ */
+function fromMerge(reached: readonly string[]): readonly string[] {
+  return reached.slice(reached.indexOf('merge'));
+}
+
+/** The steps from CI to the merge, after a catch-up pushed its merge commit. */
+const backToMerge = [
+  'ci-verify',
+  'ci-push',
+  'ci-again',
+  'ci-1',
+  'ci-2',
+  'ci-3',
+  'ci-next',
+  'ready',
+  'watch',
+  'merge',
+  'merged',
+  'ended',
+];
+
+/** A forge that refuses the merge commit, as a protected branch would. */
+const refusedPush: ProviderError = {
+  ...unreadable,
+  code: 'error_github_conflict',
+  kind: 'conflict',
+  operation: 'commits.create',
+};
+
+/** The merger's reply when it cannot resolve the conflicts. */
+const refusal = JSON.stringify({ refusal: 'Both sides rewrote the handler.' });
+
+/** Each way a catch-up fails: its name, how the world is set up for it, and the merger's reply. */
+const failedCatchUps: readonly (readonly [string, (state: World) => void, string])[] = [
+  ['the merger cannot resolve it', () => undefined, refusal],
+  [
+    'conflict markers remain',
+    (state) => {
+      state.contents.set('src/button.ts', '<<<<<<< HEAD\na\n=======\nb\n>>>>>>> main\n');
+    },
+    resolved,
+  ],
+  [
+    'the checks fail after the merge',
+    (state) => {
+      state.effects['catch-up'] = [
+        (next) => {
+          next.verifyExit = { exitCode: 1, timedOut: false };
+        },
+      ];
+    },
+    resolved,
+  ],
+  [
+    'the forge refuses the merge commit',
+    (state) => {
+      state.effects['catch-up'] = [
+        (next) => {
+          next.commit = err(refusedPush);
+        },
+      ];
+    },
+    resolved,
+  ],
+];
+
+describe('catching up with the base', () => {
+  test('a conflict wakes the merge wait, and a clean merge needs no agent: the merge commit is checked, pushed and back on CI and the merge wait', async () => {
+    const state = behind([]);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(fromMerge(driven.reached)).toEqual([
+      'merge',
+      'merged',
+      'catch-up-merge',
+      'catch-up-merged',
+      ...backToMerge,
+    ]);
+    expect(state.log).toContain(`merge:${made}:${moved}`);
+    expect(state.log).not.toContain('agent:catch-up');
+  });
+
+  test('a conflict goes to the merger, and its resolution is pushed as a merge commit whose parents are the head and the base, never forced', async () => {
+    const state = behind(['src/button.ts']);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(fromMerge(driven.reached)).toEqual([
+      'merge',
+      'merged',
+      'catch-up-merge',
+      'catch-up-merged',
+      'catch-up',
+      'caught-up',
+      ...backToMerge,
+    ]);
+    expect(state.log).toContain('agent:catch-up');
+    expect(state.commits).toHaveLength(2);
+    expect(state.commits[1]).toMatchObject({
+      branch: `edgar/${run}`,
+      expectedHead: made,
+      merge: moved,
+    });
+    expect(state.commits[1]?.files.map((file) => file.path)).toEqual([
+      'src/button.ts',
+      'tests/button.test.ts',
+    ]);
+  });
+
+  test.each(failedCatchUps)(
+    'tries a failed catch-up once more, then parks the second on a person with a card comment and a notice, leaving the pull request open: %s',
+    async (_cause, setUp, reply) => {
+      const state = behind(['src/button.ts']);
+      state.replies['catch-up'] = reply;
+      setUp(state);
+      const driven = await drive(flow(state), state, team);
+      expect(driven.failure).toBeUndefined();
+      expect(driven.waiting).toBe('catch-up-park');
+      expect(driven.reached.filter((name) => name === 'catch-up-merge')).toHaveLength(2);
+      expect(state.asked.map((question) => question.waitStep)).toEqual(['catch-up-park']);
+      expect(state.toSource).toContain(`comment:question:${run}:catch-up-park:1`);
+      expect(state.notified.map((entry) => entry.key)).toContain('question:catch-up-park');
+      expect(comments(state).map(([slot]) => slot)).not.toContain(`comment:ended:${run}`);
+    },
+  );
+
+  test('a person who answers stop ends the run with the pull request left open', async () => {
+    const state = behind(['src/button.ts']);
+    state.replies['catch-up'] = refusal;
+    state.answers.push({ answer: 'stop' });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toMatchObject({ code: 'error_catch_up_stopped' });
+    expect(comments(state).map(([slot]) => slot)).toContain(`comment:ended:${run}`);
+  });
+
+  test('one more round catches up again with the instruction kept, and parks again on the next failure', async () => {
+    const state = behind(['src/button.ts']);
+    state.replies['catch-up'] = refusal;
+    const text = 'Keep the new handler.';
+    state.answers.push({ answer: 'one_more_round', text });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('catch-up-park');
+    expect(driven.reached.filter((name) => name === 'catch-up-merge')).toHaveLength(3);
+    expect(state.toSource).toContain(`comment:question:${run}:catch-up-park:2`);
+    expect(state.stored.get('catch-up')).toMatchObject({ instructions: [text] });
+  });
+
+  test('a run waiting in the merge wait under the step list before catch-up adopts the new one', () => {
+    const workflow = flow(world());
+    const before = workflow.steps.filter((step) => !catchUpSteps.has(step.name));
+    const waiting = before.findIndex((step) => step.name === 'merge');
+    const steps: RecordedStep[] = before.slice(0, waiting + 1).map((step) => ({
+      name: step.name,
+      stage: step.stage,
+      kind: step.kind,
+      status: step.name === 'merge' ? 'waiting' : 'succeeded',
+      jumpTo: step.name === 'pace' ? 'draft' : null,
+    }));
+    expect(steps.at(-1)?.name).toBe('merge');
+    expect(adoptable(workflow, { steps, waitingOn: 'signal', waitSignal: pullSignal })).toBe(true);
   });
 });
 

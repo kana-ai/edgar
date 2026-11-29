@@ -34,7 +34,7 @@ import { errors } from '../error';
 import type { Logger } from '../process/logger';
 import { repositoryNameOf, repositoryOf } from '../process/sessions';
 import { hostEffects, releaseSlot } from '../sessions/host';
-import { readOf, scanOf, slotOf, treeOf, type CheckoutContext } from './checkout';
+import { mergeOf, readOf, scanOf, slotOf, treeOf, type CheckoutContext } from './checkout';
 import { baselineOf, checksOf, onBaseOf } from './checks';
 import { prepareOf, setupOf } from './setup';
 import { silenceOf } from './silence';
@@ -193,6 +193,7 @@ export function cardPorts(context: CardContext): CardPorts {
     others: othersOf(),
     pace: paceOf(),
     slot: slotOf(checkout),
+    merge: mergeOf(checkout),
     checks: checksOf(checks),
     onBase: onBaseOf(checks),
     baseline: baselineOf(checks),
