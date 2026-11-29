@@ -8,6 +8,7 @@ import {
   type JsonValue,
 } from '@edgar/database';
 import { sql } from 'kysely';
+import { tellEnded } from '../delivery/endings';
 import { cancelReason, isCancelled, shutdownReason } from '../machine/decide';
 import type { AgentPort } from '../steps/agent';
 import type { Step, Workflow } from '../steps/define';
@@ -208,7 +209,7 @@ async function keepLease(
 }
 
 /**
- * Leaves the run in a state with no holder: failed, succeeded or back in the queue; a requeue is refused once a cancel was asked.
+ * Leaves the run in a state with no holder: failed, succeeded or back in the queue; a requeue is refused once a cancel was asked, and a failed run tells its card and thread.
  * @param execution The execution.
  * @param to Where the run goes.
  * @param failure Why it failed, for a failed run.
@@ -225,8 +226,8 @@ async function release(
     pending: 'run_requeued',
     failed: 'run_failed',
   } as const;
-  return transaction(execution.database, (open) =>
-    leave(open, execution, {
+  return transaction(execution.database, async (open) => {
+    const left = await leave(open, execution, {
       ...commitBase(execution),
       run: {
         from: 'running',
@@ -240,8 +241,10 @@ async function release(
       },
       event: { type: type[to], data: json },
       ...(to === 'pending' ? { unlessCancelled: true } : {}),
-    }),
-  );
+    });
+    if (left.ok && to === 'failed') await tellEnded(open, execution.fence.runId, 'failed');
+    return left;
+  });
 }
 
 /**
