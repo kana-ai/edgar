@@ -98,7 +98,7 @@ type LoadMounts = (
   environment: Environment,
 ) => Promise<Result<readonly ExtensionMount[], Problems>>;
 
-/** Where the engine logs, where a bug in a timer goes, how mounts load (tests replace it), where agent sessions live, when this worker runs them, how many worker processes the deployment runs, the web console's address, the address pull requests link kept images under, and the clock (tests replace it). */
+/** Where the engine logs, where a bug in a timer goes, the systemd watchdog each healthy heartbeat pings, how mounts load (tests replace it), where agent sessions live, when this worker runs them, how many worker processes the deployment runs, the web console's address, the address pull requests link kept images under, and the clock (tests replace it). */
 export interface EngineContext {
   readonly logger: Logger;
   readonly fatal: (thrown: unknown) => void;
@@ -108,6 +108,7 @@ export interface EngineContext {
   readonly web?: string | undefined;
   readonly publicAddress?: string | undefined;
   readonly now?: () => Date;
+  readonly watchdog?: (() => Promise<void>) | undefined;
 }
 
 /** How long the started and stopped notices of one deploy share a key: every worker of a rolling deploy starts inside it, and a later restart of the same release gets a pair of its own. */
@@ -239,16 +240,16 @@ async function migrate(
  * @param database The worker's database.
  * @param engine The running engine.
  * @param logger Where the heartbeat is logged.
- * @returns Once logged and stamped.
+ * @returns Whether the row was stamped.
  */
 export async function beat(
   database: Database,
   engine: Pick<Engine, 'workerId' | 'lagging'>,
   logger: Logger,
-): Promise<void> {
+): Promise<boolean> {
   const lagging = engine.lagging();
   logger.log('info', 'heartbeat', { worker: engine.workerId, lagging });
-  if (lagging.length > 0) return;
+  if (lagging.length > 0) return false;
   const stamped = await transaction(database, async (open) =>
     ok(
       await open
@@ -263,22 +264,25 @@ export async function beat(
       worker: engine.workerId,
       code: stamped.error.code,
     });
+  return stamped.ok;
 }
 
 /**
- * Beats every heartbeat interval until cleared; a bug in a beat goes to fatal.
+ * Beats every heartbeat interval until cleared, and pings the watchdog after each stamped beat, so systemd restarts a worker that is stuck or cannot reach its database; a bug in a beat goes to fatal.
  * @param database The worker's database.
  * @param engine The running engine.
- * @param context The logger, and where a bug goes.
+ * @param context The logger, the watchdog, and where a bug goes.
  * @returns The interval, which the stop clears.
  */
 function startHeartbeat(
   database: Database,
   engine: Pick<Engine, 'workerId' | 'lagging'>,
-  context: Pick<EngineContext, 'logger' | 'fatal'>,
+  context: Pick<EngineContext, 'logger' | 'fatal' | 'watchdog'>,
 ): ReturnType<typeof setInterval> {
   return setInterval(() => {
-    beat(database, engine, context.logger).then(undefined, context.fatal);
+    beat(database, engine, context.logger)
+      .then(async (stamped) => (stamped ? context.watchdog?.() : undefined))
+      .then(undefined, context.fatal);
   }, heartbeatMilliseconds);
 }
 
@@ -550,7 +554,7 @@ async function run(
   const slack = startReplies(sources, { ...options, logger }, signal);
   const sweeping = sweepOf(root, database, context, options, signal);
   const windowing = windowLoop(database, options.projects, { ...feeds, ...sources }, logger);
-  const heartbeat = startHeartbeat(database, engine.value, { logger, fatal: context.fatal });
+  const heartbeat = startHeartbeat(database, engine.value, { ...context, logger });
   return ok({
     check: () => engineCheck(engine.value, slack.state),
     stop: async () => {
