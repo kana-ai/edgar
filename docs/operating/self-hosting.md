@@ -12,6 +12,7 @@ There is no installer yet. Each step below is done by hand.
 | `edgard work`                          | The engine: migrations, feeders, steps, the model proxy and agent sessions. | the service user                    |
 | Postgres with `pg_search` and `vector` | All state.                                                                  | its own container or server         |
 | `edgar-session-run`                    | Starts each agent session as a locked-down systemd unit.                    | root, through `sudo`                |
+| `edgar-stack-run`                      | Optional. Starts, checks and stops a run's dev stack with Docker Compose.   | root, through `sudo`                |
 | Agent pool users                       | One per session at a time.                                                  | `edgar-agent1`, `edgar-agent2`, ... |
 | The web console (`apps/web`)           | Optional. A Next.js app that calls the API.                                 | the service user                    |
 
@@ -100,6 +101,32 @@ Skip this section if you only run workflows with no agent steps.
    | `CACHE_ROOT`                                                       | Optional. Must equal `EDGAR_CACHE_ROOT`. Only a folder `<CACHE_ROOT>/projects/<project>` that is its own real path, with no link on the way, can be the extra writable folder of a `[[setup]]` step. Without it the launcher refuses every setup step. |
 
 5. **Give `edgard work` the session variables.** All six, or none. They go in the unit below.
+
+### Dev stacks
+
+Skip this section unless a project has [`[stack]`](../reference/configuration.md#stack). The host needs Docker with the Compose plugin.
+
+1. **Install the stack helper** next to the launcher. The sudo rule installed above already allows it:
+
+   ```bash
+   sudo install -m 755 -o root -g root packages/runtime/host/edgar-stack-run /usr/local/sbin/edgar-stack-run
+   ```
+
+2. **Add two keys to `/etc/edgar-sessions.conf`**:
+
+   ```text
+   WORKSPACE_ROOT=/home/edgar/workspace
+   STACK_POOL_SIZE=4
+   ```
+
+   | Key               | Meaning                                                                                            |
+   | ----------------- | -------------------------------------------------------------------------------------------------- |
+   | `WORKSPACE_ROOT`  | The workspace folder, its own real path. The helper reads `projects/<project>/compose.yaml` there. |
+   | `STACK_POOL_SIZE` | The highest slot number any project's `[stack]` pool may use. The helper refuses a slot above it.  |
+
+The helper takes only a verb (`up`, `health` or `down`), a project name, a slot number and a run id, and builds every `docker compose` call itself. The compose file is always the project folder's `compose.yaml`, and the compose project is always `edgar-<project>-<slot>`. It reads the stack's variables from a file `edgard` writes in `SESSION_ROOT` at mode 600, and refuses any line that is not `NAME='value'`. Calls on one slot run one at a time. Agent sessions and checks never get Docker, and cannot call the helper: `NoNewPrivileges` stops `sudo` in their units.
+
+Whoever can change `compose.yaml` can run any container as root on the host, so keep the workspace's project folders writable only by people you trust with the host.
 
 ### Tools, Go modules and native libraries
 

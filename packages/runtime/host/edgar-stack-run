@@ -1,0 +1,119 @@
+#!/bin/bash
+# Runs one verb on a run's dev stack with docker compose. It runs as root through sudo and
+# builds every docker command itself, so the caller names a verb, a project, a slot of the
+# stack pool and the run, never a path, a file or a flag. The compose file is the project's
+# compose.yaml in the workspace, the compose project is edgar-<project>-<slot>, and the
+# variables are the ones edgard wrote for this call from the project's [stack] template.
+# compose also gets EDGAR_STACK_SLOT and EDGAR_STACK_CHECKOUT, the run's checkout.
+# Usage: edgar-stack-run up <project> <slot> <run-id>
+#        edgar-stack-run health <project> <slot> <run-id>
+#        edgar-stack-run down <project> <slot> <run-id>
+# up starts the stack in the background. health exits 0 when every service runs, healthy when
+# it has a health check, or has exited 0, and 75 while one is not there yet. down removes the
+# stack's containers, networks and volumes.
+set -euo pipefail
+
+readonly config=/etc/edgar-sessions.conf
+readonly private_root=/run/edgar-stacks
+readonly uuid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+readonly name='^[a-z0-9][a-z0-9-]{0,62}$'
+# Every verb the helper runs, each by its verb_<name> function. A new verb joins this list.
+readonly verbs=(up health down)
+
+refuse() {
+  printf 'edgar-stack-run: %s\n' "$1" >&2
+  exit 64
+}
+
+setting() {
+  local line value=''
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line == "$1="* ]]; then value=${line#"$1="}; fi
+  done <"$config"
+  [[ -n $value ]] || refuse "$1 is not set in $config"
+  printf '%s' "$value"
+}
+
+owned_private() {
+  local owner mode
+  [[ -f $1 && ! -L $1 ]] || refuse "$2 is not a regular file"
+  read -r owner mode < <(stat -c '%u %a' -- "$1") || refuse "cannot read the owner of $2"
+  [[ $owner == "$3" && $mode == "$4" ]] || refuse "$2 must be owned by uid $3 with mode $4"
+}
+
+real_path() {
+  [[ $1 =~ ^/[A-Za-z0-9._/-]+$ && $(realpath -e -- "$1" 2>/dev/null) == "$1" ]] || refuse "$2 is not its own real path"
+}
+
+compose() {
+  env -i PATH=/usr/local/bin:/usr/bin:/bin EDGAR_STACK_SLOT="$slot" EDGAR_STACK_CHECKOUT="$checkout" \
+    docker compose --project-name "$project_name" --project-directory "$project_folder" \
+    --file "$compose_file" --env-file "$private" "$@"
+}
+
+verb_up() {
+  real_path "$checkout" 'the checkout of the run'
+  [[ -d $checkout ]] || refuse 'the checkout of the run is not a folder'
+  compose up --detach --remove-orphans
+}
+
+verb_health() {
+  local expected ready='' service state health code
+  expected=$(compose config --services | sort -u)
+  [[ -n $expected ]] || refuse 'the compose file has no services'
+  while IFS='|' read -r service state health code; do
+    if [[ ($state == running && ($health == '' || $health == healthy)) || ($state == exited && $code == 0) ]]; then
+      ready+="$service"$'\n'
+    fi
+  done < <(compose ps --all --format '{{.Service}}|{{.State}}|{{.Health}}|{{.ExitCode}}')
+  [[ $(printf '%s' "$ready" | sort -u) == "$expected" ]] && exit 0
+  exit 75
+}
+
+verb_down() {
+  compose down --volumes --remove-orphans
+}
+
+(($# == 4)) || refuse 'usage: edgar-stack-run <verb> <project> <slot> <run-id>'
+verb=$1 project=$2 slot=$3 run=$4
+known=''
+for each in "${verbs[@]}"; do
+  if [[ $verb == "$each" ]]; then known=yes; fi
+done
+[[ -n $known ]] || refuse "the verb is not one of ${verbs[*]}"
+[[ $project =~ $name ]] || refuse 'the project is not a project name'
+[[ $slot =~ ^[1-9][0-9]{0,2}$ ]] || refuse 'the slot is not a number from 1 to 999'
+[[ $run =~ $uuid ]] || refuse 'the run id is not a lowercase uuid'
+
+owned_private "$config" "$config" 0 644
+pool_size=$(setting STACK_POOL_SIZE)
+[[ $pool_size =~ ^[1-9][0-9]{0,2}$ ]] || refuse "STACK_POOL_SIZE in $config is not a number from 1 to 999"
+((slot <= pool_size)) || refuse "the slot is above STACK_POOL_SIZE, $pool_size"
+workspace_root=$(setting WORKSPACE_ROOT)
+slot_root=$(setting SLOT_ROOT)
+session_root=$(setting SESSION_ROOT)
+real_path "$workspace_root" "WORKSPACE_ROOT in $config"
+project_folder=$workspace_root/projects/$project
+real_path "$project_folder" 'the project folder'
+compose_file=$project_folder/compose.yaml
+real_path "$compose_file" 'the compose file of the project'
+[[ -f $compose_file ]] || refuse 'the compose file of the project is not a regular file'
+checkout=$slot_root/$run
+project_name=edgar-$project-$slot
+
+[[ ${SUDO_UID:-} =~ ^[0-9]+$ ]] || refuse 'run it through sudo'
+env_file=$session_root/stack-$run-$verb.env
+owned_private "$env_file" 'the environment file' "$SUDO_UID" 600
+install -d -m 700 -o root -g root -- "$private_root"
+private=$private_root/$run-$verb.env
+trap 'rm -f -- "$private"' EXIT
+mv -T -- "$env_file" "$private"
+owned_private "$private" 'the environment file' "$SUDO_UID" 600
+while IFS= read -r line || [[ -n $line ]]; do
+  [[ $line =~ ^[A-Z][A-Z0-9_]*=\'[^\']*\'$ ]] || refuse 'the environment file holds a line that is not NAME='"'"'value'"'"''
+  [[ ! $line =~ ^(COMPOSE_|DOCKER_|EDGAR_STACK_) ]] || refuse 'the environment file sets a name the helper keeps'
+done <"$private"
+
+exec {lock}>"$private_root/$project-$slot.lock"
+flock "$lock"
+"verb_$verb"

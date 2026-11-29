@@ -30,6 +30,41 @@ export const errors = {
     description: 'Run #{run} of project #{project} got no slot environment: #{reason}',
     fix: 'Fix what the reason names in the extension behind [slot_environment] of project #{project}, then retry the run.',
   },
+  error_stack_ports_clash: {
+    kind: 'invalid',
+    description:
+      'The [stack] of project #{project} cannot give each slot its own ports: #{reason}.',
+    fix: 'Raise stride, lower pool, or move the ports of [stack.environment] in project #{project}.',
+  },
+  error_stack_call_invalid: {
+    kind: 'invalid',
+    description: 'The stack helper cannot be called with #{field}: #{reason}.',
+    fix: 'Use a project name in lowercase letters, digits and dashes, a slot from 1 to 999, and a lowercase run id.',
+  },
+  error_stack_pool_full: {
+    kind: 'unavailable',
+    description:
+      'Every one of the #{pool} stack slots of project #{project} is leased to another run.',
+    fix: 'Wait for a run of project #{project} to end, or raise [stack] pool.',
+  },
+  error_stack_room_short: {
+    kind: 'unavailable',
+    description:
+      'One more stack of project #{project} needs #{need} GB of #{resource}, and the host has #{free} GB free.',
+    fix: 'Free #{resource} on the host, or lower [stack.needs] of project #{project}.',
+  },
+  error_stack_helper_failed: {
+    kind: 'unavailable',
+    description:
+      'The stack helper failed to #{verb} slot #{slot} of project #{project} (exit #{code}): #{output}',
+    fix: 'Read the output, fix the compose.yaml of project #{project} or the host, then retry the run.',
+  },
+  error_stack_unhealthy: {
+    kind: 'unavailable',
+    description:
+      'The stack on slot #{slot} of project #{project} did not turn healthy within #{seconds} seconds.',
+    fix: 'Check the health checks in the compose.yaml of project #{project}, or raise [stack] health_timeout_seconds.',
+  },
   error_run_mode_unknown: {
     kind: 'internal',
     description: 'Run #{run} has no mode this release knows, so none of its sessions start.',

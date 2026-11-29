@@ -427,7 +427,49 @@ Once a run's checkout is made and its `[[setup]]` steps ran, EDGAR asks the exte
 
 When the extension cannot give an environment, each check of that verify fails with `error_slot_environment_failed`, and the verify fails with that code, never with a silent skip. Like any failed verify, the run tries once more, then waits for a person. The next verify asks the extension again. A mount with no slot environment stops `edgard` from starting (`error_slot_environment_unmounted`).
 
-Checks and sessions reach only loopback, so the environment's services must listen there. Not yet built: an extension that starts a stack, and a way for a project to declare its stack's commands (up, health, down), port template and pool.
+Checks and sessions reach only loopback, so the environment's services must listen there. To run a Docker Compose stack for each run without an extension, use [`[stack]`](#stack) instead. A project has one or the other, not both.
+
+### [stack]
+
+Optional. It runs a dev stack for each run of the project, with Docker Compose, from `compose.yaml` in the project folder (`projects/<name>/compose.yaml`). The run's checks and agent sessions get the stack's variables, such as the loopback URL of its API.
+
+```toml
+[stack]
+pool = 4
+stride = 1000
+health_timeout_seconds = 600
+
+[stack.environment]
+API_URL = "http://127.0.0.1:{port:3000}"
+DATABASE_URL = "postgres://acme@127.0.0.1:{port:5432}/acme"
+WORKER_PORTS = "{port:9000}-{port:9009}"
+
+[stack.needs]
+disk_gb = 40
+memory_gb = 6
+```
+
+| Key                      | Type             | Default | Meaning                                                                              |
+| ------------------------ | ---------------- | ------- | ------------------------------------------------------------------------------------ |
+| `pool`                   | 1 to 16          | 1       | How many stacks of the project can run at once, one per slot. A run leases one slot. |
+| `stride`                 | 1 to 10000       | 1000    | How far apart two slots' ports are.                                                  |
+| `health_timeout_seconds` | 1 to 3600        | 300     | How long a new stack may take to turn healthy.                                       |
+| `environment`            | table of strings | none    | The variables the run's checks and sessions get, as templates.                       |
+| `needs.disk_gb`          | whole number     | 0       | The free disk, under `/var/lib`, one more stack needs. 0 checks nothing.             |
+| `needs.memory_gb`        | whole number     | 0       | The available memory one more stack needs. 0 checks nothing.                         |
+
+In a template, `{slot}` is the slot's number, from 1, and `{port:N}` is port N moved to the slot: slot 1 uses N, slot 2 uses N plus `stride`, and so on. `{port:A}-{port:B}` is a range. No other placeholder is allowed. Names are upper snake case and cannot start with `COMPOSE_`, `DOCKER_` or `EDGAR_STACK_`. Values hold no line break and no single quote. `edgard` does not start when two slots of the pool would share a port, or a slot would use a port above 65535 (`error_stack_ports_clash`).
+
+Once a run's checkout is set up, EDGAR leases the lowest free slot of the pool to the run, starts the stack (`up`), and asks for its health every five seconds until it is healthy. A stack is healthy when every service of `compose.yaml` runs, and is `healthy` when it has a health check, or has exited with 0. The lease is kept in the database, so a worker that restarts finds the run's slot again, and no slot is leased twice. When the run's slot is removed, EDGAR takes the stack down with its volumes (`down`) and frees the slot. These cases fail the verify with `error_slot_environment_failed`, naming the reason:
+
+- every slot is leased (`error_stack_pool_full`);
+- the host has less free disk or memory than `needs` (`error_stack_room_short`), checked before a new lease;
+- `up` or `health` failed (`error_stack_helper_failed`), with the last line of its output;
+- the stack did not turn healthy in time (`error_stack_unhealthy`).
+
+The compose file sees two more variables: `EDGAR_STACK_SLOT`, the slot's number, and `EDGAR_STACK_CHECKOUT`, the run's checkout, so a service can build or mount the run's code. The compose project is `edgar-<project>-<slot>`, so its containers, networks and volumes are the slot's own. Publish ports on `127.0.0.1`: checks and sessions reach only loopback. Units and sessions never get Docker: the stack runs through the root-owned stack helper, which only `edgard` calls. See [Self-hosting](../operating/self-hosting.md#dev-stacks).
+
+Not yet built: a repair or refresh of a running stack, a check that a slot's ports are free before `up`, and screenshots of a stack's pages.
 
 ## edgar.config.ts
 

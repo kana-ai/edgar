@@ -354,6 +354,13 @@ export interface Signals {
   status: Generated<string>;
 }
 
+export interface StackLeases {
+  leased_at: Generated<Timestamp>;
+  project: string;
+  run_id: string;
+  slot: number;
+}
+
 export interface StepEvents {
   actor_id: string;
   actor_kind: string;
@@ -445,6 +452,7 @@ export interface DB {
   sessions: Sessions;
   settings_changes: SettingsChanges;
   signals: Signals;
+  stack_leases: StackLeases;
   step_events: StepEvents;
   steps: Steps;
   usage: Usage;

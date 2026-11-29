@@ -43,7 +43,7 @@ Google load balancer + IAP  --(signed header x-goog-iap-jwt-assertion)-->  VM
    ```
 
 5. **Leave the application role to EDGAR.** On start, `edgard work` migrates the database as the owner, then gives `edgar_application` its login with the password in `EDGAR_APPLICATION_DATABASE_URL`.
-6. **Install the session launcher.** Copy `packages/runtime/host/edgar-session-run`, `edgar-sessions.slice` and `sudoers` into place, and make the agent users. See [Self-hosting](../../docs/operating/self-hosting.md#4-agent-sessions).
+6. **Install the session launcher.** Copy `packages/runtime/host/edgar-session-run`, `edgar-sessions.slice` and `sudoers` into place, and make the agent users. A project with a `[stack]` also needs `edgar-stack-run`. See [Self-hosting](../../docs/operating/self-hosting.md#4-agent-sessions) and [Dev stacks](../../docs/operating/self-hosting.md#dev-stacks).
 7. **Run two services.** One `edgard serve` and one `edgard work`, each a systemd unit. The units are in [Self-hosting](../../docs/operating/self-hosting.md#5-systemd-units).
 8. **Put IAP in front.** Make a backend service for the VM and turn on IAP for it. Copy its audience into `GOOGLE_IAP_AUDIENCE`. Allow traffic to the VM only from the load balancer.
 9. **Check.** Run `bun run edgar doctor <workspace>`. With `google-iap` mounted, it also checks who gets in: it fails if `default_role` is `admin` with no `domains`, and warns if `EDGAR_HOST` is not a loopback address.

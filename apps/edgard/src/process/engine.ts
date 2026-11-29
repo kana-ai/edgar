@@ -64,7 +64,8 @@ import { gitPort, slots } from '@edgar/runtime';
 import { releaseBefore, runEnvironments, type RunEnvironments } from '../cards/environments';
 import { cardWorkflows } from '../cards/ports';
 import { runPage, type SessionSettings } from '../configuration';
-import { releaseSlot } from '../sessions/host';
+import { hostEffects, releaseSlot } from '../sessions/host';
+import { hostRoom, noStacks, stackEnvironments, type Stacks } from '../stacks/provider';
 import { syncAgents } from './agents';
 import {
   ownFailures,
@@ -160,11 +161,11 @@ async function slotDaysOf(root: string): Promise<Result<number, Problems>> {
 }
 
 /**
- * Sweeps the slots of finished runs when this worker runs agent sessions; a worker without them makes no slots, so it has none to sweep. A run's slot environment is released before its slot is removed.
+ * Sweeps the slots of finished runs when this worker runs agent sessions; a worker without them makes no slots, so it has none to sweep. A run's slot environment, then its stack, are released before its slot is removed; the stack is found by its stored lease, so a run whose worker restarted still gives its stack back.
  * @param root The workspace root, for slot_days.
  * @param database The worker's database.
  * @param context The logger and the session settings.
- * @param environments The runs' slot environments.
+ * @param released The runs' slot environments and stacks.
  * @param signal Stops the sweep.
  * @returns Once the signal aborted.
  */
@@ -172,7 +173,7 @@ async function sweepOf(
   root: string,
   database: Database,
   context: EngineContext,
-  environments: RunEnvironments,
+  released: { readonly environments: RunEnvironments; readonly stacks: Stacks },
   signal: AbortSignal,
 ): Promise<void> {
   const settings = context.sessions;
@@ -180,7 +181,7 @@ async function sweepOf(
   const service = slots(
     { slots: settings.slotsRoot, mirrors: settings.mirrorsRoot },
     gitPort,
-    releaseBefore(environments, releaseSlot),
+    releaseBefore(released.environments, releaseBefore(released.stacks, releaseSlot)),
   );
   const options = {
     folder: settings.slotsRoot,
@@ -288,11 +289,35 @@ function startedText(release: string, processes: number): string {
   return `EDGAR ${release} started. This deployment runs ${counted}.`;
 }
 
-/** What a worker builds from its mounts before the engine starts: the feed sources, the mounts, and its runs' slot environments. */
+/** What a worker builds from its mounts before the engine starts: the feed sources, the mounts, its runs' slot environments, and the stacks among them. */
 interface Prepared {
   readonly sources: Sources;
   readonly mounts: readonly ExtensionMount[];
   readonly environments: RunEnvironments;
+  readonly stacks: Stacks;
+}
+
+/**
+ * Builds the stacks of the projects with `[stack]` on a worker that runs agent sessions, whose checks are the only units that use them; a worker without sessions runs none.
+ * @param workspace The loaded workspace.
+ * @param database The worker's database, where the leases live.
+ * @param context The logger and the session settings.
+ * @returns The stacks, or the projects whose slots would share a port.
+ */
+function stacksOf(
+  workspace: Workspace,
+  database: Database,
+  context: { readonly logger: Logger; readonly sessions?: SessionSettings | undefined },
+): Result<Stacks, Problems> {
+  if (context.sessions === undefined) return ok(noStacks);
+  return stackEnvironments(workspace.projects, {
+    database,
+    effects: hostEffects,
+    sessionRoot: context.sessions.sessionRoot,
+    room: hostRoom,
+    pauseMilliseconds: 5000,
+    logger: context.logger,
+  });
 }
 
 /**
@@ -300,14 +325,18 @@ interface Prepared {
  * @param workspace The loaded workspace.
  * @param environment The workspace's variables.
  * @param database The worker's database.
- * @param context The logger and the mount loader.
+ * @param context The logger, the mount loader and the session settings.
  * @returns The sources, or the first failure.
  */
 async function prepare(
   workspace: Workspace,
   environment: Environment,
   database: Database,
-  context: { readonly logger: Logger; readonly load: LoadMounts },
+  context: {
+    readonly logger: Logger;
+    readonly load: LoadMounts;
+    readonly sessions?: SessionSettings | undefined;
+  },
 ): Promise<Result<Prepared, Problems>> {
   const mounts = await context.load(workspace.root, environment);
   if (!mounts.ok) return mounts;
@@ -327,8 +356,11 @@ async function prepare(
   if (!agents.ok) return err([agents.error]);
   const feeds = await syncProjectFeeds(database, workspace.projects, context.logger);
   if (!feeds.ok) return err([feeds.error]);
-  const environments = runEnvironments(sources.value.environments, context.logger);
-  return ok({ sources: sources.value, mounts: mounts.value, environments });
+  const stacks = stacksOf(workspace, database, context);
+  if (!stacks.ok) return stacks;
+  const providers = new Map([...sources.value.environments, ...stacks.value.providers]);
+  const environments = runEnvironments(providers, context.logger);
+  return ok({ sources: sources.value, mounts: mounts.value, environments, stacks: stacks.value });
 }
 
 /** The start of the subscriber of every notifier mount after the first. */
@@ -422,11 +454,12 @@ interface RunOptions {
   readonly cap: StageCap;
   readonly routes: ReadonlyMap<string, MountRouting>;
   readonly environments: RunEnvironments;
+  readonly stacks: Stacks;
 }
 
 /**
  * Starts the engine, the feed poll loop, the pull watch and the hearing of replies on a prepared database, with a heartbeat.
- * @param options The engine's database, URL, release, slots, sources, `[access]`, triage cap and the runs' slot environments.
+ * @param options The engine's database, URL, release, slots, sources, `[access]`, triage cap, and the runs' slot environments and stacks.
  * @param context Where the engine logs, and where a bug goes.
  * @returns The engine, or the database failure that kept it from starting.
  */
@@ -467,7 +500,7 @@ async function run(
   const deploys = { ...watch, releases: sources.releases, now: () => new Date(), held };
   const deploying = watchLoop('deploy', () => watchDeploys(database, deploys), signal, logger);
   const hearing = startReplies(sources, { database, release, access, logger }, signal);
-  const sweeping = sweepOf(root, database, context, options.environments, signal);
+  const sweeping = sweepOf(root, database, context, options, signal);
   const heartbeat = setInterval(() => {
     beat(database, engine.value, logger).then(undefined, context.fatal);
   }, heartbeatMilliseconds);
@@ -598,6 +631,7 @@ async function launch(
   const prepared = await prepare(workspace, environment, database, {
     logger: context.logger,
     load,
+    sessions: context.sessions,
   });
   if (!prepared.ok) return prepared;
   const sessions = await sessionsOf(input, prepared.value, context);
@@ -622,6 +656,7 @@ async function launch(
       cap: triageCap(workspace.file.limits.triage_concurrency),
       routes: routesOf(workspace.file, workspace.projects),
       environments: prepared.value.environments,
+      stacks: prepared.value.stacks,
     },
     context,
   );
