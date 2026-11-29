@@ -8,8 +8,10 @@ import {
   type CheckRun,
   type CommitRequest,
   type DraftRequest,
+  type EvidenceProvider,
   type Forge,
   type OwedWrite,
+  type Problem,
   type ProviderError,
   type PullRequest,
   type Result,
@@ -128,6 +130,9 @@ export interface World {
   others: OtherCard[];
   readonly started: { readonly project: string; readonly input: RunInput }[];
   partPulls: PartPull[];
+  readonly evidence: Map<string, EvidenceProvider>;
+  keep: Result<undefined, Problem>;
+  readonly kept: { readonly mount: string; readonly names: readonly string[] }[];
   now: Date;
 }
 
@@ -244,6 +249,9 @@ export function world(): World {
     others: [],
     started: [],
     partPulls: [],
+    evidence: new Map(),
+    keep: ok(undefined),
+    kept: [],
     now: new Date('2026-01-02T03:04:05Z'),
   };
 }
@@ -389,6 +397,12 @@ export function ports(state: World): CardPorts {
     scan: async () => {
       state.log.push('scan');
       return state.scan;
+    },
+    evidence: state.evidence,
+    keep: async (_context, mount, files) => {
+      state.log.push(`keep:${mount}`);
+      state.kept.push({ mount, names: files.map((entry) => entry.name) });
+      return state.keep;
     },
     now: () => state.now,
   };

@@ -3,6 +3,7 @@ import type { ReadyAction } from './ci';
 import { cutAtWord, sentence } from './messages';
 import type { Plan } from './plan';
 import type { Finding, RoundFacts } from './review';
+import type { EvidenceEntry } from './state';
 import { advisoryText, failsOnBaseText, type VerifyOutcome } from './verify';
 
 /** The forge's CI as the body reports it: no CI, still running, the ready decision, or why CI stopped with the checks it names. */
@@ -16,7 +17,7 @@ export type CiState =
       readonly checks: readonly string[];
     };
 
-/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, the implementer's notes, or null, why no test fails on the base commit, or null, triage's reason as the cause, the verifier's risk, and the card's address to link when the repository is private, or null. */
+/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, the implementer's notes, or null, why no test fails on the base commit, or null, triage's reason as the cause, the verifier's risk, the card's address to link when the repository is private, or null, the other parts of a change across repositories, and what the evidence providers gave. */
 export interface BodyInput {
   readonly plan: Plan;
   readonly cardTitle: UntrustedText;
@@ -34,6 +35,7 @@ export interface BodyInput {
   readonly vetting: { readonly risk: Plan['risk']; readonly riskReason: string };
   readonly card: string | null;
   readonly parts: readonly { readonly repository: string; readonly url: string | null }[];
+  readonly evidence: readonly EvidenceEntry[];
 }
 
 const denied = [
@@ -64,16 +66,21 @@ const riskNames = { low: 'Low', medium: 'Medium', high: 'High' } satisfies Recor
 
 /**
  * Drops what must never reach a pull request: HTML comments, run ids, internal paths, tracker URLs,
- * card ids and Edgar markers, then folds whitespace to one line. Drops instead of refusing, so a card
- * title that carries such text still gets a pull request.
+ * card ids and Edgar markers. Drops instead of refusing, so a card title that carries such text still gets a pull request.
  * @param text The text.
- * @returns The text with each match removed.
+ * @returns The text with each match removed, its lines kept.
+ */
+function stripped(text: string): string {
+  return denied.reduce((clean, pattern) => clean.replace(pattern, ''), text);
+}
+
+/**
+ * Drops what must never reach a pull request, then folds whitespace to one line.
+ * @param text The text.
+ * @returns The text with each match removed, on one line.
  */
 function scrub(text: string): string {
-  return denied
-    .reduce((clean, pattern) => clean.replace(pattern, ''), text)
-    .replace(/\s+/g, ' ')
-    .trim();
+  return stripped(text).replace(/\s+/g, ' ').trim();
 }
 
 /**
@@ -267,6 +274,28 @@ function largeLines(input: BodyInput, files: number): string[] {
 }
 
 /**
+ * The evidence the providers gave: each section with what must never reach a pull request dropped and mentions put in code spans, its lines, links and images kept, then a one-line note for each provider that gave none.
+ * @param evidence What the providers gave.
+ * @returns The section's lines, or none when no provider gave anything.
+ */
+function evidenceLines(evidence: BodyInput['evidence']): string[] {
+  const sections = evidence.flatMap((entry) => {
+    if (!('section' in entry)) return [];
+    const section = stripped(entry.section)
+      .replace(/(?<![\w/`])@[\w-]+/g, (mention) => `\`${mention}\``)
+      .trim();
+    return section === '' ? [] : [section, ''];
+  });
+  const notes = evidence.flatMap((entry) =>
+    'failure' in entry
+      ? [`- The evidence from ${code(entry.mount)} could not be collected: ${code(entry.failure)}.`]
+      : [],
+  );
+  if (sections.length === 0 && notes.length === 0) return [];
+  return ['## Evidence', ...sections, ...notes, ...(notes.length === 0 ? [] : [''])];
+}
+
+/**
  * The card's address when it is a web link, to link from the body of a private repository's pull request.
  * @param card The card's address, or null.
  * @returns The line and a blank line, or none.
@@ -322,7 +351,7 @@ function partLines(parts: BodyInput['parts']): string[] {
 
 /**
  * Builds a pull request's title and body: why first, with the card's link for a private repository and the other parts of a change across repositories, then the cause, a notice when the change is large, then the files changed, how it was checked, the
- * review, what was not verified, the risk and the new tests a reviewer should read.
+ * evidence, the review, what was not verified, the risk and the new tests a reviewer should read.
  * @param input The plan, the card's title, verify's outcome, the CI state, the base proof, the rounds, the untested list and the issue it closes.
  * @returns The title, at most 72 characters, and the markdown body.
  */
@@ -354,6 +383,7 @@ export function pullText(input: BodyInput): { readonly title: string; readonly b
     '## How it was checked',
     ...checkedLines(input),
     '',
+    ...evidenceLines(input.evidence),
     '## Code review',
     ...reviewLines(input.rounds),
     '',

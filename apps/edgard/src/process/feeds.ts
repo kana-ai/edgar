@@ -7,6 +7,7 @@ import {
   problem,
   projectId,
   type Channel,
+  type EvidenceProvider,
   type ExtensionMount,
   type Feeder,
   type Forge,
@@ -37,12 +38,13 @@ import { errors } from '../error';
 import type { Logger } from './logger';
 import { syncProjects } from './projects';
 
-/** What the feeds of a worker read from and write back to: the feeders by mount, the owed-write target with the private trackers, the forges whose pull requests it watches, the releases its projects' merged fixes wait on, the notifiers that post notices for people by mount id in mount order, the first one's threads carrying a question's updates, the channel that hears their replies, and the filing of the first tracker Edgar feeds from that files cards, which chat asks go to. */
+/** What the feeds of a worker read from and write back to: the feeders by mount, the owed-write target with the private trackers, the forges whose pull requests it watches, the releases its projects' merged fixes wait on, the evidence providers a pull request's body shows, the notifiers that post notices for people by mount id in mount order, the first one's threads carrying a question's updates, the channel that hears their replies, and the filing of the first tracker Edgar feeds from that files cards, which chat asks go to. */
 export interface Sources {
   readonly feeders: PollOptions['feeders'];
   readonly forges: ReadonlyMap<string, Forge>;
   readonly forgeKinds: ReadonlyMap<string, string>;
   readonly releases: ReadonlyMap<string, Releases>;
+  readonly evidence: ReadonlyMap<string, EvidenceProvider>;
   readonly owed: OwedTarget;
   readonly refused: readonly string[];
   readonly notifiers: ReadonlyMap<string, Notifier>;
@@ -231,7 +233,8 @@ export function sourcesOf(
 ): Result<Sources, Problems> {
   const { read, named, moves, refused } = feederMounts(projects);
   const built = forgesOf(mounts, context);
-  const problems: Problem[] = [...built.problems];
+  const shown = evidenceOf(mounts, context);
+  const problems: Problem[] = [...built.problems, ...shown.problems];
   const feeders = new Map<string, { readonly feeder: Feeder; readonly kind: string }>();
   const trackers = new Map<string, Tracker>();
   const conversations = new Map<string, Tracker>();
@@ -267,12 +270,30 @@ export function sourcesOf(
     forges: built.forges,
     forgeKinds: built.kinds,
     releases: releases.value,
+    evidence: shown.evidence,
     owed: owedTarget(trackers, conversations, moves),
     refused,
     notifiers,
     channel,
     file: [...conversations.values()].find((tracker) => tracker.file !== undefined)?.file,
   });
+}
+
+/**
+ * Builds each mount's evidence provider by mount id, in mount order, which is the order their sections take in a pull request's body.
+ * @param mounts The mounts.
+ * @param context What a mount is built from.
+ * @returns The providers, and the problems of the ones that failed to build.
+ */
+function evidenceOf(mounts: readonly ExtensionMount[], context: MountContext) {
+  const evidence = new Map<string, EvidenceProvider>();
+  const problems: Problem[] = [];
+  for (const mount of mounts) {
+    const built = mount.evidence?.(context);
+    if (built?.ok === true) evidence.set(mount.mountId, built.value);
+    if (built?.ok === false) problems.push(built.error);
+  }
+  return { evidence, problems };
 }
 
 /**

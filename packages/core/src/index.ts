@@ -120,6 +120,12 @@ export {
 } from './sources/notifier';
 export type { FleetRelease, ReleasePlacement, ReleaseTarget, Releases } from './sources/releases';
 export {
+  evidenceSectionLimit,
+  RunEvidence,
+  type EvidenceProvider,
+  type EvidenceRequest,
+} from './sources/evidence';
+export {
   groupChange,
   LabelGroup,
   labelGroupOf,

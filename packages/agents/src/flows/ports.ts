@@ -1,11 +1,13 @@
 import type {
   CallFailure,
+  EvidenceProvider,
   Forge,
   LogSource,
   OwedWrite,
   Problem,
   RepositoryName,
   Result,
+  RunEvidence,
 } from '@edgar/core';
 import type { LocalContext, QueuedNotice, StepContext } from '@edgar/engine';
 import type { OpenIncident, WindowFinding } from './evidence';
@@ -132,6 +134,14 @@ export interface CardPorts {
     paths: readonly string[],
     signal: AbortSignal,
   ) => Promise<Result<undefined, { readonly reason: string }>>;
+  /** The mounted evidence providers by mount id, asked once the checks passed and before the pull request opens. */
+  readonly evidence: ReadonlyMap<string, EvidenceProvider>;
+  /** Writes one provider's files to the run's folder, in a folder of that mount's own, replacing what an earlier try wrote there. */
+  readonly keep: (
+    context: StepContext,
+    mount: string,
+    files: RunEvidence['files'],
+  ) => Promise<Result<undefined, Problem>>;
   readonly now: () => Date;
 }
 
