@@ -30,6 +30,12 @@ export const errors = {
     description: 'Run #{run} of project #{project} got no slot environment: #{reason}',
     fix: 'Fix what the reason names in the extension behind [slot_environment] of project #{project}, then retry the run.',
   },
+  error_window_filing_unsupported: {
+    kind: 'invalid',
+    description:
+      'Tracker #{tracker} cannot list its open incidents or file a card, so a window investigation cannot file its findings there.',
+    fix: 'Point the [[investigate]] entry at a tracker that files and lists cards, such as a linear mount.',
+  },
   error_run_mode_unknown: {
     kind: 'internal',
     description: 'Run #{run} has no mode this release knows, so none of its sessions start.',

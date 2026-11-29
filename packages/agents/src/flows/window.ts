@@ -70,14 +70,17 @@ async function gathered(
  * @param ports The ports.
  * @param context The step's context.
  * @param found The checked findings.
- * @returns The counts, the summary and the gaps.
+ * @returns The counts, the summary and the gaps, or the tracker's failure, which files none of them.
  */
 async function filed(
   ports: WindowPorts,
   context: LocalContext,
   found: Investigated,
-): Promise<Result<Filed, never>> {
-  for (const finding of found.findings) await ports.file(context, found.input.tracker, finding);
+): Promise<Result<Filed, CallFailure>> {
+  for (const finding of found.findings) {
+    const queued = await ports.file(context, found.input.tracker, finding);
+    if (!queued.ok) return queued;
+  }
   const again = found.findings.filter((finding) => finding.status === 'seen_again').length;
   return ok({
     raised: found.findings.length - again,
