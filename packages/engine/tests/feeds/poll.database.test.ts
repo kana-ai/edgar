@@ -333,6 +333,42 @@ describe('pollFeed', () => {
     expect(stored.runs).toEqual([]);
   });
 
+  test('queues one unhealthy notice on the third failure in a row, naming the code only, and none on the fourth', async () => {
+    const project = await oneFeed();
+    for (let polls = 0; polls < 4; polls += 1) {
+      await due(project);
+      await pollFeed(database(), options(feeder([err(rateLimited)]).feeder));
+    }
+    const feed = await database()
+      .selectFrom('feeds')
+      .innerJoin('cursors', 'cursors.feed_id', 'feeds.id')
+      .innerJoin('projects', 'projects.id', 'feeds.project_id')
+      .select(['feeds.id', 'cursors.advanced_at', 'projects.slug'])
+      .where('feeds.project_id', '=', project)
+      .where('feeds.archived_at', 'is', null)
+      .executeTakeFirstOrThrow();
+    const notices = await database()
+      .selectFrom('outbox')
+      .select(['dedupe_key', 'run_id', 'payload'])
+      .where('dedupe_key', 'like', `health:unhealthy:${feed.id}:%`)
+      .execute();
+    const stored = await storedFor(project);
+    expect(notices).toEqual([
+      {
+        dedupe_key: `health:unhealthy:${feed.id}:${feed.advanced_at.toISOString()}`,
+        run_id: null,
+        payload: {
+          kind: 'health',
+          state: 'unhealthy',
+          summary: `The cards feed cards of project ${feed.slug} failed 3 polls in a row. The last failure was error_tracker_rate_limited.`,
+        },
+      },
+    ]);
+    expect(JSON.stringify(notices)).not.toContain(rateLimited.message);
+    expect(stored.cursor).toMatchObject({ position: null, version: 1, failures: 4 });
+    expect(stored.runs).toEqual([]);
+  });
+
   test('skips an item that breaks a column limit, records it on the cursor, and commits the rest of the page', async () => {
     const project = await oneFeed();
     const items = [

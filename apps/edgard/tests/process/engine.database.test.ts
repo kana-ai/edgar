@@ -342,7 +342,7 @@ describe('beat', () => {
 });
 
 describe('startDaemonEngine', () => {
-  test('migrates, syncs the projects and their feeds, starts healthy and stops', async () => {
+  test('migrates, syncs the projects and their feeds, starts healthy and stops, and tells people once per release that a worker started and stopped', async () => {
     await seedProject('fed');
     const root = mkdtempSync(join(tmpdir(), 'edgar-workspace-'));
     const fed = ProjectFile.parse({
@@ -373,19 +373,18 @@ describe('startDaemonEngine', () => {
     const application = new URL(current().url);
     application.username = 'edgar_application';
     application.password = 'edgar_application';
-    const started = await startDaemonEngine(
-      workspace,
-      { EDGAR_DATABASE_URL: current().url, EDGAR_APPLICATION_DATABASE_URL: application.toString() },
-      release,
-      {
-        logger,
-        fatal,
-        load: async () => ok([]),
-      },
-    );
+    const environment = {
+      EDGAR_DATABASE_URL: current().url,
+      EDGAR_APPLICATION_DATABASE_URL: application.toString(),
+    };
+    const context = { logger, fatal, load: async () => ok([]) };
+    const started = await startDaemonEngine(workspace, environment, release, context);
     if (!started.ok) throw new Error('the engine did not start', { cause: started.error });
     const check = started.value.check();
     await started.value.stop();
+    const again = await startDaemonEngine(workspace, environment, release, context);
+    if (!again.ok) throw new Error('the engine did not start again', { cause: again.error });
+    await again.value.stop();
     rmSync(root, { recursive: true, force: true });
     const warned = lines.find((line) => line.includes('"message":"feeders not polled"'));
     expect(warned).toContain('"level":"warn"');
@@ -411,6 +410,40 @@ describe('startDaemonEngine', () => {
     });
     expect(messages.map((entry) => entry.message)).not.toContain('feeders skipped');
     expect(messages.map((entry) => entry.message)).toContain('engine started');
+    expect(messages.map((entry) => entry.message)).not.toContain('health notice not queued');
+    const health = await current()
+      .database.selectFrom('outbox')
+      .select(['subscriber', 'dedupe_key', 'run_id', 'payload'])
+      .where((where) =>
+        where.or([
+          where('dedupe_key', 'like', 'health:started:%'),
+          where('dedupe_key', 'like', 'health:stopped:%'),
+        ]),
+      )
+      .orderBy('id')
+      .execute();
+    expect(health).toEqual([
+      {
+        subscriber: 'notifier',
+        dedupe_key: `health:started:${release}`,
+        run_id: null,
+        payload: {
+          kind: 'health',
+          state: 'started',
+          summary: `EDGAR ${release} started. This deployment runs 1 worker process.`,
+        },
+      },
+      {
+        subscriber: 'notifier',
+        dedupe_key: `health:stopped:${release}`,
+        run_id: null,
+        payload: {
+          kind: 'health',
+          state: 'stopped',
+          summary: `A worker of EDGAR ${release} is stopping, as it does for a deploy or a restart.`,
+        },
+      },
+    ]);
   });
 });
 

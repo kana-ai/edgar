@@ -2,7 +2,7 @@
 
 The `email` extension sends EDGAR's notices by email, through SendGrid. It gives one capability:
 
-- a **notifier** that sends pull requests ready for review, reviews done, questions and cards only a person can resolve, one mail per notice to a fixed list of addresses.
+- a **notifier** that sends pull requests ready for review, reviews done, questions and cards only a person can resolve, one mail per notice to a fixed list of addresses, and, when you turn them on, notices about EDGAR's own health.
 
 It only sends. Answers by email are not heard: answer with `edgar answer`, the web console or Slack.
 
@@ -30,10 +30,10 @@ EDGAR_EMAIL_FROM=edgar@example.com
 
 ## Options
 
-| Option | Default                                              | Meaning                                                                                                      |
-| ------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `to`   | none                                                 | The addresses each mail goes to, 1 to 20. Required.                                                          |
-| `on`   | `pulls_ready`, `review_done`, `question`, `declined` | The notices sent. `ask` and `question_update` can be added. A notice of another kind is skipped, not failed. |
+| Option | Default                                              | Meaning                                                                                                                |
+| ------ | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `to`   | none                                                 | The addresses each mail goes to, 1 to 20. Required.                                                                    |
+| `on`   | `pulls_ready`, `review_done`, `question`, `declined` | The notices sent. `ask`, `question_update` and `health` can be added. A notice of another kind is skipped, not failed. |
 
 ## Environment
 
@@ -50,6 +50,25 @@ The extension may reach `api.sendgrid.com` only.
 - It sends plain text and html, with every value escaped in the html.
 - With Slack mounted too, each notice goes to both, each with its own retries, so one failing never sends the other twice. Updates to a question go only to the first notifier mount, in mount order, since they follow its thread.
 - A notice SendGrid accepted is remembered by its operation id, so a retried notice is not sent again. A crash between SendGrid's answer and that record can still send one mail twice.
+
+## Health notices
+
+Some states nobody notices by watching a queue. With `health` in `on`, EDGAR mails all of them; name single states instead, such as `on = ["declined", "unhealthy", "paused", "started", "stopped", "daily", "budget"]`, to pick them. A pause and its resume both send `paused`. Slack never posts them.
+
+```ts
+email({ to: ['oncall@example.com'], on: ['health'] });
+```
+
+| State       | Subject                    | When                                                                                                                           |
+| ----------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `started`   | `EDGAR: Worker started`    | A worker of a new release started its engine. Once per release, however many workers start, so a restart loop sends one mail.  |
+| `stopped`   | `EDGAR: Worker stopped`    | A worker of a release is stopping on purpose, as for a deploy or a restart. Once per release.                                  |
+| `unhealthy` | `EDGAR: Feed unhealthy`    | A feed failed three polls in a row. The mail names the feed, its project and the last failure's code.                          |
+| `paused`    | `EDGAR: Feed paused`       | A feed was paused. Nothing pauses a feed yet, so this mail is not sent today.                                                  |
+| `budget`    | `EDGAR: Run out of budget` | A run spent its whole budget and stopped. At most one mail an hour per mount; the others in that hour are dropped.             |
+| `daily`     | `EDGAR: Daily summary`     | Once a day from 08:00 UTC: how many runs started in the last 24 hours, and how many succeeded, failed, were cancelled or wait. |
+
+Each mail says what happened in plain sentences, with a link to the run's page when it is about a run. It never carries a failure's message or a secret.
 
 ## When something fails
 

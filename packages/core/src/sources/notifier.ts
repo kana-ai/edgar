@@ -53,13 +53,26 @@ export type QuestionUpdate =
 /** The sentence a question ends with to say where to answer; a notifier that knows the run's page may link it there. */
 export const answerWhere = "Reply on the card, or answer in EDGAR's web app.";
 
+/** A state of EDGAR's own health that people hear about: a worker started or stopped, a feed is unhealthy or paused, a run spent its whole budget, or the daily summary. */
+export type HealthState = 'started' | 'stopped' | 'unhealthy' | 'paused' | 'budget' | 'daily';
+
+/** Every health state, in the order the guide lists them. */
+export const healthStates = [
+  'started',
+  'stopped',
+  'unhealthy',
+  'paused',
+  'budget',
+  'daily',
+] as const satisfies readonly HealthState[];
+
 /** What a notice may add about its run: the run's page in the web console, and its open pull requests in order; a notice stored before this existed has none. */
 export interface NoticeContext {
   readonly run?: string;
   readonly pulls?: readonly NoticePull[];
 }
 
-/** A message for people: pull requests ready for review, a review done, a question on a card, a card only a person can resolve, or what became of a question, each with what is known of its run. */
+/** A message for people: pull requests ready for review, a review done, a question on a card, a card only a person can resolve, what became of a question, or a state of EDGAR's own health in plain sentences, each with what is known of its run. */
 export type Notice = { readonly context?: NoticeContext } & (
   | {
       readonly kind: 'pulls_ready';
@@ -90,6 +103,7 @@ export type Notice = { readonly context?: NoticeContext } & (
       readonly thread: string | undefined;
     }
   | { readonly kind: 'question_update'; readonly thread: string; readonly update: QuestionUpdate }
+  | { readonly kind: 'health'; readonly state: HealthState; readonly summary: string }
 );
 
 /** One notice to deliver once, under the operation id derived from its outbox row. */

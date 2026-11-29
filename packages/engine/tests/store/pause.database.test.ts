@@ -43,6 +43,28 @@ async function member(name: string): Promise<MemberId> {
 }
 
 describe('pauses', () => {
+  test('queues one paused notice on a pause and one on its resume', async () => {
+    await database().deleteFrom('outbox').execute();
+    await transaction(database(), (open) => pauseWork(open, null, 'Draining for a deploy'));
+    await transaction(database(), (open) => pauseWork(open, null, 'Again'));
+    await transaction(database(), (open) => resumeWork(open, null));
+    const rows = await database()
+      .selectFrom('outbox')
+      .select(['dedupe_key', 'payload'])
+      .where('dedupe_key', 'like', 'health:%')
+      .orderBy('id')
+      .execute();
+    expect(rows.map((row) => row.payload)).toEqual([
+      {
+        kind: 'health',
+        state: 'paused',
+        summary: 'New work is paused: Draining for a deploy. Runs under way carry on.',
+      },
+      { kind: 'health', state: 'paused', summary: 'New work is resumed.' },
+    ]);
+    await database().deleteFrom('outbox').execute();
+  });
+
   test("names the server for a pause through the server's own command line", async () => {
     await transaction(database(), (open) => pauseWork(open, null, 'Draining for a deploy'));
     const state = await pauseState(database());
