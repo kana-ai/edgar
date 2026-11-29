@@ -78,7 +78,10 @@ function isFailure(value: unknown): value is ProviderError {
 async function poll(
   answers: readonly unknown[],
   position: string | null = null,
-  mount: Pick<AikidoFeedContext, 'placement' | 'minSeverity' | 'maxPerPoll'> = {},
+  mount: Pick<
+    AikidoFeedContext,
+    'placement' | 'minSeverity' | 'maxPerPoll' | 'placelessTypes'
+  > = {},
 ) {
   const { reader, queries } = sessionOf(answers);
   const feeder = aikidoFeeder({ session: reader, app, now: () => now, ...mount });
@@ -136,6 +139,28 @@ describe('aikidoFeeder', () => {
     expect(result.value.complete).toBe(true);
   });
 
+  test('leaves out a group that names no repository, image or cloud, unless its type is placeless', async () => {
+    const nowhere = { code_repo_name: null, affected_package: null, affected_file: null };
+    const issues = [
+      issue({ ...nowhere, id: 3001, group_id: 40, type: 'scm_security', rule: 'Branch rules' }),
+      issue({ ...nowhere, id: 3002, group_id: 41, type: 'ai_pentest', rule: 'Open redirect' }),
+      issue({ id: 3003, group_id: 42 }),
+    ];
+    const placement = { places: {}, defaultProject: 'api' };
+    const { result } = await poll([issues], null, { placement });
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.items.map((item) => [String(item.upstreamId), item.labels.at(-1)])).toEqual(
+      [
+        ['41', 'default:api'],
+        ['42', 'default:api'],
+      ],
+    );
+    expect(JSON.parse(result.value.next)).toEqual({ open: [41, 42] });
+    const listed = await poll([issues], null, { placement, placelessTypes: ['scm_security'] });
+    if (!listed.result.ok) throw new Error(listed.result.error.code);
+    expect(listed.result.value.items.map((item) => String(item.upstreamId))).toEqual(['40', '42']);
+  });
+
   test('is machine-written, so a feeder entry may trust its findings', () => {
     expect(aikidoFeeder({ session: sessionOf([]).reader, app, now: () => now }).machine).toBe(true);
   });
@@ -146,7 +171,13 @@ describe('aikidoFeeder', () => {
       [
         [
           issue({ code_repo_name: 'acme/shared-frontend' }),
-          issue({ id: 3001, group_id: 40, code_repo_name: null, container_repo_name: null }),
+          issue({
+            id: 3001,
+            group_id: 40,
+            type: 'ai_pentest',
+            code_repo_name: null,
+            container_repo_name: null,
+          }),
         ],
       ],
       null,

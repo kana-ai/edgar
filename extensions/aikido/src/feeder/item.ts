@@ -73,6 +73,9 @@ export function meets(issue: Issue, floor: Severity): boolean {
   return rankOf(issue.severity) >= rankOf(floor);
 }
 
+/** The issue types raised by default when a group names no repository, image or cloud: a pentest names the application it tested, not where its code lives. */
+export const placelessDefault = ['ai_pentest'] as const;
+
 /**
  * Lists the places of a group's issues: their repositories, images and clouds.
  * @param issues The issues.
@@ -83,6 +86,19 @@ function placesOf(issues: readonly Issue[]): readonly string[] {
     [issue.code_repo_name, issue.container_repo_name, issue.cloud_name].flatMap(
       (place) => place ?? [],
     ),
+  );
+}
+
+/**
+ * Tells whether a group is raised: one of its issues names a repository, image or cloud, or is of a type raised without one.
+ * @param issues The group's issues.
+ * @param placeless The issue types raised without a place.
+ * @returns True when it is raised.
+ */
+export function raisable(issues: readonly Issue[], placeless: readonly string[]): boolean {
+  return (
+    placesOf(issues).some((place) => place.trim() !== '') ||
+    issues.some((issue) => placeless.includes(issue.type))
   );
 }
 

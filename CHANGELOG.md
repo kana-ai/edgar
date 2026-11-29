@@ -77,6 +77,7 @@ No release has been published yet. This is what exists in the code today.
 
 ### Changed
 
+- The `aikido` feeder no longer raises a finding that names no repository, image or cloud, such as an organization or account setting, since no change to code can fix it. Before, such a finding started a run in the default project. Pentest findings, which name the application they tested, are still raised; the new `placelessTypes` option lists the issue types raised without a place, and defaults to `ai_pentest`. A finding of this kind that an earlier poll raised is archived. See [Aikido](docs/guides/aikido.md).
 - A `github` mount takes up to 25 repositories, up from 5. Migration `0022_wide_positions` lets a feed position hold 16 KiB, up from 2 KiB.
 - `edgar-self` takes a `dailyCap` up to 1000, up from 100.
 - A preset's `workspace.default_role` is now a short form of `[access] default_role`; a preset that sets both is refused.
