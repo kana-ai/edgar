@@ -56,9 +56,12 @@ export {
   type Retry,
 } from './errors/provider';
 export { inside } from './git/inside';
-export { recordedPaths, type RecordedPaths } from './git/paths';
+export { protectedPaths, recordedPaths, type RecordedPaths } from './git/paths';
 export type { Brand } from './ids/brand';
 export {
+  cardContext,
+  commentCharacters,
+  commentLimit,
   feedPosition,
   savedPosition,
   upstreamId,
@@ -90,16 +93,18 @@ export {
   type PullRequest,
   type RepositoryName,
 } from './sources/forge';
-export type {
-  ChangeKind,
-  MergeRisk,
-  Notice,
-  NoticeCard,
-  NoticeDelivery,
-  NoticePerson,
-  NoticePull,
-  Notifier,
-  QuestionUpdate,
+export {
+  answerWhere,
+  type ChangeKind,
+  type MergeRisk,
+  type Notice,
+  type NoticeCard,
+  type NoticeContext,
+  type NoticeDelivery,
+  type NoticePerson,
+  type NoticePull,
+  type Notifier,
+  type QuestionUpdate,
 } from './sources/notifier';
 export type { FleetRelease, ReleasePlacement, ReleaseTarget, Releases } from './sources/releases';
 export { marker, operationId, type OwedWrite, type Slot, type Tracker } from './sources/tracker';

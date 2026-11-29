@@ -15,11 +15,13 @@ import {
 } from '@edgar/core';
 import type { AgentRequest } from '@edgar/engine';
 import {
+  decide,
   defineRuntime,
   errors as runtimeErrors,
   proxyHandler,
   type GuardOptions,
   type ProxyOptions,
+  runtimeFailure,
   type RuntimeAdapter,
   type RuntimeEvent,
   type RuntimeHost,
@@ -42,6 +44,7 @@ const runId = runIdSchema.parse('0b9f3c1e-7a4d-4c2b-9e8f-1a2b3c4d5e6f');
 const sessionId = sessionIdSchema.parse('5f0e2d1c-3b4a-4968-8776-655443322110');
 const signal = new AbortController().signal;
 const base = 'a'.repeat(40);
+const seenFull = `abc1234${'0'.repeat(33)}`;
 const message = await readFile(new URL('../fixtures/message.json', import.meta.url), 'utf8');
 
 /**
@@ -82,8 +85,20 @@ const thinker = agent('thinker', [
   'effort: max',
   'tools: [fs.read]',
 ]);
+const triage = agent('triage', [
+  'runtime: claude-code',
+  'model: opus',
+  'tools: [fs.read, fs.search, shell]',
+]);
+const planner = agent('planner', ['runtime: claude-code', 'model: opus', 'tools: [fs.read]']);
 const builtIn = agent('helper', ['runtime: edgar', 'model: sonnet', 'tools: [fs.read]']);
 const lonely = agent('lonely', ['runtime: codex', 'model: sonnet']);
+const critic = agent('critic', [
+  'runtime: claude-code',
+  'model: sonnet',
+  'fallback_model: haiku',
+  'tools: [fs.read]',
+]);
 
 /** Everything a test port did, in order. */
 interface Trace {
@@ -98,6 +113,8 @@ interface Trace {
   readonly proxied: ProxyOptions[];
   readonly copied: string[];
   readonly turns: string[];
+  readonly git: string[];
+  readonly removed: string[];
 }
 
 /**
@@ -142,6 +159,51 @@ function fakeRuntime(
         },
       });
     },
+  });
+}
+
+/**
+ * Defines a fake claude-code runtime whose turns fail as overloaded on the sonnet model and answer on any other.
+ * @param trace Where it records each spec.
+ * @returns The adapter.
+ */
+function overloadedRuntime(trace: Trace): RuntimeAdapter {
+  const capabilities = { resume: true, preToolHook: true, osSandboxOnly: false };
+  const overloaded = runtimeFailure('error_runtime_overloaded', {
+    runtime: 'claude-code',
+    operation: 'turn',
+    retry: 'temporary',
+    progress: 'refused',
+    vendorCode: undefined,
+    cause: undefined,
+  });
+  return defineRuntime({
+    name: 'claude-code',
+    capabilities,
+    create: () =>
+      ok({
+        name: 'claude-code',
+        capabilities,
+        start: (spec) => {
+          trace.specs.push(spec);
+          const events: readonly RuntimeEvent[] =
+            spec.agent.model === 'claude-sonnet-5-5'
+              ? [{ type: 'turn.ended', outcome: 'failed', failure: overloaded }]
+              : [
+                  { type: 'model.text', text: 'Reviewed.' },
+                  { type: 'turn.ended', outcome: 'completed' },
+                ];
+          const handle: SessionHandle = {
+            id: spec.sessionId,
+            turn: () =>
+              (async function* () {
+                yield* events;
+              })(),
+            [Symbol.asyncDispose]: () => Promise.resolve(),
+          };
+          return Promise.resolve(ok(handle));
+        },
+      }),
   });
 }
 
@@ -236,6 +298,8 @@ function portWith(
     proxied: [],
     copied: [],
     turns: [],
+    git: [],
+    removed: [],
   };
   const logger = {
     log: (level: string, message: string, fields?: object) => {
@@ -256,7 +320,7 @@ function portWith(
   });
   const sessions = createAgentPort({
     registry: {
-      agents: [coder, reader, thinker, builtIn, lonely],
+      agents: [coder, reader, thinker, triage, planner, builtIn, lonely, critic],
       skills: [
         {
           name: skillName.parse('review'),
@@ -275,7 +339,19 @@ function portWith(
       mountOf(fakeRuntime('claude-code', trace, start)),
     ],
     edgar: fakeRuntime('edgar', trace),
-    slots: { create: (run) => Promise.resolve(ok({ runId: run, path: `/srv/slots/${run}` })) },
+    slots: {
+      create: (run) => Promise.resolve(ok({ runId: run, path: `/srv/slots/${run}` })),
+      remove: (run) => {
+        trace.removed.push(run);
+        return Promise.resolve();
+      },
+    },
+    git: {
+      run: (args) => {
+        trace.git.push(args.join(' '));
+        return Promise.resolve(ok(args.includes('rev-parse') ? `${seenFull}\n` : ''));
+      },
+    },
     repositoryOf: () =>
       Promise.resolve(
         ok({
@@ -350,6 +426,41 @@ function requestFor(name: string, resume = false, recorded: string[] = []): Agen
 }
 
 describe('createAgentPort open', () => {
+  test("plays a first turn the main model is overloaded for on the agent's fallback model, in a session of its own", async () => {
+    const { sessions, trace, proxy } = portWith((seen) => ({
+      mounts: [mountOf(overloadedRuntime(seen))],
+    }));
+    const opened = await sessions.port.open(requestFor('critic'), signal);
+    if (!opened.ok) throw new Error(opened.error.code);
+    const events = [];
+    for await (const event of opened.value.handle.turn({ message: 'Review.', context: '' }, signal))
+      events.push(event.type);
+    const spare = trace.specs[1];
+    expect([events, opened.value.answered()]).toEqual([
+      ['model.text', 'turn.ended'],
+      { model: 'claude-haiku-5-5', fallback: true },
+    ]);
+    expect(trace.specs.map((spec) => [spec.agent.model, spec.resume])).toEqual([
+      ['claude-sonnet-5-5', false],
+      ['claude-haiku-5-5', false],
+    ]);
+    expect(spare?.sessionId === sessionId).toBe(false);
+    expect(spare?.guardSocket).toBe(trace.specs[0]?.guardSocket ?? '');
+    const token = proxy.tokenOf(spare?.sessionId ?? '') ?? 'no token';
+    expect(String(opened.value.redact(token))).not.toContain(token);
+  });
+
+  test('starts no fallback for a resumed session, whose conversation the fallback model does not hold', async () => {
+    const { sessions, trace } = portWith((seen) => ({
+      mounts: [mountOf(overloadedRuntime(seen))],
+    }));
+    const opened = await sessions.port.open(requestFor('critic', true), signal);
+    if (!opened.ok) throw new Error(opened.error.code);
+    for await (const event of opened.value.handle.turn({ message: 'Go on.', context: '' }, signal))
+      expect(event.type).toBe('turn.ended');
+    expect(trace.specs.map((spec) => spec.agent.model)).toEqual(['claude-sonnet-5-5']);
+  });
+
   test('starts the agent on its mounted runtime with the full session spec', async () => {
     const { sessions, trace } = portWith();
     const opened = await sessions.port.open(requestFor('coder'), signal);
@@ -472,6 +583,27 @@ describe('createAgentPort open', () => {
     expect(JSON.stringify(spec?.policy)).not.toContain('fs.edit');
   });
 
+  test("denies the session's guard every write to the project's protected paths in its slot", async () => {
+    const { sessions, trace } = portWith(() => ({
+      repositoryOf: () =>
+        Promise.resolve(
+          ok({
+            repository: { name: 'example', url: 'https://example.com/octo/example.git' },
+            base,
+            project: 'example',
+            checks: [],
+            protected: ['certs/**'],
+          }),
+        ),
+    }));
+    await sessions.port.open(requestFor('coder'), signal);
+    const policy = trace.guards[0]?.policy ?? { version: 1, rules: [] };
+    const slot = `/srv/slots/${runId}`;
+    expect(decide(policy, { tool: 'fs.edit', args: [`${slot}/certs/key.pem`] })).toBe('deny');
+    expect(decide(policy, { tool: 'fs.edit', args: [`${slot}/src/a.ts`] })).toBe('allow');
+    expect(trace.specs[0]?.policy).toEqual(policy);
+  });
+
   test("keeps a team run's write tools", async () => {
     const { sessions, trace } = portWith();
     await sessions.port.open(requestFor('coder'), signal);
@@ -577,7 +709,10 @@ describe('repository guidance', () => {
     const slot = mkdtempSync(join(tmpdir(), 'edgar-port-'));
     writeFileSync(join(slot, 'CLAUDE.md'), 'Run bun test before you commit.');
     const { sessions, trace } = portWith(() => ({
-      slots: { create: (run) => Promise.resolve(ok({ runId: run, path: slot })) },
+      slots: {
+        create: (run) => Promise.resolve(ok({ runId: run, path: slot })),
+        remove: () => Promise.resolve(),
+      },
     }));
     const opened = await sessions.port.open(requestFor('coder', resume), signal);
     rmSync(slot, { recursive: true, force: true });
@@ -632,6 +767,7 @@ describe('createAgentPort failures', () => {
               problem(runtimeErrors, 'error_git_failed', { operation: 'clone', target: 'example' }),
             ),
           ),
+        remove: () => Promise.resolve(),
       },
     }));
     const opened = await sessions.port.open(requestFor('coder'), signal);
@@ -767,6 +903,126 @@ describe('a session reviewer', () => {
     expect(opened).toMatchObject({ ok: false, error: { code: 'error_session_guard_unavailable' } });
     expect(trace.steps).toEqual(['guard']);
     expect(trace.specs).toEqual([]);
+  });
+});
+
+/**
+ * Replaces the run lookup with one whose item names the commit it was seen on.
+ * @param seenCommit The commit.
+ * @returns The overrides.
+ */
+function seenOn(seenCommit: string): () => Partial<PortDependencies> {
+  return () => ({
+    repositoryOf: () =>
+      Promise.resolve(
+        ok({
+          repository: { name: 'example', url: 'https://example.com/octo/example.git' },
+          base,
+          project: 'example',
+          checks: [],
+          seenCommit,
+        }),
+      ),
+  });
+}
+
+const pinnedSentence =
+  "The code you read is commit abc1234, which was running when the problem was seen; the change itself will be made on the project's current branch, so a plan must name paths that still exist there.";
+
+/**
+ * Reads a session spec's system prompt as text.
+ * @param spec The spec.
+ * @returns The prefix text.
+ */
+function prefixText(spec: SessionSpec | undefined): string {
+  return new TextDecoder().decode(spec?.prefix.bytes);
+}
+
+describe('the checkout of the commit a problem was seen on', () => {
+  test('tells a session on the pinned checkout which commit it reads, by its short id', async () => {
+    const { sessions, trace } = portWith(seenOn(seenFull));
+    await sessions.port.open(requestFor('triage'), signal);
+    expect(prefixText(trace.specs[0])).toContain(pinnedSentence);
+  });
+
+  test('tells a session nothing of a seen commit when the commit is unknown and it reads the run checkout', async () => {
+    const { sessions, trace } = portWith(() => ({
+      ...seenOn(seenFull)(),
+      git: { run: () => Promise.resolve(ok('')) },
+    }));
+    await sessions.port.open(requestFor('triage'), signal);
+    expect(trace.specs[0]?.slot).toBe(`/srv/slots/${runId}`);
+    expect(prefixText(trace.specs[0])).not.toContain('was running when the problem was seen');
+  });
+
+  test('tells a session of a run with no seen commit nothing of one', async () => {
+    const { sessions, trace } = portWith();
+    await sessions.port.open(requestFor('triage'), signal);
+    expect(prefixText(trace.specs[0])).not.toContain('was running when the problem was seen');
+  });
+
+  test('opens triage and the planner on one read-only checkout at the seen commit, with no shell or edit', async () => {
+    const { sessions, trace } = portWith(seenOn(seenFull));
+    expect((await sessions.port.open(requestFor('triage'), signal)).ok).toBe(true);
+    expect((await sessions.port.open(requestFor('planner'), signal)).ok).toBe(true);
+    const [first, second] = trace.specs;
+    const pinned = first?.slot ?? '';
+    expect(pinned.startsWith('/srv/slots/')).toBe(true);
+    expect(pinned).not.toBe(`/srv/slots/${runId}`);
+    expect(second?.slot).toBe(pinned);
+    expect(first).toMatchObject({ access: 'read-only', tools: ['fs.read', 'fs.search'] });
+    expect(JSON.stringify(first?.policy)).not.toContain('"shell"');
+    expect(trace.git).toContain(`-C ${pinned} rev-parse --verify --quiet ${seenFull}^{commit}`);
+    expect(trace.git).toContain(`-C ${pinned} checkout --quiet --detach ${seenFull}`);
+  });
+
+  test('keeps the implementer on the run checkout at its base', async () => {
+    const { sessions, trace } = portWith(seenOn(seenFull));
+    await sessions.port.open(requestFor('coder'), signal);
+    expect(trace.specs[0]).toMatchObject({
+      slot: `/srv/slots/${runId}`,
+      access: 'read-write',
+      tools: ['fs.read', 'fs.edit', 'shell'],
+    });
+    expect(trace.git).toEqual([]);
+  });
+
+  test('opens triage on the run checkout with its own tools, as before, for a run with no seen commit', async () => {
+    const { sessions, trace } = portWith();
+    await sessions.port.open(requestFor('triage'), signal);
+    expect(trace.specs[0]).toMatchObject({
+      slot: `/srv/slots/${runId}`,
+      tools: ['fs.read', 'fs.search', 'shell'],
+    });
+    expect(trace.git).toEqual([]);
+  });
+
+  test('goes on with the run checkout and logs error_seen_commit_unknown when the repository has no such commit', async () => {
+    const { sessions, trace } = portWith((current) => ({
+      ...seenOn(seenFull)(),
+      git: {
+        run: (args) => {
+          current.git.push(args.join(' '));
+          return Promise.resolve(
+            err(
+              problem(runtimeErrors, 'error_git_failed', { operation: 'rev-parse', target: 'x' }),
+            ),
+          );
+        },
+      },
+    }));
+    const opened = await sessions.port.open(requestFor('triage'), signal);
+    expect(opened.ok).toBe(true);
+    expect(trace.specs[0]).toMatchObject({
+      slot: `/srv/slots/${runId}`,
+      tools: ['fs.read', 'fs.search', 'shell'],
+    });
+    expect(trace.removed).toHaveLength(1);
+    expect(trace.removed[0]).not.toBe(runId);
+    expect(trace.git.some((line) => line.includes('checkout'))).toBe(false);
+    const warned = trace.lines.find((line) => line.includes('"level":"warn"')) ?? '';
+    expect(warned).toContain('"code":"error_seen_commit_unknown"');
+    expect(warned).toContain(`"run":"${runId}"`);
   });
 });
 

@@ -7,6 +7,7 @@ import {
   type Effect,
   type GuardOptions,
   type GuardServer,
+  type PathGlobs,
   type PermissionPolicy,
   type Rule,
   type RuntimeEvent,
@@ -142,6 +143,54 @@ const shellDenies = {
 } as const satisfies Record<string, readonly (readonly string[])[]>;
 
 /**
+ * The shell commands that write the files their words name, refused on a protected path; shortcut: words only, so a write through another program, a script or a `cd` first is not seen here, and the question before the pull request still puts the change to a person.
+ */
+const fileWriters = [
+  'cp',
+  'mv',
+  'rm',
+  'tee',
+  'touch',
+  'truncate',
+  'ln',
+  'install',
+  'sed',
+  'perl',
+  'patch',
+  'chmod',
+  'unlink',
+  'rmdir',
+  'mkdir',
+] as const;
+
+/**
+ * Builds the deny rules of a project's protected paths: an edit of one, a redirect into one, and a shell command that writes one.
+ * @param tools The agent's tools.
+ * @param paths The slot and the project's protected globs.
+ * @returns The rules, none when the project protects nothing.
+ */
+function protectedRules(tools: readonly ToolName[], paths: PathGlobs): readonly Rule[] {
+  if (paths.globs.length === 0) return [];
+  const reason =
+    'the project marks this path protected: agents never edit it, and a person makes any change to it';
+  const writes = tools
+    .filter((tool) => shellTools.has(tool))
+    .flatMap((tool) =>
+      fileWriters.map((word): Rule => ({ effect: 'deny', tool, args: [word], paths, reason })),
+    );
+  return [{ effect: 'deny', tool: 'fs.edit', paths, reason }, ...writes];
+}
+
+/**
+ * Narrows the tools of a session on a pinned checkout to those that neither write the slot nor run a shell, so the guard refuses every edit, build and install there.
+ * @param tools The session's tools.
+ * @returns The tools that only read.
+ */
+export function pinnedTools(tools: readonly ToolName[]): readonly ToolName[] {
+  return tools.filter((tool) => !writesSlot[tool] && !shellTools.has(tool));
+}
+
+/**
  * Builds the deny rules of one shell tool.
  * @param tool The shell tool.
  * @returns One rule per denied command, with its reason.
@@ -153,18 +202,25 @@ function shellDenyRules(tool: ToolName): readonly Rule[] {
 }
 
 /**
- * Builds a session's permission policy from the tools its agent names: each is allowed, a tool set to `ask` is also asked, and each shell tool gets the shell deny rules.
+ * Builds a session's permission policy from the tools its agent names: each is allowed, a tool set to `ask` is also asked, each shell tool gets the shell deny rules, and the project's protected paths are denied to every write.
  * @param tools The agent's tools.
+ * @param paths The slot and the project's protected globs; none by default.
  * @returns The policy.
  */
-export function policyOf(tools: readonly ToolName[]): PermissionPolicy {
+export function policyOf(
+  tools: readonly ToolName[],
+  paths: PathGlobs = { root: '/', globs: [] },
+): PermissionPolicy {
   const allows = tools.map((tool): Rule => ({ effect: 'allow', tool }));
   const narrowed = tools.flatMap((tool): readonly Rule[] => {
     const effect: Effect = toolEffects[tool];
     return effect === 'allow' ? [] : [{ effect, tool }];
   });
   const denies = tools.filter((tool) => shellTools.has(tool)).flatMap(shellDenyRules);
-  return { version: 1, rules: [...allows, ...narrowed, ...denies] };
+  return {
+    version: 1,
+    rules: [...allows, ...narrowed, ...denies, ...protectedRules(tools, paths)],
+  };
 }
 
 /**

@@ -255,6 +255,20 @@ describe('the guard', () => {
     });
   });
 
+  test.each([
+    [
+      'fs.edit',
+      { file_path: '/work/slot/certs/key.pem', old_string: 'a', new_string: 'b' },
+      ['/work/slot/certs/key.pem'],
+    ],
+    ['fs.edit', { notebook_path: 'notes.ipynb', new_source: 'x' }, ['notes.ipynb']],
+    ['fs.edit', { path: 'src/a.ts', before: 'a', after: 'b' }, ['src/a.ts']],
+    ['fs.read', { path: 7 }, []],
+    ['memory.recall', { query: 'x' }, []],
+  ] as const)('reads the file a %s call names as its word', (tool, input, args) => {
+    expect(callsOf({ callId: 'c', tool, input })).toEqual({ ok: true, value: [{ tool, args }] });
+  });
+
   test('tells the agent and the record which deny rule refused a call, and why', async () => {
     const options = guardWith(person);
     const answer = await askGuard(

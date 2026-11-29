@@ -87,11 +87,14 @@ export function repositoryNameOf(url: string): string {
   return new URL(url).pathname.replace(/^\/+/, '').replace(/\.git$/, '');
 }
 
+/** The part of a run's input that names the commit its item was seen on. */
+const SeenInput = z.object({ item: z.object({ seenCommit: z.string().regex(/^[0-9a-f]{40}$/) }) });
+
 /**
- * Finds the repository a run works on: the first repository of its project in the workspace, with the project's name and the commands of its checks.
+ * Finds the repository a run works on: the first repository of its project in the workspace, with the project's name, the commands of its checks, and the commit the run's item was seen on when it names one.
  * @param database The worker's database.
  * @param projects The workspace's projects.
- * @returns A lookup by run, refusing a run whose project the workspace no longer has.
+ * @returns A lookup by run, with the project's protected globs when it lists some, refusing a run whose project the workspace no longer has.
  */
 export function repositoryOf(
   database: Database,
@@ -103,7 +106,7 @@ export function repositoryOf(
         await open
           .selectFrom('runs')
           .innerJoin('projects', 'projects.id', 'runs.project_id')
-          .select('projects.slug')
+          .select(['projects.slug', 'runs.input'])
           .where('runs.id', '=', runId)
           .executeTakeFirst(),
       ),
@@ -114,13 +117,16 @@ export function repositoryOf(
     if (project === undefined || first === undefined)
       return err(problem(errors, 'error_run_not_found', { run: runId }));
     const repository = { name: repositoryNameOf(first.url), url: first.url };
-    const name = project.file.project.name;
-    const checks = project.file.checks.map((check) => check.run);
-    return ok(
-      first.branch === undefined
-        ? { repository, project: name, checks }
-        : { repository, base: first.branch, project: name, checks },
-    );
+    const seen = SeenInput.safeParse(found.value?.input).data?.item.seenCommit;
+    const globs = project.file.project.protected;
+    return ok({
+      repository,
+      project: project.file.project.name,
+      checks: project.file.checks.map((check) => check.run),
+      ...(globs.length === 0 ? {} : { protected: globs }),
+      ...(first.branch === undefined ? {} : { base: first.branch }),
+      ...(seen === undefined ? {} : { seenCommit: seen }),
+    });
   };
 }
 
@@ -318,11 +324,13 @@ export async function startSessions(
   const tunnel = startTunnel(registryTunnel, 0);
   const registryProxyUrl = `http://127.0.0.1:${tunnel.port}`;
   const folders = { slots: settings.slotsRoot, mirrors: settings.mirrorsRoot };
+  const git = gitPortFor(gitOptions(environment, send));
   const port = createAgentPort({
     registry: registry.value,
     mounts,
     edgar: unconfiguredEdgar,
-    slots: slots(folders, gitPortFor(gitOptions(environment, send)), releaseSlot),
+    slots: slots(folders, git, releaseSlot),
+    git,
     repositoryOf: repositoryOf(database, workspace.projects),
     listen: startGuard,
     reviewer: judgedReviewer(proxy, send, proxy.secrets()),

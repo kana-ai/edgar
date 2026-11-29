@@ -49,6 +49,35 @@ describe('logEntryOf', () => {
     expect(logEntryOf(CloudEntry.parse({ ...base, resource })).service).toBe(service);
   });
 
+  test.each([
+    [{ type: 'cloud_run_revision', labels: { location: 'europe-west1' } }, 'europe-west1'],
+    [
+      { type: 'k8s_container', labels: { namespace_name: 'production', location: 'europe-west1' } },
+      'production',
+    ],
+    [{ type: 'gce_instance', labels: { instance_id: '1' } }, undefined],
+    [undefined, undefined],
+  ])('names the environment of %o as %p', (resource, environment) => {
+    expect(logEntryOf(CloudEntry.parse({ ...base, resource })).environment).toBe(environment);
+  });
+
+  test.each([
+    [
+      { 'commit-sha': '3f2a9c1e5b7d4086a1c2e3f4b5a69788796a5b4c' },
+      '3f2a9c1e5b7d4086a1c2e3f4b5a69788796a5b4c',
+    ],
+    [
+      { 'k8s-pod/commit-sha': '3f2a9c1e5b7d4086a1c2e3f4b5a69788796a5b4c' },
+      '3f2a9c1e5b7d4086a1c2e3f4b5a69788796a5b4c',
+    ],
+    [{ 'commit-sha': '3f2a9c1' }, undefined],
+    [{ 'commit-sha': '3F2A9C1E5B7D4086A1C2E3F4B5A69788796A5B4C' }, undefined],
+    [{ revision: '3f2a9c1e5b7d4086a1c2e3f4b5a69788796a5b4c' }, undefined],
+    [undefined, undefined],
+  ])('reads the commit of the labels %o as %p', (labels, commit) => {
+    expect(logEntryOf(CloudEntry.parse({ ...base, labels })).commit).toBe(commit);
+  });
+
   test('keeps the time to the millisecond and the insert id as a label', () => {
     const entry = logEntryOf(CloudEntry.parse(base));
     expect(entry.timestamp).toBe('2026-11-28T05:00:01.123Z');

@@ -197,6 +197,39 @@ describe('policyOf', () => {
   });
 });
 
+describe('policyOf with protected paths', () => {
+  const slot = '/srv/slots/run-1';
+  const policy = policyOf(['fs.read', 'fs.edit', 'shell'], { root: slot, globs: ['certs/**'] });
+
+  test.each([
+    ['fs.edit', { file_path: `${slot}/certs/key.pem`, old_string: 'a', new_string: 'b' }],
+    ['fs.edit', { path: 'certs/ca/root.pem', before: 'a', after: 'b' }],
+    ['shell', { command: 'echo key > certs/key.pem' }],
+    ['shell', { command: 'cp /tmp/new.pem certs/key.pem' }],
+    ['shell', { command: 'rm -f certs/key.pem' }],
+    ['shell', { command: "sed -i 's/a/b/' certs/key.pem" }],
+  ] as const)('denies %s %p under a protected glob, telling the agent why', async (tool, input) => {
+    const answer = await judge({ ...unattended, policy }, { callId: 'c-1', tool, input });
+    expect(answer).toMatchObject({ decision: 'deny', clearedBy: 'policy' });
+    expect(answer.reason).toContain('protected');
+  });
+
+  test.each([
+    ['fs.edit', { file_path: `${slot}/src/a.ts`, old_string: 'a', new_string: 'b' }],
+    ['fs.read', { file_path: `${slot}/certs/key.pem` }],
+    ['shell', { command: 'cat certs/key.pem' }],
+    ['shell', { command: 'cp src/a.ts src/b.ts' }],
+  ] as const)('allows %s %p', async (tool, input) => {
+    const answer = await judge({ ...unattended, policy }, { callId: 'c-1', tool, input });
+    expect(answer).toMatchObject({ decision: 'allow', clearedBy: 'policy' });
+  });
+
+  test('adds no rule for a project that protects nothing', () => {
+    const tools = ['fs.read', 'fs.edit', 'shell'] as const;
+    expect(policyOf(tools, { root: slot, globs: [] })).toEqual(policyOf(tools));
+  });
+});
+
 describe('accessOf', () => {
   test.each([
     [['fs.read', 'fs.search', 'shell.readonly'], 'read-only'],

@@ -17,6 +17,7 @@ import { freeze, Plan, PlanDecline, verifyFrozen } from './plan';
 import type { CardPorts } from './ports';
 import {
   Bounced,
+  Finding,
   Findings,
   Implemented,
   type Halt,
@@ -35,12 +36,17 @@ import {
   type ProjectFacts,
   type RunInput,
   type Stop,
+  noWork,
 } from './state';
 import { seenWrite } from './triage';
 import { againstBase, runChecks } from './verify';
 
-/** What every agent step ends with: the model's last reply. */
-export const Reply = z.object({ text: z.string() });
+/** What every agent step ends with: the model's last reply, the model that answered, and whether it was the agent's fallback model; replies stored before the model was recorded have neither. */
+export const Reply = z.object({
+  text: z.string(),
+  model: z.string().optional(),
+  fallback: z.boolean().optional(),
+});
 /** What every agent step ends with. */
 export type Reply = z.infer<typeof Reply>;
 
@@ -181,11 +187,11 @@ export function teamOnly(state: {
 }
 
 /**
- * The first step: owes the "seen" reaction before any model runs, and reads the project.
+ * The first step: owes the "seen" reaction before any model runs, and reads the project and its other open cards Edgar has runs for.
  * @param ports The ports.
  * @param context The step's context, whose transaction the owed write joins.
  * @param input The run input.
- * @returns The run input and the project.
+ * @returns The run input, the project and the other cards.
  */
 export async function seen(
   ports: CardPorts,
@@ -201,7 +207,7 @@ export async function seen(
         : operationId(`${context.runId}:seen${card.suffix}`, 0);
     await ports.owe(context, seenWrite(card.target, operation, ports.now()));
   }
-  return ok({ input, project: project.value });
+  return ok({ input, project: project.value, others: [...(await ports.others(context))] });
 }
 
 /**
@@ -370,7 +376,7 @@ export async function slotted(
   if (!project.ok) return project;
   if (state.replan !== null) {
     const { slot, asked, instructions } = state.replan;
-    return ok({ ...state, slot, failures: [], rounds: [], asked, instructions });
+    return ok({ ...state, slot, failures: [], rounds: [], asked, instructions, work: noWork });
   }
   const { mount, repository, defaultBranch } = state.project;
   const forge = ports.forges.get(mount);
@@ -385,17 +391,29 @@ export async function slotted(
   const path = await ports.slot(context, repository, head.value, signal);
   if (!path.ok) return path;
   const slot = { path: path.value, base: head.value };
-  return ok({ ...state, slot, failures: [], rounds: [], asked: [], instructions: [] });
+  return ok({
+    ...state,
+    slot,
+    failures: [],
+    rounds: [],
+    asked: [],
+    instructions: [],
+    work: noWork,
+  });
 }
 
-/** What the implementer answers: the test it added, or why the plan is wrong. */
+/** What the implementer answers: the test it added, what of the plan it left undone, a commit message and notes for the pull request, or why the plan is wrong. */
 const ImplementAnswer = z.union([
-  Implemented.pick({ test: true }),
+  Implemented.pick({ test: true }).extend({
+    notDone: z.array(z.string().min(1).max(300)).max(20).default([]),
+    commitMessage: z.string().min(1).max(72).optional(),
+    notes: z.string().min(1).max(2000).optional(),
+  }),
   z.strictObject({ replan: z.string().min(1).max(1000) }),
 ]);
 
 /**
- * Reads the test the implementer says it added; a plan it found wrong goes back to planning once with the reason, and a second time ends the run with a comment; a reply that does not match goes back to the implementer once.
+ * Reads the test the implementer says it added, keeping its commit message and notes; work it says it left undone is refused, so the checks' decision sends it back while the list changes and parks on a person when the same list comes back or the attempts run out; a plan it found wrong goes back to planning once with the reason, and a second time ends the run with a comment; a reply that does not match goes back to the implementer once.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param reply The implementer's reply.
@@ -409,10 +427,11 @@ export async function implemented(
   Result<
     | z.infer<typeof Implemented>
     | Jump<
-        'plan' | 'implement' | 'ended',
+        'plan' | 'implement' | 'checked' | 'ended',
         | z.infer<typeof Implemented>
         | z.infer<typeof Triaged>
         | z.infer<typeof Slotted>
+        | z.infer<typeof Refused>
         | z.infer<typeof Halt>
       >,
     CallFailure
@@ -424,12 +443,17 @@ export async function implemented(
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: named, state } = read.value;
-  if ('test' in named) return ok({ ...state, test: named.test });
+  if ('test' in named) {
+    const work = { commitMessage: named.commitMessage ?? null, notes: named.notes ?? null };
+    if (named.notDone.length === 0) return ok({ ...state, work, test: named.test });
+    const found = problem(errors, 'error_work_unfinished', { items: named.notDone.join('; ') });
+    return ok(new Jump('checked', refused({ ...state, work }, found)));
+  }
   const reason = named.replan;
-  const { input, project, plan, slot, asked, instructions } = state;
+  const { input, project, others, plan, slot, asked, instructions } = state;
   if (state.replan === null) {
     const replan = { reason, previous: plan.summary, slot, asked, instructions };
-    return ok(new Jump('plan', { input, project, reason: state.reason, replan }));
+    return ok(new Jump('plan', { input, project, others, reason: state.reason, replan }));
   }
   const found = problem(errors, 'error_plan_rejected', { reason });
   return ok(await halted(ports, context, state, planRejectedText(reason), found));
@@ -590,10 +614,29 @@ export async function reviewed(
 const Verdicts = z.strictObject({
   upheld: z.array(z.string()),
   dropped: z.array(z.strictObject({ id: z.string(), reason: z.string().min(1) })),
+  own: z.array(Finding).max(20).default([]),
 });
 
 /**
- * Reads the bouncer's verdicts: a finding it upheld stays, every other is dropped with the reason recorded, so a finding it did not reproduce never holds the loop open.
+ * The bouncer's verdict shape for one round: every reviewer finding must be upheld or dropped by its id, so one left out goes back to the bouncer instead of counting as dropped.
+ * @param ids The ids of the reviewer's findings.
+ * @returns The schema.
+ */
+function verdictsFor(ids: readonly string[]) {
+  return Verdicts.superRefine((value, check) => {
+    const named = new Set([...value.upheld, ...value.dropped.map((entry) => entry.id)]);
+    for (const id of ids)
+      if (!named.has(id))
+        check.addIssue({
+          code: 'custom',
+          path: ['upheld'],
+          message: `${id} is neither upheld nor dropped`,
+        });
+  });
+}
+
+/**
+ * Reads the bouncer's verdicts: a finding it upheld stays, one it dropped goes with the reason recorded, so a finding it did not reproduce never holds the loop open, and the problems it found itself are upheld beside the reviewer's; a reply that leaves a finding out goes back to the bouncer.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply The bouncer's reply.
@@ -608,19 +651,24 @@ export async function bounced(
 > {
   const stored = await carried(ports, context, 'bounce', Findings);
   if (!stored.ok) return stored;
-  const read = reread('bounce', reply, Verdicts, stored.value);
+  const ids = stored.value.findings.map((finding) => finding.id);
+  const read = reread('bounce', reply, verdictsFor(ids), stored.value);
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: verdicts, state } = read.value;
   const kept = new Set(verdicts.upheld);
   const reasons = new Map(verdicts.dropped.map((entry) => [entry.id, entry.reason]));
   const findings = state.findings;
-  const upheld = findings.filter((finding) => kept.has(finding.id));
+  const taken = new Set(ids);
+  const own = verdicts.own.map((finding) =>
+    taken.has(finding.id) ? { ...finding, id: `bouncer-${finding.id}` } : finding,
+  );
+  const upheld = [...findings.filter((finding) => kept.has(finding.id)), ...own];
   const dropped = findings
     .filter((finding) => !kept.has(finding.id))
     .map((finding) => ({
       finding,
-      reason: reasons.get(finding.id) ?? 'The bouncer did not reproduce it.',
+      reason: reasons.get(finding.id) ?? 'The bouncer upheld neither this nor dropped it.',
     }));
   return ok({ ...state, upheld, dropped, unreviewed: null });
 }

@@ -133,6 +133,15 @@ describe('cardRevise', () => {
     expect(await step.lookup({ runId: run, step: 'commit' }, key, signal)).toEqual(ok('absent'));
   });
 
+  test('a revision touching a protected path is refused before the push, committing nothing', async () => {
+    const state = await revisable();
+    state.project = { ...state.project, protected: ['src/button.ts'] };
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toMatchObject({ code: 'error_protected_path', kind: 'denied' });
+    expect(driven.failure?.message).toContain('src/button.ts');
+    expect(state.log).not.toContain('forge:commit');
+  });
+
   test("a comment about a failing check carries the end of that check's log to the reviser", async () => {
     const state = await revisable();
     state.checks = [[{ id: '9', name: 'lint', verdict: 'failed' }]];
@@ -242,6 +251,9 @@ describe('cardRevise', () => {
       `octo/example#12 comment:question:${run}:question:1`,
     ]);
     expect(state.notified.map((entry) => entry.key)).toEqual(['question:question']);
+    expect(state.notified[0]?.notice).toMatchObject({
+      context: { pulls: [{ repository: 'octo/example', number: 7 }] },
+    });
     const again = await revisable();
     again.replies.revise = state.replies.revise;
     again.effects.revise = [

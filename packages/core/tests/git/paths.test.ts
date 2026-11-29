@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, test } from 'bun:test';
-import { recordedPaths, type RecordedPaths } from '../../src/git/paths';
+import { protectedPaths, recordedPaths, type RecordedPaths } from '../../src/git/paths';
 
 const recorded: RecordedPaths = {
   root: '/work/checkout',
@@ -40,5 +40,38 @@ describe('recordedPaths', () => {
     expectTypeOf<'all'>().not.toExtend<Changed>();
     expectTypeOf<true>().not.toExtend<Changed>();
     expectTypeOf<{ readonly all: true }>().not.toExtend<RecordedPaths>();
+  });
+});
+
+describe('protectedPaths', () => {
+  const root = '/work/checkout';
+  const globs = ['certs/**', 'include/generated.h', '*.override.toml'];
+
+  test('lists the paths a glob matches, relative to the checkout, in their order', () => {
+    expect(
+      protectedPaths(root, globs, [
+        'src/a.ts',
+        'certs/ca/root.pem',
+        './include/generated.h',
+        'local.override.toml',
+      ]),
+    ).toEqual(['certs/ca/root.pem', 'include/generated.h', 'local.override.toml']);
+  });
+
+  test('reads an absolute path inside the checkout as relative to it', () => {
+    expect(
+      protectedPaths(root, globs, ['/work/checkout/certs/key.pem', '/work/checkout/src/a.ts']),
+    ).toEqual(['certs/key.pem']);
+  });
+
+  test('never matches a path outside the checkout, a nested match of a top-level glob, or anything with no globs', () => {
+    expect(
+      protectedPaths(root, globs, [
+        '/elsewhere/certs/key.pem',
+        '../certs/key.pem',
+        'src/local.override.toml',
+      ]),
+    ).toEqual([]);
+    expect(protectedPaths(root, [], ['certs/key.pem'])).toEqual([]);
   });
 });
