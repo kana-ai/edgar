@@ -104,7 +104,8 @@ export const Planned = Triaged.extend({
   frozen: z.strictObject({ input: json, configuration: json, digest: z.string() }),
 });
 
-const Finding = z.strictObject({
+/** One review finding: its id, the file and what is wrong. */
+export const Finding = z.strictObject({
   id: z.string().min(1).max(100),
   path: z.string().min(1).max(500),
   summary: z.string().min(1).max(1000),
