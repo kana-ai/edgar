@@ -5,6 +5,7 @@ import { builtInEntry } from './file';
 const optIn: ReadonlySet<BuiltInName> = new Set([
   'google-iap',
   'slack',
+  'email',
   'claude-sdk',
   'edgar-self',
   'aikido',
