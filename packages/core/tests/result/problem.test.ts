@@ -16,6 +16,24 @@ describe('problem', () => {
     });
     expect(problem(catalog, 'error_plain').message).toBe('Nothing to fill.');
   });
+
+  test('leaves an empty or unclosed placeholder as written', () => {
+    const odd = {
+      error_odd: { kind: 'invalid', description: 'Use #{} or #{name} #{open', fix: 'Fix it.' },
+    } as const satisfies ErrorCatalog;
+    expect(problem(odd, 'error_odd', { '': 'unused', name: 'port' }).message).toBe(
+      'Use #{} or port #{open',
+    );
+  });
+
+  test('renders a long text of unclosed placeholders in linear time', () => {
+    const long = {
+      error_long: { kind: 'invalid', description: '#{{'.repeat(100_000), fix: 'Fix it.' },
+    } satisfies ErrorCatalog;
+    const started = performance.now();
+    expect(problem(long, 'error_long')).toMatchObject({ code: 'error_long', kind: 'invalid' });
+    expect(performance.now() - started).toBeLessThan(500);
+  });
 });
 
 describe('capture', () => {

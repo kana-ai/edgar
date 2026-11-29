@@ -29,8 +29,15 @@ describe('inside', () => {
     ['.git in upper case', '.GIT/hooks/pre-commit'],
     ['a nested .git', 'vendor/lib/.Git/HEAD'],
     ['.git with a trailing dot', '.git./config'],
+    ['.git with trailing dots and spaces', 'src/.git. . /config'],
     ['.git behind a backslash', 'vendor\\.git\\config'],
   ])('refuses %s', (_case, path) => {
     expect(inside(root, path)).toBe(false);
+  });
+
+  test('reads a long segment of spaces and dots in linear time', () => {
+    const started = performance.now();
+    expect(inside(root, `docs/${' . '.repeat(100_000)}x`)).toBe(true);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 });

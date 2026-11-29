@@ -52,13 +52,26 @@ export function reviewerPrompt(request: unknown, userWords: string, brief: strin
 }
 
 /**
+ * Reads the body of one markdown code fence that wraps a whole text, matching its opening line once.
+ * @param text The trimmed text.
+ * @returns The body, or undefined when the text is not one fence.
+ */
+function fenceBody(text: string): string | undefined {
+  const opening = /^```(?:json)?\s*\n/.exec(text)?.[0];
+  if (opening === undefined || text.length < opening.length + 3 || !text.endsWith('```'))
+    return undefined;
+  const body = text.slice(opening.length, -3);
+  return body.endsWith('\n') ? body.slice(0, -1) : body;
+}
+
+/**
  * Reads the judge's answer; anything but the exact JSON, alone or in one markdown code fence, is a caution.
  * @param text The judge's answer.
  * @returns The verdict.
  */
 export function reviewerVerdict(text: string): ReviewerVerdict {
   const trimmed = text.trim();
-  const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n?```$/.exec(trimmed)?.[1];
+  const fenced = fenceBody(trimmed);
   const json = fromThrowing(
     (): unknown => JSON.parse(fenced ?? trimmed),
     () => undefined,

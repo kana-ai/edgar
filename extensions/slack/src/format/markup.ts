@@ -85,9 +85,19 @@ function tidied(reason: string): string {
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/^[•*-]\s+/, '')
-    .replace(/^\((.*)\)$/, '$1')
-    .replace(/[\s.]+$/, '');
-  return shortened(flat, longestReason);
+    .replace(/^\((.*)\)$/, '$1');
+  return shortened(withoutEndStops(flat), longestReason);
+}
+
+/**
+ * Drops the spaces and full stops at the end of a text, walking back from its end once.
+ * @param text The text.
+ * @returns The text without them.
+ */
+function withoutEndStops(text: string): string {
+  let end = text.length;
+  while (end > 0 && /[\s.]/.test(text.charAt(end - 1))) end -= 1;
+  return text.slice(0, end);
 }
 
 /**
