@@ -1,4 +1,4 @@
-import type { Roles } from '@edgar/access';
+import { authorize, type Roles } from '@edgar/access';
 import { ProjectName } from '@edgar/configuration';
 import { ok } from '@edgar/core';
 import { read, type Database } from '@edgar/database';
@@ -14,7 +14,7 @@ export interface AccountDependencies {
 }
 
 /**
- * Builds the handler that says who is signed in, their workspace role, and how many visible runs wait on a person. A member with only project grants shows as a viewer.
+ * Builds the handler that says who is signed in, their workspace role, and how many runs wait on a person they can answer for: runs of the projects where they may answer a question. A member with only project grants shows as a viewer.
  * @param dependencies The database.
  * @returns The handler.
  */
@@ -25,7 +25,10 @@ export function createAccount(
   return async (_input, context) => {
     const visible = await visibleProjects(database, context.scope);
     if (!visible.ok) return visible;
-    const ids = [...visible.value.keys()];
+    const ids = [...visible.value].flatMap(([id, slug]) => {
+      const name = ProjectName.safeParse(slug);
+      return name.success && authorize(context.scope, 'question.answer', name.data).ok ? [id] : [];
+    });
     const counted =
       ids.length === 0
         ? ok(undefined)

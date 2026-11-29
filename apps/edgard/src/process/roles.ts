@@ -27,6 +27,7 @@ export interface RoleContext {
   readonly workspace: WorkspaceCheck;
   readonly logger: Logger;
   readonly fatal: (thrown: unknown) => void;
+  readonly watchdog?: (() => Promise<void>) | undefined;
 }
 
 /** A started role: where it listens, when it does, and how to stop it. */
@@ -129,10 +130,11 @@ async function work(
   context: RoleContext,
   processes: number,
 ): Promise<Result<DaemonEngine, StartFailure>> {
-  const { workspace, environment, configuration, logger, fatal } = context;
+  const { workspace, environment, configuration, logger, fatal, watchdog } = context;
   const engine = await startDaemonEngine(workspace.workspace, environment, configuration.release, {
     logger,
     fatal,
+    watchdog,
     processes,
     sessions: configuration.sessions,
     web: configuration.web,

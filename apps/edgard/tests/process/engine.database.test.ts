@@ -306,8 +306,12 @@ describe('beat', () => {
     const logger = createLogger((line) => {
       lines.push(line);
     });
-    await beat(current().database, { workerId: healthy, lagging: () => [] }, logger);
-    await beat(current().database, { workerId: lagging, lagging: () => ['claim'] }, logger);
+    expect(await beat(current().database, { workerId: healthy, lagging: () => [] }, logger)).toBe(
+      true,
+    );
+    expect(
+      await beat(current().database, { workerId: lagging, lagging: () => ['claim'] }, logger),
+    ).toBe(false);
     expect((await heartbeatOf(healthy)).getTime()).toBeGreaterThan(past.getTime());
     expect(await heartbeatOf(lagging)).toEqual(past);
     expect(
@@ -324,13 +328,14 @@ describe('beat', () => {
       transformResult: async (args) => args.result,
     });
     const lines: string[] = [];
-    await beat(
+    const stamped = await beat(
       broken,
       { workerId: worker, lagging: () => [] },
       createLogger((line) => {
         lines.push(line);
       }),
     );
+    expect(stamped).toBe(false);
     const logged = lines.map((line) =>
       z.object({ message: z.string(), code: z.string().optional() }).parse(JSON.parse(line)),
     );

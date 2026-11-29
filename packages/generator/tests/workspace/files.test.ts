@@ -413,7 +413,7 @@ describe('the agents a fresh workspace holds', () => {
     folders.push(root);
     await writeWorkspace(root, files, { force: false });
     const workspace = await loadWorkspace(root);
-    const checks = await checkAgents(workspace.ok ? workspace.value : undefined);
+    const { checks } = await checkAgents(workspace.ok ? workspace.value : undefined);
     expect(checks.map((check) => [check.name, check.status])).toEqual([
       ['agents', 'pass'],
       ['skills', 'pass'],
