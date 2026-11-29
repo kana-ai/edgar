@@ -187,3 +187,70 @@ describe('dueChecks', () => {
     ]);
   });
 });
+
+describe('runChecks on a network failure', () => {
+  const one: readonly ProjectCheck[] = [{ name: 'test', run: 'bun install && bun test' }];
+
+  /**
+   * A port that answers each run of the check in turn, and the pauses asked for.
+   * @param answers The answers, one per run.
+   * @returns The port, the run count and the pauses.
+   */
+  function inTurn(answers: readonly Result<CheckExit, Problem>[]) {
+    const seen = { runs: 0, pauses: [] as number[] };
+    const runCheck = (): Promise<Result<CheckExit, Problem>> => {
+      const answer = answers[seen.runs] ?? ok({ exitCode: 0, timedOut: false });
+      seen.runs += 1;
+      return Promise.resolve(answer);
+    };
+    const pause = async (milliseconds: number): Promise<void> => {
+      seen.pauses.push(milliseconds);
+    };
+    return { seen, runCheck, pause };
+  }
+
+  test('runs a check that failed on the network once more after two minutes, and its pass passes', async () => {
+    const port = inTurn([
+      ok({
+        exitCode: 1,
+        timedOut: false,
+        output: 'error: Could not resolve host: registry.example.com',
+      }),
+    ]);
+    const outcome = await runChecks(one, port.runCheck, new AbortController().signal, port.pause);
+    expect(outcome.verdict).toBe('passed');
+    expect(port.seen).toEqual({ runs: 2, pauses: [120_000] });
+  });
+
+  test('runs once more when every agent user was busy', async () => {
+    const busy: Problem = {
+      code: 'error_check_busy',
+      kind: 'unavailable',
+      message: 'Every agent user is busy.',
+      fix: 'Wait.',
+    };
+    const port = inTurn([err(busy)]);
+    const outcome = await runChecks(one, port.runCheck, new AbortController().signal, port.pause);
+    expect(outcome.verdict).toBe('passed');
+    expect(port.seen.runs).toBe(2);
+  });
+
+  test('runs a real failure once, and a network failure at most twice', async () => {
+    const real = inTurn([ok({ exitCode: 1, timedOut: false, output: 'expected 2, got 3' })]);
+    await runChecks(one, real.runCheck, new AbortController().signal, real.pause);
+    const flaky = ok({ exitCode: 1, timedOut: false, output: 'read ECONNRESET' });
+    const twice = inTurn([flaky, flaky, flaky]);
+    const outcome = await runChecks(one, twice.runCheck, new AbortController().signal, twice.pause);
+    expect(real.seen).toEqual({ runs: 1, pauses: [] });
+    expect(twice.seen.runs).toBe(2);
+    expect(outcome.verdict).toBe('failed');
+  });
+
+  test('does not run again once the run is aborted', async () => {
+    const controller = new AbortController();
+    const port = inTurn([ok({ exitCode: 1, timedOut: false, output: '503 Service Unavailable' })]);
+    const pause = async (): Promise<void> => controller.abort();
+    await runChecks(one, port.runCheck, controller.signal, pause);
+    expect(port.seen.runs).toBe(1);
+  });
+});

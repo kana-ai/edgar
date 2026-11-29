@@ -135,21 +135,84 @@ export function dueChecks(
   );
 }
 
+/** Waits before a check runs again, or less when the signal fires first. */
+export type Pause = (milliseconds: number, signal: AbortSignal) => Promise<void>;
+
+/** How long a check that failed on the network waits before its one more run: two minutes, as earlier versions waited. */
+const transientPauseMilliseconds = 120_000;
+
+/** What a check's output says when the network, not the change, failed it: a name that did not resolve, a connection dropped or refused, a handshake that timed out, or a gateway or registry that answered 502, 503 or 504. */
+const networkFailure =
+  /Could not resolve host|Temporary failure in name resolution|getaddrinfo (?:ENOTFOUND|EAI_AGAIN)|\bE(?:CONNRESET|CONNREFUSED|TIMEDOUT|AI_AGAIN)\b|Connection reset by peer|TLS handshake timeout|socket hang up|\b50[234] (?:Bad Gateway|Service Unavailable|Gateway Time-?out)\b/i;
+
 /**
- * Runs the project's checks one after the other; the whole passes only when every check passed.
+ * Waits the given time, or until the signal fires.
+ * @param milliseconds How long.
+ * @param signal Ends the wait early.
+ * @returns Once the time passed or the signal fired.
+ */
+function pauseFor(milliseconds: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const timer = setTimeout(resolve, milliseconds);
+    signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true },
+    );
+  });
+}
+
+/**
+ * Whether a check's outcome may be the network's fault, or a busy pool's, rather than the change's.
+ * @param outcome The check's outcome.
+ * @returns True when one more run is worth it.
+ */
+function transient(outcome: CheckOutcome): boolean {
+  if (outcome.problem?.code === 'error_check_busy') return true;
+  return outcome.verdict === 'failed' && networkFailure.test(outcome.output ?? '');
+}
+
+/**
+ * Runs one check, and once more after a pause when it failed on the network or found the pool busy; the second outcome is the check's.
+ * @param check The check.
+ * @param runCheck The port.
+ * @param signal Aborts the run.
+ * @param pause Waits before the second run.
+ * @returns The check's outcome.
+ */
+async function runSteady(
+  check: ProjectCheck,
+  runCheck: RunCheck,
+  signal: AbortSignal,
+  pause: Pause,
+): Promise<CheckOutcome> {
+  const first = await runOne(check, runCheck, signal);
+  if (!transient(first) || signal.aborted) return first;
+  await pause(transientPauseMilliseconds, signal);
+  return signal.aborted ? first : runOne(check, runCheck, signal);
+}
+
+/**
+ * Runs the project's checks one after the other; the whole passes only when every check passed, and a check that failed on the network runs once more two minutes later.
  * @param checks The project's checks.
  * @param runCheck Runs one check in a session unit.
  * @param signal Aborts the run; checks not started by then are pending.
+ * @param pause Waits before a check runs again; tests pass one that does not wait.
  * @returns Each check's outcome and the worst verdict, or `no_checks` when there were none.
  */
 export async function runChecks(
   checks: readonly ProjectCheck[],
   runCheck: RunCheck,
   signal: AbortSignal,
+  pause: Pause = pauseFor,
 ): Promise<VerifyOutcome> {
   if (checks.length === 0) return { verdict: 'no_checks', checks: [] };
   const outcomes: CheckOutcome[] = [];
-  for (const check of checks) outcomes.push(await runOne(check, runCheck, signal));
+  for (const check of checks) outcomes.push(await runSteady(check, runCheck, signal, pause));
   return { verdict: worstOf(outcomes), checks: outcomes };
 }
 
