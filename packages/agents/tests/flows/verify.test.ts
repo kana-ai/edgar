@@ -67,6 +67,15 @@ describe('runChecks', () => {
     expect(outcome.verdict).toBe('unavailable');
   });
 
+  test('keeps how long each check ran, as the port measured it', async () => {
+    const port = fakePort({
+      lint: ok({ exitCode: 1, timedOut: false, output: 'unused import', seconds: 12 }),
+      test: ok({ exitCode: 0, timedOut: false, seconds: 40 }),
+    });
+    const outcome = await runChecks(checks, port.runCheck, new AbortController().signal);
+    expect(outcome.checks.map((check) => check.seconds)).toEqual([12, 40]);
+  });
+
   test('a port error keeps its problem code', async () => {
     const port = fakePort({ test: err(broken) });
     const outcome = await runChecks(checks, port.runCheck, new AbortController().signal);

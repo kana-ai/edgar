@@ -153,7 +153,7 @@ describe('the checks port', () => {
     const { context, asked } = contextWith();
     expect(await checksOf(context)(slot)(check, signal)).toEqual({
       ok: true,
-      value: { exitCode: 0, timedOut: false },
+      value: { exitCode: 0, timedOut: false, seconds: 0 },
     });
     const ran = asked.log.find((line) => line.startsWith('run '));
     expect(ran?.startsWith(`run sudo -n ${launcher} `)).toBe(true);
@@ -219,7 +219,7 @@ describe('the checks port', () => {
     const { context } = contextWith({ run: async () => 3 });
     expect(await checksOf(context)(slot)(check, signal)).toEqual({
       ok: true,
-      value: { exitCode: 3, timedOut: false },
+      value: { exitCode: 3, timedOut: false, seconds: 0 },
     });
   });
 
@@ -236,12 +236,13 @@ describe('the checks port', () => {
         exitCode: 1,
         timedOut: false,
         output: [...lines.slice(-59), 'token [redacted] and [redacted]'].join('\n'),
+        seconds: 0,
       },
     });
     const passed = contextWith({ output });
     expect(await checksOf(passed.context)(slot)(check, signal)).toEqual({
       ok: true,
-      value: { exitCode: 0, timedOut: false },
+      value: { exitCode: 0, timedOut: false, seconds: 0 },
     });
   });
 
@@ -283,7 +284,7 @@ describe('the checks port', () => {
     });
     expect(await checksOf(context)(slot)(check, controller.signal)).toEqual({
       ok: true,
-      value: { exitCode: null, timedOut: true },
+      value: { exitCode: null, timedOut: true, seconds: 0 },
     });
     expect(asked.log.at(-1)?.startsWith(`run sudo -n ${launcher} stop `)).toBe(true);
   });
@@ -362,7 +363,7 @@ describe('the base proof port', () => {
     const test = { name: 'fix', run: 'bun test tests/fix.test.ts' };
     expect(await onBaseOf(context)(slot, test, signal)).toEqual({
       ok: true,
-      value: { exitCode: 1, timedOut: false },
+      value: { exitCode: 1, timedOut: false, seconds: 0 },
     });
     const created = asked.log.findIndex((line) => line === `create octo/web ${base}`);
     const ran = asked.log.find((line) => line.startsWith('run '));

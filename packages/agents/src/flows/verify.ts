@@ -7,11 +7,12 @@ export interface ProjectCheck {
   readonly run: string;
 }
 
-/** How a check's command ended, with the redacted end of its output when it failed; a null exit code means it gave none. */
+/** How a check's command ended, with the redacted end of its output when it failed and how many whole seconds it ran; a null exit code means it gave none. */
 export interface CheckExit {
   readonly exitCode: number | null;
   readonly timedOut: boolean;
   readonly output?: string;
+  readonly seconds?: number;
 }
 
 /** Runs one check in a session unit; the engine provides it. */
@@ -20,13 +21,14 @@ export type RunCheck = (
   signal: AbortSignal,
 ) => Promise<Result<CheckExit, Problem>>;
 
-/** One check's verdict, its exit code, the end of its output when it failed, the port's problem when it could not run, and whether it fails the same way on the base commit. */
+/** One check's verdict, its exit code, the end of its output when it failed, how long it ran, the port's problem when it could not run, and whether it fails the same way on the base commit. */
 export interface CheckOutcome {
   readonly name: string;
   readonly verdict: CheckVerdict;
   readonly exitCode: number | null;
   readonly problem: Problem | undefined;
   readonly output?: string;
+  readonly seconds?: number | undefined;
   readonly failsOnBase?: true | undefined;
 }
 
@@ -94,11 +96,13 @@ async function runOne(
   }
   const verdict = verdictOf(exit.value);
   const output = verdict === 'failed' ? exit.value.output : undefined;
+  const { seconds } = exit.value;
   return {
     ...base,
     verdict,
     exitCode: exit.value.exitCode,
     ...(output === undefined ? {} : { output }),
+    ...(seconds === undefined ? {} : { seconds }),
   };
 }
 
