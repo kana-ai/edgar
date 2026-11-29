@@ -1,11 +1,11 @@
 import { formatCents } from '#ui/data-display/index';
 import type { AgentGroup, AgentRow } from './types';
 
-/** "6 agents · $412.80 this week": retired agents leave the count, never the spend. */
+/** "6 agents · $412.80 in the last 7 days": retired agents leave the count, never the spend. */
 export const agentsSummary = (agents: readonly AgentRow[]): string => {
   const active = agents.filter((agent) => agent.group !== 'retired').length;
   const cents = agents.reduce((sum, agent) => sum + agent.costCents, 0);
-  return `${active} ${active === 1 ? 'agent' : 'agents'} · ${formatCents(cents)} this week, the same figure as Usage`;
+  return `${active} ${active === 1 ? 'agent' : 'agents'} · ${formatCents(cents)} in the last 7 days`;
 };
 
 export const inGroup = (agents: readonly AgentRow[], group: AgentGroup): readonly AgentRow[] =>

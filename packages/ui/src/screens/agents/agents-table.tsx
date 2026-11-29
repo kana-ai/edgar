@@ -22,7 +22,7 @@ const COLUMNS = [
   ['Agent', '226px', '180px', 'start'],
   ['Role', undefined, undefined, 'start'],
   ['Runs on', '162px', null, 'start'],
-  ['This week', '104px', '88px', 'end'],
+  ['Last 7 days', '104px', '88px', 'end'],
   ['Success', '88px', null, 'end'],
   ['Cost', '108px', '88px', 'end'],
   ['Last run', '80px', null, 'end'],
