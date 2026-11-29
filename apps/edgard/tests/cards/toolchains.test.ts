@@ -205,6 +205,26 @@ describe('toolchainsOf', () => {
     expect(logged).toEqual(['info tool installed', 'warn tool not installed']);
   });
 
+  test('a check that calls a workspace script asks for no tool of that name', async () => {
+    const scripts = join(root, 'workspace-bin');
+    await executable(join(scripts, 'qa-tests'));
+    const slot = await slotWith('scripts', []);
+    const host = hostWith();
+    const { context, logged } = contextWith(host.read, {
+      projects: [projectWith({ qa: 'qa-tests && actionlint' })],
+      scripts,
+    });
+    const run = runId.parse(crypto.randomUUID());
+    await toolchainsOf(context)(slot, 'web', run);
+    expect(
+      JSON.parse(await readFile(join(runsRoot, run, 'toolchains.json'), 'utf8')),
+    ).toMatchObject({
+      tools: [{ name: 'actionlint' }],
+      missing: [],
+    });
+    expect(logged).toEqual(['info tool installed']);
+  });
+
   test('records every tool missing when mise cannot be readied, and tries again on the next checkout', async () => {
     const asked: string[] = [];
     const { context } = contextWith(hostWith().read, {
