@@ -1,0 +1,197 @@
+import {
+  err,
+  ok,
+  untrusted,
+  upstreamId,
+  type FeedComment,
+  type ProviderError,
+  type Result,
+} from '@edgar/core';
+import { z } from 'zod';
+import { badAnswer, type Call } from '../client/mapping';
+import { rest } from '../client/rest';
+import { credentialOf } from '../client/token';
+import type { GithubFeedContext } from './poll';
+
+/** The prefix of every branch EDGAR pushes, `edgar/<run id>`, which tells the pull requests it opened. */
+const branchPrefix = 'edgar/';
+
+/** The open pull requests asked for in one page, newest change first. */
+const pullPageSize = 30;
+
+/** The reviews, and the comments of one review, asked for in one page. */
+const reviewPageSize = 100;
+
+const Pulls = z
+  .array(
+    z.object({
+      number: z.int().min(1),
+      updated_at: z.iso.datetime(),
+      head: z.object({ ref: z.string().max(255) }),
+    }),
+  )
+  .max(pullPageSize);
+
+const Review = z.object({
+  id: z.int().min(1),
+  user: z.object({ id: z.int() }).nullable(),
+  body: z.string().max(1_048_576).nullable(),
+  state: z.string().max(30),
+  html_url: z.url().max(2048),
+  submitted_at: z.iso.datetime().nullable().optional(),
+});
+
+type Review = z.output<typeof Review>;
+
+const Reviews = z.array(Review).max(reviewPageSize);
+
+const ReviewComments = z
+  .array(
+    z.object({
+      path: z.string().max(4096),
+      line: z.int().nullable().optional(),
+      body: z.string().max(65_536),
+    }),
+  )
+  .max(reviewPageSize);
+
+/**
+ * Reads one page from GitHub and parses it.
+ * @param context The token and the fetcher.
+ * @param call The operation and the repository.
+ * @param path The path with its query.
+ * @param schema The answer's schema.
+ * @param signal Cancels the call.
+ * @returns The parsed page, or the classified failure.
+ */
+async function page<T>(
+  context: GithubFeedContext,
+  call: Call,
+  path: string,
+  schema: z.ZodType<T>,
+  signal: AbortSignal,
+): Promise<Result<T, ProviderError>> {
+  const token = credentialOf(context);
+  const answer = await rest(
+    { ...call, method: 'GET', fetch: context.fetch, token, path, etag: null },
+    signal,
+  );
+  if (!answer.ok) return answer;
+  const parsed = schema.safeParse(answer.value.body);
+  return parsed.success ? ok(parsed.data) : err(badAnswer(call, parsed.error.issues));
+}
+
+/**
+ * Maps a review that asks for changes to a comment on its pull request, its text the review's own followed by each line comment with the file and line it is on.
+ * @param repo The repository.
+ * @param number The pull request's number.
+ * @param review The review, submitted.
+ * @param lines The review's line comments.
+ * @returns The feed comment, by the pull request, so it wakes the run that opened it as a comment there does.
+ */
+function toComment(
+  repo: string,
+  number: number,
+  review: Review & { readonly submitted_at: string },
+  lines: z.output<typeof ReviewComments>,
+): FeedComment {
+  const notes = lines.map(
+    (line) => `${line.path}${typeof line.line === 'number' ? `:${line.line}` : ''}\n${line.body}`,
+  );
+  const text = [review.body ?? '', ...notes].filter((part) => part.trim() !== '').join('\n\n');
+  return {
+    commentId: `review:${review.id}`,
+    on: upstreamId.parse(`${repo}#${number}`),
+    onUrl: review.html_url.split('#')[0] ?? review.html_url,
+    author: { id: review.user === null ? 'unknown' : String(review.user.id), email: undefined },
+    body: untrusted(text),
+    url: review.html_url,
+    createdAt: review.submitted_at,
+    source: 'pull',
+  };
+}
+
+/**
+ * Reads the reviews of one pull request that ask for changes, submitted since a time, each with its line comments.
+ * @param context The token and the fetcher.
+ * @param repo The repository.
+ * @param number The pull request's number.
+ * @param since Where the comment sweep stands; null takes every review.
+ * @param signal Cancels the calls.
+ * @returns One feed comment per such review, or the classified failure.
+ */
+async function pullReviews(
+  context: GithubFeedContext,
+  repo: string,
+  number: number,
+  since: string | null,
+  signal: AbortSignal,
+): Promise<Result<readonly FeedComment[], ProviderError>> {
+  const base = `/repos/${repo}/pulls/${number}/reviews`;
+  const call: Call = { operation: 'pulls.reviews', target: repo, read: true };
+  const listed = await page(context, call, `${base}?per_page=${reviewPageSize}`, Reviews, signal);
+  if (!listed.ok) return listed;
+  const after = since === null ? 0 : Date.parse(since);
+  const comments: FeedComment[] = [];
+  for (const review of listed.value) {
+    const submitted = review.submitted_at ?? null;
+    if (review.state !== 'CHANGES_REQUESTED' || submitted === null) continue;
+    if (Date.parse(submitted) < after) continue;
+    const path = `${base}/${review.id}/comments?per_page=${reviewPageSize}`;
+    const lines = await page(
+      context,
+      { ...call, operation: 'pulls.review_comments' },
+      path,
+      ReviewComments,
+      signal,
+    );
+    if (!lines.ok) return lines;
+    comments.push(toComment(repo, number, { ...review, submitted_at: submitted }, lines.value));
+  }
+  return ok(comments);
+}
+
+/**
+ * Reads the reviews asking for changes on the open pull requests EDGAR opened in a repository, those on its `edgar/` branches changed since a time, so a reviewer who asks for changes wakes the run as a comment on the pull request does.
+ * shortcut: reads the newest page of open pull requests only; raise `pullPageSize` if more of EDGAR's pull requests change between two visits.
+ * @param context The token and the fetcher.
+ * @param repo The repository.
+ * @param since Where the comment sweep stands; null takes every review.
+ * @param signal Cancels the calls.
+ * @returns The reviews as feed comments, oldest first, or the classified failure.
+ */
+export async function readReviews(
+  context: GithubFeedContext,
+  repo: string,
+  since: string | null,
+  signal: AbortSignal,
+): Promise<Result<readonly FeedComment[], ProviderError>> {
+  const query = new URLSearchParams({
+    state: 'open',
+    sort: 'updated',
+    direction: 'desc',
+    per_page: String(pullPageSize),
+  });
+  const call: Call = { operation: 'pulls.list', target: repo, read: true };
+  const pulls = await page(
+    context,
+    call,
+    `/repos/${repo}/pulls?${query.toString()}`,
+    Pulls,
+    signal,
+  );
+  if (!pulls.ok) return pulls;
+  const after = since === null ? 0 : Date.parse(since);
+  const ours = pulls.value.filter(
+    (pull) => pull.head.ref.startsWith(branchPrefix) && Date.parse(pull.updated_at) >= after,
+  );
+  const comments: FeedComment[] = [];
+  for (const pull of ours) {
+    const found = await pullReviews(context, repo, pull.number, since, signal);
+    if (!found.ok) return found;
+    comments.push(...found.value);
+  }
+  return ok(
+    comments.toSorted((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt)),
+  );
+}
