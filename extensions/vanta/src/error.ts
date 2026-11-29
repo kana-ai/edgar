@@ -12,6 +12,17 @@ export const errors = {
     description: 'The Vanta application may not run #{operation}.',
     fix: 'Use a Manage Vanta API application that may request the vanta-api.all:read scope.',
   },
+  error_vanta_write_refused: {
+    kind: 'denied',
+    description: 'Vanta will not let this application write, so #{operation} was not done.',
+    fix: 'Let the Manage Vanta API application request the vanta-api.all:write scope in Vanta, or set upstream = false on the mount. EDGAR asks for write again with its next token, within the hour.',
+  },
+  error_vanta_test_too_large: {
+    kind: 'rejected',
+    description:
+      'Test #{test} fails on more than #{limit} resources, more than EDGAR deactivates on one answer.',
+    fix: 'Deactivate the resources in Vanta, or fix what the test reports.',
+  },
   error_vanta_rate_limited: {
     kind: 'rate_limited',
     description: 'Vanta rate limited #{operation} until #{reset}.',

@@ -15,13 +15,15 @@ import { z } from 'zod';
 import { badAnswer, type Call } from '../client/mapping';
 import type { Session } from '../client/token';
 import { changedAt, Entity, internal, stateOf, Test, testItem, type Failing } from './item';
+import { deactivateFailing } from './silence';
 
-/** What the Vanta feeder is built from: its session, the clock and, when the mount sets them, how resources route and which repositories are internal. */
+/** What the Vanta feeder is built from: its session, the clock and, when the mount sets them, how resources route, which repositories are internal and whether a person's word closes findings in Vanta. */
 export interface VantaFeedContext {
   readonly session: Session;
   readonly now: () => number;
   readonly placement?: Placement;
   readonly internalRepositories?: readonly string[];
+  readonly upstream?: boolean;
 }
 
 /** The tests asked for in one page. */
@@ -185,10 +187,16 @@ async function pollPage(
 }
 
 /**
- * Builds the Vanta feeder: it sweeps every test, page by page, and turns each flip into a machine-written work item, open while the test fails and archived once it passes.
- * @param context The session, the clock and the mount's routing and internal repositories.
+ * Builds the Vanta feeder: it sweeps every test, page by page, and turns each flip into a machine-written work item, open while the test fails and archived once it passes; with upstream set, a person's word deactivates the test's failing resources.
+ * @param context The session, the clock and the mount's routing, internal repositories and upstream option.
  * @returns The feeder.
  */
 export function vantaFeeder(context: VantaFeedContext): Feeder {
-  return { machine: true, poll: (position, signal) => pollPage(context, position, signal) };
+  const poll: Feeder['poll'] = (position, signal) => pollPage(context, position, signal);
+  if (context.upstream !== true) return { machine: true, poll };
+  return {
+    machine: true,
+    poll,
+    silence: (silence, signal) => deactivateFailing(context, silence, signal),
+  };
 }
