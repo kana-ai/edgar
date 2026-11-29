@@ -68,7 +68,10 @@ async function textOf(
     }
     case 'question_update': {
       const update = notice.update;
-      const email = update.kind === 'asked_again' ? update.by?.email : undefined;
+      const email =
+        update.kind === 'asked_again' || update.kind === 'answered' || update.kind === 'taken'
+          ? update.by?.email
+          : undefined;
       const text = updateText(update, await people.mention(email, signal), notice.context?.run);
       if (text !== undefined) return ok(text);
       const found = problem(errors, 'error_slack_nobody_to_ask');
