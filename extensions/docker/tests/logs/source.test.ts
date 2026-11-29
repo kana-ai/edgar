@@ -62,6 +62,22 @@ describe('dockerSource', () => {
     );
   });
 
+  test('gives each line the commit of its image when the image names a full one, and no environment', async () => {
+    const fake = engine({
+      '/containers/json': [await fixture('containers')],
+      [`/containers/${other}/logs`]: [logs([[1, '2026-11-28T05:00:00.5Z started']])],
+      [`/containers/${api}/logs`]: [logs([[2, '2026-11-28T05:00:01Z ERROR: payment failed']])],
+    });
+    const result = await dockerSource({ socket }, fake.fetch).read(query());
+    if (!result.ok) throw new Error(result.error.code);
+    expect(
+      result.value.entries.map((entry) => [entry.service, entry.commit, entry.environment]),
+    ).toEqual([
+      ['boring_feynman', undefined, undefined],
+      ['api', '3f2a9c1e5b7d4086a1c2e3f4b5a69788796a5b4c', undefined],
+    ]);
+  });
+
   test('resumes after the saved stamp, skipping lines it already read', async () => {
     const fake = engine({
       '/containers/json': [await fixture('containers')],

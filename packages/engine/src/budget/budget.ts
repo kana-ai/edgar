@@ -15,6 +15,13 @@ export const defaultRetryPolicy = {
   capSeconds: 30,
 } as const satisfies RetryPolicy;
 
+/** How often and how slowly the outbox and owed writes retry a send: ten attempts, backing off from 5 s up to 10 minutes, about 20 minutes in all on average and at most 40, so a notice or a card write outlives a short outage of the service it goes to. A queued outbox row keeps the attempts it was stored with. */
+export const deliveryRetryPolicy = {
+  attempts: 10,
+  baseSeconds: 5,
+  capSeconds: 600,
+} as const satisfies RetryPolicy;
+
 /** Crashes and lost leases a run may spend before it parks; step failures never spend it. */
 export const internalRetryBudget = 2;
 

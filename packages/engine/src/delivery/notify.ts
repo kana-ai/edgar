@@ -12,7 +12,7 @@ import {
 } from '@edgar/core';
 import { read, type Database, type DatabaseTransaction } from '@edgar/database';
 import { z } from 'zod';
-import { defaultRetryPolicy } from '../budget/budget';
+import { deliveryRetryPolicy } from '../budget/budget';
 import { errors } from '../error';
 import { enqueue, type OutboxMessage, type OutboxSent } from './outbox';
 
@@ -124,7 +124,7 @@ export async function enqueueNotice(
     runId: queued.runId,
     dedupeKey: queued.dedupeKey,
     payload: z.json().parse(JSON.parse(JSON.stringify(queued.notice))),
-    maxAttempts: defaultRetryPolicy.attempts,
+    maxAttempts: deliveryRetryPolicy.attempts,
   });
 }
 
