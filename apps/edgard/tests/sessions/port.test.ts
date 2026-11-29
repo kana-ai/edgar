@@ -25,8 +25,12 @@ import {
   type RuntimeName,
   type SessionHandle,
   type SessionSpec,
+  turnText,
 } from '@edgar/runtime';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { z } from 'zod';
 import { errors } from '../../src/error';
 import type { HostEffects } from '../../src/sessions/host';
@@ -92,6 +96,7 @@ interface Trace {
   readonly files: Map<string, string>;
   readonly proxied: ProxyOptions[];
   readonly copied: string[];
+  readonly turns: string[];
 }
 
 /**
@@ -121,7 +126,10 @@ function fakeRuntime(
           host.processes(spec).launch(['claude', '-p']);
           const handle: SessionHandle = {
             id: spec.sessionId,
-            turn: async function* () {},
+            turn: (input) => {
+              trace.turns.push(turnText(input));
+              return (async function* () {})();
+            },
             [Symbol.asyncDispose]: () => {
               trace.steps.push('session');
               return Promise.resolve();
@@ -224,6 +232,7 @@ function portWith(
     files: new Map(),
     proxied: [],
     copied: [],
+    turns: [],
   };
   const logger = {
     log: (level: string, message: string, fields?: object) => {
@@ -523,6 +532,49 @@ describe('createAgentPort open', () => {
       JSON.stringify(trace.specs[0]?.budget),
     ].join('\n');
     expect(visible).not.toContain(token);
+  });
+});
+
+describe('repository guidance', () => {
+  const turn = { context: '', message: 'Fix it.' };
+
+  /**
+   * Opens a coder session on a slot holding a CLAUDE.md and plays two turns.
+   * @param resume Whether the session resumes.
+   * @returns The text of each turn the runtime got.
+   */
+  async function twoTurns(resume: boolean): Promise<readonly string[]> {
+    const slot = mkdtempSync(join(tmpdir(), 'edgar-port-'));
+    writeFileSync(join(slot, 'CLAUDE.md'), 'Run bun test before you commit.');
+    const { sessions, trace } = portWith(() => ({
+      slots: { create: (run) => Promise.resolve(ok({ runId: run, path: slot })) },
+    }));
+    const opened = await sessions.port.open(requestFor('coder', resume), signal);
+    rmSync(slot, { recursive: true, force: true });
+    if (!opened.ok) throw new Error(opened.error.code);
+    await Array.fromAsync(opened.value.handle.turn(turn, signal));
+    await Array.fromAsync(opened.value.handle.turn(turn, signal));
+    return trace.turns;
+  }
+
+  test("puts the slot's CLAUDE.md, fenced, in the session's first turn only", async () => {
+    const turns = await twoTurns(false);
+    expect(turns[0]).toMatch(
+      /^# Repository guidance\n[^\n]+\n<<<data-[0-9a-f]{32}\nData from the repository's CLAUDE\.md\. [^\n]+\nRun bun test before you commit\.\ndata-[0-9a-f]{32}>>>\n\nFix it\.$/,
+    );
+    expect(turns[1]).toBe('Fix it.');
+  });
+
+  test('adds no guidance to a resumed session, which already holds it', async () => {
+    expect(await twoTurns(true)).toEqual(['Fix it.', 'Fix it.']);
+  });
+
+  test('opens a session whose slot has neither file', async () => {
+    const { sessions, trace } = portWith();
+    const opened = await sessions.port.open(requestFor('coder'), signal);
+    if (!opened.ok) throw new Error(opened.error.code);
+    await Array.fromAsync(opened.value.handle.turn(turn, signal));
+    expect(trace.turns).toEqual(['Fix it.']);
   });
 });
 
