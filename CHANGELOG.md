@@ -88,6 +88,7 @@ No release has been published yet. This is what exists in the code today.
 
 ### Changed
 
+- An Aikido finding whose places name more than one project now starts one run in each of those projects, instead of one run in the default project because its labels named two. Each project's item has the upstream id `<group>:<project>` and holds only that project's places. A group that names one project keeps its plain id, so cards already in flight keep theirs. A project that no longer has open issues in a group has its item archived, and a gone group archives all of its items. A group that was one item and comes to name a second project has its plain item archived and starts one item per project. Positions saved before this change still load. See [Aikido](docs/guides/aikido.md).
 - The `aikido` feeder no longer raises a finding that names no repository, image or cloud, such as an organization or account setting, since no change to code can fix it. Before, such a finding started a run in the default project. Pentest findings, which name the application they tested, are still raised; the new `placelessTypes` option lists the issue types raised without a place, and defaults to `ai_pentest`. A finding of this kind that an earlier poll raised is archived. See [Aikido](docs/guides/aikido.md).
 - A `github` mount takes up to 25 repositories, up from 5. Migration `0022_wide_positions` lets a feed position hold 16 KiB, up from 2 KiB.
 - `edgar-self` takes a `dailyCap` up to 1000, up from 100.
