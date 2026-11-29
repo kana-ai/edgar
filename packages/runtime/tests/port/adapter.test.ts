@@ -26,6 +26,13 @@ describe('defineRuntime', () => {
     ]).toEqual([false, true, true, { ok: true, value: defined }]);
   });
 
+  test('keeps the binary the runtime runs, so the doctor can probe it', () => {
+    expect([
+      defineRuntime({ ...adapter, binary: 'codex' }).binary,
+      defineRuntime(adapter).binary,
+    ]).toEqual(['codex', undefined]);
+  });
+
   test.each([
     ['the plain object it was given', adapter],
     ['a look-alike copy', { ...defineRuntime(adapter) }],

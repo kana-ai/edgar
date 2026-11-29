@@ -47,7 +47,8 @@ Checks a workspace (the current folder by default) and prints one line per check
 - each variable EDGAR or an extension reads (it never prints a value), and warns when `.env` can be read by others or sets variables nothing reads;
 - who `google-iap` lets in, when it is mounted;
 - the database: the server version and the `vector` and `pg_search` extensions;
-- that the application database URL signs in with its own role, not the owner's.
+- that the application database URL signs in with its own role, not the owner's;
+- on a host that runs agent sessions (`EDGAR_SESSION_ROOT` is set), what a session needs at run time: `session launcher`, that `/usr/local/sbin/edgar-session-run` is there and executable, and one `runtime binary` line per mounted runtime, which runs its program (`claude` for `claude-code` and `claude-sdk`, `codex` for `codex`) with `--version` on `EDGAR_SESSION_PATH` and shows the version. A failure shows the command and the end of what it wrote, with any key-shaped value redacted. On any other host it prints one `agent sessions` skip.
 
 It exits with 0 when no check fails, and 1 otherwise.
 

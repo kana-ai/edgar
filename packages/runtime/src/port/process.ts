@@ -1,5 +1,7 @@
 import {
+  describeThrown,
   err,
+  fromPromise,
   fromThrowing,
   ok,
   type Problem,
@@ -109,6 +111,35 @@ export function spawnProcess(
       return Promise.resolve();
     },
   });
+}
+
+/**
+ * Runs one host command and reads its output.
+ * @param argv The command.
+ * @param environment Its environment.
+ * @returns The output of a command that exits 0, or why it did not, with the end of what it wrote to stderr.
+ */
+export async function readCommand(
+  argv: readonly string[],
+  environment: Readonly<Record<string, string>>,
+): Promise<Result<string, string>> {
+  const ran = await fromPromise(async () => {
+    const child = Bun.spawn([...argv], {
+      env: { ...environment },
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const [output, stderr] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    return { output, stderr: stderr.trim().slice(-2000), code: await child.exited };
+  }, describeThrown);
+  if (!ran.ok) return ran;
+  const { output, stderr, code } = ran.value;
+  if (code === 0) return ok(output);
+  return err(stderr === '' ? `it exited ${code}` : `it exited ${code}: ${stderr}`);
 }
 
 /** The most bytes Linux takes in one argument, its terminating zero included (MAX_ARG_STRLEN). */

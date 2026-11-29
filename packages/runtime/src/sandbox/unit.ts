@@ -43,6 +43,9 @@ export interface UnitLimits {
 /** The root-owned launcher that builds a session unit; edgard reaches it through sudo and passes checked values, never unit properties. */
 export const launcher = '/usr/local/sbin/edgar-session-run';
 
+/** The PATH agent sessions see when EDGAR_SESSION_PATH is unset. */
+export const defaultSessionPath = '/usr/local/bin:/usr/bin:/bin';
+
 /** A plain absolute path: no spaces, quotes or characters a unit property would read specially. */
 const plainPath = /^\/[A-Za-z0-9._/-]+$/;
 

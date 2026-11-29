@@ -101,17 +101,21 @@ export function codexRuntime(options: CodexOptions): Runtime {
   };
 }
 
+/** The program the runtime runs from the session PATH. */
+const binary = 'codex';
+
 /** The Codex runtime on edgard's host: `codex` from the session PATH, the host's version probe and session processes, and the host's OpenAI proxy as its provider; credentials stay with the proxy. */
 export const codexAdapter: RuntimeAdapter = defineRuntime({
   name: 'codex',
   capabilities: codexCapabilities,
+  binary,
   create: (host) =>
     ok(
       codexRuntime({
-        binary: 'codex',
+        binary,
         baseUrl: host.proxyBaseUrl('openai'),
         version: async () => {
-          const found = await host.binaryVersion('codex');
+          const found = await host.binaryVersion(binary);
           return found.ok ? found.value : null;
         },
         processes: host.processes,
