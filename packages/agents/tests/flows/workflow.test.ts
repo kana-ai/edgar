@@ -1552,6 +1552,13 @@ describe('verify', () => {
   });
 });
 
+describe('the merge wait', () => {
+  test("outlives the run's deadline, so a pull request open for days still takes a team member's revisions", () => {
+    const merge = flow(world()).steps.find((step) => step.name === 'merge');
+    expect(merge?.kind === 'wait' && merge.outlivesDeadline === true).toBe(true);
+  });
+});
+
 describe('cardToPr limits', () => {
   test('a run spends the attempts max_attempts allows on different refusals, then parks on a person', async () => {
     const state = world();
