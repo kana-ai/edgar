@@ -108,7 +108,7 @@ Every port method takes an `AbortSignal` and returns a `Result` whose error is a
 
 **authentication**: a function from request headers to `Result<VerifiedIdentity, Problem>`. Declare its `hosts`; with none it keeps the host's unguarded fetcher.
 
-**runtime**: a coding-agent adapter made with `defineRuntime` (`packages/runtime/src/port/adapter.ts`), as `extensions/claude-code`, `claude-sdk` and `codex` do.
+**runtime**: a coding-agent adapter made with `defineRuntime` (`packages/runtime/src/port/adapter.ts`), as `extensions/claude-code`, `claude-sdk` and `codex` do. A runtime that runs a program from the session PATH names it in `binary`, which `edgar doctor` runs with `--version`.
 
 **tools**, **routes**, **skills**, **screens** (`packages/core/src/extension/capabilities.ts`):
 

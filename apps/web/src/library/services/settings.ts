@@ -12,9 +12,11 @@ import type {
   Remote,
   Role,
   SaveMark,
+  SettingsConflict,
   SettingsData,
   SettingsFile,
 } from '@edgar/ui/screens';
+import { diffLines } from '@edgar/ui/screens';
 import { clockOf, dayOf, startedOf } from '#web/library/rules/format';
 import { refusalStateOf, remoteOf, sentenceOf, valueOf } from '#web/library/rules/outcome';
 
@@ -675,5 +677,43 @@ export function changeStateOf(
       outcome.value.outcome === 'restarting'
         ? 'edgar.toml is written, and edgard is restarting to use it.'
         : 'edgar.toml is written. edgard uses it after a restart.',
+  };
+}
+
+/**
+ * Reads edgar.toml as the server has it now, for a save refused because someone changed it first.
+ * @param client The client for this request.
+ * @returns The text and its hash, or the refusal; a server with no edgar.toml is not found.
+ */
+export async function savedOf(client: Client): Promise<Outcome<SavedSettings>> {
+  const settings = await client.call('settings', {});
+  if (!settings.ok) return settings;
+  const file = settings.value.files.find((entry) => entry.file === 'edgar.toml');
+  return file === undefined
+    ? {
+        ok: false,
+        error: {
+          code: 'not_found',
+          message: 'edgar.toml is not on the server.',
+          fix: 'Run edgar init.',
+        },
+      }
+    : { ok: true, value: { content: file.content, sha256: file.sha256 } };
+}
+
+/**
+ * Shows a save refused as stale: what the other writer saved and what you changed, each against the file you opened.
+ * @param opened The text the change was made from.
+ * @param theirs The text on the server now.
+ * @param yours The text you tried to save.
+ * @returns The conflict dialog's data.
+ */
+export function conflictOf(opened: string, theirs: string, yours: string): SettingsConflict {
+  return {
+    file: 'edgar.toml',
+    description:
+      'Someone saved edgar.toml after you opened it. Pick one; the other is dropped. Either way the check runs before anything is written.',
+    theirs: { diff: diffLines(opened, theirs), note: 'Saved on the server now' },
+    yours: { diff: diffLines(opened, yours), note: 'Your change here' },
   };
 }

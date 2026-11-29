@@ -159,17 +159,21 @@ export function claudeCodeRuntime(options: ClaudeCodeOptions): Runtime {
   };
 }
 
+/** The program the runtime runs from the session PATH. */
+const binary = 'claude';
+
 /** The Claude Code runtime on edgard's host: `claude` from the session PATH, the host's guard hook, version probe and session processes; credentials stay with the host's model proxy. */
 export const claudeCodeAdapter: RuntimeAdapter = defineRuntime({
   name: 'claude-code',
   capabilities: claudeCodeCapabilities,
+  binary,
   create: (host) =>
     ok(
       claudeCodeRuntime({
-        binary: 'claude',
+        binary,
         guardCommand: host.guardCommand,
         version: async () => {
-          const found = await host.binaryVersion('claude');
+          const found = await host.binaryVersion(binary);
           return found.ok ? found.value : null;
         },
         processes: host.processes,

@@ -12,7 +12,7 @@ import { buildPrefix, type SessionSpec } from '@edgar/runtime';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hostEffects, readFailure, runtimeHost, type HostEffects } from '../../src/sessions/host';
+import { hostEffects, runtimeHost, type HostEffects } from '../../src/sessions/host';
 import { policyOf } from '../../src/sessions/guard';
 
 const sessionId = sessionIdSchema.parse('5f0e2d1c-3b4a-4968-8776-655443322110');
@@ -298,28 +298,5 @@ describe('hostEffects.write', () => {
     expect((await stat(path)).mode & 0o777).toBe(0o600);
     expect(await readFile(path, 'utf8')).toBe('NEW="1"\n');
     await rm(folder, { recursive: true });
-  });
-});
-
-describe('readFailure', () => {
-  test.each([
-    [
-      'a kill at the limit',
-      { code: 137, killed: true, stderr: '' },
-      'it ran past 10 minutes and was killed',
-    ],
-    [
-      'a kill with stderr',
-      { code: 137, killed: true, stderr: 'go: downloading' },
-      'it ran past 10 minutes and was killed: go: downloading',
-    ],
-    ['an exit code', { code: 1, killed: false, stderr: '' }, 'it exited 1'],
-    [
-      'an exit code with stderr',
-      { code: 2, killed: false, stderr: 'no such module' },
-      'it exited 2: no such module',
-    ],
-  ])('says %s', (_case, ended, reason) => {
-    expect(readFailure(ended)).toBe(reason);
   });
 });

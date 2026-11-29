@@ -243,7 +243,6 @@ export const USAGE: UsageData = {
     ],
     addLabel: 'Add $6, carry on',
   },
-  dayRuns: { '2026-11-25': USAGE_NOV_25 },
   export: {
     period: 'This month, Nov 1 to 27, all projects',
     stageRows: 2148,
@@ -404,7 +403,6 @@ const NOTHING: UsageData = {
   models: [],
   days: [],
   overrun: undefined,
-  dayRuns: {},
 };
 
 /** A new workspace: limits set, nothing spent. */
