@@ -130,7 +130,10 @@ const mergedAs = '7638417db6d59f3c431d3e1f261cc637155684cd';
 
 /** The reviewer's finding the bouncer upholds, and the bouncer's verdicts. */
 const upheld = JSON.stringify({ upheld: ['f1'], dropped: [] });
-const clean = JSON.stringify({ upheld: [], dropped: [] });
+const clean = JSON.stringify({
+  upheld: [],
+  dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
+});
 
 /**
  * Builds a fixer turn that leaves the tree at a fingerprint and sets what the next round's bouncer says.
@@ -1108,7 +1111,7 @@ describe('review loop', () => {
       'status',
     ]);
     expect(state.log).not.toContain('forge:branch');
-    const question = `My last fix brought the code back to an earlier version, and one review finding is still open. Should I try one more round, ship it as it is, or stop? ${answerWhere}`;
+    const question = `My last fix brought the code back to an earlier version, and one review finding is still open. Should I try one more round, ship it as it is, or stop? I recommend: Stop. ${answerWhere}`;
     expect(state.asked).toEqual([
       {
         waitStep: 'park',
@@ -1251,7 +1254,7 @@ describe('review loop', () => {
     expect(state.log).not.toContain('agent:bounce');
     expect(state.log).not.toContain('agent:vet');
     expect(state.asked.map((entry) => entry.prompt)).toEqual([
-      `I couldn't review my change, so nobody has checked it yet. The read-only shell failed to start. Another round would review it again. Should I try one more round, ship it as it is, or stop? ${answerWhere}`,
+      `I couldn't review my change, so nobody has checked it yet. The read-only shell failed to start. Another round would review it again. Should I try one more round, ship it as it is, or stop? I recommend: One more round. ${answerWhere}`,
     ]);
   });
 
@@ -1295,13 +1298,45 @@ describe('review loop', () => {
     expect(body).not.toContain('read-only shell');
   });
 
-  test('a finding the bouncer did not decide is dropped with the drop recorded', async () => {
+  test('a finding the bouncer dropped is recorded with its reason', async () => {
     const state = world();
     state.replies.bounce = clean;
     await drive(flow(state), state, team);
     expect(state.stored.get('branch')).toMatchObject({
-      rounds: [{ dropped: [{ reason: 'The bouncer did not reproduce it.' }] }],
+      rounds: [{ dropped: [{ finding: { id: 'f1' }, reason: 'Could not reproduce.' }] }],
     });
+  });
+});
+
+describe('the bouncer', () => {
+  test('a verdict that leaves a finding out goes back to the bouncer once, naming it, instead of dropping it', async () => {
+    const state = world();
+    const good = state.replies.bounce ?? '';
+    state.replies.bounce = JSON.stringify({ upheld: [], dropped: [] });
+    state.effects.bounce = [
+      () => undefined,
+      (next) => {
+        next.replies.bounce = good;
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.filter((step) => step === 'bounce')).toHaveLength(2);
+    expect(
+      state.prompts.find((prompt) => prompt.includes('f1 is neither upheld nor dropped')),
+    ).toBeDefined();
+  });
+
+  test('problems the bouncer found itself are upheld beside the reviewer findings and reach the fixer', async () => {
+    const state = world();
+    state.replies.bounce = JSON.stringify({
+      upheld: [],
+      dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
+      own: [{ id: 'f1', path: 'src/form.ts', summary: 'The form resets before the submit ends.' }],
+    });
+    await drive(flow(state), state, team);
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each upheld review finding'));
+    expect(fix).toContain('bouncer-f1 src/form.ts: The form resets before the submit ends.');
   });
 });
 
@@ -1434,7 +1469,7 @@ describe('implementer retry', () => {
       `comment:question:${run}:blocked:1`,
       'status',
     ]);
-    const question = `My change failed the same way twice in a row. These checks did not pass: unit (failed). Should I try one more round, or stop?\n\n${answerWhere}`;
+    const question = `My change failed the same way twice in a row. These checks did not pass: unit (failed). Should I try one more round, or stop?\n\nI recommend: Stop. ${answerWhere}`;
     expect(state.asked).toEqual([
       {
         waitStep: 'blocked',
@@ -1514,7 +1549,7 @@ describe('a failed check keeps its output', () => {
       outputs: [{ check: 'unit', tail: 'FAIL tests/button.test.ts\nExpected 1 request, got 2' }],
     });
     expect(state.asked[0]?.prompt).toBe(
-      `My change failed the same way twice in a row. These checks did not pass: unit (failed). Should I try one more round, or stop?\n\nThe last lines of unit:\n\`\`\`\nFAIL tests/button.test.ts\nExpected 1 request, got 2\n\`\`\`\n\n${answerWhere}`,
+      `My change failed the same way twice in a row. These checks did not pass: unit (failed). Should I try one more round, or stop?\n\nThe last lines of unit:\n\`\`\`\nFAIL tests/button.test.ts\nExpected 1 request, got 2\n\`\`\`\n\nI recommend: Stop. ${answerWhere}`,
     );
   });
 
@@ -1528,7 +1563,9 @@ describe('a failed check keeps its output', () => {
     await drive(flow(state), state, team);
     const prompt = state.asked[0]?.prompt ?? '';
     expect(prompt.length).toBeLessThanOrEqual(2000);
-    expect(prompt.endsWith(`${lines.at(-1) ?? ''}\n\`\`\`\n\n${answerWhere}`)).toBe(true);
+    expect(
+      prompt.endsWith(`${lines.at(-1) ?? ''}\n\`\`\`\n\nI recommend: Stop. ${answerWhere}`),
+    ).toBe(true);
     expect(prompt).not.toContain(lines[0] ?? '');
   });
 });
@@ -2023,7 +2060,7 @@ describe('cardToPr limits', () => {
     expect(state.log.filter((entry) => entry === 'agent:review')).toHaveLength(3);
     expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(2);
     expect(state.asked[0]?.prompt).toBe(
-      `I ran 3 review rounds, as many as this workspace allows before a person decides, and one review finding is still open. Should I try one more round, ship it as it is, or stop? ${answerWhere}`,
+      `I ran 3 review rounds, as many as this workspace allows before a person decides, and one review finding is still open. Should I try one more round, ship it as it is, or stop? I recommend: Stop. ${answerWhere}`,
     );
   });
 
