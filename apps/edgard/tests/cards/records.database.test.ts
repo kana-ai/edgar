@@ -318,6 +318,81 @@ describe('the owe port', () => {
   });
 });
 
+describe('the owe port for a move', () => {
+  /**
+   * Owes a move to a stage for a run of a feed with the given settings, and reads back what was owed.
+   * @param settings The feed's settings.
+   * @param stage The stage the flow moves the card to.
+   * @returns The run's owed writes.
+   */
+  async function movedFor(settings: JsonValue, stage: string): Promise<readonly unknown[]> {
+    const run = await runOf('moving');
+    const project = await projects.get('moving');
+    if (project === undefined) throw new Error('runOf did not seed the project');
+    await fresh.database.deleteFrom('feeds').where('project_id', '=', project).execute();
+    await fresh.database
+      .insertInto('feeds')
+      .values({
+        project_id: project,
+        extension: 'linear',
+        name: 'cards',
+        settings: jsonb(settings),
+        poll_seconds: 60,
+      })
+      .execute();
+    await fresh.database
+      .updateTable('runs')
+      .set({ settings: jsonb({ mode: 'feeder_team', feed: 'cards', tracker: 'none' }) })
+      .where('id', '=', run)
+      .execute();
+    const write: OwedWrite = {
+      operationId: 'e'.repeat(32),
+      target: upstreamId.parse('WEB-2'),
+      slot: 'status',
+      desired: stage,
+      queuedAt: new Date('2026-01-01T00:00:00Z'),
+    };
+    await transaction(fresh.database, async (open) => {
+      await oweOf()({ runId: run, step: 'watch', transaction: open }, write, 'source');
+      return ok(undefined);
+    });
+    return fresh.database
+      .selectFrom('owed_writes')
+      .select(['extension', 'target', 'slot', 'desired'])
+      .where('run_id', '=', run)
+      .execute();
+  }
+
+  const statuses = {
+    working: 'In Progress',
+    review: 'In Review',
+    waiting: 'Waiting',
+    testing: 'In Testing',
+  };
+
+  test.each([
+    ['working', { state: 'In Progress', ahead: ['In Review', 'In Testing'] }],
+    ['review', { state: 'In Review', ahead: ['In Testing'] }],
+    ['waiting', { state: 'Waiting', ahead: ['In Testing'] }],
+    ['testing', { state: 'In Testing', ahead: [] }],
+  ])("owes the feed's state for %s, with the states of the later stages", async (stage, move) => {
+    const owed = await movedFor({ workflow: 'card.to-pr', tracker: 'none', statuses }, stage);
+    expect(owed).toEqual([
+      { extension: 'linear', target: 'WEB-2', slot: 'status', desired: JSON.stringify(move) },
+    ]);
+  });
+
+  test('owes nothing for a feed that sets no statuses, a stage it does not name, or a value that is not a stage', async () => {
+    expect(await movedFor({ workflow: 'card.to-pr', tracker: 'none' }, 'working')).toEqual([]);
+    expect(await movedFor({ workflow: 'card.to-pr', tracker: 'none', statuses }, 'done')).toEqual(
+      [],
+    );
+    expect(
+      await movedFor({ workflow: 'card.to-pr', tracker: 'none', statuses }, 'In Progress'),
+    ).toEqual([]);
+  });
+});
+
 describe('the comment port', () => {
   /**
    * Owes a reply in a run's step transaction, as many times as asked.

@@ -53,7 +53,8 @@ linear({ teams: ['OPS'] }, { id: 'ops', environment: { LINEAR_API_KEY: 'OPS_LINE
 
 ## Limits
 
-- On a mount it also feeds from, `edgard` writes only comments, its "seen" reaction and itself as the assignee of an issue a team member asked it to take, never status or labels. A feeder that names the same mount as its `tracker` gets the run's comments, and `edgard` logs `team trackers take comments only`.
+- On a mount it also feeds from, `edgard` writes only comments, its "seen" reaction and itself as the assignee of an issue a team member asked it to take, never labels, and status only when the feeder sets `statuses`. A feeder that names the same mount as its `tracker` and sets no `statuses` gets the run's comments, and `edgard` logs `team trackers take comments only`.
+- A status write only moves an issue forward: an issue a person completed or canceled, or one already in the target state or a later one, stays where it is.
 - A status or label write needs the state or label to exist in Linear already.
 - A request for work is found by a word list, not by reading intent. A request in other words is not taken.
 - With `assigned: 'me'`, the feeder reads the comments on every issue of its teams and label, to find requests on issues not yet assigned. That costs more requests on a busy workspace; set `poll_seconds` higher if the key nears its limit.

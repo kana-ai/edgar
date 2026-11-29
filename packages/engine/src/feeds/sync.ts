@@ -4,6 +4,15 @@ import { jsonb, type DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
 import { z } from 'zod';
 
+/** A column a feeder may move its cards to: working on it, its pull request ready for review, waiting on a person, merged and waiting for the deploy, and deployed. */
+export const cardStage = z.enum(['working', 'review', 'waiting', 'testing', 'done']);
+
+/** A column a feeder may move its cards to. */
+export type CardStage = z.infer<typeof cardStage>;
+
+/** The tracker state a feeder moves its cards to at each stage; a stage it does not name moves nothing. */
+export type FeedStatuses = { readonly [stage in CardStage]?: string | undefined };
+
 /** A `[[feeders]]` entry of a project file, defaults filled. */
 export interface FeederEntry {
   readonly mount: string;
@@ -13,6 +22,7 @@ export interface FeederEntry {
   readonly tracker: string;
   readonly trust?: 'authors' | 'team';
   readonly mentions?: readonly string[] | undefined;
+  readonly statuses?: FeedStatuses | undefined;
 }
 
 /** One project's feeders, keyed by the project's row id. */
@@ -28,12 +38,24 @@ export interface FeedSync {
   readonly archived: number;
 }
 
-/** The settings a feed row holds: the workflow its items start, the mount write-back goes to, team when its incidents count as the team's, and the handles or words that make a comment a question for Edgar when they differ from the default; never a secret. */
+const stateName = z.string().min(1).max(200).optional();
+
+/** The tracker state names a feed moves its cards to, by stage. */
+export const feedStatuses = z.strictObject({
+  working: stateName,
+  review: stateName,
+  waiting: stateName,
+  testing: stateName,
+  done: stateName,
+});
+
+/** The settings a feed row holds: the workflow its items start, the mount write-back goes to, team when its incidents count as the team's, the handles or words that make a comment a question for Edgar when they differ from the default, and the states it moves its cards to when it names some; never a secret. */
 export const feedSettings = z.strictObject({
   workflow: z.string().min(1).max(100),
   tracker: z.string().min(1).max(63),
   trust: z.literal('team').optional(),
   mentions: z.array(z.string().min(1).max(100)).min(1).max(10).optional(),
+  statuses: feedStatuses.optional(),
 });
 
 /** The settings a feed row holds. */
@@ -47,7 +69,7 @@ interface Wanted {
 /**
  * The settings row of a feeder entry.
  * @param entry The entry.
- * @returns Its workflow, its tracker, its trust only when it is team, and its mentions only when it names some.
+ * @returns Its workflow, its tracker, its trust only when it is team, its mentions only when it names some, and its statuses only when it sets them.
  */
 function settingsOf(entry: FeederEntry): FeedSettings {
   return {
@@ -57,6 +79,7 @@ function settingsOf(entry: FeederEntry): FeedSettings {
     ...(entry.mentions === undefined || entry.mentions.length === 0
       ? {}
       : { mentions: [...entry.mentions] }),
+    ...(entry.statuses === undefined ? {} : { statuses: { ...entry.statuses } }),
   };
 }
 

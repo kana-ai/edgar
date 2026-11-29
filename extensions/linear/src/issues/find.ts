@@ -101,6 +101,17 @@ const Assignee = z.object({
 
 const DesiredLabels = z.array(z.string().min(1).max(200)).max(50);
 
+const DesiredMove = z.strictObject({
+  state: z.string().min(1).max(200),
+  ahead: z.array(z.string().min(1).max(200)).max(10),
+});
+
+/** The state a `status` write moves the card to, and the states it leaves a card in, which come after it. */
+export interface StatusMove {
+  readonly state: string;
+  readonly ahead: readonly string[];
+}
+
 /**
  * Derives the record id Linear stores a comment or reaction under, so a second create with it is refused.
  * @param operation The owed write's operation id.
@@ -155,6 +166,20 @@ export function labelNames(write: OwedWrite): Result<readonly string[], Provider
   });
   const call: Call = { operation: 'labels.set', target: write.target, read: false };
   return err(notSent(found, call, parsed.error.issues));
+}
+
+/**
+ * Reads the move a `status` write makes: a JSON object of `state` and `ahead`, or a bare state name with no state ahead.
+ * @param write The owed write.
+ * @returns The move.
+ */
+export function statusMove(write: OwedWrite): StatusMove {
+  const json = fromThrowing(
+    (): unknown => JSON.parse(write.desired),
+    () => undefined,
+  );
+  const parsed = DesiredMove.safeParse(json.ok ? json.value : undefined);
+  return parsed.success ? parsed.data : { state: write.desired, ahead: [] };
 }
 
 /**
@@ -239,7 +264,8 @@ async function findField(
       signal,
     );
     if (!found.ok) return found;
-    const same = found.value.issue.state.name.toLowerCase() === write.desired.toLowerCase();
+    const same =
+      found.value.issue.state.name.toLowerCase() === statusMove(write).state.toLowerCase();
     return ok(same ? 'present' : 'absent');
   }
   if (write.slot === 'labels') {

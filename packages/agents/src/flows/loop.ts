@@ -36,7 +36,7 @@ import {
   type Refused,
   type Triaged,
 } from './state';
-import { carried, halted, reread, type Reply } from './steps';
+import { carried, halted, moved, reread, type Reply } from './steps';
 import { parseTriage, TriageAnswer } from './triage';
 
 /** How each answer a person may give reads, keyed by the value its wait parses. */
@@ -127,6 +127,7 @@ async function ask<S extends z.infer<typeof Slotted>>(
   const asked = [...state.asked, question.waitStep];
   const count = asked.filter((step) => step === question.waitStep).length;
   await raise(ports, context, state.input.item, { ...question, count });
+  await moved(ports, context, state, 'waiting');
   return { ...state, asked };
 }
 
@@ -253,6 +254,7 @@ export async function answered(
   const state = await carried(ports, context, 'park', Reviewed);
   if (!state.ok) return state;
   const { answer: choice, text } = answer;
+  if (choice !== 'stop') await moved(ports, context, state.value, 'working');
   switch (choice) {
     case 'one_more_round': {
       if ((state.value.rounds.at(-1)?.unreviewed ?? null) === null)
@@ -291,8 +293,10 @@ export async function unblocked(
 > {
   const state = await carried(ports, context, 'blocked', Slotted);
   if (!state.ok) return state;
-  if (answer.answer === 'one_more_round')
+  if (answer.answer === 'one_more_round') {
+    await moved(ports, context, state.value, 'working');
     return ok(new Jump('implement', heard(state.value, answer.text)));
+  }
   const found = problem(errors, 'error_flow_stopped', {
     step: 'the question after the same problem came back',
   });
@@ -345,7 +349,10 @@ export async function released(
 ): Promise<Result<z.infer<typeof Vetted> | Jump<'ended', z.infer<typeof Halt>>, CallFailure>> {
   const state = await carried(ports, context, 'hold', Vetted);
   if (!state.ok) return state;
-  if (answer.answer === 'ship') return ok(heard(state.value, answer.text));
+  if (answer.answer === 'ship') {
+    await moved(ports, context, state.value, 'working');
+    return ok(heard(state.value, answer.text));
+  }
   const found = problem(errors, 'error_flow_stopped', {
     step: 'the question about the unproven change',
   });
@@ -385,6 +392,7 @@ export async function triaged(
   const { decision, reason } = parseTriage(json.ok ? json.value : undefined);
   switch (decision) {
     case 'work':
+      await moved(ports, context, seen, 'working');
       return ok(new Jump('plan', { ...seen, reason, replan: null }));
     case 'nothing': {
       const found = problem(errors, 'error_flow_declined', { step: 'triage', reason });
@@ -414,6 +422,7 @@ export async function asked(
   if (!state.ok) return state;
   const { question, ...seen } = state.value;
   if (answer.answer === 'work') {
+    await moved(ports, context, seen, 'working');
     const reason =
       answer.text === undefined ? question : `${question}\n\nA person answered: ${answer.text}`;
     return ok({ ...seen, reason, replan: null });

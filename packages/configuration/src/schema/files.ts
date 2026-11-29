@@ -166,6 +166,22 @@ const workflowName = z
   .max(100)
   .regex(/^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/, 'use a workflow name such as card.to-pr');
 
+const stateName = z
+  .string()
+  .trim()
+  .min(1, 'name the state as the tracker shows it, such as In Progress')
+  .max(200, 'keep a state name to 200 characters')
+  .optional();
+
+/** `statuses` of a feeder: the tracker state its cards move to at each stage of a run; a stage left out moves nothing. */
+const FeederStatuses = z.strictObject({
+  working: stateName,
+  review: stateName,
+  waiting: stateName,
+  testing: stateName,
+  done: stateName,
+});
+
 const feeder = z
   .strictObject({
     mount: MountId.refine(
@@ -191,6 +207,7 @@ const feeder = z
       .min(1, 'name at least one handle or word, or leave mentions out for @edgar')
       .max(10, 'name at most 10 handles or words')
       .optional(),
+    statuses: FeederStatuses.optional(),
   })
   .transform((entry) => ({ ...entry, name: entry.name ?? entry.mount }));
 
