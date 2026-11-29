@@ -299,6 +299,7 @@ const routedPreset = parsePresetFile(
     '[routing]\ndefault_project = "api"',
     '[checks]\nscripts = "bin"',
     '[[projects]]\nname = "api"\nrepositories = ["https://github.com/example/api"]',
+    'protected = ["certs/**", "conf.json"]\nanalyze = true',
     'feeders = [{ mount = "linear", workflow = "card.to-pr" }]',
     '[projects.routing]\naliases = ["public-api", "gateway"]',
     '[[projects]]\nname = "web"\nrepositories = ["https://github.com/example/web"]',
@@ -331,8 +332,15 @@ describe('a preset with access, workers, limits, routing and checks', () => {
           checks: { scripts: 'bin' },
         },
         projects: [
-          { file: { project: { name: 'api' }, routing: { aliases: ['public-api', 'gateway'] } } },
-          { file: { project: { name: 'web' }, routing: { aliases: [] } } },
+          {
+            file: {
+              project: { name: 'api', protected: ['certs/**', 'conf.json'], analyze: true },
+              routing: { aliases: ['public-api', 'gateway'] },
+            },
+          },
+          {
+            file: { project: { name: 'web', protected: [], analyze: false }, routing: { aliases: [] } },
+          },
         ],
       },
     });
