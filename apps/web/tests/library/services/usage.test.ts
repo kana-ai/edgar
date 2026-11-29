@@ -130,7 +130,7 @@ describe('usageOf', () => {
           cents: 425,
         },
       ],
-      { run: '1 run', stage: '1 of 1 steps', model: '1 of 1 models', day: '3 days' },
+      { run: '1 run', stage: '1 step', model: '1 model', day: '3 days' },
     ]);
   });
 
@@ -153,6 +153,39 @@ describe('usageOf', () => {
     });
   });
 
+  test('names every run of one card apart and a run without a card plainly, never by its id', () => {
+    const ids = [
+      '00000000-0000-4000-8000-00000000000a',
+      '00000000-0000-4000-8000-00000000000b',
+      '00000000-0000-4000-8000-00000000000c',
+    ] as const;
+    const [first, second, cardless] = [
+      detail({ runId: ids[0], ticket: 'OCT-12' }),
+      detail({ runId: ids[1], ticket: 'OCT-12' }),
+      detail({ runId: ids[2], ticket: '' }),
+    ];
+    const named = usageOf(
+      window,
+      {
+        ...answers,
+        runs: page(
+          ids.map((id) => row(id, 100)),
+          3,
+          300,
+        ),
+      },
+      [first, second, cardless],
+      firstPage,
+    );
+    expect([
+      named.data.runs.kind === 'top' ? named.data.runs.rows.map((entry) => entry.ticket) : [],
+      named.runIds,
+    ]).toEqual([
+      ['OCT-12', 'OCT-12 · 2', 'No card'],
+      { 'OCT-12': ids[0], 'OCT-12 · 2': ids[1], 'No card': ids[2] },
+    ]);
+  });
+
   test('carries today and the month into the budget, with no workspace limit', () => {
     expect(shown.data.budget).toEqual({
       todayCents: 125,
@@ -160,7 +193,7 @@ describe('usageOf', () => {
       monthCents: 425,
       dailyLimitCents: null,
       monthlyLimitCents: null,
-      runLimitCents: 1200,
+      runLimitCents: null,
       dayOfMonth: 3,
       daysInMonth: 30,
       monthEnd: 'Nov 30',
@@ -216,6 +249,42 @@ describe('loadUsage', () => {
       size: 20,
     });
     expect(load.usage).toEqual({ state: 'loaded', result: { ok: false, error: 'unavailable' } });
+  });
+});
+
+describe('loadUsage, every row from the source', () => {
+  test('says Usage is unavailable when a run on the page does not load, instead of dropping its row', async () => {
+    const { client } = routedClient((path) => {
+      if (path.startsWith('/v1/runs/')) return refused;
+      return accepted(page([row(run.runId, 10)], 1, 10));
+    });
+    const load = await loadUsage(client, new Date('2026-11-03T12:00:00Z'), 'UTC', firstPage);
+    expect(load.usage).toEqual({ state: 'loaded', result: { ok: false, error: 'unavailable' } });
+  });
+
+  test('reads every page of steps and models, so the tables and the export hold them all', async () => {
+    const steps = Array.from({ length: 230 }, (_unused, index) => `step-${index}`);
+    const { client } = routedClient((path) => {
+      const query = new URL(path, 'http://edgard.test').searchParams;
+      if (path.startsWith('/v1/runs/')) return accepted(run);
+      if (query.get('by') !== 'step') return accepted(page([], 0, 0));
+      const rows = query.has('cursor') ? steps.slice(200) : steps.slice(0, 200);
+      return accepted({
+        ...page(
+          rows.map((key) => row(key, 1)),
+          230,
+          230,
+        ),
+        nextCursor: query.has('cursor') ? null : 'place-200',
+      });
+    });
+    const load = await loadUsage(client, new Date('2026-11-03T12:00:00Z'), 'UTC', firstPage);
+    expect(load.usage).toMatchObject({
+      result: { ok: true, value: { meta: { stage: '230 steps' } } },
+    });
+    expect(
+      load.usage.state === 'loaded' && load.usage.result.ok ? load.usage.result.value.stages : [],
+    ).toHaveLength(230);
   });
 });
 
