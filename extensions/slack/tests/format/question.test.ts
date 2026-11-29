@@ -38,13 +38,22 @@ describe('questionText (Q1)', () => {
     );
   });
 
-  test('cuts a question over 240 characters at a word, with an ellipsis', () => {
-    const long = Array.from({ length: 80 }, (_, index) => `word${index}`).join(' ');
+  test('shows a long question whole, with its question mark and where to answer', () => {
+    const question = `I tried 3 times and my change still fails the same checks: ${'the build cannot find the module it needs, '.repeat(3).trim()} Should I try one more round, or stop? Answer in Edgar's web app.`;
+    const asked = (questionText(card, question).split('\n')[1] ?? '').slice(
+      'Requires a human: '.length,
+    );
+    expect(question.length).toBeGreaterThan(240);
+    expect(asked).toBe(question);
+  });
+
+  test('cuts a question over 1000 characters at a word, with an ellipsis', () => {
+    const long = Array.from({ length: 300 }, (_, index) => `word${index}`).join(' ');
     const asked = (questionText(card, long).split('\n')[1] ?? '').slice(
       'Requires a human: '.length,
     );
     expect(asked.endsWith('…')).toBe(true);
-    expect(asked.length).toBeLessThanOrEqual(241);
+    expect(asked.length).toBeLessThanOrEqual(1001);
     expect(long.startsWith(asked.slice(0, -1))).toBe(true);
   });
 });
