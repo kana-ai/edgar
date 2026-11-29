@@ -275,6 +275,29 @@ describe('pollFeed', () => {
     expect(stored.runs[1]?.input).not.toHaveProperty('item.links');
   });
 
+  test('carries whose request an item is into its run, cleaned, and nobody for an item without a name left', async () => {
+    const project = await oneFeed();
+    const source = feeder([
+      ok(
+        page(
+          [
+            card('c-1', { requestedBy: { name: 'Ada\u{0} Lovelace', email: 'ada@example.com' } }),
+            card('c-2', { requestedBy: { name: '\u{0}', email: undefined } }),
+            card('c-3'),
+          ],
+          'p-1',
+        ),
+      ),
+    ]);
+    await pollFeed(database(), options(source.feeder));
+    const stored = await storedFor(project);
+    expect(stored.runs[0]?.input).toMatchObject({
+      item: { requestedBy: { name: 'Ada Lovelace', email: 'ada@example.com' } },
+    });
+    expect(stored.runs[1]?.input).not.toHaveProperty('item.requestedBy');
+    expect(stored.runs[2]?.input).not.toHaveProperty('item.requestedBy');
+  });
+
   test('creates nothing new from a replayed page, and links a new version to the run it already started', async () => {
     const project = await oneFeed();
     const first = page([card('c-1')], 'p-1');

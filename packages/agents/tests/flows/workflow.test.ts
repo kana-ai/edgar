@@ -18,7 +18,7 @@ import {
 } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { approvalQuestion, questionComment } from '../../src/flows/messages';
-import { Seen } from '../../src/flows/state';
+import { Drafted, Seen, Triaged } from '../../src/flows/state';
 import {
   cardAgents,
   cardToPr,
@@ -240,6 +240,15 @@ describe('cardToPr', () => {
       'tests/button.test.ts',
     ]);
     expect(state.drafts[0]?.base).toBe('main');
+  });
+
+  test('names whose request the card is on the ready notice', async () => {
+    const state = world();
+    const requestedBy = { name: 'Ada Lovelace', email: 'ada@example.com' };
+    await drive(flow(state), state, { ...team, item: { ...team.item, requestedBy } });
+    expect(state.notified).toMatchObject([
+      { key: 'pulls_ready', notice: { kind: 'pulls_ready', behalf: requestedBy } },
+    ]);
   });
 
   test('tells the card when the pull request opens and when it is merged, and queues the ready notice', async () => {
@@ -554,6 +563,50 @@ describe('cardToPr', () => {
       expect(state.prompts[1]).toContain(`eeeeeeeeeeee ${said}`);
     },
   );
+
+  test('triage that declines as already done on a fact Edgar cannot check works the card, saying why the decline did not hold', async () => {
+    const state = world();
+    state.replies.triage = JSON.stringify({
+      decision: 'nothing',
+      reason: 'Already fixed',
+      facts: [{ kind: 'check', checkRunId: 'run-7' }],
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached.slice(0, 5)).toEqual(['seen', 'triage', 'confirmed', 'triaged', 'plan']);
+    expect(state.prompts[1]).toContain('check run run-7 cannot be checked at triage');
+  });
+
+  test('keeps the facts triage cited when it works the card, and shows them to the planner', async () => {
+    const state = world();
+    const fact = { kind: 'commit', repository: 'octo/example', sha: 'a'.repeat(40) } as const;
+    state.replies.triage = JSON.stringify({
+      decision: 'work',
+      reason: 'The commit that added the button broke it',
+      facts: [fact],
+    });
+    await drive(flow(state), state, team);
+    expect(state.stored.get('plan')).toMatchObject({ facts: [fact] });
+    expect(state.prompts[1]).toContain(
+      'Facts triage cited:\n- commit aaaaaaaaaaaa of octo/example',
+    );
+  });
+
+  test('tells triage to cite the commits a decline as already done rests on', async () => {
+    const state = world();
+    await drive(flow(state), state, team);
+    expect(state.prompts[0]).toContain('{"kind": "commit", "repository": "owner/name", "sha":');
+  });
+
+  test('reads a triaged state stored before facts were kept as one with none', () => {
+    const stored = {
+      input: { ...team, riders: [], base: null },
+      project: world().project,
+      reason: 'r',
+      replan: null,
+    };
+    expect(Triaged.parse(stored)).not.toHaveProperty('facts');
+  });
 
   test('a fenced triage decline still has its commit checked, and a commit not on the default branch works the card', async () => {
     const state = world();
@@ -2153,16 +2206,44 @@ describe('pull request body', () => {
     );
   });
 
-  test('links the card only when the project says its repository is private', async () => {
-    const open = world();
-    await drive(flow(open), open, team);
-    expect(open.drafts[0]?.body).not.toContain('The card:');
-    const closed = world();
-    closed.project = { ...closed.project, private: true };
-    await drive(flow(closed), closed, team);
-    expect(closed.drafts[0]?.body).toContain(
-      'The card: <https://example.com/octo/example/issues/12>',
-    );
+  test('links the card only when the project says its repository is private and the forge agrees, from the update after CI', async () => {
+    const link = 'The card: <https://example.com/octo/example/issues/12>';
+    const both = world();
+    both.project = { ...both.project, private: true };
+    both.privateRepository = true;
+    await drive(flow(both), both, team);
+    expect(both.drafts[0]?.body).not.toContain('The card:');
+    expect(both.edits[0]?.body).toContain(link);
+    const said = world();
+    said.project = { ...said.project, private: true };
+    const forge = world();
+    forge.privateRepository = true;
+    for (const state of [world(), said, forge]) {
+      await drive(flow(state), state, team);
+      expect(state.edits[0]?.body).not.toContain('The card:');
+    }
+  });
+
+  test("gives the analyst's cause instead of triage's reason when the project turns analysis on", async () => {
+    const state = world();
+    state.project = { ...state.project, analyze: true };
+    state.replies.analyze = JSON.stringify({
+      cause: 'The click handler and the form both submit.',
+      locations: [{ path: 'src/button.ts', line: 12, why: 'Calls submit again.' }],
+      evidence: 'Clicking once sends two requests.',
+    });
+    await drive(flow(state), state, team);
+    const body = state.drafts[0]?.body ?? '';
+    expect(body).toContain('## Cause\nThe click handler and the form both submit.\n\n');
+    expect(body).not.toContain('The button submits twice.');
+  });
+
+  test('a drafted state stored before the forge said whether its repository is private reads as public', async () => {
+    const state = world();
+    await drive(flow(state), state, team);
+    const stored = Drafted.parse(state.stored.get('ready'));
+    const old = Drafted.parse({ ...stored, pull: { number: 7, url: pullUrl } });
+    expect(old.pull).toEqual({ number: 7, url: pullUrl, private: false });
   });
 });
 
@@ -2802,9 +2883,42 @@ describe('card context', () => {
       );
     }
     expect(triage).toContain(
-      'Other open cards of this project that Edgar already has runs for (1).',
+      'Other open cards of this project that Edgar already has runs for (1), each with the pull request Edgar opened for it, if any.',
     );
     expect(triage.indexOf(said)).toBeLessThan(triage.indexOf('It also happens on Safari.'));
+  });
+
+  test('triage and plan show the pull request Edgar opened for another open card, fenced with that card', async () => {
+    const state = world();
+    state.others = [
+      {
+        title: 'Submit twice on the signup form',
+        url: 'https://example.com/octo/example/issues/9',
+        pull: {
+          title: 'Submit the signup form once per click',
+          url: 'https://example.com/octo/example/pull/12',
+        },
+      },
+      { title: 'Slow search', url: 'https://example.com/octo/example/issues/10' },
+    ];
+    await drive(flow(state), state, team);
+    const triage = state.prompts[0] ?? '';
+    const plan = state.prompts.find((prompt) => prompt.startsWith('Triage chose')) ?? '';
+    for (const prompt of [triage, plan]) {
+      expect(blockOf(prompt, 'Slow search')).toContain(
+        "- Submit twice on the signup form (https://example.com/octo/example/issues/9); Edgar's pull request: Submit the signup form once per click (https://example.com/octo/example/pull/12)\n- Slow search (https://example.com/octo/example/issues/10)\n",
+      );
+    }
+    expect(triage).toContain('or the pull request Edgar opened for one of them already makes it');
+  });
+
+  test('reads another open card stored before pull requests were listed as one with none', () => {
+    const stored = {
+      input: { ...team, riders: [], base: null },
+      project: world().project,
+      others: [{ title: 'Slow search', url: 'https://example.com/octo/example/issues/10' }],
+    };
+    expect(Seen.parse(stored).others[0]).not.toHaveProperty('pull');
   });
 
   test('leaves the comments, links and other cards out of the prompts of a card with none', async () => {

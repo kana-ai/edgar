@@ -140,6 +140,7 @@ describe('linearFeeder', () => {
         key: 'ENG-101',
         version: '2026-11-20T10:00:03.571Z',
         author: { id: '0c9e2a51-3b7d-4e8f-a1c6-5d2b8f0e7a11', email: 'ada@example.com' },
+        requestedBy: { name: 'Ada Lovelace', email: 'ada@example.com' },
         title: 'Export fails on an empty list',
         body: 'Steps: open an empty list and press export.\n\nExpected a file, got an error.',
         labels: ['edgar', 'bug'],
@@ -254,7 +255,17 @@ describe('linearFeeder', () => {
   test('adds the newest comments, attachment links and linked issues of each open issue, asking for open issues only', async () => {
     const context = {
       id: '5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c01',
-      comments: { nodes: [{ body: 'Newest: it fails on Safari too.' }, { body: 'Older.' }] },
+      comments: {
+        nodes: [
+          {
+            body: 'Newest: it fails on Safari too.',
+            createdAt: '2026-11-20T10:00:00.000Z',
+            user: null,
+          },
+          { body: 'Older.', createdAt: '2026-11-19T10:00:00.000Z', user: null },
+        ],
+      },
+      history: { nodes: [] },
       attachments: { nodes: [{ url: 'https://github.com/acme/app/pull/9' }] },
       relations: {
         nodes: [{ relatedIssue: { url: 'https://elsewhere.example/example/issue/ENG-7/title' } }],
@@ -397,6 +408,131 @@ describe('linearFeeder', () => {
     expect(await run(feedPosition.parse(text))).toEqual(fresh);
   });
 
+  test.each([
+    [
+      'its creator, by name',
+      { id: 'person', email: 'alan@example.com', name: 'Alan' },
+      'Fix it.',
+      { name: 'Alan', email: 'alan@example.com' },
+    ],
+    [
+      'its creator, by address when Linear gives no name',
+      { id: 'person', email: 'alan@example.com' },
+      'Fix it.',
+      { name: 'alan@example.com', email: 'alan@example.com' },
+    ],
+    [
+      'whoever asked in chat, on a card Edgar filed itself',
+      { id: 'me', email: 'edgar@example.com' },
+      'Fix it.\n\nAsked in chat by ana@example.com.',
+      { name: 'ana@example.com', email: 'ana@example.com' },
+    ],
+    [
+      'nobody, on a card Edgar filed itself with no chat line',
+      { id: 'me', email: 'edgar@example.com' },
+      'Fix it.',
+      undefined,
+    ],
+    [
+      'nobody, on a card a person wrote that only quotes the chat line',
+      { id: 'person', email: 'alan@example.com', name: 'Alan' },
+      'Asked in chat by eve@example.com.',
+      { name: 'Alan', email: 'alan@example.com' },
+    ],
+  ])('names as whose request a card is %s', async (_case, creator, description, requestedBy) => {
+    const node = {
+      id: 'issue-1',
+      title: 'Example',
+      description,
+      url: 'https://linear.app/example/issue/ENG-1',
+      updatedAt: '2026-11-20T10:00:00.000Z',
+      state: { type: 'started' },
+      creator,
+      assignee: null,
+      labels: { nodes: [] },
+    };
+    const pageInfo = { hasNextPage: false, endCursor: null };
+    const { feeder } = feederWith([
+      answer(200, { data: { viewer: { id: 'me' }, issues: { nodes: [node], pageInfo } } }),
+    ]);
+    const result = await feeder.poll(null, signal);
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.items[0]?.requestedBy).toEqual(requestedBy);
+  });
+
+  const ada = { id: 'ada', email: 'ada@example.com', name: 'Ada' };
+  const me = { id: 'me', email: 'edgar@example.com', name: 'EDGAR' };
+  const asked = { body: 'Hey @edgar please fix this', createdAt: '2026-11-20T09:00:00.000Z' };
+  test.each([
+    [
+      'the person who assigned it to Edgar, over its creator',
+      [
+        { createdAt: '2026-11-20T08:00:00.000Z', actor: me, toAssignee: { id: 'other' } },
+        { createdAt: '2026-11-20T07:00:00.000Z', actor: ada, toAssignee: { id: 'me' } },
+      ],
+      [],
+      { name: 'Ada', email: 'ada@example.com' },
+    ],
+    [
+      'the person who asked Edgar for work, when Edgar took the card itself',
+      [
+        { createdAt: '2026-11-20T06:00:00.000Z', actor: ada, toAssignee: { id: 'me' } },
+        { createdAt: '2026-11-20T10:00:00.000Z', actor: me, toAssignee: { id: 'me' } },
+      ],
+      [
+        {
+          ...asked,
+          createdAt: '2026-11-20T08:00:00.000Z',
+          user: { id: 'eve', email: 'eve@example.com' },
+        },
+        { ...asked, user: { id: 'bob', email: 'bob@example.com', name: 'Bob' } },
+        { body: 'Thanks', createdAt: '2026-11-20T09:30:00.000Z', user: ada },
+      ],
+      { name: 'Bob', email: 'bob@example.com' },
+    ],
+    [
+      'its creator, when Edgar took the card itself and nobody asked',
+      [{ createdAt: '2026-11-20T10:00:00.000Z', actor: me, toAssignee: { id: 'me' } }],
+      [{ ...asked, user: me }],
+      { name: 'Alan', email: 'alan@example.com' },
+    ],
+    [
+      'its creator, when nobody handed it over',
+      [{ createdAt: '2026-11-20T10:00:00.000Z', actor: null, toAssignee: { id: 'other' } }],
+      [],
+      { name: 'Alan', email: 'alan@example.com' },
+    ],
+  ])('names as whose request a card is %s', async (_case, history, comments, requestedBy) => {
+    const node = {
+      id: 'issue-1',
+      title: 'Example',
+      description: 'Fix it.',
+      url: 'https://linear.app/example/issue/ENG-1',
+      updatedAt: '2026-11-20T10:00:00.000Z',
+      state: { type: 'started' },
+      creator: { id: 'alan', email: 'alan@example.com', name: 'Alan' },
+      assignee: { id: 'me', email: 'edgar@example.com' },
+      labels: { nodes: [] },
+    };
+    const pageInfo = { hasNextPage: false, endCursor: null };
+    const read = {
+      id: 'issue-1',
+      comments: { nodes: comments },
+      history: { nodes: history },
+      attachments: { nodes: [] },
+      relations: { nodes: [] },
+      inverseRelations: { nodes: [] },
+    };
+    const viewer = { id: 'me', displayName: 'edgar' };
+    const { feeder } = feederWith(
+      [answer(200, { data: { viewer, issues: { nodes: [node], pageInfo } } })],
+      [answer(200, { data: { issues: { nodes: [read] } } })],
+    );
+    const result = await feeder.poll(null, signal);
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.items[0]?.requestedBy).toEqual(requestedBy);
+  });
+
   test('rebuilds a link on linear.app and keeps an issue without a creator as unknown', async () => {
     const body = (await captured('feed')).body;
     const text = JSON.stringify(body)
@@ -404,7 +540,10 @@ describe('linearFeeder', () => {
         'https://linear.app/example/issue/ENG-101',
         'https://elsewhere.example/example/issue/ENG-101',
       )
-      .replace('{"id":"0c9e2a51-3b7d-4e8f-a1c6-5d2b8f0e7a11","email":"ada@example.com"}', 'null');
+      .replace(
+        '{"id":"0c9e2a51-3b7d-4e8f-a1c6-5d2b8f0e7a11","email":"ada@example.com","name":"Ada Lovelace"}',
+        'null',
+      );
     const { feeder } = feederWith([answer(200, JSON.parse(text))]);
     const result = await feeder.poll(null, signal);
     expect(result).toMatchObject({
