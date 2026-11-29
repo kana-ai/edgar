@@ -17,24 +17,25 @@ import { health } from './health';
 /** Answers one request from one client address. */
 type Endpoint = (request: Request, address: string) => Promise<Response>;
 
-/** Where edgard listens, the checks `/health` runs, and the API and tool endpoints when this process serves them. */
+/** Where edgard listens, the checks `/health` runs, and the API, tool and public image endpoints when this process serves them. */
 export interface ServerOptions {
   readonly hostname: string;
   readonly port: number;
   readonly checks: () => Promise<readonly Check[]>;
   readonly api?: Endpoint;
   readonly mcp?: Endpoint;
+  readonly pub?: Endpoint;
   readonly fatal: (thrown: unknown) => void;
 }
 
 /**
- * Starts the HTTP server: `GET /health`, the API under `/v1/` and the tools on `/mcp` when given (`unavailable` when not), and a JSON 404 for anything else.
+ * Starts the HTTP server: `GET /health`, the API under `/v1/` and the tools on `/mcp` when given (`unavailable` when not), `GET /pub/<name>` with no sign-in when given, and a JSON 404 for anything else.
  * A request that throws is a bug: it answers a bare 500 and goes to `fatal`, which logs and exits, never a page with the stack.
  * @param options Where to listen, what to check and what to serve.
  * @returns The running server.
  */
 export function startServer(options: ServerOptions): ReturnType<typeof Bun.serve> {
-  const { api, mcp } = options;
+  const { api, mcp, pub } = options;
   const missing = () => Response.json({ code: 'error_route_not_found' }, { status: 404 });
   const unserved = () =>
     respond(refusedAnswer('unavailable', 'This Edgar process does not serve this endpoint.'));
@@ -53,6 +54,10 @@ export function startServer(options: ServerOptions): ReturnType<typeof Bun.serve
         api === undefined ? unserved() : api(request, server.requestIP(request)?.address ?? ''),
       '/mcp': (request, server) =>
         mcp === undefined ? unserved() : mcp(request, server.requestIP(request)?.address ?? ''),
+      '/pub/*': {
+        GET: (request, server) =>
+          pub === undefined ? missing() : pub(request, server.requestIP(request)?.address ?? ''),
+      },
     },
     fetch: missing,
   });

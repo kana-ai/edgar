@@ -47,6 +47,8 @@ export interface AskedQuestion {
   readonly waitStep: string;
   readonly prompt: string;
   readonly options: readonly QuestionOption[];
+  /** The id of the option Edgar recommends, which the question also says; none for a question that has none. */
+  readonly recommendation?: string;
 }
 
 /** The limits card.to-pr keeps, as the workspace's `[limits]` sets them: implement attempts after a refused verify, CI reruns of one failing check, minutes the CI stage waits on the forge, pull requests opened across the workspace in an hour and in a day, review rounds before the loop parks on a person, and the diff lines past which the pull request body calls the change large, off at 0. */
@@ -136,12 +138,14 @@ export interface CardPorts {
   ) => Promise<Result<undefined, { readonly reason: string }>>;
   /** The mounted evidence providers by mount id, asked once the checks passed and before the pull request opens. */
   readonly evidence: ReadonlyMap<string, EvidenceProvider>;
-  /** Writes one provider's files to the run's folder, in a folder of that mount's own, replacing what an earlier try wrote there. */
+  /** Writes one provider's files to the run's folder, in a folder of that mount's own, replacing what an earlier try wrote there, and gives each image among them a public name, returned by file name. */
   readonly keep: (
     context: StepContext,
     mount: string,
     files: RunEvidence['files'],
-  ) => Promise<Result<undefined, Problem>>;
+  ) => Promise<Result<Readonly<Record<string, string>>, Problem>>;
+  /** The address the server's public image route is reached at, with no trailing slash, or null when it is not set, so the body links no image. */
+  readonly publicAddress: string | null;
   readonly now: () => Date;
 }
 
@@ -157,6 +161,10 @@ export interface WindowPorts {
     tracker: string,
     signal: AbortSignal,
   ) => Promise<Result<readonly OpenIncident[], CallFailure>>;
-  /** Queues one finding for a tracker in the step's own transaction: a new card for a new finding, a note on its incident's card for one seen again. */
-  readonly file: (context: LocalContext, tracker: string, finding: WindowFinding) => Promise<void>;
+  /** Queues one finding for a tracker in the step's own transaction: a new card for a new finding, a note on its incident's card for one seen again; a tracker that cannot take it says why. */
+  readonly file: (
+    context: LocalContext,
+    tracker: string,
+    finding: WindowFinding,
+  ) => Promise<Result<undefined, CallFailure>>;
 }

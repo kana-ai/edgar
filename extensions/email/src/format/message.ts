@@ -26,7 +26,7 @@ const endings = {
 const healthWords = {
   started: 'Worker started',
   stopped: 'Worker stopped',
-  unhealthy: 'Feed unhealthy',
+  unhealthy: 'Unhealthy',
   paused: 'Feed paused',
   budget: 'Run out of budget',
   daily: 'Daily summary',

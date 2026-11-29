@@ -80,4 +80,10 @@ export const errors = {
       'Project #{project} has CI turned off and no [[checks]], so its runs open draft pull requests that are never marked ready.',
     fix: 'Add a [[checks]] entry to projects/#{project}/edgar.toml, or turn its repository CI back on.',
   },
+  error_model_price_missing: {
+    kind: 'invalid',
+    description:
+      'Agent #{agent} names the model #{model}, which has no price in force, so the model proxy refuses its calls.',
+    fix: 'Name a priced model in agents/#{agent}/AGENT.md, or upgrade EDGAR to a release that prices #{model}.',
+  },
 } as const satisfies ErrorCatalog;

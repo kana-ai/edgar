@@ -3,7 +3,7 @@
 The `linear` extension connects EDGAR to Linear with an API key. It gives two capabilities:
 
 - a **feeder** that reads Linear issues, newest changes first, as work items;
-- a **tracker** that writes comments, the status, labels, the "seen" reaction and EDGAR as the assignee back to an issue.
+- a **tracker** that writes comments, the status, labels, the "seen" reaction and EDGAR as the assignee back to an issue. For an `[[investigate]]` entry it also lists the open issues of a label and files new issues with their labels, unassigned, in the mount's first team in `teams`. An issue is created under an id made from its key, so a retry finds it and never files a second. A label the team lacks is created.
 
 ## The smallest example
 
@@ -49,7 +49,9 @@ The extension may reach only `api.linear.app`.
 - On a mount it also feeds from, `edgard` writes only comments, its "seen" reaction and itself as the assignee of a card a team member asked it to take. Set `tracker = "linear"` to have the run's other comments posted on the issue too; `edgard` then logs `team trackers take comments only` and never moves the issue or changes its labels. Status and labels are written when a feeder names the tracker from another mount.
 - A feeder that sets `statuses` lets team runs move their issues through the team's columns: `working` when triage decides to work, `review` when the pull request is ready, `waiting` while a person is asked, `testing` after the merge, and `done` once the merged fix runs where the project deploys, which needs [`[releases]`](../reference/configuration.md#releases). See [`[[feeders]]`](../reference/configuration.md#feeders).
 - The feeder reads one page per poll and resumes from where it stopped.
+- With `assigned: 'me'`, each poll also reads who has each card whose run waits on a person, 50 cards a request, for the oldest 200 such runs. A card a person assigned to themselves is taken: its thread hears it ([Slack](slack.md#what-it-does)) and EDGAR cancels the run. A card assigned to EDGAR's user or to nobody keeps its run waiting. When the read fails, the `feed polled` log line names its code in `takenCheck`, and the run keeps waiting.
 - An issue assigned to the user that owns `LINEAR_API_KEY` starts a team run, whoever wrote it. The feeder reads that user with each page, in the same request.
+- The feeder names whose request an issue is, for the message that its pull request is ready: whoever last assigned it to EDGAR's user, or, when EDGAR took it on a team member's request in a comment, that member; else its author. On an issue EDGAR filed from a chat, it is the person named in the issue's last line, `Asked in chat by <address>.`. It reads the newest 50 entries of the issue's history and the 50 comments it reads for context.
 - A status write reads the issue's state first, then moves it to the team's state with that name. It never moves an issue a person completed or canceled, and never moves an issue back from a later column of its feeder's `statuses`. A label write sets labels by name.
 - Every comment EDGAR writes carries a hidden marker, so a lost answer is read back, not posted twice.
 
@@ -103,6 +105,7 @@ The rules are in [Configuration](../reference/configuration.md#routing). They wo
 | ---------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `LINEAR_API_KEY is not set (needed by linear)` | Set `LINEAR_API_KEY` in the workspace `.env`.                                                   |
 | `error_linear_unauthenticated`                 | The key is wrong or was revoked. Make a new one.                                                |
+| `error_linear_team_unknown`                    | The mount has no `teams`, or the API key sees no team with that key. Fix `teams`.               |
 | `error_linear_state_unknown`                   | The team has no state with that name. Add the state in Linear, or change the name EDGAR writes. |
 | `error_linear_label_unknown`                   | Linear has no label with that name. Create it in Linear.                                        |
 | `error_linear_rate_limited`                    | Linear limits the key until the time it names. EDGAR retries after it.                          |

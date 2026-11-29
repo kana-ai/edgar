@@ -15,6 +15,7 @@ export default function Loading() {
       turnsCursor={null}
       runId=""
       waitingCount={0}
+      viewer
     />
   );
 }
