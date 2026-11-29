@@ -234,7 +234,7 @@ export const HomeScreen = (props: HomeScreenProps) => {
   return (
     <ScreenFrame
       current="home"
-      waitingCount={viewer ? 0 : props.waitingCount}
+      waitingCount={props.waitingCount}
       accountName={props.accountName}
       nav={props.nav}
       detail={
