@@ -30,12 +30,13 @@ import {
   type SessionHandle,
   type SessionSpec,
   type Slots,
+  type ToolDecided,
 } from '@edgar/runtime';
 import { join } from 'node:path';
 import { errors } from '../error';
 import { readGuidance, withGuidance, type Guidance } from './guidance';
 import type { Logger } from '../process/logger';
-import { accessOf, askerOf, openGuard, policyOf, type Listen } from './guard';
+import { accessOf, askerOf, journalDenials, openGuard, policyOf, type Listen } from './guard';
 import { runtimeHost, type HostDependencies } from './host';
 import type { ModelProxy } from './proxy';
 
@@ -62,11 +63,14 @@ export interface PortDependencies {
   readonly mounts: readonly ExtensionMount[];
   readonly edgar: RuntimeAdapter;
   readonly slots: Pick<Slots, 'create'>;
-  readonly repositoryOf: (
-    runId: RunId,
-  ) => Promise<
+  readonly repositoryOf: (runId: RunId) => Promise<
     Result<
-      { readonly repository: Repository; readonly base?: string; readonly project: string },
+      {
+        readonly repository: Repository;
+        readonly base?: string;
+        readonly project: string;
+        readonly checks: readonly string[];
+      },
       Problem
     >
   >;
@@ -110,6 +114,7 @@ interface Prepared {
   readonly runtime: Runtime;
   readonly slot: string;
   readonly project: string;
+  readonly checks: readonly string[];
   readonly tools: readonly ToolName[];
   readonly guidance: readonly Guidance[];
 }
@@ -177,18 +182,23 @@ function runtimeFor(
  * Borrows the run's slot, at the repository and base commit the workflow chose; the run owns the slot, so a failed open leaves it.
  * @param dependencies The repository resolver and the slots.
  * @param runId The run.
- * @returns The slot path and the run's project, or why the slot could not be made.
+ * @returns The slot path, the run's project and its check commands, or why the slot could not be made.
  */
 async function slotFor(
   dependencies: PortDependencies,
   runId: RunId,
-): Promise<Result<{ readonly path: string; readonly project: string }, ProviderError>> {
+): Promise<
+  Result<
+    { readonly path: string; readonly project: string; readonly checks: readonly string[] },
+    ProviderError
+  >
+> {
   const target = await dependencies.repositoryOf(runId);
   if (!target.ok) return err(refused(target.error, 'slot', runId));
-  const { repository, base, project } = target.value;
+  const { repository, base, project, checks } = target.value;
   const slot = await dependencies.slots.create(runId, repository, base);
   return slot.ok
-    ? ok({ path: slot.value.path, project })
+    ? ok({ path: slot.value.path, project, checks })
     : err(refused(slot.error, 'slot', repository.name));
 }
 
@@ -295,16 +305,18 @@ function specOf(
 }
 
 /**
- * Wraps a started session so disposing it disposes the session, then the guard, then revokes the token, once.
+ * Wraps a started session so each turn carries the guard's denials into the step's journal, and disposing it disposes the session, then the guard, then revokes the token, once.
  * @param session The runtime's session.
  * @param close Stops the guard and revokes the token.
  * @param live The sessions still open.
+ * @param denials The denials the guard journaled that no turn has passed on yet.
  * @returns The handle the engine holds.
  */
 function closing(
   session: SessionHandle,
   close: () => Promise<void>,
   live: Set<SessionHandle>,
+  denials: ToolDecided[],
 ): SessionHandle {
   let closed: Promise<void> | undefined;
   const dispose = async (): Promise<void> => {
@@ -314,7 +326,7 @@ function closing(
   };
   const handle: SessionHandle = {
     id: session.id,
-    turn: (input, signal) => session.turn(input, signal),
+    turn: (input, signal) => journalDenials(session.turn(input, signal), denials),
     [Symbol.asyncDispose]: async () => {
       closed ??= dispose();
       await closed;
@@ -324,29 +336,53 @@ function closing(
   return handle;
 }
 
+/** A session's open guard: its socket, the denials it journaled that no turn has passed on yet, and a stop that also disposes the session's reviewer. */
+interface OpenGuard {
+  readonly socket: string;
+  readonly denials: ToolDecided[];
+  readonly stop: () => Promise<void>;
+}
+
 /**
- * Opens a session's guard on a socket of its own in the guard folder, never in the slot or the session's home, where a session could swap it for a fake guard; the name is new on each open, so a socket a crash left never blocks a resume, and the socket is shared with the agent user only after it is bound, since the folder guards it.
+ * Opens a session's guard, with its reviewer, on a socket of its own in the guard folder, never in the slot or the session's home, where a session could swap it for a fake guard; the name is new on each open, so a socket a crash left never blocks a resume, and the socket is shared with the agent user only after it is bound, since the folder guards it. The project's checks, run in the slot, are allowed without the reviewer.
  * @param dependencies The session root, the guard starter, the reviewer and the logger.
- * @param sessionId The session.
+ * @param prepared The request, the slot and the project's checks.
  * @param policy The session's permission policy.
- * @returns The socket and a stop, or `error_session_guard_unavailable`.
+ * @returns The open guard, or `error_session_guard_unavailable`.
  */
 async function guardFor(
   dependencies: PortDependencies,
-  sessionId: string,
+  prepared: Prepared,
   policy: PermissionPolicy,
-  ask: Asker,
-): Promise<Result<{ readonly socket: string; readonly stop: () => Promise<void> }, ProviderError>> {
+): Promise<Result<OpenGuard, ProviderError>> {
   const { logger } = dependencies;
+  const sessionId = prepared.request.sessionId;
+  const reviewer = dependencies.reviewer?.(prepared.request);
+  const ask = askerOf(reviewer?.ask, logger, sessionId);
   const name = `${sessionId}.${crypto.randomUUID().slice(0, 8)}.sock`;
   const socket = join(dependencies.guardRoot, name);
-  const guard = openGuard(dependencies.listen, { socket, policy, ask, logger, sessionId });
-  if (!guard.ok) return err(refused(guard.error, 'guard', socket));
+  const denials: ToolDecided[] = [];
+  const guard = openGuard(dependencies.listen, {
+    socket,
+    policy,
+    ask,
+    logger,
+    sessionId,
+    checks: { folder: prepared.slot, commands: prepared.checks },
+    journal: (event) => {
+      denials.push(event);
+    },
+  });
+  if (!guard.ok) {
+    await reviewer?.dispose();
+    return err(refused(guard.error, 'guard', socket));
+  }
   const stop = async (): Promise<void> => {
     await guard.value[Symbol.asyncDispose]();
+    await reviewer?.dispose();
   };
   const shared = dependencies.share(socket);
-  if (shared.ok) return ok({ socket, stop });
+  if (shared.ok) return ok({ socket, denials, stop });
   await stop();
   const reason = `it could not be shared with the agent user: ${shared.error}`;
   return err(
@@ -376,18 +412,9 @@ async function startSession(
   const { proxy } = dependencies;
   const front = definition.frontmatter;
   const policy = policyOf(prepared.tools);
-  const reviewer = dependencies.reviewer?.(request);
-  const ask = askerOf(reviewer?.ask, dependencies.logger, request.sessionId);
-  const guard = await guardFor(dependencies, request.sessionId, policy, ask);
-  if (!guard.ok) {
-    await reviewer?.dispose();
-    return guard;
-  }
-  const { socket, stop: stopListening } = guard.value;
-  const stopGuard = async (): Promise<void> => {
-    await stopListening();
-    await reviewer?.dispose();
-  };
+  const guard = await guardFor(dependencies, prepared, policy);
+  if (!guard.ok) return guard;
+  const { socket, stop: stopGuard, denials } = guard.value;
   const { runId, sessionId, capMicroUsd, record } = request;
   const model = modelOf(front.model);
   const token = await proxy.register({ runId, sessionId, model, capMicroUsd, record });
@@ -412,7 +439,12 @@ async function startSession(
     model,
     prefixSha256: spec.prefix.sha256,
     definitionSha256: definition.definitionSha256,
-    handle: closing(withGuidance(started.value, prepared.guidance, spec.prefix), close, state.live),
+    handle: closing(
+      withGuidance(started.value, prepared.guidance, spec.prefix),
+      close,
+      state.live,
+      denials,
+    ),
     runFolder: join(dependencies.runsRoot, runId),
     redact: (value) => redactor([...proxy.secrets(), token.value])(value),
   });
@@ -461,6 +493,7 @@ async function open(
       runtime: runtime.value,
       slot: slot.value.path,
       project: slot.value.project,
+      checks: slot.value.checks,
       tools: tools.value,
       guidance,
     },

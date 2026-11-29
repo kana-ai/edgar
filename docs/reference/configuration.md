@@ -312,6 +312,8 @@ At most 20. The shell commands run in the checkout before a pull request opens. 
 
 The verify step runs every check. A run goes on only when all of them pass, or when there are none.
 
+An agent session may run a check's `run` as it is, or after `cd` into its checkout, without the guard's deny rules or its reviewer. See [The guard](../concepts/sessions-and-sandbox.md#the-guard).
+
 A check needs no tool installed by hand. Each program a check or setup step starts that the session `PATH` does not hold, such as `actionlint`, is installed on the checkout at its latest version, and every tool the repository pins, such as Go from `go.mod` or a tool in `mise.toml`, at its pinned version. See [Self-hosting](../operating/self-hosting.md#tools-go-modules-and-native-libraries).
 
 ### [releases]

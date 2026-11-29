@@ -23,6 +23,7 @@ const web = {
   file: ProjectFile.parse({
     project: { name: 'web' },
     repositories: [{ url: 'https://github.com/octo/web.git', branch: 'trunk' }],
+    checks: [{ name: 'unit-tests', run: 'bun test' }],
   }),
 };
 
@@ -46,6 +47,7 @@ describe('the sessions wiring', () => {
         repository: { name: 'octo/web', url: 'https://github.com/octo/web.git' },
         base: 'trunk',
         project: 'web',
+        checks: ['bun test'],
       },
     });
     expect(await find(lonely)).toMatchObject({

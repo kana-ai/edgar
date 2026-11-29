@@ -21,6 +21,7 @@ import {
   type GuardOptions,
   type ProxyOptions,
   type RuntimeAdapter,
+  type RuntimeEvent,
   type RuntimeHost,
   type RuntimeName,
   type SessionHandle,
@@ -128,7 +129,9 @@ function fakeRuntime(
             id: spec.sessionId,
             turn: (input) => {
               trace.turns.push(turnText(input));
-              return (async function* () {})();
+              return (async function* (): AsyncGenerator<RuntimeEvent> {
+                yield { type: 'turn.ended', outcome: 'completed' };
+              })();
             },
             [Symbol.asyncDispose]: () => {
               trace.steps.push('session');
@@ -279,6 +282,7 @@ function portWith(
           repository: { name: 'example', url: 'https://example.com/octo/example.git' },
           base,
           project: 'example',
+          checks: ['bun test'],
         }),
       ),
     listen: (options) => {
@@ -407,6 +411,32 @@ describe('createAgentPort open', () => {
     await sessions.port.open(requestFor('reader'), signal);
     expect(trace.specs.map((spec) => spec.agent.effort)).toEqual(['max', undefined]);
     expect(trace.specs[1] === undefined ? true : 'effort' in trace.specs[1].agent).toBe(false);
+  });
+
+  test("lets the guard run the project's checks in the run's slot, and journals each denial in the session's turn", async () => {
+    const { sessions, trace } = portWith();
+    const opened = await sessions.port.open(requestFor('coder'), signal);
+    expect(trace.guards[0]?.checks).toEqual({
+      folder: `/srv/slots/${runId}`,
+      commands: ['bun test'],
+    });
+    trace.guards[0]?.record(
+      { type: 'tool.decided', callId: 'call-1', decision: 'deny', clearedBy: 'policy' },
+      'policy deny: shell curl',
+    );
+    const events = opened.ok
+      ? await Array.fromAsync(opened.value.handle.turn({ message: 'go', context: '' }, signal))
+      : [];
+    expect(events).toEqual([
+      {
+        type: 'tool.decided',
+        callId: 'call-1',
+        decision: 'deny',
+        clearedBy: 'policy',
+        reason: 'policy deny: shell curl',
+      },
+      { type: 'turn.ended', outcome: 'completed' },
+    ]);
   });
 
   test('copies no skill for an agent that names none', async () => {

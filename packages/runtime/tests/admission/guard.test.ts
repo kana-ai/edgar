@@ -317,3 +317,84 @@ describe('the guard', () => {
     ).toMatchObject({ decision: 'deny' });
   });
 });
+
+describe('the checks a project declares', () => {
+  const check = 'bun install --frozen-lockfile && bun test';
+  const shellPolicy: PermissionPolicy = {
+    version: 1,
+    rules: [
+      { effect: 'allow', tool: 'shell' },
+      { effect: 'ask', tool: 'shell' },
+      { effect: 'deny', tool: 'shell', args: ['bun', 'install'], reason: 'no installs' },
+    ],
+  };
+
+  /**
+   * Builds guard options over the shell policy that keep what reached the judge.
+   * @param asked Where each command sent to the judge goes.
+   * @param rules The policy's rules, the shell policy's by default.
+   * @returns The options.
+   */
+  function declaring(asked: string[], rules = shellPolicy.rules): GuardOptions {
+    return {
+      socket: socketPath(),
+      policy: { version: 1, rules },
+      ask: (request) => {
+        asked.push(String(request.input['command']));
+        return Promise.resolve({ decision: 'deny', clearedBy: 'reviewer', reason: 'judged' });
+      },
+      record: () => undefined,
+      askTimeoutMilliseconds: 1_000,
+      checks: { folder: '/srv/slots/run-1', commands: [check] },
+    };
+  }
+
+  test.each([check, `cd /srv/slots/run-1 && ${check}`])(
+    'allows the declared check %p without asking the judge',
+    async (command) => {
+      const asked: string[] = [];
+      const answer = await judge(declaring(asked), {
+        callId: 'c-1',
+        tool: 'shell',
+        input: { command },
+      });
+      expect(answer).toMatchObject({ decision: 'allow', clearedBy: 'policy' });
+      expect(asked).toEqual([]);
+    },
+  );
+
+  test('still sends any other command to the judge', async () => {
+    const asked: string[] = [];
+    const answer = await judge(declaring(asked), {
+      callId: 'c-1',
+      tool: 'shell',
+      input: { command: 'bun test --watch' },
+    });
+    expect(answer).toMatchObject({ decision: 'deny', clearedBy: 'reviewer' });
+    expect(asked).toEqual(['bun test --watch']);
+  });
+
+  test.each([
+    `cd /srv/slots/run-2 && ${check}`,
+    `${check} && bun install left-pad`,
+    `cd /srv/slots/run-1; ${check}`,
+  ])('decides %p by the policy, as it is not the declared check', async (command) => {
+    const asked: string[] = [];
+    const answer = await judge(declaring(asked), {
+      callId: 'c-1',
+      tool: 'shell',
+      input: { command },
+    });
+    expect(answer).toMatchObject({ decision: 'deny', clearedBy: 'policy' });
+  });
+
+  test('gives no shell to a session whose policy allows none', async () => {
+    const asked: string[] = [];
+    const answer = await judge(declaring(asked, [{ effect: 'allow', tool: 'fs.read' }]), {
+      callId: 'c-1',
+      tool: 'shell',
+      input: { command: check },
+    });
+    expect(answer).toMatchObject({ decision: 'deny', clearedBy: 'policy' });
+  });
+});

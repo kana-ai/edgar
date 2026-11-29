@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { decide, judge, type GuardOptions } from '@edgar/runtime';
-import { accessOf, askerOf, openGuard, policyOf } from '../../src/sessions/guard';
+import type { RuntimeEvent, ToolDecided } from '@edgar/runtime';
+import { accessOf, askerOf, journalDenials, openGuard, policyOf } from '../../src/sessions/guard';
 
 const signal = new AbortController().signal;
 
@@ -248,6 +249,8 @@ describe('openGuard', () => {
     const opened = openGuard(() => ({ ok: false, error: 'address in use' }), {
       ...base,
       logger: keptLogger().logger,
+      checks: { folder: '/srv/slots/run-1', commands: [] },
+      journal: () => undefined,
     });
     expect(opened.ok ? undefined : opened.error.code).toBe('error_session_guard_unavailable');
   });
@@ -263,7 +266,12 @@ describe('openGuard', () => {
           value: { socket: options.socket, [Symbol.asyncDispose]: () => Promise.resolve() },
         };
       },
-      { ...base, logger },
+      {
+        ...base,
+        logger,
+        checks: { folder: '/srv/slots/run-1', commands: [] },
+        journal: () => undefined,
+      },
     );
     expect(opened.ok).toBe(true);
     expect(seen[0]?.socket).toBe('/srv/sessions/one.sock');
@@ -285,5 +293,74 @@ describe('openGuard', () => {
         },
       },
     ]);
+  });
+});
+
+describe('the declared checks and the journal of denials', () => {
+  test("passes the project's checks and their folder to the guard, and journals each denial with its reason", () => {
+    const seen: GuardOptions[] = [];
+    const journaled: ToolDecided[] = [];
+    const checks = { folder: '/srv/slots/run-1', commands: ['bun test'] };
+    openGuard(
+      (options) => {
+        seen.push(options);
+        return {
+          ok: true,
+          value: { socket: options.socket, [Symbol.asyncDispose]: () => Promise.resolve() },
+        };
+      },
+      {
+        socket: '/srv/sessions/one.sock',
+        policy: policyOf(['shell']),
+        ask: askerOf(undefined, keptLogger().logger, 'session-1'),
+        sessionId: 'session-1',
+        logger: keptLogger().logger,
+        checks,
+        journal: (event) => {
+          journaled.push(event);
+        },
+      },
+    );
+    expect(seen[0]?.checks).toEqual(checks);
+    seen[0]?.record(
+      { type: 'tool.decided', callId: 'call-1', decision: 'allow', clearedBy: 'policy' },
+      'a check the project declares',
+    );
+    seen[0]?.record(
+      { type: 'tool.decided', callId: 'call-2', decision: 'deny', clearedBy: 'policy' },
+      'policy deny: shell curl',
+    );
+    expect(journaled).toEqual([
+      {
+        type: 'tool.decided',
+        callId: 'call-2',
+        decision: 'deny',
+        clearedBy: 'policy',
+        reason: 'policy deny: shell curl',
+      },
+    ]);
+  });
+
+  test("puts each denial in the turn before the runtime's next event, in place of the runtime's own report of it", async () => {
+    const denial: ToolDecided = {
+      type: 'tool.decided',
+      callId: 'call-1',
+      decision: 'deny',
+      clearedBy: 'policy',
+      reason: 'policy deny: shell curl',
+    };
+    const denials: ToolDecided[] = [];
+    const turn = async function* (): AsyncGenerator<RuntimeEvent> {
+      yield { type: 'model.text', text: 'trying' };
+      denials.push(denial);
+      yield { type: 'tool.decided', callId: 'call-1', decision: 'deny', clearedBy: 'policy' };
+      yield { type: 'turn.ended', outcome: 'completed' };
+    };
+    expect(await Array.fromAsync(journalDenials(turn(), denials))).toEqual([
+      { type: 'model.text', text: 'trying' },
+      denial,
+      { type: 'turn.ended', outcome: 'completed' },
+    ]);
+    expect(denials).toEqual([]);
   });
 });

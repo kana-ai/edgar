@@ -80,12 +80,13 @@ export type TurnOutcome =
 /** Who cleared or refused a tool call. */
 export type ClearedBy = 'policy' | 'reviewer' | 'person';
 
-/** The guard's decision on one tool call, journaled for every call. */
+/** The guard's decision on one tool call, journaled for every call; a denial edgard journals carries the guard's reason. */
 export interface ToolDecided {
   readonly type: 'tool.decided';
   readonly callId: string;
   readonly decision: 'allow' | 'deny';
   readonly clearedBy: ClearedBy;
+  readonly reason?: string;
 }
 
 /** A normalized runtime event; a turn yields exactly one `turn.ended`, last. */

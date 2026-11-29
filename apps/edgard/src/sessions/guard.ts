@@ -3,12 +3,15 @@ import { err, problem, type Problem, type Result } from '@edgar/core';
 import {
   shellTools,
   type Asker,
+  type DeclaredChecks,
   type Effect,
   type GuardOptions,
   type GuardServer,
   type PermissionPolicy,
   type Rule,
+  type RuntimeEvent,
   type SlotAccess,
+  type ToolDecided,
 } from '@edgar/runtime';
 import { errors } from '../error';
 import type { Logger } from '../process/logger';
@@ -197,9 +200,9 @@ export function askerOf(reviewer: Asker | undefined, logger: Logger, sessionId: 
 }
 
 /**
- * Opens a session's guard on its socket, logging each decision with the session and its reason.
+ * Opens a session's guard on its socket, logging each decision with the session and its reason, and journaling each denial; the project's checks, run in the slot, need no judge.
  * @param listen Starts the guard.
- * @param session The socket, the policy, the asker, the logger and the session id.
+ * @param session The socket, the policy, the asker, the logger, the session id, the project's checks and where denials are journaled.
  * @returns The listening guard, or `error_session_guard_unavailable`.
  */
 export function openGuard(
@@ -210,6 +213,8 @@ export function openGuard(
     readonly ask: Asker;
     readonly logger: Logger;
     readonly sessionId: string;
+    readonly checks: DeclaredChecks;
+    readonly journal: (event: ToolDecided) => void;
   },
 ): Result<GuardServer, Problem> {
   const { socket, logger, sessionId } = session;
@@ -218,7 +223,9 @@ export function openGuard(
     policy: session.policy,
     ask: session.ask,
     askTimeoutMilliseconds,
+    checks: session.checks,
     record: (event, reason) => {
+      if (event.decision === 'deny') session.journal({ ...event, reason });
       logger.log('info', 'tool decided', {
         session: sessionId,
         callId: event.callId,
@@ -231,4 +238,23 @@ export function openGuard(
   return started.ok
     ? started
     : err(problem(errors, 'error_session_guard_unavailable', { socket, reason: started.error }));
+}
+
+/**
+ * Puts the guard's denials into a turn's events, each before the next event the runtime sends, so the session's transcript in the step's journal keeps every denial with its reason; a runtime's own report of a call the guard denied is replaced by the guard's.
+ * @param events The runtime's events.
+ * @param denials The denials the guard journaled and the turn has not yet passed on; the turn is their one reader.
+ * @returns The events.
+ */
+export async function* journalDenials(
+  events: AsyncIterable<RuntimeEvent>,
+  denials: ToolDecided[],
+): AsyncGenerator<RuntimeEvent> {
+  for await (const event of events) {
+    const passed = denials.splice(0);
+    yield* passed;
+    const reported =
+      event.type === 'tool.decided' && passed.some((denial) => denial.callId === event.callId);
+    if (!reported) yield event;
+  }
 }
