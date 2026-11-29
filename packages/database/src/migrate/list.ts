@@ -23,6 +23,7 @@ import * as chatgptLogins from '../../migrations/0021_chatgpt_logins';
 import * as widePositions from '../../migrations/0022_wide_positions';
 import * as runFingerprints from '../../migrations/0023_run_fingerprints';
 import * as fallbackReviewerPrice from '../../migrations/0024_fallback_reviewer_price';
+import * as decisions from '../../migrations/0025_decisions';
 
 /** Every migration by name, imported statically so a bundled release carries them. */
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -50,4 +51,5 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0022_wide_positions': widePositions,
   '0023_run_fingerprints': runFingerprints,
   '0024_fallback_reviewer_price': fallbackReviewerPrice,
+  '0025_decisions': decisions,
 };

@@ -85,7 +85,13 @@ export type {
   ChatOption,
 } from './sources/chat';
 export { fence, untrusted, type Fenced, type UntrustedText } from './sources/fence';
-export { defaultLabel, placeLabels, projectLabel, type Placement } from './sources/routing';
+export {
+  bareName,
+  defaultLabel,
+  placeLabels,
+  projectLabel,
+  type Placement,
+} from './sources/routing';
 export {
   type BodyEdit,
   type CheckRun,

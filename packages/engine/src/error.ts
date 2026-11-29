@@ -22,6 +22,12 @@ export const errors = {
     description: 'The finding to close in outbox row #{row} does not match the shape it must have.',
     fix: 'Queue a finding to close with enqueueSilence so it is stored in the shape the delivery reads.',
   },
+  error_silence_unrecorded: {
+    kind: 'unavailable',
+    description:
+      'A finding of the #{mount} mount was closed in its scanner, but the decision could not be kept for newer records of it.',
+    fix: 'Let the outbox try again: it closes the finding again, which changes nothing in the scanner, and then keeps the decision.',
+  },
   error_silence_unsupported: {
     kind: 'invalid',
     description:

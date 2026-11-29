@@ -114,6 +114,35 @@ describe('the silence port', () => {
     expect(rows.map((row) => row.payload)).toMatchObject([{ upstreamId: 'acme/api/dependabot/9' }]);
   });
 
+  test('owes with the close the stable keys of what the item holds, read from the run it started', async () => {
+    const { alert, asking } = await seeded('kept');
+    const findings = ['acme/api|GHSA-aaaa-bbbb-cccc|package.json'];
+    await fresh.database
+      .updateTable('runs')
+      .set({ input: jsonb({ item: { findings } }) })
+      .where('id', '=', alert)
+      .execute();
+    const item = {
+      mount: 'github-alerts',
+      upstreamId: upstreamId.parse('acme/api/dependabot/7'),
+      url: 'https://example.com',
+    };
+    const chatted = await asked(new Set(['github-alerts']), asking, {
+      key: 'silence:ui:m-2',
+      about: alert,
+      item: chat,
+      ...words,
+    });
+    const commented = await asked(new Set(['github-alerts']), asking, {
+      key: 'silence:c-2',
+      about: undefined,
+      item,
+      ...words,
+    });
+    expect(chatted.rows.map((row) => row.payload)).toMatchObject([{ findings }]);
+    expect(commented.rows.map((row) => row.payload)).toMatchObject([{ findings }, { findings }]);
+  });
+
   test.each([
     ['a mount that cannot close findings', new Set<string>(), 'alert'],
     ['a chat question about no run', new Set(['github-alerts']), 'none'],

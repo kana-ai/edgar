@@ -73,7 +73,12 @@ export {
   notifierSubscriber,
   type QueuedNotice,
 } from './delivery/notify';
-export { deliverSilence, enqueueSilence, silenceSubscriber } from './delivery/silence';
+export {
+  deliverSilence,
+  enqueueSilence,
+  keepDecision,
+  silenceSubscriber,
+} from './delivery/silence';
 export {
   enqueue,
   outboxLane,

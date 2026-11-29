@@ -15,7 +15,7 @@ export interface Placement {
  * @param place The place.
  * @returns The bare name.
  */
-function bareName(place: string): string {
+export function bareName(place: string): string {
   return place
     .trim()
     .toLowerCase()

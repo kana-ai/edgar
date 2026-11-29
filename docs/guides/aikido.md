@@ -82,6 +82,7 @@ aikido({ region: 'eu', upstream: true });
 - A group with more than 2,000 open issues is left as it is, with `error_aikido_group_too_large`.
 - The REST API client needs the `issues:write` right. Without it, the close fails with `error_aikido_write_refused`.
 - The close is owed through the outbox, so it is retried after an outage. When it fails for good, the finding stays open and the run's page shows why.
+- Once a close is delivered, EDGAR keeps the decision for this mount, by what the finding is: the item's own id, `<group>` or `<group>:<project>`, so the group, or that project's part of it, is ignored again when it opens again. When a later sweep opens a newer record whose findings all have a kept decision, EDGAR owes the same close again, with the same words and reason, instead of starting a run. The poll's log lists such items as `renewed`. A record with any finding nobody decided starts a run as before.
 
 ## When something fails
 
