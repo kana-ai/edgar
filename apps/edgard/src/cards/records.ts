@@ -30,6 +30,7 @@ import {
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { errors } from '../error';
+import { enqueueAsk } from '../process/asks';
 import { repositoryNameOf } from '../process/sessions';
 
 /** What a run's records are read from: the database, the loaded workspace's projects, and the mounted forges by mount id. */
@@ -408,11 +409,14 @@ const chatMount = 'ui';
 /**
  * Builds the port that owes a reply in a comment's thread, in the step's own transaction: one comment on the comment's own item and mount, under the comment it answers; a key owed again keeps one comment with the newer text.
  * @returns The port.
- * A chat message owes nothing: Chat reads the answer from the run.
+ * A chat message owes nothing, as Chat reads the answer from the run, except an ask heard on a chat channel, whose answer is owed there.
  */
 export function commentOf(): ThreadPorts['comment'] {
   return async (context, reply) => {
-    if (reply.item.mount === chatMount) return;
+    if (reply.item.mount === chatMount) {
+      await enqueueAsk(context.transaction, context.runId, reply);
+      return;
+    }
     await owe(context.transaction, {
       extension: reply.item.mount,
       target: reply.item.upstreamId,

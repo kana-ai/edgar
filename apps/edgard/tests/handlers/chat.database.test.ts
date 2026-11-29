@@ -8,6 +8,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
 import {
   answerPin,
+  createChatAsk,
   createChatMessages,
   createChatSend,
   createChatThreads,
@@ -36,6 +37,7 @@ const access = AccessSection.parse({
     { email: 'cat@example.com', role: 'operator', project: 'api' },
     { email: 'dan@example.com', role: 'viewer', project: 'web' },
     { email: 'dan@example.com', role: 'viewer', project: 'api' },
+    { email: 'eve@example.com', role: 'operator', project: 'web' },
   ],
 });
 
@@ -258,6 +260,23 @@ describe('chatSend', () => {
       .where('id', '=', first)
       .execute();
     expect([repeated.value, rows]).toEqual([{ ...asked.value, started: false }, [{ id: first }]]);
+  });
+
+  test('starts an ask heard on a chat channel as a chat answer run that carries its thread there and the card it files as work', async () => {
+    const eve = await signedIn('eve@example.com', 'Eve');
+    const ask = createChatAsk({ database, release: 'test-release' });
+    const channel = {
+      thread: 'C0ASKS00001:1795701157.992089',
+      card: { key: 'chat:C0ASKS00001:1795701157.992089', title: 'Is it fixed?', body: 'Is it?' },
+    };
+    const messageId = '6a1f7f2c-58a4-4f8e-9d6e-3c0f1b2a9e20';
+    const started = await ask(eve.context.scope, { messageId, text: 'is it fixed?' }, channel);
+    if (!started.ok) throw new Error(started.error.code);
+    const { rest, requested_by } = await runOf(started.value.runId);
+    expect([requested_by, rest]).toMatchObject([
+      eve.id,
+      { commentId: `ui:${messageId}`, channel, workspace: true },
+    ]);
   });
 
   test("asks about a run in that run thread, in its project, naming the run and carrying that run's facts", async () => {

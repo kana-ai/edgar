@@ -78,6 +78,7 @@ import {
   type Sources,
 } from './feeds';
 import type { Logger } from './logger';
+import { askSubscriber, deliverAsk, type AskDelivery } from './asks';
 import { openSocket, startReplies } from './replies';
 import { gitOptions, startSessions, type RunningSessions } from './sessions';
 import { sweepBounds, sweepLoop, sweepSlots } from './sweep';
@@ -345,11 +346,12 @@ async function prepare(
 const extraNotifiers = extraNotifierSubscriber('');
 
 /**
- * Routes a claimed outbox message: a notice to the first notifier mount, which copies it to the other notifier mounts, and a copy to its own mount's notifier, either skipped when its mount is gone or none is mounted; a finding to close to the feeder of its mount, whose decision is then kept; and every other message to the built-in delivery.
+ * Routes a claimed outbox message: a notice to the first notifier mount, which copies it to the other notifier mounts, and a copy to its own mount's notifier, either skipped when its mount is gone or none is mounted; a finding to close to the feeder of its mount, whose decision is then kept; the answer of an ask heard on the channel to that channel; and every other message to the built-in delivery.
  * @param database The worker's database, where a notice's thread is kept.
  * @param notifiers The mounted notifiers by mount id, in mount order.
  * @param web The web console's address, which a notice links its run's page under, when it is set.
  * @param silencing The feeders that can close findings in their scanner, by mount id.
+ * @param asks The channel asks are heard on and the filing an ask for work goes to.
  * @returns The engine's delivery.
  */
 export function deliveryOf(
@@ -357,6 +359,7 @@ export function deliveryOf(
   notifiers: ReadonlyMap<string, Notifier>,
   web: string | undefined,
   silencing: ReadonlyMap<string, Feeder> = new Map(),
+  asks: Omit<AskDelivery, 'web'> = { channel: undefined, file: undefined },
 ): (message: OutboxMessage, signal: AbortSignal) => Promise<Result<OutboxSent, CallFailure>> {
   const [first, ...others] = [...notifiers];
   const extras = new Map(
@@ -367,6 +370,7 @@ export function deliveryOf(
     const page = (run: RunId) => runPage(web, run);
     if (message.subscriber === silenceSubscriber)
       return closeAndKeep(database, silencing, message, signal);
+    if (message.subscriber === askSubscriber) return deliverAsk({ ...asks, web }, message, signal);
     if (message.subscriber === notifierSubscriber)
       return deliverNotice(database, first?.[1], message, signal, page, copies);
     if (message.subscriber.startsWith(extraNotifiers))
@@ -431,6 +435,7 @@ interface RunOptions {
   readonly workflows: readonly Workflow[];
   readonly cap: StageCap;
   readonly routes: ReadonlyMap<string, MountRouting>;
+  readonly chatAnswerUsd: number | undefined;
   readonly environments: RunEnvironments;
 }
 
@@ -455,7 +460,7 @@ async function run(
     release,
     workflows,
     slots,
-    deliver: deliveryOf(database, sources.notifiers, context.web, silencingOf(sources)),
+    deliver: deliveryOf(database, sources.notifiers, context.web, silencingOf(sources), sources),
     owed: sources.owed,
     signal,
     log: logger.log,
@@ -476,7 +481,7 @@ async function run(
   const watching = watchLoop('pull', () => watchPulls(database, watch), signal, logger);
   const deploys = { ...watch, releases: sources.releases, now: () => new Date(), held };
   const deploying = watchLoop('deploy', () => watchDeploys(database, deploys), signal, logger);
-  const hearing = startReplies(sources, { database, release, access, logger }, signal);
+  const hearing = startReplies(sources, { ...options, logger }, signal);
   const sweeping = sweepOf(root, database, context, options.environments, signal);
   const heartbeat = setInterval(() => {
     beat(database, engine.value, logger).then(undefined, context.fatal);
@@ -631,6 +636,7 @@ async function launch(
       workflows: workflows.value,
       cap: triageCap(workspace.file.limits.triage_concurrency),
       routes: routesOf(workspace.file, workspace.projects),
+      chatAnswerUsd: workspace.file.limits.chat_answer_usd,
       environments: prepared.value.environments,
     },
     context,
