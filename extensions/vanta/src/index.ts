@@ -28,7 +28,13 @@ const internalPulls = z.strictObject({
 });
 
 /** The GitHub App's variable names. */
-const appNames = ['GITHUB_APP_ID', 'GITHUB_APP_INSTALLATION_ID', 'GITHUB_APP_PRIVATE_KEY'] as const;
+type AppName = 'GITHUB_APP_ID' | 'GITHUB_APP_INSTALLATION_ID' | 'GITHUB_APP_PRIVATE_KEY';
+
+const appNames: readonly AppName[] = [
+  'GITHUB_APP_ID',
+  'GITHUB_APP_INSTALLATION_ID',
+  'GITHUB_APP_PRIVATE_KEY',
+];
 
 /**
  * Adds an issue when a mount signs in to GitHub both ways, with the token and the App, or names only part of the App.
@@ -36,7 +42,7 @@ const appNames = ['GITHUB_APP_ID', 'GITHUB_APP_INSTALLATION_ID', 'GITHUB_APP_PRI
  * @param context Where the issues go.
  */
 function githubIssues(
-  variables: { readonly [Name in (typeof appNames)[number] | 'GITHUB_TOKEN']?: unknown },
+  variables: { readonly [Name in AppName | 'GITHUB_TOKEN']?: unknown },
   context: z.RefinementCtx,
 ): void {
   const missing = appNames.filter((name) => variables[name] === undefined);
