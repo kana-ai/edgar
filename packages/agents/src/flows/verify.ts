@@ -65,13 +65,13 @@ function verdictOf(exit: CheckExit): CheckVerdict {
 }
 
 /**
- * Whether a check could not start because its program is missing: exit code 127, or a shell line saying the check's own program was not found.
+ * Whether a check could not start because its program is missing or cannot be executed: exit code 127 or 126, or a shell line saying the check's own program was not found.
  * @param check The check.
  * @param exit How the command ended.
- * @returns True when the command is missing.
+ * @returns True when the check could not start.
  */
 function commandMissing(check: ProjectCheck, exit: CheckExit): boolean {
-  if (exit.exitCode === 127) return true;
+  if (exit.exitCode === 127 || exit.exitCode === 126) return true;
   const program = check.run.trim().split(/\s+/)[0] ?? '';
   if (program === '' || exit.output === undefined) return false;
   const escaped = program.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

@@ -146,12 +146,15 @@ describe('runChecks', () => {
     expect(outcome.checks[0]?.problem?.code).toBe('error_check_command_missing');
   });
 
-  test('exit code 127 is a missing command whatever the output says', async () => {
-    const port = fakePort({ lint: ok({ exitCode: 127, timedOut: false }) });
-    const outcome = await runChecks(checks, port.runCheck, new AbortController().signal);
-    expect(outcome.checks[0]?.verdict).toBe('unavailable');
-    expect(outcome.checks[0]?.problem?.code).toBe('error_check_command_missing');
-  });
+  test.each([127, 126])(
+    'exit code %d is a check that could not start whatever the output says',
+    async (exitCode) => {
+      const port = fakePort({ lint: ok({ exitCode, timedOut: false }) });
+      const outcome = await runChecks(checks, port.runCheck, new AbortController().signal);
+      expect(outcome.checks[0]?.verdict).toBe('unavailable');
+      expect(outcome.checks[0]?.problem?.code).toBe('error_check_command_missing');
+    },
+  );
 
   test("a not found line for another name in the check's own output is an ordinary failure", async () => {
     const output = 'sh: 1: left-pad: not found\nerror: Cannot find module "bun-types": not found';
