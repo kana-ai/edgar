@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { HoldAnswer, ParkAnswer, RetryAnswer, Slotted } from '../../src/flows/state';
+import { HoldAnswer, ParkAnswer, RetryAnswer, RunInput, Slotted } from '../../src/flows/state';
 
 describe('person answers', () => {
   test('an instruction alone means the choice to go on, and an option keeps an instruction beside it', () => {
@@ -83,5 +83,26 @@ describe('Slotted', () => {
     };
     const parsed = Slotted.safeParse(stored);
     expect(parsed.success && parsed.data.instructions).toEqual([]);
+  });
+});
+
+describe('RunInput', () => {
+  test('keeps the commit the item was seen on, and refuses one that is not a commit id', () => {
+    const item = {
+      upstreamId: 'acme/web#7',
+      version: '1',
+      authorId: 'member-1',
+      title: 'The page is blank',
+      body: 'Since this morning.',
+      labels: [],
+      url: 'https://example.com/acme/web/issues/7',
+      state: 'open',
+    };
+    const seen = RunInput.safeParse({ trust: 'team', item: { ...item, seenCommit: 'abc1234' } });
+    expect(seen.success && seen.data.item.seenCommit).toBe('abc1234');
+    expect(RunInput.safeParse({ trust: 'team', item }).success).toBe(true);
+    expect(
+      RunInput.safeParse({ trust: 'team', item: { ...item, seenCommit: 'HEAD' } }).success,
+    ).toBe(false);
   });
 });

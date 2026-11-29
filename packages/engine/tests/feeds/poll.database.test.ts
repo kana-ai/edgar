@@ -246,6 +246,24 @@ describe('pollFeed', () => {
     );
   });
 
+  test('carries the commit an item was seen on into its run, and leaves out one that is not a commit id', async () => {
+    const project = await oneFeed();
+    const source = feeder([
+      ok(
+        page(
+          [card('c-1', { seenCommit: 'abc1234' }), card('c-2', { seenCommit: 'not a commit' })],
+          'p-1',
+        ),
+      ),
+    ]);
+    await pollFeed(database(), options(source.feeder));
+    const stored = await storedFor(project);
+    expect(stored.runs[0]?.input).toMatchObject({
+      item: { upstreamId: 'c-1', seenCommit: 'abc1234' },
+    });
+    expect(stored.runs[1]?.input).not.toHaveProperty('item.seenCommit');
+  });
+
   test('creates nothing new from a replayed page, and links a new version to the run it already started', async () => {
     const project = await oneFeed();
     const first = page([card('c-1')], 'p-1');

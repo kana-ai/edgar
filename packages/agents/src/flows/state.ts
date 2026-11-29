@@ -1,4 +1,10 @@
-import { upstreamId, type CallFailure, type ErrorKind, type Problem } from '@edgar/core';
+import {
+  seenCommit,
+  upstreamId,
+  type CallFailure,
+  type ErrorKind,
+  type Problem,
+} from '@edgar/core';
 import { PullWatch } from '@edgar/engine';
 import { z } from 'zod';
 import { Plan, type Json } from './plan';
@@ -11,7 +17,7 @@ export const commitId = z.string().regex(/^[0-9a-f]{40}$/);
 /** A check's verdict. */
 export const checkVerdict = z.enum(['passed', 'failed', 'pending', 'unavailable']);
 
-/** The card a feeder run carries, as the engine's poll builds it. */
+/** The card a feeder run carries, as the engine's poll builds it, with the commit it was seen on when the feeder named one. */
 const CardItem = z.strictObject({
   upstreamId,
   key: z.string().min(1).max(100).exactOptional(),
@@ -22,6 +28,7 @@ const CardItem = z.strictObject({
   labels: z.array(z.string()),
   url: z.string(),
   state: z.enum(['open', 'closed', 'merged']),
+  seenCommit: seenCommit.exactOptional(),
 });
 
 /** The input a card.to-pr run starts with; `base` replays the run from an older commit when given, and `riders` are the other findings of a batch the same change fixes, none for a run stored before batches. */

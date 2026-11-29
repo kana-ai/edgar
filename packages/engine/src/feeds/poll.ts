@@ -4,6 +4,7 @@ import {
   ok,
   problem,
   projectId,
+  seenCommit,
   type CallFailure,
   type FeedComment,
   type FeedItem,
@@ -254,11 +255,12 @@ function wakes(feed: ClaimedFeed, item: Pick<FeedItem, 'state' | 'version'>): bo
 }
 
 /**
- * The item as a run carries it, its text plain stored text, with its short key when the feeder gave one.
+ * The item as a run carries it, its text plain stored text, with its short key and the commit it was seen on when the feeder gave them; a seen commit that is not a commit id is left out.
  * @param item The item, its text clipped.
  * @returns The run's copy of the item.
  */
 function itemInput(item: StoredItem) {
+  const seen = seenCommit.safeParse(item.seenCommit).data;
   return {
     upstreamId: item.upstreamId,
     ...(item.key === undefined ? {} : { key: clipBytes(clean(item.key), 100) }),
@@ -269,6 +271,7 @@ function itemInput(item: StoredItem) {
     labels: [...item.labels],
     url: item.url,
     state: item.state,
+    ...(seen === undefined ? {} : { seenCommit: seen }),
   };
 }
 

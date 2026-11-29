@@ -188,6 +188,12 @@ export const errors = {
     description: 'The run works on #{expected}, but its project now names #{found} first.',
     fix: 'Put #{expected} back as the first repository of the project, or start a new run.',
   },
+  error_seen_commit_unknown: {
+    kind: 'not_found',
+    description:
+      'The commit #{commit} the problem was seen on is not in #{repository}, so the analysis reads the run checkout instead.',
+    fix: 'Have the feeder name a commit that is pushed to #{repository}, such as the full commit id of the build that ran.',
+  },
   error_checkout_path_refused: {
     kind: 'denied',
     description: 'The path #{path} is not a regular file inside the run checkout.',
