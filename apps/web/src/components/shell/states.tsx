@@ -84,8 +84,8 @@ export function Refused(
       return (
         <Framed
           {...props}
-          figure="padlock"
-          label="A closed padlock"
+          figure="door"
+          label="A locked door in its frame"
           heading={`You have no access to ${inSentence(props.title)}`}
           action={
             <Button
