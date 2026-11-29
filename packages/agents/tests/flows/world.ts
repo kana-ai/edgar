@@ -95,6 +95,7 @@ export interface World {
   checks: CheckRun[][];
   commit: Result<{ readonly sha: string }, ProviderError>;
   heads: Map<string, string>;
+  onMain: Set<string>;
   open: PullRequest | undefined;
   drift:
     | { readonly from: string; readonly configuration: ProjectFacts['configuration'] }
@@ -190,6 +191,7 @@ export function world(): World {
     ],
     commit: ok({ sha: made }),
     heads: new Map([['main', base]]),
+    onMain: new Set(),
     open: undefined,
     drift: undefined,
     stored: new Map(),
@@ -282,6 +284,8 @@ function forge(state: World): Forge {
       logged(state, `forge:checks:${sha === base ? 'base' : 'head'}`, nextChecks(state)),
     rerun: async (_repository, check) => logged(state, `forge:rerun:${check}`, undefined),
     ready: async () => logged(state, 'forge:ready', undefined),
+    contains: async (_repository, ancestor) =>
+      logged(state, `forge:contains:${ancestor.slice(0, 7)}`, state.onMain.has(ancestor)),
     label: async (_repository, number, labels) => {
       state.log.push('forge:label');
       state.labeled.push({ number, labels });

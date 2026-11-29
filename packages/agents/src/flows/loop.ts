@@ -7,7 +7,7 @@ import {
   type Problem,
   type Result,
 } from '@edgar/core';
-import { Jump, type LocalContext } from '@edgar/engine';
+import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
 import {
@@ -23,6 +23,7 @@ import {
   type NoticeItem,
 } from './messages';
 import type { AskedQuestion, CardPorts, QuestionOption } from './ports';
+import { forgeOf } from './push';
 import { nextRound, parkQuestion, reviewLimits } from './review';
 import {
   AskOption,
@@ -45,7 +46,7 @@ import {
   type Refused,
   type Triaged,
 } from './state';
-import { carried, halted, moved, reread, type Reply } from './steps';
+import { carried, halted, moved, Reply, reread } from './steps';
 import { parseTriage, TriageAnswer } from './triage';
 
 /** How each answer a person may give reads, keyed by the value its wait parses. */
@@ -383,8 +384,63 @@ export async function released(
   return ok(await halted(ports, context, state.value, said, found));
 }
 
+/** A triage reply, with each commit a decline cites that Edgar could not confirm on the project's default branch; a reply stored before the check read as none. */
+export const Confirmed = Reply.extend({
+  unconfirmed: z.array(z.string().min(1).max(300)).max(20).default([]),
+});
+
 /**
- * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run; no person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "work".
+ * Checks the facts a "nothing" decline rests on before the run ends on it: each commit it cites must be in the project's repository and on its default branch, read through the forge. A decline that cites no commit, and every other decision, passes as it is. A temporary forge failure is returned, so the step is tried again; anything else that cannot be confirmed is listed.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param reply Triage's reply.
+ * @param signal Stops the forge calls.
+ * @returns The reply with the commits that could not be confirmed, or a temporary failure.
+ */
+export async function confirmed(
+  ports: CardPorts,
+  context: StepContext,
+  reply: Reply,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Confirmed>, CallFailure>> {
+  const json = fromThrowing(
+    (): unknown => JSON.parse(reply.text),
+    () => undefined,
+  );
+  const verdict = parseTriage(json.ok ? json.value : undefined);
+  const commits = verdict.facts.flatMap((fact) => (fact.kind === 'commit' ? [fact] : []));
+  if (verdict.decision !== 'nothing' || commits.length === 0)
+    return ok({ text: reply.text, unconfirmed: [] });
+  const stored = await carried(ports, context, 'triage', Seen);
+  if (!stored.ok) return stored;
+  const { project } = stored.value;
+  const forge = forgeOf(ports, project.mount);
+  if (!forge.ok) return forge;
+  const head = await forge.value.head(project.repository, project.defaultBranch, signal);
+  if (!head.ok && head.error.retry === 'temporary') return head;
+  const tip = head.ok ? head.value : undefined;
+  const unconfirmed: string[] = [];
+  for (const fact of commits) {
+    const short = fact.sha.slice(0, 12);
+    const compare = forge.value.contains;
+    if (fact.repository.toLowerCase() !== project.repository.toLowerCase()) {
+      unconfirmed.push(`${short} is in ${fact.repository}, not in ${project.repository}`);
+      continue;
+    }
+    if (tip === undefined || compare === undefined) {
+      unconfirmed.push(`${short} could not be compared with ${project.defaultBranch}`);
+      continue;
+    }
+    const held = await compare(project.repository, fact.sha, tip, signal);
+    if (!held.ok && held.error.retry === 'temporary') return held;
+    if (!held.ok) unconfirmed.push(`${short} could not be found in ${project.repository}`);
+    else if (!held.value) unconfirmed.push(`${short} is not on ${project.defaultBranch}`);
+  }
+  return ok({ text: reply.text, unconfirmed });
+}
+
+/**
+ * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run, unless a commit it cites could not be confirmed on the default branch, when the card is worked instead; no person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "work".
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or question joins.
  * @param reply Triage's reply.
@@ -393,7 +449,7 @@ export async function released(
 export async function triaged(
   ports: CardPorts,
   context: LocalContext,
-  reply: Reply,
+  reply: z.infer<typeof Confirmed>,
 ): Promise<
   Result<
     Jump<
@@ -413,10 +469,16 @@ export async function triaged(
     () => undefined,
   );
   const { decision, reason } = parseTriage(json.ok ? json.value : undefined);
-  switch (decision) {
-    case 'work':
+  const refuted = decision === 'nothing' && reply.unconfirmed.length > 0;
+  const acted = refuted ? 'work' : decision;
+  switch (acted) {
+    case 'work': {
       await moved(ports, context, seen, 'working');
-      return ok(new Jump('plan', { ...seen, reason, replan: null }));
+      const why = refuted
+        ? `${reason}\n\nTriage declined the card as already done, but Edgar could not confirm it: ${reply.unconfirmed.join('; ')}. So the card is worked.`
+        : reason;
+      return ok(new Jump('plan', { ...seen, reason: why, replan: null }));
+    }
     case 'nothing':
     case 'person': {
       const found = problem(errors, 'error_flow_declined', { step: 'triage', reason });
@@ -426,7 +488,7 @@ export async function triaged(
       return ok(await halted(ports, context, seen, said, found));
     }
     default:
-      decision satisfies never;
+      acted satisfies never;
       throw new Error('unreachable');
   }
 }
