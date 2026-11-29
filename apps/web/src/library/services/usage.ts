@@ -304,7 +304,7 @@ export function csvOf(data: UsageData, grain: ExportGrain): string {
  */
 async function pagesOf(
   client: Client,
-  span: { readonly from: string; readonly to: string },
+  span: { readonly from: string; readonly to: string; readonly zone: string },
   by: 'run' | 'step' | 'model',
   wanted: number,
 ): Promise<Outcome<Page>> {
@@ -330,7 +330,7 @@ async function pagesOf(
  */
 async function runPageOf(
   client: Client,
-  span: { readonly from: string; readonly to: string },
+  span: { readonly from: string; readonly to: string; readonly zone: string },
   paging: UsagePaging,
 ): Promise<Outcome<Page>> {
   const start = (paging.page - 1) * paging.size;
@@ -357,7 +357,7 @@ export async function loadUsage(
   paging: UsagePaging,
 ): Promise<UsageLoad> {
   const window = windowOf(now, zone);
-  const span = { from: window.first, to: window.today };
+  const span = { from: window.first, to: window.today, zone };
   const [days, runs, steps, models] = await Promise.all([
     client.call('usage', { ...span, by: 'day', limit: 31 }),
     runPageOf(client, span, paging),

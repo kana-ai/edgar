@@ -157,7 +157,8 @@ export const routes = {
     refusals: readRefusals,
     mcp: {
       name: 'usage_get',
-      description: 'Read spend and tokens for a window, grouped by day, project, agent or runtime.',
+      description:
+        'Read spend and tokens for a window of calendar days in a time zone, for one project or all, grouped by day, project, agent, runtime, run, step or model.',
     },
     cli: { command: ['usage'] },
   },
