@@ -153,6 +153,15 @@ function optionsWith(
 const options = optionsWith();
 
 describe('the Claude Agent SDK session', () => {
+  test("appends the prefix to Claude Code's preset system prompt and never replaces it", () => {
+    const spec = specFor('/s.sock');
+    expect(sdkOptions(options, spec, true, new AbortController()).systemPrompt).toEqual({
+      type: 'preset',
+      preset: 'claude_code',
+      append: new TextDecoder().decode(spec.prefix.bytes),
+    });
+  });
+
   test('loads no settings, keeps permission mode default, only its tools, and puts both callbacks on the guard', () => {
     const built = sdkOptions(options, specFor('/s.sock'), true, new AbortController());
     expect([

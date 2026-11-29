@@ -29,6 +29,8 @@ import {
   answered,
   asked,
   checked,
+  confirmed,
+  Confirmed,
   decided,
   fixed,
   released,
@@ -224,6 +226,33 @@ export function carry<O, T extends string = never>(
 }
 
 /**
+ * Triage, the check of the commits a decline cites, and the reading of triage's answer.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function triageSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    agentStep('triage', 0, cardAgents.triage, Seen, triagePrompt),
+    idempotent(
+      'confirmed',
+      0,
+      { input: Reply, output: Confirmed },
+      () => 'triage',
+      (context, reply, signal) => confirmed(ports, context, reply, signal),
+    ),
+    defineLocalStep({
+      name: 'triaged',
+      stage: 0,
+      kind: 'local',
+      jumps: ['plan', 'ended', 'triage'],
+      input: Confirmed,
+      output: z.union([Triaged, Asking, Halt, Seen]),
+      run: (context, reply) => triaged(ports, context, reply),
+    }),
+  ];
+}
+
+/**
  * The steps from the card to the run's checkout: seen, triage, the question triage may ask a person first, plan, slot.
  * @param ports The ports.
  * @returns The steps.
@@ -238,14 +267,7 @@ function changeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       output: Seen,
       run: (context, input) => seen(ports, context, input),
     }),
-    agentStep('triage', 0, cardAgents.triage, Seen, triagePrompt),
-    carry(
-      'triaged',
-      0,
-      z.union([Triaged, Asking, Halt, Seen]),
-      (context, reply) => triaged(ports, context, reply),
-      ['plan', 'ended', 'triage'],
-    ),
+    ...triageSteps(ports),
     personWait('ask', 0, Asking, cardAnswers.ask),
     defineLocalStep({
       name: 'asked',

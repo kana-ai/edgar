@@ -182,4 +182,11 @@ describe('updateText (Q3-Q6)', () => {
   ] as const)('says a question whose card was %s is no longer needed (Q6)', (outcome, text) => {
     expect(updateText({ kind: 'ended', outcome }, undefined)).toBe(text);
   });
+
+  test.each([
+    ['failed', 'I stopped: the run hit a problem I could not get past.'],
+    ['timed_out', 'I stopped: the run ran out of time.'],
+  ] as const)('says in the thread that a run that %s stopped', (outcome, text) => {
+    expect(updateText({ kind: 'ended', outcome }, undefined)).toBe(text);
+  });
 });

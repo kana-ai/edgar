@@ -197,7 +197,7 @@ export const errors = {
   error_plan_invalid: {
     kind: 'invalid',
     description: 'The plan does not match its schema at #{where}: #{reason}',
-    fix: 'Reply with one plan object: title, type, paths, tests, risk, riskReason and summary.',
+    fix: 'Reply with one plan object: title, type, paths, tests, risk, riskReason, summary and breaking.',
   },
   error_plan_drifted: {
     kind: 'conflict',

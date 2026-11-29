@@ -36,6 +36,7 @@ const cardStages: readonly string[] = [
 const cardSteps: ReadonlyMap<string, string> = new Map([
   ['seen', 'Saw the card'],
   ['triage', 'Decided whether to work on it'],
+  ['confirmed', "Checked triage's facts"],
   ['triaged', 'Read the triage'],
   ['plan', 'Wrote the plan'],
   ['planned', 'Froze the plan'],

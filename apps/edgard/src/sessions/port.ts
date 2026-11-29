@@ -33,6 +33,7 @@ import {
 } from '@edgar/runtime';
 import { join } from 'node:path';
 import { errors } from '../error';
+import { readGuidance, withGuidance, type Guidance } from './guidance';
 import type { Logger } from '../process/logger';
 import { accessOf, askerOf, openGuard, policyOf, type Listen } from './guard';
 import { runtimeHost, type HostDependencies } from './host';
@@ -110,6 +111,7 @@ interface Prepared {
   readonly slot: string;
   readonly project: string;
   readonly tools: readonly ToolName[];
+  readonly guidance: readonly Guidance[];
 }
 
 /**
@@ -410,14 +412,14 @@ async function startSession(
     model,
     prefixSha256: spec.prefix.sha256,
     definitionSha256: definition.definitionSha256,
-    handle: closing(started.value, close, state.live),
+    handle: closing(withGuidance(started.value, prepared.guidance, spec.prefix), close, state.live),
     runFolder: join(dependencies.runsRoot, runId),
     redact: (value) => redactor([...proxy.secrets(), token.value])(value),
   });
 }
 
 /**
- * Opens one agent session: the agent's definition, its runtime, the run's slot and the copies of its skills, then the guard, the proxy token and the runtime session.
+ * Opens one agent session: the agent's definition, its runtime, the run's slot, the copies of its skills and the repository's guidance for a new session's first turn, then the guard, the proxy token and the runtime session.
  * @param dependencies The port's dependencies.
  * @param state The runtimes built and the open sessions.
  * @param request The step's request.
@@ -449,6 +451,7 @@ async function open(
   if (!slot.ok) return slot;
   const placed = await placeSkills(dependencies.registry, definition, slot.value.path);
   if (!placed.ok) return placed;
+  const guidance = request.resume ? [] : await readGuidance(slot.value.path, runtime.value.name);
   return startSession(
     dependencies,
     state,
@@ -459,6 +462,7 @@ async function open(
       slot: slot.value.path,
       project: slot.value.project,
       tools: tools.value,
+      guidance,
     },
     signal,
   );
