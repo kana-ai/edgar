@@ -1,4 +1,4 @@
-import { triageCap } from '@edgar/agents';
+import { triageCap, windowInvestigate } from '@edgar/agents';
 import {
   loadConfiguration,
   loadWorkspace,
@@ -21,6 +21,7 @@ import {
   type Problems,
   type Result,
   type RunId,
+  type Tracker,
 } from '@edgar/core';
 import {
   createDatabase,
@@ -64,7 +65,8 @@ import { gitPort, slots } from '@edgar/runtime';
 import { releaseBefore, runEnvironments, type RunEnvironments } from '../cards/environments';
 import { cardWorkflows } from '../cards/ports';
 import { runPage, type SessionSettings } from '../configuration';
-import { releaseSlot } from '../sessions/host';
+import { hostEffects, releaseSlot } from '../sessions/host';
+import { hostRoom, noStacks, stackEnvironments, type Stacks } from '../stacks/provider';
 import { syncAgents } from './agents';
 import {
   ownFailures,
@@ -77,10 +79,13 @@ import {
   watchLoop,
   type Sources,
 } from './feeds';
+import { workerFloor, type DiskFloor } from './disk';
 import type { Logger } from './logger';
-import { openSocket, startReplies } from './replies';
+import { askSubscriber, deliverAsk, type AskDelivery } from './asks';
+import { openSocket, repliesWarning, startReplies, type ReplyState } from './replies';
 import { gitOptions, startSessions, type RunningSessions } from './sessions';
 import { sweepBounds, sweepLoop, sweepSlots } from './sweep';
+import { filingTrackers, unfiledWindows, windowLoop, windowPorts } from './windows';
 
 /** The engine as the daemon sees it: a health check and a stop. */
 export interface DaemonEngine {
@@ -94,7 +99,7 @@ type LoadMounts = (
   environment: Environment,
 ) => Promise<Result<readonly ExtensionMount[], Problems>>;
 
-/** Where the engine logs, where a bug in a timer goes, how mounts load (tests replace it), where agent sessions live, when this worker runs them, and how many worker processes the deployment runs. */
+/** Where the engine logs, where a bug in a timer goes, the systemd watchdog each healthy heartbeat pings, how mounts load (tests replace it), where agent sessions live, when this worker runs them, how many worker processes the deployment runs, the web console's address, the address pull requests link kept images under, and the clock (tests replace it). */
 export interface EngineContext {
   readonly logger: Logger;
   readonly fatal: (thrown: unknown) => void;
@@ -102,7 +107,13 @@ export interface EngineContext {
   readonly load?: LoadMounts;
   readonly sessions?: SessionSettings | undefined;
   readonly web?: string | undefined;
+  readonly publicAddress?: string | undefined;
+  readonly now?: () => Date;
+  readonly watchdog?: (() => Promise<void>) | undefined;
 }
+
+/** How long the started and stopped notices of one deploy share a key: every worker of a rolling deploy starts inside it, and a later restart of the same release gets a pair of its own. */
+const healthWindowMilliseconds = 15 * 60_000;
 
 /** How often a worker logs its heartbeat and, while every pass is healthy, stamps its row in `workers`. */
 const heartbeatMilliseconds = 30_000;
@@ -160,11 +171,11 @@ async function slotDaysOf(root: string): Promise<Result<number, Problems>> {
 }
 
 /**
- * Sweeps the slots of finished runs when this worker runs agent sessions; a worker without them makes no slots, so it has none to sweep. A run's slot environment is released before its slot is removed.
+ * Sweeps the slots of finished runs when this worker runs agent sessions; a worker without them makes no slots, so it has none to sweep. A run's slot environment, then its stack, are released before its slot is removed; the stack is found by its stored lease, so a run whose worker restarted still gives its stack back.
  * @param root The workspace root, for slot_days.
  * @param database The worker's database.
  * @param context The logger and the session settings.
- * @param environments The runs' slot environments.
+ * @param released The runs' slot environments and stacks.
  * @param signal Stops the sweep.
  * @returns Once the signal aborted.
  */
@@ -172,7 +183,7 @@ async function sweepOf(
   root: string,
   database: Database,
   context: EngineContext,
-  environments: RunEnvironments,
+  released: { readonly environments: RunEnvironments; readonly stacks: Stacks },
   signal: AbortSignal,
 ): Promise<void> {
   const settings = context.sessions;
@@ -180,7 +191,7 @@ async function sweepOf(
   const service = slots(
     { slots: settings.slotsRoot, mirrors: settings.mirrorsRoot },
     gitPort,
-    releaseBefore(environments, releaseSlot),
+    releaseBefore(released.environments, releaseBefore(released.stacks, releaseSlot)),
   );
   const options = {
     folder: settings.slotsRoot,
@@ -230,16 +241,16 @@ async function migrate(
  * @param database The worker's database.
  * @param engine The running engine.
  * @param logger Where the heartbeat is logged.
- * @returns Once logged and stamped.
+ * @returns Whether the row was stamped.
  */
 export async function beat(
   database: Database,
   engine: Pick<Engine, 'workerId' | 'lagging'>,
   logger: Logger,
-): Promise<void> {
+): Promise<boolean> {
   const lagging = engine.lagging();
   logger.log('info', 'heartbeat', { worker: engine.workerId, lagging });
-  if (lagging.length > 0) return;
+  if (lagging.length > 0) return false;
   const stamped = await transaction(database, async (open) =>
     ok(
       await open
@@ -254,27 +265,62 @@ export async function beat(
       worker: engine.workerId,
       code: stamped.error.code,
     });
+  return stamped.ok;
 }
 
 /**
- * Queues one notice about a worker of this release starting or stopping; the release in its dedupe key keeps it once however many workers do the same, and a failure is only logged, since the worker goes on either way.
+ * Beats every heartbeat interval until cleared, and pings the watchdog after each stamped beat, so systemd restarts a worker that is stuck or cannot reach its database; a bug in a beat goes to fatal.
+ * @param database The worker's database.
+ * @param engine The running engine.
+ * @param context The logger, the watchdog, and where a bug goes.
+ * @returns The interval, which the stop clears.
+ */
+function startHeartbeat(
+  database: Database,
+  engine: Pick<Engine, 'workerId' | 'lagging'>,
+  context: Pick<EngineContext, 'logger' | 'fatal' | 'watchdog'>,
+): ReturnType<typeof setInterval> {
+  return setInterval(() => {
+    beat(database, engine, context.logger)
+      .then(async (stamped) => (stamped ? context.watchdog?.() : undefined))
+      .then(undefined, context.fatal);
+  }, heartbeatMilliseconds);
+}
+
+/**
+ * Queues one notice about a worker of this release starting or stopping; the release and the time window in its dedupe key keep it once however many workers of one deploy do the same, while a later restart of the same release tells people again, and a failure is only logged, since the worker goes on either way. shortcut: a deploy that crosses a window's edge sends its notice twice; key it on a deploy id when deploys carry one.
  * @param database The worker's database.
  * @param health The state, the release and the plain sentences people read.
- * @param logger Where a failure is logged.
+ * @param context Where a failure is logged, and the clock.
  * @returns Once queued or logged.
  */
 async function announce(
   database: Database,
-  health: { readonly state: HealthState; readonly release: string; readonly summary: string },
-  logger: Logger,
+  health: {
+    readonly state: HealthState;
+    readonly release: string;
+    readonly summary: string;
+  },
+  context: Pick<EngineContext, 'logger' | 'now'>,
 ): Promise<void> {
   const { state, release, summary } = health;
-  const dedupeKey = `health:${state}:${release}`;
+  const time = (context.now?.() ?? new Date()).getTime();
+  const window = Math.floor(time / healthWindowMilliseconds) * healthWindowMilliseconds;
+  const dedupeKey = `health:${state}:${release}:${new Date(window).toISOString().slice(0, 16)}`;
   const queued = await transaction(database, async (open) =>
     ok(await enqueueHealth(open, { runId: null, dedupeKey, state, summary })),
   );
   if (!queued.ok)
-    logger.log('warn', 'health notice not queued', { state, code: queued.error.code });
+    context.logger.log('warn', 'health notice not queued', { state, code: queued.error.code });
+}
+
+/**
+ * Says that a worker is stopping on purpose.
+ * @param release The release.
+ * @returns The sentence of the stopped notice.
+ */
+function stopText(release: string): string {
+  return `A worker of EDGAR ${release} is stopping, as it does for a deploy or a restart.`;
 }
 
 /**
@@ -288,11 +334,34 @@ function startedText(release: string, processes: number): string {
   return `EDGAR ${release} started. This deployment runs ${counted}.`;
 }
 
-/** What a worker builds from its mounts before the engine starts: the feed sources, the mounts, and its runs' slot environments. */
+/** What a worker builds from its mounts before the engine starts: the feed sources, the mounts, its runs' slot environments, and the stacks among them. */
 interface Prepared {
   readonly sources: Sources;
   readonly mounts: readonly ExtensionMount[];
   readonly environments: RunEnvironments;
+  readonly stacks: Stacks;
+}
+
+/**
+ * Builds the stacks of the projects with `[stack]` on a worker that runs agent sessions, whose checks are the only units that use them; a worker without sessions runs none.
+ * @param workspace The loaded workspace.
+ * @param database The worker's database, where the leases live.
+ * @param context The logger and the session settings.
+ * @returns The stacks, or the projects whose slots would share a port.
+ */
+function stacksOf(
+  workspace: Workspace,
+  database: Database,
+  context: { readonly logger: Logger; readonly sessions?: SessionSettings | undefined },
+): Result<Stacks, Problems> {
+  if (context.sessions === undefined) return ok(noStacks);
+  return stackEnvironments(workspace.projects, {
+    database,
+    effects: hostEffects,
+    room: hostRoom,
+    pauseMilliseconds: 5000,
+    logger: context.logger,
+  });
 }
 
 /**
@@ -300,14 +369,18 @@ interface Prepared {
  * @param workspace The loaded workspace.
  * @param environment The workspace's variables.
  * @param database The worker's database.
- * @param context The logger and the mount loader.
+ * @param context The logger, the mount loader and the session settings.
  * @returns The sources, or the first failure.
  */
 async function prepare(
   workspace: Workspace,
   environment: Environment,
   database: Database,
-  context: { readonly logger: Logger; readonly load: LoadMounts },
+  context: {
+    readonly logger: Logger;
+    readonly load: LoadMounts;
+    readonly sessions?: SessionSettings | undefined;
+  },
 ): Promise<Result<Prepared, Problems>> {
   const mounts = await context.load(workspace.root, environment);
   if (!mounts.ok) return mounts;
@@ -327,19 +400,23 @@ async function prepare(
   if (!agents.ok) return err([agents.error]);
   const feeds = await syncProjectFeeds(database, workspace.projects, context.logger);
   if (!feeds.ok) return err([feeds.error]);
-  const environments = runEnvironments(sources.value.environments, context.logger);
-  return ok({ sources: sources.value, mounts: mounts.value, environments });
+  const stacks = stacksOf(workspace, database, context);
+  if (!stacks.ok) return stacks;
+  const providers = new Map([...sources.value.environments, ...stacks.value.providers]);
+  const environments = runEnvironments(providers, context.logger);
+  return ok({ sources: sources.value, mounts: mounts.value, environments, stacks: stacks.value });
 }
 
 /** The start of the subscriber of every notifier mount after the first. */
 const extraNotifiers = extraNotifierSubscriber('');
 
 /**
- * Routes a claimed outbox message: a notice to the first notifier mount, which copies it to the other notifier mounts, and a copy to its own mount's notifier, either skipped when its mount is gone or none is mounted; a finding to close to the feeder of its mount, whose decision is then kept; and every other message to the built-in delivery.
+ * Routes a claimed outbox message: a notice to the first notifier mount, which copies it to the other notifier mounts, and a copy to its own mount's notifier, either skipped when its mount is gone or none is mounted; a finding to close to the feeder of its mount, whose decision is then kept; the answer of an ask heard on the channel to that channel; and every other message to the built-in delivery.
  * @param database The worker's database, where a notice's thread is kept.
  * @param notifiers The mounted notifiers by mount id, in mount order.
  * @param web The web console's address, which a notice links its run's page under, when it is set.
  * @param silencing The feeders that can close findings in their scanner, by mount id.
+ * @param asks The channel asks are heard on and the filing an ask for work goes to.
  * @returns The engine's delivery.
  */
 export function deliveryOf(
@@ -347,6 +424,7 @@ export function deliveryOf(
   notifiers: ReadonlyMap<string, Notifier>,
   web: string | undefined,
   silencing: ReadonlyMap<string, Feeder> = new Map(),
+  asks: Omit<AskDelivery, 'web'> = { channel: undefined, file: undefined },
 ): (message: OutboxMessage, signal: AbortSignal) => Promise<Result<OutboxSent, CallFailure>> {
   const [first, ...others] = [...notifiers];
   const extras = new Map(
@@ -357,6 +435,7 @@ export function deliveryOf(
     const page = (run: RunId) => runPage(web, run);
     if (message.subscriber === silenceSubscriber)
       return closeAndKeep(database, silencing, message, signal);
+    if (message.subscriber === askSubscriber) return deliverAsk({ ...asks, web }, message, signal);
     if (message.subscriber === notifierSubscriber)
       return deliverNotice(database, first?.[1], message, signal, page, copies);
     if (message.subscriber.startsWith(extraNotifiers))
@@ -397,20 +476,26 @@ function silencingOf(sources: Sources): ReadonlyMap<string, Feeder> {
 }
 
 /**
- * Reports the engine's health from the passes that have not succeeded lately.
+ * Reports the engine's health from the passes that have not succeeded lately, and warns, never fails, while the worker is low on disk or its Slack listener is stopped, so neither fails a deploy's health check.
  * @param engine The running engine.
+ * @param replies The Slack listener's state.
+ * @param disk The worker's disk floor.
  * @returns The engine check.
  */
-function engineCheck(engine: Pick<Engine, 'lagging'>): Check {
+function engineCheck(engine: Pick<Engine, 'lagging'>, replies: ReplyState, disk: DiskFloor): Check {
   const lagging = engine.lagging();
-  return lagging.length === 0
+  if (lagging.length > 0)
+    return { name: 'engine', status: 'fail', detail: `lagging: ${lagging.join(', ')}` };
+  const warning = disk.warning() ?? repliesWarning(replies);
+  return warning === undefined
     ? { name: 'engine', status: 'pass', detail: 'every pass succeeded lately' }
-    : { name: 'engine', status: 'fail', detail: `lagging: ${lagging.join(', ')}` };
+    : { name: 'engine', status: 'warn', detail: warning };
 }
 
-/** What the engine of a worker runs on: its database, URL, release, slots, sources, `[access]`, agent port, workflows, triage cap and the routing of each shared feeder mount. */
+/** What the engine of a worker runs on: its database, URL, release, slots, sources, `[access]`, agent port, workflows, triage cap, the routing of each shared feeder mount and the projects whose windows it starts. */
 interface RunOptions {
   readonly database: Database;
+  readonly projects: Workspace['projects'];
   readonly url: DatabaseURL;
   readonly root: string;
   readonly release: string;
@@ -421,12 +506,15 @@ interface RunOptions {
   readonly workflows: readonly Workflow[];
   readonly cap: StageCap;
   readonly routes: ReadonlyMap<string, MountRouting>;
+  readonly chatAnswerUsd: number | undefined;
   readonly environments: RunEnvironments;
+  readonly disk: DiskFloor;
+  readonly stacks: Stacks;
 }
 
 /**
  * Starts the engine, the feed poll loop, the pull watch and the hearing of replies on a prepared database, with a heartbeat.
- * @param options The engine's database, URL, release, slots, sources, `[access]`, triage cap and the runs' slot environments.
+ * @param options The engine's database, URL, release, slots, sources, `[access]`, triage cap, and the runs' slot environments and stacks.
  * @param context Where the engine logs, and where a bug goes.
  * @returns The engine, or the database failure that kept it from starting.
  */
@@ -445,18 +533,19 @@ async function run(
     release,
     workflows,
     slots,
-    deliver: deliveryOf(database, sources.notifiers, context.web, silencingOf(sources)),
+    deliver: deliveryOf(database, sources.notifiers, context.web, silencingOf(sources), sources),
     owed: sources.owed,
     signal,
     log: logger.log,
     retention: () => retentionOf(root),
     cap,
+    room: options.disk.room,
     ...(agents === undefined ? {} : { agents }),
   });
   if (!engine.ok) return err([engine.error]);
   logger.log('info', 'engine started', { worker: engine.value.workerId, release, slots });
   const summary = startedText(release, context.processes ?? 1);
-  await announce(database, { state: 'started', release, summary }, logger);
+  await announce(database, { state: 'started', release, summary }, context);
   const feeds = { ...pollBounds, feeders: sources.feeders, workflows, release, signal };
   const held = new Map<string, boolean>();
   const fixes = { releases: sources.releases, forges: sources.forges, held };
@@ -466,19 +555,18 @@ async function run(
   const watching = watchLoop('pull', () => watchPulls(database, watch), signal, logger);
   const deploys = { ...watch, releases: sources.releases, now: () => new Date(), held };
   const deploying = watchLoop('deploy', () => watchDeploys(database, deploys), signal, logger);
-  const hearing = startReplies(sources, { database, release, access, logger }, signal);
-  const sweeping = sweepOf(root, database, context, options.environments, signal);
-  const heartbeat = setInterval(() => {
-    beat(database, engine.value, logger).then(undefined, context.fatal);
-  }, heartbeatMilliseconds);
+  const slack = startReplies(sources, { ...options, logger }, signal);
+  const sweeping = sweepOf(root, database, context, options, signal);
+  const windowing = windowLoop(database, options.projects, { ...feeds, ...sources }, logger);
+  const heartbeat = startHeartbeat(database, engine.value, { ...context, logger });
   return ok({
-    check: () => engineCheck(engine.value),
+    check: () => engineCheck(engine.value, slack.state, options.disk),
     stop: async () => {
       clearInterval(heartbeat);
-      const stopping = `A worker of EDGAR ${release} is stopping, as it does for a deploy or a restart.`;
-      await announce(database, { state: 'stopped', release, summary: stopping }, logger);
+      await announce(database, { state: 'stopped', release, summary: stopText(release) }, context);
       controller.abort();
-      await Promise.all([engine.value.stopped, polling, watching, deploying, hearing, sweeping]);
+      const loops = [polling, watching, deploying, slack.heard, sweeping, windowing];
+      await Promise.all([engine.value.stopped, ...loops]);
     },
   });
 }
@@ -516,9 +604,9 @@ async function sessionsOf(
 }
 
 /**
- * Lists the workflows this worker runs: the built-in ones, and card.to-pr, card.revise and card.answer when it runs agent sessions, since their agent steps need them.
+ * Lists the workflows this worker runs: the built-in ones, and card.to-pr, card.revise, card.answer and window.investigate when it runs agent sessions, since their agent steps need them.
  * @param input The workspace, its variables and the database.
- * @param prepared The forges the card workflow pushes through, and the runs' slot environments its checks get.
+ * @param prepared The forges the card workflow pushes through, the runs' slot environments its checks get, and the log sources the windows read.
  * @param sessions The running sessions, whose registry tunnel the card's checks use.
  * @param context The logger and the session settings.
  * @returns The workflows, or why a card workflow cannot be built.
@@ -545,23 +633,30 @@ function workflowsOf(
     logger: context.logger,
     registryProxyUrl: sessions.registryProxyUrl,
     environments: prepared.environments,
+    publicAddress: context.publicAddress,
   });
   if (!cards.ok) return cards;
-  const workflows = [...builtIn, ...cards.value];
+  const windows = windowInvestigate(
+    windowPorts(database, sources.logs, sources.trackers, workspace.projects),
+  );
+  if (!windows.ok) return windows;
+  const workflows = [...builtIn, ...cards.value, windows.value];
   const triggers = checkTriggers(workflows);
   return triggers.ok ? ok(workflows) : triggers;
 }
 
 /**
- * Warns once at start about the feeders this worker leaves unpolled and the `[[investigate]]` entries it leaves unrun, since their items and windows would otherwise wait for a worker that never comes, with no word.
+ * Warns once at start about the feeders this worker leaves unpolled and the `[[investigate]]` entries it leaves unrun, as a worker without agent sessions does, since their items and windows would otherwise wait for a worker that never comes, with no word; and on a worker that runs them, about the entries whose tracker cannot file findings, whose windows never start a run.
  * @param projects The workspace's projects.
  * @param workflows The workflows this worker runs.
  * @param logger The logger.
+ * @param trackers Every tracker built, by mount id.
  */
 function warnUnserved(
   projects: Workspace['projects'],
   workflows: readonly Workflow[],
   logger: Logger,
+  trackers: ReadonlyMap<string, Tracker>,
 ): void {
   const unserved = unservedFeeders(
     projects,
@@ -579,8 +674,33 @@ function warnUnserved(
   if (unrun.length > 0)
     logger.log('warn', 'investigate entries not run', {
       entries: unrun,
-      fix: 'No worker runs window.investigate yet. To file a log source\'s incidents now, add a feeder on its mount with trust = "team".',
+      fix: 'Give this worker the session variables, so it runs window.investigate, or start a worker that has them.',
     });
+  const unfiled = unrun.length > 0 ? [] : unfiledWindows(projects, filingTrackers(trackers));
+  if (unfiled.length > 0)
+    logger.log('warn', 'investigate entries not filed', {
+      entries: unfiled,
+      fix: 'Point each entry at a tracker that files and lists cards, such as a linear mount; until then its windows start no run.',
+    });
+}
+
+/**
+ * Joins the engine and its sessions, so one stop ends both, the engine first.
+ * @param engine The running engine.
+ * @param sessions The agent sessions, when this worker runs them.
+ * @returns The engine whose stop also stops the sessions.
+ */
+function stoppingBoth(
+  engine: DaemonEngine,
+  sessions: { readonly stop: () => Promise<void> } | undefined,
+): DaemonEngine {
+  return {
+    check: engine.check,
+    stop: async () => {
+      await engine.stop();
+      await sessions?.stop();
+    },
+  };
 }
 
 /**
@@ -594,10 +714,10 @@ async function launch(
   context: EngineContext,
 ): Promise<Result<DaemonEngine, Problems>> {
   const { workspace, environment, database } = input;
-  const load = context.load ?? loadMounts;
   const prepared = await prepare(workspace, environment, database, {
     logger: context.logger,
-    load,
+    load: context.load ?? loadMounts,
+    sessions: context.sessions,
   });
   if (!prepared.ok) return prepared;
   const sessions = await sessionsOf(input, prepared.value, context);
@@ -607,7 +727,8 @@ async function launch(
     await sessions.value?.stop();
     return err([workflows.error]);
   }
-  warnUnserved(workspace.projects, workflows.value, context.logger);
+  const { trackers } = prepared.value.sources;
+  warnUnserved(workspace.projects, workflows.value, context.logger, trackers);
   const started = await run(
     {
       database,
@@ -621,7 +742,11 @@ async function launch(
       workflows: workflows.value,
       cap: triageCap(workspace.file.limits.triage_concurrency),
       routes: routesOf(workspace.file, workspace.projects),
+      chatAnswerUsd: workspace.file.limits.chat_answer_usd,
       environments: prepared.value.environments,
+      stacks: prepared.value.stacks,
+      projects: workspace.projects,
+      disk: workerFloor(input, context),
     },
     context,
   );
@@ -629,13 +754,7 @@ async function launch(
     await sessions.value?.stop();
     return started;
   }
-  return ok({
-    check: started.value.check,
-    stop: async () => {
-      await started.value.stop();
-      await sessions.value?.stop();
-    },
-  });
+  return ok(stoppingBoth(started.value, sessions.value));
 }
 
 /**

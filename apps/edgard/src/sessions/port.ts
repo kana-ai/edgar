@@ -1,6 +1,7 @@
 import {
   cardAgents,
   effectiveTools,
+  modelOf,
   type AgentDefinition,
   type Registry,
   type RunMode,
@@ -27,6 +28,7 @@ import {
   runtimeOf,
   watchTurn,
   type Asker,
+  type DeclaredCheck,
   type GitPort,
   type PermissionPolicy,
   type Repository,
@@ -58,23 +60,6 @@ import {
 import { runtimeHost, type HostDependencies } from './host';
 import type { ModelProxy } from './proxy';
 
-/**
- * Turns an agent's model alias into the model id the vendor's CLI sends, so the proxy's exact model check and the price lookup see the same name the call carries.
- * shortcut: only the two Anthropic aliases agents use today; move this to a model catalog beside the prices when another vendor needs aliases.
- * @param alias The agent's model, an alias or already an id.
- * @returns The model id.
- */
-export function modelOf(alias: string): string {
-  return modelIds.get(alias) ?? alias;
-}
-
-const modelIds: ReadonlyMap<string, string> = new Map([
-  ['opus', 'claude-opus-5-5'],
-  ['sonnet', 'claude-sonnet-5-5'],
-  ['fable', 'claude-fable-5-2'],
-  ['haiku', 'claude-haiku-5-5'],
-]);
-
 /** The timeout each stage of a project names, by agent step. */
 type Stages = Readonly<Record<string, { readonly timeout_minutes: number }>>;
 
@@ -92,7 +77,7 @@ export interface PortDependencies {
         readonly repository: Repository;
         readonly base?: string;
         readonly project: string;
-        readonly checks: readonly string[];
+        readonly checks: readonly DeclaredCheck[];
         readonly stages: Stages;
         readonly seenCommit?: string;
         readonly protected?: readonly string[];
@@ -101,6 +86,7 @@ export interface PortDependencies {
     >
   >;
   readonly wait: Wait;
+  readonly now: () => number;
   readonly listen: Listen;
   readonly reviewer: ReviewerFactory | undefined;
   readonly guardRoot: string;
@@ -141,7 +127,7 @@ interface Prepared {
   readonly runtime: Runtime;
   readonly slot: string;
   readonly project: string;
-  readonly checks: readonly string[];
+  readonly checks: readonly DeclaredCheck[];
   readonly timeoutMinutes: number;
   readonly protected: readonly string[];
   readonly tools: readonly ToolName[];
@@ -286,7 +272,7 @@ async function slotFor(
       readonly project: string;
       readonly pinned: string | undefined;
       readonly protected: readonly string[];
-      readonly checks: readonly string[];
+      readonly checks: readonly DeclaredCheck[];
       readonly stages: Stages;
     },
     ProviderError
@@ -440,6 +426,7 @@ function specOf(
     policy: guard.policy,
     slot: prepared.slot,
     project: prepared.project,
+    ...(prepared.protected.length === 0 ? {} : { protected: prepared.protected }),
     guardSocket: guard.socket,
     budget: { sessionCapMicroUsd: request.capMicroUsd, runCapMicroUsd: null },
     deadline: request.deadline,
@@ -549,7 +536,7 @@ interface Launches {
 }
 
 /**
- * Builds the watch over a session's turns: its runtime, its step and the timeout of the step's stage, on the port's clock.
+ * Builds the watch over a session's turns: its runtime, its step, the timeout of the step's stage and the run's deadline, on the port's clock.
  * @param dependencies The port's clock.
  * @param prepared The request, the runtime and the stage's timeout.
  * @returns The watch.
@@ -559,6 +546,8 @@ function watchOf(dependencies: PortDependencies, prepared: Prepared): TurnWatch 
     runtime: prepared.runtime.name,
     step: prepared.request.step,
     timeoutMinutes: prepared.timeoutMinutes,
+    deadline: prepared.request.deadline,
+    now: dependencies.now,
     wait: dependencies.wait,
   };
 }

@@ -15,8 +15,8 @@ import { errors } from '../error';
 import { announcement } from '../format/announce';
 import { askBlocks, askText } from '../format/ask';
 import { footer } from '../format/markup';
-import { declinedText, questionText, updateText } from '../format/question';
-import type { Accounts, SlackAccess } from './people';
+import { declinedText, endedText, questionText, updateText } from '../format/question';
+import { mentions, type Accounts, type SlackAccess } from './people';
 import { channelPattern, placeOf, threadOf, type Channels, type SlackNotice } from './thread';
 
 /** What posting needs: the token, the fetcher and the mount's channels. */
@@ -56,17 +56,24 @@ async function textOf(
       return ok(questionText(notice.card, notice.question, notice.context));
     case 'declined':
       return ok(declinedText(notice.card, notice.reason));
+    case 'ended':
+      return ok(endedText(notice.card, notice.text));
     case 'ask': {
-      const named = await Promise.all(
-        notice.people
-          .slice(0, askPeopleLimit)
-          .map(async (person) => [person, await people.mention(person.email, signal)] as const),
+      const asked = notice.people.slice(0, askPeopleLimit);
+      const ids = await mentions(
+        people,
+        asked.map((person) => person.email),
+        signal,
       );
+      const named = asked.map((person, index) => [person, ids[index]] as const);
       return ok(askText(notice.card, notice.question, named, notice.context));
     }
     case 'question_update': {
       const update = notice.update;
-      const email = update.kind === 'asked_again' ? update.by?.email : undefined;
+      const email =
+        update.kind === 'asked_again' || update.kind === 'answered' || update.kind === 'taken'
+          ? update.by?.email
+          : undefined;
       const text = updateText(update, await people.mention(email, signal), notice.context?.run);
       if (text !== undefined) return ok(text);
       const found = problem(errors, 'error_slack_nobody_to_ask');

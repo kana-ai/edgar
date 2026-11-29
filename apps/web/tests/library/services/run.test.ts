@@ -9,7 +9,9 @@ import {
   now,
   refused,
   routedClient,
+  listItem,
   runId,
+  runPage as listPage,
   timeline,
   transcript,
 } from '#tests/fixtures/runs';
@@ -65,6 +67,24 @@ describe('loadRun when a part fails', () => {
       kind: 'page',
       run: { result: { ok: true, value: { failed: ['checks'] } } },
     });
+  });
+});
+
+describe('loadRun with its history', () => {
+  test('counts and adds up every run of the ticket, past the first page', async () => {
+    const run = (id: string, costCents: number) =>
+      listItem({ runId: `00000000-0000-4000-8000-00000000000${id}`, costCents });
+    const { client } = routedClient((path) => {
+      if (path === '/v1/runs?ticket=OCT-12&limit=200') {
+        return accepted(listPage([run('a', 100), run('b', 200)], '9'));
+      }
+      if (path === '/v1/runs?ticket=OCT-12&cursor=9&limit=200') {
+        return accepted(listPage([run('c', 300)]));
+      }
+      return runPage(path);
+    });
+    const load = await loadRun(client, runId, true, undefined, now, 'UTC');
+    expect(load.kind === 'page' ? load.history?.title : undefined).toBe('3 runs · $6.00 in all');
   });
 });
 

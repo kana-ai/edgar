@@ -100,6 +100,11 @@ describe('mailOf', () => {
       'Update on a question',
       'Stopped: the run ran out of time.',
     ],
+    [
+      { kind: 'ended', card, text: 'I stopped: the run ran out of time.' },
+      'Stopped: ENG-1 - Fix the login',
+      'I stopped: the run ran out of time.',
+    ],
   ] satisfies readonly (readonly [Notice, string, string])[])(
     'writes %#: %p',
     (notice, subject, line) => {
@@ -146,7 +151,7 @@ describe('mailOf', () => {
   test.each([
     ['started', 'EDGAR: Worker started'],
     ['stopped', 'EDGAR: Worker stopped'],
-    ['unhealthy', 'EDGAR: Feed unhealthy'],
+    ['unhealthy', 'EDGAR: Unhealthy'],
     ['paused', 'EDGAR: Feed paused'],
     ['daily', 'EDGAR: Daily summary'],
   ] as const)('names the %s health state in its subject', (state, subject) => {

@@ -1,6 +1,6 @@
 import type { OutputOf } from '@edgar/contracts';
 import { describe, expect, test } from 'bun:test';
-import { csvOf, loadUsage, usageOf, windowOf } from '#web/library/services/usage';
+import { csvOf, dayRunsOf, loadUsage, usageOf, windowOf } from '#web/library/services/usage';
 import { accepted, detail, refused, routedClient } from '#tests/fixtures/runs';
 
 /**
@@ -130,7 +130,7 @@ describe('usageOf', () => {
           cents: 425,
         },
       ],
-      { run: '1 run', stage: '1 step', model: '1 model', day: '3 days' },
+      { run: '1 run', stage: '1 stage', model: '1 model', day: '3 days' },
     ]);
   });
 
@@ -160,9 +160,15 @@ describe('usageOf', () => {
       '00000000-0000-4000-8000-00000000000c',
     ] as const;
     const [first, second, cardless] = [
-      detail({ runId: ids[0], ticket: 'OCT-12' }),
-      detail({ runId: ids[1], ticket: 'OCT-12' }),
-      detail({ runId: ids[2], ticket: '' }),
+      detail({ runId: ids[0], ticket: 'card-12', ticketKey: 'OCT-12' }),
+      detail({
+        runId: ids[1],
+        ticket: 'card-12',
+        ticketKey: 'OCT-12',
+        source: 'revise',
+        revision: 1,
+      }),
+      detail({ runId: ids[2], ticket: '', source: 'investigate' }),
     ];
     const named = usageOf(
       window,
@@ -181,8 +187,8 @@ describe('usageOf', () => {
       named.data.runs.kind === 'top' ? named.data.runs.rows.map((entry) => entry.ticket) : [],
       named.runIds,
     ]).toEqual([
-      ['OCT-12', 'OCT-12 · 2', 'No card'],
-      { 'OCT-12': ids[0], 'OCT-12 · 2': ids[1], 'No card': ids[2] },
+      ['OCT-12', 'OCT-12 · revision 1', 'Scheduled check'],
+      { 'OCT-12': ids[0], 'OCT-12 · revision 1': ids[1], 'Scheduled check': ids[2] },
     ]);
   });
 
@@ -280,11 +286,38 @@ describe('loadUsage, every row from the source', () => {
     });
     const load = await loadUsage(client, new Date('2026-11-03T12:00:00Z'), 'UTC', firstPage);
     expect(load.usage).toMatchObject({
-      result: { ok: true, value: { meta: { stage: '230 steps' } } },
+      result: { ok: true, value: { meta: { stage: '230 stages' } } },
     });
     expect(
       load.usage.state === 'loaded' && load.usage.result.ok ? load.usage.result.value.stages : [],
     ).toHaveLength(230);
+  });
+});
+
+describe('dayRunsOf', () => {
+  test('reads every run of one day in the zone, costliest first, with who started it', async () => {
+    const { client, asked } = routedClient((path) =>
+      path.startsWith('/v1/runs/') ? accepted(run) : accepted(page([row(run.runId, 840)], 1, 840)),
+    );
+    const day = await dayRunsOf(client, '2026-11-25', 'Europe/Paris');
+    const query = new URL(asked[0] ?? '', 'http://edgard.test').searchParams;
+    expect([query.get('from'), query.get('to'), query.get('zone'), query.get('by')]).toEqual([
+      '2026-11-25',
+      '2026-11-25',
+      'Europe/Paris',
+      'run',
+    ]);
+    expect(day).toMatchObject({
+      ok: true,
+      value: [{ title: run.title, state: 'running', cents: 840 }],
+    });
+  });
+
+  test('is refused when one run of the day does not load, instead of dropping its row', async () => {
+    const { client } = routedClient((path) =>
+      path.startsWith('/v1/runs/') ? refused : accepted(page([row(run.runId, 840)], 1, 840)),
+    );
+    expect(await dayRunsOf(client, '2026-11-25', 'UTC')).toMatchObject({ ok: false });
   });
 });
 

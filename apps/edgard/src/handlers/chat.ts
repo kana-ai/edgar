@@ -1,4 +1,5 @@
 import type { Scope } from '@edgar/access';
+import type { ThreadChannel } from '@edgar/agents';
 import { ProjectName } from '@edgar/configuration';
 import type { OutputOf } from '@edgar/contracts';
 import {
@@ -29,7 +30,7 @@ import { errors } from '../error';
 import type { Handler, ParsedOf } from '../http/pipeline';
 import { decodeCursor, encodeCursor, type Position } from './cursor';
 import { runFacts, threadHistory, workspaceFacts } from './facts';
-import { visibleProjects, type Visible } from './projects';
+import { liveProjects, visibleProjects, type Visible } from './projects';
 import { cents, chatTriggerPrefix, failureText, findRun } from './runs';
 
 /**
@@ -68,13 +69,14 @@ function answerBudget(chatAnswerUsd: number | undefined): MicroUsd {
   );
 }
 
-/** What the answer step stores of the answerer's reply; only these fields are read, strictly; a reply sent back to the answerer stores none yet. */
+/** What the answer step stores of the answerer's reply; only these fields are read, strictly, and whether it read an ask from a chat channel as work; a reply sent back to the answerer stores none yet. */
 const Said = z.object({
   said: z
     .strictObject({
       answer: z.string().max(1500),
       sources: z.array(z.string().max(500)).max(50),
       sure: z.boolean(),
+      work: z.boolean().optional(),
     })
     .optional(),
 });
@@ -599,7 +601,7 @@ async function latestProject(
 }
 
 /**
- * Picks the project a workspace question is charged to: the one the input names, else the one the text names as #slug, else the project of the sender's latest run they may ask in, else the first project they may ask in by name, else the only one they see. A sender who may ask in no project is refused.
+ * Picks the project a workspace question is charged to, among the projects that are not archived, since no worker takes a run of an archived one: the one the input names, else the one the text names as #slug, else the project of the sender's latest run they may ask in, else the first project they may ask in by name, else the only one they see. A sender who may ask in no project is refused.
  * @param database The typed database.
  * @param scope Who sends.
  * @param input The message.
@@ -610,7 +612,7 @@ async function projectOf(
   scope: Scope,
   input: ParsedOf<'chatSend'>,
 ): Promise<Result<Target, Problem>> {
-  const visible = await visibleProjects(database, scope);
+  const visible = await liveProjects(database, scope);
   if (!visible.ok) return visible;
   const slugs = [...visible.value.values()];
   const askable = slugs.filter((slug) => canSend(scope, slug)).toSorted();
@@ -663,11 +665,12 @@ interface Brief {
   readonly history: string;
 }
 
-/** Everything one send writes from: who sends, what, where, what the answerer reads with it, its money cap, and the release. */
+/** Everything one send writes from: who sends, what, where, what the answerer reads with it, its money cap, the release, and the chat channel an ask was heard on, if it was. */
 interface Sending {
   readonly member: MemberId;
   readonly email: string;
   readonly input: ParsedOf<'chatSend'>;
+  readonly channel: ThreadChannel | undefined;
   readonly target: Target;
   readonly brief: Brief;
   readonly budget: MicroUsd;
@@ -701,7 +704,7 @@ async function briefOf(
 }
 
 /**
- * The input of a chat message's card.answer run (D117): the message as a comment from source ui, its text fenced as untrusted, the run it is about, its in-app thread as the item, the facts and thread so far the answerer reads, and whether it is a workspace question.
+ * The input of a chat message's card.answer run (D117): the message as a comment from source ui, its text fenced as untrusted, the run it is about, its in-app thread as the item, the facts and thread so far the answerer reads, whether it is a workspace question, and the chat channel an ask was heard on.
  * @param sending The send.
  * @param threadId The thread it went to.
  * @returns The run input.
@@ -719,6 +722,7 @@ function answerInput(sending: Sending, threadId: string): JsonValue {
     facts: sending.brief.facts,
     ...(sending.brief.history === '' ? {} : { history: sending.brief.history }),
     workspace: sending.target.workspace,
+    ...(sending.channel === undefined ? {} : { channel: sending.channel }),
   };
 }
 
@@ -786,20 +790,38 @@ async function sendIn(
  * @returns The handler.
  */
 export function createChatSend(dependencies: ChatDependencies): Handler<'chatSend'> {
+  const ask = createChatAsk(dependencies);
+  return async (input, context) => ask(context.scope, input, undefined);
+}
+
+/** Sends a chat message as a member, from the web app or from a chat channel an ask was heard on. */
+export type ChatAsk = (
+  scope: Scope,
+  input: ParsedOf<'chatSend'>,
+  channel: ThreadChannel | undefined,
+) => Promise<Result<OutputOf<'chatSend'>, Problem>>;
+
+/**
+ * Builds the send of a chat message as a member, which the web app's send and an ask heard on a chat channel share; the ask's run carries the channel, so its answer goes back there.
+ * @param dependencies The database, the release and the cap of one answer.
+ * @returns The send.
+ */
+export function createChatAsk(dependencies: ChatDependencies): ChatAsk {
   const { database, release } = dependencies;
   const budget = answerBudget(dependencies.chatAnswerUsd);
-  return async (input, context) => {
-    const member = memberOf(context.scope);
+  return async (scope, input, channel) => {
+    const member = memberOf(scope);
     if (member === undefined) return err(problem(errors, 'error_chat_member_only'));
-    const target = await targetOf(database, context.scope, input);
+    const target = await targetOf(database, scope, input);
     if (!target.ok) return target;
-    const brief = await briefOf(database, context.scope, member, target.value);
+    const brief = await briefOf(database, scope, member, target.value);
     if (!brief.ok) return brief;
-    const { email } = context.scope;
+    const { email } = scope;
     const sending = {
       member,
       email,
       input,
+      channel,
       target: target.value,
       brief: brief.value,
       budget,

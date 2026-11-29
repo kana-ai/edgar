@@ -8,6 +8,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
 import {
   answerPin,
+  createChatAsk,
   createChatMessages,
   createChatSend,
   createChatThreads,
@@ -23,6 +24,12 @@ afterAll(fresh.drop);
 const web = await seedProject(database, 'web');
 await seedProject(database, 'api');
 await seedProject(database, 'billing');
+const attic = await seedProject(database, 'attic');
+await database
+  .updateTable('projects')
+  .set({ archived_at: sql<Date>`now()` })
+  .where('id', '=', attic)
+  .execute();
 
 const access = AccessSection.parse({
   default_role: 'none',
@@ -36,6 +43,9 @@ const access = AccessSection.parse({
     { email: 'cat@example.com', role: 'operator', project: 'api' },
     { email: 'dan@example.com', role: 'viewer', project: 'web' },
     { email: 'dan@example.com', role: 'viewer', project: 'api' },
+    { email: 'eve@example.com', role: 'operator', project: 'web' },
+    { email: 'fay@example.com', role: 'operator', project: 'attic' },
+    { email: 'fay@example.com', role: 'operator', project: 'web' },
   ],
 });
 
@@ -71,6 +81,7 @@ const ben = await signedIn('ben@example.com', 'Ben');
 const vic = await signedIn('vic@example.com', 'Vic');
 const cat = await signedIn('cat@example.com', 'Cat');
 const dan = await signedIn('dan@example.com', 'Dan');
+const fay = await signedIn('fay@example.com', 'Fay');
 const local = { scope: localScope(), signal: new AbortController().signal };
 const send = createChatSend({ database, release: 'test-release' });
 const threads = createChatThreads({ database });
@@ -260,6 +271,23 @@ describe('chatSend', () => {
     expect([repeated.value, rows]).toEqual([{ ...asked.value, started: false }, [{ id: first }]]);
   });
 
+  test('starts an ask heard on a chat channel as a chat answer run that carries its thread there and the card it files as work', async () => {
+    const eve = await signedIn('eve@example.com', 'Eve');
+    const ask = createChatAsk({ database, release: 'test-release' });
+    const channel = {
+      thread: 'C0ASKS00001:1795701157.992089',
+      card: { key: 'chat:C0ASKS00001:1795701157.992089', title: 'Is it fixed?', body: 'Is it?' },
+    };
+    const messageId = '6a1f7f2c-58a4-4f8e-9d6e-3c0f1b2a9e20';
+    const started = await ask(eve.context.scope, { messageId, text: 'is it fixed?' }, channel);
+    if (!started.ok) throw new Error(started.error.code);
+    const { rest, requested_by } = await runOf(started.value.runId);
+    expect([requested_by, rest]).toMatchObject([
+      eve.id,
+      { commentId: `ui:${messageId}`, channel, workspace: true },
+    ]);
+  });
+
   test("asks about a run in that run thread, in its project, naming the run and carrying that run's facts", async () => {
     const run = await runOf(aboutRun.value.runId);
     expect(aboutRun.value.threadId).not.toBe(workspace);
@@ -302,6 +330,15 @@ describe('chatSend', () => {
     expect([benRun.slug, catRun.slug]).toEqual(['web', 'api']);
     expect(benRun.input).toMatchObject({ workspace: true });
     expect(benRun.facts).toContain('No spend in the last 7 days.');
+  });
+
+  test('never asks a workspace question in an archived project, where no worker would take its run', async () => {
+    const asked = await sent(
+      { messageId: crypto.randomUUID(), text: 'Which projects ran a check today?' },
+      fay.context,
+    );
+    if (!asked.ok) throw new Error('the workspace question was refused');
+    expect((await runOf(asked.value.runId)).slug).toBe('web');
   });
 
   test('reads the project a message names when the sender may ask in several', async () => {

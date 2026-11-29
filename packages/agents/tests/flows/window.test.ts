@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { fingerprint, ok, untrusted, type LogSource, type Result } from '@edgar/core';
+import {
+  err,
+  fingerprint,
+  ok,
+  untrusted,
+  type CallFailure,
+  type LogSource,
+  type Result,
+} from '@edgar/core';
 import type { Workflow } from '@edgar/engine';
 import type { OpenIncident, WindowFinding } from '../../src/flows/evidence';
 import type { WindowPorts } from '../../src/flows/ports';
@@ -43,11 +51,13 @@ interface Seen {
  * Builds the workflow over fakes.
  * @param state The world, for stored inputs.
  * @param open The incidents the tracker has open.
+ * @param filing What the tracker answers to each finding.
  * @returns The workflow and what the fakes saw.
  */
 function flow(
   state: World,
   open: readonly OpenIncident[] = [],
+  filing: Result<undefined, CallFailure> = ok(undefined),
 ): { workflow: Workflow; seen: Seen } {
   const seen: Seen = { filed: [], asked: [] };
   const ports: WindowPorts = {
@@ -59,6 +69,7 @@ function flow(
     },
     file: async (_context, tracker, finding) => {
       seen.filed.push({ tracker, finding });
+      return filing;
     },
   };
   const built = windowInvestigate(ports);
@@ -137,6 +148,25 @@ describe('windowInvestigate', () => {
     expect(driven).toMatchObject({
       reached: ['evidence'],
       failure: { code: 'error_window_source_unknown', retry: 'permanent' },
+    });
+  });
+
+  test('fails at filed with the code of a tracker that cannot take a finding', async () => {
+    const state = world();
+    replyOnFirstLine(state);
+    const refused: Result<undefined, CallFailure> = err({
+      code: 'error_window_filing_unsupported',
+      kind: 'invalid',
+      message: 'The tracker cannot open a card.',
+      fix: 'Use another tracker.',
+      retry: 'permanent',
+      progress: 'not_sent',
+    });
+    const { workflow } = flow(state, [], refused);
+    const driven = await drive(workflow, state, input);
+    expect(driven).toMatchObject({
+      reached: ['evidence', 'investigate', 'investigated', 'filed'],
+      failure: { code: 'error_window_filing_unsupported', retry: 'permanent' },
     });
   });
 

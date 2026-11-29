@@ -3,7 +3,7 @@ import { formatCents } from '@edgar/ui/data-display';
 import type { HomeData, HomeNeed, Remote, RunSummary } from '@edgar/ui/screens';
 import type { HomeAddress } from '#web/library/rules/address';
 import { needOf } from '#web/library/rules/decide';
-import { dayOf } from '#web/library/rules/format';
+import { dayOf, midnightOf } from '#web/library/rules/format';
 import { remoteOf, valueOf } from '#web/library/rules/outcome';
 import { homeOf, type HomeGroups } from '#web/library/rules/runs';
 import { summaryOf } from '#web/library/rules/summary';
@@ -64,28 +64,38 @@ async function selectedOf(
 const groupLimit = 20;
 
 /**
- * Reads the first page of each open group: everyone's, or only the runs the signed-in person started, in one project or every one.
+ * Reads the first page of each group: everyone's, or only the runs the signed-in person started, in one project or every one; the finished group holds the runs that finished since midnight.
  * @param client The client for this request.
  * @param startedBy `me` for the person's own runs, undefined for everyone's.
  * @param project The project shown, or undefined for every project.
+ * @param midnight When today began, as an ISO time.
  * @returns The pages, or the first refusal.
  */
 async function groupsOf(
   client: Client,
   startedBy: 'me' | undefined,
   project: string | undefined,
+  midnight: string,
 ): Promise<Outcome<HomeGroups>> {
-  const [waiting, running, queued] = await Promise.all([
-    client.call('runsList', { phase: 'waiting', startedBy, project, limit: groupLimit }),
-    client.call('runsList', { phase: 'running', startedBy, project, limit: groupLimit }),
-    client.call('runsList', { phase: 'queued', startedBy, project, limit: groupLimit }),
+  const shared = { startedBy, project, limit: groupLimit };
+  const [waiting, running, queued, finished] = await Promise.all([
+    client.call('runsList', { phase: 'waiting', ...shared }),
+    client.call('runsList', { phase: 'running', ...shared }),
+    client.call('runsList', { phase: 'queued', ...shared }),
+    client.call('runsList', { phase: 'finished', finishedSince: midnight, ...shared }),
   ]);
   if (!waiting.ok) return waiting;
   if (!running.ok) return running;
   if (!queued.ok) return queued;
+  if (!finished.ok) return finished;
   return {
     ok: true,
-    value: { waiting: waiting.value, running: running.value, queued: queued.value },
+    value: {
+      waiting: waiting.value,
+      running: running.value,
+      queued: queued.value,
+      finished: finished.value,
+    },
   };
 }
 
@@ -102,7 +112,7 @@ function countOf(groups: HomeGroups): number | undefined {
 
 /**
  * Reads Home: the first page of each open group, everyone's and the person's, in the project shown, today's spend, the projects the menu offers, and the selected run.
- * shortcut: budgets live in edgar.toml and no route a viewer may read sends them, so the daily limit is left out.
+ * Today's spend is the project's when one is shown, counted in the display zone; the person's own runs show none, since spend is not recorded per person. edgar.toml sets no money limit, so none is shown.
  * @param client The client for this request.
  * @param address The project shown and the run selected, from the address.
  * @param now The moment the page is drawn.
@@ -118,19 +128,20 @@ export async function loadHome(
   const today = dayOf(now, zone);
   const { project, run: selected } = address;
   const [everyone, own, usage, panel] = await Promise.all([
-    groupsOf(client, undefined, project),
-    groupsOf(client, 'me', project),
-    client.call('usage', { from: today, to: today, by: 'day' }),
+    groupsOf(client, undefined, project, midnightOf(now, zone)),
+    groupsOf(client, 'me', project, midnightOf(now, zone)),
+    client.call('usage', { from: today, to: today, project, zone, by: 'day' }),
     selected === undefined ? undefined : selectedOf(client, selected, now, zone),
   ]);
   const seen = everyone.ok ? everyone.value.waiting.projects : [];
   const cents = usage.ok ? usage.value.totalCents : undefined;
+  const spent = cents === undefined ? 'Spend didn’t load' : `${formatCents(cents)} spent today`;
   const home = remoteOf(
-    everyone.ok ? { ok: true, value: homeOf(everyone.value, cents ?? 0) } : everyone,
+    everyone.ok ? { ok: true, value: homeOf(everyone.value, spent) } : everyone,
   );
   return {
     home,
-    mine: own.ok ? homeOf(own.value, cents ?? 0) : undefined,
+    mine: own.ok ? homeOf(own.value, '') : undefined,
     mineCount: own.ok ? countOf(own.value) : undefined,
     spend: { today: cents === undefined ? '—' : formatCents(cents) },
     project,

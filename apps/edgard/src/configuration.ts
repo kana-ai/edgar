@@ -1,4 +1,5 @@
 import { EdgarAddress } from '@edgar/configuration';
+import { defaultSessionPath } from '@edgar/runtime';
 import {
   err,
   ok,
@@ -53,12 +54,13 @@ const Variables = z.object({
       /^\/[A-Za-z0-9._/-]+(:\/[A-Za-z0-9._/-]+)*$/,
       'use absolute folders separated by a colon',
     )
-    .default('/usr/local/bin:/usr/bin:/bin'),
+    .default(defaultSessionPath),
   EDGAR_RELEASE: z
     .string()
     .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/)
     .default('development'),
   EDGAR_WEB_URL: EdgarAddress.transform((address) => address.replace(/\/+$/, '')).optional(),
+  EDGAR_PUBLIC_URL: EdgarAddress.transform((address) => address.replace(/\/+$/, '')).optional(),
 });
 
 /** Where Edgar keeps the tools and modules it installs for projects. */
@@ -88,6 +90,7 @@ export interface Configuration {
   readonly socket: string | undefined;
   readonly sessions: SessionSettings | undefined;
   readonly web: string | undefined;
+  readonly publicAddress: string | undefined;
 }
 
 /**
@@ -191,6 +194,7 @@ export function parseConfiguration(
       socket: parsed.data.EDGAR_SOCKET,
       sessions: sessions.value,
       web: parsed.data.EDGAR_WEB_URL,
+      publicAddress: parsed.data.EDGAR_PUBLIC_URL,
     }),
   );
 }

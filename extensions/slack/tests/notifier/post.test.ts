@@ -99,6 +99,21 @@ describe('post', () => {
     });
   });
 
+  test("posts how a run that never posted ended to the questions channel, with its card's key and the card comment's sentence", async () => {
+    const ended: Notice = {
+      kind: 'ended',
+      card: { id: 'ENG-3', url: undefined, title: 'Fix the login', source: undefined },
+      text: 'I stopped: the run ran out of time. Retry the run from its page.',
+    };
+    const posted = answer(200, { ok: true, channel: 'C0QUESTION1', ts: '1795701157.992089' });
+    const { result, sent } = await post(ended, [posted]);
+    expect(result).toEqual({ ok: true, value: { thread } });
+    expect(sent[0]?.body).toMatchObject({
+      channel: 'C0QUESTION1',
+      text: 'ENG-3 - Fix the login\nI stopped: the run ran out of time. Retry the run from its page.\nEDGAR',
+    });
+  });
+
   test('puts a question to the questions channel', async () => {
     const question: Notice = {
       kind: 'question',
@@ -128,6 +143,24 @@ describe('post', () => {
       metadata: { event_type: 'edgar_notice', event_payload: { op: 'op-1' } },
     });
   });
+
+  test.each([
+    ['answered', 'Answered by <@U0ADA00001>. Picking it back up.\nEDGAR'],
+    ['taken', 'This has been taken by <@U0ADA00001>.\nEDGAR'],
+  ] as const)(
+    'tags the person when the question was %s, looked up by address',
+    async (kind, text) => {
+      const update: Notice = {
+        kind: 'question_update',
+        thread,
+        update: { kind, by: { name: 'Ada', email: 'ada@example.com' } },
+      };
+      const posted = answer(200, { ok: true, channel: 'C0QUESTION1', ts: '1795709999.000001' });
+      const { sent } = await post(update, [await fixture('lookup'), posted]);
+      expect(sent[0]?.url).toEndWith('users.lookupByEmail?email=ada%40example.com');
+      expect(sent[1]?.body).toMatchObject({ text });
+    },
+  );
 
   test('asks again under the question, mentioning whoever answered', async () => {
     const update: Notice = {

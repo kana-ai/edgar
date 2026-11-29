@@ -1,4 +1,5 @@
 import {
+  EvidenceImageName,
   evidenceSectionLimit,
   runId,
   upstreamId,
@@ -8,6 +9,7 @@ import {
 } from '@edgar/core';
 import { PullWatch } from '@edgar/engine';
 import { z } from 'zod';
+import { FactRef } from '../orchestrator/proposal';
 import { Plan, type Json } from './plan';
 
 const json: z.ZodType<Json> = z.json();
@@ -24,6 +26,9 @@ const CardItem = z.strictObject({
   key: z.string().min(1).max(100).exactOptional(),
   version: z.string(),
   authorId: z.string(),
+  requestedBy: z
+    .strictObject({ name: z.string().min(1).max(200), email: z.string().max(320).exactOptional() })
+    .exactOptional(),
   title: z.string(),
   body: z.string(),
   labels: z.array(z.string()),
@@ -115,8 +120,12 @@ export type Reask = z.infer<typeof Reask>;
 /** The optional field every state an agent step reads carries for its one second try. */
 export const reask = Reask.optional();
 
-/** Another open card of the project that Edgar has a run for: its title, untrusted, and its link. */
-const OtherCard = z.strictObject({ title: z.string(), url: z.string() });
+/** Another open card of the project that Edgar has a run for: its title, untrusted, its link, and the title and link of the pull request its run opened, absent before one opened and on a card read before pull requests were listed. */
+const OtherCard = z.strictObject({
+  title: z.string(),
+  url: z.string(),
+  pull: z.strictObject({ title: z.string(), url: z.string() }).exactOptional(),
+});
 /** Another open card of the project that Edgar has a run for. */
 export type OtherCard = z.infer<typeof OtherCard>;
 
@@ -163,11 +172,12 @@ export const Analysis = z.strictObject({
 /** What the analyst found before the plan. */
 export type Analysis = z.infer<typeof Analysis>;
 
-/** After triage decided to work; `replan` is set when the implementer sent the plan back, which happens once; `analysis` is the analyst's, when the project turns analysis on. */
+/** After triage decided to work; `replan` is set when the implementer sent the plan back, which happens once; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage. */
 export const Triaged = Seen.extend({
   reason: z.string(),
   replan: Replan.nullable(),
   analysis: Analysis.optional(),
+  facts: z.array(FactRef).max(20).exactOptional(),
 });
 
 /** After triage asked a person first: its reason, which ends with the question. */
@@ -186,6 +196,12 @@ export const Finding = z.strictObject({
   summary: z.string().min(1).max(1000),
 });
 
+/** The bouncer's risk of the change as it will ship once the upheld findings are fixed, with its reason. */
+export const BouncerRisk = z.strictObject({
+  level: z.enum(['low', 'medium', 'high']),
+  reason: z.string().min(1).max(1000),
+});
+
 const RoundFacts = z.strictObject({
   round: z.int().min(1),
   changedPaths: z.array(z.string()),
@@ -198,10 +214,15 @@ const RoundFacts = z.strictObject({
   dropped: z.array(z.strictObject({ finding: Finding, reason: z.string() })),
   reReviewed: z.boolean(),
   unreviewed: z.string().nullable().default(null),
+  risk: BouncerRisk.exactOptional(),
 });
 
-/** A refusal the implementer can act on: the problem's code and its sentence. */
-const Failure = z.strictObject({ code: z.string().min(1), message: z.string() });
+/** A refusal the implementer can act on: the problem's code, its sentence, and for work left undone how many parts were listed, which refusals stored before it was kept lack. */
+const Failure = z.strictObject({
+  code: z.string().min(1),
+  message: z.string(),
+  undone: z.int().min(1).max(20).optional(),
+});
 
 /** The commit message, the notes for the pull request and why no test fails on the base commit, as the implementer's last reply gave them; a state stored before they existed reads as none. */
 const work = z
@@ -276,17 +297,21 @@ export const Reviewable = Verified.extend({
 /** After the reviewer listed its findings. */
 export const Findings = Verified.extend({ findings: z.array(Finding).max(50) });
 
-/** After the bouncer upheld the findings it reproduced and dropped the rest, with a reason each; `unreviewed` is why the reviewer could not read the change, which no bouncer sees or drops. */
+/** After the bouncer upheld the findings it reproduced and dropped the rest, with a reason each, and rated the risk of the change as it will ship; `unreviewed` is why the reviewer could not read the change, which no bouncer sees, drops or rates, and a round stored before the risk has none. */
 export const Bounced = Findings.extend({
   upheld: z.array(Finding),
   dropped: z.array(z.strictObject({ finding: Finding, reason: z.string().min(1) })),
   unreviewed: z.string().nullable(),
+  risk: BouncerRisk.exactOptional(),
 });
 
 /** After a review round was recorded. */
 export const Reviewed = Verified.extend({ rounds: z.array(RoundFacts).min(1) });
 
-/** What the verifier answers: what no check proved, the risk with its reason, whether the change may go to a pull request without a person first, and what the diff does in its words; a reply from before that last field has none. */
+/** The options of a change the verifier held. */
+export const HoldOption = z.enum(['ship', 'stop']);
+
+/** What the verifier answers: what no check proved, the risk with its reason, whether the change may go to a pull request without a person first, what the diff does in its words, and for a hold the question a person must answer with the answer it recommends; a reply from before those last fields has none. */
 export const Vetting = z.strictObject({
   untested: z
     .array(z.strictObject({ what: z.string().min(1).max(300), why: z.string().min(1).max(1000) }))
@@ -295,14 +320,17 @@ export const Vetting = z.strictObject({
   riskReason: z.string().min(1).max(1000),
   verdict: z.enum(['ship', 'hold']),
   changed: z.string().trim().min(1).max(2000).optional(),
+  question: z.string().trim().min(1).max(300).optional(),
+  recommendation: HoldOption.optional(),
 });
 
-/** What one evidence provider gave the run, by its mount: the markdown section for the pull request body with the names of its files kept in the run's folder, or the code of the failure that leaves only a note. */
+/** What one evidence provider gave the run, by its mount: the markdown section for the pull request body with the names of its files kept in the run's folder and the public name of each image among them, or the code of the failure that leaves only a note; an entry from before public names has none. */
 export const EvidenceEntry = z.union([
   z.strictObject({
     mount: z.string().min(1).max(64),
     section: z.string().max(evidenceSectionLimit),
     files: z.array(z.string().min(1).max(100)).max(20),
+    images: z.record(z.string().min(1).max(100), EvidenceImageName).exactOptional(),
   }),
   z.strictObject({ mount: z.string().min(1).max(64), failure: z.string().min(1).max(100) }),
 ]);
@@ -363,9 +391,13 @@ const CatchUp = z
   })
   .default(noCatchUp);
 
-/** After the draft pull request was opened, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, and its catch-ups with the base. */
+/** After the draft pull request was opened, whether the forge said its repository is private, false for a state stored before it did, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, and its catch-ups with the base. */
 export const Drafted = Committed.extend({
-  pull: z.strictObject({ number: z.int().min(1), url: z.string() }),
+  pull: z.strictObject({
+    number: z.int().min(1),
+    url: z.string(),
+    private: z.boolean().default(false),
+  }),
   ci: CiProgress,
   repairs: z.int().min(0).default(0),
   catchUp: CatchUp,
@@ -397,9 +429,6 @@ export const ParkOption = z.enum(['one_more_round', 'ship', 'stop']);
 
 /** What a person answers a parked review loop: one of its options with an optional instruction, or an instruction alone, which means one more round. */
 export const ParkAnswer = z.union([picked(ParkOption), instructed(ParkOption.enum.one_more_round)]);
-
-/** The options of a change the verifier held. */
-export const HoldOption = z.enum(['ship', 'stop']);
 
 /** What a person answers a change the verifier held: open the pull request as it is, or stop, with an optional note; it has no choice to go on, so an instruction alone is refused. */
 export const HoldAnswer = picked(HoldOption);

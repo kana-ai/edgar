@@ -319,6 +319,7 @@ describe('[limits] in a workspace file', () => {
           triage_concurrency: 3,
           review_passes: 3,
           large_diff_lines: 200,
+          min_free_disk_gb: 2,
         },
       },
     });
@@ -346,6 +347,7 @@ describe('[limits] in a workspace file', () => {
       triage_concurrency: 3,
       review_passes: 3,
       large_diff_lines: 200,
+      min_free_disk_gb: 2,
     });
   });
 
@@ -364,6 +366,8 @@ describe('[limits] in a workspace file', () => {
     ['a chat answer cap over the ceiling', 'chat_answer_usd = 1001', 'error_invalid_value'],
     ['a negative large_diff_lines', 'large_diff_lines = -1', 'error_invalid_value'],
     ['a large_diff_lines over the ceiling', 'large_diff_lines = 100001', 'error_invalid_value'],
+    ['a negative disk floor', 'min_free_disk_gb = -1', 'error_invalid_value'],
+    ['a disk floor over the ceiling', 'min_free_disk_gb = 10001', 'error_invalid_value'],
   ])('refuse %s with a fix', (_case, line, code) => {
     const parsed = parseTomlFile('edgar.toml', `${workspace}[limits]\n${line}\n`, WorkspaceFile);
     expect(parsed).toMatchObject({ ok: false, error: [{ code }] });
@@ -710,6 +714,50 @@ describe('[slot_environment] in a project file', () => {
     const extra = `${project}[slot_environment]\nmount = "acme-stack"\npool = 4\n`;
     expect(bare).toMatchObject({ ok: false });
     expect(JSON.stringify(parseTomlFile(path, extra, ProjectFile))).toContain('unknown key');
+  });
+});
+
+describe('[stack] in a project file', () => {
+  const path = 'projects/qa/edgar.toml';
+
+  test('defaults a pool of 1, a stride of 1000, five minutes to turn healthy and no needs, and keeps the template', () => {
+    const text = `${project}[stack]\n[stack.environment]\nAPI_URL = "http://127.0.0.1:{port:3000}"\nNAME = "acme-{slot}"\n`;
+    expect(parseTomlFile(path, text, ProjectFile)).toMatchObject({
+      ok: true,
+      value: {
+        stack: {
+          pool: 1,
+          stride: 1000,
+          health_timeout_seconds: 300,
+          environment: { API_URL: 'http://127.0.0.1:{port:3000}', NAME: 'acme-{slot}' },
+          needs: { disk_gb: 0, memory_gb: 0 },
+        },
+      },
+    });
+  });
+
+  test('refuses another placeholder, a single quote, a reserved or lowercase name, and a pool above 16', () => {
+    const refused = [
+      '[stack.environment]\nAPI = "{host}"\n',
+      '[stack.environment]\nAPI = "it\'s"\n',
+      '[stack.environment]\nCOMPOSE_FILE = "other.yaml"\n',
+      '[stack.environment]\nEDGAR_STACK_SLOT = "1"\n',
+      '[stack.environment]\napi = "1"\n',
+      'pool = 17\n',
+    ];
+    for (const body of refused)
+      expect(parseTomlFile(path, `${project}[stack]\n${body}`, ProjectFile)).toMatchObject({
+        ok: false,
+        error: [{ code: 'error_invalid_value' }],
+      });
+  });
+
+  test('refuses a project with both [stack] and [slot_environment]', () => {
+    const both = `${project}[stack]\n[slot_environment]\nmount = "acme-stack"\n`;
+    expect(parseTomlFile(path, both, ProjectFile)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_invalid_value' }],
+    });
   });
 });
 

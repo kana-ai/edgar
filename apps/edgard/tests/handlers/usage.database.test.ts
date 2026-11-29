@@ -105,10 +105,11 @@ const usage = createUsage({ database });
  * Reads usage for the first two days of January, checked against the route's schema.
  * @param by The grouping.
  * @param context Who asks.
+ * @param more The project or zone asked for.
  * @returns The usage.
  */
-async function windowOf(by: string, context = admin) {
-  const query = routes.usage.input.parse({ from: '2026-01-01', to: '2026-01-02', by });
+async function windowOf(by: string, context = admin, more: Record<string, string> = {}) {
+  const query = routes.usage.input.parse({ from: '2026-01-01', to: '2026-01-02', by, ...more });
   const answer = await usage(query, context);
   if (!answer.ok) throw new Error(`the usage failed: ${answer.error.code}`);
   return routes.usage.output.parse(answer.value);
@@ -143,6 +144,23 @@ describe('usage', () => {
       totalCents: 2,
       nextCursor: null,
     });
+  });
+
+  test('counts days in the zone asked for, so spend after midnight UTC stays on the evening it happened', async () => {
+    const days = await windowOf('day', admin, { zone: 'America/New_York' });
+    expect([days.rows.map((row) => [row.key, row.cents]), days.totalCents]).toEqual([
+      [
+        ['2026-01-01', 3],
+        ['2026-01-02', 5],
+      ],
+      8,
+    ]);
+  });
+
+  test('reads one project when asked, and nothing for a project the person cannot see', async () => {
+    const beta = await windowOf('project', admin, { project: 'beta' });
+    const hidden = await windowOf('project', viewer, { project: 'beta' });
+    expect([beta.rows.map((row) => row.key), beta.count, hidden.count]).toEqual([['beta'], 1, 0]);
   });
 
   test('groups by project, agent and runtime', async () => {

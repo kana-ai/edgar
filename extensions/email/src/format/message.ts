@@ -26,7 +26,7 @@ const endings = {
 const healthWords = {
   started: 'Worker started',
   stopped: 'Worker stopped',
-  unhealthy: 'Feed unhealthy',
+  unhealthy: 'Unhealthy',
   paused: 'Feed paused',
   budget: 'Run out of budget',
   daily: 'Daily summary',
@@ -99,6 +99,11 @@ function contentOf(notice: Notice): Content {
       return {
         subject: `Needs a person: ${cardName(notice.card)}`,
         paragraphs: [cardName(notice.card), notice.reason],
+      };
+    case 'ended':
+      return {
+        subject: `Stopped: ${cardName(notice.card)}`,
+        paragraphs: [cardName(notice.card), notice.text],
       };
     case 'question_update':
       return { subject: 'Update on a question', paragraphs: [updateLine(notice.update)] };

@@ -7,6 +7,7 @@ export {
 export {
   agentName,
   modelAlias,
+  modelOf,
   reservedPrefixes,
   runtimeNames,
   skillName,
@@ -44,7 +45,7 @@ export {
 } from './flows/plan';
 export { answerAgents, cardAnswer, type AnswerPorts, type SilenceRequest } from './flows/answer';
 export { cardRevise, reviseAgents, type RevisePorts } from './flows/revise';
-export type { ThreadInput, ThreadPorts, ThreadReply } from './flows/thread';
+export type { ThreadChannel, ThreadInput, ThreadPorts, ThreadReply } from './flows/thread';
 export { commentSlot } from './flows/steps';
 export { cardAgents, cardAnswers, cardToPr, cardWorkflow, triageCap } from './flows/workflow';
 export { windowAgents, windowInvestigate } from './flows/window';

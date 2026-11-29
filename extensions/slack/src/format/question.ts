@@ -1,4 +1,10 @@
-import { answerWhere, type NoticeCard, type NoticeContext, type QuestionUpdate } from '@edgar/core';
+import {
+  answerWhere,
+  type NoticeCard,
+  type NoticeContext,
+  type NoticePerson,
+  type QuestionUpdate,
+} from '@edgar/core';
 import { escaped, link, pullName, shortened, shownName } from './markup';
 
 /** The longest stretch of prose shown before it is cut at a word: well past the longest question a workflow builds, which already shortens the model's own text, so a question keeps its question mark and where to answer, and only a runaway one is cut. */
@@ -123,9 +129,29 @@ export function declinedText(card: NoticeCard, reason: string): string {
 }
 
 /**
+ * Names a person in a thread: a mention when Slack knows them, so they are told, else their name, never their address.
+ * @param person The person.
+ * @param mention Their Slack user id, when Slack knows them.
+ * @returns The mention or the name.
+ */
+function tagged(person: NoticePerson, mention: string | undefined): string {
+  return mention === undefined ? shownName(person) : `<@${mention}>`;
+}
+
+/**
+ * Writes how a run that never opened a thread ended: its card, then the sentence its card comment says.
+ * @param card The run's card.
+ * @param text What the card comment says.
+ * @returns The message text.
+ */
+export function endedText(card: NoticeCard, text: string): string {
+  return `${headline(card)}\n${prose(text)}`;
+}
+
+/**
  * Writes what became of a question, said in its thread.
  * @param update What became of it.
- * @param mention The Slack user id of whoever answered before, for a question asked again.
+ * @param mention The Slack user id of the person the update names, when Slack knows them: whoever answered before for a question asked again, else whoever answered or took it.
  * @param run The run's page, if known, which a question asked again links where to answer to.
  * @returns The reply text, or undefined for a question asked again of nobody Slack knows.
  */
@@ -140,9 +166,9 @@ export function updateText(
         ? undefined
         : `*Requires a human again* (<@${mention}>): ${asked(update.question, run)}`;
     case 'answered':
-      return `Answered by ${shownName(update.by)}. Picking it back up.`;
+      return `Answered by ${tagged(update.by, mention)}. Picking it back up.`;
     case 'taken':
-      return `This has been taken by ${shownName(update.by)}.`;
+      return `This has been taken by ${tagged(update.by, mention)}.`;
     case 'ended':
       return endings[update.outcome];
     case 'moved_on':

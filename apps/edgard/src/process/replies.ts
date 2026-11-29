@@ -1,4 +1,4 @@
-import { openScope, rolesOf } from '@edgar/access';
+import { openScope, rolesOf, type Scope } from '@edgar/access';
 import type { AccessSection } from '@edgar/configuration';
 import { routes } from '@edgar/contracts';
 import {
@@ -14,19 +14,56 @@ import {
   type Result,
   type SocketOpener,
 } from '@edgar/core';
-import { read, type Database } from '@edgar/database';
+import { read, transaction, type Database } from '@edgar/database';
+import { enqueueHealth } from '@edgar/engine';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { createQuestionsAnswer } from '../handlers/answers';
+import { createChatAsk, type ChatAsk } from '../handlers/chat';
 import type { Handler } from '../http/pipeline';
-import { fileAsk, type AskDependencies } from './asks';
+import { takeAsk, type AskDependencies } from './asks';
 import type { Logger } from './logger';
 
-/** What a reply from a chat is answered with: who may answer, the member an email names, the web answer route's own handler, how an ask is filed, and where refusals are logged. */
+/** What a reply from a chat is answered with: who may answer, the member an email names, the web answer route's own handler, the web app's chat send an ask starts, how an ask is taken, and where refusals are logged. */
 export interface ReplyDependencies {
   readonly access: AccessSection;
   readonly memberOf: (email: string) => Promise<Result<MemberId | undefined, Problem>>;
   readonly answer: Handler<'questionsAnswer'>;
-  readonly asks: AskDependencies;
+  readonly ask: ChatAsk;
+  readonly asks: Omit<AskDependencies, 'start'>;
   readonly logger: Logger;
+}
+
+/**
+ * Opens the scope of the member an email names, with the roles `[access]` gives them.
+ * @param dependencies `[access]` and the member lookup.
+ * @param email Their address.
+ * @returns The scope, or why not, as a code: not_member when no active member has the email.
+ */
+async function scopeOf(
+  dependencies: Pick<ReplyDependencies, 'access' | 'memberOf'>,
+  email: string,
+): Promise<Result<Scope, string>> {
+  const member = await dependencies.memberOf(email);
+  if (!member.ok) return err(member.error.code);
+  if (member.value === undefined) return err('not_member');
+  const scope = openScope(member.value, email, rolesOf(dependencies.access, email));
+  return scope.ok ? ok(scope.value) : err(scope.error.code);
+}
+
+/**
+ * Builds how an ask starts its chat answer: as the member the email names, through the web app's own chat send.
+ * shortcut: a person asks from a chat only once they have signed in to Edgar, so their member row exists; create members from chat addresses when teams ask before signing in.
+ * @param dependencies `[access]`, the member lookup and the chat send.
+ * @returns The start.
+ */
+function startOf(dependencies: ReplyDependencies): AskDependencies['start'] {
+  return async (email, ask) => {
+    const scope = await scopeOf(dependencies, email);
+    if (!scope.ok) return scope;
+    const { messageId, text, channel } = ask;
+    const sent = await dependencies.ask(scope.value, { messageId, text }, channel);
+    return sent.ok ? ok(undefined) : err(sent.error.code);
+  };
 }
 
 /** An answer a person gave in a chat. */
@@ -51,17 +88,14 @@ async function answered(
   const { questionId, optionId, text } = event;
   const input = routes.questionsAnswer.input.safeParse({ questionId, optionId, text });
   if (!input.success) return err('unreadable');
-  const member = await dependencies.memberOf(email);
-  if (!member.ok) return err(member.error.code);
-  if (member.value === undefined) return err('not_member');
-  const scope = openScope(member.value, email, rolesOf(dependencies.access, email));
-  if (!scope.ok) return err(scope.error.code);
+  const scope = await scopeOf(dependencies, email);
+  if (!scope.ok) return scope;
   const done = await dependencies.answer(input.data, { scope: scope.value, signal });
   return done.ok ? ok(undefined) : err(done.error.code);
 }
 
 /**
- * Builds the handler a channel hears people with: an answer goes through the web answer route, and a mention or direct message is filed as a card; an approval is refused.
+ * Builds the handler a channel hears people with: an answer goes through the web answer route, and a mention or direct message starts a chat answer, which answers it in its thread or files it as a card; an approval is refused.
  * shortcut: an approval is refused, since there is no approvals table yet; decide it here once there is one.
  * @param dependencies Who may answer, the member lookup, the answer route and the logger.
  * @param signal Ends answers when the worker stops.
@@ -87,11 +121,12 @@ export function replyHandler(
         return 'refused';
       }
       case 'message': {
-        const filed = await fromPromise(
-          () => fileAsk(dependencies.asks, event, signal),
+        const asks = { ...dependencies.asks, start: startOf(dependencies) };
+        const taken = await fromPromise(
+          () => takeAsk(asks, event),
           () => undefined,
         );
-        if (filed.ok) return filed.value;
+        if (taken.ok) return taken.value;
         dependencies.logger.log('error', 'chat ask refused', { reason: 'failed' });
         return 'refused';
       }
@@ -137,59 +172,137 @@ function membersOf(database: Database): ReplyDependencies['memberOf'] {
   };
 }
 
+/** Whether a worker's Slack listener is stopped now, and the code it stopped with; hearReplies is its one writer, and the engine's check reads it. */
+export interface ReplyState {
+  stopped: boolean;
+  code: string | undefined;
+}
+
+/** What keeps the listener going: where it logs, its state, how an outage is reported, and how it waits before it listens again. */
+export interface ReplyCare {
+  readonly logger: Logger;
+  readonly state: ReplyState;
+  readonly unwell: (code: string | undefined) => Promise<void>;
+  readonly pause: (milliseconds: number, signal: AbortSignal) => Promise<void>;
+}
+
+/** How long the listener waits after its first stop in a row; each stop in a row doubles it. */
+const restartMilliseconds = 5000;
+
+/** The longest the listener waits between listens; a listen that lasted longer starts the count again. */
+const restartCapMilliseconds = 10 * 60 * 1000;
+
 /**
- * Hears people on the workspace's channel until the signal aborts; a listen that ends early with a failure is logged once, by its code only, and the worker goes on.
+ * Says how a stopped Slack listener stands, for the engine's check.
+ * @param state The listener's state.
+ * @returns The warning while it is stopped, or undefined.
+ */
+export function repliesWarning(state: ReplyState): string | undefined {
+  if (!state.stopped) return undefined;
+  return `Slack replies stopped (${state.code ?? 'no code'}); listening again on its own`;
+}
+
+/**
+ * Hears people on the workspace's channel until the signal aborts. A listen that ends early, with a failure or a throw, is logged by its code only, marks the listener stopped and is reported once per outage; the listener then waits, 5 seconds doubling up to 10 minutes, and listens again, and a listen that lasted longer than 10 minutes starts the wait again at 5 seconds.
  * @param channel The channel, or undefined when none listens.
  * @param handler What each event is handed to.
  * @param signal Stops listening.
- * @param logger Where a stop is logged.
+ * @param care Where stops are logged, the state, the outage report and the wait.
  * @returns Once listening ended.
  */
 export async function hearReplies(
   channel: Channel | undefined,
   handler: (event: ChannelEvent) => Promise<ChannelOutcome>,
   signal: AbortSignal,
-  logger: Logger,
+  care: ReplyCare,
 ): Promise<void> {
   if (channel === undefined) return;
-  logger.log('info', 'slack replies on', {});
-  const heard = await fromPromise(
-    () => channel.listen(handler, signal),
-    () => undefined,
-  );
-  if (!heard.ok) logger.log('error', 'slack replies stopped', {});
-  else if (!heard.value.ok)
-    logger.log('error', 'slack replies stopped', { code: heard.value.error.code });
+  const { logger, state } = care;
+  let stops = 0;
+  while (!signal.aborted) {
+    logger.log('info', 'slack replies on', {});
+    state.stopped = false;
+    const began = Date.now();
+    const heard = await fromPromise(
+      () => channel.listen(handler, signal),
+      () => undefined,
+    );
+    if (signal.aborted) return;
+    const code = heard.ok && !heard.value.ok ? heard.value.error.code : undefined;
+    stops = Date.now() - began > restartCapMilliseconds ? 1 : stops + 1;
+    const wait = Math.min(restartCapMilliseconds, restartMilliseconds * 2 ** (stops - 1));
+    state.stopped = true;
+    state.code = code;
+    logger.log('error', 'slack replies stopped', {
+      ...(code === undefined ? {} : { code }),
+      retrySeconds: wait / 1000,
+    });
+    if (stops === 1) await care.unwell(code);
+    await care.pause(wait, signal);
+  }
 }
 
 /**
- * Starts hearing replies on the workspace's channel, answering through the web answer route and filing asks with the sources' filing.
- * @param sources The channel, or undefined when none listens, and the filing asks go to.
- * @param options The database, the release, `[access]` and the logger.
+ * Starts hearing replies on the workspace's channel, answering through the web answer route and starting asks as chat answers.
+ * @param sources The channel, or undefined when none listens.
+ * @param options The database, the release, `[access]`, the `[limits] chat_answer_usd` cap of one answer, and the logger.
  * @param signal Stops listening; the worker aborts it on stop.
- * @returns Once listening ended.
+ * @returns The listening, which settles once it ended, and the listener's state, which the engine's check reads.
  */
 export function startReplies(
-  sources: { readonly channel: Channel | undefined; readonly file: AskDependencies['file'] },
+  sources: { readonly channel: Channel | undefined },
   options: {
     readonly database: Database;
     readonly release: string;
     readonly access: AccessSection;
+    readonly chatAnswerUsd: number | undefined;
     readonly logger: Logger;
   },
   signal: AbortSignal,
-): Promise<void> {
-  const { channel, file } = sources;
-  const { database, release, access, logger } = options;
+): { readonly heard: Promise<void>; readonly state: ReplyState } {
+  const { channel } = sources;
+  const { database, release, access, chatAnswerUsd, logger } = options;
+  const state: ReplyState = { stopped: false, code: undefined };
   const answer = createQuestionsAnswer({ database, release });
+  const ask = createChatAsk({ database, release, chatAnswerUsd });
   const reply = async (thread: string, text: string): Promise<void> => {
     const sent = await channel?.reply(thread, text, signal);
     if (sent?.ok === false) logger.log('warn', 'chat reply not posted', { code: sent.error.code });
   };
-  const asks = { mayAsk: (email: string) => mayAsk(access, email), file, reply, logger };
+  const asks = { mayAsk: (email: string) => mayAsk(access, email), reply, logger };
   const memberOf = membersOf(database);
-  const handler = replyHandler({ access, memberOf, answer, asks, logger }, signal);
-  return hearReplies(channel, handler, signal, logger);
+  const handler = replyHandler({ access, memberOf, answer, ask, asks, logger }, signal);
+  const pause = async (milliseconds: number, stop: AbortSignal): Promise<void> => {
+    const slept = await fromPromise(
+      () => sleep(milliseconds, undefined, { signal: stop }),
+      () => undefined,
+    );
+    if (!slept.ok) return;
+  };
+  const unwell = (code: string | undefined) => reportStop(database, release, code, logger);
+  return { heard: hearReplies(channel, handler, signal, { logger, state, unwell, pause }), state };
+}
+
+/**
+ * Queues one health notice that the worker stopped hearing Slack, so a person learns of it by email even while Slack is down; each outage calls it once, under its own dedupe key, and a failure to queue it is only logged.
+ * @param database The worker's database.
+ * @param release The release, which the notice names.
+ * @param code The code the listener stopped with, if any.
+ * @param logger Where a failure is logged.
+ * @returns Once queued or logged.
+ */
+export async function reportStop(
+  database: Database,
+  release: string,
+  code: string | undefined,
+  logger: Logger,
+): Promise<void> {
+  const summary = `A worker of EDGAR ${release} stopped hearing Slack${code === undefined ? '' : ` (${code})`}, so answers and asks in Slack wait. It listens again on its own, waiting up to 10 minutes between tries.`;
+  const dedupeKey = `health:replies:${release}:${crypto.randomUUID()}`;
+  const queued = await transaction(database, async (open) =>
+    ok(await enqueueHealth(open, { runId: null, dedupeKey, state: 'unhealthy', summary })),
+  );
+  if (!queued.ok) logger.log('warn', 'health notice not queued', { code: queued.error.code });
 }
 
 /**

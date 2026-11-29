@@ -30,6 +30,7 @@ import {
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { errors } from '../error';
+import { enqueueAsk } from '../process/asks';
 import { repositoryNameOf } from '../process/sessions';
 
 /** What a run's records are read from: the database, the loaded workspace's projects, and the mounted forges by mount id. */
@@ -308,16 +309,26 @@ export function paceOf(): CardPorts['pace'] {
 /** What a run's stored input says of its card: its link. */
 const RunCard = z.object({ item: z.object({ url: z.string() }) });
 
+/** The pull request a run opened, by its plan's title and its link, as its newest step that holds one stored it. */
+const RunPull = z.strictObject({ title: z.string(), url: z.string() });
+
 /**
- * Builds the port that lists the other open cards of the run's project that Edgar has card runs for, newest first, at most 50, in the step's own transaction: each card with an unfinished run, which a card closed upstream would have cancelled, by its run's title and the link its run input carries.
+ * Builds the port that lists the other open cards of the run's project that Edgar has card runs for, newest first, at most 50, in the step's own transaction: each card with an unfinished run, which a card closed upstream would have cancelled, by its run's title and the link its run input carries, with the pull request that run opened, if any.
  * shortcut: a card whose runs all ended is left out though it may still be open; read the tracker when triage needs those too.
  * @returns The port.
  */
 export function othersOf(): CardPorts['others'] {
   return async (context) => {
-    const latest = await sql<{ readonly title: string; readonly input: unknown }>`
-      SELECT title, input FROM (
-        SELECT DISTINCT ON (r.ticket) r.title, r.input, r.created_at
+    const latest = await sql<{
+      readonly title: string;
+      readonly input: unknown;
+      readonly pull: unknown;
+    }>`
+      SELECT title, input, pull FROM (
+        SELECT DISTINCT ON (r.ticket) r.title, r.input, r.created_at,
+          (SELECT jsonb_build_object('title', s.output->'plan'->>'title', 'url', s.output->'pull'->>'url')
+            FROM steps s WHERE s.run_id = r.id AND s.output->'pull'->>'url' IS NOT NULL
+            ORDER BY s.seq DESC, s.iteration DESC LIMIT 1) AS pull
         FROM runs r JOIN runs own ON own.id = ${context.runId}
         WHERE r.project_id = own.project_id AND r.workflow = ${cardWorkflow}
           AND r.ticket IS NOT NULL AND r.ticket IS DISTINCT FROM own.ticket
@@ -326,7 +337,11 @@ export function othersOf(): CardPorts['others'] {
       ) open ORDER BY created_at DESC LIMIT 50`.execute(context.transaction);
     return latest.rows.flatMap((row) => {
       const card = RunCard.safeParse(row.input);
-      return card.success ? [{ title: row.title, url: card.data.item.url }] : [];
+      if (!card.success) return [];
+      const pull = RunPull.safeParse(row.pull);
+      return [
+        { title: row.title, url: card.data.item.url, ...(pull.success ? { pull: pull.data } : {}) },
+      ];
     });
   };
 }
@@ -344,7 +359,7 @@ export function askOf(): CardPorts['ask'] {
         wait_step: question.waitStep,
         prompt: question.prompt,
         options: jsonb(question.options.map(({ optionId, label }) => ({ optionId, label }))),
-        recommendation: null,
+        recommendation: question.recommendation ?? null,
       })
       .execute();
   };
@@ -408,11 +423,14 @@ const chatMount = 'ui';
 /**
  * Builds the port that owes a reply in a comment's thread, in the step's own transaction: one comment on the comment's own item and mount, under the comment it answers; a key owed again keeps one comment with the newer text.
  * @returns The port.
- * A chat message owes nothing: Chat reads the answer from the run.
+ * A chat message owes nothing, as Chat reads the answer from the run, except an ask heard on a chat channel, whose answer is owed there.
  */
 export function commentOf(): ThreadPorts['comment'] {
   return async (context, reply) => {
-    if (reply.item.mount === chatMount) return;
+    if (reply.item.mount === chatMount) {
+      await enqueueAsk(context.transaction, context.runId, reply);
+      return;
+    }
     await owe(context.transaction, {
       extension: reply.item.mount,
       target: reply.item.upstreamId,

@@ -306,8 +306,12 @@ describe('beat', () => {
     const logger = createLogger((line) => {
       lines.push(line);
     });
-    await beat(current().database, { workerId: healthy, lagging: () => [] }, logger);
-    await beat(current().database, { workerId: lagging, lagging: () => ['claim'] }, logger);
+    expect(await beat(current().database, { workerId: healthy, lagging: () => [] }, logger)).toBe(
+      true,
+    );
+    expect(
+      await beat(current().database, { workerId: lagging, lagging: () => ['claim'] }, logger),
+    ).toBe(false);
     expect((await heartbeatOf(healthy)).getTime()).toBeGreaterThan(past.getTime());
     expect(await heartbeatOf(lagging)).toEqual(past);
     expect(
@@ -324,13 +328,14 @@ describe('beat', () => {
       transformResult: async (args) => args.result,
     });
     const lines: string[] = [];
-    await beat(
+    const stamped = await beat(
       broken,
       { workerId: worker, lagging: () => [] },
       createLogger((line) => {
         lines.push(line);
       }),
     );
+    expect(stamped).toBe(false);
     const logged = lines.map((line) =>
       z.object({ message: z.string(), code: z.string().optional() }).parse(JSON.parse(line)),
     );
@@ -342,7 +347,7 @@ describe('beat', () => {
 });
 
 describe('startDaemonEngine', () => {
-  test('migrates, syncs the projects and their feeds, starts healthy and stops, and tells people once per release that a worker started and stopped', async () => {
+  test('migrates, syncs the projects and their feeds, starts healthy and stops, and tells people once per deploy that a worker started and stopped, again when the same release restarts later', async () => {
     await seedProject('fed');
     const root = mkdtempSync(join(tmpdir(), 'edgar-workspace-'));
     const fed = ProjectFile.parse({
@@ -377,7 +382,8 @@ describe('startDaemonEngine', () => {
       EDGAR_DATABASE_URL: current().url,
       EDGAR_APPLICATION_DATABASE_URL: application.toString(),
     };
-    const context = { logger, fatal, load: async () => ok([]) };
+    let clock = new Date('2099-01-02T10:03:00Z');
+    const context = { logger, fatal, load: async () => ok([]), now: () => clock };
     const started = await startDaemonEngine(workspace, environment, release, context);
     if (!started.ok) throw new Error('the engine did not start', { cause: started.error });
     const check = started.value.check();
@@ -385,6 +391,10 @@ describe('startDaemonEngine', () => {
     const again = await startDaemonEngine(workspace, environment, release, context);
     if (!again.ok) throw new Error('the engine did not start again', { cause: again.error });
     await again.value.stop();
+    clock = new Date('2099-01-02T10:20:00Z');
+    const later = await startDaemonEngine(workspace, environment, release, context);
+    if (!later.ok) throw new Error('the engine did not start later', { cause: later.error });
+    await later.value.stop();
     rmSync(root, { recursive: true, force: true });
     const warned = lines.find((line) => line.includes('"message":"feeders not polled"'));
     expect(warned).toContain('"level":"warn"');
@@ -425,7 +435,7 @@ describe('startDaemonEngine', () => {
     expect(health).toEqual([
       {
         subscriber: 'notifier',
-        dedupe_key: `health:started:${release}`,
+        dedupe_key: `health:started:${release}:2099-01-02T10:00`,
         run_id: null,
         payload: {
           kind: 'health',
@@ -435,7 +445,27 @@ describe('startDaemonEngine', () => {
       },
       {
         subscriber: 'notifier',
-        dedupe_key: `health:stopped:${release}`,
+        dedupe_key: `health:stopped:${release}:2099-01-02T10:00`,
+        run_id: null,
+        payload: {
+          kind: 'health',
+          state: 'stopped',
+          summary: `A worker of EDGAR ${release} is stopping, as it does for a deploy or a restart.`,
+        },
+      },
+      {
+        subscriber: 'notifier',
+        dedupe_key: `health:started:${release}:2099-01-02T10:15`,
+        run_id: null,
+        payload: {
+          kind: 'health',
+          state: 'started',
+          summary: `EDGAR ${release} started. This deployment runs 1 worker process.`,
+        },
+      },
+      {
+        subscriber: 'notifier',
+        dedupe_key: `health:stopped:${release}:2099-01-02T10:15`,
         run_id: null,
         payload: {
           kind: 'health',

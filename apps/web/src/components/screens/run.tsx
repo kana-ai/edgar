@@ -20,16 +20,24 @@ import {
 import { decideApproval } from '#web/library/actions/runs/decide';
 import { retryRun } from '#web/library/actions/runs/retry';
 import { stopRun } from '#web/library/actions/runs/stop';
-import { allTurns, readFrom, readPages, type TurnsRead, withPage } from '#web/library/rules/run';
+import {
+  allTurns,
+  readFrom,
+  readOnly,
+  readPages,
+  type TurnsRead,
+  withPage,
+} from '#web/library/rules/run';
 import type { FileLines, RunLoad, TurnsPage } from '#web/library/services/run';
 import { copyText, useScreenNav } from '#web/components/shell/navigation';
 import { useShell } from '#web/components/shell/provider';
 import { say } from '#web/components/shell/toasts';
 
-/** The run page's data, the run id from the address, the count on Home, and the server actions that load more in place, which the loading page has none of. */
+/** The run page's data, the run id from the address, the count on Home, whether the person only views, and the server actions that load more in place, which the loading page has none of. */
 export type RunViewProps = Extract<RunLoad, { kind: 'page' }> & {
   readonly runId: string;
   readonly waitingCount: number;
+  readonly viewer: boolean;
   readonly turnsAfter?: ((runId: string, cursor: string) => Promise<TurnsPage>) | undefined;
   readonly linesOf?: ((runId: string, path: string) => Promise<FileLines>) | undefined;
 };
@@ -171,7 +179,7 @@ function Side({
     setOpen(false);
   };
   const { approval, history } = props;
-  if (approval !== undefined) {
+  if (approval !== undefined && !props.viewer) {
     return (
       <ApprovalPanel
         gate={approval.gate}
@@ -235,7 +243,7 @@ function stepOpener(replace: (href: string) => void, page: RunPage | undefined) 
 
 /**
  * The run page wired to the router and the run actions; each refusal shows the server's sentence.
- * shortcut: Resume and step actions do nothing until the API offers them.
+ * A viewer gets Share alone and no approval panel, since the server refuses them every other action. Resume is never offered: Retry covers a parked run.
  * @param props The run page's data.
  * @returns The Run screen.
  */
@@ -246,8 +254,11 @@ export function RunView(props: RunViewProps) {
   const [sideOpen, setSideOpen] = useState(true);
   const { runId, version } = props;
   const later = useLater(props);
-  const page =
-    later.run.state === 'loaded' && later.run.result.ok ? later.run.result.value : undefined;
+  const run =
+    props.viewer && later.run.state === 'loaded' && later.run.result.ok
+      ? { ...later.run, result: { ok: true as const, value: readOnly(later.run.result.value) } }
+      : later.run;
+  const page = run.state === 'loaded' && run.result.ok ? run.result.value : undefined;
   const retry = retrier(runId, version, (href) => {
     router.push(href);
   });
@@ -256,7 +267,7 @@ export function RunView(props: RunViewProps) {
       nav={nav}
       accountName={accountName}
       waitingCount={props.waitingCount}
-      run={later.run}
+      run={run}
       moreTurns={later.moreTurns}
       onOpenFile={later.openFile}
       initialStep={
@@ -268,7 +279,8 @@ export function RunView(props: RunViewProps) {
         router.replace(href, { scroll: false });
       }, page)}
       side={
-        sideOpen && (props.approval !== undefined || props.history !== undefined) ? (
+        sideOpen &&
+        ((props.approval !== undefined && !props.viewer) || props.history !== undefined) ? (
           <Side props={props} onClose={setSideOpen} />
         ) : undefined
       }

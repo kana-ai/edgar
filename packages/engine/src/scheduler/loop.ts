@@ -45,6 +45,8 @@ export interface EngineOptions {
   readonly agents?: AgentPort;
   /** At most so many runs of a workflow held at once before a stage, such as card runs in triage. */
   readonly cap?: StageCap;
+  /** Whether this worker has room to start runs, such as free disk; without it, it always has. */
+  readonly room?: () => boolean;
 }
 
 /** A running engine: its worker, the passes that have not succeeded lately, and the promise that settles once it stopped. */
@@ -131,7 +133,7 @@ async function every(
 }
 
 /**
- * Claims runs into free slots and holds each one; waits for a notification, a holder letting go, or the fallback timer only when nothing was claimed or every slot is taken.
+ * Claims runs into free slots and holds each one, none while the worker has no room; waits for a notification, a holder letting go, or the fallback timer only when nothing was claimed or every slot is taken.
  * @param options The engine options and the last successes.
  * @param worker This process's worker.
  * @param waker The wake listener.
@@ -155,7 +157,7 @@ async function claimLoop(
   };
   const rotation: { after: ProjectId | null } = { after: null };
   while (!options.signal.aborted) {
-    const free = options.slots - active.size;
+    const free = (options.room?.() ?? true) ? options.slots - active.size : 0;
     const claimed = await transaction(options.database, async (open) =>
       ok(
         free > 0

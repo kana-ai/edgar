@@ -104,6 +104,7 @@ export interface World {
   heads: Map<string, string>;
   onMain: Set<string>;
   open: PullRequest | undefined;
+  privateRepository: boolean;
   drift:
     | {
         readonly from: string;
@@ -135,7 +136,8 @@ export interface World {
   readonly started: { readonly project: string; readonly input: RunInput }[];
   partPulls: PartPull[];
   readonly evidence: Map<string, EvidenceProvider>;
-  keep: Result<undefined, Problem>;
+  keep: Result<Readonly<Record<string, string>>, Problem>;
+  publicAddress: string | null;
   readonly kept: { readonly mount: string; readonly names: readonly string[] }[];
   now: Date;
 }
@@ -180,6 +182,8 @@ export function world(): World {
       bounce: JSON.stringify({
         upheld: [],
         dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
+        risk: 'low',
+        riskReason: 'Only the click handler changes',
       }),
       fix: JSON.stringify({ changed: 'Ignored the second submit.' }),
       'ci-fix': JSON.stringify({ changed: 'Removed the unused variable.' }),
@@ -221,6 +225,7 @@ export function world(): World {
     heads: new Map([['main', base]]),
     onMain: new Set(),
     open: undefined,
+    privateRepository: false,
     drift: undefined,
     stored: new Map(),
     effects: {},
@@ -254,7 +259,8 @@ export function world(): World {
     started: [],
     partPulls: [],
     evidence: new Map(),
-    keep: ok(undefined),
+    keep: ok({}),
+    publicAddress: null,
     kept: [],
     now: new Date('2026-01-02T03:04:05Z'),
   };
@@ -311,6 +317,7 @@ function forge(state: World): Forge {
         headSha: made,
         draft: true,
         state: 'open',
+        private: state.privateRepository,
       } as const;
       state.open = opened;
       return logged(state, 'forge:openDraft', opened);
@@ -412,6 +419,7 @@ export function ports(state: World): CardPorts {
       state.kept.push({ mount, names: files.map((entry) => entry.name) });
       return state.keep;
     },
+    publicAddress: state.publicAddress,
     now: () => state.now,
   };
 }

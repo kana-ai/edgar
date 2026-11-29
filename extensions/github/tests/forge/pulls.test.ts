@@ -79,6 +79,28 @@ describe('pull', () => {
     });
   });
 
+  test('reads whether the base repository is private, and leaves it out when GitHub does not say', async () => {
+    const found = await captured('forge/pulls/open');
+    const body = z.record(z.string(), z.unknown()).parse(found.body);
+    const based = (shown: boolean) => ({
+      ...body,
+      base: { ref: 'main', repo: { full_name: 'octo/example', private: shown } },
+    });
+    const hidden = contextWith([answer(200, based(true))]).context;
+    const shown = contextWith([answer(200, based(false))]).context;
+    const silent = contextWith([await fixture('forge/pulls/open')]).context;
+    expect(await pull(hidden, 'octo/example', 43, signal)).toMatchObject({
+      ok: true,
+      value: { private: true },
+    });
+    expect(await pull(shown, 'octo/example', 43, signal)).toMatchObject({
+      ok: true,
+      value: { private: false },
+    });
+    const read = await pull(silent, 'octo/example', 43, signal);
+    expect(read.ok && 'private' in read.value).toBe(false);
+  });
+
   test('maps a missing pull request to a permanent not found', async () => {
     const { context } = contextWith([await fixture('errors/missing')]);
     expect(await pull(context, 'octo/example', 9, signal)).toMatchObject({

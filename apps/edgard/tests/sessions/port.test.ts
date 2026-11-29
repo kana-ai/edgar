@@ -37,7 +37,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { errors } from '../../src/error';
 import type { HostEffects } from '../../src/sessions/host';
-import { createAgentPort, modelOf, type PortDependencies } from '../../src/sessions/port';
+import { createAgentPort, type PortDependencies } from '../../src/sessions/port';
 import { startModelProxy } from '../../src/sessions/proxy';
 
 const runId = runIdSchema.parse('0b9f3c1e-7a4d-4c2b-9e8f-1a2b3c4d5e6f');
@@ -360,11 +360,12 @@ function portWith(
           repository: { name: 'example', url: 'https://example.com/octo/example.git' },
           base,
           project: 'example',
-          checks: ['bun test'],
+          checks: [{ run: 'bun test' }, { run: 'npm test', cwd: 'web' }],
           stages: {},
         }),
       ),
     wait: () => new Promise<void>(() => undefined),
+    now: () => Date.parse('2026-11-30T00:00:00Z'),
     listen: (options) => {
       trace.guards.push(options);
       return ok({
@@ -561,7 +562,7 @@ describe('createAgentPort open', () => {
     const opened = await sessions.port.open(requestFor('coder'), signal);
     expect(trace.guards[0]?.checks).toEqual({
       folder: `/srv/slots/${runId}`,
-      commands: ['bun test'],
+      commands: [{ run: 'bun test' }, { run: 'npm test', cwd: 'web' }],
     });
     trace.guards[0]?.record(
       { type: 'tool.decided', callId: 'call-1', decision: 'deny', clearedBy: 'policy' },
@@ -605,6 +606,21 @@ describe('createAgentPort open', () => {
         await Array.fromAsync(opened.value.handle.turn({ message: 'go', context: '' }, signal));
     }
     expect(asked).toEqual([90 * 60_000, 30 * 60_000, 240 * 60_000, 30 * 60_000]);
+  });
+
+  test("watches a turn only until the run's deadline when it comes before the stage's timeout", async () => {
+    const asked: number[] = [];
+    const { sessions } = portWith(() => ({
+      wait: (milliseconds) => {
+        asked.push(milliseconds);
+        return new Promise<void>(() => undefined);
+      },
+    }));
+    const deadline = new Date('2026-11-30T00:20:00Z');
+    const opened = await sessions.port.open({ ...requestFor('coder'), deadline }, signal);
+    if (opened.ok)
+      await Array.fromAsync(opened.value.handle.turn({ message: 'go', context: '' }, signal));
+    expect(asked).toEqual([20 * 60_000, 30 * 60_000]);
   });
 
   test('copies no skill for an agent that names none', async () => {
@@ -1087,20 +1103,5 @@ describe('the checkout of the commit a problem was seen on', () => {
     const warned = trace.lines.find((line) => line.includes('"level":"warn"')) ?? '';
     expect(warned).toContain('"code":"error_seen_commit_unknown"');
     expect(warned).toContain(`"run":"${runId}"`);
-  });
-});
-
-describe('modelOf', () => {
-  test('turns the opus, sonnet, fable and haiku aliases into the ids the CLI sends, and keeps any other model as it is', () => {
-    expect(['opus', 'sonnet', 'fable', 'haiku', 'claude-opus-5-5', 'gpt-5.5'].map(modelOf)).toEqual(
-      [
-        'claude-opus-5-5',
-        'claude-sonnet-5-5',
-        'claude-fable-5-2',
-        'claude-haiku-5-5',
-        'claude-opus-5-5',
-        'gpt-5.5',
-      ],
-    );
   });
 });

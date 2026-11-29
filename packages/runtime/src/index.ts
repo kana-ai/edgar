@@ -6,6 +6,7 @@ export {
   shellTools,
   startGuard,
   type Asker,
+  type DeclaredCheck,
   type DeclaredChecks,
   type GuardOptions,
   type GuardServer,
@@ -72,6 +73,7 @@ export {
   resumeUnsupported,
   runtimeFailure,
   sandboxRefused,
+  stepTimedOut,
   vendorExcerpt,
   versionUnsupported,
   type ClassifiedCode,
@@ -84,6 +86,7 @@ export {
   inputSha256,
   launchTurn,
   processTurn,
+  readCommand,
   removeSlot,
   spawnProcess,
   splitLines,
@@ -198,6 +201,9 @@ export {
 } from './sandbox/environment';
 export {
   agentUser,
+  defaultSessionPath,
+  launcher,
+  readOnlyPaths,
   sessionSlice,
   sessionUnit,
   unitPrefix,

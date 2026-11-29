@@ -1,5 +1,22 @@
 import { describe, expect, test } from 'bun:test';
-import { countLines, groupChecks } from '#ui/screens/settings/sections/check-groups';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { CheckGroups, countLines, groupChecks } from '#ui/screens/settings/sections/check-groups';
+
+describe('CheckGroups', () => {
+  test('a check with many lines pages them with the same pager as every list', () => {
+    const lines = Array.from({ length: 25 }, (_unused, index) => ({
+      name: `project-${index + 1} has no [[checks]]`,
+      state: 'wait' as const,
+      group: 'projects',
+    }));
+    render(<CheckGroups checks={lines} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Show 25, Projects' }));
+    expect(screen.getByText('1–20 of 25 lines')).toBeInTheDocument();
+    expect(screen.queryByText('project-21 has no [[checks]]')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(screen.getByText('project-21 has no [[checks]]')).toBeInTheDocument();
+  });
+});
 
 describe('groupChecks', () => {
   test('gives one group per check, in first-seen order, under its worst state', () => {
