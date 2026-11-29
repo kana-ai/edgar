@@ -11,6 +11,7 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 
 - One change can now span several repositories, as earlier versions did. The plan may name up to 3 other projects of the workspace as parts; each part gets its own run on the same card, with its own checkout, checks, review and pull request, and every pull request links the others. See [one change across repositories](docs/concepts/workflows.md#one-change-across-repositories).
 - A card now shows who it waits on and which stage runs, as earlier versions did: `edgar:working`, `edgar:needs-human` or `edgar:waiting`, and one `edgar:stage:<step>` label while an agent or a long check runs. EDGAR changes only its own labels, also on a card it feeds from, and creates one the team lacks. See [configuration](docs/reference/configuration.md).
+- A preset file can now set a project's `bug_labels`, `private`, `sign_off`, `[projects.stages.<step>]` timeouts and `[projects.approvals]`, and `edgar init --preset` writes them into the project's edgar.toml. Before, a preset refused these keys, so a workspace made from a preset could not use them. See [preset files](docs/reference/cli.md#preset-files).
 
 ### Fixed
 

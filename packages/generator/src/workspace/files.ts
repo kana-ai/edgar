@@ -129,7 +129,7 @@ function tableOf(header: string, entry: Readonly<Record<string, TomlValue | unde
 }
 
 /**
- * Writes a project's `edgar.toml`, with its log investigations and releases when the preset sets them.
+ * Writes a project's `edgar.toml`, with its log investigations, releases, stage timeouts and added approvals when the preset sets them.
  * @param project The project.
  * @returns The file's text.
  */
@@ -141,6 +141,8 @@ function projectToml(project: PresetProject): string {
     ...(repository.branch === undefined ? [] : [`branch = ${toml(repository.branch)}`]),
     ...(repository.ci === false ? ['ci = false'] : []),
     ...(repository.labels === undefined ? [] : [`labels = ${valueOf(repository.labels)}`]),
+    ...(repository.private === true ? ['private = true'] : []),
+    ...(repository.sign_off === true ? ['sign_off = true'] : []),
   ]);
   const feeders = (project.feeders ?? []).flatMap((feeder) => tableOf('feeders', feeder));
   const setup = (project.setup ?? []).flatMap((step) => tableOf('setup', step));
@@ -150,18 +152,29 @@ function projectToml(project: PresetProject): string {
     project.releases === undefined
       ? []
       : ['', ...sectionOf('releases', project.releases).slice(0, -1)];
+  const stages = Object.entries(project.stages ?? {}).flatMap(([step, stage]) => [
+    '',
+    ...sectionOf(`stages.${step}`, stage).slice(0, -1),
+  ]);
+  const approvals =
+    project.approvals === undefined
+      ? []
+      : ['', ...sectionOf('approvals', project.approvals).slice(0, -1)];
   const aliases = project.routing?.aliases ?? [];
   return [
     '[project]',
     `name = ${toml(project.name)}`,
     ...(project.protected === undefined ? [] : [`protected = ${valueOf(project.protected)}`]),
     ...(project.analyze === true ? ['analyze = true'] : []),
+    ...(project.bug_labels === undefined ? [] : [`bug_labels = ${valueOf(project.bug_labels)}`]),
     ...repositories,
     ...feeders,
     ...setup,
     ...checks,
     ...investigate,
     ...releases,
+    ...stages,
+    ...approvals,
     ...(aliases.length === 0 ? [] : ['', '[routing]', `aliases = ${valueOf(aliases)}`]),
     '',
   ].join('\n');

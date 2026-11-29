@@ -1,18 +1,21 @@
 import type { AccessSection, ProjectFile, WorkspaceFile } from '@edgar/configuration';
 
-/** A repository a project works on; without a branch it uses the default branch, without ci it has CI, and its labels go on every pull request opened there. */
+/** A repository a project works on; without a branch it uses the default branch, without ci it has CI, its labels go on every pull request opened there, private lets those pull requests link the card, and sign_off signs each commit off. */
 export interface PresetRepository {
   readonly url: string;
   readonly branch?: string;
   readonly ci?: boolean;
   readonly labels?: readonly string[];
+  readonly private?: boolean;
+  readonly sign_off?: boolean;
 }
 
-/** A project `edgar init` writes, with the protected paths, analysis checkout, feeders, setup steps, checks, routing aliases, log investigations and releases its edgar.toml carries; none unless set. */
+/** A project `edgar init` writes, with the protected paths, analysis checkout, bug labels, feeders, setup steps, checks, routing aliases, log investigations, releases, stage timeouts and added approvals its edgar.toml carries; none unless set. */
 export interface PresetProject {
   readonly name: string;
   readonly protected?: readonly string[];
   readonly analyze?: boolean;
+  readonly bug_labels?: readonly string[];
   readonly repositories: readonly PresetRepository[];
   readonly feeders?: ProjectFile['feeders'];
   readonly setup?: ProjectFile['setup'];
@@ -20,6 +23,8 @@ export interface PresetProject {
   readonly routing?: ProjectFile['routing'];
   readonly investigate?: ProjectFile['investigate'];
   readonly releases?: NonNullable<ProjectFile['releases']>;
+  readonly stages?: ProjectFile['stages'];
+  readonly approvals?: ProjectFile['approvals'];
 }
 
 /** An extension `edgar init` mounts: its mount id, the import and call written into edgar.config.ts, and the variables it reads after its map; a workspace's own extension lists only the variables its map renames. */
