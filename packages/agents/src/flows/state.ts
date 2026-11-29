@@ -127,13 +127,25 @@ const RoundFacts = z.strictObject({
 /** A refusal the implementer can act on: the problem's code and its sentence. */
 const Failure = z.strictObject({ code: z.string().min(1), message: z.string() });
 
-/** After the run's checkout was made at its base commit, with the loops' history: the implementer's refusals and the review rounds. */
+/** The commit message and the notes for the pull request the implementer's last reply gave; a state stored before they existed reads as none. */
+const work = z
+  .strictObject({
+    commitMessage: z.string().min(1).max(72).nullable(),
+    notes: z.string().min(1).max(2000).nullable(),
+  })
+  .default({ commitMessage: null, notes: null });
+
+/** No commit message and no notes yet. */
+export const noWork = { commitMessage: null, notes: null } as const;
+
+/** After the run's checkout was made at its base commit, with the loops' history: the implementer's refusals and the review rounds, and what its last reply said for the commit and the pull request. */
 export const Slotted = Planned.extend({
   slot: slotFacts,
   failures: z.array(Failure),
   rounds: z.array(RoundFacts),
   asked,
   instructions,
+  work,
 });
 
 /** After the implementer named the test it added, or none. */

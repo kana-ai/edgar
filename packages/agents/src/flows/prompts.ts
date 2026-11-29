@@ -158,7 +158,7 @@ export function implementPrompt(state: z.infer<typeof Slotted>): string {
         ]),
     ...instructed(state),
     voice,
-    'Reply with one JSON object: {"test": {"name": string, "run": shell command} | null}, naming the new test. If the plan is wrong and cannot be implemented as it stands, change nothing and reply {"replan": string} with the reason instead.',
+    'Reply with one JSON object: {"test": {"name": string, "run": shell command} | null, "notDone": [string], "commitMessage": string, "notes": string}, naming the new test. "notDone" lists each part of the plan you did not finish, or is []; anything listed sends the work back to you. "commitMessage" is one line of at most 72 characters for the commit, and "notes" what a reviewer of the pull request should know; leave either out when you have nothing to say. If the plan is wrong and cannot be implemented as it stands, change nothing and reply {"replan": string} with the reason instead.',
     card(state),
   ].join('\n\n');
 }

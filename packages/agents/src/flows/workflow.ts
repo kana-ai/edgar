@@ -288,9 +288,9 @@ function implementSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
     carry(
       'implemented',
       3,
-      z.union([Implemented, Triaged, Halt, Slotted]),
+      z.union([Implemented, Triaged, Halt, Slotted, Refused]),
       (context, reply) => implemented(ports, context, reply),
-      ['plan', 'ended', 'implement'],
+      ['plan', 'ended', 'implement', 'checked'],
     ),
     idempotent(
       'base',

@@ -251,6 +251,11 @@ export const errors = {
     description: 'These checks did not pass: #{checks}.',
     fix: 'Fix the change so every check passes.',
   },
+  error_work_unfinished: {
+    kind: 'invalid',
+    description: 'The implementer left part of the plan undone: #{items}.',
+    fix: 'Finish what is listed, or say in a replan why the plan cannot be done as written.',
+  },
   error_check_command_missing: {
     kind: 'invalid',
     description: 'The check #{check} could not start: the program it runs was not found.',
