@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@edgar/core": "workspace:*",
+    "@edgar/extension-github": "workspace:*",
     "zod": "catalog:"
   },
   "devDependencies": {

@@ -81,17 +81,19 @@ function signInIssues(
   }
 }
 
+/** The GitHub App's variables, each optional: its id, its installation id and its private key, which becomes a secret. */
+export const githubAppVariables = z.object({
+  GITHUB_APP_ID: z.string().regex(numericId, 'use the App id, a number').optional(),
+  GITHUB_APP_INSTALLATION_ID: z
+    .string()
+    .regex(numericId, 'use the installation id, a number')
+    .optional(),
+  GITHUB_APP_PRIVATE_KEY: privateKey.optional(),
+});
+
 /** A github mount's variables: GITHUB_TOKEN, or the GitHub App's id, installation id and private key. */
-export const githubVariables = z
-  .object({
-    GITHUB_TOKEN: z.string().max(500).pipe(secret).optional(),
-    GITHUB_APP_ID: z.string().regex(numericId, 'use the App id, a number').optional(),
-    GITHUB_APP_INSTALLATION_ID: z
-      .string()
-      .regex(numericId, 'use the installation id, a number')
-      .optional(),
-    GITHUB_APP_PRIVATE_KEY: privateKey.optional(),
-  })
+export const githubVariables = githubAppVariables
+  .extend({ GITHUB_TOKEN: z.string().max(500).pipe(secret).optional() })
   .superRefine(signInIssues);
 
 /** A github mount's parsed variables. */

@@ -31,15 +31,20 @@ vanta({
 - `defaultProject`: the project a test falls back to when no label or text routes it. Defaults to none.
 - `internalRepositories`: repositories, as `owner/name`, whose resources are left out; a test that fails only on them is not raised. At most 50. Defaults to none.
 - `upstream`: when true, a team member's word deactivates the failing resources of the test a run came from. Defaults to false.
-- `internalPulls`: `{ tests, reason }`, at most 50 Vanta test ids and a reason of at most 300 characters. The pull requests those tests fail on that were merged without an approval in one of `internalRepositories`, and nowhere else, are deactivated in Vanta with the reason. Needs `upstream: true`, `internalRepositories` and `GITHUB_TOKEN`. Defaults to none.
+- `internalPulls`: `{ tests, reason }`, at most 50 Vanta test ids and a reason of at most 300 characters. The pull requests those tests fail on that were merged without an approval in one of `internalRepositories`, and nowhere else, are deactivated in Vanta with the reason. Needs `upstream: true`, `internalRepositories`, and `GITHUB_TOKEN` or the three `GITHUB_APP_` variables. Defaults to none.
 
 ## Variables
 
-| Variable              | Required             | Meaning                                                                             |
-| --------------------- | -------------------- | ----------------------------------------------------------------------------------- |
-| `VANTA_CLIENT_ID`     | yes                  | The id of the API application.                                                      |
-| `VANTA_CLIENT_SECRET` | yes                  | The secret of the API application.                                                  |
-| `GITHUB_TOKEN`        | with `internalPulls` | A GitHub token that reads every repository of the owners of `internalRepositories`. |
+| Variable                     | Required                           | Meaning                                                                             |
+| ---------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------- |
+| `VANTA_CLIENT_ID`            | yes                                | The id of the API application.                                                      |
+| `VANTA_CLIENT_SECRET`        | yes                                | The secret of the API application.                                                  |
+| `GITHUB_TOKEN`               | with `internalPulls`, or the App   | A GitHub token that reads every repository of the owners of `internalRepositories`. |
+| `GITHUB_APP_ID`              | with `internalPulls`, or the token | A GitHub App's id.                                                                  |
+| `GITHUB_APP_INSTALLATION_ID` | with the App                       | Its installation id, on all repositories of the owners.                             |
+| `GITHUB_APP_PRIVATE_KEY`     | with the App                       | One of its private keys, as PEM text.                                               |
+
+Set the token or the three App variables, not both. The App signs in with the github extension's own installation tokens.
 
 A mount can read them under other names, as `{ environment: { VANTA_CLIENT_SECRET: 'COMPLIANCE_VANTA_SECRET' } }`.
 

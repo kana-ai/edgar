@@ -1,7 +1,54 @@
 import { describe, expect, test } from 'bun:test';
+import { generateKeyPairSync } from 'node:crypto';
 import { vanta } from '../src/index';
 
+const vantaVariables = { VANTA_CLIENT_ID: 'client-1', VANTA_CLIENT_SECRET: 'secret-1' };
+
+const { privateKey } = generateKeyPairSync('rsa', {
+  modulusLength: 2048,
+  privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  publicKeyEncoding: { type: 'spki', format: 'pem' },
+});
+
+const app = {
+  GITHUB_APP_ID: '123456',
+  GITHUB_APP_INSTALLATION_ID: '42',
+  GITHUB_APP_PRIVATE_KEY: privateKey.replaceAll('\n', '\\n'),
+};
+
+/**
+ * Lists the paths of the issues a mount's variables get.
+ * @param variables The GitHub variables, beside Vanta's own.
+ * @returns One path per issue, empty when they parse.
+ */
+function issuesOf(variables: Record<string, string>): string[] {
+  const parsed = vanta.definition.environment.safeParse({ ...vantaVariables, ...variables });
+  return parsed.success ? [] : parsed.error.issues.map((issue) => issue.path.join('.'));
+}
+
 describe('vanta', () => {
+  test('signs in to GitHub with no variable, the token, or the three App variables', () => {
+    expect(issuesOf({})).toEqual([]);
+    expect(issuesOf({ GITHUB_TOKEN: 'ghp_token' })).toEqual([]);
+    expect(issuesOf(app)).toEqual([]);
+  });
+
+  test.each([
+    ['the token and the App', { GITHUB_TOKEN: 'ghp_token', ...app }, ['GITHUB_TOKEN']],
+    [
+      'part of the App',
+      { GITHUB_APP_ID: '123456' },
+      ['GITHUB_APP_INSTALLATION_ID', 'GITHUB_APP_PRIVATE_KEY'],
+    ],
+    [
+      'an App key that is not one',
+      { ...app, GITHUB_APP_PRIVATE_KEY: 'not a key' },
+      ['GITHUB_APP_PRIVATE_KEY'],
+    ],
+  ])('refuses %s as the GitHub sign-in', (_case, variables, paths) => {
+    expect(issuesOf(variables)).toEqual(paths);
+  });
+
   test('takes the tests and the reason of internal pull requests with upstream and internal repositories', () => {
     const internalPulls = { tests: ['github-pr-approvals'], reason: 'Internal tooling.' };
     const options = { upstream: true, internalRepositories: ['acme/tools'], internalPulls };

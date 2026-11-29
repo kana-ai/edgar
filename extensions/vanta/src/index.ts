@@ -1,6 +1,7 @@
 import { defineExtension, secret } from '@edgar/core';
+import { githubAppVariables } from '@edgar/extension-github';
 import { z } from 'zod';
-import { githubReader } from './client/github';
+import { githubCredential, githubReader } from './client/github';
 import { session } from './client/token';
 import { vantaFeeder } from './feeder/poll';
 
@@ -26,6 +27,36 @@ const internalPulls = z.strictObject({
   reason: z.string().trim().min(1).max(300),
 });
 
+/** The GitHub App's variable names. */
+const appNames = ['GITHUB_APP_ID', 'GITHUB_APP_INSTALLATION_ID', 'GITHUB_APP_PRIVATE_KEY'] as const;
+
+/**
+ * Adds an issue when a mount signs in to GitHub both ways, with the token and the App, or names only part of the App.
+ * @param variables The parsed variables.
+ * @param context Where the issues go.
+ */
+function githubIssues(
+  variables: { readonly [Name in (typeof appNames)[number] | 'GITHUB_TOKEN']?: unknown },
+  context: z.RefinementCtx,
+): void {
+  const missing = appNames.filter((name) => variables[name] === undefined);
+  if (missing.length === appNames.length) return;
+  if (variables.GITHUB_TOKEN !== undefined) {
+    context.addIssue({
+      code: 'custom',
+      path: ['GITHUB_TOKEN'],
+      message: 'set it or the three GITHUB_APP_ variables, not both',
+    });
+    return;
+  }
+  for (const name of missing)
+    context.addIssue({
+      code: 'custom',
+      path: [name],
+      message: 'set all three GITHUB_APP_ variables',
+    });
+}
+
 /** Vanta: failing compliance tests as work items, with their failing resources, archived when they pass again; each failing resource names the project the test routes to; with upstream set, a person's word deactivates them, and so do internal merges of the listed tests. */
 export const vanta = defineExtension({
   name: 'vanta',
@@ -50,21 +81,25 @@ export const vanta = defineExtension({
       { message: 'internalPulls needs the internalRepositories it names', path: ['internalPulls'] },
     )
     .prefault({}),
-  environment: z.object({
-    VANTA_CLIENT_ID: z.string().min(1).max(200),
-    VANTA_CLIENT_SECRET: z.string().max(500).pipe(secret),
-    GITHUB_TOKEN: z.string().max(500).pipe(secret).optional(),
-  }),
+  environment: githubAppVariables
+    .extend({
+      VANTA_CLIENT_ID: z.string().min(1).max(200),
+      VANTA_CLIENT_SECRET: z.string().max(500).pipe(secret),
+      GITHUB_TOKEN: z.string().max(500).pipe(secret).optional(),
+    })
+    .superRefine(githubIssues),
   hosts: ['api.vanta.com', 'api.github.com'],
   feeder: ({ options, environment, fetch, log }) => {
-    const token = environment.GITHUB_TOKEN;
+    const credential = githubCredential(environment, fetch);
     const pulls = options.internalPulls;
-    if (pulls !== undefined && token === undefined)
-      log.warn('vanta: internalPulls needs GITHUB_TOKEN; their pull requests are filed as before');
+    if (pulls !== undefined && credential === undefined)
+      log.warn(
+        'vanta: internalPulls needs GITHUB_TOKEN or the three GITHUB_APP_ variables; their pull requests are filed as before',
+      );
     const github =
-      pulls === undefined || token === undefined
+      pulls === undefined || credential === undefined
         ? {}
-        : { internalPulls: pulls, github: githubReader({ fetch, token, now: Date.now }) };
+        : { internalPulls: pulls, github: githubReader({ fetch, credential, now: Date.now }) };
     const reader = session({
       fetch,
       clientId: environment.VANTA_CLIENT_ID,
