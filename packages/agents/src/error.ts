@@ -264,8 +264,9 @@ export const errors = {
   },
   error_check_command_missing: {
     kind: 'invalid',
-    description: 'The check #{check} could not start: the program it runs was not found.',
-    fix: "Install the program the check runs, or correct the check's command in the project file.",
+    description:
+      'The check #{check} could not start: the program it runs was not found or cannot be executed.',
+    fix: "Install the program the check runs, make it executable, or correct the check's command in the project file.",
   },
   error_flow_stopped: {
     kind: 'rejected',
