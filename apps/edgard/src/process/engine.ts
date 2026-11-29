@@ -61,6 +61,7 @@ import {
   sourcesOf,
   syncProjectFeeds,
   unservedFeeders,
+  unservedWindows,
   watchLoop,
   type Sources,
 } from './feeds';
@@ -414,7 +415,7 @@ function workflowsOf(
 }
 
 /**
- * Warns once at start about the feeders this worker leaves unpolled, since their items would otherwise wait for a worker that never comes, with no word.
+ * Warns once at start about the feeders this worker leaves unpolled and the `[[investigate]]` entries it leaves unrun, since their items and windows would otherwise wait for a worker that never comes, with no word.
  * @param projects The workspace's projects.
  * @param workflows The workflows this worker runs.
  * @param logger The logger.
@@ -428,11 +429,20 @@ function warnUnserved(
     projects,
     workflows.map((workflow) => workflow.name),
   );
-  if (unserved.length === 0) return;
-  logger.log('warn', 'feeders not polled', {
-    feeders: unserved,
-    fix: 'Give this worker the session variables, so it runs the card workflows, or start a worker that has them.',
-  });
+  if (unserved.length > 0)
+    logger.log('warn', 'feeders not polled', {
+      feeders: unserved,
+      fix: 'Give this worker the session variables, so it runs the card workflows, or start a worker that has them.',
+    });
+  const unrun = unservedWindows(
+    projects,
+    workflows.map((workflow) => workflow.name),
+  );
+  if (unrun.length > 0)
+    logger.log('warn', 'investigate entries not run', {
+      entries: unrun,
+      fix: 'No worker runs window.investigate yet. To file a log source\'s incidents now, add a feeder on its mount with trust = "team".',
+    });
 }
 
 /**
