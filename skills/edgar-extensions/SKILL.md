@@ -85,7 +85,7 @@ A capability is built once per host context. A builder that throws becomes `erro
 
 Every port method takes an `AbortSignal` and returns a `Result` whose error is a `ProviderError`. Honour the signal; never throw for an expected failure.
 
-**feeder** (`packages/core/src/sources/feeder.ts`): `poll(position, signal)` returns one `PollPage`: `items`, the `next` position, and `complete` when caught up.
+**feeder** (`packages/core/src/sources/feeder.ts`): `poll(position, signal)` returns one `PollPage`: `items`, the `next` position, and `complete` when caught up. An optional `silence(silence, signal)` closes one of the feeder's findings in the scanner on a person's word: give it only on a mount that opts in with its own option, such as GitHub's `upstream`; close only `silence.upstreamId`, after reading it; succeed with nothing to do when it is already closed, and refuse one that changed after `silence.decidedAt`, as `extensions/github/src/feeder/dismiss.ts` does.
 
 - The position is opaque, at most 16384 characters, written and read only by this extension. Read it with `savedPosition(schema, position, fresh)` from `@edgar/core`: a position that does not parse starts the feed over like a fresh one (a null position), never an error and never a crash.
 - Each `FeedItem` has a stable `upstreamId`, a `version` that changes when the item changes, the `author` by a stable id (and email only when the vendor verifies it), `title` and `body` through `untrusted()`, `labels`, `url` and `state`. When several projects read one mount, the engine polls it once per interval and routes each item to one project by its `labels` and text (`packages/engine/src/feeds/routes.ts`), so keep labels as the vendor names them.

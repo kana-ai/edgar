@@ -19,6 +19,7 @@ import { z } from 'zod';
 import { alertsOperation, badAnswer, type Call } from '../client/mapping';
 import { rest } from '../client/rest';
 import { credentialOf } from '../client/token';
+import { dismissAlert } from './dismiss';
 import {
   maximumRepositories,
   overlapMilliseconds,
@@ -234,10 +235,16 @@ async function pollAlerts(
 }
 
 /**
- * Builds the Dependabot feeder: the alerts of the configured repositories as machine-written work items, newest change first, one page per poll; a dismissed or fixed alert closes its item.
+ * Builds the Dependabot feeder: the alerts of the configured repositories as machine-written work items, newest change first, one page per poll; a dismissed or fixed alert closes its item. On a mount that sets `upstream = true`, it can also dismiss one of its alerts on a person's word.
  * @param context The options, the token and the host's fetcher.
  * @returns The feeder.
  */
 export function alertsFeeder(context: GithubFeedContext): Feeder {
-  return { machine: true, poll: (position, signal) => pollAlerts(context, position, signal) };
+  const poll: Feeder['poll'] = (position, signal) => pollAlerts(context, position, signal);
+  if (context.options.upstream !== true) return { machine: true, poll };
+  return {
+    machine: true,
+    poll,
+    silence: (silence, signal) => dismissAlert(context, silence, signal),
+  };
 }

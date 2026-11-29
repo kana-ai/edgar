@@ -1,0 +1,134 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+import type { SilenceRequest } from '@edgar/agents';
+import { ok, runId as runIdSchema, upstreamId, type RunId } from '@edgar/core';
+import { jsonb, transaction } from '@edgar/database';
+import { freshDatabase } from '@edgar/database/harness';
+import { silenceSubscriber } from '@edgar/engine';
+import { silenceOf } from '../../src/cards/silence';
+import { seedProject, seedRun } from '../handlers/seed';
+
+const fresh = await freshDatabase();
+
+afterAll(async () => {
+  await fresh.drop();
+});
+
+const chat = {
+  mount: 'ui',
+  upstreamId: upstreamId.parse('0195f0a0-0000-7000-8000-0000000000e1'),
+  url: '/chat?thread=0195f0a0-0000-7000-8000-0000000000e1',
+};
+
+const decidedAt = new Date('2026-11-20T10:00:00Z');
+
+/**
+ * Seeds a project with a Dependabot feed on a mount, an alert's run from it and a chat run about that run.
+ * @param slug The project's slug.
+ * @returns The alert's run and the chat run.
+ */
+async function seeded(slug: string): Promise<{ readonly alert: RunId; readonly asking: RunId }> {
+  const project = await seedProject(fresh.database, slug);
+  await fresh.database
+    .insertInto('feeds')
+    .values({
+      project_id: project,
+      extension: 'github-alerts',
+      name: 'dependabot',
+      settings: jsonb({}),
+      poll_seconds: 60,
+    })
+    .execute();
+  const ticket = 'acme/api/dependabot/7';
+  const alert = await seedRun(fresh.database, project, { ticket });
+  const asking = await seedRun(fresh.database, project, { ticket });
+  await fresh.database
+    .updateTable('runs')
+    .set({ settings: jsonb({ mode: 'feeder_team', feed: 'dependabot', tracker: 'none' }) })
+    .where('id', '=', alert)
+    .execute();
+  return { alert: runIdSchema.parse(alert), asking: runIdSchema.parse(asking) };
+}
+
+/**
+ * Asks the port to close a finding from a run, and reads what the outbox then holds for that run.
+ * @param mounts The mounts whose feeder can close findings.
+ * @param run The run that asks.
+ * @param request What it asks.
+ * @returns What the port answered and the outbox rows.
+ */
+async function asked(mounts: ReadonlySet<string>, run: RunId, request: SilenceRequest) {
+  const owed = await transaction(fresh.database, async (open) =>
+    ok(await silenceOf(mounts)({ runId: run, step: 'answered', transaction: open }, request)),
+  );
+  const rows = await fresh.database
+    .selectFrom('outbox')
+    .select(['subscriber', 'dedupe_key', 'payload', 'max_attempts'])
+    .where('run_id', '=', run)
+    .execute();
+  return { owed, rows };
+}
+
+const words = {
+  note: 'We accept this: the tool only runs in tests.',
+  reason: 'accepted',
+  at: decidedAt,
+} as const;
+
+describe('the silence port', () => {
+  test("owes the item of the run a chat message is about to the mount of that run's feed, once per comment", async () => {
+    const { alert, asking } = await seeded('silenced');
+    const request = { key: 'silence:ui:m-1', about: alert, item: chat, ...words };
+    const first = await asked(new Set(['github-alerts']), asking, request);
+    const again = await asked(new Set(['github-alerts']), asking, request);
+    expect(first.owed).toEqual({ ok: true, value: true });
+    expect(again.rows).toEqual([
+      {
+        subscriber: silenceSubscriber,
+        dedupe_key: 'silence:ui:m-1',
+        payload: {
+          mount: 'github-alerts',
+          upstreamId: 'acme/api/dependabot/7',
+          note: words.note,
+          reason: 'accepted',
+          decidedAt: '2026-11-20T10:00:00.000Z',
+        },
+        max_attempts: 10,
+      },
+    ]);
+  });
+
+  test('owes the card a comment was made on when it is about no run', async () => {
+    const { asking } = await seeded('carded');
+    const item = {
+      mount: 'github-alerts',
+      upstreamId: upstreamId.parse('acme/api/dependabot/9'),
+      url: 'https://example.com',
+    };
+    const { owed, rows } = await asked(new Set(['github-alerts']), asking, {
+      key: 'silence:c-1',
+      about: undefined,
+      item,
+      ...words,
+    });
+    expect(owed).toEqual({ ok: true, value: true });
+    expect(rows.map((row) => row.payload)).toMatchObject([{ upstreamId: 'acme/api/dependabot/9' }]);
+  });
+
+  test.each([
+    ['a mount that cannot close findings', new Set<string>(), 'alert'],
+    ['a chat question about no run', new Set(['github-alerts']), 'none'],
+    ['a run of another project', new Set(['github-alerts']), 'other'],
+  ] as const)('owes nothing for %s', async (_name, mounts, about) => {
+    const { alert, asking } = await seeded(`unsilenced-${about}-${mounts.size}`);
+    const other = await seeded(`other-${about}-${mounts.size}`);
+    const target = about === 'alert' ? alert : about === 'other' ? other.alert : undefined;
+    const { owed, rows } = await asked(mounts, asking, {
+      key: 'silence:ui:m-9',
+      about: target,
+      item: chat,
+      ...words,
+    });
+    expect(owed).toEqual({ ok: true, value: false });
+    expect(rows).toEqual([]);
+  });
+});
