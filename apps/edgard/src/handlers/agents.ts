@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import type { OutputOf } from '@edgar/contracts';
 import type { AgentDefinition, Registry, SkillCatalog } from '@edgar/agents';
 import { err, ok, problem, type Problem, type Problems, type Result } from '@edgar/core';
@@ -269,6 +270,7 @@ async function sessionRows(database: Database, visible: Visible, name: string, p
         'runs.ticket',
         'runs.title',
         'runs.status',
+        sql<string | null>`runs.input #>> '{item,key}'`.as('ticket_key'),
         select
           .cast<number>(
             select.fn.coalesce(select.fn.sum('usage.cost_micro_usd'), select.lit(0)),
@@ -302,6 +304,7 @@ async function sessionsOf(database: Database, visible: Visible, name: string, pa
     sessionId: row.id,
     runId: row.run_id,
     ticket: (row.ticket ?? '').slice(0, 40),
+    ...(row.ticket_key === null ? {} : { ticketKey: row.ticket_key.slice(0, 40) }),
     title: row.title.slice(0, 200),
     runState: row.status,
     model: row.model.slice(0, 64),

@@ -15,7 +15,7 @@ export type Account = { readonly name: string; readonly detail?: string | undefi
 const roleWords = { admin: 'Admin', operator: 'Operator', viewer: 'Viewer' } as const;
 
 /** A run the command menu found: what it opens, matches and shows. */
-export type RunHit = Pick<RunListItem, 'runId' | 'ticket' | 'title'>;
+export type RunHit = Pick<RunListItem, 'runId' | 'ticket' | 'ticketKey' | 'title'>;
 
 /** The header IAP adds to each request with the person it signed in, as `accounts.google.com:<email>`. */
 const emailHeader = 'x-goog-authenticated-user-email';
@@ -83,8 +83,8 @@ export async function findRuns(client: Client, query: string): Promise<readonly 
 /**
  * Keeps what the command menu needs of a run.
  * @param run The run as edgard sent it.
- * @returns Its id, ticket and title.
+ * @returns Its id, ticket, the card's short key when the run kept one, and title.
  */
-function hitOf({ runId, ticket, title }: RunHit): RunHit {
-  return { runId, ticket, title };
+function hitOf({ runId, ticket, ticketKey, title }: RunHit): RunHit {
+  return { runId, ticket, ...(ticketKey === undefined ? {} : { ticketKey }), title };
 }

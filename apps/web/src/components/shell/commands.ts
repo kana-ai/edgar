@@ -15,8 +15,8 @@ export function commandGroupsOf(runs: readonly RunHit[]): readonly CommandGroup[
   const found: readonly CommandItem[] = runs.map((run) => ({
     id: `/runs/${encodeURIComponent(run.runId)}`,
     label: run.title,
-    detail: run.ticket,
-    keywords: `${run.ticket} ${run.runId}`,
+    detail: run.ticketKey ?? run.ticket,
+    keywords: `${run.ticketKey === undefined ? '' : `${run.ticketKey} `}${run.ticket} ${run.runId}`,
     icon: PlayListIcon,
   }));
   const goTo = { label: 'Go to', items: pages };

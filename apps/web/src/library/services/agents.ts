@@ -115,7 +115,8 @@ function roundOf(session: Session, now: Date, zone: string): Round {
   return {
     key: session.sessionId,
     state: outcome === null ? 'running' : roundStates[outcome],
-    ticket: session.ticket === '' ? session.runId.slice(0, 8) : session.ticket,
+    ticket:
+      session.ticketKey ?? (session.ticket === '' ? session.runId.slice(0, 8) : session.ticket),
     title: session.title,
     costCents: session.costCents,
     approximate: outcome === null,

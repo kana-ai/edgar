@@ -71,6 +71,7 @@ async function seedSession(
   const run = await seedRun(database, project, {
     ticket: slug.toUpperCase(),
     title: `Run in ${slug}`,
+    input: { item: { key: `KEY-${slug}` } },
   });
   const step = await seedStep(database, run, { name: 'review', seq: 1, stage: 0 });
   const session = await database
@@ -159,15 +160,16 @@ describe('agents', () => {
       page.sessions.map((session) => [
         session.sessionId,
         session.ticket,
+        session.ticketKey,
         session.outcome,
         session.costCents,
       ]);
     expect([pick(first.value), pick(second.value), second.value.nextCursor]).toEqual([
       [
-        [newest.session, 'ALPHA', null, 3],
-        [middle.session, 'BRAVO', 'completed', 2],
+        [newest.session, 'ALPHA', 'KEY-alpha', null, 3],
+        [middle.session, 'BRAVO', 'KEY-bravo', 'completed', 2],
       ],
-      [[oldest.session, 'CHARLIE', 'failed', 1]],
+      [[oldest.session, 'CHARLIE', 'KEY-charlie', 'failed', 1]],
       null,
     ]);
     expect(routes.agentsGet.output.parse(first.value).sessions[0]?.runId).toBe(newest.run);

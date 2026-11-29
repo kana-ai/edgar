@@ -51,11 +51,12 @@ export const AgentQuery = z.strictObject({
   limit: Limit,
 });
 
-/** A session the agent ran in a run the caller sees; the outcome is null while it is open. */
+/** A session the agent ran in a run the caller sees; `ticketKey` is the card's short key, such as ENG-412, when the run kept one, and the outcome is null while it is open. */
 export const AgentSession = z.strictObject({
   sessionId: Identifier,
   runId: Identifier,
   ticket: z.string().max(40),
+  ticketKey: z.string().min(1).max(40).optional(),
   title: z.string().max(200),
   runState: RunState,
   model: z.string().max(64),

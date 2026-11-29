@@ -5,10 +5,11 @@ import { RunState } from './runs';
 /** A page of the signed-in person's chat threads. */
 export const ChatThreadsQuery = z.strictObject({ cursor: Cursor.optional(), limit: Limit });
 
-/** The run a chat thread is about. */
+/** The run a chat thread is about; `ticketKey` is the card's short key, such as ENG-412, when the run kept one. */
 export const ChatRun = z.strictObject({
   runId: Identifier,
   ticket: z.string().max(40),
+  ticketKey: z.string().min(1).max(40).optional(),
   title: z.string().max(200),
   state: RunState,
   project: ProjectSlug,
