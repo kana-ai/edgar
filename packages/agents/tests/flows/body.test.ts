@@ -56,6 +56,7 @@ const input: BodyInput = {
   alsoFixes: [],
   largeDiffLines: 200,
   notes: null,
+  proofSkipped: null,
   cause: 'The handler sends a request on every click.',
   vetting: { risk: 'low', riskReason: "Only the button's click handler changes" },
   card: null,
@@ -149,6 +150,16 @@ describe('pullText', () => {
     const { body } = pullText(input);
     expect(body).not.toContain('src/form.ts');
     expect(body.split('`src/button.ts`').length - 1).toBe(2);
+  });
+
+  test('says no test failed before the change when there was no base proof, with the reason when given', () => {
+    const sentence = 'No test was shown to fail before the change';
+    expect(pullText(input).body).not.toContain(sentence);
+    expect(pullText({ ...input, proof: 'not_a_bug' }).body).toContain(`${sentence}.`);
+    expect(
+      pullText({ ...input, proof: 'not_a_bug', proofSkipped: 'the change only renames a setting' })
+        .body,
+    ).toContain(`${sentence}: the change only renames a setting.`);
   });
 
   test('claims the fault is gone only when the base proof failed and the checks passed', () => {

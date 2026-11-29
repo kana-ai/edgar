@@ -143,6 +143,7 @@ export function world(): World {
       signOff: false,
       labels: [],
       protected: [],
+      bugLabels: ['bug'],
       private: false,
       configuration: { checks: ['unit'] },
       analyze: false,

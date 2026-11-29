@@ -431,6 +431,7 @@ const ImplementAnswer = z.union([
     notDone: z.array(z.string().min(1).max(300)).max(20).default([]),
     commitMessage: z.string().min(1).max(72).optional(),
     notes: z.string().min(1).max(2000).optional(),
+    proofSkipped: z.string().min(1).max(300).optional(),
   }),
   z.strictObject({ replan: z.string().min(1).max(1000) }),
 ]);
@@ -467,7 +468,11 @@ export async function implemented(
   if (read.value instanceof Jump) return ok(read.value);
   const { value: named, state } = read.value;
   if ('test' in named) {
-    const work = { commitMessage: named.commitMessage ?? null, notes: named.notes ?? null };
+    const work = {
+      commitMessage: named.commitMessage ?? null,
+      notes: named.notes ?? null,
+      proofSkipped: named.proofSkipped ?? null,
+    };
     if (named.notDone.length === 0) return ok({ ...state, work, test: named.test });
     const found = problem(errors, 'error_work_unfinished', { items: named.notDone.join('; ') });
     return ok(new Jump('checked', refused({ ...state, work }, found)));
@@ -498,7 +503,7 @@ function refused(
 }
 
 /**
- * Proves a fix's named test fails on the base commit, for a card labelled bug or a fix whose plan names a test; a feature's new test has nothing to fail on. A test that passes there, or could not run, is refused with a sentence the implementer can act on.
+ * Proves a fix's named test fails on the base commit, for a card with one of the project's bug labels or a fix whose plan names a test; a feature's new test has nothing to fail on. A test that passes there, or could not run, is refused with a sentence the implementer can act on.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The implemented state.
@@ -514,7 +519,8 @@ export async function proved(
   const project = await current(ports, context, state);
   if (!project.ok) return project;
   const { test, ...rest } = state;
-  const bug = state.input.item.labels.some((label) => label.toLowerCase() === 'bug');
+  const bugLabels = new Set(project.value.bugLabels.map((label) => label.toLowerCase()));
+  const bug = state.input.item.labels.some((label) => bugLabels.has(label.toLowerCase()));
   const fix = state.plan.type.includes('fix') && state.plan.tests.length > 0;
   if (!bug && !fix) return ok({ ...state, proof: 'not_a_bug' });
   if (test === null) return ok(refused(rest, problem(errors, 'error_base_test_missing')));

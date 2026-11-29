@@ -7,28 +7,31 @@ import { owe } from './owed';
 /** How a run's thread hears it ended. */
 type EndedOutcome = Extract<QuestionUpdate, { readonly kind: 'ended' }>['outcome'];
 
-/** Each way the engine itself ends a run: the one sentence the card is told, and what the run's thread hears. */
+/** Each way the engine itself ends a run: what the card is told, as earlier versions handed a card back (why it stopped, whose fault it is, and what a person does next: a failed run can be retried, a parked one waits for a person), and what the run's thread hears. */
 const endings = {
   failed: {
     outcome: 'failed',
-    text: 'I stopped: a step of this run failed, and I could not get past it.',
+    text: 'I stopped: a step of this run failed, and I could not get past it. This is a fault in me rather than in this card. If it looks like a one-off, retry the run from its page and I will pick it up again.',
   },
-  deadline: { outcome: 'timed_out', text: 'I stopped: the run ran out of time.' },
+  deadline: {
+    outcome: 'timed_out',
+    text: 'I stopped: the run ran out of time. If it was just a slow day, retry the run from its page and I will try again with a fresh deadline.',
+  },
   budget: {
     outcome: 'failed',
-    text: 'I stopped: the run spent its budget, and I was told not to spend more.',
+    text: 'I stopped: the run spent its budget, and I was told not to spend more. It may simply be a big change. If it is worth more, retry the run from its page and it starts with a fresh budget.',
   },
   unanswered: {
     outcome: 'timed_out',
-    text: 'I stopped: what I was waiting for did not come in time.',
+    text: 'I stopped: what I was waiting for did not come in time. Once it has come, retry the run from its page and I will pick it up again.',
   },
   crashed: {
     outcome: 'failed',
-    text: 'I stopped: the run broke off too many times, so a person needs to look at it.',
+    text: 'I stopped: the run broke off too many times, so a person needs to look at it. This is a fault in me rather than in this card, and its run page shows where it broke off.',
   },
   unknown: {
     outcome: 'failed',
-    text: "I stopped: I can't tell whether my last change went through, so a person needs to check it.",
+    text: "I stopped: I can't tell whether my last change went through, so a person needs to check it. Look at the branch and the pull request before you decide on its run page.",
   },
   changed: {
     outcome: 'failed',
@@ -38,6 +41,15 @@ const endings = {
 
 /** A way the engine itself ends a run: failed, out of time, out of budget, a wait that ran out, too many crashes, an outcome nobody knows, or a changed workflow. */
 export type Ending = keyof typeof endings;
+
+/**
+ * What the card is told when the engine ends its run this way.
+ * @param ending How the engine ended the run.
+ * @returns The comment's text.
+ */
+export function endedText(ending: Ending): string {
+  return endings[ending].text;
+}
 
 /** The part of a run's settings that names the tracker its card comments go to. */
 const RunTracker = z.object({ tracker: z.string().min(1) });
@@ -93,6 +105,6 @@ export async function tellEnded(
   ending: Ending,
 ): Promise<void> {
   const said = endings[ending];
-  await tellCard(open, run, said.text);
+  await tellCard(open, run, endedText(ending));
   await followThread(open, run, `${run}:ended`, { kind: 'ended', outcome: said.outcome });
 }

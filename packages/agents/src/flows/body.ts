@@ -16,7 +16,7 @@ export type CiState =
       readonly checks: readonly string[];
     };
 
-/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, the implementer's notes, or null, triage's reason as the cause, the verifier's risk, and the card's address to link when the repository is private, or null. */
+/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, the implementer's notes, or null, why no test fails on the base commit, or null, triage's reason as the cause, the verifier's risk, and the card's address to link when the repository is private, or null. */
 export interface BodyInput {
   readonly plan: Plan;
   readonly cardTitle: UntrustedText;
@@ -29,6 +29,7 @@ export interface BodyInput {
   readonly alsoFixes: readonly { readonly title: UntrustedText; readonly url: string }[];
   readonly largeDiffLines: number;
   readonly notes: string | null;
+  readonly proofSkipped: string | null;
   readonly cause: string;
   readonly vetting: { readonly risk: Plan['risk']; readonly riskReason: string };
   readonly card: string | null;
@@ -52,6 +53,8 @@ const noCiNoChecks =
   'This repository has no CI, and Edgar ran no checks, so nothing ran this change.';
 
 const fault = 'The fault was reproduced before the change and is gone after it.';
+
+const unproven = 'No test was shown to fail before the change';
 
 const riskNames = { low: 'Low', medium: 'Medium', high: 'High' } satisfies Record<
   Plan['risk'],
@@ -169,7 +172,7 @@ function counted(count: number, word: string): string {
 }
 
 /**
- * Lists Edgar's checks, the base proof when it holds, and the CI.
+ * Lists Edgar's checks, the base proof when it holds or why there is none, and the CI.
  * @param input The body input.
  * @returns The lines of the section.
  */
@@ -182,9 +185,11 @@ function checkedLines(input: BodyInput): string[] {
             `- ${code(check.name)}: ${check.verdict}${check.failsOnBase === true ? `, and ${failsOnBaseText}` : ''}${check.advisory === true ? `, ${advisoryText}` : ''}`,
         );
   const proved = input.proof === 'fails_on_base' && input.verify.verdict === 'passed';
+  const reason = input.proofSkipped === null ? '' : `: ${plain(input.proofSkipped)}`;
   return [
     ...checks,
     ...(proved ? ['', fault] : []),
+    ...(input.proof === 'not_a_bug' ? ['', sentence(`${unproven}${reason}`)] : []),
     '',
     ...ciLines(input.ci, input.verify.checks.length > 0),
   ];

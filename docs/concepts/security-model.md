@@ -44,6 +44,7 @@ Only people who may run code on the EDGAR host should be able to change the work
 - Problems and doctor lines name variables, never values.
 - Extension loggers accept only plain values, so they cannot print a `Secret`.
 - Transcripts are redacted before they are stored: every known secret value and every known key shape.
+- What EDGAR writes outward, such as card and pull request comments, status and label writes, and Slack notices, is redacted of every known key shape before it is queued, so neither the outside system nor EDGAR's database keeps one.
 - `.env` is written with mode 600, and `edgar doctor` warns when others can read it.
 - Before a push, the `card.to-pr` workflow scans the added lines for keys.
 
