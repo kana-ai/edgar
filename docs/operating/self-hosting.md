@@ -232,6 +232,8 @@ curl -s https://edgar.example.com/health
 
 The console in `apps/web` is optional. It reads `EDGAR_API_ORIGIN` (where `edgard serve` listens) and `EDGAR_TIME_ZONE`, and forwards only the IAP header to the API. Build and run it as a Next.js app under the service user, behind the same proxy.
 
+Its sidebar holds Home, Runs, Releases and Chat, then Agents, Integrations, Usage and Settings. Releases shows a project's release notes: each commit seen running in an environment, with the cards it shipped, breaking changes first.
+
 ## 8. Backups
 
 `packages/runtime/host/edgar-backup` dumps the database from its container, checks that the dump reads back, and keeps the newest copies. Run it from a systemd timer as root, every six hours:
