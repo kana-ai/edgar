@@ -1291,6 +1291,50 @@ describe('review loop', () => {
   });
 });
 
+describe('implementer accounting', () => {
+  const unfinished = JSON.stringify({
+    test: { name: 'button', run: 'bun test tests/button.test.ts' },
+    notDone: ['guard the Enter key'],
+  });
+
+  test('work left undone goes back to the implementer, and the finished reply commits under its own message with its notes in the pull request', async () => {
+    const state = world();
+    state.replies.implement = unfinished;
+    state.effects.implement = [
+      () => undefined,
+      (next) => {
+        next.replies.implement = JSON.stringify({
+          test: { name: 'button', run: 'bun test tests/button.test.ts' },
+          notDone: [],
+          commitMessage: 'Submit the form once per click',
+          notes: 'The Enter key now goes through the same guard.',
+        });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached).toContain('checked');
+    expect(state.prompts.find((prompt) => prompt.includes('guard the Enter key'))).toContain(
+      'Your last attempt was refused',
+    );
+    expect(state.commits[0]?.message).toBe('Submit the form once per click');
+    expect(state.drafts[0]?.body).toContain(
+      '## Notes from the implementer\nThe Enter key now goes through the same guard.',
+    );
+  });
+
+  test('the same work left undone twice parks on a person instead of trying again', async () => {
+    const state = world();
+    state.replies.implement = unfinished;
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('blocked');
+    expect(state.commits).toEqual([]);
+    expect(state.stored.get('blocked')).toMatchObject({
+      failures: [{ code: 'error_work_unfinished' }, { code: 'error_work_unfinished' }],
+    });
+  });
+});
+
 describe('implementer retry', () => {
   test('a check that fails the same way on the base commit does not block the change, and the pull request says so', async () => {
     const state = world();
