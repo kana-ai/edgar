@@ -46,7 +46,7 @@ import {
   type Refused,
   type Triaged,
 } from './state';
-import { carried, halted, moved, Reply, reread } from './steps';
+import { carried, halted, moved, replyJson, Reply, reread } from './steps';
 import { parseTriage, TriageAnswer } from './triage';
 
 /** How each answer a person may give reads, keyed by the value its wait parses. */
@@ -460,10 +460,7 @@ export async function triaged(
   const read = reread('triage', reply, TriageAnswer, stored.value);
   if (read.ok && read.value instanceof Jump) return ok(read.value);
   const { reask: _reask, ...seen } = stored.value;
-  const json = fromThrowing(
-    (): unknown => JSON.parse(reply.text),
-    () => undefined,
-  );
+  const json = replyJson(reply.text);
   const { decision, reason } = parseTriage(json.ok ? json.value : undefined);
   const refuted = decision === 'nothing' && reply.unconfirmed.length > 0;
   const acted = refuted ? 'work' : decision;

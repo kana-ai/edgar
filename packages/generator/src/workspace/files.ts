@@ -165,17 +165,20 @@ function projectToml(project: PresetProject): string {
 }
 
 /**
- * Writes `edgar.config.ts` with one import and one call per extension.
+ * Writes `edgar.config.ts` with one import per module and one call per mount; each module path is written as a JSON literal.
  * @param extensions The extensions to mount.
  * @returns The file's text.
  */
 function configurationTs(extensions: readonly PresetExtension[]): string {
-  const imports = extensions
-    .map(({ extension }) => `import { ${extension.exportName} } from '${extension.importFrom}';`)
-    .toSorted();
+  const imports = new Set(
+    extensions.map(
+      ({ exportName, importFrom }) =>
+        `import { ${exportName} } from ${JSON.stringify(importFrom)};`,
+    ),
+  );
   return [
-    "import { defineConfig } from '@edgar/core';",
-    ...imports,
+    'import { defineConfig } from "@edgar/core";',
+    ...[...imports].toSorted(),
     '',
     'export default defineConfig({',
     '  extensions: [',
@@ -184,15 +187,6 @@ function configurationTs(extensions: readonly PresetExtension[]): string {
     '});',
     '',
   ].join('\n');
-}
-
-/**
- * Lists the variables an extension reads, from its environment schema.
- * @param entry The extension.
- * @returns The variable names.
- */
-function variablesOf(entry: PresetExtension): readonly string[] {
-  return Object.keys(entry.extension.definition.environment.shape);
 }
 
 /**
@@ -229,12 +223,12 @@ interface Passwords {
  * @returns The file's text.
  */
 function environment(extensions: readonly PresetExtension[], passwords: Passwords): string {
-  const variables = extensions.flatMap((entry) => variablesOf(entry).map((name) => `${name}=`));
+  const variables = new Set(extensions.flatMap((entry) => entry.variables));
   return [
     `${DEFAULT_DATABASE_URL_VARIABLE}=${databaseURL('edgar', passwords.owner)}`,
     `${databasePasswordVariable}=${passwords.owner}`,
     `${DEFAULT_APPLICATION_URL_VARIABLE}=${databaseURL('edgar_application', passwords.application)}`,
-    ...variables,
+    ...[...variables].map((name) => `${name}=`),
     '',
   ].join('\n');
 }
@@ -247,10 +241,10 @@ function environment(extensions: readonly PresetExtension[], passwords: Password
 function readme(preset: Preset): string {
   const tick = '`';
   const extensions = preset.extensions.map((entry) => {
-    const variables = variablesOf(entry)
-      .map((name) => tick + name + tick)
-      .join(', ');
-    return `- ${tick}${entry.extension.definition.name}${tick} reads ${variables}.`;
+    const variables = entry.variables.map((name) => tick + name + tick).join(', ');
+    return entry.source === 'built-in'
+      ? `- ${tick}${entry.id}${tick} reads ${variables}.`
+      : `- ${tick}${entry.id}${tick} is this workspace's own extension, from ${tick}${entry.importFrom}${tick}. Put it there before ${tick}edgar doctor${tick}, which names every variable it reads.`;
   });
   return [
     `# ${preset.workspace}`,

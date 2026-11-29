@@ -45,7 +45,7 @@ describe('cancelRun', () => {
       },
       async (open, meet) => {
         await meet();
-        return cancelRun(open, fence.runId, member, release);
+        return cancelRun(open, fence.runId, { kind: 'member', id: member }, release);
       },
     );
     const run = await database()
@@ -75,7 +75,7 @@ describe('cancelRun', () => {
       }),
     );
     const late = await transaction(database(), (open) =>
-      cancelRun(open, fence.runId, member, release),
+      cancelRun(open, fence.runId, { kind: 'member', id: member }, release),
     );
     expect(late).toEqual(ok({ state: 'already_finished', status: 'succeeded' }));
   });
@@ -84,13 +84,13 @@ describe('cancelRun', () => {
     const fence = await runningRun(database());
     const pending = await seedRun(database(), await seedProject(database()));
     const asked = await transaction(database(), (open) =>
-      cancelRun(open, fence.runId, member, release),
+      cancelRun(open, fence.runId, { kind: 'member', id: member }, release),
     );
     const again = await transaction(database(), (open) =>
-      cancelRun(open, fence.runId, member, release),
+      cancelRun(open, fence.runId, { kind: 'member', id: member }, release),
     );
     const cancelled = await transaction(database(), (open) =>
-      cancelRun(open, pending, member, release),
+      cancelRun(open, pending, { kind: 'member', id: member }, release),
     );
     const row = await database()
       .selectFrom('runs')
@@ -104,7 +104,7 @@ describe('cancelRun', () => {
 
   test('refuses an unknown run with error_run_not_found', async () => {
     const result = await transaction(database(), (open) =>
-      cancelRun(open, runId.parse(crypto.randomUUID()), member, release),
+      cancelRun(open, runId.parse(crypto.randomUUID()), { kind: 'member', id: member }, release),
     );
     expect(result).toMatchObject({ ok: false, error: { code: 'error_run_not_found' } });
   });
@@ -128,7 +128,12 @@ describe('cancelRun', () => {
       .where('id', '=', fence.runId)
       .execute();
     const cancelled = await transaction(database(), (open) =>
-      cancelRun(open, fence.runId, memberId.parse(crypto.randomUUID()), release),
+      cancelRun(
+        open,
+        fence.runId,
+        { kind: 'member', id: memberId.parse(crypto.randomUUID()) },
+        release,
+      ),
     );
     const row = await database()
       .selectFrom('steps')
