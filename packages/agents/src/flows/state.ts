@@ -9,6 +9,7 @@ import {
 } from '@edgar/core';
 import { PullWatch } from '@edgar/engine';
 import { z } from 'zod';
+import { FactRef } from '../orchestrator/proposal';
 import { Plan, type Json } from './plan';
 
 const json: z.ZodType<Json> = z.json();
@@ -168,11 +169,12 @@ export const Analysis = z.strictObject({
 /** What the analyst found before the plan. */
 export type Analysis = z.infer<typeof Analysis>;
 
-/** After triage decided to work; `replan` is set when the implementer sent the plan back, which happens once; `analysis` is the analyst's, when the project turns analysis on. */
+/** After triage decided to work; `replan` is set when the implementer sent the plan back, which happens once; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage. */
 export const Triaged = Seen.extend({
   reason: z.string(),
   replan: Replan.nullable(),
   analysis: Analysis.optional(),
+  facts: z.array(FactRef).max(20).exactOptional(),
 });
 
 /** After triage asked a person first: its reason, which ends with the question. */

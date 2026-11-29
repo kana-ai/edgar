@@ -18,7 +18,7 @@ import {
 } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { approvalQuestion, questionComment } from '../../src/flows/messages';
-import { Seen } from '../../src/flows/state';
+import { Seen, Triaged } from '../../src/flows/state';
 import {
   cardAgents,
   cardToPr,
@@ -554,6 +554,50 @@ describe('cardToPr', () => {
       expect(state.prompts[1]).toContain(`eeeeeeeeeeee ${said}`);
     },
   );
+
+  test('triage that declines as already done on a fact Edgar cannot check works the card, saying why the decline did not hold', async () => {
+    const state = world();
+    state.replies.triage = JSON.stringify({
+      decision: 'nothing',
+      reason: 'Already fixed',
+      facts: [{ kind: 'check', checkRunId: 'run-7' }],
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached.slice(0, 5)).toEqual(['seen', 'triage', 'confirmed', 'triaged', 'plan']);
+    expect(state.prompts[1]).toContain('check run run-7 cannot be checked at triage');
+  });
+
+  test('keeps the facts triage cited when it works the card, and shows them to the planner', async () => {
+    const state = world();
+    const fact = { kind: 'commit', repository: 'octo/example', sha: 'a'.repeat(40) } as const;
+    state.replies.triage = JSON.stringify({
+      decision: 'work',
+      reason: 'The commit that added the button broke it',
+      facts: [fact],
+    });
+    await drive(flow(state), state, team);
+    expect(state.stored.get('plan')).toMatchObject({ facts: [fact] });
+    expect(state.prompts[1]).toContain(
+      'Facts triage cited:\n- commit aaaaaaaaaaaa of octo/example',
+    );
+  });
+
+  test('tells triage to cite the commits a decline as already done rests on', async () => {
+    const state = world();
+    await drive(flow(state), state, team);
+    expect(state.prompts[0]).toContain('{"kind": "commit", "repository": "owner/name", "sha":');
+  });
+
+  test('reads a triaged state stored before facts were kept as one with none', () => {
+    const stored = {
+      input: { ...team, riders: [], base: null },
+      project: world().project,
+      reason: 'r',
+      replan: null,
+    };
+    expect(Triaged.parse(stored)).not.toHaveProperty('facts');
+  });
 
   test('a fenced triage decline still has its commit checked, and a commit not on the default branch works the card', async () => {
     const state = world();

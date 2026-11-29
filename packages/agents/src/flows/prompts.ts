@@ -1,6 +1,7 @@
 import { fence, untrusted } from '@edgar/core';
 import type { z } from 'zod';
 import { cutAtWord } from './messages';
+import { factName } from './triage';
 import { siblingsOf } from './parts';
 import type { RoundFacts } from './review';
 import { advisoryText, failsOnBaseText } from './verify';
@@ -258,7 +259,7 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
     ...recurrenceNote(state.input),
     'This card was assigned to Edgar, so Edgar works on it: "work" is the default, and no person is asked first. Decide "nothing" only when the card asks for no code change at all, and "person" when no code change can resolve it and a person must act instead, such as recording a justification or changing a setting outside the code. Say why, and for "person" say what the person must do.',
     voice,
-    'Reply with one JSON object: {"decision": "work" | "nothing" | "person", "reason": string, "facts": []}. A reply that cannot be read counts as "person".',
+    'Reply with one JSON object: {"decision": "work" | "nothing" | "person", "reason": string, "facts": []}. When you decide "nothing" because the change is already made, list in "facts" each commit that made it, as {"kind": "commit", "repository": "owner/name", "sha": its full 40-character id}. Edgar checks that each is on the default branch, and works the card when one is not, or when a decline rests on a fact it cannot check. A reply that cannot be read counts as "person".',
     card(state),
     ...discussion(state),
     ...otherCards(
@@ -266,6 +267,17 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
       'When this card asks for the same change as one of them, or the pull request Edgar opened for one of them already makes it, decide "nothing" and name that card and its link in the reason.',
     ),
   ].join('\n\n');
+}
+
+/**
+ * Triage's reason, followed by the facts it cited, when it cited any.
+ * @param state The triaged state.
+ * @returns The reason and the facts.
+ */
+function triageReason(state: z.infer<typeof Triaged>): string {
+  const { facts = [] } = state;
+  if (facts.length === 0) return state.reason;
+  return `${state.reason}\n\nFacts triage cited:\n${facts.map((fact) => `- ${factName(fact)}`).join('\n')}`;
 }
 
 /**
@@ -277,7 +289,7 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
   const { replan } = state;
   return [
     'Triage chose to work on this card, for this reason:',
-    fence(untrusted(state.reason), 'triage'),
+    fence(untrusted(triageReason(state)), 'triage'),
     ...analysed(state),
     ...(replan === null
       ? []
