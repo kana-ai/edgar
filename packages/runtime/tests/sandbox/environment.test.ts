@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { sessionEnvironment, toolchainFolder } from '../../src/sandbox/environment';
+import { scriptsFolder, sessionEnvironment, toolchainFolder } from '../../src/sandbox/environment';
 
 Bun.env['EDGAR_TEST_PARENT_SECRET'] = 'parent-secret-value';
 
@@ -68,6 +68,10 @@ describe('sessionEnvironment', () => {
       GOFLAGS: '-mod=mod -buildvcs=false',
     });
     expect(toolchainFolder('/srv/slots/run-1')).toBe('/srv/slots/run-1/.git/edgar-home/bin');
+  });
+
+  test('keeps the workspace scripts in the slot git folder, outside the session home', () => {
+    expect(scriptsFolder('/srv/slots/run-1')).toBe('/srv/slots/run-1/.git/edgar-scripts');
   });
 
   test("names the project's cache folder as EDGAR_PROJECT_CACHE when there is one", () => {
