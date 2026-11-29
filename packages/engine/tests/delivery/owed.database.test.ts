@@ -63,7 +63,7 @@ async function slotOf(target: string): Promise<{
 /** A send whose answer was lost, classified as not worth retrying by the target. */
 const lostAnswer: Result<void, CallFailure> = {
   ok: false,
-  error: { kind: 'unavailable', retry: 'permanent', progress: 'bad_answer' },
+  error: { kind: 'unavailable', retry: 'permanent', progress: 'sent_without_answer' },
 };
 
 /**
