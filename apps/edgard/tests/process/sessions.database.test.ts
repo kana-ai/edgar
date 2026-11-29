@@ -46,6 +46,7 @@ describe('the sessions wiring', () => {
         repository: { name: 'octo/web', url: 'https://github.com/octo/web.git' },
         base: 'trunk',
         project: 'web',
+        stages: {},
       },
     });
     expect(await find(lonely)).toMatchObject({

@@ -16,11 +16,13 @@ import {
   type Result,
   type RunId,
 } from '@edgar/core';
+import { DEFAULT_STAGE_TIMEOUT_MINUTES } from '@edgar/configuration';
 import type { AgentPort, AgentRequest, OpenedSession } from '@edgar/engine';
 import {
   buildPrefix,
   redactor,
   runtimeOf,
+  watchTurn,
   type Asker,
   type PermissionPolicy,
   type Repository,
@@ -30,6 +32,8 @@ import {
   type SessionHandle,
   type SessionSpec,
   type Slots,
+  type TurnWatch,
+  type Wait,
 } from '@edgar/runtime';
 import { join } from 'node:path';
 import { errors } from '../error';
@@ -56,20 +60,27 @@ const modelIds: ReadonlyMap<string, string> = new Map([
   ['haiku', 'claude-haiku-5-5'],
 ]);
 
-/** What the agent port is built from; every outside effect is injected. */
+/** The timeout each stage of a project names, by agent step. */
+type Stages = Readonly<Record<string, { readonly timeout_minutes: number }>>;
+
+/** What the agent port is built from; every outside effect is injected, the clock the turns are watched on included. */
 export interface PortDependencies {
   readonly registry: Registry;
   readonly mounts: readonly ExtensionMount[];
   readonly edgar: RuntimeAdapter;
   readonly slots: Pick<Slots, 'create'>;
-  readonly repositoryOf: (
-    runId: RunId,
-  ) => Promise<
+  readonly repositoryOf: (runId: RunId) => Promise<
     Result<
-      { readonly repository: Repository; readonly base?: string; readonly project: string },
+      {
+        readonly repository: Repository;
+        readonly base?: string;
+        readonly project: string;
+        readonly stages: Stages;
+      },
       Problem
     >
   >;
+  readonly wait: Wait;
   readonly listen: Listen;
   readonly reviewer: ReviewerFactory | undefined;
   readonly guardRoot: string;
@@ -110,6 +121,7 @@ interface Prepared {
   readonly runtime: Runtime;
   readonly slot: string;
   readonly project: string;
+  readonly timeoutMinutes: number;
   readonly tools: readonly ToolName[];
   readonly guidance: readonly Guidance[];
 }
@@ -177,18 +189,23 @@ function runtimeFor(
  * Borrows the run's slot, at the repository and base commit the workflow chose; the run owns the slot, so a failed open leaves it.
  * @param dependencies The repository resolver and the slots.
  * @param runId The run.
- * @returns The slot path and the run's project, or why the slot could not be made.
+ * @returns The slot path, the run's project and its stages, or why the slot could not be made.
  */
 async function slotFor(
   dependencies: PortDependencies,
   runId: RunId,
-): Promise<Result<{ readonly path: string; readonly project: string }, ProviderError>> {
+): Promise<
+  Result<
+    { readonly path: string; readonly project: string; readonly stages: Stages },
+    ProviderError
+  >
+> {
   const target = await dependencies.repositoryOf(runId);
   if (!target.ok) return err(refused(target.error, 'slot', runId));
-  const { repository, base, project } = target.value;
+  const { repository, base, project, stages } = target.value;
   const slot = await dependencies.slots.create(runId, repository, base);
   return slot.ok
-    ? ok({ path: slot.value.path, project })
+    ? ok({ path: slot.value.path, project, stages })
     : err(refused(slot.error, 'slot', repository.name));
 }
 
@@ -295,16 +312,18 @@ function specOf(
 }
 
 /**
- * Wraps a started session so disposing it disposes the session, then the guard, then revokes the token, once.
+ * Wraps a started session so each turn is watched for silence and its step's timeout, and disposing it disposes the session, then the guard, then revokes the token, once.
  * @param session The runtime's session.
  * @param close Stops the guard and revokes the token.
  * @param live The sessions still open.
+ * @param watch The watch over each turn.
  * @returns The handle the engine holds.
  */
 function closing(
   session: SessionHandle,
   close: () => Promise<void>,
   live: Set<SessionHandle>,
+  watch: TurnWatch,
 ): SessionHandle {
   let closed: Promise<void> | undefined;
   const dispose = async (): Promise<void> => {
@@ -314,7 +333,7 @@ function closing(
   };
   const handle: SessionHandle = {
     id: session.id,
-    turn: (input, signal) => session.turn(input, signal),
+    turn: (input, signal) => watchTurn((inner) => session.turn(input, inner), watch, signal),
     [Symbol.asyncDispose]: async () => {
       closed ??= dispose();
       await closed;
@@ -356,6 +375,21 @@ async function guardFor(
       socket,
     ),
   );
+}
+
+/**
+ * Builds the watch over a session's turns: its runtime, its step and the timeout of the step's stage, on the port's clock.
+ * @param dependencies The port's clock.
+ * @param prepared The request, the runtime and the stage's timeout.
+ * @returns The watch.
+ */
+function watchOf(dependencies: PortDependencies, prepared: Prepared): TurnWatch {
+  return {
+    runtime: prepared.runtime.name,
+    step: prepared.request.step,
+    timeoutMinutes: prepared.timeoutMinutes,
+    wait: dependencies.wait,
+  };
 }
 
 /**
@@ -406,13 +440,14 @@ async function startSession(
     await stopGuard();
     proxy.revoke(token.value);
   };
+  const guided = withGuidance(started.value, prepared.guidance, spec.prefix);
   return ok({
     runtime: runtime.name,
     resumes: runtime.capabilities.resume,
     model,
     prefixSha256: spec.prefix.sha256,
     definitionSha256: definition.definitionSha256,
-    handle: closing(withGuidance(started.value, prepared.guidance, spec.prefix), close, state.live),
+    handle: closing(guided, close, state.live, watchOf(dependencies, prepared)),
     runFolder: join(dependencies.runsRoot, runId),
     redact: (value) => redactor([...proxy.secrets(), token.value])(value),
   });
@@ -461,6 +496,8 @@ async function open(
       runtime: runtime.value,
       slot: slot.value.path,
       project: slot.value.project,
+      timeoutMinutes:
+        slot.value.stages[request.step]?.timeout_minutes ?? DEFAULT_STAGE_TIMEOUT_MINUTES,
       tools: tools.value,
       guidance,
     },

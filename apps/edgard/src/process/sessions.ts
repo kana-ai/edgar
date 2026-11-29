@@ -21,12 +21,12 @@ import {
   credentialSecrets,
   defineRuntime,
   gitPortFor,
+  pause,
   readHostFacts,
   slots,
   startGuard,
   startProxy,
   type GitPortOptions,
-  type Repository,
   type RuntimeAdapter,
   type UnitLimits,
   registryTunnel,
@@ -40,7 +40,7 @@ import { errors } from '../error';
 import { hostEffects, releaseSlot, type HostDependencies } from '../sessions/host';
 import { goModCache, projectCaches } from '../cards/toolchains';
 import { judgedReviewer } from '../sessions/judge';
-import { createAgentPort } from '../sessions/port';
+import { createAgentPort, type PortDependencies } from '../sessions/port';
 import {
   startModelProxy,
   vendorEnvironment,
@@ -89,7 +89,7 @@ export function repositoryNameOf(url: string): string {
 }
 
 /**
- * Finds the repository a run works on: the first repository of its project in the workspace, with the project's name.
+ * Finds the repository a run works on: the first repository of its project in the workspace, with the project's name and the timeouts its stages name.
  * @param database The worker's database.
  * @param projects The workspace's projects.
  * @returns A lookup by run, refusing a run whose project the workspace no longer has.
@@ -97,14 +97,7 @@ export function repositoryNameOf(url: string): string {
 export function repositoryOf(
   database: Database,
   projects: readonly Project[],
-): (
-  runId: RunId,
-) => Promise<
-  Result<
-    { readonly repository: Repository; readonly base?: string; readonly project: string },
-    Problem
-  >
-> {
+): PortDependencies['repositoryOf'] {
   return async (runId) => {
     const found = await transaction(database, async (open) =>
       ok(
@@ -123,10 +116,11 @@ export function repositoryOf(
       return err(problem(errors, 'error_run_not_found', { run: runId }));
     const repository = { name: repositoryNameOf(first.url), url: first.url };
     const name = project.file.project.name;
+    const stages = project.file.stages;
     return ok(
       first.branch === undefined
-        ? { repository, project: name }
-        : { repository, base: first.branch, project: name },
+        ? { repository, project: name, stages }
+        : { repository, base: first.branch, project: name, stages },
     );
   };
 }
@@ -331,6 +325,7 @@ export async function startSessions(
     edgar: unconfiguredEdgar,
     slots: slots(folders, gitPortFor(gitOptions(environment, send)), releaseSlot),
     repositoryOf: repositoryOf(database, workspace.projects),
+    wait: pause,
     listen: startGuard,
     reviewer: judgedReviewer(proxy, send, proxy.secrets()),
     guardRoot: settings.guardRoot,

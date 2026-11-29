@@ -20,6 +20,7 @@ const signal = new AbortController().signal;
 const request: AgentRequest = {
   runId: runIdSchema.parse('019ac8a0-0000-7000-8000-000000000002'),
   stepId: stepId.parse('9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d'),
+  step: 'implement',
   sessionId: sessionIdSchema.parse('0d1c2b3a-4f5e-4d6c-8b7a-9f8e7d6c5b4a'),
   agent: 'implementer',
   capMicroUsd: microUsd.parse(10_000_000),

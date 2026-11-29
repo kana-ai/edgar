@@ -112,6 +112,7 @@ export type {
   Usage,
 } from './port/types';
 export { summaryLimit, toolSummary } from './port/summary';
+export { pause, watchTurn, type TurnWatch, type Wait } from './port/watchdog';
 export { composeTurn, turnText, type TurnContext } from './prompt/compose';
 export {
   buildPrefix,
