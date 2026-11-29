@@ -1,7 +1,14 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { err, ok, problem, runId as runIdSchema, type Problem, type Result } from '@edgar/core';
-import { errors as runtimeErrors, type GitPort, type HostFacts, type Slots } from '@edgar/runtime';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  errors as runtimeErrors,
+  scriptsFolder,
+  type GitPort,
+  type HostFacts,
+  type Slots,
+} from '@edgar/runtime';
+import { existsSync } from 'node:fs';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -20,6 +27,7 @@ const Recorded = z.object({ files: z.array(z.object({ path: z.string() })) });
 const root = await mkdtemp(join(tmpdir(), 'edgar-checks-'));
 
 afterAll(async () => {
+  if (existsSync(scriptsFolder(slot.path))) await chmod(scriptsFolder(slot.path), 0o755);
   await rm(root, { recursive: true, force: true });
 });
 
@@ -71,6 +79,7 @@ function contextWith(
     readonly diff?: Result<string, Problem>;
     readonly goModCache?: string;
     readonly projectCaches?: string;
+    readonly scripts?: string;
   } = {},
 ): { readonly context: ChecksContext; readonly asked: Asked } {
   const asked: Asked = { log: [], files: new Map() };
@@ -112,6 +121,7 @@ function contextWith(
     registryProxyUrl: 'http://127.0.0.1:7002',
     goModCache: overrides.goModCache,
     projectCaches: overrides.projectCaches,
+    scripts: overrides.scripts,
     effects: {
       write: (path, text) => {
         asked.log.push(`write ${path}`);
@@ -158,6 +168,31 @@ describe('the checks port', () => {
     expect(text).toContain('HTTPS_PROXY="http://127.0.0.1:7002"');
     expect(text).toContain('GOPROXY="https://proxy.golang.org,off"');
     expect(text).toContain(`GIT_CONFIG_VALUE_0="${slot.path}"`);
+  });
+
+  test('puts read-only copies of the workspace scripts first on PATH, before the toolchains', async () => {
+    const scripts = join(root, 'workspace', 'bin');
+    await mkdir(scripts, { recursive: true });
+    await mkdir(join(slot.path, '.git'), { recursive: true });
+    await writeFile(join(scripts, 'qa-tests'), '#!/bin/sh\n');
+    await writeFile(join(scripts, '.env'), 'EXAMPLE_TOKEN=acme\n');
+    const { context, asked } = contextWith({ scripts });
+    expect(await checksOf(context)(slot)(check, signal)).toMatchObject({ ok: true });
+    const [, text] = [...asked.files][0] ?? ['', ''];
+    expect(text).toContain(
+      `PATH="${slot.path}/.git/edgar-scripts:${slot.path}/.git/edgar-home/bin:/opt/edgar/bin:/usr/bin:/bin"`,
+    );
+    expect(text).not.toContain(scripts);
+    expect(await readdir(scriptsFolder(slot.path))).toEqual(['qa-tests']);
+  });
+
+  test('runs no check when the workspace scripts cannot be copied', async () => {
+    const { context, asked } = contextWith({ scripts: join(root, 'workspace', 'absent') });
+    expect(await checksOf(context)(slot)(check, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_check_scripts_unreadable' },
+    });
+    expect(asked.log.some((line) => line.startsWith('run '))).toBe(false);
   });
 
   test('gives Go only the module cache Edgar filled on the host, with no fetch and no toolchain switch', async () => {

@@ -371,6 +371,36 @@ describe('[limits] in a workspace file', () => {
   });
 });
 
+describe('[checks] in a workspace file', () => {
+  const workspace = '[workspace]\nname = "team"\n';
+
+  test('leave the scripts folder unset when the section is absent', () => {
+    const parsed = parseTomlFile('edgar.toml', workspace, WorkspaceFile);
+    expect(parsed.ok && parsed.value.checks).toBeUndefined();
+  });
+
+  test('keep a scripts folder relative to the workspace root', () => {
+    const text = `${workspace}[checks]\nscripts = "bin"\n`;
+    expect(parseTomlFile('edgar.toml', text, WorkspaceFile)).toMatchObject({
+      ok: true,
+      value: { checks: { scripts: 'bin' } },
+    });
+  });
+
+  test.each([
+    ['a folder outside the workspace', 'scripts = "../x"', 'error_invalid_value'],
+    ['a folder that climbs out midway', 'scripts = "bin/../../x"', 'error_invalid_value'],
+    ['an absolute folder', 'scripts = "/abs"', 'error_invalid_value'],
+    ['the workspace root itself', 'scripts = "."', 'error_invalid_value'],
+    ['an empty folder name', 'scripts = ""', 'error_invalid_value'],
+    ['an unknown key', 'tools = "bin"', 'error_unknown_key'],
+  ])('refuse %s with a fix', (_case, line, code) => {
+    const parsed = parseTomlFile('edgar.toml', `${workspace}[checks]\n${line}\n`, WorkspaceFile);
+    expect(parsed).toMatchObject({ ok: false, error: [{ code }] });
+    expect(JSON.stringify(parsed)).toContain('checks');
+  });
+});
+
 describe('checks in a project file', () => {
   const path = 'projects/qa/edgar.toml';
 

@@ -2,11 +2,11 @@
 
 A workspace has three kinds of settings files:
 
-| File                         | Format     | What it holds                                                                                                                                                                        |
-| ---------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `edgar.toml`                 | TOML       | The workspace: its name, projects, database variables, server port, access, workers, retention, run limits, the skills every agent loads and how a shared feeder mount routes items. |
-| `projects/<name>/edgar.toml` | TOML       | One project: its repositories, its feeders, its setup steps, its checks and the aliases items name it by.                                                                            |
-| `edgar.config.ts`            | TypeScript | The extensions the workspace mounts, with their options.                                                                                                                             |
+| File                         | Format     | What it holds                                                                                                                                                                                                         |
+| ---------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `edgar.toml`                 | TOML       | The workspace: its name, projects, database variables, server port, access, workers, retention, run limits, the skills every agent loads, how a shared feeder mount routes items and the scripts project checks call. |
+| `projects/<name>/edgar.toml` | TOML       | One project: its repositories, its feeders, its setup steps, its checks and the aliases items name it by.                                                                                                             |
+| `edgar.config.ts`            | TypeScript | The extensions the workspace mounts, with their options.                                                                                                                                                              |
 
 Agents and skills are Markdown files: `agents/<name>/AGENT.md` and `skills/<name>/SKILL.md`. See [Agents and skills](#agents-and-skills).
 
@@ -64,6 +64,9 @@ skills = ["standards"]
 
 [routing]
 default_project = "api"
+
+[checks]
+scripts = "bin"
 ```
 
 ### [workspace]
@@ -176,6 +179,16 @@ The `github` Dependabot feeder labels each alert `svc:<repository name>`, and `a
 
 A card stays with the project that first ran it, even when a later edit names another. Comments act in one project too: a mention or a request to take the card counts in the project that ran the card, or else in the default project, or else the first project that reads the mount. Routing reads only what the item carries, so it works for any feeder whose items have labels and text. A shared mount is polled once per interval, by the feed of its lead project (the default project when it reads the mount, else the first), and each item is stored once. The run an item starts still takes the trust, `workflow`, `tracker` and `mentions` of the `[[feeders]]` entry of the project it routes to, so `poll_seconds` is the lead project's.
 
+### [checks]
+
+Optional. It names scripts kept in the workspace folder that every project's checks and setup steps can call by name, such as a `qa-tests` script shared by several projects.
+
+| Key       | Type                                  | Default | Meaning                                                                                                         |
+| --------- | ------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------- |
+| `scripts` | folder relative to the workspace root | none    | The folder whose scripts come first on the `PATH` of every `[[checks]]` and `[[setup]]` command, such as `bin`. |
+
+The folder must be inside the workspace: an absolute path and a `.` or `..` segment are refused. A check never sees the workspace folder itself, which holds `.env`. Before each check and setup step, EDGAR copies the folder's top-level regular files into the checkout's `.git/edgar-scripts`, read-only, and puts that folder first on the command's `PATH`, before the tools EDGAR installed. Links, subfolders and files whose names start with a dot, such as `.env`, are not copied. The files may hold 16 MiB together; past that, the check fails with `error_check_scripts_too_large`. A folder that is missing or is a link fails the check with `error_check_scripts_unreadable`, and `edgar doctor` reports it with `error_check_scripts_missing`. A check cannot change the copies: the checkout's `.git` is read-only in its unit, and the copy is made afresh for the next one.
+
 ## projects/<name>/edgar.toml
 
 ```toml
@@ -231,6 +244,7 @@ At least one.
 | `forge`    | mount id     | the only forge mounted | The forge mount the repository is pushed through, such as `github-public`. Needed when the workspace mounts two forges, for example the github extension twice with two installations. `edgard` and `edgar doctor` refuse a name that is no mounted forge, and a repository with none named while two forges are mounted.                |
 | `sign_off` | boolean      | `false`                | `true` ends every commit EDGAR makes in the repository with a `Signed-off-by:` line for the account it commits as, for a repository that requires a sign-off. On github that is the token's user or the App's bot, with its no-reply email.                                                                                              |
 | `labels`   | list of text | none                   | Up to 10 labels, each at most 50 characters, that EDGAR adds to every draft pull request it opens in the repository, such as `["agent-authored", "needs-review"]`. The forge creates a label the repository does not have yet. A forge that cannot label pull requests skips them. On github the token or the App needs to write issues. |
+| `private`  | boolean      | `false`                | `true` says the repository is private, so the pull requests EDGAR opens there link the card they answer. A public repository's pull requests never link the card.                                                                                                                                                                        |
 
 Agent sessions work on the first repository of the project.
 
@@ -319,6 +333,8 @@ At most 20. The shell commands run in the checkout before a pull request opens. 
 | `run`  | text | required | The shell command, 1 to 500 characters. Move a longer one into a script in the repository.               |
 
 The verify step runs every check. A run goes on only when all of them pass, or when there are none.
+
+A check can call the scripts of the workspace folder that [`[checks] scripts`](#checks) names, such as `run = "qa-tests"`.
 
 A check needs no tool installed by hand. Each program a check or setup step starts that the session `PATH` does not hold, such as `actionlint`, is installed on the checkout at its latest version, and every tool the repository pins, such as Go from `go.mod` or a tool in `mise.toml`, at its pinned version. See [Self-hosting](../operating/self-hosting.md#tools-go-modules-and-native-libraries).
 

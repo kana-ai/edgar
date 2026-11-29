@@ -699,7 +699,7 @@ function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       7,
       { input: Drafted, output: Drafted },
       (state) => String(state.pull.number),
-      (_context, state, signal) => readied(ports, state, signal),
+      (context, state, signal) => readied(ports, context, state, signal),
     ),
     defineLocalStep({
       name: 'watch',

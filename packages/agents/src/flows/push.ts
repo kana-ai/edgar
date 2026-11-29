@@ -13,7 +13,7 @@ import {
 import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import type { z } from 'zod';
 import { errors } from '../error';
-import { pullText } from './body';
+import { pullText, pullTitle, type CiState } from './body';
 import { pullsLimitedText } from './messages';
 import type { CardPorts, SlotFacts } from './ports';
 import { carried, current, halted, teamOnly } from './steps';
@@ -67,14 +67,16 @@ function closesOf(url: string, repository: string): number | null {
 }
 
 /**
- * The title and body of the run's pull request; what changed is the verifier's account of the diff, or the plan's summary when it gave none; the body says when readiness rests on Edgar's verify and lists what the verifier found untested.
+ * The title and body of the run's pull request; what changed is the verifier's account of the diff, or the plan's summary when it gave none; the body gives triage's reason as the cause, the verifier's risk, the CI as it stands, what the verifier found untested, and the card's link when the project's repository is private.
  * @param state A vetted state.
  * @param largeDiffLines The diff lines past which the body calls the change large, off at 0.
+ * @param ci The CI as the body reports it.
  * @returns The title and body.
  */
-function textOf(
+export function textOf(
   state: z.infer<typeof Vetted>,
   largeDiffLines: number,
+  ci: CiState,
 ): {
   readonly title: string;
   readonly body: string;
@@ -85,7 +87,7 @@ function textOf(
     plan: { ...state.plan, summary },
     cardTitle: untrusted(state.input.item.title),
     verify: { verdict: state.verify.verdict, checks },
-    ci: state.project.ci === 'none' ? { kind: 'none' } : { kind: 'running' },
+    ci,
     proof: state.proof,
     rounds: state.rounds,
     untested: state.vetting.untested,
@@ -96,6 +98,9 @@ function textOf(
     })),
     largeDiffLines,
     notes: state.work.notes,
+    cause: state.reason,
+    vetting: { risk: state.vetting.risk, riskReason: state.vetting.riskReason },
+    card: state.project.private ? state.input.item.url : null,
   });
 }
 
@@ -273,9 +278,9 @@ export async function committed(
   state: z.infer<typeof Branched>,
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Committed>, CallFailure>> {
-  const { title } = textOf(state, ports.limits.largeDiffLines);
   const target = { ...state, cleared: touchedProtected(state) };
-  const head = await pushed(ports, target, state.work.commitMessage ?? title, signal);
+  const message = state.work.commitMessage ?? pullTitle(state.plan);
+  const head = await pushed(ports, target, message, signal);
   return head.ok ? ok({ ...state, head: head.value }) : head;
 }
 
@@ -462,7 +467,11 @@ export async function drafted(
             repository,
             head: state.branch,
             base: defaultBranch,
-            ...textOf(state, ports.limits.largeDiffLines),
+            ...textOf(
+              state,
+              ports.limits.largeDiffLines,
+              state.project.ci === 'none' ? { kind: 'none' } : { kind: 'running' },
+            ),
           },
           signal,
         )

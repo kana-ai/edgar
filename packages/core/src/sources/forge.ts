@@ -40,6 +40,14 @@ export interface DraftRequest {
   readonly body: string;
 }
 
+/** A pull request body Edgar sets once per operation: the forge ends it with the operation's marker, and a body that already carries the marker is left as it is. */
+export interface BodyEdit {
+  readonly repository: RepositoryName;
+  readonly pull: number;
+  readonly body: string;
+  readonly operationId: string;
+}
+
 /** A check's verdict; a check with no conclusion yet is pending, and one the forge could not report is unavailable, never passed. */
 export type CheckVerdict = 'passed' | 'failed' | 'pending' | 'unavailable';
 
@@ -116,6 +124,8 @@ export interface Forge {
     labels: readonly string[],
     signal: AbortSignal,
   ) => Promise<Result<void, ProviderError>>;
+  /** Sets a pull request's body once per operation id: a body that already carries the operation's marker is success with no write. Optional, since not every forge edits pull requests. */
+  readonly editBody?: (edit: BodyEdit, signal: AbortSignal) => Promise<Result<void, ProviderError>>;
   /** Marks a draft ready for review; a pull request already ready is success. */
   readonly ready: (
     repository: RepositoryName,

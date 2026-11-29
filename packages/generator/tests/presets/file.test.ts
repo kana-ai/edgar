@@ -105,9 +105,10 @@ describe('parsePresetFile', () => {
     });
   });
 
-  test('reads [access], [workers], [limits], [routing] and project aliases as edgar.toml holds them', () => {
+  test('reads [access], [workers], [limits], [routing], [checks] and project aliases as edgar.toml holds them', () => {
     const text = [
       '[workspace]\nname = "team"\nextensions = ["github", "linear"]\n',
+      '[checks]\nscripts = "bin"',
       '[access]\ndefault_role = "none"',
       '[[access.grants]]\nemail = "Lead@Example.com"\nrole = "admin"',
       '[workers]\nslots = 4\n[limits]\nmax_attempts = 10\n[routing]\ndefault_project = "api"',
@@ -124,6 +125,7 @@ describe('parsePresetFile', () => {
         workers: { processes: 'auto', slots: 4 },
         limits: { max_attempts: 10, prs_per_day: 40 },
         routing: { default_project: 'api' },
+        checks: { scripts: 'bin' },
         projects: [{ name: 'api', routing: { aliases: ['public-api'] } }, { name: 'web' }],
       },
     });
@@ -138,6 +140,11 @@ describe('parsePresetFile', () => {
     [
       'a limit over its ceiling',
       '[workspace]\nname = "team"\nextensions = ["github", "linear"]\n[limits]\nprs_per_hour = 5000\n',
+      'error_invalid_value',
+    ],
+    [
+      'a scripts folder outside the workspace',
+      '[workspace]\nname = "team"\nextensions = ["github", "linear"]\n[checks]\nscripts = "../bin"\n',
       'error_invalid_value',
     ],
     [

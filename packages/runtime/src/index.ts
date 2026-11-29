@@ -191,6 +191,7 @@ export {
   sessionEnvironment,
   slotTrust,
   toolchainFolder,
+  scriptsFolder,
   sessionPath,
   type EnvironmentInput,
 } from './sandbox/environment';

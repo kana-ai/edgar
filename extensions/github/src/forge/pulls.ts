@@ -1,5 +1,7 @@
 import {
+  marker,
   ok,
+  type BodyEdit,
   type DraftRequest,
   type ProviderError,
   type PullRequest,
@@ -17,6 +19,7 @@ const Pull = z.object({
   merged_at: z.iso.datetime().nullable(),
   merge_commit_sha: Sha.nullable().default(null),
   head: z.object({ ref: z.string().max(255), sha: Sha }),
+  body: z.string().nullable().default(null),
 });
 
 const markReady = `mutation ($input: MarkPullRequestReadyForReviewInput!) {
@@ -183,6 +186,33 @@ export async function label(
     signal,
   );
   return added.ok ? ok(undefined) : added;
+}
+
+/**
+ * Sets a pull request's body once per operation: the body is sent with the operation's marker at its end, and a pull request whose body already carries the marker is success, with no write, so a replay never edits twice.
+ * @param context The token and the fetcher.
+ * @param edit The repository, the pull request's number, the body and the operation id.
+ * @param signal Cancels the calls.
+ * @returns Nothing, or the failure.
+ */
+export async function editBody(
+  context: GithubForgeContext,
+  edit: BodyEdit,
+  signal: AbortSignal,
+): Promise<Result<void, ProviderError>> {
+  const found = await read(context, edit.repository, edit.pull, signal);
+  if (!found.ok) return found;
+  const stamp = marker(edit.operationId);
+  if (found.value.body?.includes(stamp) === true) return ok(undefined);
+  const path = `/repos/${edit.repository}/pulls/${edit.pull}`;
+  const body = { body: `${edit.body}\n\n${stamp}` };
+  const sent = await send(
+    context,
+    { method: 'PATCH', path, body, operation: 'pulls.update', repository: edit.repository },
+    z.unknown(),
+    signal,
+  );
+  return sent.ok ? ok(undefined) : sent;
 }
 
 /**

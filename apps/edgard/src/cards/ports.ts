@@ -81,6 +81,16 @@ export function secretsOf(environment: Environment): readonly string[] {
 }
 
 /**
+ * Finds the workspace scripts folder that `[checks] scripts` names, inside the workspace root.
+ * @param workspace The loaded workspace.
+ * @returns The folder, or undefined when the workspace names none.
+ */
+function scriptsOf(workspace: Workspace): string | undefined {
+  const scripts = workspace.file.checks?.scripts;
+  return scripts === undefined ? undefined : join(workspace.root, scripts);
+}
+
+/**
  * Reads the run limits card.to-pr keeps from the workspace's `[limits]`.
  * @param workspace The loaded workspace.
  * @returns The limits.
@@ -151,6 +161,7 @@ export function cardPorts(context: CardContext): CardPorts {
     registryProxyUrl: context.registryProxyUrl,
     goModCache: toolchains === undefined ? undefined : goModCache(toolchains.cacheRoot),
     projectCaches: toolchains === undefined ? undefined : projectCaches(toolchains.cacheRoot),
+    scripts: scriptsOf(workspace),
     effects: hostEffects,
     secrets: secretsOf(context.environment),
     facts: () => (facts ??= readHostFacts()),

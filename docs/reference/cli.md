@@ -41,6 +41,7 @@ edgar doctor [folder]
 Checks a workspace (the current folder by default) and prints one line per check: `pass`, `WARN`, `FAIL` or `skip`. Each warning and failure has a fix. It checks:
 
 - the workspace files and each project, and warns about a project with no `[[checks]]`;
+- that the folder `[checks] scripts` names is a real folder of the workspace, when it is set;
 - the agents in `agents/` and the skills in `skills/`;
 - `edgar.config.ts`: each extension's options, its variables and its capabilities;
 - each variable EDGAR or an extension reads (it never prints a value), and warns when `.env` can be read by others or sets variables nothing reads;
@@ -161,7 +162,7 @@ linear(undefined, {"id":"linear-stage","environment":{"LINEAR_API_KEY":"LINEAR_A
 
 A project's `feeders`, `tracker`, `investigate` and `releases` name a mount by its id, such as `mount = "status-stage"`. `.env.example` lists the variables of each built-in mount under their new names, and for a file of the workspace the names its `environment` gives. `edgar init` does not copy the file: put it at its `from` path, then run `edgar doctor`, which names every variable it still needs.
 
-`[access]`, `[workers]`, `[limits]` and `[routing]` have the same keys and checks as in the [root edgar.toml](configuration.md#edgartoml), and `edgar init` writes them there. `workspace.default_role` is a short form of `[access] default_role`; set it in one place only.
+`[access]`, `[workers]`, `[limits]`, `[routing]` and `[checks]` have the same keys and checks as in the [root edgar.toml](configuration.md#edgartoml), and `edgar init` writes them there. `workspace.default_role` is a short form of `[access] default_role`; set it in one place only.
 
 A project can also carry `branch`, `ci`, `labels`, `feeders`, `setup`, `checks`, `[projects.routing] aliases`, `[[projects.investigate]]` and `[projects.releases]`, in the same shape as a [project edgar.toml](configuration.md). `edgar init` writes them into `projects/<name>/edgar.toml`. `branch`, `ci` and `labels` go on each of the project's repositories: `labels` is the list of up to 10 labels EDGAR adds to every pull request it opens there, written into each `[[repositories]]` entry. Routing is checked across the projects as a hand-written workspace is: two projects on one mount need `[routing]` (`error_routing_missing`), the default project must be a project of the preset (`error_routing_project_unknown`), and no name may belong to two projects (`error_routing_alias_duplicate`).
 
