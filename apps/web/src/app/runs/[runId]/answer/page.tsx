@@ -3,7 +3,7 @@ import { AnswerView } from '#web/components/screens/answer';
 import { Refused } from '#web/components/shell/states';
 import { requestClient } from '#web/library/api/client';
 import { zoneOf } from '#web/library/api/configuration';
-import { isDenied, sentenceOf } from '#web/library/rules/outcome';
+import { refusalStateOf, sentenceOf } from '#web/library/rules/outcome';
 import { loadAnswer } from '#web/library/services/answer';
 import { shellOf } from '#web/library/services/shell';
 
@@ -25,11 +25,23 @@ export default async function Page(props: {
       <Refused
         current="home"
         title="Answer"
-        denied={isDenied(shell.error)}
+        state={refusalStateOf(shell.error)}
         sentence={sentenceOf(shell.error)}
       />
     );
   }
-  if (answer === undefined) redirect(`/runs/${encodeURIComponent(params.runId)}`);
-  return <AnswerView {...answer} waitingCount={shell.value.waitingCount} />;
+  if (!answer.ok) {
+    return (
+      <Refused
+        current="home"
+        title="Answer"
+        waitingCount={shell.value.waitingCount}
+        accountName={shell.value.accountName}
+        state={refusalStateOf(answer.error)}
+        sentence={sentenceOf(answer.error)}
+      />
+    );
+  }
+  if (answer.value === undefined) redirect(`/runs/${encodeURIComponent(params.runId)}`);
+  return <AnswerView {...answer.value} waitingCount={shell.value.waitingCount} />;
 }

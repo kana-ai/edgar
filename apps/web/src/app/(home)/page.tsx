@@ -3,7 +3,7 @@ import { Refused } from '#web/components/shell/states';
 import { requestClient } from '#web/library/api/client';
 import { zoneOf } from '#web/library/api/configuration';
 import { homeAddressOf } from '#web/library/rules/address';
-import { isDenied, sentenceOf } from '#web/library/rules/outcome';
+import { refusalStateOf, sentenceOf } from '#web/library/rules/outcome';
 import { loadHome } from '#web/library/services/home';
 import { shellOf } from '#web/library/services/shell';
 
@@ -22,7 +22,7 @@ export default async function Page(props: {
       <Refused
         current="home"
         title="Home"
-        denied={isDenied(shell.error)}
+        state={refusalStateOf(shell.error)}
         sentence={sentenceOf(shell.error)}
       />
     );
