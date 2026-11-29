@@ -344,6 +344,7 @@ describe('startDaemonEngine', () => {
       project: { name: 'fed' },
       repositories: [{ url: 'https://example.com/fed' }],
       feeders: [{ mount: 'cards', workflow: 'card.to-pr' }],
+      investigate: [{ source: 'logs', tracker: 'cards', every_minutes: 15 }],
     });
     const unknown = ProjectFile.parse({ ...fed, project: { name: 'unseeded' } });
     const workspace: Workspace = {
@@ -384,6 +385,9 @@ describe('startDaemonEngine', () => {
     const warned = lines.find((line) => line.includes('"message":"feeders not polled"'));
     expect(warned).toContain('"level":"warn"');
     expect(warned).toContain('"feeders":["fed/cards: card.to-pr","unseeded/cards: card.to-pr"]');
+    const unrun = lines.find((line) => line.includes('"message":"investigate entries not run"'));
+    expect(unrun).toContain('"level":"warn"');
+    expect(unrun).toContain('"entries":["fed/investigate: logs","unseeded/investigate: logs"]');
     const feeds = await current()
       .database.selectFrom('feeds')
       .select(['name', 'extension'])
