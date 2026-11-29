@@ -22,8 +22,9 @@ import {
   raisable,
   type Severity,
 } from './item';
+import { ignoreFinding } from './silence';
 
-/** What the Aikido feeder is built from: its session, the web address of the account's region, the clock, and, when the mount sets them, how places route, the least severity kept, the most new groups raised in one poll and the issue types raised without a place. */
+/** What the Aikido feeder is built from: its session, the web address of the account's region, the clock, and, when the mount sets them, how places route, the least severity kept, the most new groups raised in one poll, the issue types raised without a place and whether a person's word ignores findings in Aikido. */
 export interface AikidoFeedContext {
   readonly session: Session;
   readonly app: string;
@@ -32,6 +33,7 @@ export interface AikidoFeedContext {
   readonly minSeverity?: Severity;
   readonly maxPerPoll?: number | undefined;
   readonly placelessTypes?: readonly string[];
+  readonly upstream?: boolean;
 }
 
 /** The issues asked for in one page of the export. */
@@ -208,10 +210,16 @@ async function pollOpen(
 }
 
 /**
- * Builds the Aikido feeder: each poll reads the open issues, one machine-written work item per issue group, or per project of a group whose places name several, and archives the items that closed.
- * @param context The session, the web address, the clock and the mount's routing, floor and cap.
+ * Builds the Aikido feeder: each poll reads the open issues, one machine-written work item per issue group, or per project of a group whose places name several, and archives the items that closed; with upstream set, a person's word ignores a finding in Aikido.
+ * @param context The session, the web address, the clock and the mount's routing, floor, cap and upstream option.
  * @returns The feeder.
  */
 export function aikidoFeeder(context: AikidoFeedContext): Feeder {
-  return { machine: true, poll: (position, signal) => pollOpen(context, position, signal) };
+  const poll: Feeder['poll'] = (position, signal) => pollOpen(context, position, signal);
+  if (context.upstream !== true) return { machine: true, poll };
+  return {
+    machine: true,
+    poll,
+    silence: (silence, signal) => ignoreFinding(context, silence, signal),
+  };
 }

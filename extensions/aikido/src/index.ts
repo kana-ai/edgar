@@ -22,7 +22,7 @@ const projectName = z
   .min(1)
   .max(80, 'keep a project name or alias to 80 characters');
 
-/** Aikido: open security issues, one work item per issue group that names a place or is of a placeless type, or one per project when its places name several, archived when the group or the project's part of it is fixed, ignored or snoozed; each item's places name the project it routes to. */
+/** Aikido: open security issues, one work item per issue group that names a place or is of a placeless type, or one per project when its places name several, archived when the group or the project's part of it is fixed, ignored or snoozed; each item's places name the project it routes to; with upstream set, a person's word ignores a finding in Aikido. */
 export const aikido = defineExtension({
   name: 'aikido',
   version: '0.1.0',
@@ -40,6 +40,7 @@ export const aikido = defineExtension({
         .array(z.string().trim().min(1).max(50))
         .max(20)
         .default([...placelessDefault]),
+      upstream: z.boolean().default(false),
     })
     .prefault({}),
   environment: z.object({
@@ -60,6 +61,7 @@ export const aikido = defineExtension({
       minSeverity: options.minSeverity,
       maxPerPoll: options.maxPerPoll,
       placelessTypes: options.placelessTypes,
+      upstream: options.upstream,
     });
   },
 });
