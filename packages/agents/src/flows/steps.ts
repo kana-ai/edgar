@@ -660,7 +660,7 @@ export async function verified(
     (check) => check.problem?.code === 'error_check_command_missing',
   )?.problem;
   const found = missing ?? problem(errors, 'error_verify_failed', { checks: named });
-  return ok(refused(slotted, found, outputs));
+  return ok({ ...refused(slotted, found, outputs), verify: { verdict, checks } });
 }
 
 /** What the reviewer answers: its findings, or what kept it from reading the change. */

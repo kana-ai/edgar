@@ -111,6 +111,7 @@ export function memberCredentials(source: SessionSource): CredentialStore {
       return provider === undefined ? Promise.resolve(ok([])) : candidatesOf(source, provider);
     },
     workspace: source.workspace,
+    perModel: (host) => source.providerOf(host) === 'openai',
     mark: (id, mark) => markCredential(source.database, id, mark),
     renew: (id, login) =>
       renewStoredLogin(source.database, source.key, { id, login }, (current) =>
