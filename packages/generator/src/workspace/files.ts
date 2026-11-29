@@ -7,8 +7,11 @@ import {
 import { Buffer } from 'node:buffer';
 import type { Preset, PresetExtension, PresetProject } from '../presets/definition';
 
-/** One TOML value `edgar init` writes: a number, a text, or a list of texts. */
-type TomlValue = string | number | readonly string[];
+/** An inline TOML table of texts, such as a feeder's `statuses`. */
+type TomlTable = { readonly [key: string]: string | undefined };
+
+/** One TOML value `edgar init` writes: a number, a text, a list of texts, or an inline table of texts. */
+type TomlValue = string | number | readonly string[] | TomlTable;
 
 /** One file `edgar init` writes: its path under the workspace and its text; a private file holds secrets, so it is written with mode 0600 and never over an existing file, even with force. */
 export interface GeneratedFile {
@@ -86,13 +89,27 @@ function rootToml(preset: Preset): string {
 }
 
 /**
- * Writes one TOML value: a number as it is, a text quoted, a list of texts as an array.
+ * Tells a list of texts from an inline table.
+ * @param value The value.
+ * @returns True for a list.
+ */
+function isList(value: readonly string[] | TomlTable): value is readonly string[] {
+  return Array.isArray(value);
+}
+
+/**
+ * Writes one TOML value: a number as it is, a text quoted, a list of texts as an array, a table inline with its set keys.
  * @param value The value.
  * @returns The TOML text.
  */
 function valueOf(value: TomlValue): string {
   if (typeof value === 'number') return String(value);
-  return typeof value === 'string' ? toml(value) : `[${value.map(toml).join(', ')}]`;
+  if (typeof value === 'string') return toml(value);
+  if (isList(value)) return `[${value.map(toml).join(', ')}]`;
+  const keys = Object.entries(value).flatMap(([key, text]) =>
+    text === undefined ? [] : [`${key} = ${toml(text)}`],
+  );
+  return `{ ${keys.join(', ')} }`;
 }
 
 /**

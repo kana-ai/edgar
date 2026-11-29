@@ -15,7 +15,7 @@ import { decideCi } from './ci';
 import { ciStoppedText, closedText, openedText, pullLink, pullsReady } from './messages';
 import type { CardPorts } from './ports';
 import { forgeOf } from './push';
-import { carried, comment, current, halted, teamOnly } from './steps';
+import { carried, comment, current, halted, moved, teamOnly } from './steps';
 import { Drafted, later, stop, type Halt, type PullClosed } from './state';
 
 type DraftedState = z.infer<typeof Drafted>;
@@ -236,7 +236,7 @@ function watchOf(state: DraftedState): z.infer<typeof PullWatch> {
 }
 
 /**
- * After the ready step: a pull request CI stopped tells the card why and ends the run; a ready one queues the Slack notice and gives the merge wait its watch.
+ * After the ready step: a pull request CI stopped tells the card why and ends the run; a ready one moves the card to review, queues the Slack notice and gives the merge wait its watch.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or notice joins.
  * @param state The drafted state after the ready step.
@@ -262,12 +262,13 @@ export async function watched(
     url: state.pull.url,
     title: pullTitle(state.plan),
   };
+  await moved(ports, context, state, 'review');
   await ports.notify(context, pullsReady(state.input, state.plan, pull), 'pulls_ready');
   return ok(watchOf(state));
 }
 
 /**
- * Tells the card the forge's word: merged, or closed without a merge, which hands the problem to the last step; shortcut: a merge moves no card status to done, since the status slot's value is tracker-specific (GitHub open or closed, Linear a state name), add it once the project names its tracker's done state.
+ * Tells the card the forge's word: merged, which moves the card to testing, where it waits for the deploy, or closed without a merge, which hands the problem to the last step.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param closed What the merge wait received.
@@ -282,8 +283,10 @@ export async function merged(
   if (!state.ok) return state;
   const link = pullLink(state.value.project.repository, closed);
   await comment(ports, context, state.value, closed.state, closedText(link, closed.state));
-  if (closed.state === 'merged') return ok(closed);
-  return ok({ halt: problem(errors, 'error_pull_closed', { number: closed.number }) });
+  if (closed.state !== 'merged')
+    return ok({ halt: problem(errors, 'error_pull_closed', { number: closed.number }) });
+  await moved(ports, context, state.value, 'testing');
+  return ok(closed);
 }
 
 /**

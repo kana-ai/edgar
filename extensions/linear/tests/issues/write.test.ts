@@ -8,6 +8,24 @@ const signal = new AbortController().signal;
 
 const operation = operationId('row-1', 1);
 
+/** A move to In Review that leaves a card in In Testing or Done. */
+const review = JSON.stringify({ state: 'In Review', ahead: ['In Testing', 'Done'] });
+
+/**
+ * Builds Linear's answer to the states read of a status write.
+ * @param state The card's state now.
+ * @param state.name Its name.
+ * @param state.type Its type, such as started or completed.
+ * @param nodes The team's states with the desired name.
+ * @returns The response.
+ */
+function statesAnswer(
+  state: { readonly name: string; readonly type: string },
+  nodes: readonly { readonly id: string }[],
+): Response {
+  return answer(200, { data: { issue: { state, team: { states: { nodes } } } } });
+}
+
 /**
  * Builds a tracker over a fake fetcher.
  * @param answers The fetcher's answers.
@@ -84,9 +102,7 @@ describe('linearTracker.write', () => {
   });
 
   test('moves the card to the state with the desired name', async () => {
-    const states = answer(200, {
-      data: { issue: { team: { states: { nodes: [{ id: 's-2' }] } } } },
-    });
+    const states = statesAnswer({ name: 'Todo', type: 'unstarted' }, [{ id: 's-2' }]);
     const updated = answer(200, { data: { issueUpdate: { success: true } } });
     const { tracker, sent } = trackerWith([states, updated]);
     const result = await tracker.write(owed('status', 'In Progress'), signal);
@@ -99,14 +115,54 @@ describe('linearTracker.write', () => {
   });
 
   test('refuses a state the team does not have, without updating', async () => {
-    const { tracker, sent } = trackerWith([
-      answer(200, { data: { issue: { team: { states: { nodes: [] } } } } }),
-    ]);
+    const { tracker, sent } = trackerWith([statesAnswer({ name: 'Todo', type: 'unstarted' }, [])]);
     const result = await tracker.write(owed('status', 'Shipped'), signal);
     expect(result).toMatchObject({
       ok: false,
       error: { code: 'error_linear_state_unknown', progress: 'not_sent' },
     });
+    expect(sent).toHaveLength(1);
+  });
+
+  test.each([
+    ['a person completed', { name: 'Done', type: 'completed' }],
+    ['a person canceled', { name: 'Canceled', type: 'canceled' }],
+    ['already in the desired state', { name: 'in review', type: 'started' }],
+    ['in a state ahead of it', { name: 'In Testing', type: 'started' }],
+  ])('leaves a card %s where it is, without updating', async (_case, now) => {
+    const { tracker, sent } = trackerWith([statesAnswer(now, [{ id: 's-3' }])]);
+    const result = await tracker.write(owed('status', review), signal);
+    expect(result).toEqual({
+      ok: true,
+      value: { remoteId: '5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c01' },
+    });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.body).toMatchObject({ variables: { name: 'In Review' } });
+  });
+
+  test('moves a card forward from a state behind it, and a waiting card back to work', async () => {
+    const updated = () => answer(200, { data: { issueUpdate: { success: true } } });
+    const working = JSON.stringify({ state: 'In Progress', ahead: ['In Review', 'Done'] });
+    const { tracker, sent } = trackerWith([
+      statesAnswer({ name: 'In Progress', type: 'started' }, [{ id: 's-3' }]),
+      updated(),
+      statesAnswer({ name: 'Waiting', type: 'started' }, [{ id: 's-1' }]),
+      updated(),
+    ]);
+    expect(await tracker.write(owed('status', review), signal)).toMatchObject({ ok: true });
+    expect(await tracker.write(owed('status', working), signal)).toMatchObject({ ok: true });
+    expect(sent.map((call) => call.body)).toMatchObject([
+      { variables: { name: 'In Review' } },
+      { variables: { input: { stateId: 's-3' } } },
+      { variables: { name: 'In Progress' } },
+      { variables: { input: { stateId: 's-1' } } },
+    ]);
+  });
+
+  test('passes a failed read of the state through without updating the card', async () => {
+    const { tracker, sent } = trackerWith([answer(502, null)]);
+    const result = await tracker.write(owed('status', review), signal);
+    expect(result).toMatchObject({ ok: false, error: { code: 'error_linear_unavailable' } });
     expect(sent).toHaveLength(1);
   });
 

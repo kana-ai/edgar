@@ -14,6 +14,7 @@ No release has been published yet. This is what exists in the code today.
 
 ### Added
 
+- A project's `[[feeders]]` entry can set `statuses`, the tracker states a team run moves its card to as it works: `working` when triage decides to work and when the run goes on after a person answered, `review` when the pull request is ready, `waiting` while a person is asked, and `testing` after the merge. `done` is accepted; moving a card there after a deploy is not yet built. The `linear` tracker reads the card's state first and only moves it forward: it never moves a card a person completed or canceled, or one already in a later column. Without `statuses`, EDGAR only comments on the mounts it feeds from, as before.
 - `edgar`, the command line: `init`, `doctor`, `run demo`, `events`, `guard`, `inspect tools`, and one command per API route (runs, answers, approvals, members, configuration, memories).
 - `edgard`, the server, with the roles `serve` (HTTP API, `/mcp`, `/health`, an optional Unix socket) and `work` (the engine), or both in one process.
 - A durable engine on Postgres: recorded steps, retries, crash recovery that parks a run after repeated crashes, an outbox for outside writes, owed writes back to trackers, and retention.

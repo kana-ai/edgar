@@ -122,6 +122,20 @@ describe('syncFeeds', () => {
     ]);
   });
 
+  test('keeps the states a feeder moves its cards to in the feed settings, and drops them when the feeder no longer sets them', async () => {
+    const project = await seedProject(database());
+    const statuses = { working: 'In Progress', testing: 'In Testing' };
+    await sync([{ projectId: project, feeders: [entry({ statuses })] }]);
+    expect((await feedsOf(project)).map((feed) => feed.settings)).toEqual([
+      { workflow: 'test.flow', tracker: 'none', statuses },
+    ]);
+    const tally = await sync([{ projectId: project, feeders: [entry()] }]);
+    expect(tally).toEqual({ created: 0, updated: 1, archived: 0 });
+    expect((await feedsOf(project)).map((feed) => feed.settings)).toEqual([
+      { workflow: 'test.flow', tracker: 'none' },
+    ]);
+  });
+
   test('archives a renamed feeder and creates a new feed under its new name', async () => {
     const project = await seedProject(database());
     await sync([{ projectId: project, feeders: [entry()] }]);
