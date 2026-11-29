@@ -131,7 +131,7 @@ Sometimes the team decides an alert needs no change: the risk is accepted, the a
 github({ repos: ['acme/api'], feed: 'dependabot', upstream: true }, { id: 'github-alerts' }),
 ```
 
-- A team member asks in Chat, about the alert's run, for example: "We accept this risk: the parser only reads our own files. Close it in Dependabot." The answerer reads the request in their words; nothing looks for a fixed phrase. An outside author's words never close an alert.
+- A team member asks in Chat, about the alert's run, for example: "We accept this risk: the parser only reads our own files. Close it in Dependabot." The answerer reads the request in their words; nothing looks for a fixed phrase. An outside author's words never close an alert. EDGAR closes the alert only when the reason it was given appears in that message itself, spacing and case aside, so words that come from the alert or the card can never close it.
 - EDGAR dismisses exactly the alert the run came from, never one the message names. The person's words become the dismissal comment, cut to the 280 characters GitHub takes. The reason is `tolerable_risk`, or `inaccurate` or `not_used` when the person says the advisory is wrong or the package is not used.
 - The dismissal is owed through the outbox in the same transaction as the answer, so it is retried after an outage and never lost. Before it dismisses, EDGAR reads the alert: one that is no longer open is left as it is, and one that changed after the person decided, such as one reopened since, is left open with `error_github_alert_changed`.
 - When the dismissal fails for good, the alert stays open, and the run's page shows why. An item from a mount without `upstream: true` is not closed, and the answer says so.
