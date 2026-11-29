@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { HoldAnswer, ParkAnswer, RetryAnswer, Slotted } from '../../src/flows/state';
+import { HoldAnswer, ParkAnswer, RetryAnswer, RunInput, Slotted } from '../../src/flows/state';
 
 describe('person answers', () => {
   test('an instruction alone means the choice to go on, and an option keeps an instruction beside it', () => {
@@ -36,6 +36,29 @@ describe('person answers', () => {
       false,
     ]);
     expect(RetryAnswer.safeParse({ text: 'x'.repeat(4000) }).success).toBe(true);
+  });
+});
+
+describe('RunInput', () => {
+  test('carries the fingerprint of a sighting, and refuses a blank or too long one', () => {
+    const item = {
+      upstreamId: 'a1b2c3d4e5f60718-1780000000',
+      version: '2026-11-28T05:00:00.000Z',
+      authorId: 'logs:docker',
+      title: 'api: timeout',
+      body: 'Log incident.',
+      labels: ['incident', 'error'],
+      url: '',
+      state: 'open',
+      seenAt: '2026-11-28T05:00:00.000Z',
+    };
+    const read = (fingerprint: string) =>
+      RunInput.safeParse({ trust: 'team', item: { ...item, fingerprint } }).success;
+    expect(
+      RunInput.parse({ trust: 'team', item: { ...item, fingerprint: 'a1b2c3d4e5f60718' } }).item
+        .fingerprint,
+    ).toBe('a1b2c3d4e5f60718');
+    expect([read(''), read('x'.repeat(201)), read('x'.repeat(200))]).toEqual([false, false, true]);
   });
 });
 
