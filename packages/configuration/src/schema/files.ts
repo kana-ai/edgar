@@ -121,6 +121,23 @@ export const LimitsSection = z.strictObject({
 /** `[limits]`, parsed. */
 export type LimitsSection = z.infer<typeof LimitsSection>;
 
+/** `[checks]` of the workspace file: `scripts`, a folder relative to the workspace root whose top-level files every project check and setup step finds first on its PATH, as read-only copies; unset by default. */
+const ChecksSection = z.strictObject({
+  scripts: z
+    .string()
+    .min(1, 'name a folder inside the workspace, such as bin')
+    .max(200, 'keep the scripts folder to 200 characters')
+    .refine(
+      (folder) => !folder.includes('\0') && !/^([/\\]|[A-Za-z]:)/.test(folder),
+      'use a folder relative to the workspace root, such as bin',
+    )
+    .refine(
+      (folder) => folder.split(/[/\\]/).every((part) => part !== '..' && part !== '.'),
+      "keep the scripts folder inside the workspace; remove '.' and '..'",
+    )
+    .optional(),
+});
+
 /** The variable that holds the database URL when edgar.toml names none. */
 export const DEFAULT_DATABASE_URL_VARIABLE = 'EDGAR_DATABASE_URL';
 
@@ -163,6 +180,7 @@ export const WorkspaceFile = z.strictObject({
     .strictObject({ skills: z.array(skillName).max(32).default([]) })
     .default({ skills: [] }),
   routing: z.strictObject({ default_project: ProjectName.optional() }).optional(),
+  checks: ChecksSection.optional(),
 });
 /** The root `edgar.toml` of a workspace, parsed. */
 export type WorkspaceFile = z.infer<typeof WorkspaceFile>;

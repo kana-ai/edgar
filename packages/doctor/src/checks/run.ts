@@ -8,7 +8,7 @@ import { checkEnvironment } from './environment';
 import { checkExtensions, type LoadConfiguration } from './extensions';
 import { checkForges, checkProjects } from './projects';
 import { checkReplies } from './replies';
-import { checkWorkspace, type LoadWorkspace } from './workspace';
+import { checkScripts, checkWorkspace, type LoadWorkspace } from './workspace';
 
 /** What `runDoctor` calls out to; each defaults to the real one. */
 export interface DoctorDependencies {
@@ -19,7 +19,7 @@ export interface DoctorDependencies {
 }
 
 /**
- * Checks a workspace folder: its data files and project checks, its agents and skills, its extensions, the variables they read and who they admit, then its database. A bad setup is a report, never a throw.
+ * Checks a workspace folder: its data files, project checks and scripts folder, its agents and skills, its extensions, the variables they read and who they admit, then its database. A bad setup is a report, never a throw.
  * @param root The workspace root.
  * @param processEnvironment The process's own variables.
  * @param resolveHost Resolves an `@edgar/*` import to the host's own module.
@@ -52,6 +52,7 @@ export async function runDoctor(
   return report(root, [
     ...workspace.checks,
     ...checkProjects(workspace.workspace),
+    ...(await checkScripts(workspace.workspace)),
     ...agents,
     ...extensions.checks,
     ...checkForges(workspace.workspace, extensions.forges),

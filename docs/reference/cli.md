@@ -41,6 +41,7 @@ edgar doctor [folder]
 Checks a workspace (the current folder by default) and prints one line per check: `pass`, `WARN`, `FAIL` or `skip`. Each warning and failure has a fix. It checks:
 
 - the workspace files and each project, and warns about a project with no `[[checks]]`;
+- that the folder `[checks] scripts` names is a real folder of the workspace, when it is set;
 - the agents in `agents/` and the skills in `skills/`;
 - `edgar.config.ts`: each extension's options, its variables and its capabilities;
 - each variable EDGAR or an extension reads (it never prints a value), and warns when `.env` can be read by others or sets variables nothing reads;

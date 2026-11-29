@@ -62,6 +62,12 @@ export const errors = {
     description: 'The database answered SHOW max_connections with something that is not a count.',
     fix: 'Check that the database is Postgres; run SHOW max_connections in psql.',
   },
+  error_check_scripts_missing: {
+    kind: 'invalid',
+    description:
+      'edgar.toml sets [checks] scripts = "#{folder}", but the workspace has no real folder there, so every check would fail to start.',
+    fix: 'Create the folder #{folder} in the workspace with the scripts the checks call, replace a link with the folder itself, or remove [checks] scripts from edgar.toml.',
+  },
   error_project_checks_missing: {
     kind: 'invalid',
     description:
