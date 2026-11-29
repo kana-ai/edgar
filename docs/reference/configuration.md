@@ -336,7 +336,7 @@ At most 20. The shell commands run in the checkout before a pull request opens. 
 | `paths`           | list of globs           | `[]`                | The check runs only when the change touches a path one of these globs matches, such as `"web/**"`. Empty runs it on every change. |
 | `cwd`             | text                    | the repository root | The folder inside the repository the check runs in, such as `web`. No `..` and no leading `/`.                                    |
 
-The verify step runs every check that applies to the change. A run goes on only when all the required ones pass, or when there are none. A check whose `paths` the change does not touch is listed on the run page as not run.
+The verify step runs every check that applies to the change. A run goes on only when all the required ones pass, or when there are none. A check whose `paths` the change does not touch is listed on the run page as not run. A check that fails on the network, such as a name that does not resolve, a dropped connection or a registry answering 502, 503 or 504, or that finds every agent user busy, runs once more two minutes later, and that second result counts.
 
 A check can call the scripts of the workspace folder that [`[checks] scripts`](#checks) names, such as `run = "qa-tests"`.
 
