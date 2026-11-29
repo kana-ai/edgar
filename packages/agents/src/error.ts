@@ -62,6 +62,12 @@ export const errors = {
     description: '#{file} names the skill "#{skill}", which is not in the skill catalog.',
     fix: 'Use a skill the catalog holds (closest: #{closest}), or add skills/#{skill}/SKILL.md.',
   },
+  error_skill_project_shadowed: {
+    kind: 'invalid',
+    description:
+      '#{file} names its skill "#{skill}", which the workspace or Edgar already holds, so a run of that project could not tell the two apart.',
+    fix: 'Rename the project skill, or move it to skills/ at the workspace root if every project should read it.',
+  },
   error_skill_reserved: {
     kind: 'invalid',
     description:

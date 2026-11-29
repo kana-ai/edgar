@@ -78,9 +78,10 @@ const modelIds: ReadonlyMap<string, string> = new Map([
 /** The timeout each stage of a project names, by agent step. */
 type Stages = Readonly<Record<string, { readonly timeout_minutes: number }>>;
 
-/** What the agent port is built from; every outside effect is injected, the clock the turns are watched on included. */
+/** What the agent port is built from; every outside effect is injected, the clock the turns are watched on included. `projectSkills` holds each project's own skills, which every agent of that project's runs reads; none when absent. */
 export interface PortDependencies {
   readonly registry: Registry;
+  readonly projectSkills?: ReadonlyMap<string, SkillCatalog>;
   readonly mounts: readonly ExtensionMount[];
   readonly edgar: RuntimeAdapter;
   readonly slots: Pick<Slots, 'create' | 'remove'>;
@@ -335,28 +336,36 @@ function skillsFolder(slot: string): string {
 }
 
 /**
- * Picks the skills an agent names from the registry.
- * @param registry The registry.
+ * Picks an agent's skills: the shared ones it names, then every skill its run's project holds.
+ * @param dependencies The registry and the project skills.
  * @param definition The agent.
+ * @param project The run's project.
  * @returns The agent's skills.
  */
-function skillsOf(registry: Registry, definition: AgentDefinition): SkillCatalog {
-  return registry.skills.filter((skill) => definition.frontmatter.skills.includes(skill.name));
+function skillsOf(
+  dependencies: Pick<PortDependencies, 'registry' | 'projectSkills'>,
+  definition: AgentDefinition,
+  project: string,
+): SkillCatalog {
+  const named = dependencies.registry.skills.filter((skill) =>
+    definition.frontmatter.skills.includes(skill.name),
+  );
+  return [...named, ...(dependencies.projectSkills?.get(project) ?? [])];
 }
 
 /**
  * Copies an agent's skills, each whole folder, into its slot's session home before the session starts, one at a time, so the session can read each SKILL.md and the files beside it; each copy replaces the last. A skill the agent names that the registry does not hold refuses the session before any copy, so it never starts without a guide its instructions name.
- * @param registry The registry.
+ * @param dependencies The registry and the project skills.
  * @param definition The agent.
- * @param slot The slot.
+ * @param slot The slot and the run's project.
  * @returns Nothing, or `error_session_skill_missing`, or the first copy that failed.
  */
 async function placeSkills(
-  registry: Registry,
+  dependencies: Pick<PortDependencies, 'registry' | 'projectSkills'>,
   definition: AgentDefinition,
-  slot: string,
+  slot: { readonly path: string; readonly project: string },
 ): Promise<Result<void, ProviderError>> {
-  const skills = skillsOf(registry, definition);
+  const skills = skillsOf(dependencies, definition, slot.project);
   const held = new Set<string>(skills.map((skill) => skill.name));
   const missing = definition.frontmatter.skills.filter((name) => !held.has(name)).join(', ');
   if (missing !== '')
@@ -370,7 +379,7 @@ async function placeSkills(
         missing,
       ),
     );
-  const folder = skillsFolder(slot);
+  const folder = skillsFolder(slot.path);
   for (const skill of skills) {
     const copied = await skill.copy(folder);
     if (!copied.ok) return err(refused(copied.error, 'skills', skill.name));
@@ -404,7 +413,7 @@ function specOf(
   const { request, definition } = prepared;
   const front = definition.frontmatter;
   const folder = skillsFolder(prepared.slot);
-  const skills = skillsOf(dependencies.registry, definition).map((skill) => ({
+  const skills = skillsOf(dependencies, definition, prepared.project).map((skill) => ({
     name: skill.name,
     description: skill.description,
     path: join(folder, skill.name),
@@ -678,7 +687,7 @@ async function open(
   if (!runtime.ok) return runtime;
   const slot = await slotFor(dependencies, request);
   if (!slot.ok) return slot;
-  const placed = await placeSkills(dependencies.registry, definition, slot.value.path);
+  const placed = await placeSkills(dependencies, definition, slot.value);
   if (!placed.ok) return placed;
   const guidance = request.resume ? [] : await readGuidance(slot.value.path, runtime.value.name);
   return startSession(
