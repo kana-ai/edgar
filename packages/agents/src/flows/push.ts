@@ -67,9 +67,13 @@ function closesOf(url: string, repository: string): number | null {
 /**
  * The title and body of the run's pull request; what changed is the verifier's account of the diff, or the plan's summary when it gave none; the body says when readiness rests on Edgar's verify and lists what the verifier found untested.
  * @param state A vetted state.
+ * @param largeDiffLines The diff lines past which the body calls the change large, off at 0.
  * @returns The title and body.
  */
-function textOf(state: z.infer<typeof Vetted>): {
+function textOf(
+  state: z.infer<typeof Vetted>,
+  largeDiffLines: number,
+): {
   readonly title: string;
   readonly body: string;
 } {
@@ -88,6 +92,7 @@ function textOf(state: z.infer<typeof Vetted>): {
       title: untrusted(rider.title),
       url: rider.url,
     })),
+    largeDiffLines,
   });
 }
 
@@ -240,7 +245,8 @@ export async function committed(
   state: z.infer<typeof Branched>,
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Committed>, CallFailure>> {
-  const head = await pushed(ports, state, textOf(state).title, signal);
+  const { title } = textOf(state, ports.limits.largeDiffLines);
+  const head = await pushed(ports, state, title, signal);
   return head.ok ? ok({ ...state, head: head.value }) : head;
 }
 
@@ -320,7 +326,25 @@ export async function repaced(
 }
 
 /**
- * Opens the draft pull request, or takes the open one from the run's branch, so a crash never opens a second.
+ * Adds the labels the project's repository names to its pull request, when it names some and the forge can label; adding a label twice is harmless, so a retried step labels again.
+ * @param forge The forge.
+ * @param project The project.
+ * @param pull The pull request's number.
+ * @param signal Stops the call.
+ * @returns Nothing, or the failure, which fails the step.
+ */
+async function labeled(
+  forge: Forge,
+  project: ProjectFacts,
+  pull: number,
+  signal: AbortSignal,
+): Promise<Result<void, CallFailure>> {
+  if (project.labels.length === 0 || forge.label === undefined) return ok(undefined);
+  return forge.label(project.repository, pull, project.labels, signal);
+}
+
+/**
+ * Opens the draft pull request, or takes the open one from the run's branch, so a crash never opens a second, then labels it.
  * @param ports The ports.
  * @param state The committed state.
  * @param signal Stops the calls.
@@ -341,17 +365,24 @@ export async function drafted(
   const opened =
     found.value === undefined
       ? await forge.value.openDraft(
-          { repository, head: state.branch, base: defaultBranch, ...textOf(state) },
+          {
+            repository,
+            head: state.branch,
+            base: defaultBranch,
+            ...textOf(state, ports.limits.largeDiffLines),
+          },
           signal,
         )
       : ok(found.value);
   if (!opened.ok) return opened;
   const pull = { number: opened.value.number, url: opened.value.url };
+  const tagged = await labeled(forge.value, state.project, pull.number, signal);
+  if (!tagged.ok) return tagged;
   return ok({ ...state, pull, ci: fresh(ports) });
 }
 
 /**
- * Looks up a draft call whose answer was lost: an open pull request from the run's branch, or none.
+ * Looks up a draft call whose answer was lost: an open pull request from the run's branch, labeled again since the lost answer may have come before its labels, or none.
  * @param ports The ports.
  * @param context The step's context.
  * @param signal Stops the read.
@@ -373,6 +404,8 @@ export async function draftFound(
   );
   if (!found.ok) return found;
   if (found.value === undefined) return ok('absent');
+  const tagged = await labeled(forge.value, state.value.project, found.value.number, signal);
+  if (!tagged.ok) return tagged;
   return ok({
     ...state.value,
     pull: { number: found.value.number, url: found.value.url },
