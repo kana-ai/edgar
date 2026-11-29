@@ -6,7 +6,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { CheckoutContext } from '../../src/cards/checkout';
-import { checksOf, onBaseOf, outputTail, type ChecksContext } from '../../src/cards/checks';
+import {
+  baselineOf,
+  checksOf,
+  onBaseOf,
+  outputTail,
+  type ChecksContext,
+} from '../../src/cards/checks';
 
 /** The part of the changes file these tests read: the recorded paths. */
 const Recorded = z.object({ files: z.array(z.object({ path: z.string() })) });
@@ -278,6 +284,24 @@ describe('outputTail', () => {
     const tail = outputTail('€'.repeat(4000), []);
     expect(Buffer.byteLength(tail, 'utf8')).toBeLessThanOrEqual(8192);
     expect(tail).toBe('€'.repeat(2730));
+  });
+});
+
+describe('the base check port', () => {
+  test("runs the check on a copy at the base commit without the change's files, then removes the copy", async () => {
+    await mkdir(join(slot.path, 'tests'), { recursive: true });
+    await writeFile(join(slot.path, 'tests', 'fix.test.ts'), "test('fix', () => {});\n");
+    const { context, asked } = contextWith({ run: async () => 1 });
+    const check = { name: 'lint', run: 'make lint' };
+    expect(await baselineOf(context)(slot)(check, signal)).toMatchObject({
+      ok: true,
+      value: { exitCode: 1, timedOut: false },
+    });
+    const removed = asked.log.at(-1) ?? '';
+    const copy = join(root, 'copies', removed.replace('remove ', ''));
+    expect(asked.log).toContain(`create octo/web ${base}`);
+    expect(asked.log.find((line) => line.startsWith('run '))).toContain(` rw ${copy} `);
+    expect(await Bun.file(join(copy, 'tests', 'fix.test.ts')).exists()).toBe(false);
   });
 });
 

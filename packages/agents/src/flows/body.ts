@@ -3,7 +3,7 @@ import type { ReadyAction } from './ci';
 import { cutAtWord, sentence } from './messages';
 import type { Plan } from './plan';
 import type { Finding, RoundFacts } from './review';
-import type { VerifyOutcome } from './verify';
+import { failsOnBaseText, type VerifyOutcome } from './verify';
 
 /** The forge's CI as the body reports it: no CI, still running, or the ready decision. */
 export type CiState = { readonly kind: 'none' } | { readonly kind: 'running' } | ReadyAction;
@@ -129,7 +129,10 @@ function checkedLines(input: BodyInput): string[] {
   const checks =
     input.verify.checks.length === 0
       ? ['Edgar ran no checks: the project lists none.']
-      : input.verify.checks.map((check) => `- ${code(check.name)}: ${check.verdict}`);
+      : input.verify.checks.map(
+          (check) =>
+            `- ${code(check.name)}: ${check.verdict}${check.failsOnBase === true ? `, and ${failsOnBaseText}` : ''}`,
+        );
   const proved = input.proof === 'fails_on_base' && input.verify.verdict === 'passed';
   return [
     ...checks,

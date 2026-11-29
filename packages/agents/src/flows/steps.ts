@@ -37,7 +37,7 @@ import {
   type Stop,
 } from './state';
 import { seenWrite } from './triage';
-import { runChecks } from './verify';
+import { againstBase, runChecks } from './verify';
 
 /** What every agent step ends with: the model's last reply. */
 export const Reply = z.object({ text: z.string() });
@@ -502,8 +502,17 @@ export async function verified(
   if ('refusal' in state) return ok(state);
   const project = await current(ports, context, state);
   if (!project.ok) return project;
-  const outcome = await runChecks(state.project.checks, ports.checks(state.slot), signal);
-  const checks = outcome.checks.map(({ name, verdict, exitCode }) => ({ name, verdict, exitCode }));
+  const ran = await runChecks(state.project.checks, ports.checks(state.slot), signal);
+  const outcome =
+    ran.verdict === 'failed'
+      ? await againstBase(ran, state.project.checks, ports.baseline(state.slot), signal)
+      : ran;
+  const checks = outcome.checks.map(({ name, verdict, exitCode, failsOnBase }) => ({
+    name,
+    verdict,
+    exitCode,
+    ...(failsOnBase === true ? { failsOnBase } : {}),
+  }));
   const verdict = outcome.verdict;
   if (verdict === 'passed' || verdict === 'no_checks') {
     const tree = await ports.tree(state.slot, signal);
@@ -511,11 +520,13 @@ export async function verified(
     return ok({ ...state, verify: { verdict, checks }, diff: bounded(tree.value.text) });
   }
   const named = checks
-    .filter((check) => check.verdict !== 'passed')
+    .filter((check) => check.verdict !== 'passed' && check.failsOnBase !== true)
     .map((check) => `${check.name} (${check.verdict})`)
     .join(', ');
-  const outputs = outcome.checks.flatMap(({ name, output }) =>
-    output === undefined || output === '' ? [] : [{ check: name, tail: output }],
+  const outputs = outcome.checks.flatMap(({ name, output, failsOnBase }) =>
+    output === undefined || output === '' || failsOnBase === true
+      ? []
+      : [{ check: name, tail: output }],
   );
   const { proof: _proof, test: _test, ...slotted } = state;
   return ok(refused(slotted, problem(errors, 'error_verify_failed', { checks: named }), outputs));
