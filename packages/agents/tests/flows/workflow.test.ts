@@ -529,6 +529,20 @@ describe('cardToPr', () => {
     },
   );
 
+  test('a fenced triage decline still has its commit checked, and a commit not on the default branch works the card', async () => {
+    const state = world();
+    const reply = JSON.stringify({
+      decision: 'nothing',
+      reason: 'Already fixed',
+      facts: [{ kind: 'commit', repository: 'octo/example', sha: 'e'.repeat(40) }],
+    });
+    state.replies.triage = `\`\`\`json\n${reply}\n\`\`\``;
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached.slice(0, 5)).toEqual(['seen', 'triage', 'confirmed', 'triaged', 'plan']);
+    expect(state.prompts[1]).toContain('eeeeeeeeeeee is not on main');
+  });
+
   test.each([
     'I think this is a no-op.',
     JSON.stringify({ decision: 'decline', reason: 'r', facts: [] }),
