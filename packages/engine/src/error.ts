@@ -17,6 +17,12 @@ export const errors = {
     description: 'The notice in outbox row #{row} does not match the shape a notice must have.',
     fix: 'Queue notices with enqueueNotice so they are stored in the shape the notifier reads.',
   },
+  error_notice_unknown: {
+    kind: 'conflict',
+    description:
+      'The notice in outbox row #{row} is of a kind or shape this release does not know, as one from a newer release.',
+    fix: 'Nothing to do: the outbox tries it again later, and a worker on the newer release posts it.',
+  },
   error_silence_invalid: {
     kind: 'invalid',
     description: 'The finding to close in outbox row #{row} does not match the shape it must have.',
