@@ -14,7 +14,14 @@ import {
   type Result,
 } from '@edgar/core';
 import type { Tables } from '@edgar/database';
-import { deploySignal, Jump, type QueuedNotice, type Step, type Workflow } from '@edgar/engine';
+import {
+  Cancel,
+  deploySignal,
+  Jump,
+  type QueuedNotice,
+  type Step,
+  type Workflow,
+} from '@edgar/engine';
 import {
   DummyDriver,
   Kysely,
@@ -323,10 +330,11 @@ export function ports(state: World): CardPorts {
   };
 }
 
-/** Where a driven run ended: the steps it reached, the failure that stopped it, and the person wait it parked on. */
+/** Where a driven run ended: the steps it reached, the failure that stopped it, the reason it was cancelled, and the person wait it parked on. */
 export interface Driven {
   readonly reached: readonly string[];
   readonly waiting: string | undefined;
+  readonly cancelled?: Cancel['reason'];
   readonly failure:
     | (CallFailure & { readonly code?: string; readonly message?: string })
     | undefined;
@@ -395,6 +403,8 @@ export async function drive(workflow: Workflow, state: World, input: unknown): P
       return { reached, failure: undefined, waiting: step.name };
     const result = await runStep(state, step, parsed.data);
     if (!result.ok) return { reached, failure: result.error, waiting: undefined };
+    if (result.value instanceof Cancel)
+      return { reached, failure: undefined, waiting: undefined, cancelled: result.value.reason };
     const jump: Jump<string, unknown> | undefined =
       result.value instanceof Jump ? result.value : undefined;
     const output = step.output.safeParse(jump === undefined ? result.value : jump.output);

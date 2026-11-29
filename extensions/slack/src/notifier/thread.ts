@@ -7,7 +7,7 @@ export const channelPattern = /^[CG][A-Z0-9]{8,12}$/;
 
 const threadPattern = /^([CG][A-Z0-9]{8,12}):([0-9]{10}\.[0-9]{6})$/;
 
-/** The channels a mount posts in: announcements to requests, questions to questions. */
+/** The channels a mount posts in: announcements to requests, questions and declined cards a person must act on to questions. */
 export interface Channels {
   readonly requests?: string | undefined;
   readonly questions?: string | undefined;
@@ -25,6 +25,7 @@ const optionOf = {
   question: 'questions',
   question_update: 'questions',
   ask: 'questions',
+  declined: 'questions',
 } as const satisfies Record<Notice['kind'], keyof Channels>;
 
 /**

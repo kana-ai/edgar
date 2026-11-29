@@ -143,7 +143,7 @@ function retryOf(stages: readonly TimelineStage[]): readonly RetryChoice[] {
 }
 
 /**
- * Says why a failed run failed, in the panel of the stage that failed, else of the last stage when the run failed outside any step.
+ * Says why a failed run failed, in the panel of the stage that failed, else of the last stage when the run failed outside any step; a cancelled run that kept a reason, such as a card an agent declined, says why it stopped there.
  * @param detail The run.
  * @param stages The timeline's stages.
  * @returns The step panels the run page starts with.
@@ -155,12 +155,13 @@ function stepsOf(
   const stage = stages.find((row) => row.state === 'failed') ?? stages.at(-1);
   if (detail.failure === null || stage === undefined) return {};
   const span = stage.span;
+  const stopped = detail.state === 'cancelled';
   return {
     [stage.id]: {
-      tile: { tone: 'bad', mark: stage.number },
+      tile: { tone: stopped ? 'todo' : 'bad', mark: stage.number },
       title: stage.label,
       sub: `Stage ${stage.number}`,
-      status: { state: 'failed' },
+      status: { state: stopped ? 'cancelled' : 'failed' },
       properties:
         span === undefined
           ? []
@@ -168,7 +169,13 @@ function stepsOf(
               { label: 'Started', value: `+${formatDuration(span.start)}` },
               { label: 'Took', value: formatDuration(span.end - span.start) },
             ],
-      blocks: [{ kind: 'text', lead: 'Why it failed:', text: detail.failure }],
+      blocks: [
+        {
+          kind: 'text',
+          lead: stopped ? 'Why it stopped:' : 'Why it failed:',
+          text: detail.failure,
+        },
+      ],
     },
   };
 }

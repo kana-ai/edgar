@@ -12,7 +12,7 @@ import {
 import { Jump, type CardStage, type LocalContext, type StepContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
-import { declinedText, planRejectedText } from './messages';
+import { declinedNotice, declinedText, planRejectedText } from './messages';
 import { freeze, Plan, PlanDecline, verifyFrozen } from './plan';
 import type { CardPorts } from './ports';
 import {
@@ -267,6 +267,32 @@ export async function halted(
 }
 
 /**
+ * Ends the run of a card an agent declined: the card is told why, the team is told when a person must act, and the last step ends the run cancelled.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the comment and notice join.
+ * @param state Any state with the run input.
+ * @param answer Which agent declined, its reason and what a person must do, when it named one.
+ * @returns The jump to the last step.
+ */
+export async function declined(
+  ports: CardPorts,
+  context: LocalContext,
+  state: { readonly input: RunInput },
+  answer: {
+    readonly step: 'triage' | 'plan';
+    readonly reason: string;
+    readonly act?: string | undefined;
+  },
+): Promise<Jump<'ended', z.infer<typeof Halt>>> {
+  const { step, reason, act } = answer;
+  if (act !== undefined)
+    await ports.notify(context, declinedNotice(state.input.item, reason, act), 'declined');
+  const found = problem(errors, 'error_flow_declined', { step, reason });
+  const said = { event: 'declined', text: declinedText(step, reason, act) };
+  return halted(ports, context, state, said, found);
+}
+
+/**
  * Saves the plan and freezes the input and non-secret configuration; an outside author's card gets the plan as a read-only answer, a planner that declines tells the card why and ends the run, and a reply that does not match goes back to the planner once.
  * @param ports The ports.
  * @param context The step's context, whose transaction the answer joins.
@@ -293,12 +319,10 @@ export async function planned(
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: plan, state } = read.value;
-  if ('decline' in plan) {
-    const reason = plan.decline;
-    const found = problem(errors, 'error_flow_declined', { step: 'plan', reason });
-    const said = { event: 'declined', text: declinedText('plan', reason) };
-    return ok(await halted(ports, context, state, said, found));
-  }
+  if ('decline' in plan)
+    return ok(
+      await declined(ports, context, state, { step: 'plan', reason: plan.decline, act: plan.act }),
+    );
   const frozen = freeze(state.input, state.project.configuration);
   if (state.input.trust !== 'team') {
     const operation = operationId(context.runId, 1);

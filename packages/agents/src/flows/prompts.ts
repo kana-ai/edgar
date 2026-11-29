@@ -103,7 +103,7 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
   return [
     'This card was assigned to Edgar, so Edgar works on it: "work" is the default, and no person is asked first. Decide "nothing" only when the card asks for no code change at all. Say why.',
     voice,
-    'Reply with one JSON object: {"decision": "work" | "nothing", "reason": string, "facts": []}. A reply that cannot be read counts as "work".',
+    'Reply with one JSON object: {"decision": "work" | "nothing", "reason": string, "facts": []}. A reply that cannot be read counts as "work". When a person must do something that no code change can, such as adding a justification in the tool the card came from, add "act": the one thing they must do.',
     card(state),
   ].join('\n\n');
 }
@@ -128,7 +128,7 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
         ]),
     'Plan the change. The title is imperative, at most 72 characters, with no type prefix. riskReason says in one sentence why the risk is what it is.',
     voice,
-    'Reply with one JSON object: {"title": string, "type": "bug-fix" | "improvement" | "security-fix" | "performance-fix", "paths": [repository paths], "tests": [tests to add], "risk": "low" | "medium" | "high", "riskReason": string, "summary": string}. If the card should get no code change after all, reply {"decline": string} with the reason instead.',
+    'Reply with one JSON object: {"title": string, "type": "bug-fix" | "improvement" | "security-fix" | "performance-fix", "paths": [repository paths], "tests": [tests to add], "risk": "low" | "medium" | "high", "riskReason": string, "summary": string}. If the card should get no code change after all, reply {"decline": string} with the reason instead, and add "act": string, the one thing a person must do, when a person must act.',
     card(state),
   ].join('\n\n');
 }

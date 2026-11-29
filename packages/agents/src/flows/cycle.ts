@@ -8,6 +8,7 @@ import {
   type Result,
 } from '@edgar/core';
 import {
+  Cancel,
   Jump,
   type DeployWatch,
   type LocalContext,
@@ -304,12 +305,15 @@ export async function merged(
 }
 
 /**
- * The last step: a merged pull request ends the run succeeded, and a halt ends it with its problem after its comment was owed.
+ * The last step: a merged pull request ends the run succeeded, a card an agent declined ends it cancelled with its reason, and any other halt ends it failed with its problem, after its comment was owed.
  * @param outcome The forge's word, or the halt an earlier step handed on.
- * @returns The forge's word, or the stop.
+ * @returns The forge's word, the cancel, or the stop.
  */
 export function ended(
   outcome: z.infer<typeof PullClosed> | z.infer<typeof Halt>,
-): Result<z.infer<typeof PullClosed>, CallFailure> {
-  return 'halt' in outcome ? err(stop(outcome.halt)) : ok(outcome);
+): Result<z.infer<typeof PullClosed> | Cancel, CallFailure> {
+  if (!('halt' in outcome)) return ok(outcome);
+  return outcome.halt.code === 'error_flow_declined'
+    ? ok(new Cancel(outcome.halt))
+    : err(stop(outcome.halt));
 }

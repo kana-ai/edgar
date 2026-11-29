@@ -151,6 +151,19 @@ describe('the notifier subscriber', () => {
     expect((await rows()).map((row) => row.thread)).toEqual(['thread-1', 'thread-1']);
   });
 
+  test('posts a declined card a person must act on as it was queued', async () => {
+    const declined: QueuedNotice = {
+      kind: 'declined',
+      card: question.card,
+      reason: 'The pull request was already merged.',
+      act: 'Add a justification in the compliance tool.',
+    };
+    await queue([['declined', declined]]);
+    const fake = fakeNotifier();
+    expect(await drainNotices(fake.notifier)).toEqual(ok({ sent: 1, dead: 0 }));
+    expect(fake.posts.map((post) => post.notice)).toEqual([declined]);
+  });
+
   test('skips every notice when no notifier is mounted, as no failure', async () => {
     await queue([
       ['question-1', question],

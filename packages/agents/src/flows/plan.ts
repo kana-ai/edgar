@@ -28,8 +28,11 @@ export const Plan = z.strictObject({
 /** The saved plan. */
 export type Plan = z.infer<typeof Plan>;
 
-/** What a planner answers instead of a plan when the card should get no code change: the reason people read. */
-export const PlanDecline = z.strictObject({ decline: z.string().min(1).max(1000) });
+/** What a planner answers instead of a plan when the card should get no code change: the reason people read, and the one thing a person must do when there is one. */
+export const PlanDecline = z.strictObject({
+  decline: z.string().min(1).max(1000),
+  act: z.string().min(1).max(500).optional(),
+});
 
 /** A value JSON holds as it is. */
 export type Json =

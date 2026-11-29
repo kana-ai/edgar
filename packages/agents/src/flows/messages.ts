@@ -168,14 +168,20 @@ export function overdueText(environment: string, days: number): string {
  * The comment a card gets when Edgar declines it, with the agent's reason.
  * @param step Which agent declined: triage, or the planner after reading the code.
  * @param reason The reason.
+ * @param act What a person must do, when the agent named one.
  * @returns The comment.
  */
-export function declinedText(step: 'triage' | 'plan', reason: string): string {
+export function declinedText(
+  step: 'triage' | 'plan',
+  reason: string,
+  act: string | undefined,
+): string {
   const lead =
     step === 'triage'
       ? "I won't change any code for this card."
       : "I looked into this and won't change any code.";
-  return `${lead} ${sentence(reason)}`;
+  const asked = act === undefined ? '' : ` What a person must do: ${sentence(act)}`;
+  return `${lead} ${sentence(reason)}${asked}`;
 }
 
 /**
@@ -388,6 +394,17 @@ export function pullsReady(input: RunInput, plan: Plan, pull: NoticePull): Queue
     pulls: [pull],
     risk: { level: levels[plan.risk], reasons: [plan.riskReason], notices: [] },
   };
+}
+
+/**
+ * The Slack notice for a card Edgar declined that a person must act on.
+ * @param item The card.
+ * @param reason Why Edgar changes no code.
+ * @param act What a person must do.
+ * @returns The notice.
+ */
+export function declinedNotice(item: NoticeItem, reason: string, act: string): QueuedNotice {
+  return { kind: 'declined', card: cardOf(item), reason, act };
 }
 
 /**

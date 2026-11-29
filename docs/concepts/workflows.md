@@ -36,6 +36,8 @@ Workflows are TypeScript code today. There is no workflow file format.
 | 7     | `ci-1`, `ci-2`, `ci-3`, `ci-next`, `ready`                                                        | CI cycles, running a failing check again up to `max_repairs` times and waiting at most `ci_wait_minutes`, then marks the pull request ready for review.                                                                                                                                                                                                     |
 | 8     | `watch`, `merge`, `merged`, `deploy`, `deployed`                                                  | Waits up to 14 days for a person to merge or close the pull request, even past the run's deadline, so team members' comments on it start revisions all that time. With [`[releases]`](../reference/configuration.md#releases), it then waits until the merged fix runs where the project deploys, or until `wait_days` pass, and tells the card either way. |
 
+A card that `triage` or the `planner` declines ends the run `cancelled`, not `failed`, with the reason on the card and on the run. When the agent names the one thing a person must do, the card comment says it, and the notifier posts it to its `questions` channel.
+
 Both loops are limited by `[limits]` in `edgar.toml`: `max_attempts` for verify and `review_passes` for review. A loop that reaches its limit, or stops making progress, waits for a person.
 
 ## Being built

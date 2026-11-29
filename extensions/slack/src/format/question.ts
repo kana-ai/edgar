@@ -21,18 +21,37 @@ function asked(question: string): string {
 }
 
 /**
+ * Writes the line that names a card: its id linked, its title and its source.
+ * @param card The card.
+ * @returns The line.
+ */
+function cardLine(card: NoticeCard): string {
+  const name = card.title.trim();
+  const source = card.source?.trim().toLowerCase() ?? '';
+  const named = source === '' || name.toLowerCase().endsWith(`(${source})`);
+  const from = named ? '' : ` (${escaped(source)})`;
+  return `${link(card.url, escaped(card.id))} - ${escaped(name)}${from}`;
+}
+
+/**
  * Writes the question put to the channel: the card linked with its title and source, then what a person must answer.
  * @param card The card the question is about.
  * @param question The question, in one sentence.
  * @returns The message text.
  */
 export function questionText(card: NoticeCard, question: string): string {
-  const name = card.title.trim();
-  const source = card.source?.trim().toLowerCase() ?? '';
-  const named = source === '' || name.toLowerCase().endsWith(`(${source})`);
-  const from = named ? '' : ` (${escaped(source)})`;
-  const id = link(card.url, escaped(card.id));
-  return `${id} - ${escaped(name)}${from}\nRequires a human: ${asked(question)}`;
+  return `${cardLine(card)}\nRequires a human: ${asked(question)}`;
+}
+
+/**
+ * Writes the notice for a card Edgar declined to change code for: the card, why, and the one thing a person must do.
+ * @param card The card.
+ * @param reason Why Edgar changes no code.
+ * @param act What a person must do.
+ * @returns The message text.
+ */
+export function declinedText(card: NoticeCard, reason: string, act: string): string {
+  return `${cardLine(card)}\nNo code change from Edgar: ${asked(reason)}\nRequires a human: ${asked(act)}`;
 }
 
 /**

@@ -60,6 +60,12 @@ describe('summaryOf', () => {
       'Decided to change nothing.',
       'It asks a question.',
     ]);
+    const act = { ...nothing, act: 'Add a justification.' };
+    expect(summaryOf(agent('triage', act))?.lines).toEqual([
+      'Decided to change nothing.',
+      'It asks a question.',
+      'What a person must do: Add a justification.',
+    ]);
     const ask = { decision: 'ask', reason: 'Which branch? work or stop', facts: [] };
     expect(summaryOf(agent('triage', ask))).toBeUndefined();
   });
@@ -88,6 +94,12 @@ describe('summaryOf', () => {
     expect(summaryOf(agent('plan', { decline: 'Nothing to change.' }))?.lines).toEqual([
       'Declined to plan it.',
       'Nothing to change.',
+    ]);
+    const declined = { decline: 'Nothing to change.', act: 'Close the card.' };
+    expect(summaryOf(agent('plan', declined))?.lines).toEqual([
+      'Declined to plan it.',
+      'Nothing to change.',
+      'What a person must do: Close the card.',
     ]);
   });
 

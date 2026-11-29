@@ -4,7 +4,6 @@ import { z } from 'zod';
 import { errors } from '../error';
 import {
   blockedQuestion,
-  declinedText,
   holdQuestion,
   questionComment,
   questionNotice,
@@ -36,7 +35,7 @@ import {
   type Refused,
   type Triaged,
 } from './state';
-import { carried, halted, moved, reread, type Reply } from './steps';
+import { carried, declined, halted, moved, reread, type Reply } from './steps';
 import { parseTriage, TriageAnswer } from './triage';
 
 /** How each answer a person may give reads, keyed by the value its wait parses. */
@@ -361,7 +360,7 @@ export async function released(
 }
 
 /**
- * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run; no person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "work".
+ * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why, tells the team when a person must act, and ends the run cancelled; no person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "work".
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or question joins.
  * @param reply Triage's reply.
@@ -389,16 +388,13 @@ export async function triaged(
     (): unknown => JSON.parse(reply.text),
     () => undefined,
   );
-  const { decision, reason } = parseTriage(json.ok ? json.value : undefined);
+  const { decision, reason, act } = parseTriage(json.ok ? json.value : undefined);
   switch (decision) {
     case 'work':
       await moved(ports, context, seen, 'working');
       return ok(new Jump('plan', { ...seen, reason, replan: null }));
-    case 'nothing': {
-      const found = problem(errors, 'error_flow_declined', { step: 'triage', reason });
-      const said = { event: 'declined', text: declinedText('triage', reason) };
-      return ok(await halted(ports, context, seen, said, found));
-    }
+    case 'nothing':
+      return ok(await declined(ports, context, seen, { step: 'triage', reason, act }));
     default:
       decision satisfies never;
       throw new Error('unreachable');

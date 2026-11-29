@@ -47,7 +47,7 @@ export type QuestionUpdate =
   | { readonly kind: 'ended'; readonly outcome: 'closed' | 'cancelled' | 'duplicate' | 'deleted' }
   | { readonly kind: 'moved_on' };
 
-/** A message for people: pull requests ready for review, a review done, a question on a card, or what became of a question. */
+/** A message for people: pull requests ready for review, a review done, a question on a card, what became of a question, or a card Edgar declined that a person must act on. */
 export type Notice =
   | {
       readonly kind: 'pulls_ready';
@@ -76,7 +76,13 @@ export type Notice =
       readonly people: readonly NoticePerson[];
       readonly thread: string | undefined;
     }
-  | { readonly kind: 'question_update'; readonly thread: string; readonly update: QuestionUpdate };
+  | { readonly kind: 'question_update'; readonly thread: string; readonly update: QuestionUpdate }
+  | {
+      readonly kind: 'declined';
+      readonly card: NoticeCard;
+      readonly reason: string;
+      readonly act: string;
+    };
 
 /** One notice to deliver once, under the operation id derived from its outbox row. */
 export interface NoticeDelivery {

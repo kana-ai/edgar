@@ -84,6 +84,22 @@ describe('post', () => {
     });
   });
 
+  test('puts a declined card a person must act on to the questions channel', async () => {
+    const declined: Notice = {
+      kind: 'declined',
+      card: { id: 'ENG-1', url: undefined, title: 'Fix it', source: undefined },
+      reason: 'It was merged.',
+      act: 'Justify it.',
+    };
+    const posted = answer(200, { ok: true, channel: 'C0QUESTION1', ts: '1795701157.992089' });
+    const { result, sent } = await post(declined, [posted]);
+    expect(result).toEqual({ ok: true, value: { thread } });
+    expect(sent[0]?.body).toMatchObject({
+      channel: 'C0QUESTION1',
+      text: 'ENG-1 - Fix it\nNo code change from Edgar: It was merged.\nRequires a human: Justify it.',
+    });
+  });
+
   test("replies to an update under the question, and returns the question's thread", async () => {
     const update: Notice = { kind: 'question_update', thread, update: { kind: 'moved_on' } };
     const posted = answer(200, { ok: true, channel: 'C0QUESTION1', ts: '1795709999.000001' });

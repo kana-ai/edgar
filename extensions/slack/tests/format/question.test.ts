@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { NoticeCard, QuestionUpdate } from '@edgar/core';
-import { questionText, updateText } from '../../src/format/question';
+import { declinedText, questionText, updateText } from '../../src/format/question';
 
 const card: NoticeCard = {
   id: 'ENG-123',
@@ -8,6 +8,14 @@ const card: NoticeCard = {
   title: 'Improvement: tidy the export (audit)',
   source: 'audit',
 };
+
+describe('declinedText', () => {
+  test('links the card, says why no code changes and what a person must do, escaped', () => {
+    expect(declinedText(card, 'Already merged <!here>.', 'Add a justification.')).toBe(
+      '<https://tracker.example.com/issue/ENG-123|ENG-123> - Improvement: tidy the export (audit)\nNo code change from Edgar: Already merged &lt;!here&gt;.\nRequires a human: Add a justification.',
+    );
+  });
+});
 
 describe('questionText (Q1)', () => {
   test('links the card, names its title once with its source, and asks the question', () => {

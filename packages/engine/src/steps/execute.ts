@@ -6,6 +6,7 @@ import { recover } from '../machine/recover';
 import { commit, type FailureFacts } from '../store/guard';
 import { consumeSignal, refuseSignal } from '../store/signals';
 import {
+  Cancel,
   deriveCallKey,
   isJump,
   waitSignal,
@@ -16,6 +17,7 @@ import {
 import { runAgent } from './agent';
 import { runRemote } from './remote';
 import {
+  cancelStep,
   commitBase,
   type CommitBase,
   failStep,
@@ -139,7 +141,7 @@ export async function executeStep(
 }
 
 /**
- * Runs a local step inside its outcome commit, recording the step it jumps to when it returns a jump; a failure rolls its writes back and is recorded in a second transaction.
+ * Runs a local step inside its outcome commit, recording the step it jumps to when it returns a jump, and cancelling the run with its writes kept when it returns a cancel; a failure rolls its writes back and is recorded in a second transaction.
  * @param execution The execution.
  * @param definition The step definition.
  * @param row The step row, pending.
@@ -163,6 +165,8 @@ async function runLocal(
         input.data,
       );
       if (!result.ok) return err({ failure: result.error });
+      if (result.value instanceof Cancel)
+        return cancelStep(open, execution, row.id, result.value.reason);
       const jump = isJump(result.value) ? result.value : undefined;
       const value = jump === undefined ? result.value : jump.output;
       const output = outputJson(definition.output, definition.name, value);

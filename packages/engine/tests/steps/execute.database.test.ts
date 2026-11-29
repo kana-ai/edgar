@@ -1,11 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { callKey, err, ok, type CallFailure, type StepId } from '@edgar/core';
+import { callKey, err, ok, problem, type CallFailure, type StepId } from '@edgar/core';
 import { transaction, type DatabaseTransaction } from '@edgar/database';
 import { race } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { defaultRetryPolicy, type RetryPolicy } from '../../src/budget/budget';
+import { errors } from '../../src/error';
 import {
+  Cancel,
   defineLocalStep,
   defineRemoteStep,
   defineWaitStep,
@@ -240,6 +242,45 @@ describe('executeStep', () => {
     expect(failed).toEqual(ok({ step: 'failed', run: 'failed' }));
     expect(run).toEqual({ title: 'Test run', status: 'failed' });
     expect((await journal(fence)).slice(-3)).toEqual(['step_started', 'step_failed', 'run_failed']);
+  });
+
+  test('cancels the run at a local step that returns a cancel, keeping its writes and the reason', async () => {
+    const fence = await runningRun(database());
+    const reason = problem(errors, 'error_step_input_invalid', { step: 'declined' });
+    const decline = defineLocalStep({
+      name: 'decline',
+      stage: 0,
+      kind: 'local',
+      input: z.string(),
+      output: z.string(),
+      run: async (context, input) => {
+        await context.transaction
+          .updateTable('runs')
+          .set({ title: input })
+          .where('id', '=', context.runId)
+          .execute();
+        return ok(new Cancel(reason));
+      },
+    });
+    const row = await stepOf(fence, decline);
+    const outcome = await executeStep(execution(fence), decline, row);
+    const run = await database()
+      .selectFrom('runs')
+      .select(['title', 'status', 'failure'])
+      .where('id', '=', fence.runId)
+      .executeTakeFirstOrThrow();
+    const step = await readStep(row.id);
+    const failure = {
+      code: reason.code,
+      kind: reason.kind,
+      message: reason.message,
+      retry: null,
+      progress: null,
+    };
+    expect(outcome).toEqual(ok({ step: 'cancelled', run: 'cancelled' }));
+    expect(run).toEqual({ title: 'issue-7', status: 'cancelled', failure });
+    expect(step.status).toBe('cancelled');
+    expect((await journal(fence)).slice(-1)).toEqual(['run_cancelled']);
   });
 
   test('commits a local step and its writes together', async () => {

@@ -54,6 +54,19 @@ export class Jump<T extends string, O> {
   }
 }
 
+/** What a local step returns to end its run cancelled instead of failed, such as a card it declined: the reason stays on the run for people to read. */
+export class Cancel {
+  readonly reason: Problem;
+
+  /**
+   * Names why the run ends.
+   * @param reason The problem the run keeps.
+   */
+  constructor(reason: Problem) {
+    this.reason = reason;
+  }
+}
+
 /**
  * Tells a local step's jump from its plain output.
  * @param value What the step returned.
@@ -63,12 +76,12 @@ export function isJump(value: unknown): value is Jump<string, unknown> {
   return value instanceof Jump;
 }
 
-/** A step that runs inside the outcome commit, with no outside I/O; hidden in the UI unless shown. A step at or before it as a jump target starts a new iteration there; one after it skips the steps between. */
+/** A step that runs inside the outcome commit, with no outside I/O; hidden in the UI unless shown. A step at or before it as a jump target starts a new iteration there; one after it skips the steps between. A Cancel ends the run cancelled and keeps its writes. */
 export interface LocalStep<I, O, T extends string = never> extends StepBase<I, O> {
   readonly kind: 'local';
   readonly show?: true;
   readonly jumps?: readonly T[];
-  run(context: LocalContext, input: I): Promise<Result<O | Jump<T, O>, CallFailure>>;
+  run(context: LocalContext, input: I): Promise<Result<O | Jump<T, O> | Cancel, CallFailure>>;
 }
 
 interface RemoteBase<I, O> extends StepBase<I, O> {

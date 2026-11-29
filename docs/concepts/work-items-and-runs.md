@@ -63,7 +63,7 @@ edgar-workspace/
 | `waiting`   | Waiting for a person, a signal or a time.                                                               |
 | `succeeded` | Done.                                                                                                   |
 | `failed`    | A step failed for good.                                                                                 |
-| `cancelled` | A person stopped it.                                                                                    |
+| `cancelled` | A person stopped it, or an agent declined the card. The run shows the agent's reason.                   |
 | `parked`    | It crashed or lost its lease too many times. A person can retry it or send it back to an earlier stage. |
 
 ## Trust

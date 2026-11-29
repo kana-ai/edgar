@@ -2,11 +2,12 @@ import type { OwedWrite, UpstreamId } from '@edgar/core';
 import { z } from 'zod';
 import { FactRef } from '../orchestrator/proposal';
 
-/** What triage decides about a card assigned to Edgar: "work" goes on to a plan, and "nothing" ends the run with the reason on the card; it never asks first, since an assigned card means go. */
+/** What triage decides about a card assigned to Edgar: "work" goes on to a plan, and "nothing" ends the run cancelled with the reason on the card, and with `act`, the one thing a person must do, posted to the team; it never asks first, since an assigned card means go. */
 export const TriageAnswer = z.strictObject({
   decision: z.enum(['work', 'nothing']),
   reason: z.string().min(1).max(1000),
   facts: z.array(FactRef).max(20),
+  act: z.string().min(1).max(500).optional(),
 });
 /** A triage answer that matched its schema. */
 export type TriageAnswer = z.infer<typeof TriageAnswer>;

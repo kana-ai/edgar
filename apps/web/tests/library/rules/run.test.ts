@@ -77,6 +77,21 @@ describe('pageOf', () => {
     expect(page.steps['review']?.status).toEqual({ state: 'failed' });
   });
 
+  test('a cancelled run that kept a reason says why it stopped, not why it failed', () => {
+    const page = pageOf(
+      {
+        ...parts,
+        detail: detail({ state: 'cancelled', failure: 'Edgar declined the card at triage.' }),
+        timeline: timeline('done'),
+      },
+      'UTC',
+    );
+    expect(page.steps['review']?.blocks).toEqual([
+      { kind: 'text', lead: 'Why it stopped:', text: 'Edgar declined the card at triage.' },
+    ]);
+    expect(page.steps['review']?.status).toEqual({ state: 'cancelled' });
+  });
+
   test('a queued run shows its place in line instead of tabs', () => {
     const page = pageOf({ ...parts, detail: detail({ state: 'pending' }) }, 'UTC');
     expect(page.actions).toEqual(['cancel']);

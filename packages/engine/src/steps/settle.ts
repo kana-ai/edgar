@@ -163,6 +163,31 @@ export async function cancelHeld(
 }
 
 /**
+ * Cancels a run at a local step that declined its work, keeping the reason in the run's failure and its journal line, and releases the lease.
+ * @param open The outcome transaction, which keeps the step's writes.
+ * @param execution The execution.
+ * @param step The step, pending.
+ * @param reason Why the run ends.
+ * @returns The cancelled outcome, or the refusal that rolls back.
+ */
+export async function cancelStep(
+  open: DatabaseTransaction,
+  execution: Execution,
+  step: StepId,
+  reason: FailureFacts,
+): Promise<Result<StepOutcome, Problem>> {
+  const json = failureJson(reason);
+  const left = await leave(open, execution, {
+    ...commitBase(execution),
+    run: { from: 'running', to: 'cancelled', set: { failure: jsonb(json) } },
+    step: { id: step, from: 'pending', to: 'cancelled', set: { started_at: sql<Date>`now()` } },
+    event: { type: 'run_cancelled', data: json },
+    unlessCancelled: true,
+  });
+  return left.ok ? ok({ step: 'cancelled', run: 'cancelled' }) : left;
+}
+
+/**
  * Sends the step and its run back to the queue after a backoff, unless a cancel was asked; a requeue gives back the attempt it did not spend.
  * @param open The outcome transaction.
  * @param execution The execution.

@@ -208,7 +208,7 @@ export const errors = {
   error_flow_declined: {
     kind: 'rejected',
     description: 'Edgar declined the card at #{step}: #{reason}',
-    fix: 'Nothing to do; a card that needs work starts a new run when it changes.',
+    fix: 'The run ends cancelled. Do what the card comment asks of a person, if anything.',
   },
   error_plan_rejected: {
     kind: 'rejected',

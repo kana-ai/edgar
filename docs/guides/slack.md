@@ -2,7 +2,7 @@
 
 The `slack` extension lets EDGAR talk with people in Slack. It gives two capabilities:
 
-- a **notifier** that posts pull requests ready for review, reviews done, questions and approvals;
+- a **notifier** that posts pull requests ready for review, reviews done, questions, approvals, and cards EDGAR declined that a person must act on;
 - a **channel** that hears answers: a button, a reply in the thread, or a direct message.
 
 It listens with Socket Mode, so EDGAR needs no public URL.
@@ -40,7 +40,7 @@ SLACK_APP_TOKEN=xapp-...
 | Option          | Default | Meaning                                                                                        |
 | --------------- | ------- | ---------------------------------------------------------------------------------------------- |
 | `requests`      | none    | Channel id for pull requests ready for review and reviews done.                                |
-| `questions`     | none    | Channel id for questions and approvals.                                                        |
+| `questions`     | none    | Channel id for questions, approvals, and cards EDGAR declined that a person must act on.       |
 | `domains`       | `[]`    | Email domains of your team. Everyone else is outside the team. With none, everyone is outside. |
 | `reminderHours` | `8`     | Hours an open question waits before a reminder, 1 to 168.                                      |
 

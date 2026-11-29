@@ -350,17 +350,51 @@ describe('cardToPr', () => {
     expect(state.commits[0]?.expectedHead).toBe(older);
   });
 
-  test('triage that answers nothing ends the run with the reason on the card', async () => {
+  test('triage that answers nothing ends the run cancelled with the reason on the card, and tells no one when no person must act', async () => {
     const state = world();
     const reason = 'The card asks for a meeting, not a code change';
     state.replies.triage = JSON.stringify({ decision: 'nothing', reason, facts: [] });
     const driven = await drive(flow(state), state, team);
     expect(driven.reached.slice(-2)).toEqual(['triaged', 'ended']);
-    expect(driven.failure?.code).toBe('error_flow_declined');
-    expect(driven.failure?.message).toBe(`Edgar declined the card at triage: ${reason}`);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(driven.cancelled?.message).toBe(`Edgar declined the card at triage: ${reason}`);
     expect(state.log).toEqual(['owe:reaction:seen', 'agent:triage', `owe:comment:declined:${run}`]);
     expect(comments(state)).toEqual([
       [`comment:declined:${run}`, `I won't change any code for this card. ${reason}.`],
+    ]);
+    expect(state.notified).toEqual([]);
+  });
+
+  test('triage that answers nothing and names what a person must do tells the card and the team', async () => {
+    const card = {
+      id: team.item.upstreamId,
+      url: team.item.url,
+      title: team.item.title,
+      source: undefined,
+    };
+    const state = world();
+    const reason = 'The pull request was already merged with no approval';
+    const act = 'Add a justification for the missing approval in the compliance tool';
+    state.replies.triage = JSON.stringify({ decision: 'nothing', reason, facts: [], act });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(comments(state)).toEqual([
+      [
+        `comment:declined:${run}`,
+        `I won't change any code for this card. ${reason}. What a person must do: ${act}.`,
+      ],
+    ]);
+    expect(state.notified).toEqual([
+      {
+        key: 'declined',
+        notice: {
+          kind: 'declined',
+          card,
+          reason,
+          act,
+        },
+      },
     ]);
   });
 
@@ -1258,16 +1292,38 @@ describe('a failed check keeps its output', () => {
 });
 
 describe('agents can say no', () => {
+  const card = {
+    id: team.item.upstreamId,
+    url: team.item.url,
+    title: team.item.title,
+    source: undefined,
+  };
   const replan = JSON.stringify({ replan: 'The button lives in src/form.ts, not src/button.ts' });
   const tested = JSON.stringify({ test: { name: 'button', run: 'bun test tests/button.test.ts' } });
 
-  test('a planner that declines ends the run with its reason on the card', async () => {
+  test('a planner that declines and names what a person must do tells the team', async () => {
+    const state = world();
+    const act = 'Move the card to the repository that owns the form';
+    const reason = 'The change belongs in another repository';
+    state.replies.plan = JSON.stringify({ decline: reason, act });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.notified).toEqual([
+      {
+        key: 'declined',
+        notice: { kind: 'declined', card, reason, act },
+      },
+    ]);
+  });
+
+  test('a planner that declines ends the run cancelled with its reason on the card', async () => {
     const state = world();
     state.replies.plan = JSON.stringify({ decline: 'The change belongs in another repository' });
     const driven = await drive(flow(state), state, team);
     expect(driven.reached.slice(-2)).toEqual(['planned', 'ended']);
-    expect(driven.failure?.code).toBe('error_flow_declined');
-    expect(driven.failure?.message).toBe(
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(driven.cancelled?.message).toBe(
       'Edgar declined the card at plan: The change belongs in another repository',
     );
     expect(comments(state)).toEqual([

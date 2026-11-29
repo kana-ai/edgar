@@ -19,7 +19,7 @@ const Reply = z.object({ text: z.string() });
 
 const Failure = z.object({ code: z.string(), message: z.string() });
 
-const PlanDecline = z.strictObject({ decline: z.string() });
+const PlanDecline = z.strictObject({ decline: z.string(), act: z.string().optional() });
 
 const ImplementAnswer = z.union([
   z.strictObject({ test: z.strictObject({ name: z.string(), run: z.string() }).nullable() }),
@@ -80,6 +80,15 @@ function said(lines: readonly string[], items: readonly Item[] = []): Summary {
   return { lines: clipped, items: listed };
 }
 
+/**
+ * Says what a person must do, when an agent that declined named it.
+ * @param act What a person must do, if anything.
+ * @returns The line, or none.
+ */
+function actSaid(act: string | undefined): readonly string[] {
+  return act === undefined ? [] : [`What a person must do: ${act}`];
+}
+
 /** What each triage decision says on the run page. */
 const decided = {
   work: 'Decided to work on it.',
@@ -95,8 +104,8 @@ const decided = {
 function triageSaid(answer: unknown): Summary | undefined {
   const parsed = TriageAnswer.safeParse(answer);
   if (!parsed.success) return undefined;
-  const { decision, reason } = parsed.data;
-  return said([decided[decision], reason]);
+  const { decision, reason, act } = parsed.data;
+  return said([decided[decision], reason, ...actSaid(act)]);
 }
 
 /**
@@ -106,7 +115,8 @@ function triageSaid(answer: unknown): Summary | undefined {
  */
 function planSaid(answer: unknown): Summary | undefined {
   const declined = PlanDecline.safeParse(answer);
-  if (declined.success) return said(['Declined to plan it.', declined.data.decline]);
+  if (declined.success)
+    return said(['Declined to plan it.', declined.data.decline, ...actSaid(declined.data.act)]);
   const plan = Plan.safeParse(answer);
   if (!plan.success) return undefined;
   const { title, type, risk, riskReason, paths, tests } = plan.data;
