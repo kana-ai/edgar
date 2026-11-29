@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { createClient } from '@edgar/contracts';
-import { confirmationOf, isDenied, remoteOf, resultOf, valueOf } from '#web/library/rules/outcome';
+import {
+  confirmationOf,
+  refusalStateOf,
+  remoteOf,
+  resultOf,
+  valueOf,
+} from '#web/library/rules/outcome';
 import { questionId } from '#tests/fixtures/runs';
 
 /**
@@ -82,11 +88,22 @@ describe('resultOf', () => {
   });
 });
 
-describe('isDenied', () => {
-  test('only signed-out and not-permitted refusals deny the page', () => {
-    expect(isDenied({ code: 'not_authenticated', message: 'Sign in.' })).toBe(true);
-    expect(isDenied({ code: 'not_permitted', message: 'No.' })).toBe(true);
-    expect(isDenied({ code: 'unavailable', message: 'Down.' })).toBe(false);
+describe('refusalStateOf', () => {
+  test('tells a page the person may not see from one that does not exist and one that did not load', () => {
+    const codes = [
+      'not_authenticated',
+      'not_permitted',
+      'not_found',
+      'invalid_input',
+      'unavailable',
+    ] as const;
+    expect(codes.map((code) => refusalStateOf({ code, message: 'Refused.' }))).toEqual([
+      'denied',
+      'denied',
+      'missing',
+      'missing',
+      'failed',
+    ]);
   });
 });
 

@@ -18,7 +18,7 @@ import {
 } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { approvalQuestion, questionComment } from '../../src/flows/messages';
-import { Seen } from '../../src/flows/state';
+import { Drafted, Seen } from '../../src/flows/state';
 import {
   cardAgents,
   cardToPr,
@@ -2125,16 +2125,44 @@ describe('pull request body', () => {
     );
   });
 
-  test('links the card only when the project says its repository is private', async () => {
-    const open = world();
-    await drive(flow(open), open, team);
-    expect(open.drafts[0]?.body).not.toContain('The card:');
-    const closed = world();
-    closed.project = { ...closed.project, private: true };
-    await drive(flow(closed), closed, team);
-    expect(closed.drafts[0]?.body).toContain(
-      'The card: <https://example.com/octo/example/issues/12>',
-    );
+  test('links the card only when the project says its repository is private and the forge agrees, from the update after CI', async () => {
+    const link = 'The card: <https://example.com/octo/example/issues/12>';
+    const both = world();
+    both.project = { ...both.project, private: true };
+    both.privateRepository = true;
+    await drive(flow(both), both, team);
+    expect(both.drafts[0]?.body).not.toContain('The card:');
+    expect(both.edits[0]?.body).toContain(link);
+    const said = world();
+    said.project = { ...said.project, private: true };
+    const forge = world();
+    forge.privateRepository = true;
+    for (const state of [world(), said, forge]) {
+      await drive(flow(state), state, team);
+      expect(state.edits[0]?.body).not.toContain('The card:');
+    }
+  });
+
+  test("gives the analyst's cause instead of triage's reason when the project turns analysis on", async () => {
+    const state = world();
+    state.project = { ...state.project, analyze: true };
+    state.replies.analyze = JSON.stringify({
+      cause: 'The click handler and the form both submit.',
+      locations: [{ path: 'src/button.ts', line: 12, why: 'Calls submit again.' }],
+      evidence: 'Clicking once sends two requests.',
+    });
+    await drive(flow(state), state, team);
+    const body = state.drafts[0]?.body ?? '';
+    expect(body).toContain('## Cause\nThe click handler and the form both submit.\n\n');
+    expect(body).not.toContain('The button submits twice.');
+  });
+
+  test('a drafted state stored before the forge said whether its repository is private reads as public', async () => {
+    const state = world();
+    await drive(flow(state), state, team);
+    const stored = Drafted.parse(state.stored.get('ready'));
+    const old = Drafted.parse({ ...stored, pull: { number: 7, url: pullUrl } });
+    expect(old.pull).toEqual({ number: 7, url: pullUrl, private: false });
   });
 });
 

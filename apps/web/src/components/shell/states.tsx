@@ -3,7 +3,9 @@
 import { Button } from '@edgar/ui/button';
 import { StatePage } from '@edgar/ui/feedback';
 import { Figure, PageHeader, ScreenFrame, type FigureName } from '@edgar/ui/screens';
+import { useRouter } from 'next/navigation';
 import type { ReactNode } from 'react';
+import type { RefusalState } from '#web/library/rules/outcome';
 import { useScreenNav } from './navigation';
 import { useShell } from './provider';
 
@@ -54,27 +56,61 @@ function Framed(
 }
 
 /**
- * The page edgard refused: a padlock when the person may not see it, a pulled plug when edgard is not answering.
- * @param props The frame's facts, whether the refusal denies the person, and the server's sentence.
+ * The page edgard refused: a padlock when the person may not see it, a query that found nothing when it does not exist, and a pulled plug with Try again when edgard is not answering.
+ * @param props The frame's facts, how the refusal reads, and the server's sentence.
  * @returns The framed state page.
  */
 export function Refused(
-  props: FrameFacts & { readonly denied: boolean; readonly sentence: string },
+  props: FrameFacts & { readonly state: RefusalState; readonly sentence: string },
 ) {
-  return props.denied ? (
-    <Framed {...props} figure="padlock" label="A closed padlock" heading="You can’t open this page">
-      {props.sentence}
-    </Framed>
-  ) : (
-    <Framed
-      {...props}
-      figure="plug"
-      label="A plug pulled from its socket"
-      heading={`${props.title} didn’t load`}
-    >
-      {props.sentence}
-    </Framed>
-  );
+  const router = useRouter();
+  switch (props.state) {
+    case 'denied':
+      return (
+        <Framed
+          {...props}
+          figure="padlock"
+          label="A closed padlock"
+          heading="You can’t open this page"
+        >
+          {props.sentence}
+        </Framed>
+      );
+    case 'missing':
+      return (
+        <Framed
+          {...props}
+          figure="query"
+          label="A query that found nothing"
+          heading={`${props.title} doesn’t exist`}
+        >
+          {props.sentence}
+        </Framed>
+      );
+    case 'failed':
+      return (
+        <Framed
+          {...props}
+          figure="plug"
+          label="A plug pulled from its socket"
+          heading={`${props.title} didn’t load`}
+          action={
+            <Button
+              onClick={() => {
+                router.refresh();
+              }}
+            >
+              Try again
+            </Button>
+          }
+        >
+          {props.sentence}
+        </Framed>
+      );
+    default:
+      props.state satisfies never;
+      throw new Error('unreachable');
+  }
 }
 
 /**
