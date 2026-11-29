@@ -19,6 +19,7 @@ import type { CardPorts } from './ports';
 import {
   Analysis,
   Bounced,
+  BouncerRisk,
   Finding,
   Findings,
   Implemented,
@@ -713,6 +714,8 @@ const Verdicts = z.strictObject({
   upheld: z.array(z.string()),
   dropped: z.array(z.strictObject({ id: z.string(), reason: z.string().min(1) })),
   own: z.array(Finding).max(20).default([]),
+  risk: BouncerRisk.shape.level,
+  riskReason: BouncerRisk.shape.reason,
 });
 
 /**
@@ -734,7 +737,7 @@ function verdictsFor(ids: readonly string[]) {
 }
 
 /**
- * Reads the bouncer's verdicts: a finding it upheld stays, one it dropped goes with the reason recorded, so a finding it did not reproduce never holds the loop open, and the problems it found itself are upheld beside the reviewer's; a reply that leaves a finding out goes back to the bouncer.
+ * Reads the bouncer's verdicts: a finding it upheld stays, one it dropped goes with the reason recorded, so a finding it did not reproduce never holds the loop open, the problems it found itself are upheld beside the reviewer's, and its risk of the change as it will ship is kept for the verifier; a reply that leaves a finding or the risk out goes back to the bouncer.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply The bouncer's reply.
@@ -768,7 +771,8 @@ export async function bounced(
       finding,
       reason: reasons.get(finding.id) ?? 'The bouncer upheld neither this nor dropped it.',
     }));
-  return ok({ ...state, upheld, dropped, unreviewed: null });
+  const risk = { level: verdicts.risk, reason: verdicts.riskReason };
+  return ok({ ...state, upheld, dropped, unreviewed: null, risk });
 }
 
 /**
@@ -789,7 +793,7 @@ export async function judged(
   if (!project.ok) return project;
   const tree = await ports.tree(state.slot, signal);
   if (!tree.ok) return tree;
-  const { findings: _findings, upheld, dropped, unreviewed, ...rest } = state;
+  const { findings: _findings, upheld, dropped, unreviewed, risk, ...rest } = state;
   const facts = {
     round: state.rounds.length + 1,
     changedPaths: [...tree.value.changed],
@@ -799,6 +803,7 @@ export async function judged(
     dropped,
     reReviewed: true,
     unreviewed,
+    ...(risk === undefined ? {} : { risk }),
   };
   return ok({ ...rest, rounds: [...state.rounds, facts] });
 }

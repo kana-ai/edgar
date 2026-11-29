@@ -1,6 +1,7 @@
 import type { CommandGroup, CommandItem } from '@edgar/ui/navigation';
 import { PlayListIcon } from '@edgar/ui/icon';
 import { navGroups } from '@edgar/ui/screens';
+import { ticketOf } from '#web/library/rules/runs';
 import type { RunHit } from '#web/library/services/shell';
 
 /**
@@ -15,7 +16,7 @@ export function commandGroupsOf(runs: readonly RunHit[]): readonly CommandGroup[
   const found: readonly CommandItem[] = runs.map((run) => ({
     id: `/runs/${encodeURIComponent(run.runId)}`,
     label: run.title,
-    detail: run.ticketKey ?? run.ticket,
+    detail: ticketOf(run).label,
     keywords: `${run.ticketKey === undefined ? '' : `${run.ticketKey} `}${run.ticket} ${run.runId}`,
     icon: PlayListIcon,
   }));

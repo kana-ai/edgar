@@ -356,111 +356,166 @@ const ProjectRouting = z.strictObject({
     .default([]),
 });
 
-/** `projects/<name>/edgar.toml`. `protected` under `[project]` lists the path globs agents never edit: the session guard refuses an edit there, and a change that touches one waits for a person before its pull request; a repository without a branch uses its default branch, its `labels` go on every pull request Edgar opens there, and `private` lets those pull requests link the card; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; `[stages.<step>]` gives an agent step its own `timeout_minutes`; `[approvals]` `add` lists the gates a person must clear before Edgar acts, `push_branch` or `open_pr`, and only adds to the gates that always hold; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker; `[releases]` names the extension mount, service and environment a merged fix waits to run in, and how many days before the team is asked to check; `[slot_environment]` names the extension mount that gives each run of the project a running environment, such as a dev stack, once its checkout is set up. */
-export const ProjectFile = z.strictObject({
-  project: z.strictObject({
-    name: ProjectName,
-    description: z.string().max(500).optional(),
-    protected: z
-      .array(protectedGlob)
-      .max(50, 'protect at most 50 globs; cover a folder with one glob such as certs/**')
-      .default([]),
-    analyze: z.boolean().default(false),
-    bug_labels: z
-      .array(z.string().min(1).max(50))
-      .min(1, 'list at least one bug label, or leave bug_labels out for "bug"')
-      .max(10, 'list at most 10 bug labels')
-      .default(['bug']),
-  }),
-  repositories: z
-    .array(
-      z.strictObject({
-        url: z.url({ protocol: /^https$/, error: 'use an https URL' }),
-        branch: z.string().min(1).optional(),
-        ci: z.boolean().default(true),
-        forge: MountId.optional(),
-        sign_off: z.boolean().default(false),
-        private: z.boolean().default(false),
-        labels: z
-          .array(
-            z.string().min(1, 'give each label a name').max(50, 'keep each label to 50 characters'),
-          )
-          .max(10, 'name at most 10 labels')
-          .default([]),
-      }),
+/** One value of a `[stack.environment]` template: one line with no single quote, whose only placeholders are `{slot}` and `{port:N}`. */
+const stackTemplate = z
+  .string()
+  .max(500, 'keep each stack variable to 500 characters')
+  .regex(/^[^\n\r\0']*$/, 'use a value with no line break and no single quote')
+  .refine(
+    (value) => !/\{(?!slot\}|port:\d{1,5}\})[^}]*\}/.test(value),
+    'use only the placeholders {slot} and {port:N}',
+  );
+
+/** `[stack]` of a project file: the pool of stack slots its runs lease, how far apart each slot's ports are, how long a new stack may take to turn healthy, the template of the variables its checks and sessions get, and the free disk and memory one more stack needs. */
+const ProjectStack = z.strictObject({
+  pool: z
+    .int()
+    .min(1, 'give the stack a pool of at least 1 slot')
+    .max(16, 'give the stack a pool of at most 16 slots')
+    .default(1),
+  stride: z
+    .int()
+    .min(1, 'set stride to 1 or more')
+    .max(10_000, 'set stride to 10000 or less')
+    .default(1000),
+  health_timeout_seconds: z
+    .int()
+    .min(1, 'wait at least 1 second; set health_timeout_seconds to 1 or more')
+    .max(3600, 'wait at most an hour; set health_timeout_seconds to 3600 or less')
+    .default(300),
+  environment: z
+    .record(z.string(), stackTemplate)
+    .refine(
+      (values) =>
+        Object.keys(values).every(
+          (name) =>
+            /^[A-Z][A-Z0-9_]*$/.test(name) && !/^(COMPOSE_|DOCKER_|EDGAR_STACK_)/.test(name),
+        ),
+      'name each stack variable in upper snake case, not starting with COMPOSE_, DOCKER_ or EDGAR_STACK_',
     )
-    .min(1, 'a project needs at least one repository'),
-  feeders: z
-    .array(feeder)
-    .max(50)
-    .default([])
-    .refine(
-      (feeders) => new Set(feeders.map((entry) => entry.name)).size === feeders.length,
-      'give each feeder its own name',
-    ),
-  checks: z
-    .array(check)
-    .max(20, 'a project runs at most 20 checks; merge some into one script')
-    .default([])
-    .refine(
-      (checks) => new Set(checks.map((entry) => entry.name)).size === checks.length,
-      'give each check its own name; rename or remove the duplicate',
-    ),
-  setup: z
-    .array(setupStep)
-    .max(10, 'a project runs at most 10 setup steps; merge some into one script')
-    .default([])
-    .refine(
-      (steps) => new Set(steps.map((entry) => entry.name)).size === steps.length,
-      'give each setup step its own name; rename or remove the duplicate',
-    ),
-  investigate: z
-    .array(
-      z.strictObject({
-        source: MountId,
-        tracker: MountId,
-        every_minutes: z
-          .int()
-          .min(5, 'investigate at most every 5 minutes; set every_minutes to 5 or more')
-          .max(1440, 'investigate at least once a day; set every_minutes to 1440 or less'),
-      }),
-    )
-    .max(10)
-    .default([])
-    .refine(
-      (entries) => new Set(entries.map((entry) => entry.source)).size === entries.length,
-      'give each [[investigate]] entry its own source',
-    ),
-  routing: ProjectRouting.default({ aliases: [] }),
-  stages: ProjectStages.default({}),
-  approvals: z
+    .default({}),
+  needs: z
     .strictObject({
-      add: z
-        .array(z.enum(['push_branch', 'open_pr']))
-        .max(2, 'list push_branch and open_pr at most once each')
-        .default([]),
+      disk_gb: z.int().min(0).max(100_000).default(0),
+      memory_gb: z.int().min(0).max(10_000).default(0),
     })
-    .default({ add: [] }),
-  releases: z
-    .strictObject({
-      mount: MountId,
-      service: z
-        .string()
-        .min(1, 'name the service as your releases extension knows it')
-        .max(100, 'keep the service name to 100 characters'),
-      environment: z
-        .string()
-        .min(1, 'name the environment, such as production')
-        .max(40, 'keep the environment name to 40 characters')
-        .default('production'),
-      wait_days: z
-        .int()
-        .min(1, 'wait at least 1 day; set wait_days to 1 or more')
-        .max(28, 'wait at most 28 days; set wait_days to 28 or less')
-        .default(14),
-    })
-    .optional(),
-  slot_environment: z.strictObject({ mount: MountId }).optional(),
+    .default({ disk_gb: 0, memory_gb: 0 }),
 });
+
+/** `projects/<name>/edgar.toml`. `protected` under `[project]` lists the path globs agents never edit: the session guard refuses an edit there, and a change that touches one waits for a person before its pull request; a repository without a branch uses its default branch, its `labels` go on every pull request Edgar opens there, and `private` lets those pull requests link the card; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; `[stages.<step>]` gives an agent step its own `timeout_minutes`; `[approvals]` `add` lists the gates a person must clear before Edgar acts, `push_branch` or `open_pr`, and only adds to the gates that always hold; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker; `[releases]` names the extension mount, service and environment a merged fix waits to run in, and how many days before the team is asked to check; `[slot_environment]` names the extension mount that gives each run of the project a running environment, such as a dev stack, once its checkout is set up; `[stack]` runs a dev stack for each run from the project folder's `compose.yaml`, on a slot leased from a pool, in place of `[slot_environment]`. */
+export const ProjectFile = z
+  .strictObject({
+    project: z.strictObject({
+      name: ProjectName,
+      description: z.string().max(500).optional(),
+      protected: z
+        .array(protectedGlob)
+        .max(50, 'protect at most 50 globs; cover a folder with one glob such as certs/**')
+        .default([]),
+      analyze: z.boolean().default(false),
+      bug_labels: z
+        .array(z.string().min(1).max(50))
+        .min(1, 'list at least one bug label, or leave bug_labels out for "bug"')
+        .max(10, 'list at most 10 bug labels')
+        .default(['bug']),
+    }),
+    repositories: z
+      .array(
+        z.strictObject({
+          url: z.url({ protocol: /^https$/, error: 'use an https URL' }),
+          branch: z.string().min(1).optional(),
+          ci: z.boolean().default(true),
+          forge: MountId.optional(),
+          sign_off: z.boolean().default(false),
+          private: z.boolean().default(false),
+          labels: z
+            .array(
+              z
+                .string()
+                .min(1, 'give each label a name')
+                .max(50, 'keep each label to 50 characters'),
+            )
+            .max(10, 'name at most 10 labels')
+            .default([]),
+        }),
+      )
+      .min(1, 'a project needs at least one repository'),
+    feeders: z
+      .array(feeder)
+      .max(50)
+      .default([])
+      .refine(
+        (feeders) => new Set(feeders.map((entry) => entry.name)).size === feeders.length,
+        'give each feeder its own name',
+      ),
+    checks: z
+      .array(check)
+      .max(20, 'a project runs at most 20 checks; merge some into one script')
+      .default([])
+      .refine(
+        (checks) => new Set(checks.map((entry) => entry.name)).size === checks.length,
+        'give each check its own name; rename or remove the duplicate',
+      ),
+    setup: z
+      .array(setupStep)
+      .max(10, 'a project runs at most 10 setup steps; merge some into one script')
+      .default([])
+      .refine(
+        (steps) => new Set(steps.map((entry) => entry.name)).size === steps.length,
+        'give each setup step its own name; rename or remove the duplicate',
+      ),
+    investigate: z
+      .array(
+        z.strictObject({
+          source: MountId,
+          tracker: MountId,
+          every_minutes: z
+            .int()
+            .min(5, 'investigate at most every 5 minutes; set every_minutes to 5 or more')
+            .max(1440, 'investigate at least once a day; set every_minutes to 1440 or less'),
+        }),
+      )
+      .max(10)
+      .default([])
+      .refine(
+        (entries) => new Set(entries.map((entry) => entry.source)).size === entries.length,
+        'give each [[investigate]] entry its own source',
+      ),
+    routing: ProjectRouting.default({ aliases: [] }),
+    stages: ProjectStages.default({}),
+    approvals: z
+      .strictObject({
+        add: z
+          .array(z.enum(['push_branch', 'open_pr']))
+          .max(2, 'list push_branch and open_pr at most once each')
+          .default([]),
+      })
+      .default({ add: [] }),
+    releases: z
+      .strictObject({
+        mount: MountId,
+        service: z
+          .string()
+          .min(1, 'name the service as your releases extension knows it')
+          .max(100, 'keep the service name to 100 characters'),
+        environment: z
+          .string()
+          .min(1, 'name the environment, such as production')
+          .max(40, 'keep the environment name to 40 characters')
+          .default('production'),
+        wait_days: z
+          .int()
+          .min(1, 'wait at least 1 day; set wait_days to 1 or more')
+          .max(28, 'wait at most 28 days; set wait_days to 28 or less')
+          .default(14),
+      })
+      .optional(),
+    slot_environment: z.strictObject({ mount: MountId }).optional(),
+    stack: ProjectStack.optional(),
+  })
+  .refine((file) => file.stack === undefined || file.slot_environment === undefined, {
+    message: 'give a project [stack] or [slot_environment], not both',
+    path: ['stack'],
+  });
 /** A project's `edgar.toml`, parsed. */
 export type ProjectFile = z.infer<typeof ProjectFile>;

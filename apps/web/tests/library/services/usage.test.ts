@@ -160,9 +160,15 @@ describe('usageOf', () => {
       '00000000-0000-4000-8000-00000000000c',
     ] as const;
     const [first, second, cardless] = [
-      detail({ runId: ids[0], ticket: 'OCT-12' }),
-      detail({ runId: ids[1], ticket: 'OCT-12' }),
-      detail({ runId: ids[2], ticket: '' }),
+      detail({ runId: ids[0], ticket: 'card-12', ticketKey: 'OCT-12' }),
+      detail({
+        runId: ids[1],
+        ticket: 'card-12',
+        ticketKey: 'OCT-12',
+        source: 'revise',
+        revision: 1,
+      }),
+      detail({ runId: ids[2], ticket: '', source: 'investigate' }),
     ];
     const named = usageOf(
       window,
@@ -181,8 +187,8 @@ describe('usageOf', () => {
       named.data.runs.kind === 'top' ? named.data.runs.rows.map((entry) => entry.ticket) : [],
       named.runIds,
     ]).toEqual([
-      ['OCT-12', 'OCT-12 · 2', 'No card'],
-      { 'OCT-12': ids[0], 'OCT-12 · 2': ids[1], 'No card': ids[2] },
+      ['OCT-12', 'OCT-12 · revision 1', 'Scheduled check'],
+      { 'OCT-12': ids[0], 'OCT-12 · revision 1': ids[1], 'Scheduled check': ids[2] },
     ]);
   });
 
