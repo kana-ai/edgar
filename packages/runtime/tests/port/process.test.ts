@@ -5,6 +5,7 @@ import { binaryMissing, runtimeFailure } from '../../src/port/failure';
 import {
   launchTurn,
   processTurn,
+  readFailure,
   removeSlot,
   unitProcesses,
   type ProcessHandle,
@@ -209,5 +210,28 @@ describe('launchTurn and the size of a command line', () => {
     ).toEqual(['error_runtime_command_too_large']);
     expect(launched).toEqual([]);
     expect(errors.error_runtime_command_too_large.kind).toBe('invalid');
+  });
+});
+
+describe('readFailure', () => {
+  test.each([
+    [
+      'a kill at the limit',
+      { code: 137, killed: true, stderr: '' },
+      'it ran past 10 minutes and was killed',
+    ],
+    [
+      'a kill with stderr',
+      { code: 137, killed: true, stderr: 'go: downloading' },
+      'it ran past 10 minutes and was killed: go: downloading',
+    ],
+    ['an exit code', { code: 1, killed: false, stderr: '' }, 'it exited 1'],
+    [
+      'an exit code with stderr',
+      { code: 2, killed: false, stderr: 'no such module' },
+      'it exited 2: no such module',
+    ],
+  ])('says %s', (_case, ended, reason) => {
+    expect(readFailure(ended)).toBe(reason);
   });
 });

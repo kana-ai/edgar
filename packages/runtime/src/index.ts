@@ -202,6 +202,7 @@ export {
   agentUser,
   defaultSessionPath,
   launcher,
+  readOnlyPaths,
   sessionSlice,
   sessionUnit,
   unitPrefix,

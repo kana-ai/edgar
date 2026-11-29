@@ -1,4 +1,14 @@
-import { err, ok, problem, type Problem, type Result, type SessionId } from '@edgar/core';
+import {
+  err,
+  fromThrowing,
+  ok,
+  problem,
+  protectedPaths,
+  type Problem,
+  type Result,
+  type SessionId,
+} from '@edgar/core';
+import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { errors } from '../error';
 import type { SlotAccess } from '../port/types';
@@ -49,11 +59,12 @@ export const defaultSessionPath = '/usr/local/bin:/usr/bin:/bin';
 /** A plain absolute path: no spaces, quotes or characters a unit property would read specially. */
 const plainPath = /^\/[A-Za-z0-9._/-]+$/;
 
-/** What a session unit runs and where; `sessionRoot` is the launcher's SESSION_ROOT, where the environment file goes; `cache`, a project's folder under the launcher's CACHE_ROOT, is the one extra folder a setup step may write. */
+/** What a session unit runs and where; `sessionRoot` is the launcher's SESSION_ROOT, where the environment file goes; `cache`, a project's folder under the launcher's CACHE_ROOT, is the one extra folder a setup step may write; `readOnly` are paths in the slot the unit may not write, such as a project's protected files. */
 export interface UnitSpec {
   readonly sessionId: SessionId;
   readonly slot: string;
   readonly cache?: string;
+  readonly readOnly?: readonly string[];
   readonly sessionRoot: string;
   readonly access: SlotAccess;
   readonly limits: UnitLimits;
@@ -123,7 +134,56 @@ function invalid(spec: UnitSpec): Problem | undefined {
 }
 
 /**
- * Builds the launcher call of one session's transient unit and its environment file, with the extra writable cache folder when the spec has one; each `$` of the command is doubled, since systemd-run expands `${NAME}` in a command line and would blank a shell's `${dir##*-}`, and reads `$$` back as `$`; the argv names no user, as the launcher runs the unit as a free agent pool user that only it chooses and grants the slot, with every other process hidden; a policy the host cannot enforce is refused, never weakened.
+ * Checks the read-only paths of a spec: each a plain absolute path inside its slot.
+ * @param spec The unit spec.
+ * @returns The problem, or undefined.
+ */
+function strayReadOnly(spec: UnitSpec): Problem | undefined {
+  const stray = (spec.readOnly ?? []).some(
+    (path) => !plainPath.test(path) || !path.startsWith(`${spec.slot}/`),
+  );
+  return stray
+    ? problem(errors, 'error_sandbox_invalid', {
+        reason: 'a read-only path is not a plain absolute path inside the slot',
+        field: 'readOnly',
+      })
+    : undefined;
+}
+
+/**
+ * Lists the paths in a slot that a project's protected globs match, which its session unit makes read-only, so no program in the session writes them; shortcut: only a path that exists when the unit starts can be made read-only, so a new file a glob matches is caught only by the guard's words and the question before the pull request, as is a symbolic link, a path in .git and a name with a character a unit property cannot hold.
+ * @param slot The slot.
+ * @param globs The protected globs, relative to the slot.
+ * @returns The absolute paths, sorted, none for no globs, or `error_sandbox_invalid` when the slot cannot be read.
+ */
+export function readOnlyPaths(
+  slot: string,
+  globs: readonly string[],
+): Result<readonly string[], Problem> {
+  if (globs.length === 0) return ok([]);
+  const found = fromThrowing(
+    () => {
+      const options = { cwd: slot, dot: true, onlyFiles: false, followSymlinks: false };
+      const matched = globs.flatMap((glob) => [...new Bun.Glob(glob).scanSync(options)]);
+      return [...new Set(protectedPaths(slot, globs, matched))]
+        .map((path) => join(slot, path))
+        .filter((path) => plainPath.test(path) && !lstatSync(path).isSymbolicLink())
+        .toSorted();
+    },
+    (thrown) => (thrown instanceof Error ? thrown.message : String(thrown)),
+  );
+  return found.ok
+    ? found
+    : err(
+        problem(errors, 'error_sandbox_invalid', {
+          reason: `the protected paths of the slot cannot be read: ${found.error}`,
+          field: 'readOnly',
+        }),
+      );
+}
+
+/**
+ * Builds the launcher call of one session's transient unit and its environment file, with the extra writable cache folder when the spec has one and each read-only path; each `$` of the command is doubled, since systemd-run expands `${NAME}` in a command line and would blank a shell's `${dir##*-}`, and reads `$$` back as `$`; the argv names no user, as the launcher runs the unit as a free agent pool user that only it chooses and grants the slot, with every other process hidden; a policy the host cannot enforce is refused, never weakened.
  * @param spec What the unit runs and where.
  * @param enforceable The properties this host enforces.
  * @returns The unit name, the sudo argv and the environment file, or why it cannot be built.
@@ -132,7 +192,7 @@ export function sessionUnit(
   spec: UnitSpec,
   enforceable: ReadonlySet<UnitProperty>,
 ): Result<SessionUnit, Problem> {
-  const bad = invalid(spec);
+  const bad = invalid(spec) ?? strayReadOnly(spec);
   if (bad !== undefined) return err(bad);
   const missing = unitProperties.find((property) => !enforceable.has(property));
   if (missing !== undefined)
@@ -149,6 +209,7 @@ export function sessionUnit(
     String(limits.tasksMax),
     String(limits.runtimeMaxSeconds),
     ...(spec.cache === undefined ? [] : ['--cache', spec.cache]),
+    ...(spec.readOnly ?? []).flatMap((path) => ['--read-only', path]),
     '--',
     ...spec.command.map((part) => part.replaceAll('$', () => '$$')),
   ];
