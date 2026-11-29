@@ -18,7 +18,15 @@ import { executeStep, insertStep } from '../../src/steps/execute';
 import type { Execution, StepRow } from '../../src/steps/settle';
 import { newLeaseToken, type Fence } from '../../src/store/leases';
 import { sendSignal } from '../../src/store/signals';
-import { claimRun, release, runningRun, startRun } from '../seed';
+import {
+  claimRun,
+  endedNotice,
+  release,
+  runningRun,
+  seedCardThread,
+  startRun,
+  toldOf,
+} from '../seed';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 
 const fresh: { current?: FreshDatabase } = {};
@@ -241,6 +249,27 @@ describe('executeStep', () => {
     expect(failed).toEqual(ok({ step: 'failed', run: 'failed' }));
     expect(run).toEqual({ title: 'Test run', status: 'failed' });
     expect((await journal(fence)).slice(-3)).toEqual(['step_started', 'step_failed', 'run_failed']);
+  });
+
+  test('tells the card and the thread once when a failed step fails the run, and a second pass tells nothing more', async () => {
+    const fence = await runningRun(database());
+    await seedCardThread(database(), fence.runId);
+    const failing = defineLocalStep({
+      name: 'refuse',
+      stage: 0,
+      kind: 'local',
+      input: z.string(),
+      output: z.string(),
+      run: async () => err({ kind: 'invalid', retry: 'permanent', progress: 'refused' }),
+    });
+    const row = await stepOf(fence, failing);
+    await executeStep(execution(fence), failing, row);
+    const again = await executeStep(execution(fence), failing, row);
+    expect(again).toMatchObject({ ok: false, error: { code: 'error_run_moved' } });
+    expect(await toldOf(database(), fence.runId)).toEqual({
+      comments: [1],
+      notices: [endedNotice(fence.runId, 'failed')],
+    });
   });
 
   test('commits a local step and its writes together', async () => {
@@ -633,6 +662,23 @@ describe('executeStep', () => {
     const outcome = await executeStep(execution(fence), step, await stepOf(fence, step));
     expect(outcome).toEqual(ok({ step: 'unknown', run: 'parked' }));
     expect((await journal(fence)).at(-1)).toBe('run_parked');
+  });
+
+  test('tells the card and the thread once when it parks a run whose outcome nobody knows', async () => {
+    const fence = await runningRun(database());
+    await seedCardThread(database(), fence.runId);
+    const step = lookupStep('lookup-told', defaultRetryPolicy, {
+      kind: 'unavailable',
+      retry: 'permanent',
+      progress: 'refused',
+    });
+    const row = await stepOf(fence, step);
+    await executeStep(execution(fence), step, row);
+    await executeStep(execution(fence), step, await readStep(row.id));
+    expect(await toldOf(database(), fence.runId)).toEqual({
+      comments: [1],
+      notices: [endedNotice(fence.runId, 'failed')],
+    });
   });
 });
 

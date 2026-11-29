@@ -140,7 +140,12 @@ describe('sendSignal', () => {
     const [cancelled, answered] = await race(
       database(),
       async (open, meet) => {
-        const done = await cancelRun(open, run, memberId.parse(crypto.randomUUID()), release);
+        const done = await cancelRun(
+          open,
+          run,
+          { kind: 'member', id: memberId.parse(crypto.randomUUID()) },
+          release,
+        );
         await meet();
         return done;
       },
