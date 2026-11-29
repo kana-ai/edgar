@@ -136,6 +136,28 @@ describe('cardAnswer', () => {
     expect(state.prompts[0]).toContain(`Asked on: ${item.url}`);
   });
 
+  test('an ask heard on a chat channel is told how to say it is work, and passes the answer back with its channel and that verdict', async () => {
+    const state = world();
+    const item = {
+      mount: 'ui',
+      upstreamId: upstreamId.parse('0195f0a0-0000-7000-8000-0000000000d4'),
+      url: '/chat?thread=0195f0a0-0000-7000-8000-0000000000d4',
+    };
+    const channel = {
+      thread: 'C0ASKS00001:1795701157.992089',
+      card: { key: 'chat:C0ASKS00001:1795701157.992089', title: 'Fix the login', body: 'Fix it.' },
+    };
+    const asked = { ...question, commentId: 'ui:m-4', source: 'ui', item, channel };
+    const driven = await drive(flow(state, { ...said, work: true }), state, asked);
+    expect(driven.failure).toBeUndefined();
+    expect(state.replied.get('reply:ui:m-4')?.channel).toEqual({ ...channel, work: true });
+    expect(state.prompts[0]).toContain('"work": true');
+    const web = world();
+    await drive(flow(web), web, { ...question, commentId: 'ui:m-5', source: 'ui', item });
+    expect(web.replied.get('reply:ui:m-5')).not.toHaveProperty('channel');
+    expect(web.prompts[0]).not.toContain('"work": true');
+  });
+
   test('a chat message about a run names the run and carries the facts and the thread so far as fenced data', async () => {
     const state = world();
     const item = {

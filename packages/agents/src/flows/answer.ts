@@ -61,7 +61,12 @@ const AnswerReply = z.strictObject({
   close: z
     .strictObject({ note: z.string().trim().min(1).max(2000), reason: silenceReason })
     .optional(),
+  work: z.boolean().optional(),
 });
+
+/** What the answerer of an ask heard on a chat channel is told about an ask for work, which the channel then files as a card. */
+const workRule =
+  'If the message asks Edgar to do work, such as to change code, fix something or open a pull request, rather than asks a question, do none of it: answer in one line that you will file it as a card, and add "work": true.';
 
 /** What the answerer of a team member's comment is told about closing a finding in its scanner. */
 const closeRule = [
@@ -182,6 +187,7 @@ function answerPrompt(state: z.infer<typeof Ready>): string {
     voice,
     'Reply with one JSON object: {"answer": string of at most 1500 characters, "sources": [string], "sure": boolean}.',
     ...(state.input.trust === 'team' ? [closeRule] : []),
+    ...(state.input.channel === undefined ? [] : [workRule]),
     fencedComment(state.input),
   ].join('\n\n');
 }
@@ -206,7 +212,7 @@ async function answeredIn(
   const { value: said, state } = read.value;
   const closed = await closeOn(ports, context, state.input, said.close);
   const text = closed === undefined ? answerText(said) : `${answerText(said)}\n\n${closed}`;
-  await replyTo(ports, context, state.input, text);
+  await replyTo(ports, context, state.input, text, said.work === true);
   return ok({ ...state, said });
 }
 

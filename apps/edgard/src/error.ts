@@ -19,6 +19,17 @@ export const errors = {
       'Project #{project} waits for merged fixes on releases mount #{mount}, but no mounted extension with that id says which commit a service runs.',
     fix: 'Mount an extension with a releases capability under the id #{mount} in edgar.config.ts, or change [releases] mount in project #{project}.',
   },
+  error_slot_environment_unmounted: {
+    kind: 'invalid',
+    description:
+      'Project #{project} gives its runs a slot environment from mount #{mount}, but no mounted extension with that id provides one.',
+    fix: 'Mount an extension with a slotEnvironment capability under the id #{mount} in edgar.config.ts, or change [slot_environment] mount in project #{project}.',
+  },
+  error_slot_environment_failed: {
+    kind: 'unavailable',
+    description: 'Run #{run} of project #{project} got no slot environment: #{reason}',
+    fix: 'Fix what the reason names in the extension behind [slot_environment] of project #{project}, then retry the run.',
+  },
   error_run_mode_unknown: {
     kind: 'internal',
     description: 'Run #{run} has no mode this release knows, so none of its sessions start.',
@@ -321,6 +332,12 @@ export const errors = {
     kind: 'conflict',
     description: 'Message id #{message} is already used by another message.',
     fix: 'Send the message again; the web app picks a new id for each message.',
+  },
+  error_chat_ask_invalid: {
+    kind: 'invalid',
+    description:
+      'The answer of a chat ask in outbox row #{row} does not match the shape it must have.',
+    fix: 'Nothing to do: the answer was given up, and the ask can be made again.',
   },
   error_slots_unreadable: {
     kind: 'unavailable',

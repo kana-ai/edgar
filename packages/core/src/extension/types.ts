@@ -8,6 +8,7 @@ import type { Feeder } from '../sources/feeder';
 import type { Forge } from '../sources/forge';
 import type { Notifier } from '../sources/notifier';
 import type { Releases } from '../sources/releases';
+import type { SlotEnvironment } from '../sources/environment';
 import type { Tracker } from '../sources/tracker';
 import type {
   ExtensionRoute,
@@ -116,6 +117,9 @@ export interface ExtensionCapabilities<
   readonly evidence?: (
     context: CapabilityContext<z.output<Options>, z.output<Variables>>,
   ) => EvidenceProvider;
+  readonly slotEnvironment?: (
+    context: CapabilityContext<z.output<Options>, z.output<Variables>>,
+  ) => SlotEnvironment;
   readonly tools?: readonly ToolDefinition<
     CapabilityContext<z.output<Options>, z.output<Variables>>
   >[];
@@ -158,6 +162,7 @@ export interface ExtensionMount<Name extends string = string> {
   readonly logs: MountCapability<LogSource>;
   readonly releases: MountCapability<Releases>;
   readonly evidence: MountCapability<EvidenceProvider>;
+  readonly slotEnvironment: MountCapability<SlotEnvironment>;
   readonly tools: MountCapability<readonly MountedTool[]>;
   readonly routes: MountCapability<readonly MountedRoute[]>;
   readonly skills: readonly SkillEntry[] | undefined;
