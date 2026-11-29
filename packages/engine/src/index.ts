@@ -115,6 +115,13 @@ export { cancelRun, type CancelReceipt } from './store/cancel';
 export { returnRun, type ReturnRequest } from './store/returns';
 export { claimRuns, type ClaimRequest, type ClaimedRun, type StageCap } from './store/claim';
 export {
+  pauseState,
+  pauseWork,
+  resumeWork,
+  type PauseRecord,
+  type PauseState,
+} from './store/pause';
+export {
   append,
   commit,
   type Actor,

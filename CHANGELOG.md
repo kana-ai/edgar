@@ -1,10 +1,12 @@
 # Changelog
 
-This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions will follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once a first release is made.
+This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-No release has been published yet. This is what exists in the code today.
+## [0.1.0] - 2026-11-29
+
+The first release. This is what exists in the code today.
 
 ### Fixed
 
@@ -44,6 +46,7 @@ No release has been published yet. This is what exists in the code today.
 ### Added
 
 - EDGAR can email people about its own health, the states nobody notices by watching a queue: a worker of a new release started, a worker stopped, a feed failed three polls in a row, a run spent its whole budget (at most one mail an hour), and a daily summary of the last 24 hours of runs from 08:00 UTC. Each fires once, whichever worker gets there first. Add `health` to the email extension's `on` to get them; Slack never posts them. See [Email](docs/guides/email.md#health-notices).
+- An Admin can pause new work, from Settings or with `edgar pause --reason <text>`, and resume it with `edgar resume`. While paused, a run that never started waits in the queue and runs already under way carry on, so nothing is dropped. Settings and `edgar pause show` say who paused, when, why and how many runs wait. A pause made on the server's own command line is shown as made by the server.
 - A built-in `email` extension sends the same notices as Slack by email, through SendGrid: `email({ to: ["team@example.com"] })`, with `SENDGRID_API_KEY` and `EDGAR_EMAIL_FROM`. `on` picks which notices are sent. Every mounted notifier now gets every notice, each from its own outbox row with its own retries, so one notifier failing never makes another send twice; updates to a question still go only to the first notifier mount. Before, only the first mount with a notifier posted anything. See [Email](docs/guides/email.md).
 - A project can hold skills of its own in `projects/<name>/skills/`. Every agent of that project's runs reads them, and no other project's runs do, so facts only one repository needs (its services, how to start it, its test commands) stay with it. `edgar doctor` lists them, and a project skill that takes a shared skill's name is refused.
 - `[approvals] add = ["push_branch", "open_pr"]` in a project file makes a run ask a person before it pushes a branch, once its checks pass and its review is done. Ship goes on to the pull request; stop ends the run with nothing pushed.
@@ -132,5 +135,5 @@ No release has been published yet. This is what exists in the code today.
 - `edgard` does not use the `channel`, `tools`, `skills`, `screens` or `routes` slots of extensions. Slack answers do not reach EDGAR yet.
 - `edgard` does not write back to a tracker on the same mount a feeder reads.
 - A run's money cap cannot be set from the workspace yet.
-- No installer, no upgrade command, no npm packages and no container image. No release has been published yet.
+- No installer, no upgrade command, no npm packages and no container image.
 - `aikido` and `vanta` do not close a finding once its fix merges: they close one only on a person's word.

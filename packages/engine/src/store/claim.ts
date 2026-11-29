@@ -53,7 +53,7 @@ function underCap(run: string, cap: StageCap | undefined): RawBuilder<boolean> {
 }
 
 /**
- * The claim statement: the first ready run of each project in rotation, picked without locks, then locked with SKIP LOCKED so a claim locks only the runs it returns; a run a cancel was asked for is never claimed. Under a stage cap, a run before the capped stage is passed over once the held runs before it and the ones this pass takes reach the limit.
+ * The claim statement: the first ready run of each project in rotation, picked without locks, then locked with SKIP LOCKED so a claim locks only the runs it returns; a run a cancel was asked for is never claimed, and while an Admin's pause is open neither is a run that never started (epoch 0), so new work waits and work under way carries on. Under a stage cap, a run before the capped stage is passed over once the held runs before it and the ones this pass takes reach the limit.
  * @param request The claim pass.
  * @returns The statement; each row carries its place in the rotation.
  */
@@ -71,6 +71,7 @@ export function claimStatement(request: ClaimRequest): RawBuilder<ClaimRow> {
       CROSS JOIN LATERAL (
         SELECT r.id, ${underCap('r', request.cap)} AS capped FROM runs r
         WHERE r.project_id = p.id AND r.status = 'pending' AND r.ready_at <= now() AND r.cancel_requested_at IS NULL
+          AND (r.epoch > 0 OR NOT EXISTS (SELECT 1 FROM pauses z WHERE z.resumed_at IS NULL))
           AND (r.workflow, r.workflow_fingerprint) IN (SELECT * FROM unnest(${names}::text[], ${fingerprints}::text[]))
           AND NOT (${underCap('r', request.cap)} AND (SELECT n FROM held) >= ${limit})
         ORDER BY (r.epoch > 0) DESC, r.ready_at, r.id

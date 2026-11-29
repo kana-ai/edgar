@@ -17,6 +17,7 @@ import type { ConfirmationOutcome } from '@edgar/ui/surfaces';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { applySettings } from '#web/library/actions/settings/apply';
+import { pauseNewWork, resumeNewWork } from '#web/library/actions/settings/pause';
 import { loadChecks } from '#web/library/actions/settings/checks';
 import { addKey, removeKey, testKey } from '#web/library/actions/settings/keys';
 import { loadMembers } from '#web/library/actions/settings/members';
@@ -65,22 +66,40 @@ const whereOf = {
   general: 'General',
   members: 'Members',
   keys: 'Model keys',
+  pause: 'Pause new work',
   files: 'Files',
 } as const satisfies Record<ShownPage, string>;
 
 const restartNote = 'Saved to edgar.toml. edgard uses it after a restart.';
 
 /** The kit's actions of the pages Settings does not list: their controls are never shown. */
-const unbacked: Pick<
-  SettingsScreenProps,
-  'onPause' | 'onResume' | 'onKeepEditing' | 'onOverwrite' | 'onReloadTheirs'
-> = {
-  onPause: () => ({ ok: false, message: 'Pausing new work has no route in this build.' }),
-  onResume: () => undefined,
+const unbacked: Pick<SettingsScreenProps, 'onKeepEditing' | 'onOverwrite' | 'onReloadTheirs'> = {
   onKeepEditing: () => undefined,
   onOverwrite: () => undefined,
   onReloadTheirs: () => undefined,
 };
+
+/**
+ * Pauses and resumes new work through their actions, then refreshes Settings; a refusal is said on screen.
+ * @returns The Pause page's handlers.
+ */
+function usePause(): Pick<SettingsScreenProps, 'onPause' | 'onResume'> {
+  const router = useRouter();
+  return {
+    onPause: async (reason: string): Promise<ConfirmationOutcome> => {
+      const outcome = await pauseNewWork(reason);
+      if (!outcome.ok) return { ok: false, message: sentenceOf(outcome.error) };
+      router.refresh();
+      return { ok: true };
+    },
+    onResume: () => {
+      void resumeNewWork().then((outcome) => {
+        if (!outcome.ok) say(sentenceOf(outcome.error), true);
+        else router.refresh();
+      });
+    },
+  };
+}
 
 /**
  * Writes members' grants to edgar.toml through the change action, one change at a time against the hash Settings read, so a second writer is refused as stale; the server lets only admins write.
@@ -327,11 +346,13 @@ export function SettingsView(props: SettingsViewProps) {
   });
   const files = useFileDraft(props.saved);
   const grants = useGrants(props.saved);
+  const pause = usePause();
   const keys = useKeys(props.zone);
   const later = useLater(props);
   return (
     <SettingsScreen
       {...unbacked}
+      {...pause}
       {...row}
       {...files}
       {...grants}
