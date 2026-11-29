@@ -6,6 +6,7 @@ import {
   logStagesOf,
   outputBlocksOf,
   pageOf,
+  readOnly,
   readFrom,
   readPages,
   requestsOf,
@@ -38,7 +39,7 @@ describe('pageOf', () => {
   test('a running run can be stopped and draws the now line', () => {
     const page = pageOf(parts, 'UTC');
     expect(page.id).toBe(runId);
-    expect(page.actions).toEqual(['stop']);
+    expect(page.actions).toEqual(['stop', 'share']);
     expect(page.now).toBe(300);
     expect(page.stages.map((stage) => stage.id)).toEqual(['plan', 'implement', 'review']);
     expect(page.queue).toBeUndefined();
@@ -53,7 +54,7 @@ describe('pageOf', () => {
       },
       'UTC',
     );
-    expect(page.actions).toEqual(['retry']);
+    expect(page.actions).toEqual(['retry', 'share']);
     expect(page.now).toBeUndefined();
     expect(page.retry?.[0]).toMatchObject({ stage: 2, recommended: true });
     expect(page.retry?.map((choice) => choice.stage)).toEqual([2, 1, 3]);
@@ -79,7 +80,7 @@ describe('pageOf', () => {
 
   test('a queued run shows its place in line instead of tabs', () => {
     const page = pageOf({ ...parts, detail: detail({ state: 'pending' }) }, 'UTC');
-    expect(page.actions).toEqual(['cancel']);
+    expect(page.actions).toEqual(['cancel', 'share']);
     expect(page.queue?.stages.names).toEqual(['Plan', 'Implement', 'Review']);
   });
 
@@ -249,6 +250,16 @@ describe('pageOf', () => {
     );
     expect(missing.stages).toEqual([]);
     expect(missing.retry).toEqual([]);
+  });
+});
+
+describe('readOnly', () => {
+  test('leaves a viewer only Share, since every other action would be refused', () => {
+    const page = pageOf(
+      { ...parts, detail: detail({ state: 'failed' }), timeline: timeline('failed') },
+      'UTC',
+    );
+    expect(readOnly(page)).toMatchObject({ actions: ['share'], retry: [] });
   });
 });
 
