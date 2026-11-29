@@ -155,8 +155,38 @@ jobs:
           path: ${{ runner.temp }}/upload/*.tgz
           if-no-files-found: error
 
+  packages:
+    needs: [checks, audit, notes]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.5'
+          no-cache: true
+      - name: Install
+        run: bun install --frozen-lockfile
+      - name: Pack the SDK and the extensions
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/upload"
+          bun run release packages | tee "$RUNNER_TEMP/packages.log"
+          xargs -I {} mv {} "$RUNNER_TEMP/upload/" < "$RUNNER_TEMP/packages.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tarball-packages
+          path: ${{ runner.temp }}/upload/*.tgz
+          if-no-files-found: error
+
   publish:
-    needs: build
+    needs: [build, packages]
     if: github.ref_type == 'tag'
     environment: release
     runs-on: ubuntu-24.04

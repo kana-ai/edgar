@@ -432,6 +432,7 @@
       "name": "@edgar/release",
       "dependencies": {
         "@edgar/core": "workspace:*",
+        "zod": "catalog:",
       },
       "devDependencies": {
         "@edgar/typescript-config": "workspace:*",
