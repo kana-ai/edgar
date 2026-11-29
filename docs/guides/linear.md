@@ -47,9 +47,10 @@ The extension may reach only `api.linear.app`.
 
 - A run's question is posted as a comment on its issue, with its answers in words. A team member answers it by replying on the issue with one of the answers as the first line and any instruction on the lines after it, or in the web app; the first answer wins. A reply with only an instruction means one more round where the question offers one, and leaves any other question open.
 - On a mount it also feeds from, `edgard` writes only comments, its "seen" reaction and itself as the assignee of a card a team member asked it to take. Set `tracker = "linear"` to have the run's other comments posted on the issue too; `edgard` then logs `team trackers take comments only` and never moves the issue or changes its labels. Status and labels are written when a feeder names the tracker from another mount.
+- A feeder that sets `statuses` lets team runs move their issues through the team's columns: `working` when triage decides to work, `review` when the pull request is ready, `waiting` while a person is asked, `testing` after the merge. Moving to `done` after a deploy is not yet built. See [`[[feeders]]`](../reference/configuration.md#feeders).
 - The feeder reads one page per poll and resumes from where it stopped.
 - An issue assigned to the user that owns `LINEAR_API_KEY` starts a team run, whoever wrote it. The feeder reads that user with each page, in the same request.
-- A status write moves the issue to the team's state with that name. A label write sets labels by name.
+- A status write reads the issue's state first, then moves it to the team's state with that name. It never moves an issue a person completed or canceled, and never moves an issue back from a later column of its feeder's `statuses`. A label write sets labels by name.
 - Every comment EDGAR writes carries a hidden marker, so a lost answer is read back, not posted twice.
 
 ## Taking cards the way a single queue does

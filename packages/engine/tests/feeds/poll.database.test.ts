@@ -471,19 +471,22 @@ interface Shared {
 
 /**
  * Creates two projects that both read the mount cards; the sync archives the feeds of earlier tests.
+ * @param trackers The tracker each project's feed writes back to.
  * @returns The projects and their slugs.
  */
-async function sharedFeeds(): Promise<Shared> {
+async function sharedFeeds(
+  trackers: readonly [string, string] = ['none', 'none'],
+): Promise<Shared> {
   const first = await seedProject(database());
   const second = await seedProject(database());
-  const feeders = [
-    { mount: 'cards', name: 'cards', poll_seconds: 60, workflow: 'test.flow', tracker: 'none' },
+  const feeders = (tracker: string) => [
+    { mount: 'cards', name: 'cards', poll_seconds: 60, workflow: 'test.flow', tracker },
   ];
   const synced = await transaction(database(), async (open) =>
     ok(
       await syncFeeds(open, [
-        { projectId: first, feeders },
-        { projectId: second, feeders },
+        { projectId: first, feeders: feeders(trackers[0]) },
+        { projectId: second, feeders: feeders(trackers[1]) },
       ]),
     ),
   );
@@ -543,6 +546,34 @@ async function keysOf(project: ProjectId): Promise<readonly string[]> {
 }
 
 describe('pollFeed on a mount several projects share', () => {
+  test("reads the mount once a tick and stores each item once, run with its project's own feed and trust", async () => {
+    const shared = await sharedFeeds(['none', 'board']);
+    const [one, two] = shared.slugs;
+    await due(shared.first);
+    await due(shared.second);
+    const author = { id: 'author-two', email: 'two@example.com' };
+    const source = feeder([ok(page([card('c-1', { labels: [two], author })], 'p-1'))]);
+    const access = {
+      grants: [{ email: 'two@example.com', role: 'operator', project: two }],
+      bots: ['edgar@example.com'],
+    };
+    const tick = { ...options(source.feeder), access, routes: routesFor(shared, one) };
+    const tallies = [await pollFeed(database(), tick), await pollFeed(database(), tick)];
+    const items = await database()
+      .selectFrom('feed_items')
+      .innerJoin('feeds', 'feeds.id', 'feed_items.feed_id')
+      .select(['feed_items.upstream_id', 'feed_items.trust'])
+      .where('feeds.project_id', 'in', [shared.first, shared.second])
+      .execute();
+    const { runs } = await storedFor(shared.second);
+    expect(source.asked).toEqual([null]);
+    expect(tallies[1]).toEqual(ok(undefined));
+    expect(items).toEqual([{ upstream_id: 'c-1', trust: 'team' }]);
+    expect(runs.map((run) => [run.trigger_key, run.settings])).toEqual([
+      ['cards:c-1', { mode: 'feeder_team', feed: 'cards', tracker: 'board' }],
+    ]);
+  });
+
   test('starts each item once, in the project a label, the text or the default names', async () => {
     const shared = await sharedFeeds();
     const [one, two] = shared.slugs;

@@ -17,7 +17,16 @@ import {
   type Retry,
 } from '@edgar/core';
 import { jsonb, transaction, type Database, type DatabaseTransaction } from '@edgar/database';
-import { enqueueNotice, owe, PullWatch, type LocalContext, type StepContext } from '@edgar/engine';
+import {
+  cardStage,
+  enqueueNotice,
+  feedStatuses,
+  owe,
+  PullWatch,
+  type CardStage,
+  type LocalContext,
+  type StepContext,
+} from '@edgar/engine';
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { errors } from '../error';
@@ -32,6 +41,35 @@ export interface RecordsContext {
 
 /** The part of a run's settings that names where its write-back goes, and the feed it came from. */
 const RunTracker = z.object({ tracker: z.string().min(1), feed: z.string().min(1).optional() });
+
+/** The part of a feed's settings that names the states it moves its cards to. */
+const FeedMoves = z.object({ statuses: feedStatuses.optional() });
+
+/** The stages a move to each stage never takes a card back from; a waiting card moves on to working or review again when its run resumes. */
+const ahead = {
+  working: ['review', 'testing', 'done'],
+  review: ['testing', 'done'],
+  waiting: ['testing', 'done'],
+  testing: ['done'],
+  done: [],
+} as const satisfies Record<CardStage, readonly CardStage[]>;
+
+/**
+ * Turns a flow's move to a stage into the status its feed owes: the state the feed names for the stage, and the states of the stages after it, where a card stays.
+ * @param settings The settings of the run's feed.
+ * @param desired The stage the flow moves the card to.
+ * @returns A JSON object of `state` and `ahead`, or undefined when the feed sets no state for that stage.
+ */
+function statusMove(settings: unknown, desired: string): string | undefined {
+  const feed = FeedMoves.safeParse(settings);
+  const stage = cardStage.safeParse(desired);
+  if (!feed.success || !stage.success) return undefined;
+  const names = feed.data.statuses ?? {};
+  const state = names[stage.data];
+  if (state === undefined) return undefined;
+  const later = ahead[stage.data].flatMap((next) => names[next] ?? []);
+  return JSON.stringify({ state, ahead: later });
+}
 
 /**
  * Marks a problem as a failed call that was never sent, to retry or not.
@@ -237,7 +275,7 @@ export function notifyOf(): CardPorts['notify'] {
 }
 
 /**
- * Builds the port that owes a tracker write in the step's own transaction, to the tracker the run's feed names, or for a write to the source, to the mount of the feed the run came from, whatever its tracker; a run whose feed writes back nowhere, or that came from no feed, owes nothing there. The engine derives the write's operation id from its row and version, so the flow's own id and time are not kept.
+ * Builds the port that owes a tracker write in the step's own transaction, to the tracker the run's feed names, or for a write to the source, to the mount of the feed the run came from, whatever its tracker; a run whose feed writes back nowhere, or that came from no feed, owes nothing there. A status for the source names a stage, and owes the state the feed's `statuses` names for it, or nothing when the feed names none. The engine derives the write's operation id from its row and version, so the flow's own id and time are not kept.
  * @returns The port.
  */
 export function oweOf(): CardPorts['owe'] {
@@ -254,7 +292,7 @@ export function oweOf(): CardPorts['owe'] {
       to === 'source' && feed !== undefined
         ? await context.transaction
             .selectFrom('feeds')
-            .select('extension')
+            .select(['extension', 'settings'])
             .where('project_id', '=', run.project_id)
             .where('name', '=', feed)
             .orderBy('created_at', 'desc')
@@ -262,11 +300,14 @@ export function oweOf(): CardPorts['owe'] {
         : undefined;
     const extension = to === 'source' ? source?.extension : settings.data.tracker;
     if (extension === undefined || extension === 'none') return;
+    const moves = to === 'source' && write.slot === 'status';
+    const desired = moves ? statusMove(source?.settings, write.desired) : write.desired;
+    if (desired === undefined) return;
     await owe(context.transaction, {
       extension,
       target: write.target,
       slot: write.slot,
-      desired: write.desired,
+      desired,
       runId: context.runId,
     });
   };
