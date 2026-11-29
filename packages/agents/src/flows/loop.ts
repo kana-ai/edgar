@@ -19,6 +19,7 @@ import {
   ciStoppedAskedText,
   declinedNotice,
   declinedText,
+  approvalQuestion,
   holdQuestion,
   pullLink,
   questionComment,
@@ -340,7 +341,8 @@ export async function unblocked(
 }
 
 /**
- * Reads the verifier's reply: ship goes on to the branch with what no check proved; hold, or a change to a protected path, owes one plain question and parks on a person before any branch.
+ * Reads the verifier's reply: ship goes on to the branch with what no check proved; hold, a change to a protected path, or a project whose approvals ask a person before the branch or the pull request, owes one plain question and parks on a person before any branch.
+ * shortcut: `push_branch` and `open_pr` share this one wait before the branch, so nothing reaches the forge unapproved; split them once a project needs the branch pushed before a person approves the pull request.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
  * @param reply The verifier's reply.
@@ -365,12 +367,17 @@ export async function vetted(
   const { value: vetting, state } = read.value;
   const next = { ...state, vetting };
   const touched = touchedProtected(next);
-  if (vetting.verdict === 'ship' && touched.length === 0) return ok(new Jump('branch', next));
-  const reason =
-    touched.length === 0
-      ? vetting.riskReason
-      : problem(errors, 'error_protected_path', { paths: touched.join(', ') }).message;
-  const prompt = holdQuestion(reason);
+  const approval = next.project.approvals.length > 0;
+  if (vetting.verdict === 'ship' && touched.length === 0 && !approval)
+    return ok(new Jump('branch', next));
+  const prompt =
+    vetting.verdict === 'ship' && touched.length === 0
+      ? approvalQuestion
+      : holdQuestion(
+          touched.length === 0
+            ? vetting.riskReason
+            : problem(errors, 'error_protected_path', { paths: touched.join(', ') }).message,
+        );
   const options = optionsOf(HoldOption.options);
   return ok(await ask(ports, context, next, { waitStep: 'hold', prompt, options }));
 }

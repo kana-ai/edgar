@@ -9,7 +9,7 @@ import {
   type Workflow,
 } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
-import { questionComment } from '../../src/flows/messages';
+import { approvalQuestion, questionComment } from '../../src/flows/messages';
 import { Seen } from '../../src/flows/state';
 import {
   cardAgents,
@@ -2257,6 +2257,25 @@ describe('verify', () => {
     expect(driven.failure?.message).toContain('config/override.toml');
     expect(driven.failure?.message).not.toContain('src/button.ts');
     expect(state.log).not.toContain('forge:commit');
+  });
+
+  test('a project whose approvals ask for open_pr parks on a person before any branch, even when the verifier ships', async () => {
+    const state = world();
+    state.project = { ...state.project, approvals: ['open_pr'] };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('hold');
+    expect(state.log).not.toContain('forge:branch');
+    expect(state.asked.map((entry) => entry.prompt)).toEqual([approvalQuestion]);
+  });
+
+  test('an approved change opens its pull request once a person answers ship', async () => {
+    const state = world();
+    state.project = { ...state.project, approvals: ['push_branch'] };
+    state.answers.push({ answer: 'ship' });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached).toContain('released');
+    expect(state.log).toContain('forge:openDraft');
   });
 
   test('protected paths the change does not touch ship without a person', async () => {

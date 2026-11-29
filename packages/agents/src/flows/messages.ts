@@ -298,6 +298,9 @@ export function holdQuestion(riskReason: string): string {
   return `Before opening a pull request, I found a risk a person should judge. ${sentence(clip(riskReason, 160))} Should I open the pull request anyway, or stop? ${answerWhere}`;
 }
 
+/** The question a change waits on when its project asks a person to approve before Edgar pushes a branch or opens a pull request. */
+export const approvalQuestion = `My change is ready: my checks passed and the review is done. This project asks a person to approve before I push a branch or open a pull request. Should I open the pull request, or stop? ${answerWhere}`;
+
 /**
  * The question the reviser asks when two readings of a comment would ship different code.
  * @param question The reviser's question.

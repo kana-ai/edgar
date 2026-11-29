@@ -144,6 +144,7 @@ export function world(): World {
       labels: [],
       protected: [],
       bugLabels: ['bug'],
+      approvals: [],
       private: false,
       configuration: { checks: ['unit'] },
       analyze: false,

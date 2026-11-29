@@ -136,6 +136,7 @@ describe('the project port', () => {
         labels: [],
         protected: [],
         bugLabels: ['bug'],
+        approvals: [],
         analyze: false,
         private: false,
         configuration: {
