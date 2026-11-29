@@ -65,7 +65,7 @@ const ReviewComments = z
  * @returns The parsed page, or the classified failure.
  */
 async function page<T>(
-  context: GithubFeedContext,
+  context: Pick<GithubFeedContext, 'environment' | 'fetch'>,
   call: Call,
   path: string,
   schema: z.ZodType<T>,
@@ -120,8 +120,8 @@ function toComment(
  * @param signal Cancels the calls.
  * @returns One feed comment per such review, or the classified failure.
  */
-async function pullReviews(
-  context: GithubFeedContext,
+export async function pullReviews(
+  context: Pick<GithubFeedContext, 'environment' | 'fetch'>,
   repo: string,
   number: number,
   since: string | null,

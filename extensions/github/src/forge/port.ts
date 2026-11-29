@@ -1,5 +1,6 @@
 import type { Forge } from '@edgar/core';
 import { checks, log, rerun } from './checks';
+import { comments } from './comments';
 import { commit } from './commit';
 import { contains } from './compare';
 import { editBody, findPull, label, openDraft, pull, ready } from './pulls';
@@ -17,6 +18,8 @@ export function githubForge(context: GithubForgeContext): Forge {
     branch: (repository, name, sha, signal) => branch(context, repository, name, sha, signal),
     commit: (request, signal) => commit(context, request, signal),
     pull: (repository, number, signal) => pull(context, repository, number, signal),
+    comments: (repository, number, since, signal) =>
+      comments(context, repository, number, since, signal),
     findPull: (repository, name, signal) => findPull(context, repository, name, signal),
     openDraft: (request, signal) => openDraft(context, request, signal),
     checks: (repository, sha, signal) => checks(context, repository, sha, signal),

@@ -41,6 +41,7 @@ import { syncProjects } from './projects';
 export interface Sources {
   readonly feeders: PollOptions['feeders'];
   readonly forges: ReadonlyMap<string, Forge>;
+  readonly forgeKinds: ReadonlyMap<string, string>;
   readonly releases: ReadonlyMap<string, Releases>;
   readonly owed: OwedTarget;
   readonly refused: readonly string[];
@@ -224,11 +225,11 @@ export function sourcesOf(
   projects: readonly Project[],
 ): Result<Sources, Problems> {
   const { read, named, moves, refused } = feederMounts(projects);
-  const problems: Problem[] = [];
+  const built = forgesOf(mounts, context);
+  const problems: Problem[] = [...built.problems];
   const feeders = new Map<string, { readonly feeder: Feeder; readonly kind: string }>();
   const trackers = new Map<string, Tracker>();
   const conversations = new Map<string, Tracker>();
-  const forges = new Map<string, Forge>();
   const notifiers = new Map<string, Notifier>();
   let channel: Channel | undefined;
   const listens = (context.environment['SLACK_APP_TOKEN'] ?? '') !== '';
@@ -239,9 +240,6 @@ export function sourcesOf(
     const hears = channel === undefined && listens ? mount.channel?.(context) : undefined;
     if (hears?.ok === true) channel = hears.value;
     if (hears?.ok === false) problems.push(hears.error);
-    const forge = mount.forge?.(context);
-    if (forge?.ok === true) forges.set(mount.mountId, forge.value);
-    if (forge?.ok === false) problems.push(forge.error);
     const feeder = read.has(mount.mountId) ? mount.feeder?.(context) : undefined;
     if (feeder?.ok === true)
       feeders.set(mount.mountId, { feeder: feeder.value, kind: mount.definition.name });
@@ -254,20 +252,40 @@ export function sourcesOf(
   }
   problems.push(
     ...misplacedTrust(mounts, projects, feeders),
-    ...forgeProblems(projects, [...forges.keys()]),
+    ...forgeProblems(projects, [...built.forges.keys()]),
   );
   const releases = releasesOf(mounts, context, projects);
   if (!releases.ok) problems.push(...releases.error);
   if (problems.length > 0 || !releases.ok) return err(problems);
   return ok({
     feeders,
-    forges,
+    forges: built.forges,
+    forgeKinds: built.kinds,
     releases: releases.value,
     owed: owedTarget(trackers, conversations, moves),
     refused,
     notifiers,
     channel,
   });
+}
+
+/**
+ * Builds each mount's forge by mount id, with the extension each comes from, which says how a forge author's id maps to a person.
+ * @param mounts The mounts.
+ * @param context What a mount is built from.
+ * @returns The forges, their extensions, and the problems of the ones that failed to build.
+ */
+function forgesOf(mounts: readonly ExtensionMount[], context: MountContext) {
+  const forges = new Map<string, Forge>();
+  const kinds = new Map<string, string>();
+  const problems: Problem[] = [];
+  for (const mount of mounts) {
+    const forge = mount.forge?.(context);
+    if (forge?.ok === true) forges.set(mount.mountId, forge.value);
+    if (forge?.ok === true) kinds.set(mount.mountId, mount.definition.name);
+    if (forge?.ok === false) problems.push(forge.error);
+  }
+  return { forges, kinds, problems };
 }
 
 /**

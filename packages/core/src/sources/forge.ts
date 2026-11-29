@@ -1,5 +1,6 @@
 import type { ProviderError } from '../errors/provider';
 import type { Result } from '../result/value';
+import type { FeedComment } from './feeder';
 
 /** A repository on a forge, as "owner/name". */
 export type RepositoryName = `${string}/${string}`;
@@ -86,6 +87,13 @@ export interface Forge {
     pull: number,
     signal: AbortSignal,
   ) => Promise<Result<PullRequest, ProviderError>>;
+  /** The comments on a pull request and the reviews on it that ask for changes, written since a time, oldest first, with the ids a feeder of the same forge gives them; a forge that cannot list them leaves this out, and then nothing is read from its pull requests. */
+  readonly comments?: (
+    repository: RepositoryName,
+    pull: number,
+    since: Date,
+    signal: AbortSignal,
+  ) => Promise<Result<readonly FeedComment[], ProviderError>>;
   /** The open pull request from a head branch, so a retry after a crash opens no second one. */
   readonly findPull: (
     repository: RepositoryName,
