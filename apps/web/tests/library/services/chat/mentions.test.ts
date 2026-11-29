@@ -3,6 +3,20 @@ import { runId, other, third } from '#tests/fixtures/chat';
 import { aboutOf, mentionsOf } from '#web/library/services/chat/mentions';
 
 describe('mentionsOf and aboutOf', () => {
+  test("names a run by its card's short key, not the tracker's internal id", () => {
+    const keyed = mentionsOf([
+      {
+        runId,
+        ticket: '00000000-0000-4000-8000-000000000412',
+        ticketKey: 'ENG-412',
+        title: 'Export',
+        state: 'running',
+        project: 'web',
+      },
+    ]);
+    expect(keyed.items[0]?.id).toBe('ENG-412');
+  });
+
   const runs = [
     { runId, ticket: 'WEB-7', title: 'Fix the login page', state: 'running', project: 'web' },
     { runId: other, ticket: '', title: 'Nightly window', state: 'failed', project: 'api' },

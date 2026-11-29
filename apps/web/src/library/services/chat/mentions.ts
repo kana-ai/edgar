@@ -3,7 +3,7 @@ import type { Mention } from '@edgar/ui/screens';
 
 type Run = Pick<
   OutputOf<'runsList'>['runs'][number],
-  'runId' | 'ticket' | 'title' | 'state' | 'project'
+  'runId' | 'ticket' | 'ticketKey' | 'title' | 'state' | 'project'
 >;
 
 /** The # menu's runs, and the run behind each name it offers. */
@@ -12,17 +12,18 @@ export type MentionsShown = {
   readonly runIds: Readonly<Record<string, string>>;
 };
 /**
- * Names runs the way the kit's rows and # menu show them: the ticket without its owner (`acme/api#7` is `api#7`), or the start of the id when there is none or another run on the list holds it.
+ * Names runs the way the kit's rows and # menu show them: the card's short key when the run kept one, else the ticket, without its owner (`acme/api#7` is `api#7`), or the start of the id when there is none or another run on the list holds it.
  * @param runs The runs, in list order.
  * @returns The name of each run, by run id.
  */
 export function namesOf(
-  runs: readonly Pick<Run, 'runId' | 'ticket'>[],
+  runs: readonly Pick<Run, 'runId' | 'ticket' | 'ticketKey'>[],
 ): ReadonlyMap<string, string> {
   const taken = new Set<string>();
   return new Map(
     runs.map((run) => {
-      const ticket = run.ticket.slice(run.ticket.lastIndexOf('/') + 1);
+      const label = run.ticketKey ?? run.ticket;
+      const ticket = label.slice(label.lastIndexOf('/') + 1);
       const name = ticket === '' || taken.has(ticket) ? run.runId.slice(0, 8) : ticket;
       taken.add(name);
       return [run.runId, name];

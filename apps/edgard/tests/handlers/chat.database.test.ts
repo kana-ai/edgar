@@ -75,7 +75,11 @@ const local = { scope: localScope(), signal: new AbortController().signal };
 const send = createChatSend({ database, release: 'test-release' });
 const threads = createChatThreads({ database });
 const messages = createChatMessages({ database });
-const parent = await seedRun(database, web, { ticket: 'WEB-7', title: 'Fix the login page' });
+const parent = await seedRun(database, web, {
+  ticket: 'WEB-7',
+  title: 'Fix the login page',
+  input: { item: { key: 'ENG-7' } },
+});
 
 /**
  * Sends a message, checked against the route's input.
@@ -347,6 +351,7 @@ describe('chatThreads', () => {
           {
             runId: parent,
             ticket: 'WEB-7',
+            ticketKey: 'ENG-7',
             title: 'Fix the login page',
             state: 'pending',
             project: 'web',
