@@ -30,13 +30,14 @@ workflow = "card.to-pr"
 
 ## Options
 
-| Option           | Default | Meaning                                                                                                                                                                                                   |
-| ---------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `region`         | `eu`    | Where the Aikido account lives: `eu`, `us`, `au` or `me`.                                                                                                                                                 |
-| `locations`      | `{}`    | A map from a place Aikido names (a repository, image or cloud, case aside, or its last path segment) to a project name or alias. At most 200. A place not in the map routes by its own last path segment. |
-| `defaultProject` | none    | The project a finding falls back to when no label or text routes it, before the workspace's `default_project`.                                                                                            |
-| `minSeverity`    | `low`   | The least severity raised: `low`, `medium`, `high` or `critical`. A group below it counts as not open, so a raised group that falls below it is archived.                                                 |
-| `maxPerPoll`     | none    | The most new groups raised in one poll, 1 to 500, worst first. The rest wait for the next poll. Groups already raised are always kept up to date.                                                         |
+| Option           | Default          | Meaning                                                                                                                                                                                                   |
+| ---------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `region`         | `eu`             | Where the Aikido account lives: `eu`, `us`, `au` or `me`.                                                                                                                                                 |
+| `locations`      | `{}`             | A map from a place Aikido names (a repository, image or cloud, case aside, or its last path segment) to a project name or alias. At most 200. A place not in the map routes by its own last path segment. |
+| `defaultProject` | none             | The project a finding falls back to when no label or text routes it, before the workspace's `default_project`.                                                                                            |
+| `minSeverity`    | `low`            | The least severity raised: `low`, `medium`, `high` or `critical`. A group below it counts as not open, so a raised group that falls below it is archived.                                                 |
+| `maxPerPoll`     | none             | The most new groups raised in one poll, 1 to 500, worst first. The rest wait for the next poll. Groups already raised are always kept up to date.                                                         |
+| `placelessTypes` | `["ai_pentest"]` | The issue types raised when a group names no repository, image or cloud. Any other such group, such as an account setting, has no code to change and is left out. At most 20.                             |
 
 ## Environment
 
@@ -49,7 +50,7 @@ The extension may reach only the Aikido host of its region.
 
 ## What it does
 
-Each poll reads every open issue and groups them. A group's text is fenced as untrusted data. A group that disappears from a full read is archived. Each group is labelled `svc:<project>` for every place it names, and `default:<project>` when `defaultProject` is set, so several projects can share one mount through [`[routing]`](../reference/configuration.md#routing). Limits and endpoints are in the package's [README](../../extensions/aikido/README.md).
+Each poll reads every open issue and groups them. A group's text is fenced as untrusted data. A group that disappears from a full read is archived. A group that names no repository, image or cloud is raised only when its type is in `placelessTypes`. Each group is labelled `svc:<project>` for every place it names, and `default:<project>` when `defaultProject` is set, so several projects can share one mount through [`[routing]`](../reference/configuration.md#routing). Limits and endpoints are in the package's [README](../../extensions/aikido/README.md).
 
 ## Let findings open pull requests
 

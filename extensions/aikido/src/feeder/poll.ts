@@ -13,9 +13,17 @@ import {
 import { z } from 'zod';
 import { badAnswer, type Call } from '../client/mapping';
 import type { Session } from '../client/token';
-import { closedItem, Issue, meets, openItem, type Severity } from './item';
+import {
+  closedItem,
+  Issue,
+  meets,
+  openItem,
+  placelessDefault,
+  raisable,
+  type Severity,
+} from './item';
 
-/** What the Aikido feeder is built from: its session, the web address of the account's region, the clock, and, when the mount sets them, how places route, the least severity kept and the most new groups raised in one poll. */
+/** What the Aikido feeder is built from: its session, the web address of the account's region, the clock, and, when the mount sets them, how places route, the least severity kept, the most new groups raised in one poll and the issue types raised without a place. */
 export interface AikidoFeedContext {
   readonly session: Session;
   readonly app: string;
@@ -23,6 +31,7 @@ export interface AikidoFeedContext {
   readonly placement?: Placement;
   readonly minSeverity?: Severity;
   readonly maxPerPoll?: number | undefined;
+  readonly placelessTypes?: readonly string[];
 }
 
 /** The issues asked for in one page of the export. */
@@ -124,7 +133,7 @@ function raisedOf(
 }
 
 /**
- * Reads the open issues at or above the severity floor, makes one work item per open issue group, up to the cap of new groups, and archives each group the last poll saw open that is open no more; a partial read archives nothing.
+ * Reads the open issues at or above the severity floor, makes one work item per open issue group that names a place or is of a placeless type, up to the cap of new groups, and archives each group the last poll saw open that is open no more; a partial read archives nothing.
  * shortcut: the position remembers at most 150 open groups, so a group past that bound is not archived when it closes; keep the archive set in mount state when accounts hold more.
  * @param context The session, the web address and the clock.
  * @param position Where the last poll ended.
@@ -141,7 +150,12 @@ async function pollOpen(
   if (!read.ok) return read;
   const { whole } = read.value;
   const floor = context.minSeverity ?? 'low';
-  const groups = groupsOf(read.value.issues.filter((issue) => meets(issue, floor)));
+  const placeless = context.placelessTypes ?? placelessDefault;
+  const groups = new Map(
+    [...groupsOf(read.value.issues.filter((issue) => meets(issue, floor)))].filter(([, issues]) =>
+      raisable(issues, placeless),
+    ),
+  );
   const gone = whole ? at.open.filter((id) => !groups.has(id)) : [];
   const raised = raisedOf(groups, at.open, context.maxPerPoll);
   const seen = new Date(context.now()).toISOString();
