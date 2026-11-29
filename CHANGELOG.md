@@ -16,6 +16,7 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 
 ### Fixed
 
+- The self-hosting guide now puts the agent pool users in an `edgar-agents` group and lets that group pass through the guard folder. Following the guide before, every tool call of a session failed with "the guard is unreachable". See [self-hosting](docs/operating/self-hosting.md).
 - Restarting a release that is already running, for example a redeploy of the same version, now sends a worker started notice again, after its worker stopped notice. Before, the started notice went out only the first time a release started, so a redeploy sent only stopped. Started and stopped notices now go out once per release in each 15 minutes. See [email](docs/guides/email.md#health-notices).
 - A Codex session whose model is at capacity, which Codex reports as "Selected model is at capacity. Please try a different model.", is now classified as `error_runtime_overloaded`, so the agent's fallback model is tried. Before, it failed the step as an unexpected error.
 - A second Codex session in the same run, such as the review after a fix, now starts. Each Codex session keeps its state in its own private `/var/tmp`, not in the run's shared session home, where an earlier session, running as another agent user, left files Codex could not take over. A Codex that cannot set itself up in its sandbox now fails with `error_runtime_setup_failed` instead of `error_runtime_unexpected`. Before, it stopped a second after it started. See [error codes](docs/reference/errors.md#edgarruntime).
