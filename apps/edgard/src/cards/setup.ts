@@ -1,11 +1,17 @@
 import type { Project } from '@edgar/configuration';
-import { describeThrown, fromPromise } from '@edgar/core';
+import { describeThrown, fromPromise, type RunId } from '@edgar/core';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runInUnit, type UnitContext } from './checks';
+import type { Toolchain } from './toolchains';
 
-/** Readies a new checkout of a project and resolves whether every setup step finished; the signal stops it. */
-export type Prepare = (slot: string, project: string, signal: AbortSignal) => Promise<boolean>;
+/** Readies a new checkout of a project and resolves whether every setup step finished; the signal stops it, and a run's own checkout names its run, which records the tools it was readied with. */
+export type Prepare = (
+  slot: string,
+  project: string,
+  signal: AbortSignal,
+  run?: RunId,
+) => Promise<boolean>;
 
 /** One setup step of a project, as its file lists it. */
 type SetupStep = Project['file']['setup'][number];
@@ -84,9 +90,9 @@ async function stepFinished(
  * @param setup Runs the project's setup steps.
  * @returns The step, which resolves what the setup steps resolve.
  */
-export function prepareOf(toolchains: (slot: string) => Promise<void>, setup: Prepare): Prepare {
-  return async (slot, project, signal) => {
-    await toolchains(slot);
+export function prepareOf(toolchains: Toolchain, setup: Prepare): Prepare {
+  return async (slot, project, signal, run) => {
+    await toolchains(slot, project, run);
     return setup(slot, project, signal);
   };
 }

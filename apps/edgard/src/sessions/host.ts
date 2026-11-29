@@ -304,7 +304,7 @@ async function captureCommand(
  * Runs one host command and reads its output.
  * @param argv The command.
  * @param environment Its environment.
- * @returns The output of a command that exits 0, or why it did not.
+ * @returns The output of a command that exits 0, or why it did not, with the end of what it wrote to stderr.
  */
 async function readCommand(
   argv: readonly string[],
@@ -315,13 +315,18 @@ async function readCommand(
       env: { ...environment },
       stdin: 'ignore',
       stdout: 'pipe',
-      stderr: 'ignore',
+      stderr: 'pipe',
     });
-    const output = await new Response(child.stdout).text();
-    return { output, code: await child.exited };
+    const [output, stderr] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    return { output, stderr: stderr.trim().slice(-2000), code: await child.exited };
   }, describeThrown);
   if (!ran.ok) return ran;
-  return ran.value.code === 0 ? ok(ran.value.output) : err(`it exited ${ran.value.code}`);
+  const { output, stderr, code } = ran.value;
+  if (code === 0) return ok(output);
+  return err(stderr === '' ? `it exited ${code}` : `it exited ${code}: ${stderr}`);
 }
 
 /** The real host effects: a private file write, the launcher spawned plain or piped, and host commands run or read. */

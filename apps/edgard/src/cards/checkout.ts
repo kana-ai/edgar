@@ -227,7 +227,7 @@ export function slotOf(context: CheckoutContext): CardPorts['slot'] {
       );
     const made = await context.slots.create(step.runId, found.value.repository, base);
     if (!made.ok) return err(gitFailure(made.error));
-    await context.prepare?.(made.value.path, project, signal);
+    await context.prepare?.(made.value.path, project, signal, step.runId);
     return ok(made.value.path);
   };
 }

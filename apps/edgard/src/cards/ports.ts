@@ -36,7 +36,8 @@ import { hostEffects, releaseSlot } from '../sessions/host';
 import { readOf, scanOf, slotOf, treeOf, type CheckoutContext } from './checkout';
 import { baselineOf, checksOf, onBaseOf } from './checks';
 import { prepareOf, setupOf } from './setup';
-import { goModCache, projectCaches, toolchainsOf, type Mirror } from './toolchains';
+import { download } from './mise';
+import { goModCache, projectCaches, toolchainsOf, type Mirror, type Toolchain } from './toolchains';
 import {
   askOf,
   commentOf,
@@ -109,20 +110,24 @@ function mirrorsOf(workspace: Workspace, mirrorsRoot: string): readonly Mirror[]
 }
 
 /**
- * Builds the step that readies a slot's Go toolchains, fetching the workspace mirrors its private modules need.
+ * Builds the step that readies a slot's toolchains, fetching the workspace mirrors its private Go modules need.
  * @param context What the worker holds.
  * @param slotService The slot service, which fetches each mirror once at a time.
  * @returns The step.
  */
-function goPrepareOf(context: CardContext, slotService: Slots): (slot: string) => Promise<void> {
+function toolPrepareOf(context: CardContext, slotService: Slots): Toolchain {
   const { settings } = context;
-  return toolchainsOf(
-    settings.toolchains,
-    hostEffects.read,
-    context.logger,
-    mirrorsOf(context.workspace, settings.mirrorsRoot),
-    async (mirror) => (await slotService.fetchMirror(mirror)).ok,
-  );
+  return toolchainsOf({
+    toolchains: settings.toolchains,
+    read: hostEffects.read,
+    download,
+    logger: context.logger,
+    projects: context.workspace.projects,
+    searchPath: settings.searchPath,
+    runsRoot: settings.runsRoot,
+    mirrors: mirrorsOf(context.workspace, settings.mirrorsRoot),
+    refresh: async (mirror) => (await slotService.fetchMirror(mirror)).ok,
+  });
 }
 
 /**
@@ -157,7 +162,7 @@ export function cardPorts(context: CardContext): CardPorts {
     git,
     repositoryOf: repositoryOf(database, workspace.projects),
     runsRoot: settings.runsRoot,
-    prepare: prepareOf(goPrepareOf(context, slotService), setupOf(units, workspace.projects)),
+    prepare: prepareOf(toolPrepareOf(context, slotService), setupOf(units, workspace.projects)),
   };
   const checks = { ...units, checkout };
   return {

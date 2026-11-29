@@ -299,6 +299,16 @@ export const errors = {
     description: 'The slots folder #{folder} cannot be read: #{reason}.',
     fix: 'Give the service user read and write access to EDGAR_SLOTS_ROOT.',
   },
+  error_toolchain_installer_unavailable: {
+    kind: 'unavailable',
+    description: 'The tool installer, mise #{version}, could not be readied: #{reason}',
+    fix: 'Check that edgard can reach github.com and write EDGAR_CACHE_ROOT; the next checkout tries again.',
+  },
+  error_toolchain_not_installed: {
+    kind: 'unavailable',
+    description: '#{tool} #{version}, which #{source} asks for, could not be installed: #{reason}',
+    fix: 'Pin a version of #{tool} that the mise registry holds through aqua or a core tool, in mise.toml or .tool-versions, or build it in a [[setup]] step into EDGAR_PROJECT_CACHE.',
+  },
   error_check_refused: {
     kind: 'unavailable',
     description: 'The session launcher refused to start check #{check}.',

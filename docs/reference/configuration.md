@@ -290,7 +290,7 @@ A name, alias or project name, belongs to one project only: two projects that an
 
 ### [[setup]]
 
-At most 10. Shell commands that build what the checks need and the repository does not hold, such as a native library a Go or Python package links to. Each new checkout runs them once, after EDGAR has fetched its Go modules and toolchain, before any agent session starts in it. The copy of the base commit the proof on base makes runs them too.
+At most 10. Shell commands that build what the checks need and the repository does not hold, such as a native library a Go or Python package links to. Each new checkout runs them once, after EDGAR has installed its tools and fetched its Go modules, before any agent session starts in it. The copy of the base commit the proof on base makes runs them too.
 
 | Key    | Type | Default  | Meaning                                                                                                             |
 | ------ | ---- | -------- | ------------------------------------------------------------------------------------------------------------------- |
@@ -299,7 +299,7 @@ At most 10. Shell commands that build what the checks need and the repository do
 
 A setup step runs like a check: in its own session unit, as an agent pool user, for at most an hour, with no model token, and with network only to the package registries (Go, npm, PyPI and crates.io). It differs in what it may write: the checkout is read-only, and the one folder it may write is the project's cache, `<EDGAR_CACHE_ROOT>/projects/<name>`, given as `EDGAR_PROJECT_CACHE`. The project's checks and agent sessions get the same variable and only read that folder. Setup steps need `EDGAR_CACHE_ROOT`; without it `edgard` logs `project setup skipped` and runs none.
 
-Caching is the command's own job: key what it builds by what it is built from, such as a dependency's commit, and exit at once when that is already there. A setup step that fails is logged as `project setup failed` with the end of its output, and the run goes on; the check that needs what it builds then fails and says why. On the copy of the base commit, a setup that did not finish runs no test, so the proof on base says the test could not run rather than proving the fix. See [Self-hosting](../operating/self-hosting.md#private-go-modules-and-native-libraries) for a worked example.
+Caching is the command's own job: key what it builds by what it is built from, such as a dependency's commit, and exit at once when that is already there. A setup step that fails is logged as `project setup failed` with the end of its output, and the run goes on; the check that needs what it builds then fails and says why. On the copy of the base commit, a setup that did not finish runs no test, so the proof on base says the test could not run rather than proving the fix. See [Self-hosting](../operating/self-hosting.md#tools-go-modules-and-native-libraries) for a worked example.
 
 ### [[checks]]
 
@@ -311,6 +311,8 @@ At most 20. The shell commands run in the checkout before a pull request opens. 
 | `run`  | text | required | The shell command, 1 to 500 characters. Move a longer one into a script in the repository.               |
 
 The verify step runs every check. A run goes on only when all of them pass, or when there are none.
+
+A check needs no tool installed by hand. Each program a check or setup step starts that the session `PATH` does not hold, such as `actionlint`, is installed on the checkout at its latest version, and every tool the repository pins, such as Go from `go.mod` or a tool in `mise.toml`, at its pinned version. See [Self-hosting](../operating/self-hosting.md#tools-go-modules-and-native-libraries).
 
 ### [releases]
 
