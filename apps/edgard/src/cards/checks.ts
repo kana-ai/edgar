@@ -19,6 +19,7 @@ import {
   type HostFacts,
   type UnitLimits,
   registryEnvironment,
+  scriptsFolder,
   slotTrust,
   toolchainFolder,
 } from '@edgar/runtime';
@@ -28,14 +29,16 @@ import { errors } from '../error';
 import type { Logger } from '../process/logger';
 import type { HostEffects } from '../sessions/host';
 import { diffOf, readInside, recordChanges, type CheckoutContext } from './checkout';
+import { placeScripts } from './scripts';
 
-/** What project checks run with: the session root and PATH, the registry tunnel's URL, the Go module cache, the folder of the project caches, the host's write, run and capture effects, the credential values a failed check's output is redacted of, the host's facts, the checkout, and the logger. */
+/** What project checks run with: the session root and PATH, the registry tunnel's URL, the Go module cache, the folder of the project caches, the workspace scripts folder, the host's write, run and capture effects, the credential values a failed check's output is redacted of, the host's facts, the checkout, and the logger. */
 export interface ChecksContext {
   readonly sessionRoot: string;
   readonly searchPath: string;
   readonly registryProxyUrl: string;
   readonly goModCache?: string | undefined;
   readonly projectCaches?: string | undefined;
+  readonly scripts?: string | undefined;
   readonly effects: Pick<HostEffects, 'write' | 'run' | 'capture'>;
   readonly secrets: readonly string[];
   readonly facts: () => Promise<HostFacts>;
@@ -106,7 +109,32 @@ export function outputTail(output: string, secrets: readonly string[]): string {
 }
 
 /**
- * Runs one project command in a session unit on a checkout, through the launcher, with no model token and network only through the registry tunnel, and the project's cache folder as EDGAR_PROJECT_CACHE when there is one; an aborted step stops the unit, and a command that fails keeps the redacted end of its output.
+ * Builds the variables of a project command's unit from nothing: the workspace scripts when there are any, then the slot's toolchains, first on PATH, HOME in the slot's git folder, the slot named safe for git, the registry tunnel, and the project's cache folder when there is one.
+ * @param context What the unit runs with.
+ * @param folder The checkout.
+ * @param cache The project's cache folder, if any.
+ * @returns The variables.
+ */
+function unitEnvironment(
+  context: UnitContext,
+  folder: string,
+  cache: string | undefined,
+): Readonly<Record<string, string>> {
+  const path = `${toolchainFolder(folder)}:${context.searchPath}`;
+  return {
+    PATH: context.scripts === undefined ? path : `${scriptsFolder(folder)}:${path}`,
+    HOME: join(folder, '.git', 'edgar-home'),
+    LANG: 'C.UTF-8',
+    TZ: 'UTC',
+    EDGAR_AUTOMATED: '1',
+    ...slotTrust(folder),
+    ...registryEnvironment(context.registryProxyUrl, context.goModCache),
+    ...(cache === undefined ? {} : { EDGAR_PROJECT_CACHE: cache }),
+  };
+}
+
+/**
+ * Runs one project command in a session unit on a checkout, through the launcher, with no model token and network only through the registry tunnel, the project's cache folder as EDGAR_PROJECT_CACHE when there is one, and fresh read-only copies of the workspace scripts first on PATH when the workspace names a scripts folder; an aborted step stops the unit, and a command that fails keeps the redacted end of its output.
  * shortcut: a command that exits 64 or 75 itself reads as a refused launch or a busy pool.
  * @param context The session root, the effects and the host's facts.
  * @param command The command, its checkout and its project.
@@ -119,18 +147,13 @@ export async function runInUnit(
   signal: AbortSignal,
 ): Promise<Result<CheckExit, Problem>> {
   const { folder } = command;
+  if (context.scripts !== undefined) {
+    const placed = await placeScripts(context.scripts, folder);
+    if (!placed.ok) return placed;
+  }
   const cache =
     context.projectCaches === undefined ? undefined : join(context.projectCaches, command.project);
-  const environment = {
-    PATH: `${toolchainFolder(folder)}:${context.searchPath}`,
-    HOME: join(folder, '.git', 'edgar-home'),
-    LANG: 'C.UTF-8',
-    TZ: 'UTC',
-    EDGAR_AUTOMATED: '1',
-    ...slotTrust(folder),
-    ...registryEnvironment(context.registryProxyUrl, context.goModCache),
-    ...(cache === undefined ? {} : { EDGAR_PROJECT_CACHE: cache }),
-  };
+  const environment = unitEnvironment(context, folder, cache);
   const unit = sessionUnit(
     {
       sessionId: sessionId.parse(crypto.randomUUID()),

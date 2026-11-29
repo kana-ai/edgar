@@ -225,6 +225,17 @@ export const errors = {
     description: 'Every agent user is busy, so check #{check} could not start.',
     fix: 'Wait for a session to end, or raise AGENT_POOL_SIZE on the host.',
   },
+  error_check_scripts_unreadable: {
+    kind: 'unavailable',
+    description: 'The scripts folder #{folder} could not be copied for the checks: #{reason}',
+    fix: 'Make [checks] scripts in edgar.toml name a real folder of the workspace, not a link, that the service user can read.',
+  },
+  error_check_scripts_too_large: {
+    kind: 'invalid',
+    description:
+      'The scripts folder #{folder} holds #{bytes} bytes of scripts, past the #{limit} bytes the checks copy.',
+    fix: 'Keep only the scripts the checks call in that folder, and let EDGAR install larger tools.',
+  },
   error_settings_unreadable: {
     kind: 'unavailable',
     description: 'edgar.toml could not be read: #{reason}',

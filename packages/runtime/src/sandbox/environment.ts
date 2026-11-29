@@ -36,6 +36,15 @@ export function toolchainFolder(slot: string): string {
 }
 
 /**
+ * The folder in a slot's git folder that holds the read-only copies of the workspace scripts; it comes first on every project check's PATH. It sits outside the session home, which every unit may write, inside the git folder, which the launcher mounts read-only in every unit.
+ * @param slot The slot.
+ * @returns The folder.
+ */
+export function scriptsFolder(slot: string): string {
+  return join(slot, '.git', 'edgar-scripts');
+}
+
+/**
  * The variables that send package managers through the registry tunnel: HTTPS through it and the loopback model proxy around it. Go needs more than the tunnel allows, since the Go proxy serves its downloads from a storage host the tunnel refuses; so with a cache Edgar filled on the host, Go reads only that cache, verifies modules by go.sum, and uses the toolchain on PATH without switching. With no cache, Go asks the Go proxy and its checksum database only.
  * @param proxyUrl The registry tunnel's URL.
  * @param goModCache The Go module cache Edgar filled on the host, if any.
