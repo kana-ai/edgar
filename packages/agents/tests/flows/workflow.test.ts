@@ -328,6 +328,7 @@ describe('cardToPr', () => {
       timeoutSeconds: deployWaitSeconds,
     });
     expect(deployWaitSeconds).toBe(30 * 24 * 3600);
+    expect(deploy?.kind === 'wait' && deploy.outlivesDeadline === true).toBe(true);
   });
 
   test('asks the forge to sign off its commit only when the project asks for it', async () => {
