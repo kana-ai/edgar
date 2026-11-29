@@ -148,6 +148,8 @@ const PresetFile = z
       .array(
         z.strictObject({
           name: ProjectName,
+          protected: ProjectFile.shape.project.shape.protected,
+          analyze: ProjectFile.shape.project.shape.analyze,
           repositories: z.array(z.url({ protocol: /^https$/, error: 'use an https URL' })).min(1),
           branch: ProjectFile.shape.repositories.element.shape.branch,
           ci: ProjectFile.shape.repositories.element.shape.ci,
@@ -256,6 +258,8 @@ function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] 
   return projects.map(
     ({
       name,
+      protected: globs,
+      analyze,
       repositories,
       branch,
       ci,
@@ -268,6 +272,8 @@ function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] 
       releases,
     }) => ({
       name,
+      ...(globs.length === 0 ? {} : { protected: globs }),
+      ...(analyze ? { analyze } : {}),
       repositories: repositories.map((url) => ({
         url,
         ...(branch === undefined ? {} : { branch }),

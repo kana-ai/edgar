@@ -113,6 +113,7 @@ describe('parsePresetFile', () => {
       '[[access.grants]]\nemail = "Lead@Example.com"\nrole = "admin"',
       '[workers]\nslots = 4\n[limits]\nmax_attempts = 10\n[routing]\ndefault_project = "api"',
       '[[projects]]\nname = "api"\nrepositories = ["https://github.com/example/api"]',
+      'protected = ["certs/**"]\nanalyze = true',
       'feeders = [{ mount = "linear", workflow = "card.to-pr" }]',
       '[projects.routing]\naliases = ["public-api"]',
       '[[projects]]\nname = "web"\nrepositories = ["https://github.com/example/web"]',
@@ -126,7 +127,15 @@ describe('parsePresetFile', () => {
         limits: { max_attempts: 10, prs_per_day: 40 },
         routing: { default_project: 'api' },
         checks: { scripts: 'bin' },
-        projects: [{ name: 'api', routing: { aliases: ['public-api'] } }, { name: 'web' }],
+        projects: [
+          {
+            name: 'api',
+            protected: ['certs/**'],
+            analyze: true,
+            routing: { aliases: ['public-api'] },
+          },
+          { name: 'web' },
+        ],
       },
     });
   });
@@ -145,6 +154,11 @@ describe('parsePresetFile', () => {
     [
       'a scripts folder outside the workspace',
       '[workspace]\nname = "team"\nextensions = ["github", "linear"]\n[checks]\nscripts = "../bin"\n',
+      'error_invalid_value',
+    ],
+    [
+      'a protected path outside the project',
+      '[workspace]\nname = "team"\nextensions = ["github"]\n[[projects]]\nname = "api"\nrepositories = ["https://github.com/example/api"]\nprotected = ["/etc/**"]\n',
       'error_invalid_value',
     ],
     [
