@@ -15,6 +15,16 @@ function decoded(part: string): unknown {
   return JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
 }
 
+/**
+ * Decodes the claims of the assertion in a sent token request.
+ * @param body The form body that was sent.
+ * @returns The claims, as JSON.
+ */
+function sentClaims(body: string | undefined): unknown {
+  const assertion = new URLSearchParams(body ?? '').get('assertion') ?? '';
+  return decoded(assertion.split('.')[1] ?? '');
+}
+
 describe('tokenSource', () => {
   test('signs an RS256 assertion for the logging read scope and exchanges it', async () => {
     const account = await serviceAccount();
@@ -102,6 +112,23 @@ describe('tokenSource', () => {
     expect(JSON.stringify(token)).not.toContain(
       new URLSearchParams(fake.sent[0]?.body ?? '').get('assertion') ?? 'none',
     );
+  });
+
+  test('assertion_carries_the_requested_scope', async () => {
+    const account = await serviceAccount();
+    const fake = replay([await fixture('token/granted')]);
+    const scope = 'https://www.googleapis.com/auth/devstorage.read_only';
+    await tokenSource(new Secret(account.json), fake.fetch, () => start, scope).token(signal);
+    expect(sentClaims(fake.sent[0]?.body)).toMatchObject({ scope });
+  });
+
+  test('default_scope_is_logging_read', async () => {
+    const account = await serviceAccount();
+    const fake = replay([await fixture('token/granted')]);
+    await tokenSource(new Secret(account.json), fake.fetch, () => start).token(signal);
+    expect(sentClaims(fake.sent[0]?.body)).toMatchObject({
+      scope: 'https://www.googleapis.com/auth/logging.read',
+    });
   });
 
   test('maps a grant of the wrong shape to a bad answer', async () => {

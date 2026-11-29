@@ -102,12 +102,28 @@ export function reasked(step: string, reask: Reask | undefined, prompt: string):
 }
 
 /**
- * The triage prompt.
+ * Tells an agent that Edgar fixed this card before and it was seen again on a build that holds that fix, so the earlier fix did not hold.
+ * @param input The run input.
+ * @returns The note, or none for a first run.
+ */
+function recurrenceNote(input: z.infer<typeof Seen>['input']): readonly string[] {
+  if (input.recurrenceOf === undefined) return [];
+  const { seenAt, seenCommit } = input.item;
+  const when = seenAt === undefined ? '' : ` at ${seenAt}`;
+  const build = seenCommit === undefined ? 'a build' : `build ${seenCommit}`;
+  return [
+    `Edgar fixed this card before, in run ${input.recurrenceOf}, and it was seen again${when} on ${build}, which holds that fix: the earlier fix did not hold. Find out why before you decide, and treat it as a new cause rather than the same change again.`,
+  ];
+}
+
+/**
+ * The triage prompt; a recurrence says the earlier fix did not hold.
  * @param state The seen state.
  * @returns The prompt.
  */
 export function triagePrompt(state: z.infer<typeof Seen>): string {
   return [
+    ...recurrenceNote(state.input),
     'This card was assigned to Edgar, so Edgar works on it: "work" is the default, and no person is asked first. Decide "nothing" only when the card asks for no code change at all, and "person" when no code change can resolve it and a person must act instead, such as recording a justification or changing a setting outside the code. Say why, and for "person" say what the person must do.',
     voice,
     'Reply with one JSON object: {"decision": "work" | "nothing" | "person", "reason": string, "facts": []}. A reply that cannot be read counts as "work".',
