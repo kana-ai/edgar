@@ -63,7 +63,7 @@ describe('the migrations', () => {
       again,
     }).toEqual({
       up: { ok: true, value: all },
-      built: 29,
+      built: 30,
       downs: all.map(() => true),
       emptied: [],
       again: { ok: true, value: all },
@@ -116,6 +116,7 @@ describe('the migrations', () => {
         'chat_threads',
         'credential_usage',
         'credentials',
+        'pauses',
         'prices',
         'questions',
         'session_events',

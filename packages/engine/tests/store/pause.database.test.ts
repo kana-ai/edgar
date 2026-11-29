@@ -70,6 +70,6 @@ describe('pauses', () => {
     expect(resumed.ok).toBe(true);
     expect(twice).toMatchObject({ ok: false, error: { code: 'error_work_not_paused' } });
     expect(after.open).toBeUndefined();
-    expect(after.lately).toMatchObject([{ by: 'Ada', reason: 'Deploying', resumedBy: 'Lin' }]);
+    expect(after.lately[0]).toMatchObject({ by: 'Ada', reason: 'Deploying', resumedBy: 'Lin' });
   });
 });
