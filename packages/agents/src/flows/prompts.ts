@@ -102,6 +102,19 @@ export function reasked(step: string, reask: Reask | undefined, prompt: string):
 }
 
 /**
+ * Tells triage and the planner that the checkout they read is the commit the problem was seen on, when the run names one.
+ * @param state Any state with the card's run input.
+ * @returns The sentence, or nothing for a run with no seen commit.
+ */
+function pinned(state: Pick<z.infer<typeof Seen>, 'input'>): string[] {
+  const seen = state.input.item.seenCommit;
+  if (seen === undefined) return [];
+  return [
+    `The code you read is commit ${seen.slice(0, 7)}, which was running when the problem was seen; the change itself will be made on the project's current branch, so a plan must name paths that still exist there.`,
+  ];
+}
+
+/**
  * The triage prompt.
  * @param state The seen state.
  * @returns The prompt.
@@ -109,6 +122,7 @@ export function reasked(step: string, reask: Reask | undefined, prompt: string):
 export function triagePrompt(state: z.infer<typeof Seen>): string {
   return [
     'This card was assigned to Edgar, so Edgar works on it: "work" is the default, and no person is asked first. Decide "nothing" only when the card asks for no code change at all, and "person" when no code change can resolve it and a person must act instead, such as recording a justification or changing a setting outside the code. Say why, and for "person" say what the person must do.',
+    ...pinned(state),
     voice,
     'Reply with one JSON object: {"decision": "work" | "nothing" | "person", "reason": string, "facts": []}. A reply that cannot be read counts as "work".',
     card(state),
@@ -133,6 +147,7 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
             'the last plan',
           ),
         ]),
+    ...pinned(state),
     'Plan the change. The title is imperative, at most 72 characters, with no type prefix. riskReason says in one sentence why the risk is what it is. Set breaking to true only when people who use the project must change what they do, and then say in migration what they change.',
     voice,
     'Reply with one JSON object: {"title": string, "type": "bug-fix" | "improvement" | "security-fix" | "performance-fix", "paths": [repository paths], "tests": [tests to add], "risk": "low" | "medium" | "high", "riskReason": string, "summary": string, "breaking": boolean, "migration"?: string}. If the card should get no code change after all, reply {"decline": string} with the reason instead.',
