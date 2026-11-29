@@ -53,6 +53,8 @@ edgar-workspace/
 5. When the run needs a person, it **waits**: for an answer to a question, or for a person to merge the pull request.
 6. The run ends as `succeeded`, `failed` or `cancelled`. A run that keeps crashing ends as `parked`, for a person to look at.
 
+When a feeder reads that a card was closed, its unfinished runs end `cancelled`, with the reason "The card was closed upstream." in the run's journal. A run that is running stops at its next step. A run that already opened a pull request is left alone: its own merge may be what closed the card, and it ends when the pull request is merged or closed. A card closed before its feeder existed cancels nothing.
+
 ## Run states
 
 | State       | Meaning                                                                                                 |
@@ -63,7 +65,7 @@ edgar-workspace/
 | `waiting`   | Waiting for a person, a signal or a time.                                                               |
 | `succeeded` | Done.                                                                                                   |
 | `failed`    | A step failed for good.                                                                                 |
-| `cancelled` | A person stopped it.                                                                                    |
+| `cancelled` | A person stopped it, or its card was closed upstream.                                                   |
 | `parked`    | It crashed or lost its lease too many times. A person can retry it or send it back to an earlier stage. |
 
 ## Trust

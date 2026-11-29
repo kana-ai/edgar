@@ -8,6 +8,7 @@ No release has been published yet. This is what exists in the code today.
 
 ### Fixed
 
+- A card closed upstream, such as a Linear card a person cancels, now cancels its unfinished runs and the retries of them, with the reason in the run's journal, instead of leaving them to work on. A run that already opened a pull request is left alone, so a card closed by the merge of that pull request does not stop the run waiting for its release.
 - A retry of a run from one stage no longer answers with the run an earlier retry of the same version made from another stage: each stage a run is retried from makes its own run, and only a repeat of the same retry finds the first.
 - Retrying a run from its start, or from a stage it never ran because it was itself a retry from a later stage, starts from the input of the run in its retry chain that ran that stage, instead of from the later stage's input, which failed at once with `error_step_input_invalid`.
 - A check whose program is not installed, or whose command is wrong, now ends the run at once with `error_check_command_missing` and a comment on the card, instead of sending the implementer through repair rounds that cannot fix it.

@@ -16,10 +16,10 @@ import type { EventType, RunMove, RunStatus } from '../machine/run';
 import { stepMoves, type StepStatus } from '../machine/step';
 import { tokenHash, type Fence } from './leases';
 
-/** Who writes: the lease holder, or the engine or a member, who always bump the epoch. */
+/** Who writes: the lease holder, or the engine, a member or a feeder, who always bump the epoch. */
 export type Actor =
   | { readonly kind: 'holder'; readonly fence: Fence }
-  | { readonly kind: 'engine' | 'member'; readonly id: string; readonly epoch: Epoch };
+  | { readonly kind: 'engine' | 'member' | 'feeder'; readonly id: string; readonly epoch: Epoch };
 
 /** Who appended a journal line that changes no state. */
 export interface JournalActor {
