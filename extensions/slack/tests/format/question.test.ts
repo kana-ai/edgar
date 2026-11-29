@@ -168,6 +168,15 @@ describe('updateText (Q3-Q6)', () => {
     );
   });
 
+  test('tags who answered (Q4) and who took it (Q5) when Slack knows them', () => {
+    expect(updateText({ kind: 'answered', by: ada }, 'U0123ABCD')).toBe(
+      'Answered by <@U0123ABCD>. Picking it back up.',
+    );
+    expect(updateText({ kind: 'taken', by: ada }, 'U0123ABCD')).toBe(
+      'This has been taken by <@U0123ABCD>.',
+    );
+  });
+
   test('escapes a name', () => {
     expect(
       updateText({ kind: 'taken', by: { name: 'A <b> & c', email: undefined } }, undefined),

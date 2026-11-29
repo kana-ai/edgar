@@ -12,6 +12,7 @@ import {
 } from '@edgar/core';
 import {
   enforceable,
+  readOnlyPaths,
   removeSlot,
   sessionEnvironment,
   sessionUnit,
@@ -80,7 +81,7 @@ export interface HostDependencies {
 }
 
 /**
- * Builds the unit of one session command and writes its environment file, which holds the session token, at mode 600; the variables of the run's slot environment go under the session's own, which they never replace.
+ * Builds the unit of one session command and writes its environment file, which holds the session token, at mode 600; the project's protected paths that exist in the slot as the unit starts are made read-only in it; the variables of the run's slot environment go under the session's own, which they never replace.
  * @param dependencies The proxy, the session root, the limits and the effects.
  * @param properties The unit properties this host enforces.
  * @param spec The session.
@@ -111,10 +112,13 @@ function preparedUnit(
   });
   const searchPath =
     slot === '' ? dependencies.searchPath : `${toolchainFolder(slot)}:${dependencies.searchPath}`;
+  const readOnly = readOnlyPaths(slot, slot === '' ? [] : (spec.protected ?? []));
+  if (!readOnly.ok) return readOnly;
   const unit = sessionUnit(
     {
       sessionId: spec.sessionId,
       slot,
+      ...(readOnly.value.length === 0 ? {} : { readOnly: readOnly.value }),
       sessionRoot: dependencies.sessionRoot,
       access: spec.access,
       limits: dependencies.limits,
