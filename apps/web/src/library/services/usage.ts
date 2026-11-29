@@ -143,8 +143,9 @@ function runsOf(
   const table = rows.flatMap((entry) => {
     const run = runs.find((candidate) => candidate.runId === entry.key);
     if (run === undefined) return [];
-    const link = ticketOf(run.ticket, run.ticketUrl, run.ticketKey);
-    const base = link.label === '' ? 'No card' : link.label;
+    const link = ticketOf(run);
+    const name = link.label === '' ? 'No card' : link.label;
+    const base = link.meta === undefined ? name : `${name} · ${link.meta}`;
     seen.set(base, (seen.get(base) ?? 0) + 1);
     const count = seen.get(base) ?? 1;
     const ticket = count === 1 ? base : `${base} · ${count}`;

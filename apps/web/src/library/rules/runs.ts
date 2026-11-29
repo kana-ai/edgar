@@ -156,8 +156,8 @@ export function listItemOf(item: RunListItem): ListRow {
   return {
     key: item.runId,
     state: item.state,
-    ticket: item.ticketKey ?? item.ticket,
-    ticketHref: ticketOf(item.ticket, item.ticketUrl, item.ticketKey).href,
+    ticket: ticketOf(item).label,
+    ticketHref: ticketOf(item).href,
     title: item.title,
     detail: item.detail,
     chip:
@@ -206,7 +206,7 @@ function stageWords(stage: RunListItem['stage']): string {
   return stage.current === 0 ? 'Not started' : `Stage ${stage.current} of ${stage.total}`;
 }
 
-/** What a run started by a feed or a schedule shows in Started by, by the source its trigger key names. */
+/** What a run started by a feed or a schedule shows in Started by and, when it has no card, in Ticket, by the source its trigger key names. */
 const sources = new Map([
   ['github', 'GitHub issue'],
   ['linear', 'Linear issue'],
@@ -215,7 +215,22 @@ const sources = new Map([
   ['answer', 'Issue comment'],
   ['investigate', 'Scheduled check'],
   ['retry', 'Retry'],
+  ['part', 'Card part'],
+  ['aikido', 'Aikido'],
+  ['vanta', 'Vanta'],
+  ['docker', 'Docker'],
+  ['uptimerobot', 'UptimeRobot'],
+  ['google-cloud-logging', 'Cloud Logging'],
 ]);
+
+/**
+ * Names the source a trigger key starts with.
+ * @param source The first word of the trigger key, such as `linear`.
+ * @returns "Linear issue", "Feed" for a source this list does not name, or nothing without a source.
+ */
+function sourceOf(source: string): string {
+  return source === '' ? '' : (sources.get(source) ?? 'Feed');
+}
 
 /**
  * Says who started a run: the member's name or email, or for a run no member started, where it came from. edgard names such a run by its trigger key, such as `github:acme/web#13`.
@@ -223,29 +238,62 @@ const sources = new Map([
  * @returns "lena@example.com", "GitHub issue", or "Feed" for a source this list does not name.
  */
 export function starterOf(who: string): string {
-  const source = /^([a-z][a-z-]*):/.exec(who)?.[1];
-  return source === undefined ? who : (sources.get(source) ?? 'Feed');
+  const source = /^([a-z][a-z0-9-]*):/.exec(who)?.[1];
+  return source === undefined ? who : sourceOf(source);
 }
 
-/** A ticket as a list shows it: its short name, and where it opens when it is a forge issue. */
-export type TicketLink = { readonly label: string; readonly href?: string | undefined };
+/** A ticket as a list shows it: its short name, where it opens, and whether the run is a revision or a retry of it. */
+export type TicketLink = {
+  readonly label: string;
+  readonly href?: string | undefined;
+  readonly meta?: string | undefined;
+};
+
+/** What a ticket is named from, as edgard sends a run. */
+export type TicketFacts = Pick<
+  RunListItem,
+  'ticket' | 'ticketKey' | 'ticketUrl' | 'source' | 'revision'
+>;
 
 /**
- * Shortens a ticket for a list and links it to the page its tracker stored, else a GitHub issue to the page its repository and number name; the owner is dropped, as Chat's # menu names runs.
- * @param ticket The ticket as edgard sends it.
- * @param url The ticket's page as the run stored it, when it did.
- * @param key The card's short key, such as ENG-412, when the run kept one; it names the ticket instead of the tracker's id.
- * @returns "web#13" with its address, the key or the ticket as it is with its stored address.
+ * Reads a GitHub issue a ticket names, as `owner/name#13`; the owner is dropped, as Chat's # menu names runs.
+ * @param shown The ticket or its key.
+ * @returns "web#13" and the issue's address, or undefined for any other ticket.
  */
-export function ticketOf(ticket: string, url?: string, key?: string): TicketLink {
-  const shown = key ?? ticket;
+function issueOf(shown: string): { readonly label: string; readonly href: string } | undefined {
   const issue = /^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100})#(\d+)$/.exec(shown);
   const [, owner, name, number] = issue ?? [];
-  if (owner === undefined || name === undefined || number === undefined)
-    return url === undefined ? { label: shown } : { label: shown, href: url };
+  if (owner === undefined || name === undefined || number === undefined) return undefined;
   return {
     label: `${name}#${number}`,
-    href: url ?? `https://github.com/${owner}/${name}/issues/${number}`,
+    href: `https://github.com/${owner}/${name}/issues/${number}`,
+  };
+}
+
+/**
+ * Says which try at its ticket a run is.
+ * @param run The run's ticket facts.
+ * @returns "revision 2", "retry", or undefined for the card's own run.
+ */
+function noteOf(run: TicketFacts): string | undefined {
+  if (run.revision !== undefined) return `revision ${run.revision}`;
+  return run.source === 'retry' ? 'retry' : undefined;
+}
+
+/**
+ * Names a run's ticket for a list: the card's short key or the GitHub issue, noted "revision 2" or "retry", else what started the run, since a tracker's own id means nothing to a person. It links to the page the tracker stored, else the GitHub issue.
+ * @param run The run's ticket facts.
+ * @returns "ENG-412", "web#13" or "Aikido", with its address and note when it has them.
+ */
+export function ticketOf(run: TicketFacts): TicketLink {
+  const issue = issueOf(run.ticketKey ?? run.ticket);
+  const href = run.ticketUrl ?? issue?.href;
+  const card = issue?.label ?? run.ticketKey;
+  const meta = noteOf(run);
+  return {
+    label: card ?? sourceOf(run.source),
+    ...(href === undefined ? {} : { href }),
+    ...(card === undefined || meta === undefined ? {} : { meta }),
   };
 }
 
@@ -274,7 +322,7 @@ export function rowOf(item: RunListItem, now: Date, zone: string): RunRow {
   return {
     id: item.runId,
     started: whenOf(item.createdAt, now, zone),
-    ticket: ticketOf(item.ticket, item.ticketUrl, item.ticketKey),
+    ticket: ticketOf(item),
     title: item.title,
     stage: stageWords(item.stage),
     status: { state: item.state },
