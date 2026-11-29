@@ -39,7 +39,7 @@ export const RunInput = z.strictObject({
 /** The input a card.to-pr run starts with. */
 export type RunInput = z.infer<typeof RunInput>;
 
-/** What the workflow needs to know about the run's project: its forge, repository, checks, CI, whether its commits are signed off, the labels its pull requests get, non-secret configuration, and where its releases are read when it waits for a merged fix to run; a state stored before sign-off or labels existed reads as not signed off and unlabeled. */
+/** What the workflow needs to know about the run's project: its forge, repository, checks, CI, whether its commits are signed off, the labels its pull requests get, the path globs a change to which waits for a person, non-secret configuration, and where its releases are read when it waits for a merged fix to run; a state stored before sign-off, labels or protected paths existed reads as not signed off, unlabeled and protecting nothing. */
 export const ProjectFacts = z.strictObject({
   mount: z.string().min(1),
   repository: PullWatch.shape.repository,
@@ -48,6 +48,7 @@ export const ProjectFacts = z.strictObject({
   ci: z.enum(['expected', 'none']),
   signOff: z.boolean().default(false),
   labels: z.array(z.string().min(1).max(50)).max(10).default([]),
+  protected: z.array(z.string().min(1).max(200)).max(50).default([]),
   configuration: json,
   releases: z
     .strictObject({

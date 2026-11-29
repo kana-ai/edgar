@@ -74,6 +74,7 @@ export interface PortDependencies {
         readonly base?: string;
         readonly project: string;
         readonly seenCommit?: string;
+        readonly protected?: readonly string[];
       },
       Problem
     >
@@ -111,13 +112,14 @@ interface PortState {
   readonly live: Set<SessionHandle>;
 }
 
-/** What a session is opened from once its agent, runtime, slot and project are known; `pinned` is the commit of a pinned checkout, undefined on the run checkout. */
+/** What a session is opened from once its agent, runtime, slot and project are known; `pinned` is the commit of a pinned checkout, undefined on the run checkout, and `protected` the project's globs no session writes. */
 interface Prepared {
   readonly request: AgentRequest;
   readonly definition: AgentDefinition;
   readonly runtime: Runtime;
   readonly slot: string;
   readonly project: string;
+  readonly protected: readonly string[];
   readonly tools: readonly ToolName[];
   readonly guidance: readonly Guidance[];
   readonly pinned: string | undefined;
@@ -244,24 +246,35 @@ async function pinnedSlot(
  * Borrows the slot a session reads: for an analysis agent of a run whose item names the commit it was seen on, the run's pinned checkout at that commit; otherwise, or when the pinned checkout cannot be made, which is logged with its code, the run's slot at the repository and base commit the workflow chose. The run owns the slot, so a failed open leaves it.
  * @param dependencies The repository resolver, the slots, git and the logger.
  * @param request The step's request.
- * @returns The slot path, the commit of the pinned checkout or undefined for the run's slot, and the run's project, or why the slot could not be made.
+ * @returns The slot path, the commit of the pinned checkout or undefined for the run's slot, the run's project and its protected globs, or why the slot could not be made.
  */
 async function slotFor(
   dependencies: PortDependencies,
   request: AgentRequest,
 ): Promise<
   Result<
-    { readonly path: string; readonly project: string; readonly pinned: string | undefined },
+    {
+      readonly path: string;
+      readonly project: string;
+      readonly pinned: string | undefined;
+      readonly protected: readonly string[];
+    },
     ProviderError
   >
 > {
   const { runId } = request;
   const target = await dependencies.repositoryOf(runId);
   if (!target.ok) return err(refused(target.error, 'slot', runId));
-  const { repository, base, project, seenCommit } = target.value;
+  const { repository, base, project, seenCommit, protected: globs = [] } = target.value;
   if (seenCommit !== undefined && analysisAgents.has(request.agent)) {
     const pinned = await pinnedSlot(dependencies, runId, repository, seenCommit);
-    if (pinned.ok) return ok({ path: pinned.value.path, project, pinned: pinned.value.commit });
+    if (pinned.ok)
+      return ok({
+        path: pinned.value.path,
+        project,
+        pinned: pinned.value.commit,
+        protected: globs,
+      });
     dependencies.logger.log('warn', 'analysis reads the run checkout, not the seen commit', {
       run: runId,
       code: pinned.error.code,
@@ -269,7 +282,7 @@ async function slotFor(
   }
   const slot = await dependencies.slots.create(runId, repository, base);
   return slot.ok
-    ? ok({ path: slot.value.path, project, pinned: undefined })
+    ? ok({ path: slot.value.path, project, pinned: undefined, protected: globs })
     : err(refused(slot.error, 'slot', repository.name));
 }
 
@@ -467,7 +480,7 @@ async function startSession(
   const { request, definition, runtime } = prepared;
   const { proxy } = dependencies;
   const front = definition.frontmatter;
-  const policy = policyOf(prepared.tools);
+  const policy = policyOf(prepared.tools, { root: prepared.slot, globs: prepared.protected });
   const reviewer = dependencies.reviewer?.(request);
   const ask = askerOf(reviewer?.ask, dependencies.logger, request.sessionId);
   const guard = await guardFor(dependencies, request.sessionId, policy, ask);
@@ -553,6 +566,7 @@ async function open(
       runtime: runtime.value,
       slot: slot.value.path,
       project: slot.value.project,
+      protected: slot.value.protected,
       tools: slot.value.pinned === undefined ? tools.value : pinnedTools(tools.value),
       guidance,
       pinned: slot.value.pinned,

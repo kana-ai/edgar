@@ -136,6 +136,7 @@ export function world(): World {
       ci: 'expected',
       signOff: false,
       labels: [],
+      protected: [],
       configuration: { checks: ['unit'] },
     },
     replies: {

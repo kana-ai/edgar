@@ -27,7 +27,7 @@ import {
   type NoticeItem,
 } from './messages';
 import type { AskedQuestion, CardPorts, QuestionOption } from './ports';
-import { forgeOf } from './push';
+import { forgeOf, touchedProtected } from './push';
 import { nextRound, parkQuestion, reviewLimits } from './review';
 import {
   AskOption,
@@ -331,7 +331,7 @@ export async function unblocked(
 }
 
 /**
- * Reads the verifier's reply: ship goes on to the branch with what no check proved; hold owes one plain question and parks on a person before any branch.
+ * Reads the verifier's reply: ship goes on to the branch with what no check proved; hold, or a change to a protected path, owes one plain question and parks on a person before any branch.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
  * @param reply The verifier's reply.
@@ -355,8 +355,13 @@ export async function vetted(
   if (read.value instanceof Jump) return ok(read.value);
   const { value: vetting, state } = read.value;
   const next = { ...state, vetting };
-  if (vetting.verdict === 'ship') return ok(new Jump('branch', next));
-  const prompt = holdQuestion(vetting.riskReason);
+  const touched = touchedProtected(next);
+  if (vetting.verdict === 'ship' && touched.length === 0) return ok(new Jump('branch', next));
+  const reason =
+    touched.length === 0
+      ? vetting.riskReason
+      : problem(errors, 'error_protected_path', { paths: touched.join(', ') }).message;
+  const prompt = holdQuestion(reason);
   const options = optionsOf(HoldOption.options);
   return ok(await ask(ports, context, next, { waitStep: 'hold', prompt, options }));
 }

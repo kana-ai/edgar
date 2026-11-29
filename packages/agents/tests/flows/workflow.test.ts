@@ -1969,6 +1969,37 @@ describe('verify', () => {
     expect(stopped.log).not.toContain('forge:branch');
   });
 
+  test('a change to a protected path parks on a person before any branch, naming the path', async () => {
+    const state = world();
+    state.project = { ...state.project, protected: ['src/**'] };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('hold');
+    expect(state.log).not.toContain('forge:branch');
+    expect(state.asked.map((entry) => entry.waitStep)).toEqual(['hold']);
+    expect(state.asked[0]?.prompt).toContain('protected');
+    expect(state.asked[0]?.prompt).toContain('src/button.ts');
+    expect(state.asked[0]?.prompt).not.toContain('tests/button.test.ts');
+  });
+
+  test('a change to a protected path opens its pull request once a person answers ship', async () => {
+    const state = world();
+    state.project = { ...state.project, protected: ['src/**'] };
+    state.answers.push({ answer: 'ship' });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached).toContain('released');
+    expect(state.log).toContain('forge:openDraft');
+  });
+
+  test('protected paths the change does not touch ship without a person', async () => {
+    const state = world();
+    state.project = { ...state.project, protected: ['certs/**'] };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.asked).toEqual([]);
+    expect(state.log).toContain('forge:openDraft');
+  });
+
   test('hides the steps that only read an agent reply, and shows watch and checked', () => {
     const shown = flow(world()).steps.flatMap((step) =>
       step.kind === 'local' ? [[step.name, step.show === true] as const] : [],

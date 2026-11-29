@@ -182,6 +182,7 @@ A card stays with the project that first ran it, even when a later edit names an
 [project]
 name = "api"
 description = "The public API."
+protected = ["certs/**", "include/generated.h"]
 
 [[repositories]]
 url = "https://github.com/acme/api"
@@ -206,10 +207,13 @@ run = "bun test"
 
 ### [project]
 
-| Key           | Type                         | Default  | Meaning                                                       |
-| ------------- | ---------------------------- | -------- | ------------------------------------------------------------- |
-| `name`        | text                         | required | Must equal the folder name. Same rules as the workspace name. |
-| `description` | text, at most 500 characters | none     | A short description.                                          |
+| Key           | Type                           | Default  | Meaning                                                                                   |
+| ------------- | ------------------------------ | -------- | ----------------------------------------------------------------------------------------- |
+| `name`        | text                           | required | Must equal the folder name. Same rules as the workspace name.                             |
+| `description` | text, at most 500 characters   | none     | A short description.                                                                      |
+| `protected`   | list of path globs, at most 50 | `[]`     | Paths agents never edit, such as `certs/**` or `include/generated.h`. See the note below. |
+
+Each `protected` glob is a path relative to the repository root, 1 to 200 characters, matched as `Bun.Glob` reads it: `certs/**` covers the folder, `*.pem` covers only files at the root. An absolute path or a `..` segment is refused. An agent session refuses an edit of a protected path, a shell redirect into one, and a `cp`, `mv`, `rm`, `tee`, `touch`, `sed` or other file-writing command that names one; the agent is told the path is protected. Before a `card.to-pr` run opens its pull request, a change that still touches a protected path waits for a person with a question that names the paths (`error_protected_path`): `ship` opens the pull request as it is, `stop` ends the run. A `card.revise` push that touches a protected path is refused with `error_protected_path` and pushes nothing. A project without `protected` works as before.
 
 ### [[repositories]]
 
