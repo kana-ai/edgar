@@ -23,6 +23,11 @@ describe('email extension', () => {
       success: true,
       data: { on: ['health'] },
     });
+    const v1 = ['declined', 'unhealthy', 'paused', 'started', 'stopped', 'daily', 'budget'];
+    expect(options.safeParse({ to: ['team@example.com'], on: v1 })).toMatchObject({
+      success: true,
+      data: { on: v1 },
+    });
     expect(options.safeParse({ to: ['team@example.com'], channel: 'x' }).success).toBe(false);
   });
 

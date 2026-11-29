@@ -2,6 +2,7 @@ import {
   ok,
   type ExtensionState,
   type Fetcher,
+  type HealthState,
   type Logger,
   type Notice,
   type NoticeDelivery,
@@ -14,11 +15,22 @@ import { sendgrid } from '../client/api';
 import { mailOf } from '../format/message';
 import { budgetQuietNow, rememberBudget, rememberSent, wasSent } from './sent';
 
+/**
+ * Tells whether a mount's on list asks for a notice: its kind, or for a health notice `health` or its own state.
+ * @param on The mount's on list.
+ * @param notice The notice.
+ * @returns True when the notice is sent.
+ */
+function wanted(on: readonly (Notice['kind'] | HealthState)[], notice: Notice): boolean {
+  if (on.includes(notice.kind)) return true;
+  return notice.kind === 'health' && on.includes(notice.state);
+}
+
 /** What the email notifier needs: who gets the mail and for which notices, the key and sender, the host's fetcher, the mount's state and its logger. */
 export interface EmailContext {
   readonly options: {
     readonly to: readonly string[];
-    readonly on: readonly Notice['kind'][];
+    readonly on: readonly (Notice['kind'] | HealthState)[];
   };
   readonly environment: {
     readonly SENDGRID_API_KEY: Secret;
@@ -93,8 +105,8 @@ export function emailNotifier(context: EmailContext): Notifier {
   return {
     post: async (delivery, signal) => {
       const thread = { thread: delivery.operationId };
-      if (!context.options.on.includes(delivery.notice.kind)) return ok(thread);
       const notice = delivery.notice;
+      if (!wanted(context.options.on, notice)) return ok(thread);
       const budget = notice.kind === 'health' && notice.state === 'budget';
       const sent = await (budget ? sendBudget : send)(context, delivery, signal);
       return sent.ok ? ok(thread) : sent;

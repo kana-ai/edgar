@@ -100,6 +100,20 @@ describe('emailNotifier budget notices', () => {
     expect(fake.sent).toHaveLength(2);
   });
 
+  test('sends only the health states named in on', async () => {
+    const fake = replay([answer(202, null)]);
+    const context = contextOf(fake.fetch, memoryState().state);
+    const notifier = emailNotifier({
+      ...context,
+      options: { to: ['team@example.com'], on: ['started'] },
+    });
+    const started: Notice = { kind: 'health', state: 'started', summary: 'EDGAR started.' };
+    const daily: Notice = { kind: 'health', state: 'daily', summary: 'In the last 24 hours.' };
+    await notifier.post({ operationId: 'op-s1', notice: started }, signal);
+    await notifier.post({ operationId: 'op-s2', notice: daily }, signal);
+    expect(fake.sent).toHaveLength(1);
+  });
+
   test('answers a budget time it cannot read as an error, and sends nothing', async () => {
     const state: ExtensionState = { read: async () => failed, write: async () => failed };
     const fake = replay([]);

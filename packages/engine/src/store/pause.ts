@@ -1,6 +1,7 @@
 import { err, ok, problem, type MemberId, type Problem, type Result } from '@edgar/core';
 import type { Database, DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
+import { enqueueHealth } from '../delivery/notify';
 import { errors } from '../error';
 
 /** One pause of new work: who paused it, when and why, and who resumed it when, if anyone has. */
@@ -27,7 +28,7 @@ const serverName = 'the server';
 const latelyCount = 10;
 
 /**
- * Pauses new work: from now on no run that never started is claimed, until someone resumes.
+ * Pauses new work: from now on no run that never started is claimed, until someone resumes; people hear of it by a paused health notice.
  * @param open The action's transaction.
  * @param member Who pauses, or null for the server's own command line.
  * @param reason Why, in their words.
@@ -42,11 +43,19 @@ export async function pauseWork(
     INSERT INTO pauses (paused_by, reason) VALUES (${member}, ${reason})
     ON CONFLICT ((true)) WHERE resumed_at IS NULL DO NOTHING
     RETURNING id`.execute(open);
-  return inserted.rows.length === 1 ? ok(undefined) : err(problem(errors, 'error_work_paused'));
+  const [row] = inserted.rows;
+  if (row === undefined) return err(problem(errors, 'error_work_paused'));
+  await enqueueHealth(open, {
+    runId: null,
+    dedupeKey: `health:paused:${row.id}`,
+    state: 'paused',
+    summary: `New work is paused: ${reason}. Runs under way carry on.`,
+  });
+  return ok(undefined);
 }
 
 /**
- * Resumes new work: the open pause is closed, and runs that waited are claimed again.
+ * Resumes new work: the open pause is closed, and runs that waited are claimed again; people hear of it by a paused health notice that says resumed.
  * @param open The action's transaction.
  * @param member Who resumes, or null for the server's own command line.
  * @returns Nothing, or error_work_not_paused when nothing is paused.
@@ -61,7 +70,15 @@ export async function resumeWork(
     .where('resumed_at', 'is', null)
     .returning('id')
     .execute();
-  return closed.length === 1 ? ok(undefined) : err(problem(errors, 'error_work_not_paused'));
+  const [row] = closed;
+  if (row === undefined) return err(problem(errors, 'error_work_not_paused'));
+  await enqueueHealth(open, {
+    runId: null,
+    dedupeKey: `health:resumed:${row.id}`,
+    state: 'paused',
+    summary: 'New work is resumed.',
+  });
+  return ok(undefined);
 }
 
 /**

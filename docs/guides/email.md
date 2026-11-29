@@ -53,7 +53,7 @@ The extension may reach `api.sendgrid.com` only.
 
 ## Health notices
 
-Some states nobody notices by watching a queue. With `health` in `on`, EDGAR mails them; `on = ["health"]` sends these and nothing else. Slack never posts them.
+Some states nobody notices by watching a queue. With `health` in `on`, EDGAR mails all of them; name single states instead, such as `on = ["declined", "unhealthy", "paused", "started", "stopped", "daily", "budget"]`, to pick them. A pause and its resume both send `paused`. Slack never posts them.
 
 ```ts
 email({ to: ['oncall@example.com'], on: ['health'] });
