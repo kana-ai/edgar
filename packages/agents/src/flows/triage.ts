@@ -20,6 +20,27 @@ export interface TriageIssue {
 /** The triage decision Edgar acts on, with the schema issues when the answer was malformed. */
 export type TriageVerdict = TriageAnswer & { readonly issues: readonly TriageIssue[] };
 
+/**
+ * Names a fact triage cited, for a prompt or a reason: a commit by its short id and repository, and each other kind by its id.
+ * @param fact The fact.
+ * @returns Its name.
+ */
+export function factName(fact: FactRef): string {
+  switch (fact.kind) {
+    case 'commit':
+      return `commit ${fact.sha.slice(0, 12)} of ${fact.repository}`;
+    case 'check':
+      return `check run ${fact.checkRunId}`;
+    case 'quote':
+      return `quote ${fact.sha256.slice(0, 12)} of ${fact.artifactId}`;
+    case 'memory':
+      return `memory ${fact.id}`;
+    default:
+      fact satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
 /** Whether a card's run changed anything, as the shared judge reads it. */
 export type CardOutcome = 'changed' | 'nothing';
 
