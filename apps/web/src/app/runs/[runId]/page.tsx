@@ -3,7 +3,7 @@ import { Refused } from '#web/components/shell/states';
 import { requestClient } from '#web/library/api/client';
 import { zoneOf } from '#web/library/api/configuration';
 import { firstOf } from '#web/library/rules/address';
-import { isDenied, sentenceOf } from '#web/library/rules/outcome';
+import { refusalStateOf, sentenceOf } from '#web/library/rules/outcome';
 import {
   loadDiff,
   loadRun,
@@ -60,7 +60,7 @@ export default async function Page(props: {
       <Refused
         current="runs"
         title="Runs"
-        denied={isDenied(shell.error)}
+        state={refusalStateOf(shell.error)}
         sentence={sentenceOf(shell.error)}
       />
     );
@@ -72,7 +72,7 @@ export default async function Page(props: {
         title="This run"
         waitingCount={shell.value.waitingCount}
         accountName={shell.value.accountName}
-        denied={isDenied(run.refusal)}
+        state={refusalStateOf(run.refusal)}
         sentence={sentenceOf(run.refusal)}
       />
     );
@@ -82,6 +82,7 @@ export default async function Page(props: {
       {...run}
       runId={params.runId}
       waitingCount={shell.value.waitingCount}
+      viewer={shell.value.viewer}
       turnsAfter={turnsAfter}
       linesOf={linesOf}
     />

@@ -687,6 +687,45 @@ describe('the others port', () => {
       ]),
     );
   });
+
+  test("lists the pull request a card's newest run opened, by its plan's title and link", async () => {
+    const project = await seedProject(fresh.database, 'others-pulls');
+    const asking = await carded(project, 'p-own');
+    const opened = await carded(project, 'p-opened');
+    await carded(project, 'p-plain', { minutes: 5 });
+    const pull = { number: 12, url: 'https://example.com/octo/web/pull/12' };
+    for (const [seq, output] of [
+      [
+        0,
+        {
+          plan: { title: 'An older title' },
+          pull: { ...pull, url: 'https://example.com/octo/web/pull/11' },
+        },
+      ],
+      [1, { plan: { title: 'Submit the form once per click' }, pull }],
+      [2, { plan: { title: 'No pull request yet' } }],
+    ] as const) {
+      const step = await seedStep(fresh.database, opened, { name: `step-${seq}`, seq, stage: 6 });
+      await fresh.database
+        .updateTable('steps')
+        .set({ output: jsonb(output) })
+        .where('id', '=', step)
+        .execute();
+    }
+    const listed = await transaction(fresh.database, async (open) =>
+      ok(await othersOf()({ runId: asking, step: 'seen', transaction: open })),
+    );
+    expect(listed).toEqual(
+      ok([
+        {
+          title: 'Card p-opened',
+          url: 'https://tracker.example.com/p-opened',
+          pull: { title: 'Submit the form once per click', url: pull.url },
+        },
+        { title: 'Card p-plain', url: 'https://tracker.example.com/p-plain' },
+      ]),
+    );
+  });
 });
 
 describe('the pace port', () => {

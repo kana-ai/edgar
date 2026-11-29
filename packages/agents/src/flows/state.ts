@@ -9,6 +9,7 @@ import {
 } from '@edgar/core';
 import { PullWatch } from '@edgar/engine';
 import { z } from 'zod';
+import { FactRef } from '../orchestrator/proposal';
 import { Plan, type Json } from './plan';
 
 const json: z.ZodType<Json> = z.json();
@@ -25,6 +26,9 @@ const CardItem = z.strictObject({
   key: z.string().min(1).max(100).exactOptional(),
   version: z.string(),
   authorId: z.string(),
+  requestedBy: z
+    .strictObject({ name: z.string().min(1).max(200), email: z.string().max(320).exactOptional() })
+    .exactOptional(),
   title: z.string(),
   body: z.string(),
   labels: z.array(z.string()),
@@ -116,8 +120,12 @@ export type Reask = z.infer<typeof Reask>;
 /** The optional field every state an agent step reads carries for its one second try. */
 export const reask = Reask.optional();
 
-/** Another open card of the project that Edgar has a run for: its title, untrusted, and its link. */
-const OtherCard = z.strictObject({ title: z.string(), url: z.string() });
+/** Another open card of the project that Edgar has a run for: its title, untrusted, its link, and the title and link of the pull request its run opened, absent before one opened and on a card read before pull requests were listed. */
+const OtherCard = z.strictObject({
+  title: z.string(),
+  url: z.string(),
+  pull: z.strictObject({ title: z.string(), url: z.string() }).exactOptional(),
+});
 /** Another open card of the project that Edgar has a run for. */
 export type OtherCard = z.infer<typeof OtherCard>;
 
@@ -164,11 +172,12 @@ export const Analysis = z.strictObject({
 /** What the analyst found before the plan. */
 export type Analysis = z.infer<typeof Analysis>;
 
-/** After triage decided to work; `replan` is set when the implementer sent the plan back, which happens once; `analysis` is the analyst's, when the project turns analysis on. */
+/** After triage decided to work; `replan` is set when the implementer sent the plan back, which happens once; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage. */
 export const Triaged = Seen.extend({
   reason: z.string(),
   replan: Replan.nullable(),
   analysis: Analysis.optional(),
+  facts: z.array(FactRef).max(20).exactOptional(),
 });
 
 /** After triage asked a person first: its reason, which ends with the question. */
@@ -208,8 +217,12 @@ const RoundFacts = z.strictObject({
   risk: BouncerRisk.exactOptional(),
 });
 
-/** A refusal the implementer can act on: the problem's code and its sentence. */
-const Failure = z.strictObject({ code: z.string().min(1), message: z.string() });
+/** A refusal the implementer can act on: the problem's code, its sentence, and for work left undone how many parts were listed, which refusals stored before it was kept lack. */
+const Failure = z.strictObject({
+  code: z.string().min(1),
+  message: z.string(),
+  undone: z.int().min(1).max(20).optional(),
+});
 
 /** The commit message, the notes for the pull request and why no test fails on the base commit, as the implementer's last reply gave them; a state stored before they existed reads as none. */
 const work = z
@@ -378,9 +391,13 @@ const CatchUp = z
   })
   .default(noCatchUp);
 
-/** After the draft pull request was opened, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, and its catch-ups with the base. */
+/** After the draft pull request was opened, whether the forge said its repository is private, false for a state stored before it did, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, and its catch-ups with the base. */
 export const Drafted = Committed.extend({
-  pull: z.strictObject({ number: z.int().min(1), url: z.string() }),
+  pull: z.strictObject({
+    number: z.int().min(1),
+    url: z.string(),
+    private: z.boolean().default(false),
+  }),
   ci: CiProgress,
   repairs: z.int().min(0).default(0),
   catchUp: CatchUp,

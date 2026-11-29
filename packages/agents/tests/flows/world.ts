@@ -104,6 +104,7 @@ export interface World {
   heads: Map<string, string>;
   onMain: Set<string>;
   open: PullRequest | undefined;
+  privateRepository: boolean;
   drift:
     | {
         readonly from: string;
@@ -224,6 +225,7 @@ export function world(): World {
     heads: new Map([['main', base]]),
     onMain: new Set(),
     open: undefined,
+    privateRepository: false,
     drift: undefined,
     stored: new Map(),
     effects: {},
@@ -315,6 +317,7 @@ function forge(state: World): Forge {
         headSha: made,
         draft: true,
         state: 'open',
+        private: state.privateRepository,
       } as const;
       state.open = opened;
       return logged(state, 'forge:openDraft', opened);

@@ -34,3 +34,21 @@ export async function visibleProjects(
   const seen = rows.value.filter((row) => canSee(scope, row.slug));
   return ok(new Map(seen.map((row) => [row.id, row.slug])));
 }
+
+/**
+ * Reads the projects a member may see that are not archived, the only ones a new run may start in, since no worker takes a run of an archived project.
+ * @param database The typed database.
+ * @param scope The member's scope.
+ * @returns The live visible projects, or the database failure.
+ */
+export async function liveProjects(
+  database: Database,
+  scope: Scope,
+): Promise<Result<Visible, DatabaseFailure>> {
+  const rows = await read(database, (reader) =>
+    reader.selectFrom('projects').select(['id', 'slug']).where('archived_at', 'is', null).execute(),
+  );
+  if (!rows.ok) return rows;
+  const seen = rows.value.filter((row) => canSee(scope, row.slug));
+  return ok(new Map(seen.map((row) => [row.id, row.slug])));
+}

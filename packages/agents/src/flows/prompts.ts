@@ -1,6 +1,7 @@
 import { fence, untrusted } from '@edgar/core';
 import type { z } from 'zod';
 import { cutAtWord } from './messages';
+import { factName } from './triage';
 import { siblingsOf } from './parts';
 import type { RoundFacts } from './review';
 import { advisoryText, failsOnBaseText } from './verify';
@@ -69,16 +70,19 @@ function discussion(state: Pick<z.infer<typeof Seen>, 'input'>): string[] {
 }
 
 /**
- * Fences the project's other open cards Edgar has runs for, so a duplicate of one is spotted.
+ * Fences the project's other open cards Edgar has runs for, each with the pull request its run opened, so a duplicate of one is spotted.
  * @param state Any state with the other cards.
  * @param ask What the step does with a card that duplicates one of them.
  * @returns The note and the fenced cards, or nothing when there are none.
  */
 function otherCards(state: Pick<z.infer<typeof Seen>, 'others'>, ask: string): string[] {
   if (state.others.length === 0) return [];
-  const lines = state.others.map((other) => `- ${other.title} (${other.url})`);
+  const lines = state.others.map(
+    ({ title, url, pull }) =>
+      `- ${title} (${url})${pull === undefined ? '' : `; Edgar's pull request: ${pull.title} (${pull.url})`}`,
+  );
   return [
-    `Other open cards of this project that Edgar already has runs for (${state.others.length}). ${ask}`,
+    `Other open cards of this project that Edgar already has runs for (${state.others.length}), each with the pull request Edgar opened for it, if any. ${ask}`,
     fence(untrusted(lines.join('\n')), 'the other open cards', { maxBytes: 32_768 }),
   ];
 }
@@ -255,14 +259,25 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
     ...recurrenceNote(state.input),
     'This card was assigned to Edgar, so Edgar works on it: "work" is the default, and no person is asked first. Decide "nothing" only when the card asks for no code change at all, and "person" when no code change can resolve it and a person must act instead, such as recording a justification or changing a setting outside the code. Say why, and for "person" say what the person must do.',
     voice,
-    'Reply with one JSON object: {"decision": "work" | "nothing" | "person", "reason": string, "facts": []}. A reply that cannot be read counts as "person".',
+    'Reply with one JSON object: {"decision": "work" | "nothing" | "person", "reason": string, "facts": []}. When you decide "nothing" because the change is already made, list in "facts" each commit that made it, as {"kind": "commit", "repository": "owner/name", "sha": its full 40-character id}. Edgar checks that each is on the default branch, and works the card when one is not, or when a decline rests on a fact it cannot check. A reply that cannot be read counts as "person".',
     card(state),
     ...discussion(state),
     ...otherCards(
       state,
-      'When this card asks for the same change as one of them, decide "nothing" and name that card and its link in the reason.',
+      'When this card asks for the same change as one of them, or the pull request Edgar opened for one of them already makes it, decide "nothing" and name that card and its link in the reason.',
     ),
   ].join('\n\n');
+}
+
+/**
+ * Triage's reason, followed by the facts it cited, when it cited any.
+ * @param state The triaged state.
+ * @returns The reason and the facts.
+ */
+function triageReason(state: z.infer<typeof Triaged>): string {
+  const { facts = [] } = state;
+  if (facts.length === 0) return state.reason;
+  return `${state.reason}\n\nFacts triage cited:\n${facts.map((fact) => `- ${factName(fact)}`).join('\n')}`;
 }
 
 /**
@@ -274,7 +289,7 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
   const { replan } = state;
   return [
     'Triage chose to work on this card, for this reason:',
-    fence(untrusted(state.reason), 'triage'),
+    fence(untrusted(triageReason(state)), 'triage'),
     ...analysed(state),
     ...(replan === null
       ? []
