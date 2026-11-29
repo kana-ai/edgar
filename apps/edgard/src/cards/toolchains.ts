@@ -216,7 +216,7 @@ function commandsOf(projects: readonly Project[], project: string): readonly Too
   ];
 }
 
-/** What readies a slot's toolchains: the cache, the host commands and downloads, the logger, the workspace's projects, the PATH sessions see, the runs folder the record goes to, and the workspace mirrors Go modules can come from. */
+/** What readies a slot's toolchains: the cache, the host commands and downloads, the logger, the workspace's projects, the PATH sessions see, the workspace scripts folder checks call by name, the runs folder the record goes to, and the workspace mirrors Go modules can come from. */
 export interface ToolchainContext {
   readonly toolchains: Toolchains | undefined;
   readonly read: HostEffects['read'];
@@ -224,6 +224,7 @@ export interface ToolchainContext {
   readonly logger: Logger;
   readonly projects: readonly Project[];
   readonly searchPath: string;
+  readonly scripts?: string | undefined;
   readonly runsRoot: string;
   readonly mirrors?: readonly Mirror[];
   /** Fetches a mirror a module needs and tells whether it is ready; by default only a mirror already on the host is. */
@@ -371,7 +372,7 @@ async function fetchModules(
 }
 
 /**
- * Builds the step that readies a slot's toolchains on the host, before any session runs in it, since sessions have no network to fetch them. Every tool the checkout pins, and the tool of every program a check or setup step runs that the session PATH does not hold, is installed with mise into the cache, once per host, and its programs are linked first on the slot's PATH; then every Go module's dependencies are fetched with the installed go. A tool that cannot be installed is recorded with its problem and the run goes on: the check that needs it then fails and says what is missing.
+ * Builds the step that readies a slot's toolchains on the host, before any session runs in it, since sessions have no network to fetch them. Every tool the checkout pins, and the tool of every program a check or setup step runs that neither the session PATH nor the workspace scripts folder holds, is installed with mise into the cache, once per host, and its programs are linked first on the slot's PATH; then every Go module's dependencies are fetched with the installed go. A tool that cannot be installed is recorded with its problem and the run goes on: the check that needs it then fails and says what is missing.
  * @param context What the toolchains are readied with; without a toolchain cache nothing is prepared.
  * @returns The step, which never fails the run.
  */
@@ -393,7 +394,9 @@ export function toolchainsOf(context: ToolchainContext): Toolchain {
       slot,
     );
     const texts = [...goFiles.values()];
-    const search = `${join(slot, 'node_modules', '.bin')}:${context.searchPath}`;
+    const search = [join(slot, 'node_modules', '.bin'), context.scripts, context.searchPath]
+      .filter((folder) => folder !== undefined)
+      .join(':');
     const tools = wantedTools(
       await textsOf(pinFiles, slot),
       texts,

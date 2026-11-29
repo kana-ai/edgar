@@ -138,6 +138,7 @@ function toolPrepareOf(context: CardContext, slotService: Slots): Toolchain {
     logger: context.logger,
     projects: context.workspace.projects,
     searchPath: settings.searchPath,
+    scripts: scriptsOf(context.workspace),
     runsRoot: settings.runsRoot,
     mirrors: mirrorsOf(context.workspace, settings.mirrorsRoot),
     refresh: async (mirror) => (await slotService.fetchMirror(mirror)).ok,
