@@ -316,6 +316,7 @@ Source: `packages/doctor/src/error.ts`
 | `error_connection_limits_unreadable`   | internal    | The database answered SHOW max_connections with something that is not a count.                                                 | Check that the database is Postgres; run SHOW max_connections in psql.                                                                                           |
 | `error_check_scripts_missing`          | invalid     | edgar.toml sets [checks] scripts = "<folder>", but the workspace has no real folder there, so every check would fail to start. | Create the folder <folder> in the workspace with the scripts the checks call, replace a link with the folder itself, or remove [checks] scripts from edgar.toml. |
 | `error_project_checks_missing`         | invalid     | Project <project> has repositories but no [[checks]], so its pull requests open with no test run first.                        | Add a [[checks]] entry with a name and a run command to projects/<project>/edgar.toml.                                                                           |
+| `error_model_price_missing`            | invalid     | Agent <agent> names the model <model>, which has no price in force, so the model proxy refuses its calls.                      | Name a priced model in agents/<agent>/AGENT.md, or upgrade EDGAR to a release that prices <model>.                                                               |
 
 ## @edgar/generator
 

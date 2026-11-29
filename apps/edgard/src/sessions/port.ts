@@ -1,6 +1,7 @@
 import {
   cardAgents,
   effectiveTools,
+  modelOf,
   type AgentDefinition,
   type Registry,
   type RunMode,
@@ -57,23 +58,6 @@ import {
 } from './guard';
 import { runtimeHost, type HostDependencies } from './host';
 import type { ModelProxy } from './proxy';
-
-/**
- * Turns an agent's model alias into the model id the vendor's CLI sends, so the proxy's exact model check and the price lookup see the same name the call carries.
- * shortcut: only the two Anthropic aliases agents use today; move this to a model catalog beside the prices when another vendor needs aliases.
- * @param alias The agent's model, an alias or already an id.
- * @returns The model id.
- */
-export function modelOf(alias: string): string {
-  return modelIds.get(alias) ?? alias;
-}
-
-const modelIds: ReadonlyMap<string, string> = new Map([
-  ['opus', 'claude-opus-5-5'],
-  ['sonnet', 'claude-sonnet-5-5'],
-  ['fable', 'claude-fable-5-2'],
-  ['haiku', 'claude-haiku-5-5'],
-]);
 
 /** The timeout each stage of a project names, by agent step. */
 type Stages = Readonly<Record<string, { readonly timeout_minutes: number }>>;
