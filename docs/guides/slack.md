@@ -5,7 +5,7 @@ The `slack` extension lets EDGAR talk with people in Slack. It gives two capabil
 - a **notifier** that posts pull requests ready for review, reviews done, questions, approvals and how a run ended;
 - a **channel** that hears answers (a button, a reply in the thread, or a direct message) and asks (a mention or a direct message), which EDGAR answers in the thread or files as work.
 
-It listens with Socket Mode, so EDGAR needs no public URL.
+It listens with Socket Mode, so EDGAR needs no public URL. An event Slack sends again, such as after a reconnect, is handled once: EDGAR remembers the last 1,000 events it heard.
 
 ## The smallest example
 
