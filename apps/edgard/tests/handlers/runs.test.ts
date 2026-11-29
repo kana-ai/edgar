@@ -90,6 +90,24 @@ describe('listItem', () => {
     ).toEqual(['https://linear.app/acme/issue/WEB-1', undefined, undefined]);
   });
 
+  test("names the ticket by the card's short key, such as ENG-412, when the run kept one", () => {
+    const keyed = runRecord({
+      ticket: '00000000-0000-4000-8000-000000000412',
+      input: { item: { key: 'ENG-412', url: 'https://linear.app/acme/issue/ENG-412' } },
+    });
+    const unkeyed = runRecord({
+      input: { item: { url: 'https://linear.app/acme/issue/ENG-412' } },
+    });
+    const [first, second] = [keyed, unkeyed].map((run) =>
+      listItem({ run, project: 'web', requester: null, steps }, now),
+    );
+    expect([first?.ticket, first?.ticketKey]).toEqual([
+      '00000000-0000-4000-8000-000000000412',
+      'ENG-412',
+    ]);
+    expect(second).not.toHaveProperty('ticketKey');
+  });
+
   test('counts elapsed time to the finish of a finished run', () => {
     const run = runRecord({ status: 'succeeded', finished_at: new Date('2026-01-01T10:01:10Z') });
     expect(listItem({ run, project: 'web', requester: null, steps }, now).elapsedSeconds).toBe(60);

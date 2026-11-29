@@ -102,6 +102,7 @@ describe('linearFeeder', () => {
     expect(result.value.items).toEqual([
       {
         upstreamId: '5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c01',
+        key: 'ENG-101',
         version: '2026-11-20T10:00:03.571Z',
         author: { id: '0c9e2a51-3b7d-4e8f-a1c6-5d2b8f0e7a11', email: 'ada@example.com' },
         title: 'Export fails on an empty list',
@@ -112,6 +113,7 @@ describe('linearFeeder', () => {
       },
       expect.objectContaining({
         upstreamId: '5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c02',
+        key: 'ENG-102',
         body: '',
         state: 'open',
       }),
