@@ -60,7 +60,7 @@ The extension may reach `slack.com` and any single name under it, such as `wss-p
 - It tags the people who can act on a question.
 - Every message and thread reply ends with one line: `EDGAR`, each open pull request of the run that the message does not already list, and a link to the run's page. A question also lists the run's open pull requests under it, and links "answer in EDGAR's web app" to the run's page. The run's page is linked only when `edgard` has `EDGAR_WEB_URL` set ([Environment variables](../reference/environment.md#edgard)).
 - When a run that already posted fails, runs out of time or is parked by EDGAR, it says so once in that run's latest thread. A run that never posted opens no new thread.
-- When a member answers a question, from Slack, the web app or a comment on the card, the run's latest thread says "Answered by <name>. Picking it back up." once. An answer from someone who is not a member names nobody.
+- When a member answers a question, from Slack, the web app or a comment on the card, the run's latest thread says "Answered by @person. Picking it back up." once, tagging the person when Slack knows their address and naming them otherwise. When a person takes the question, the thread says "This has been taken by @person." the same way. An answer from someone who is not a member names nobody.
 - Text from someone outside `domains` is passed on as untrusted, and never starts a code change.
 - When Slack drops the connection, EDGAR connects again, waiting longer after each failure, from one second up to five minutes.
 - Each event Slack sends is logged by its type and event type, such as `app_mention`, and each event EDGAR handles by its kind and outcome. The text is never logged.
