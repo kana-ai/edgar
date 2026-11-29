@@ -223,8 +223,8 @@ export function summaryOf(
   const stages = stagesOf(detail, timeline);
   return {
     key: detail.runId,
-    ticket: detail.ticketKey ?? detail.ticket,
-    ticketHref: ticketOf(detail.ticket, detail.ticketUrl, detail.ticketKey).href,
+    ticket: ticketOf(detail).label,
+    ticketHref: ticketOf(detail).href,
     title: detail.title,
     goal: stepWords(detail.workflow, detail.detail),
     status: {

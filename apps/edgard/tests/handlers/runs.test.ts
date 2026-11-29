@@ -47,6 +47,7 @@ describe('listItem', () => {
       elapsedSeconds: 300,
       createdAt: '2026-01-01T10:00:00.000Z',
       startedAt: '2026-01-01T10:00:10.000Z',
+      source: 'feeder',
     });
   });
 
@@ -106,6 +107,45 @@ describe('listItem', () => {
       'ENG-412',
     ]);
     expect(second).not.toHaveProperty('ticketKey');
+  });
+
+  test("takes the card's key and page from another run of the ticket when the run kept none, and keeps its own first", () => {
+    const card = { key: 'ENG-7', url: 'https://linear.app/acme/issue/ENG-7' };
+    const revision = listItem(
+      { run: runRecord(), project: 'web', requester: null, steps, card, revision: 2 },
+      now,
+    );
+    const own = listItem(
+      {
+        run: runRecord({
+          input: { item: { key: 'ENG-412', url: 'https://linear.app/acme/issue/ENG-412' } },
+        }),
+        project: 'web',
+        requester: null,
+        steps,
+        card,
+      },
+      now,
+    );
+    expect([revision.ticketKey, revision.ticketUrl, revision.revision]).toEqual([
+      'ENG-7',
+      card.url,
+      2,
+    ]);
+    expect([own.ticketKey, own.ticketUrl, own.revision]).toEqual([
+      'ENG-412',
+      'https://linear.app/acme/issue/ENG-412',
+      undefined,
+    ]);
+  });
+
+  test('names what started the run by the first word of its trigger key, else nothing', () => {
+    const [retry, bare] = ['retry:run-1:4:0', 'no-prefix'].map(
+      (trigger_key) =>
+        listItem({ run: runRecord({ trigger_key }), project: 'web', requester: null, steps }, now)
+          .source,
+    );
+    expect([retry, bare]).toEqual(['retry', '']);
   });
 
   test('counts elapsed time to the finish of a finished run', () => {

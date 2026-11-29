@@ -14,8 +14,12 @@ export type RunRow = {
   readonly id: string;
   /** Already in the viewer's words: "09:44", "Yesterday 14:02", "Nov 3 08:30". */
   readonly started: string;
-  /** The short ticket, e.g. "web#13", and where it opens; an empty label shows a dash. */
-  readonly ticket: { readonly label: string; readonly href?: string | undefined };
+  /** The short ticket, e.g. "web#13", where it opens, and a note such as "revision 2" or "retry" beside it; an empty label shows a dash. */
+  readonly ticket: {
+    readonly label: string;
+    readonly href?: string | undefined;
+    readonly meta?: string | undefined;
+  };
   readonly title: string;
   readonly stage: string;
   readonly status: { readonly state: RunState; readonly label?: string | undefined };
@@ -73,7 +77,16 @@ const columns = (narrow: boolean): readonly Column<RunRow>[] => [
       r.ticket.label === '' ? (
         <span className={META}>{DASH}</span>
       ) : (
-        <Ticket id={r.ticket.label} href={r.ticket.href} />
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <Ticket
+            id={r.ticket.label}
+            href={r.ticket.href}
+            className={r.ticket.meta === undefined ? undefined : 'shrink-0'}
+          />
+          {r.ticket.meta === undefined ? null : (
+            <span className={`${META} min-w-0 truncate`}>{r.ticket.meta}</span>
+          )}
+        </span>
       ),
   },
   { id: 'title', header: 'Title', primary: true, cell: (r) => r.title },
