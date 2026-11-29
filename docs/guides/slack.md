@@ -63,6 +63,7 @@ The extension may reach `slack.com` and any single name under it, such as `wss-p
 - When a member answers a question, from Slack, the web app or a comment on the card, the run's latest thread says "Answered by @person. Picking it back up." once, tagging the person when Slack knows their address and naming them otherwise. When a person takes the question, the thread says "This has been taken by @person." the same way. An answer from someone who is not a member names nobody.
 - Text from someone outside `domains` is passed on as untrusted, and never starts a code change.
 - When Slack drops the connection, EDGAR connects again, waiting longer after each failure, from one second up to five minutes.
+- If listening stops anyway, for example because Slack refuses the app token, EDGAR listens again on its own, waiting 5 seconds and then twice as long after each stop in a row, up to 10 minutes. Each outage sends one `unhealthy` health notice, which email delivers ([Email](email.md)), and the worker's health check warns while it lasts, without failing.
 - Each event Slack sends is logged by its type and event type, such as `app_mention`, and each event EDGAR handles by its kind and outcome. The text is never logged.
 
 ## Ask EDGAR for work

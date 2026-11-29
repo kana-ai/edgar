@@ -159,6 +159,10 @@ export interface WindowPorts {
     tracker: string,
     signal: AbortSignal,
   ) => Promise<Result<readonly OpenIncident[], CallFailure>>;
-  /** Queues one finding for a tracker in the step's own transaction: a new card for a new finding, a note on its incident's card for one seen again. */
-  readonly file: (context: LocalContext, tracker: string, finding: WindowFinding) => Promise<void>;
+  /** Queues one finding for a tracker in the step's own transaction: a new card for a new finding, a note on its incident's card for one seen again; a tracker that cannot take it says why. */
+  readonly file: (
+    context: LocalContext,
+    tracker: string,
+    finding: WindowFinding,
+  ) => Promise<Result<undefined, CallFailure>>;
 }

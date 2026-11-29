@@ -2,6 +2,9 @@ import {
   err,
   ok,
   problem,
+  upstreamId,
+  type CardPage,
+  type CardQuery,
   type CardRequest,
   type FiledCard,
   type ProviderError,
@@ -13,30 +16,77 @@ import { badAnswer, notSent } from '../client/mapping';
 import { errors } from '../error';
 import { recordId, type LinearTrackerContext } from './find';
 
-const filingQuery = `query Filing($id: ID!, $team: String!) {
+const filingQuery = `query Filing($id: ID!, $team: String!, $names: [String!]!) {
   viewer { id }
-  teams(first: 1, filter: { key: { eq: $team } }) { nodes { id } }
+  teams(first: 1, filter: { key: { eq: $team } }) {
+    nodes { id labels(first: 100, filter: { name: { in: $names } }) { nodes { id name } } }
+  }
+  issueLabels(first: 100, filter: { name: { in: $names }, team: { null: true } }) { nodes { id name } }
   issues(first: 1, filter: { id: { eq: $id } }) { nodes { identifier url } }
+}`;
+
+const labelMutation = `mutation Label($input: IssueLabelCreateInput!) {
+  issueLabelCreate(input: $input) { success issueLabel { id } }
 }`;
 
 const createMutation = `mutation File($input: IssueCreateInput!) {
   issueCreate(input: $input) { success issue { identifier url } }
 }`;
 
+const incidentsQuery = `query Incidents($filter: IssueFilter!, $first: Int!, $after: String) {
+  issues(first: $first, after: $after, filter: $filter) {
+    nodes { id url title description }
+    pageInfo { hasNextPage endCursor }
+  }
+}`;
+
 const Card = z.object({ identifier: z.string().min(1).max(40), url: z.url().max(2000) });
+
+const Named = z.object({
+  nodes: z.array(z.object({ id: z.string().max(100), name: z.string().max(200) })).max(100),
+});
 
 const Filing = z.object({
   viewer: z.object({ id: z.string().min(1).max(100) }),
-  teams: z.object({ nodes: z.array(z.object({ id: z.string().min(1).max(100) })).max(1) }),
+  teams: z.object({
+    nodes: z.array(z.object({ id: z.string().min(1).max(100), labels: Named })).max(1),
+  }),
+  issueLabels: Named,
   issues: z.object({ nodes: z.array(Card).max(1) }),
+});
+
+const LabelCreated = z.object({
+  issueLabelCreate: z.object({
+    success: z.literal(true),
+    issueLabel: z.object({ id: z.string().max(100) }),
+  }),
 });
 
 const Created = z.object({ issueCreate: z.object({ success: z.literal(true), issue: Card }) });
 
+const Incidents = z.object({
+  issues: z.object({
+    nodes: z
+      .array(
+        z.object({
+          id: z.string().min(1).max(100),
+          url: z.string().max(2000),
+          title: z.string().max(1000),
+          description: z.string().max(1_048_576).nullable(),
+        }),
+      )
+      .max(50),
+    pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().max(500).nullable() }),
+  }),
+});
+
+/** The most cards one page of incidents asks Linear for. */
+const pageLimit = 50;
+
 /**
- * Sends one GraphQL document about a card being filed, and parses its answer.
+ * Sends one GraphQL document about a card being filed or listed, and parses its answer.
  * @param context The key and the fetcher.
- * @param request The document, its variables, its operation, whether it only reads, and the answer's shape.
+ * @param request The document, its variables, its operation, its target, whether it only reads, and the answer's shape.
  * @param signal Cancels the call.
  * @returns The parsed data, or the classified failure.
  */
@@ -46,12 +96,13 @@ async function sendFiling<T>(
     readonly query: string;
     readonly variables: Readonly<Record<string, unknown>>;
     readonly operation: string;
+    readonly target?: string;
     readonly read: boolean;
     readonly schema: z.ZodType<T>;
   },
   signal: AbortSignal,
 ): Promise<Result<T, ProviderError>> {
-  const call = { operation: request.operation, target: undefined, read: request.read };
+  const call = { operation: request.operation, target: request.target, read: request.read };
   const token = context.environment.LINEAR_API_KEY;
   const data = await graphql({ ...request, ...call, fetch: context.fetch, token }, signal);
   if (!data.ok) return data;
@@ -60,9 +111,43 @@ async function sendFiling<T>(
 }
 
 /**
- * Files a card in the mount's first team, assigned to the API key's own user, under a card id derived from the request key: a card already filed for the key is returned as it is, so a repeated ask files once.
+ * Finds the id of each label a card wears, the team's own before the workspace's, creating on the team any it lacks.
+ * @param context The key and the fetcher.
+ * @param held The team and the labels Linear holds of those names.
+ * @param names The label names.
+ * @param signal Cancels the calls.
+ * @returns The label ids, or the first failure.
+ */
+async function labelIds(
+  context: LinearTrackerContext,
+  held: { readonly team: string; readonly known: z.output<typeof Named>['nodes'] },
+  names: readonly string[],
+  signal: AbortSignal,
+): Promise<Result<readonly string[], ProviderError>> {
+  const ids: string[] = [];
+  for (const name of names) {
+    const known = held.known.find((label) => label.name === name);
+    if (known !== undefined) {
+      ids.push(known.id);
+      continue;
+    }
+    const variables = { input: { teamId: held.team, name } };
+    const create = { query: labelMutation, variables, operation: 'labels.create', target: name };
+    const created = await sendFiling(
+      context,
+      { ...create, read: false, schema: LabelCreated },
+      signal,
+    );
+    if (!created.ok) return created;
+    ids.push(created.value.issueLabelCreate.issueLabel.id);
+  }
+  return ok(ids);
+}
+
+/**
+ * Files a card in the mount's first team under a card id derived from the request key, with its labels, found on the team or the workspace or created on the team, and assigned to the API key's own user unless the request says not to: a card already filed for the key is returned as it is, so a repeated ask or a retried send files once.
  * @param context The key, the fetcher and the mount's teams.
- * @param card The key, title and text.
+ * @param card The key, title, text, labels and assignment.
  * @param signal Cancels the calls.
  * @returns The card's short key and link, or the failure; a mount with no team, or a team Linear does not have, is `error_linear_team_unknown`.
  */
@@ -73,27 +158,68 @@ export async function fileCard(
 ): Promise<Result<FiledCard, ProviderError>> {
   const id = recordId(`card:${card.key}`);
   const team = context.options?.teams?.[0] ?? '';
-  const variables = { id, team };
+  const names = card.labels ?? [];
+  const variables = { id, team, names };
   const read = { query: filingQuery, variables, operation: 'issue.file', read: true };
   const found = await sendFiling(context, { ...read, schema: Filing }, signal);
   if (!found.ok) return found;
   const filed = found.value.issues.nodes[0];
   if (filed !== undefined) return ok({ key: filed.identifier, url: filed.url });
-  const teamId = found.value.teams.nodes[0]?.id;
-  if (teamId === undefined) {
+  const teamFound = found.value.teams.nodes[0];
+  if (teamFound === undefined) {
     const missing = problem(errors, 'error_linear_team_unknown', { team: JSON.stringify(team) });
     return err(notSent(missing, { operation: 'issue.create', target: undefined, read: false }));
   }
+  const known = [...teamFound.labels.nodes, ...found.value.issueLabels.nodes];
+  const labels = await labelIds(context, { team: teamFound.id, known }, names, signal);
+  if (!labels.ok) return labels;
   const input = {
     id,
-    teamId,
+    teamId: teamFound.id,
     title: card.title,
     description: card.body,
-    assigneeId: found.value.viewer.id,
+    ...(names.length > 0 ? { labelIds: labels.value } : {}),
+    ...(card.assign === false ? {} : { assigneeId: found.value.viewer.id }),
   };
   const create = { query: createMutation, variables: { input }, operation: 'issue.create' };
   const created = await sendFiling(context, { ...create, read: false, schema: Created }, signal);
   if (!created.ok) return created;
   const issue = created.value.issueCreate.issue;
   return ok({ key: issue.identifier, url: issue.url });
+}
+
+/**
+ * Lists one page of the cards that wear a label and are not completed or canceled, in the query's team when it names one.
+ * @param context The key and the fetcher.
+ * @param query The label, the team, the cursor and the page size, at most 50.
+ * @param signal Cancels the call.
+ * @returns The page, or the failure.
+ */
+export async function listIncidents(
+  context: LinearTrackerContext,
+  query: CardQuery,
+  signal: AbortSignal,
+): Promise<Result<CardPage, ProviderError>> {
+  const filter = {
+    labels: { name: { eq: query.label } },
+    state: { type: { nin: ['completed', 'canceled'] } },
+    ...(query.team === undefined ? {} : { team: { key: { eq: query.team } } }),
+  };
+  const first = Math.max(1, Math.min(query.limit, pageLimit));
+  const variables = { filter, first, after: query.cursor };
+  const list = { query: incidentsQuery, variables, operation: 'issues.incidents' };
+  const page = await sendFiling(
+    context,
+    { ...list, target: query.label, read: true, schema: Incidents },
+    signal,
+  );
+  if (!page.ok) return page;
+  const { nodes, pageInfo } = page.value.issues;
+  const cards = nodes.map((node) => ({
+    id: upstreamId.parse(node.id),
+    url: node.url,
+    title: node.title,
+    body: node.description ?? '',
+  }));
+  return ok({ cards, next: pageInfo.hasNextPage ? pageInfo.endCursor : null });
 }
