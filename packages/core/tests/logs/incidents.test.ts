@@ -119,6 +119,40 @@ describe('incidentFeeder', () => {
     );
   });
 
+  test('says where and on which build an incident was last seen, from its newest line', async () => {
+    const older = 'a'.repeat(40);
+    const newer = 'b'.repeat(40);
+    const lines = [
+      { ...line('boom 1', '2026-11-28T05:00:02.000Z'), environment: 'staging', commit: older },
+      { ...line('boom 2', '2026-11-28T05:00:00.000Z'), environment: 'canary', commit: older },
+      { ...line('boom 3', '2026-11-28T05:00:03.000Z'), environment: 'production', commit: newer },
+    ];
+    const { feeder } = feederOf([page(lines)]);
+    const read = await feeder.poll(null, signal);
+    if (!read.ok) throw new Error(read.error.code);
+    const [item] = read.value.items;
+    expect(item?.seenAt).toBe('2026-11-28T05:00:03.000Z');
+    expect(item?.environment).toBe('production');
+    expect(item?.seenCommit).toBe(newer);
+  });
+
+  test('leaves out where and on which build when the newest line does not say', async () => {
+    const lines = [
+      {
+        ...line('boom 1', '2026-11-28T05:00:00.000Z'),
+        environment: 'production',
+        commit: 'a'.repeat(40),
+      },
+      line('boom 2', '2026-11-28T05:00:01.000Z'),
+    ];
+    const { feeder } = feederOf([page(lines)]);
+    const read = await feeder.poll(null, signal);
+    if (!read.ok) throw new Error(read.error.code);
+    const [item] = read.value.items;
+    expect(item?.environment).toBeUndefined();
+    expect(item?.seenCommit).toBeUndefined();
+  });
+
   test('names the kind of an open incident as its fingerprint and when it was last seen, the same kind again after the quiet window', async () => {
     const { feeder } = feederOf([page(storm(3)), page(storm(1, '2026-11-28T06:30:00.000Z'))]);
     const first = await feeder.poll(null, signal);
