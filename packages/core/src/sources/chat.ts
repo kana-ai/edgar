@@ -72,3 +72,34 @@ export interface Channel {
     signal: AbortSignal,
   ) => Promise<Result<void, ProviderError>>;
 }
+
+const askedPrefix = 'Asked in chat by ';
+
+const address = '[^\\s@()[\\]]+@[^\\s@()[\\]]+';
+
+const askedPattern = new RegExp(
+  `^${askedPrefix}(?:(${address})|\\[(${address})\\]\\(mailto:(${address})\\))\\.$`,
+);
+
+/**
+ * The line Edgar ends a card it files from a chat ask with, naming who asked.
+ * @param email The address of whoever asked.
+ * @returns The line.
+ */
+export function askedLine(email: string): string {
+  return `${askedPrefix}${email}.`;
+}
+
+/**
+ * Reads who asked from the last line of a card Edgar filed from a chat ask, as askedLine wrote it or as a tracker turned it into a mail link; a feeder trusts it only on a card Edgar's own account created, since anyone may write the same words on their own card.
+ * @param body The card's text.
+ * @returns The address of whoever asked, or undefined when the last line is not one Edgar wrote.
+ */
+export function askedBy(body: string): string | undefined {
+  const last = body.trimEnd().split('\n').at(-1)?.trim() ?? '';
+  const match = askedPattern.exec(last);
+  if (match === null) return undefined;
+  const [, plain, shown, linked] = match;
+  if (plain !== undefined) return plain;
+  return shown === linked ? shown : undefined;
+}
