@@ -48,6 +48,7 @@ interface EngineSetup {
   readonly database?: Database;
   readonly workflows?: readonly Workflow[];
   readonly slots?: number;
+  readonly room?: () => boolean;
 }
 
 /**
@@ -68,6 +69,7 @@ async function engine(controller: AbortController, setup: EngineSetup = {}): Pro
     signal: controller.signal,
     log: () => undefined,
     retention: async () => ok('forever'),
+    ...(setup.room === undefined ? {} : { room: setup.room }),
   });
   if (!started.ok) throw new Error('the engine did not start', { cause: started.error });
   return started.value;
@@ -269,6 +271,24 @@ describe('startEngine', () => {
     expect(events.map((event) => event.type)).toContain('run_woken');
     expect(events.at(-1)?.type).toBe('run_succeeded');
     expect(worker.stopped_at).not.toBeNull();
+  });
+
+  test('claims no run while the worker has no room, and claims it once it has', async () => {
+    const room = { now: false };
+    const controller = new AbortController();
+    const running = await engine(controller, { room: () => room.now });
+    const run = await demo(0);
+    await Bun.sleep(1_500);
+    const waited = await statusOf(run);
+    room.now = true;
+    const status = await until(
+      () => statusOf(run),
+      (value) => value === 'succeeded',
+      15_000,
+    );
+    controller.abort();
+    await running.stopped;
+    expect([waited, status]).toEqual(['pending', 'succeeded']);
   });
 
   test('leaves exactly one marker when a holder lapses between the effect and its settle', async () => {

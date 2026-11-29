@@ -78,6 +78,7 @@ import {
   watchLoop,
   type Sources,
 } from './feeds';
+import { workerFloor, type DiskFloor } from './disk';
 import type { Logger } from './logger';
 import { askSubscriber, deliverAsk, type AskDelivery } from './asks';
 import { openSocket, repliesWarning, startReplies, type ReplyState } from './replies';
@@ -440,16 +441,17 @@ function silencingOf(sources: Sources): ReadonlyMap<string, Feeder> {
 }
 
 /**
- * Reports the engine's health from the passes that have not succeeded lately, and warns, never fails, while its Slack listener is stopped, so an outage of Slack never fails a deploy's health check.
+ * Reports the engine's health from the passes that have not succeeded lately, and warns, never fails, while the worker is low on disk or its Slack listener is stopped, so neither fails a deploy's health check.
  * @param engine The running engine.
  * @param replies The Slack listener's state.
+ * @param disk The worker's disk floor.
  * @returns The engine check.
  */
-function engineCheck(engine: Pick<Engine, 'lagging'>, replies: ReplyState): Check {
+function engineCheck(engine: Pick<Engine, 'lagging'>, replies: ReplyState, disk: DiskFloor): Check {
   const lagging = engine.lagging();
   if (lagging.length > 0)
     return { name: 'engine', status: 'fail', detail: `lagging: ${lagging.join(', ')}` };
-  const warning = repliesWarning(replies);
+  const warning = disk.warning() ?? repliesWarning(replies);
   return warning === undefined
     ? { name: 'engine', status: 'pass', detail: 'every pass succeeded lately' }
     : { name: 'engine', status: 'warn', detail: warning };
@@ -471,6 +473,7 @@ interface RunOptions {
   readonly routes: ReadonlyMap<string, MountRouting>;
   readonly chatAnswerUsd: number | undefined;
   readonly environments: RunEnvironments;
+  readonly disk: DiskFloor;
 }
 
 /**
@@ -500,6 +503,7 @@ async function run(
     log: logger.log,
     retention: () => retentionOf(root),
     cap,
+    room: options.disk.room,
     ...(agents === undefined ? {} : { agents }),
   });
   if (!engine.ok) return err([engine.error]);
@@ -520,7 +524,7 @@ async function run(
   const windowing = windowLoop(database, options.projects, { ...feeds, ...sources }, logger);
   const heartbeat = startHeartbeat(database, engine.value, { logger, fatal: context.fatal });
   return ok({
-    check: () => engineCheck(engine.value, slack.state),
+    check: () => engineCheck(engine.value, slack.state, options.disk),
     stop: async () => {
       clearInterval(heartbeat);
       await announce(database, { state: 'stopped', release, summary: stopText(release) }, context);
@@ -686,6 +690,7 @@ async function launch(
       chatAnswerUsd: workspace.file.limits.chat_answer_usd,
       environments: prepared.value.environments,
       projects: workspace.projects,
+      disk: workerFloor(input, context),
     },
     context,
   );
