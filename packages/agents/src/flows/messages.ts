@@ -292,10 +292,13 @@ export type NoticeItem = Pick<RunInput['item'], 'upstreamId' | 'key' | 'url' | '
 /**
  * The question a change the verifier held parks with, before any branch or pull request.
  * @param riskReason The verifier's reason for the risk.
+ * @param question The question the verifier wrote for a person, when it held the change itself.
  * @returns The question, with where to answer.
  */
-export function holdQuestion(riskReason: string): string {
-  return `Before opening a pull request, I found a risk a person should judge. ${sentence(clip(riskReason, 160))} Should I open the pull request anyway, or stop? ${answerWhere}`;
+export function holdQuestion(riskReason: string, question?: string): string {
+  const asked =
+    question === undefined ? '' : ` ${sentence(clip(question, 240)).replace(/[.!]$/, '?')}`;
+  return `Before opening a pull request, I found a risk a person should judge. ${sentence(clip(riskReason, 160))}${asked} Should I open the pull request anyway, or stop? ${answerWhere}`;
 }
 
 /** The question a change waits on when its project asks a person to approve before Edgar pushes a branch or opens a pull request. */
