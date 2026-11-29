@@ -3,7 +3,7 @@ import type { DeployHeard, DeployWatch, LocalContext } from '@edgar/engine';
 import type { z } from 'zod';
 import { liveText, overdueText } from './messages';
 import type { CardPorts } from './ports';
-import { carried, comment } from './steps';
+import { carried, comment, moved } from './steps';
 import { Drafted, PullClosed } from './state';
 
 const dayMilliseconds = 86_400_000;
@@ -35,7 +35,7 @@ export function deployWatchOf(
 }
 
 /**
- * Tells the card what the deploy wait heard: the fix runs on every fleet, or it still does not after the wait, which asks the team to check; either way the merged pull request goes on to the last step, so the run succeeds.
+ * Tells the card what the deploy wait heard: the fix runs on every fleet, which moves the card to done, or it still does not after the wait, which asks the team to check and leaves the card in testing; either way the merged pull request goes on to the last step, so the run succeeds.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param heard What the deploy wait heard.
@@ -56,5 +56,6 @@ export async function deployed(
       ? liveText(heard.environment, heard.fleets)
       : overdueText(heard.environment, days);
   await comment(ports, context, state.value, heard.outcome, text);
+  if (heard.outcome === 'live') await moved(ports, context, state.value, 'done');
   return ok(closed.value);
 }

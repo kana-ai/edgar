@@ -51,6 +51,42 @@ describe('feeders in a project file', () => {
     expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({ ok: false });
   });
 
+  test('keep the tracker states a feeder moves its cards to, by stage', () => {
+    const text = `${project}[[feeders]]\nmount = "cards"\nworkflow = "card.to-pr"\nstatuses = { working = "In Progress", review = "In Review", waiting = "Waiting/Blocked", testing = "In Testing", done = "Done" }\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({
+      ok: true,
+      value: {
+        feeders: [
+          {
+            statuses: {
+              working: 'In Progress',
+              review: 'In Review',
+              waiting: 'Waiting/Blocked',
+              testing: 'In Testing',
+              done: 'Done',
+            },
+          },
+        ],
+      },
+    });
+  });
+
+  test('refuse statuses with an unknown stage', () => {
+    const text = `${project}[[feeders]]\nmount = "cards"\nworkflow = "card.to-pr"\nstatuses = { shipped = "Done" }\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({ ok: false });
+  });
+
+  test.each([
+    ['an empty state name', 'statuses = { working = " " }'],
+    ['a state name that is not text', 'statuses = { working = 1 }'],
+  ])('refuse statuses with %s', (_case, line) => {
+    const text = `${project}[[feeders]]\nmount = "cards"\nworkflow = "card.to-pr"\n${line}\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_invalid_value' }],
+    });
+  });
+
   test('read a project with no feeders as an empty list', () => {
     expect(parseTomlFile('projects/qa/edgar.toml', project, ProjectFile)).toMatchObject({
       ok: true,

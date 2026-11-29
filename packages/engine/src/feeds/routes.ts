@@ -1,5 +1,8 @@
-import { defaultLabel, projectLabel } from '@edgar/core';
+import { defaultLabel, projectId, projectLabel, type ProjectId } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
+import { sql } from 'kysely';
+import { z } from 'zod';
+import { feedSettings, type FeedSettings } from './sync';
 
 /** How a feeder mount that several projects share hands each item to one project: the projects that feed from it, in workspace order, each with the names it answers to, and the default project. */
 export interface Routing {
@@ -16,6 +19,24 @@ export interface Route {
 
 /** An item of a shared mount the log should name: one that routed nowhere, or whose labels named two projects. */
 export type RouteNote = Route & { readonly item: string };
+
+/** What a project runs an item of its mount with: its project, its feed's name and settings, and when that feed was made. */
+export interface ProjectFeed {
+  readonly project_id: ProjectId;
+  readonly name: string;
+  readonly slug: string;
+  readonly settings: FeedSettings;
+  readonly created_at: Date;
+}
+
+/** A project's feed row as the shared poll reads it. */
+const projectFeed = z.strictObject({
+  project_id: projectId,
+  name: z.string(),
+  slug: z.string(),
+  settings: feedSettings,
+  created_at: z.date(),
+});
 
 /** The part of an item routing reads. */
 interface Routable {
@@ -149,4 +170,45 @@ export async function ownerOf(
     .orderBy('runs.created_at')
     .executeTakeFirst();
   return row?.slug;
+}
+
+/**
+ * The feed each project of a mount runs its items with, by project slug in routing order: the polled feed for its own project, and for each other project that reads the mount, its oldest active feed on it for a workflow this release runs. Only the lead project polls a shared mount, so its feed stores each item once and these feeds decide the rest.
+ * @param open The page's transaction.
+ * @param feed The polled feed.
+ * @param routing The mount's routing, or undefined when one project reads it.
+ * @param workflows The workflows this release runs.
+ * @returns The feeds by project slug.
+ */
+export async function feedsOf(
+  open: DatabaseTransaction,
+  feed: ProjectFeed & { readonly extension: string },
+  routing: Routing | undefined,
+  workflows: readonly string[],
+): Promise<ReadonlyMap<string, ProjectFeed>> {
+  const others = (routing?.projects ?? []).map((project) => project.name);
+  const rows = others.some((name) => name !== feed.slug)
+    ? await open
+        .selectFrom('feeds')
+        .innerJoin('projects', 'projects.id', 'feeds.project_id')
+        .select(['feeds.project_id', 'feeds.name', 'feeds.settings', 'feeds.created_at'])
+        .select('projects.slug')
+        .where('feeds.extension', '=', feed.extension)
+        .where('projects.slug', 'in', others)
+        .where('feeds.archived_at', 'is', null)
+        .where('projects.archived_at', 'is', null)
+        .where('feeds.status', '=', 'active')
+        .where(sql<boolean>`feeds.settings->>'workflow' = ANY(${workflows}::text[])`)
+        .orderBy('feeds.created_at', 'desc')
+        .execute()
+    : [];
+  const found = new Map<string, ProjectFeed>(rows.map((row) => [row.slug, projectFeed.parse(row)]));
+  found.set(feed.slug, feed);
+  const order = routing === undefined ? [feed.slug] : others;
+  return new Map(
+    order.flatMap((slug): [string, ProjectFeed][] => {
+      const each = found.get(slug);
+      return each === undefined ? [] : [[slug, each]];
+    }),
+  );
 }

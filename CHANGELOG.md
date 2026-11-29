@@ -8,11 +8,14 @@ No release has been published yet. This is what exists in the code today.
 
 ### Fixed
 
+- A feeder mount several projects share is read once per interval and each item is stored once, by the lead project's feed, then routed to one project, instead of being polled and stored by every project. A vendor that keeps one live token per application, such as Vanta, no longer refuses the extra sign-ins.
 - Retrying a run from a stage it first entered by a jump (for example a run a person stopped, whose last stage holds only its end step) is refused with `error_run_stage_unreached`, instead of starting a run that fails at once because the stage's first step gets the wrong input.
 - A feeder whose saved position it cannot read, such as a Dependabot alerts feed that inherited the position of an earlier issues feed of the same name, starts the feed over as a new feed does, instead of failing every poll with a `position_invalid` problem.
 
 ### Added
 
+- A project file can name its `[releases]`: the extension mount, service and environment its merged fixes run in. A merged card then waits until every fleet of that environment runs a build that holds the merge commit, comments that the fix is live and moves the card to `done`. After `wait_days` without that, it asks the team to check the deploy. Extensions gain a `releases` capability for this, and a forge can answer whether a build holds a commit.
+- A project's `[[feeders]]` entry can set `statuses`, the tracker states a team run moves its card to as it works: `working` when triage decides to work and when the run goes on after a person answered, `review` when the pull request is ready, `waiting` while a person is asked, and `testing` after the merge. `done` once the merged fix runs, for a project with `[releases]`. The `linear` tracker reads the card's state first and only moves it forward: it never moves a card a person completed or canceled, or one already in a later column. Without `statuses`, EDGAR only comments on the mounts it feeds from, as before.
 - `edgar`, the command line: `init`, `doctor`, `run demo`, `events`, `guard`, `inspect tools`, and one command per API route (runs, answers, approvals, members, configuration, memories).
 - `edgard`, the server, with the roles `serve` (HTTP API, `/mcp`, `/health`, an optional Unix socket) and `work` (the engine), or both in one process.
 - A durable engine on Postgres: recorded steps, retries, crash recovery that parks a run after repeated crashes, an outbox for outside writes, owed writes back to trackers, and retention.

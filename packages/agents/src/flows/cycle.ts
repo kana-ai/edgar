@@ -22,7 +22,7 @@ import { deployWatchOf } from './deploy';
 import { ciStoppedText, closedText, openedText, pullLink, pullsReady } from './messages';
 import type { CardPorts } from './ports';
 import { forgeOf } from './push';
-import { carried, comment, current, halted, teamOnly } from './steps';
+import { carried, comment, current, halted, moved, teamOnly } from './steps';
 import { Drafted, later, stop, type Halt, type PullClosed } from './state';
 
 type DraftedState = z.infer<typeof Drafted>;
@@ -243,7 +243,7 @@ function watchOf(state: DraftedState): z.infer<typeof PullWatch> {
 }
 
 /**
- * After the ready step: a pull request CI stopped tells the card why and ends the run; a ready one queues the Slack notice and gives the merge wait its watch.
+ * After the ready step: a pull request CI stopped tells the card why and ends the run; a ready one moves the card to review, queues the Slack notice and gives the merge wait its watch.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or notice joins.
  * @param state The drafted state after the ready step.
@@ -269,12 +269,13 @@ export async function watched(
     url: state.pull.url,
     title: pullTitle(state.plan),
   };
+  await moved(ports, context, state, 'review');
   await ports.notify(context, pullsReady(state.input, state.plan, pull), 'pulls_ready');
   return ok(watchOf(state));
 }
 
 /**
- * Tells the card the forge's word: merged, which waits for the fix to run when the project names its releases and the forge named the merge commit, or else goes to the last step; or closed without a merge, which hands the problem to the last step; shortcut: a merge moves no card status to done, since the status slot's value is tracker-specific (GitHub open or closed, Linear a state name), add it once the project names its tracker's done state.
+ * Tells the card the forge's word: merged, which moves the card to testing and waits for the fix to run when the project names its releases and the forge named the merge commit, or else goes to the last step; or closed without a merge, which hands the problem to the last step.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param closed What the merge wait received.
@@ -298,6 +299,7 @@ export async function merged(
     return ok(
       new Jump('ended', { halt: problem(errors, 'error_pull_closed', { number: closed.number }) }),
     );
+  await moved(ports, context, state.value, 'testing');
   return ok(deployWatchOf(ports, state.value, closed) ?? new Jump('ended', closed));
 }
 

@@ -15,7 +15,7 @@ import type { Workflow } from '../steps/define';
 import { createRun, type NewRun } from '../store/runs';
 import { sendSignal } from '../store/signals';
 import { pullSignal } from './pulls';
-import { leadOf, ownerOf, type Routing } from './routes';
+import { leadOf, ownerOf, type ProjectFeed, type Routing } from './routes';
 import type { FeedSettings } from './sync';
 import { commentIntake, type TrustRules } from './trust';
 
@@ -341,9 +341,10 @@ function baseRun(feed: CommentFeed, options: CommentOptions) {
   } as const;
 }
 
-/** The comments of one page that revise one run, the feed items that hold them, and the outcome slot of the newest. */
+/** The comments of one page that revise one run, the feed of the run's project, the feed items that hold them, and the outcome slot of the newest. */
 interface Revision {
   readonly parent: Revisable;
+  readonly feed: CommentFeed;
   readonly comments: FeedComment[];
   readonly items: string[];
   slot: number;
@@ -352,17 +353,16 @@ interface Revision {
 /**
  * The revise run a page's comments on one run start: one run keyed on the newest comment's id, whose text lists every comment of the page in order.
  * @param workflow The revise workflow.
- * @param feed The comments' feed.
- * @param revision The run revised and its comments.
+ * @param revision The run revised, its project's feed and its comments.
  * @param options The release, budget and deadline.
  * @returns The new run, or undefined for a revision with no comment.
  */
 function reviseRun(
   workflow: Workflow,
-  feed: CommentFeed,
   revision: Revision,
   options: CommentOptions,
 ): NewRun | undefined {
+  const { feed } = revision;
   const ordered = [...revision.comments].sort(
     (left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt),
   );
@@ -473,11 +473,12 @@ async function link(
 }
 
 /**
- * Stores a page's comments once per comment id, then acts on those written after the feed was created, each run keyed on a comment id: a team member's comment on a run waiting on a person answers its question; the page's team comments on a run ready to merge or parked after its draft start one revise run keyed on the newest of them, listing them all; otherwise a comment that mentions Edgar starts an answer run; a team member's request to take a card adopts it. On a mount several projects share, a comment acts in one project only. Edgar's own comments and old ones never act, and an outside author never revises or adopts.
+ * Stores a page's comments once per comment id under the polled feed, then acts on each in every project that reads the mount, with that project's feed, as long as it was written after that feed was created, each run keyed on a comment id: a team member's comment on a run waiting on a person answers its question; the page's team comments on a run ready to merge or parked after its draft start one revise run keyed on the newest of them, listing them all; otherwise a comment that mentions Edgar starts an answer run; a team member's request to take a card adopts it. On a mount several projects share, a comment acts in one project only. Edgar's own comments and old ones never act, and an outside author never revises or adopts.
  * @param open The page's transaction.
  * @param feed The comments' feed.
  * @param raws The comments as the feeder read them, oldest first.
  * @param options The workflows, trust rules, release, budget and deadline.
+ * @param feeds Each project's feed on the mount, by slug; the polled feed alone on a mount one project reads.
  * @returns One outcome per comment: skipped, stored (no run), started, or signalled (a waiting question took it).
  */
 export async function storeComments(
@@ -485,19 +486,21 @@ export async function storeComments(
   feed: CommentFeed,
   raws: readonly FeedComment[],
   options: CommentOptions,
+  feeds: ReadonlyMap<string, ProjectFeed>,
 ): Promise<('skipped' | 'stored' | 'started' | 'signalled')[]> {
   const outcomes: ('skipped' | 'stored' | 'started' | 'signalled')[] = [];
   const revisions = new Map<string, Revision>();
+  const speakers = [...feeds.values()].map((found) => ({ ...feed, ...found }));
   for (const raw of raws) {
     const kept = await keep(open, feed, raw, options);
-    if (kept === undefined) outcomes.push('skipped');
-    else if (!(Date.parse(kept.comment.createdAt) > feed.created_at.getTime()))
-      outcomes.push('stored');
-    else outcomes.push(await act(open, feed, kept, { revisions, slot: outcomes.length }, options));
+    const page = { revisions, slot: outcomes.length };
+    outcomes.push(
+      kept === undefined ? 'skipped' : await actEach(open, speakers, kept, page, options),
+    );
   }
   const workflow = workflowOf(options, reviseWorkflow);
   for (const revision of revisions.values()) {
-    const run = workflow === undefined ? undefined : reviseRun(workflow, feed, revision, options);
+    const run = workflow === undefined ? undefined : reviseRun(workflow, revision, options);
     if (run === undefined) continue;
     const created = await createRun(open, run);
     await link(open, revision.items, created.runId);
@@ -553,6 +556,34 @@ async function adopt(
 }
 
 /**
+ * Acts on one comment in each project that reads its mount, as that project's feed would: skipped where it was written before the feed was created, with the author's trust in that project; the comment's outcome is the first one other than stored.
+ * @param open The page's transaction.
+ * @param speakers Each project's feed on the mount, keeping the polled feed's row.
+ * @param kept The stored comment.
+ * @param page The page's revisions so far, by revised run, and this comment's outcome slot.
+ * @param options The workflows, trust rules, release, budget and deadline.
+ * @returns stored, started, or signalled.
+ */
+async function actEach(
+  open: DatabaseTransaction,
+  speakers: readonly CommentFeed[],
+  kept: Kept,
+  page: { readonly revisions: Map<string, Revision>; readonly slot: number },
+  options: CommentOptions,
+): Promise<'stored' | 'started' | 'signalled'> {
+  let outcome: 'stored' | 'started' | 'signalled' = 'stored';
+  for (const speaker of speakers) {
+    if (!(Date.parse(kept.comment.createdAt) > speaker.created_at.getTime())) continue;
+    const rules = { ...options.access, project: speaker.slug, kind: speaker.kind };
+    const trust = commentIntake(kept.comment, rules);
+    if (trust === 'dropped') continue;
+    const acted = await act(open, speaker, { ...kept, trust }, page, options);
+    if (outcome === 'stored') outcome = acted;
+  }
+  return outcome;
+}
+
+/**
  * Acts on one new comment: a request to take the card adopts it; a team member's comment answers the open question of the run it is about, or joins the page's revision of a revisable run; otherwise a comment that mentions Edgar starts an answer run.
  * @param open The page's transaction.
  * @param feed The comment's feed.
@@ -579,7 +610,13 @@ async function act(
   }
   const parent = trust === 'team' ? await revisableRun(open, feed, comment) : undefined;
   if (parent !== undefined && workflowOf(options, reviseWorkflow) !== undefined) {
-    const revision = page.revisions.get(parent.id) ?? { parent, comments: [], items: [], slot: 0 };
+    const revision = page.revisions.get(parent.id) ?? {
+      parent,
+      feed,
+      comments: [],
+      items: [],
+      slot: 0,
+    };
     revision.comments.push(comment);
     revision.items.push(item);
     revision.slot = page.slot;

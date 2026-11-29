@@ -11,7 +11,15 @@ import {
 import { z } from 'zod';
 import { badAnswer, notSent } from '../client/mapping';
 import { errors } from '../error';
-import { ask, labelNames, readBack, recordId, type Ask, type LinearTrackerContext } from './find';
+import {
+  ask,
+  labelNames,
+  readBack,
+  recordId,
+  statusMove,
+  type Ask,
+  type LinearTrackerContext,
+} from './find';
 
 type Written = Result<{ readonly remoteId: string }, ProviderError>;
 
@@ -30,7 +38,10 @@ const updateMutation = `mutation Update($id: String!, $input: IssueUpdateInput!)
 }`;
 
 const statesQuery = `query States($id: String!, $name: String!) {
-  issue(id: $id) { team { states(first: 2, filter: { name: { eqIgnoreCase: $name } }) { nodes { id } } } }
+  issue(id: $id) {
+    state { name type }
+    team { states(first: 2, filter: { name: { eqIgnoreCase: $name } }) { nodes { id } } }
+  }
 }`;
 
 const labelsQuery = `query Labels($id: String!, $names: [String!]!) {
@@ -58,7 +69,15 @@ const Viewer = z.object({ viewer: z.object({ id: z.string().min(1).max(100) }) }
 
 const Nodes = z.object({ nodes: z.array(z.object({ id: z.string().max(100) })).max(2) });
 
-const States = z.object({ issue: z.object({ team: z.object({ states: Nodes }) }) });
+const States = z.object({
+  issue: z.object({
+    state: z.object({ name: z.string().max(200), type: z.string().max(50) }),
+    team: z.object({ states: Nodes }),
+  }),
+});
+
+/** The state types of a card a person finished or dropped, which Edgar never moves. */
+const settled: ReadonlySet<string> = new Set(['completed', 'canceled']);
 
 const Named = z.object({
   nodes: z.array(z.object({ id: z.string().max(100), name: z.string().max(200) })).max(100),
@@ -170,9 +189,9 @@ async function update(
 }
 
 /**
- * Moves the card to the team's state with the desired name.
+ * Moves the card forward to the team's state with the desired name, after reading where it is: a card a person completed or canceled, already in that state, or in a state ahead of it stays where it is, and the write succeeds without a change.
  * @param context The key and the fetcher.
- * @param write The owed write; `desired` is the state name.
+ * @param write The owed write; `desired` is the state name, or a JSON object of `state` and the `ahead` names.
  * @param signal Cancels the call.
  * @returns The card id, or the failure; an unknown name is `error_linear_state_unknown`.
  */
@@ -181,7 +200,8 @@ async function setStatus(
   write: OwedWrite,
   signal: AbortSignal,
 ): Promise<Written> {
-  const variables = { id: write.target, name: write.desired };
+  const move = statusMove(write);
+  const variables = { id: write.target, name: move.state };
   const found = await send(
     context,
     write,
@@ -189,11 +209,16 @@ async function setStatus(
     signal,
   );
   if (!found.ok) return found;
-  const state = found.value.issue.team.states.nodes[0];
+  const { state: now, team } = found.value.issue;
+  const kept = [move.state, ...move.ahead].some(
+    (name) => name.toLowerCase() === now.name.toLowerCase(),
+  );
+  if (settled.has(now.type) || kept) return ok({ remoteId: write.target });
+  const state = team.states.nodes[0];
   if (state !== undefined) return update(context, write, { stateId: state.id }, signal);
   const missing = problem(errors, 'error_linear_state_unknown', {
     target: write.target,
-    state: write.desired,
+    state: move.state,
   });
   return err(notSent(missing, { operation: 'issue.update', target: write.target, read: false }));
 }

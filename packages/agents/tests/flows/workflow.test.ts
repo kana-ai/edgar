@@ -152,6 +152,7 @@ describe('cardToPr', () => {
     ).toEqual([
       'owe:reaction:seen',
       'agent:triage',
+      'owe:status',
       'agent:plan',
       `slot:${base}`,
       'agent:implement',
@@ -167,7 +168,9 @@ describe('cardToPr', () => {
       'forge:openDraft',
       'owe:comment:opened',
       'forge:ready',
+      'owe:status',
       'owe:comment:merged',
+      'owe:status',
     ]);
     expect(state.commits[0]?.expectedHead).toBe(base);
     expect(state.commits[0]?.branch).toBe(`edgar/${run}`);
@@ -369,10 +372,11 @@ describe('cardToPr', () => {
         'triaged',
         'plan',
       ]);
-      expect(state.log.slice(0, 4)).toEqual([
+      expect(state.log.slice(0, 5)).toEqual([
         'owe:reaction:seen',
         'agent:triage',
         'agent:triage',
+        'owe:status',
         'agent:plan',
       ]);
       expect(state.asked).toEqual([]);
@@ -468,6 +472,7 @@ describe('cardToPr', () => {
       ),
     ).toBe(true);
     expect(state.log).toContain('forge:ready');
+    expect(moves(state)[0]).toBe('working');
   });
 
   test('stop on a parked triage question ends the run with nothing planned', async () => {
@@ -689,6 +694,86 @@ describe('push', () => {
   });
 });
 
+/**
+ * Lists the stages a run moved its card to.
+ * @param state The world.
+ * @returns Each status write's stage, in order.
+ */
+function moves(state: World): readonly string[] {
+  return state.owed.filter((write) => write.slot === 'status').map((write) => write.desired);
+}
+
+describe('card status', () => {
+  test('moves a team card to working, review when the pull request is ready, and testing on the merge, all on its source', async () => {
+    const state = world();
+    await drive(flow(state), state, team);
+    expect(moves(state)).toEqual(['working', 'review', 'testing']);
+    expect(state.toSource.filter((slot) => slot === 'status')).toHaveLength(3);
+  });
+
+  test('moves the card to waiting while a person is asked, and back to working when the run goes on', async () => {
+    const state = world();
+    state.replies.bounce = upheld;
+    state.effects.fix = [fixTo('tree-2', upheld), fixTo('tree-1', upheld)];
+    state.answers.push({ answer: 'one_more_round' }, { answer: 'ship' });
+    await drive(flow(state), state, team);
+    expect(moves(state)).toEqual([
+      'working',
+      'waiting',
+      'working',
+      'waiting',
+      'working',
+      'review',
+      'testing',
+    ]);
+  });
+
+  test('moves the card to done once its merged fix runs, and leaves it in testing when the deploy is overdue', async () => {
+    const live = world();
+    live.project = { ...live.project, releases };
+    live.closed = { ...live.closed, mergeCommit: mergedAs };
+    await drive(flow(live), live, team);
+    expect(moves(live)).toEqual(['working', 'review', 'testing', 'done']);
+    const overdue = world();
+    overdue.project = { ...overdue.project, releases };
+    overdue.closed = { ...overdue.closed, mergeCommit: mergedAs };
+    overdue.heard = { outcome: 'overdue', environment: 'production' };
+    await drive(flow(overdue), overdue, team);
+    expect(moves(overdue)).toEqual(['working', 'review', 'testing']);
+  });
+
+  test('moves no card for a pull request closed without a merge, nor after stop', async () => {
+    const closed = world();
+    closed.closed = { ...closed.closed, state: 'closed' };
+    await drive(flow(closed), closed, team);
+    expect(moves(closed)).toEqual(['working', 'review']);
+    const stopped = world();
+    stopped.verifyExit = { exitCode: 1, timedOut: false };
+    stopped.answers.push({ answer: 'stop' });
+    await drive(flow(stopped), stopped, team);
+    expect(moves(stopped)).toEqual(['working', 'waiting']);
+  });
+
+  test('moves a held change to waiting, and back to working when a person ships it', async () => {
+    const state = world();
+    state.replies.vet = JSON.stringify({
+      untested: [],
+      risk: 'high',
+      riskReason: 'No check drove the payment path',
+      verdict: 'hold',
+    });
+    state.answers.push({ answer: 'ship' });
+    await drive(flow(state), state, team);
+    expect(moves(state)).toEqual(['working', 'waiting', 'working', 'review', 'testing']);
+  });
+
+  test("never moves an outside author's card", async () => {
+    const state = world();
+    await drive(flow(state), state, { ...team, trust: 'outside' });
+    expect(moves(state)).toEqual([]);
+  });
+});
+
 describe('who may push', () => {
   test("an outside author's run answers read-only after the plan and never reaches a push step", async () => {
     const state = world();
@@ -819,7 +904,9 @@ describe('review loop', () => {
     expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(2);
     expect(state.owed.map((write) => write.slot)).toEqual([
       'reaction:seen',
+      'status',
       `comment:question:${run}:park:1`,
+      'status',
     ]);
     expect(state.log).not.toContain('forge:branch');
     const question = `My last fix brought the code back to an earlier version, and one review finding is still open. Should I try one more round, ship it as it is, or stop? ${answerWhere}`;
@@ -834,7 +921,7 @@ describe('review loop', () => {
         ],
       },
     ]);
-    expect(state.toSource).toEqual([`comment:question:${run}:park:1`]);
+    expect(state.toSource).toEqual(['status', `comment:question:${run}:park:1`, 'status']);
     expect(comments(state)).toEqual([
       [
         `comment:question:${run}:park:1`,
@@ -1056,7 +1143,9 @@ describe('implementer retry', () => {
     expect(state.log).not.toContain('agent:review');
     expect(state.owed.map((write) => write.slot)).toEqual([
       'reaction:seen',
+      'status',
       `comment:question:${run}:blocked:1`,
+      'status',
     ]);
     const question = `I hit the same problem twice in a row. These checks did not pass: unit (failed). Should I try one more round, or stop? ${answerWhere}`;
     expect(state.asked).toEqual([
@@ -1083,6 +1172,7 @@ describe('implementer retry', () => {
       'question:blocked',
       'question:blocked:2',
     ]);
+    expect(moves(again)).toEqual(['working', 'waiting', 'working', 'waiting']);
     expect(comments(again).map(([slot]) => slot)).toEqual([
       `comment:question:${run}:blocked:1`,
       `comment:question:${run}:blocked:2`,

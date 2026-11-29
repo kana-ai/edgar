@@ -8,7 +8,7 @@ import {
   type Problem,
   type Result,
 } from '@edgar/core';
-import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
+import { Jump, type CardStage, type LocalContext, type StepContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
 import { declinedText, planRejectedText } from './messages';
@@ -207,6 +207,32 @@ export async function comment(
     desired: text,
     queuedAt: ports.now(),
   });
+}
+
+/**
+ * Owes the move of a team run's card to a stage, on its feed's own mount, where the feed's `statuses` name the state; a feed that names none moves nothing, and an outside author's card, whose run never changes code, is never moved.
+ * shortcut: nothing moves a card to done yet; a deploy watch, not yet built, will call this with done.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the write joins.
+ * @param state Any state with the run input.
+ * @param stage The stage the card moves to.
+ * @returns Nothing.
+ */
+export async function moved(
+  ports: Pick<CardPorts, 'owe' | 'now'>,
+  context: LocalContext,
+  state: { readonly input: RunInput },
+  stage: CardStage,
+): Promise<void> {
+  if (state.input.trust !== 'team') return;
+  const write = {
+    operationId: operationId(`${context.runId}:status:${stage}`, 0),
+    target: state.input.item.upstreamId,
+    slot: 'status',
+    desired: stage,
+    queuedAt: ports.now(),
+  } as const;
+  await ports.owe(context, write, 'source');
 }
 
 /**

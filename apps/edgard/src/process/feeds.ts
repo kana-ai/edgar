@@ -66,7 +66,7 @@ const idleMilliseconds = 5_000;
 const watchMilliseconds = 60_000;
 
 /**
- * The failure of a status or labels write to a mount Edgar feeds from: that tracker's board belongs to the team, so Edgar never moves or relabels its cards.
+ * The failure of a status or labels write to a mount Edgar feeds from: that tracker's board belongs to the team, so Edgar never relabels its cards, and moves them only when their feeder sets `statuses`.
  * @param write The refused write.
  * @returns A permanent, unsent failure naming its mount and slot.
  */
@@ -90,21 +90,25 @@ function conversational(write: OwedWrite): boolean {
 }
 
 /**
- * Routes an owed write to the private tracker of its mount; on a mount Edgar feeds from, only comments, the seen reaction and the assignee go to its tracker and every other write is refused; any other write goes to the built-in target.
+ * Routes an owed write to the private tracker of its mount; on a mount Edgar feeds from, only comments, the seen reaction, the assignee and, on a mount whose feeder sets `statuses`, the status go to its tracker and every other write is refused; any other write goes to the built-in target.
+ * shortcut: the status gate is per mount, and the owe port owes a status only for a run whose own feeder sets `statuses`; gate per feeder here too if another path ever owes a status to a feeder mount.
  * @param trackers The private trackers by mount id.
  * @param conversations The trackers of the mounts Edgar feeds from, by mount id.
+ * @param moves The mounts Edgar feeds from whose feeder lets Edgar move its cards.
  * @returns The owed-write target the engine drains through.
  */
 export function owedTarget(
   trackers: ReadonlyMap<string, Tracker>,
   conversations: ReadonlyMap<string, Tracker> = new Map(),
+  moves: ReadonlySet<string> = new Set(),
 ): OwedTarget {
   const tracked = trackerTarget(trackers);
   const talked = trackerTarget(conversations);
   const pick = (write: OwedWrite): OwedTarget | undefined => {
     if (trackers.has(write.extension)) return tracked;
     if (!conversations.has(write.extension)) return builtInOwedTarget;
-    return conversational(write) ? talked : undefined;
+    const moved = write.slot === 'status' && moves.has(write.extension);
+    return conversational(write) || moved ? talked : undefined;
   };
   return {
     find: async (write, signal) => pick(write)?.find(write, signal) ?? err(teamOwned(write)),
@@ -185,7 +189,28 @@ function releasesOf(
 }
 
 /**
- * Builds the feeders the projects read from and the trackers they write back to; every mount a feeder reads gets its tracker for comments and the seen reaction on the run's own item, so a question or a reply lands where the person can answer; a tracker that is also some feeder's mount is a team tracker, listed as refused, whose status and labels Edgar never writes; "none" writes nowhere.
+ * Sorts the mounts the projects' feeders name: the mounts they read, the trackers they name, the mounts whose cards a feeder moves, and the named trackers refused as team trackers, read by a feeder that moves no card there.
+ * @param projects The workspace's projects.
+ * @returns The four sets of mount ids.
+ */
+function feederMounts(projects: readonly Project[]): {
+  readonly read: ReadonlySet<string>;
+  readonly named: ReadonlySet<string>;
+  readonly moves: ReadonlySet<string>;
+  readonly refused: readonly string[];
+} {
+  const entries = projects.flatMap((project) => project.file.feeders);
+  const read = new Set(entries.map((entry) => entry.mount));
+  const named = new Set(entries.map((entry) => entry.tracker).filter((mount) => mount !== 'none'));
+  const moves = new Set(
+    entries.filter((entry) => entry.statuses !== undefined).map((entry) => entry.mount),
+  );
+  const refused = [...named].filter((mount) => read.has(mount) && !moves.has(mount));
+  return { read, named, moves, refused };
+}
+
+/**
+ * Builds the feeders the projects read from and the trackers they write back to; every mount a feeder reads gets its tracker for comments and the seen reaction on the run's own item, so a question or a reply lands where the person can answer, and the card's status when its feeder sets `statuses`; a tracker that is also some feeder's mount, and that no feeder lets Edgar move, is a team tracker, listed as refused, whose status and labels Edgar never writes; "none" writes nowhere.
  * shortcut: the first mount with a notifier posts every notice; route notices by project when a workspace mounts two.
  * shortcut: one channel per workspace, the first mount that offers one, heard only when SLACK_APP_TOKEN is set, like the notifier; route replies by mount when a workspace mounts two.
  * @param mounts The mounted extensions.
@@ -198,10 +223,7 @@ export function sourcesOf(
   context: MountContext,
   projects: readonly Project[],
 ): Result<Sources, Problems> {
-  const entries = projects.flatMap((project) => project.file.feeders);
-  const read = new Set(entries.map((entry) => entry.mount));
-  const named = new Set(entries.map((entry) => entry.tracker).filter((mount) => mount !== 'none'));
-  const refused = [...named].filter((mount) => read.has(mount));
+  const { read, named, moves, refused } = feederMounts(projects);
   const problems: Problem[] = [];
   const feeders = new Map<string, { readonly feeder: Feeder; readonly kind: string }>();
   const trackers = new Map<string, Tracker>();
@@ -238,7 +260,7 @@ export function sourcesOf(
     feeders,
     forges,
     releases: releases.value,
-    owed: owedTarget(trackers, conversations),
+    owed: owedTarget(trackers, conversations, moves),
     refused,
     notifier,
     channel,

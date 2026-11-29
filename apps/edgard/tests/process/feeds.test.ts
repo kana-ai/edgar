@@ -75,7 +75,7 @@ const context: MountContext = {
  * @param feeders The `[[feeders]]` entries, as written.
  * @returns The loaded project.
  */
-function projectWith(feeders: readonly Record<string, string>[]): Project {
+function projectWith(feeders: readonly Record<string, unknown>[]): Project {
   const file = ProjectFile.parse({
     project: { name: 'qa' },
     repositories: [{ url: 'https://example.com/qa' }],
@@ -157,6 +157,31 @@ describe('sourcesOf', () => {
     );
     expect(await sources.value.owed.write(owed('cards', 'status'), signal)).toMatchObject(denied);
     expect(await sources.value.owed.write(owed('cards', 'labels'), signal)).toMatchObject(denied);
+    expect(calls).toEqual(['write cards', 'find cards']);
+  });
+
+  test('lets a feeder that sets statuses move its own cards, never relabel them, and keeps every other feeder mount comments only', async () => {
+    const projects = [
+      projectWith([
+        {
+          mount: 'cards',
+          workflow: 'card.to-pr',
+          tracker: 'cards',
+          name: 'first',
+          statuses: { working: 'Doing' },
+        },
+        { mount: 'notes', workflow: 'card.to-pr', tracker: 'notes', name: 'second' },
+      ]),
+    ];
+    const sources = sourcesOf(mounts, context, projects);
+    if (!sources.ok) throw new Error('the sources did not build');
+    calls.length = 0;
+    const denied = { ok: false, error: { code: 'error_owed_team_tracker' } };
+    expect(sources.value.refused).toEqual(['notes']);
+    expect(await sources.value.owed.write(owed('cards', 'status'), signal)).toEqual(ok(undefined));
+    expect(await sources.value.owed.find(owed('cards', 'status'), signal)).toEqual(ok('absent'));
+    expect(await sources.value.owed.write(owed('cards', 'labels'), signal)).toMatchObject(denied);
+    expect(await sources.value.owed.write(owed('notes', 'status'), signal)).toMatchObject(denied);
     expect(calls).toEqual(['write cards', 'find cards']);
   });
 
