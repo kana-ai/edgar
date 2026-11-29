@@ -59,8 +59,9 @@ Every tool call goes to the guard before it runs. Claude Code reaches it through
 - Shell commands are parsed before they are judged, so a command hidden inside another is seen. Leading variable assignments are skipped, so `A=1 git push` is read as `git push`.
 - A here-document (`<<EOF`, `<<'EOF'`, `<<-EOF`) is data, and only the command line around it is judged. An unquoted one whose body runs `$( )` or backticks is refused; quote its delimiter.
 - A redirect writes a file in the slot, unless its target is a plain path under `/tmp`, which is private to the session.
+- A project's own checks are allowed as they are, with no deny rule and no reviewer: a shell command equal to the `run` of one of the project's `[[checks]]`, or to `cd <the run's checkout> && ` and that `run`, from an agent whose shell tool is allowed. Any other command is judged as usual, even one that only adds to a check's command.
 - An `ask` call goes to a reviewer: a read-only call to a different model than the agent's. A clear answer allows the call. Anything else asks a person, or denies when no person is there. No built-in rule asks today.
-- A refused call tells the agent why: the deny rule that matched and its reason, the call no rule allows, or the reviewer's caution. The `tool decided` log line carries the same reason.
+- A refused call tells the agent why: the deny rule that matched and its reason, the call no rule allows, or the reviewer's caution. The `tool decided` log line carries the same reason, and each denial is also written to the session's transcript in the step's journal, as a `tool.decided` event with its reason.
 - Input the guard cannot read is denied.
 
 ## What is recorded

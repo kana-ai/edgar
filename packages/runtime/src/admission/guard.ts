@@ -36,13 +36,20 @@ export type Asker = (
   readonly reason?: string;
 }>;
 
-/** How a session's guard decides and where its decisions go. */
+/** The check commands a project declares and the folder they run in, which a session may run as they are. */
+export interface DeclaredChecks {
+  readonly folder: string;
+  readonly commands: readonly string[];
+}
+
+/** How a session's guard decides and where its decisions go; `checks` are shell lines it allows without the policy or the asker. */
 export interface GuardOptions {
   readonly socket: string;
   readonly policy: PermissionPolicy;
   readonly ask: Asker;
   readonly record: (event: ToolDecided, reason: string) => void;
   readonly askTimeoutMilliseconds: number;
+  readonly checks?: DeclaredChecks;
 }
 
 /** A listening guard; disposing it stops listening. */
@@ -185,7 +192,25 @@ function policyReason(
 }
 
 /**
- * Judges one request: the strictest effect over its calls, an `ask` sent to the asker; the decision is recorded with its reason.
+ * Tells whether a request runs a check the project declares: a shell tool the policy allows, with a command equal to the check's, or to `cd <its folder> && ` and the check's.
+ * @param options The guard's options, with the declared checks.
+ * @param request The call.
+ * @returns Whether it is a declared check.
+ */
+function declaredCheck(options: GuardOptions, request: GuardRequest): boolean {
+  const command = request.input['command'];
+  const checks = options.checks;
+  if (checks === undefined || typeof command !== 'string' || !shellTools.has(request.tool))
+    return false;
+  const allowed = options.policy.rules.some(
+    (rule) => rule.effect === 'allow' && rule.tool === request.tool && rule.args === undefined,
+  );
+  const lines = checks.commands.flatMap((run) => [run, `cd ${checks.folder} && ${run}`]);
+  return allowed && lines.includes(command.trim());
+}
+
+/**
+ * Judges one request: a check the project declares is allowed as it is; otherwise the strictest effect over its calls, an `ask` sent to the asker; the decision is recorded with its reason.
  * @param options The guard's options.
  * @param request The call.
  * @returns The answer.
@@ -195,8 +220,9 @@ export async function judge(options: GuardOptions, request: GuardRequest): Promi
   const effect = calls.ok
     ? calls.value.map((call) => decide(options.policy, call)).reduce(stricter)
     : 'deny';
-  const answer: GuardAnswer =
-    effect === 'ask'
+  const answer: GuardAnswer = declaredCheck(options, request)
+    ? { decision: 'allow', clearedBy: 'policy', reason: 'a check the project declares' }
+    : effect === 'ask'
       ? await askInTime(options, request)
       : {
           decision: effect,
