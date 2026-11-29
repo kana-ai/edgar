@@ -249,7 +249,7 @@ export function usageOf(
     chart: chartOf(days),
     meta: {
       run: `${count} ${count === 1 ? 'run' : 'runs'}`,
-      stage: `${stages.length} ${stages.length === 1 ? 'step' : 'steps'}`,
+      stage: `${stages.length} ${stages.length === 1 ? 'stage' : 'stages'}`,
       model: `${models.length} ${models.length === 1 ? 'model' : 'models'}`,
       day: `${days.length} days`,
     },
