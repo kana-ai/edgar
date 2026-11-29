@@ -60,6 +60,7 @@ The extension may reach `slack.com` and any single name under it, such as `wss-p
 - A question has one button per answer, at most five, with the recommended answer marked. Any other answer goes in the thread.
 - An approval has **Approve** and **Deny** buttons, tied to one version of what is approved.
 - It tags the people who can act on a question.
+- Every message and thread reply ends with one line: `EDGAR`, each open pull request of the run that the message does not already list, and a link to the run's page. A question also lists the run's open pull requests under it, and links "answer in EDGAR's web app" to the run's page. The run's page is linked only when `edgard` has `EDGAR_WEB_URL` set ([Environment variables](../reference/environment.md#edgard)).
 - When a run that already posted fails, runs out of time or is parked by EDGAR, it says so once in that run's latest thread. A run that never posted opens no new thread.
 - Text from someone outside `domains` is passed on as untrusted, and never starts a code change.
 - When Slack drops the connection, EDGAR connects again, waiting longer after each failure, from one second up to five minutes.

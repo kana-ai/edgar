@@ -4,6 +4,7 @@ import {
   problem,
   type CallFailure,
   type Notice,
+  type NoticeContext,
   type Notifier,
   type QuestionUpdate,
   type Result,
@@ -11,7 +12,7 @@ import {
 } from '@edgar/core';
 import { read, type Database, type DatabaseTransaction } from '@edgar/database';
 import { z } from 'zod';
-import { defaultRetryPolicy } from '../budget/budget';
+import { deliveryRetryPolicy } from '../budget/budget';
 import { errors } from '../error';
 import { enqueue, type OutboxMessage, type OutboxSent } from './outbox';
 
@@ -25,7 +26,11 @@ export type QueuedNotice =
       readonly kind: 'question_update';
       readonly question: string;
       readonly update: QuestionUpdate;
+      readonly context?: NoticeContext;
     };
+
+/** Builds the link to a run's page in the web console, or undefined when the console's address is unknown. */
+type RunPage = (run: RunId) => string | undefined;
 
 /**
  * Keeps a parsed value as it is, so an optional field comes out as a key that may hold undefined.
@@ -54,6 +59,9 @@ const risk = z.strictObject({
   reasons: z.array(z.string()),
   notices: z.array(z.string()),
 });
+const context = z
+  .strictObject({ run: z.string().exactOptional(), pulls: z.array(pull).exactOptional() })
+  .exactOptional();
 const announced = {
   card: card.optional().transform(same),
   summary: z.string(),
@@ -84,11 +92,17 @@ const queuedNotice: z.ZodType<QueuedNotice> = z.discriminatedUnion('kind', [
       .transform(same),
     source: z.string().optional().transform(same),
     ...announced,
+    context,
   }),
-  z.strictObject({ kind: z.literal('review_done'), ...announced }),
-  z.strictObject({ kind: z.literal('question'), card, question: z.string() }),
-  z.strictObject({ kind: z.literal('declined'), card, reason: z.string() }),
-  z.strictObject({ kind: z.literal('question_update'), question: z.string(), update }),
+  z.strictObject({ kind: z.literal('review_done'), ...announced, context }),
+  z.strictObject({ kind: z.literal('question'), card, question: z.string(), context }),
+  z.strictObject({ kind: z.literal('declined'), card, reason: z.string(), context }),
+  z.strictObject({
+    kind: z.literal('question_update'),
+    question: z.string(),
+    update,
+    context,
+  }),
 ]);
 
 /**
@@ -110,7 +124,7 @@ export async function enqueueNotice(
     runId: queued.runId,
     dedupeKey: queued.dedupeKey,
     payload: z.json().parse(JSON.parse(JSON.stringify(queued.notice))),
-    maxAttempts: defaultRetryPolicy.attempts,
+    maxAttempts: deliveryRetryPolicy.attempts,
   });
 }
 
@@ -148,7 +162,18 @@ async function noticeOf(
     return err(
       unsendable(problem(errors, 'error_notice_thread_missing', { question: queued.question })),
     );
-  return ok({ kind: 'question_update', thread, update: queued.update });
+  const { question: _question, ...update } = queued;
+  return ok({ ...update, thread });
+}
+
+/**
+ * Adds the run's page to a notice, when the run and the page are known.
+ * @param notice The notice.
+ * @param run The run's page, if known.
+ * @returns The notice with the page in its context.
+ */
+function withRun(notice: Notice, run: string | undefined): Notice {
+  return run === undefined ? notice : { ...notice, context: { ...notice.context, run } };
 }
 
 /**
@@ -157,6 +182,7 @@ async function noticeOf(
  * @param notifier The notifier extension, or undefined when none is mounted.
  * @param message The claimed outbox message, whose id is the operation id.
  * @param signal Cancels the call.
+ * @param runPage Links the message's run to its page in the web console, which the notice then carries.
  * @returns The thread the post opened or found, skipped, or why it failed.
  */
 export async function deliverNotice(
@@ -164,6 +190,7 @@ export async function deliverNotice(
   notifier: Notifier | undefined,
   message: OutboxMessage,
   signal: AbortSignal,
+  runPage: RunPage = () => undefined,
 ): Promise<Result<OutboxSent, CallFailure>> {
   if (notifier === undefined) return ok('skipped');
   const queued = queuedNotice.safeParse(message.payload);
@@ -171,7 +198,8 @@ export async function deliverNotice(
     return err(unsendable(problem(errors, 'error_notice_invalid', { row: message.id })));
   const notice = await noticeOf(database, queued.data);
   if (!notice.ok) return notice;
-  const delivery = { operationId: message.id, notice: notice.value };
+  const run = message.runId === null ? undefined : runPage(message.runId);
+  const delivery = { operationId: message.id, notice: withRun(notice.value, run) };
   if (message.attempts > 1) {
     const found = await notifier.find(delivery, signal);
     if (!found.ok) return found;

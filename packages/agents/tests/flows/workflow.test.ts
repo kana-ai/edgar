@@ -1,4 +1,4 @@
-import { callKey, ok, type ProviderError } from '@edgar/core';
+import { callKey, err, ok, type ProviderError } from '@edgar/core';
 import { DeployWatch, deploySignal, PullWatch, pullSignal, type Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { questionComment } from '../../src/flows/messages';
@@ -60,6 +60,33 @@ function planReply(change: { readonly type: string; readonly tests?: readonly st
 /** Where every question tells a person to answer. */
 const answerWhere = "Reply on the card, or answer in Edgar's web app.";
 
+/** A head check that fails for real: it fails on every rerun, and passes on the re-run base. */
+const failedBuild = { id: '1', name: 'build', verdict: 'failed' } as const;
+
+/** A forge failure for a check log that cannot be read. */
+const unreadable: ProviderError = {
+  code: 'error_unexpected',
+  kind: 'unavailable',
+  message: 'no log',
+  fix: 'none',
+  retry: 'permanent',
+  progress: 'refused',
+  provider: 'fake',
+  operation: 'checks.get',
+  vendorCode: undefined,
+  target: undefined,
+  cause: undefined,
+};
+
+/**
+ * The checks a real CI failure reads, in the order the CI stage reads them: the head, the base, the head after a rerun, the re-run base where it passes, then the head failing from then on.
+ * @returns The batches of checks.
+ */
+function failingCi(): World['checks'] {
+  const passed = { ...failedBuild, verdict: 'passed' } as const;
+  return [[failedBuild], [failedBuild], [failedBuild], [passed], [failedBuild]];
+}
+
 /**
  * Lists the comments a run owed on the card, by slot and text.
  * @param state The world.
@@ -85,6 +112,13 @@ const loopOnly = new Set([
   'released',
   'pace-wait',
   'pace-again',
+  'ci-fix',
+  'ci-fixed',
+  'ci-verify',
+  'ci-push',
+  'ci-again',
+  'ci-park',
+  'ci-answered',
 ]);
 
 /** The steps only a project that names its releases reaches. */
@@ -497,6 +531,20 @@ describe('cardToPr', () => {
       expect(state.prompts[1]).toContain(`eeeeeeeeeeee ${said}`);
     },
   );
+
+  test('a fenced triage decline still has its commit checked, and a commit not on the default branch works the card', async () => {
+    const state = world();
+    const reply = JSON.stringify({
+      decision: 'nothing',
+      reason: 'Already fixed',
+      facts: [{ kind: 'commit', repository: 'octo/example', sha: 'e'.repeat(40) }],
+    });
+    state.replies.triage = `\`\`\`json\n${reply}\n\`\`\``;
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached.slice(0, 5)).toEqual(['seen', 'triage', 'confirmed', 'triaged', 'plan']);
+    expect(state.prompts[1]).toContain('eeeeeeeeeeee is not on main');
+  });
 
   test.each([
     'I think this is a no-op.',
@@ -948,6 +996,7 @@ describe('who may push', () => {
       ['slot', checksSeconds],
       ['base', checksSeconds],
       ['verify', checksSeconds],
+      ['ci-verify', checksSeconds],
     ]);
     expect(checksSeconds).toBe(4 * 3600);
   });
@@ -970,6 +1019,8 @@ describe('who may push', () => {
       'idempotent',
       'idempotent',
       'idempotent',
+      'lookup',
+      'idempotent',
     ]);
     const agents = workflow.steps.filter((step) => step.kind === 'agent');
     expect(agents.map((step) => (step.kind === 'agent' ? step.agent : undefined))).toEqual([
@@ -980,6 +1031,7 @@ describe('who may push', () => {
       cardAgents.bounce,
       cardAgents.fix,
       cardAgents.verify,
+      cardAgents.fix,
     ]);
     for (const step of agents) {
       const input = state.stored.get(step.name);
@@ -1285,6 +1337,50 @@ describe('the bouncer', () => {
     await drive(flow(state), state, team);
     const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each upheld review finding'));
     expect(fix).toContain('bouncer-f1 src/form.ts: The form resets before the submit ends.');
+  });
+});
+
+describe('implementer accounting', () => {
+  const unfinished = JSON.stringify({
+    test: { name: 'button', run: 'bun test tests/button.test.ts' },
+    notDone: ['guard the Enter key'],
+  });
+
+  test('work left undone goes back to the implementer, and the finished reply commits under its own message with its notes in the pull request', async () => {
+    const state = world();
+    state.replies.implement = unfinished;
+    state.effects.implement = [
+      () => undefined,
+      (next) => {
+        next.replies.implement = JSON.stringify({
+          test: { name: 'button', run: 'bun test tests/button.test.ts' },
+          notDone: [],
+          commitMessage: 'Submit the form once per click',
+          notes: 'The Enter key now goes through the same guard.',
+        });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached).toContain('checked');
+    expect(state.prompts.find((prompt) => prompt.includes('guard the Enter key'))).toContain(
+      'Your last attempt was refused',
+    );
+    expect(state.commits[0]?.message).toBe('Submit the form once per click');
+    expect(state.drafts[0]?.body).toContain(
+      '## Notes from the implementer\nThe Enter key now goes through the same guard.',
+    );
+  });
+
+  test('the same work left undone twice parks on a person instead of trying again', async () => {
+    const state = world();
+    state.replies.implement = unfinished;
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('blocked');
+    expect(state.commits).toEqual([]);
+    expect(state.stored.get('blocked')).toMatchObject({
+      failures: [{ code: 'error_work_unfinished' }, { code: 'error_work_unfinished' }],
+    });
   });
 });
 
@@ -1600,20 +1696,166 @@ describe('CI', () => {
     });
   });
 
-  test('a failure that passes on the re-run base is real after its reruns', async () => {
+  test('a real CI failure goes to the fixer with its log, then through verify and CI again to ready', async () => {
     const state = world();
-    const failed = { id: '1', name: 'build', verdict: 'failed' } as const;
-    const passed = { ...failed, verdict: 'passed' } as const;
-    state.checks = [[failed], [failed], [failed], [passed], [failed]];
+    state.checks = failingCi();
+    state.effects['ci-fix'] = [
+      (next) => {
+        next.checks = [[{ ...failedBuild, verdict: 'passed' }]];
+      },
+    ];
     const driven = await drive(flow(state), state, team);
-    expect(driven.failure?.code).toBe('error_ci_stopped');
-    expect(driven.reached.slice(-2)).toEqual(['watch', 'ended']);
+    expect(driven.failure).toBeUndefined();
+    const from = driven.reached.indexOf('ci-fix');
+    expect(driven.reached.slice(from - 1, from + 7)).toEqual([
+      'ci-next',
+      'ci-fix',
+      'ci-fixed',
+      'ci-verify',
+      'ci-push',
+      'ci-again',
+      'ci-1',
+      'ci-2',
+    ]);
+    expect(state.log.indexOf('forge:log:1')).toBeLessThan(state.log.indexOf('agent:ci-fix'));
+    expect(
+      state.prompts.find((prompt) => prompt.includes('error: unused variable x')),
+    ).toBeDefined();
+    expect(state.commits.map((commit) => commit.expectedHead)).toEqual([base, made]);
+    expect(state.log).toContain('forge:ready');
+    expect(state.stored.get('ready')).toMatchObject({
+      repairs: 1,
+      ci: { ready: { basis: 'forge' } },
+    });
+  });
+
+  test('a CI failure after max_repairs fixes parks on a person with one question', async () => {
+    const state = world();
+    state.limits = { ...state.limits, maxRepairs: 2 };
+    state.checks = failingCi();
+    state.effects['ci-fix'] = [
+      (next) => {
+        next.checks = failingCi();
+      },
+      (next) => {
+        next.checks = failingCi();
+      },
+    ];
+    state.answers.push({ answer: 'stop' });
+    const ended = await drive(flow(state), state, team);
+    expect(ended.reached).toContain('ci-park');
+    expect(ended.failure?.code).toBe('error_flow_stopped');
+    expect(state.log.filter((entry) => entry === 'agent:ci-fix')).toHaveLength(2);
+    expect(state.asked.map((entry) => entry.prompt)).toEqual([
+      `CI still fails after 2 fixes: build. Should I try once more, or stop? ${answerWhere}`,
+    ]);
     expect(state.log).not.toContain('forge:ready');
     expect(comments(state).at(-1)).toEqual([
       `comment:ended:${run}`,
-      `CI failed on my pull request ${pullLink}: build. It stays a draft until those checks pass.`,
+      `Stopped as asked. My pull request ${pullLink} stays a draft.`,
     ]);
-    expect(state.notified).toEqual([]);
+  });
+
+  test('one more round after the CI question goes back to the fixer once more', async () => {
+    const state = world();
+    state.limits = { ...state.limits, maxRepairs: 1 };
+    state.checks = failingCi();
+    state.effects['ci-fix'] = [
+      (next) => {
+        next.checks = failingCi();
+      },
+      (next) => {
+        next.checks = [[{ ...failedBuild, verdict: 'passed' }]];
+      },
+    ];
+    state.answers.push({ answer: 'one_more_round', text: 'Look at the lint step.' });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:ci-fix')).toHaveLength(2);
+    expect(state.prompts.at(-1)).toContain('Look at the lint step.');
+    expect(state.log).toContain('forge:ready');
+  });
+
+  test('a fixer that will not fix the CI failure parks on a person with its reason', async () => {
+    const state = world();
+    state.checks = failingCi();
+    state.replies['ci-fix'] = JSON.stringify({ refusal: 'The runner image lacks the compiler.' });
+    const parked = await drive(flow(state), state, team);
+    expect(parked.waiting).toBe('ci-park');
+    expect(state.asked.map((entry) => entry.prompt)).toEqual([
+      `I couldn't fix the failing CI check build. The runner image lacks the compiler. Should I try once more, or stop? ${answerWhere}`,
+    ]);
+    expect(state.commits).toHaveLength(1);
+  });
+
+  test('a CI fix that fails my own checks goes back to the fixer before any push', async () => {
+    const state = world();
+    state.checks = failingCi();
+    state.effects['ci-fix'] = [
+      (next) => {
+        next.verifyExit = { exitCode: 1, timedOut: false, output: 'lint: 2 errors' };
+      },
+      (next) => {
+        next.verifyExit = { exitCode: 0, timedOut: false };
+        next.checks = [[{ ...failedBuild, verdict: 'passed' }]];
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:ci-fix')).toHaveLength(2);
+    expect(state.prompts.find((prompt) => prompt.includes('lint: 2 errors'))).toBeDefined();
+    expect(state.commits).toHaveLength(2);
+    expect(state.stored.get('ready')).toMatchObject({ repairs: 2 });
+  });
+
+  test('a CI failure whose log cannot be read still goes to the fixer, which is told so', async () => {
+    const state = world();
+    state.checks = failingCi();
+    state.logTail = err(unreadable);
+    state.effects['ci-fix'] = [
+      (next) => {
+        next.checks = [[{ ...failedBuild, verdict: 'passed' }]];
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(
+      state.prompts.find((prompt) => prompt.includes('Its log could not be read.')),
+    ).toBeDefined();
+  });
+
+  test('a failing check that passes on a rerun only reruns and never goes to the fixer', async () => {
+    const state = world();
+    state.checks = [[failedBuild], [{ ...failedBuild, verdict: 'passed' }]];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'forge:rerun:1')).toHaveLength(1);
+    expect(state.log).not.toContain('agent:ci-fix');
+    expect(state.stored.get('ready')).toMatchObject({ ci: { ready: { flaky: ['build'] } } });
+  });
+
+  test('no check reported three minutes after the push goes on as a repository with no CI', async () => {
+    const state = world();
+    state.checks = [[]];
+    const start = state.now;
+    const later = new Date(start.getTime() + 3 * 60_000);
+    const timed = {
+      ...ports(state),
+      now: () => (state.log.includes(`owe:comment:opened:${run}`) ? later : start),
+    };
+    const built = cardToPr(timed);
+    if (!built.ok) throw new Error(built.error.code);
+    const driven = await drive(built.value, state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).toContain('forge:ready');
+    expect(state.stored.get('ready')).toMatchObject({ ci: { ready: { basis: 'edgar_verify' } } });
+  });
+
+  test('no check reported within three minutes of the push keeps waiting', async () => {
+    const state = world();
+    state.checks = [[]];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toMatchObject({ code: 'error_ci_pending', retry: 'temporary' });
   });
 
   test('with no CI, ready rests on Edgar verify and the body says so', async () => {

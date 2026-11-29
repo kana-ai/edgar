@@ -1,11 +1,24 @@
 import { describe, expect, test } from 'bun:test';
-import { parseConfiguration, releaseCli } from '../src/configuration';
+import { runId } from '@edgar/core';
+import { parseConfiguration, releaseCli, runPage } from '../src/configuration';
 
 describe('parseConfiguration', () => {
   test('fills the defaults', () => {
     expect(parseConfiguration({})).toMatchObject({
       ok: true,
       value: { hostname: '127.0.0.1', port: undefined, release: 'development' },
+    });
+  });
+
+  test("takes the web console's address without its trailing slash, and refuses plain http off loopback", () => {
+    expect(parseConfiguration({ EDGAR_WEB_URL: 'https://edgar.example.com/' })).toMatchObject({
+      ok: true,
+      value: { web: 'https://edgar.example.com' },
+    });
+    expect(parseConfiguration({})).toMatchObject({ ok: true, value: { web: undefined } });
+    expect(parseConfiguration({ EDGAR_WEB_URL: 'http://edgar.example.com' })).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_configuration_invalid' }],
     });
   });
 
@@ -121,5 +134,16 @@ describe('parseConfiguration', () => {
       ok: true,
       value: { sessions: undefined },
     });
+  });
+});
+
+describe('runPage', () => {
+  const run = runId.parse('00000000-0000-4000-8000-000000000412');
+
+  test("links a run under the web console's address, and to nothing without one", () => {
+    expect(runPage('https://edgar.example.com/console', run)).toBe(
+      'https://edgar.example.com/console/runs/00000000-0000-4000-8000-000000000412',
+    );
+    expect(runPage(undefined, run)).toBeUndefined();
   });
 });

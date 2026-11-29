@@ -1,4 +1,4 @@
-import { upstreamId, type CallFailure, type ErrorKind, type Problem } from '@edgar/core';
+import { runId, upstreamId, type CallFailure, type ErrorKind, type Problem } from '@edgar/core';
 import { PullWatch } from '@edgar/engine';
 import { z } from 'zod';
 import { Plan, type Json } from './plan';
@@ -11,7 +11,7 @@ export const commitId = z.string().regex(/^[0-9a-f]{40}$/);
 /** A check's verdict. */
 export const checkVerdict = z.enum(['passed', 'failed', 'pending', 'unavailable']);
 
-/** The card a feeder run carries, as the engine's poll builds it. */
+/** The card a feeder run carries, as the engine's poll builds it, with where and when it was seen when it is a sighting. */
 const CardItem = z.strictObject({
   upstreamId,
   key: z.string().min(1).max(100).exactOptional(),
@@ -22,14 +22,18 @@ const CardItem = z.strictObject({
   labels: z.array(z.string()),
   url: z.string(),
   state: z.enum(['open', 'closed', 'merged']),
+  seenAt: z.iso.datetime({ offset: true }).exactOptional(),
+  seenCommit: commitId.exactOptional(),
+  environment: z.string().min(1).max(100).exactOptional(),
 });
 
-/** The input a card.to-pr run starts with; `base` replays the run from an older commit when given, and `riders` are the other findings of a batch the same change fixes, none for a run stored before batches. */
+/** The input a card.to-pr run starts with; `base` replays the run from an older commit when given, and `riders` are the other findings of a batch the same change fixes, none for a run stored before batches; `recurrenceOf` names the run whose fix did not hold, when the card was seen again on a build that holds it. */
 export const RunInput = z.strictObject({
   trust: z.enum(['team', 'outside']),
   item: CardItem,
   riders: z.array(CardItem).max(19).default([]),
   base: commitId.nullable().default(null),
+  recurrenceOf: runId.exactOptional(),
 });
 /** The input a card.to-pr run starts with. */
 export type RunInput = z.infer<typeof RunInput>;
@@ -78,7 +82,7 @@ export const Seen = z.strictObject({ input: RunInput, project: ProjectFacts, rea
 export const slotFacts = z.strictObject({ path: z.string().min(1), base: commitId });
 
 /** Which person wait each question so far was for, oldest first, so a repeat of a wait's question goes under the first one's notice. */
-const asked = z.array(z.enum(['blocked', 'park', 'hold']));
+const asked = z.array(z.enum(['blocked', 'park', 'hold', 'ci-park']));
 
 /** The instructions people gave with their answers, oldest first, for every later round; a state stored before they existed reads as none. */
 const instructions = z.array(z.string()).default([]);
@@ -128,13 +132,25 @@ const RoundFacts = z.strictObject({
 /** A refusal the implementer can act on: the problem's code and its sentence. */
 const Failure = z.strictObject({ code: z.string().min(1), message: z.string() });
 
-/** After the run's checkout was made at its base commit, with the loops' history: the implementer's refusals and the review rounds. */
+/** The commit message and the notes for the pull request the implementer's last reply gave; a state stored before they existed reads as none. */
+const work = z
+  .strictObject({
+    commitMessage: z.string().min(1).max(72).nullable(),
+    notes: z.string().min(1).max(2000).nullable(),
+  })
+  .default({ commitMessage: null, notes: null });
+
+/** No commit message and no notes yet. */
+export const noWork = { commitMessage: null, notes: null } as const;
+
+/** After the run's checkout was made at its base commit, with the loops' history: the implementer's refusals and the review rounds, and what its last reply said for the commit and the pull request. */
 export const Slotted = Planned.extend({
   slot: slotFacts,
   failures: z.array(Failure),
   rounds: z.array(RoundFacts),
   asked,
   instructions,
+  work,
 });
 
 /** After the implementer named the test it added, or none. */
@@ -212,7 +228,7 @@ export const Committed = Branched.extend({ head: commitId });
 
 const CheckRun = z.strictObject({ id: z.string(), name: z.string(), verdict: checkVerdict });
 
-/** Where the CI stage stands: when it started waiting, reruns spent, the base checks once re-run, and the ready decision once made; a state drafted before the start was kept has none. */
+/** Where the CI stage stands: when it started waiting, reruns spent, the base checks once re-run, the ready decision once made, and the real failure the fixer gets with the end of its log, null when the log could not be read; a state drafted before the start was kept has none, and one drafted before repairs has no failure. */
 const CiProgress = z.strictObject({
   startedAt: z.iso.datetime().nullable().default(null),
   reruns: z.record(z.string(), z.int().min(0)),
@@ -232,12 +248,17 @@ const CiProgress = z.strictObject({
       checks: z.array(z.string()),
     })
     .nullable(),
+  failing: z
+    .strictObject({ check: z.string(), tail: z.string().max(8192).nullable() })
+    .nullable()
+    .default(null),
 });
 
-/** After the draft pull request was opened, with the CI stage's progress. */
+/** After the draft pull request was opened, with the CI stage's progress and the fixes pushed for real CI failures, none for a state drafted before repairs. */
 export const Drafted = Committed.extend({
   pull: z.strictObject({ number: z.int().min(1), url: z.string() }),
   ci: CiProgress,
+  repairs: z.int().min(0).default(0),
 });
 
 /** A person's instruction for the next round, given beside an option or alone. */

@@ -36,6 +36,7 @@ import {
   type ProjectFacts,
   type RunInput,
   type Stop,
+  noWork,
 } from './state';
 import { seenWrite } from './triage';
 import { againstBase, runChecks } from './verify';
@@ -371,7 +372,7 @@ export async function slotted(
   if (!project.ok) return project;
   if (state.replan !== null) {
     const { slot, asked, instructions } = state.replan;
-    return ok({ ...state, slot, failures: [], rounds: [], asked, instructions });
+    return ok({ ...state, slot, failures: [], rounds: [], asked, instructions, work: noWork });
   }
   const { mount, repository, defaultBranch } = state.project;
   const forge = ports.forges.get(mount);
@@ -386,17 +387,29 @@ export async function slotted(
   const path = await ports.slot(context, repository, head.value, signal);
   if (!path.ok) return path;
   const slot = { path: path.value, base: head.value };
-  return ok({ ...state, slot, failures: [], rounds: [], asked: [], instructions: [] });
+  return ok({
+    ...state,
+    slot,
+    failures: [],
+    rounds: [],
+    asked: [],
+    instructions: [],
+    work: noWork,
+  });
 }
 
-/** What the implementer answers: the test it added, or why the plan is wrong. */
+/** What the implementer answers: the test it added, what of the plan it left undone, a commit message and notes for the pull request, or why the plan is wrong. */
 const ImplementAnswer = z.union([
-  Implemented.pick({ test: true }),
+  Implemented.pick({ test: true }).extend({
+    notDone: z.array(z.string().min(1).max(300)).max(20).default([]),
+    commitMessage: z.string().min(1).max(72).optional(),
+    notes: z.string().min(1).max(2000).optional(),
+  }),
   z.strictObject({ replan: z.string().min(1).max(1000) }),
 ]);
 
 /**
- * Reads the test the implementer says it added; a plan it found wrong goes back to planning once with the reason, and a second time ends the run with a comment; a reply that does not match goes back to the implementer once.
+ * Reads the test the implementer says it added, keeping its commit message and notes; work it says it left undone is refused, so the checks' decision sends it back while the list changes and parks on a person when the same list comes back or the attempts run out; a plan it found wrong goes back to planning once with the reason, and a second time ends the run with a comment; a reply that does not match goes back to the implementer once.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param reply The implementer's reply.
@@ -410,10 +423,11 @@ export async function implemented(
   Result<
     | z.infer<typeof Implemented>
     | Jump<
-        'plan' | 'implement' | 'ended',
+        'plan' | 'implement' | 'checked' | 'ended',
         | z.infer<typeof Implemented>
         | z.infer<typeof Triaged>
         | z.infer<typeof Slotted>
+        | z.infer<typeof Refused>
         | z.infer<typeof Halt>
       >,
     CallFailure
@@ -425,7 +439,12 @@ export async function implemented(
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: named, state } = read.value;
-  if ('test' in named) return ok({ ...state, test: named.test });
+  if ('test' in named) {
+    const work = { commitMessage: named.commitMessage ?? null, notes: named.notes ?? null };
+    if (named.notDone.length === 0) return ok({ ...state, work, test: named.test });
+    const found = problem(errors, 'error_work_unfinished', { items: named.notDone.join('; ') });
+    return ok(new Jump('checked', refused({ ...state, work }, found)));
+  }
   const reason = named.replan;
   const { input, project, plan, slot, asked, instructions } = state;
   if (state.replan === null) {

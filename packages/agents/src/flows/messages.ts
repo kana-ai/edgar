@@ -1,11 +1,8 @@
-import type { ChangeKind, NoticeCard, NoticePull } from '@edgar/core';
+import { answerWhere, type ChangeKind, type NoticeCard, type NoticePull } from '@edgar/core';
 import type { QueuedNotice } from '@edgar/engine';
 import type { Plan } from './plan';
 import type { QuestionOption } from './ports';
 import type { RunInput } from './state';
-
-/** Where every question tells a person to answer; shortcut: the flow knows no link to the question, so it names the place, link the question once the web app's URL reaches the flow. */
-export const answerWhere = "Reply on the card, or answer in Edgar's web app.";
 
 /** The choice a parked review loop offers, in the order of its answers. */
 export const parkChoice = 'Should I try one more round, ship it as it is, or stop?';
@@ -408,6 +405,7 @@ export function declinedNotice(input: RunInput, reason: string): QueuedNotice {
  * @param waitStep The wait the question is for.
  * @param count How many questions for that wait were asked, this one included.
  * @param question The question.
+ * @param pulls The run's open pull requests, in order, none before the first one opens.
  * @returns The notice and the key that keeps it once.
  */
 export function questionNotice(
@@ -415,10 +413,37 @@ export function questionNotice(
   waitStep: string,
   count: number,
   question: string,
+  pulls: readonly NoticePull[] = [],
 ): { readonly notice: QueuedNotice; readonly key: string } {
   const first = `question:${waitStep}`;
+  const notice: QueuedNotice = { kind: 'question', card: cardOf(item), question };
   return {
     key: count <= 1 ? first : `${first}:${count}`,
-    notice: { kind: 'question', card: cardOf(item), question },
+    notice: pulls.length === 0 ? notice : { ...notice, context: { pulls } },
   };
+}
+
+/**
+ * The question a parked CI repair asks: after as many fixes as `max_repairs` allows CI still fails, or the fixer would not fix it.
+ * @param check The checks that failed for real.
+ * @param fixes The fixes pushed so far.
+ * @param refusal The fixer's reason, when it would not fix the failure.
+ * @returns The question, with where to answer last.
+ */
+export function ciFailingQuestion(check: string, fixes: number, refusal?: string): string {
+  const named = clip(check, 120);
+  const opening =
+    refusal === undefined
+      ? `CI still fails after ${fixes} ${fixes === 1 ? 'fix' : 'fixes'}: ${named}.`
+      : `I couldn't fix the failing CI check ${named}. ${sentence(clip(refusal, 120))}`;
+  return `${opening} Should I try once more, or stop? ${answerWhere}`;
+}
+
+/**
+ * What a card says when a person answered stop to a parked CI repair: the pull request is open and stays a draft.
+ * @param link The pull request's link.
+ * @returns The comment.
+ */
+export function ciStoppedAskedText(link: string): string {
+  return `Stopped as asked. My pull request ${link} stays a draft.`;
 }

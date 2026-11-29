@@ -1,4 +1,4 @@
-import type { MergeRisk, NoticePerson, NoticePull } from '@edgar/core';
+import type { MergeRisk, NoticeContext, NoticePerson, NoticePull } from '@edgar/core';
 
 /** The longest risk reason shown before it is cut at a word. */
 const longestReason = 220;
@@ -73,6 +73,29 @@ function pullLabel(url: string): string {
  */
 export function pullBullets(pulls: readonly NoticePull[]): string {
   return pulls.map((pull) => `• ${link(pull.url, escaped(pullLabel(pull.url)))}`).join('\n');
+}
+
+/**
+ * Names a pull request by its repository and number, such as `acme/web#13`, linked.
+ * @param pull The pull request.
+ * @returns The link.
+ */
+export function pullName(pull: NoticePull): string {
+  return link(pull.url, escaped(`${pull.repository}#${pull.number}`));
+}
+
+/**
+ * The last line of every post: who wrote it, then each open pull request the message does not already show, then the run's page; the card is not named since every post shows it or sits under one that does.
+ * shortcut: the writer is always EDGAR, since no setting names the workspace's agent; read it from that setting once one exists.
+ * @param context What the notice knows of its run.
+ * @param shown The pull requests the message already shows.
+ * @returns The line.
+ */
+export function footer(context: NoticeContext | undefined, shown: readonly NoticePull[]): string {
+  const seen = new Set(shown.map((pull) => pull.url));
+  const pulls = (context?.pulls ?? []).filter((pull) => !seen.has(pull.url)).map(pullName);
+  const run = context?.run === undefined ? [] : [link(context.run, 'Run')];
+  return ['EDGAR', ...pulls, ...run].join(' · ');
 }
 
 /**
