@@ -425,7 +425,7 @@ describe('cardToPr', () => {
     const reason = 'The card asks for a meeting, not a code change';
     state.replies.triage = JSON.stringify({ decision: 'nothing', reason, facts: [] });
     const driven = await drive(flow(state), state, team);
-    expect(driven.reached.slice(-2)).toEqual(['triaged', 'ended']);
+    expect(driven.reached.slice(-3)).toEqual(['confirmed', 'triaged', 'ended']);
     expect(driven.failure).toBeUndefined();
     expect(driven.cancelled?.code).toBe('error_flow_declined');
     expect(driven.cancelled?.message).toBe(`Edgar declined the card at triage: ${reason}`);
@@ -441,7 +441,7 @@ describe('cardToPr', () => {
     const reason = 'The merged pull request needs a written justification in the compliance tool';
     state.replies.triage = JSON.stringify({ decision: 'person', reason, facts: [] });
     const driven = await drive(flow(state), state, team);
-    expect(driven.reached.slice(-2)).toEqual(['triaged', 'ended']);
+    expect(driven.reached.slice(-3)).toEqual(['confirmed', 'triaged', 'ended']);
     expect([driven.failure, driven.cancelled?.code]).toEqual([undefined, 'error_flow_declined']);
     expect(state.notified).toMatchObject([
       {
@@ -450,6 +450,50 @@ describe('cardToPr', () => {
       },
     ]);
   });
+
+  test('triage that declines as already done on a commit of the default branch ends the run, after one compare per commit', async () => {
+    const state = world();
+    const sha = 'd'.repeat(40);
+    state.onMain.add(sha);
+    const reason = 'Fixed by the commit that guards the button';
+    state.replies.triage = JSON.stringify({
+      decision: 'nothing',
+      reason,
+      facts: [{ kind: 'commit', repository: 'octo/example', sha }],
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.reached.slice(-3)).toEqual(['confirmed', 'triaged', 'ended']);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.log.filter((entry) => entry.startsWith('forge:'))).toEqual([
+      'forge:head:main',
+      'forge:contains:ddddddd',
+    ]);
+  });
+
+  test.each([
+    ['a commit not on the default branch', 'octo/example', 'is not on main'],
+    ['a commit of another repository', 'octo/other', 'is in octo/other, not in octo/example'],
+  ])(
+    'triage that declines as already done on %s works the card, saying why the decline did not hold',
+    async (_case, repository, said) => {
+      const state = world();
+      state.replies.triage = JSON.stringify({
+        decision: 'nothing',
+        reason: 'Already fixed',
+        facts: [{ kind: 'commit', repository, sha: 'e'.repeat(40) }],
+      });
+      const driven = await drive(flow(state), state, team);
+      expect(driven.cancelled).toBeUndefined();
+      expect(driven.reached.slice(0, 5)).toEqual([
+        'seen',
+        'triage',
+        'confirmed',
+        'triaged',
+        'plan',
+      ]);
+      expect(state.prompts[1]).toContain(`eeeeeeeeeeee ${said}`);
+    },
+  );
 
   test.each([
     'I think this is a no-op.',
@@ -462,11 +506,13 @@ describe('cardToPr', () => {
       state.replies.triage = reply;
       const driven = await drive(flow(state), state, team);
       expect(driven.failure).toBeUndefined();
-      expect(driven.reached.slice(0, 6)).toEqual([
+      expect(driven.reached.slice(0, 8)).toEqual([
         'seen',
         'triage',
+        'confirmed',
         'triaged',
         'triage',
+        'confirmed',
         'triaged',
         'plan',
       ]);
@@ -495,11 +541,13 @@ describe('cardToPr', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.reached.slice(0, 6)).toEqual([
+    expect(driven.reached.slice(0, 8)).toEqual([
       'seen',
       'triage',
+      'confirmed',
       'triaged',
       'triage',
+      'confirmed',
       'triaged',
       'plan',
     ]);
@@ -523,7 +571,7 @@ describe('cardToPr', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.reached.slice(3, 8)).toEqual(['plan', 'planned', 'plan', 'planned', 'slot']);
+    expect(driven.reached.slice(4, 9)).toEqual(['plan', 'planned', 'plan', 'planned', 'slot']);
     const plans = state.prompts.filter((prompt) => prompt.startsWith('Triage chose'));
     expect(plans).toHaveLength(2);
     expect(plans[0]).not.toContain('Your last reply');
@@ -541,7 +589,7 @@ describe('cardToPr', () => {
       summary: 's'.repeat(4001),
     });
     const driven = await drive(flow(state), state, team);
-    expect(driven.reached.slice(3)).toEqual(['plan', 'planned', 'plan', 'planned']);
+    expect(driven.reached.slice(4)).toEqual(['plan', 'planned', 'plan', 'planned']);
     expect(driven.failure?.code).toBe('error_flow_answer_invalid');
     expect(driven.failure?.message).toContain('summary');
     expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
@@ -911,6 +959,7 @@ describe('who may push', () => {
       'idempotent',
       'idempotent',
       'idempotent',
+      'idempotent',
       'lookup',
       'lookup',
       'lookup',
@@ -1245,7 +1294,7 @@ describe('implementer retry', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.reached.slice(6, 15)).toEqual([
+    expect(driven.reached.slice(7, 16)).toEqual([
       'implement',
       'implemented',
       'base',
