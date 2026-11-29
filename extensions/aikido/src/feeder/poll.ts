@@ -17,7 +17,7 @@ import {
   closedItem,
   Issue,
   meets,
-  openItem,
+  openItems,
   placelessDefault,
   raisable,
   type Severity,
@@ -40,13 +40,25 @@ export const pageSize = 500;
 /** The most pages one poll reads. */
 const pageLimit = 4;
 
-/** The most open issue groups the position remembers, so it stays within 2048 characters. */
+/** The most open issue groups the position remembers by their plain id. */
 const trackedLimit = 150;
+
+/** The most items of split groups, <group>:<project>, the position remembers, so it stays well within 16 KiB. */
+const splitLimit = 100;
 
 const exportPath = '/api/public/v1/issues/export';
 
 const Position = z.strictObject({
   open: z.array(z.int().min(1).max(2_147_483_647)).max(trackedLimit),
+  split: z
+    .array(
+      z
+        .string()
+        .max(100)
+        .regex(/^\d{1,10}:.+$/),
+    )
+    .max(splitLimit)
+    .default([]),
 });
 
 type Position = z.output<typeof Position>;
@@ -133,8 +145,31 @@ function raisedOf(
 }
 
 /**
- * Reads the open issues at or above the severity floor, makes one work item per open issue group that names a place or is of a placeless type, up to the cap of new groups, and archives each group the last poll saw open that is open no more; a partial read archives nothing.
- * shortcut: the position remembers at most 150 open groups, so a group past that bound is not archived when it closes; keep the archive set in mount state when accounts hold more.
+ * The issue group of an item id, <group> or <group>:<project>.
+ * @param id The item id.
+ * @returns The group id.
+ */
+function groupOf(id: string): number {
+  return Number(id.includes(':') ? id.slice(0, id.indexOf(':')) : id);
+}
+
+/**
+ * Writes the position from the ids of the items still open: plain group ids in `open`, and <group>:<project> ids in `split`, left out when there are none.
+ * @param ids The open item ids.
+ * @returns The position.
+ */
+function positionOf(ids: readonly string[]): FeedPosition {
+  const open = ids
+    .filter((id) => !id.includes(':'))
+    .map(Number)
+    .slice(0, trackedLimit);
+  const split = ids.filter((id) => id.includes(':')).slice(0, splitLimit);
+  return feedPosition.parse(JSON.stringify(split.length === 0 ? { open } : { open, split }));
+}
+
+/**
+ * Reads the open issues at or above the severity floor, makes the work items of each open issue group that names a place or is of a placeless type, one per project when its places name several, up to the cap of new groups, and closes each item the last poll made that this full read did not, so a gone group closes all its items and a project that left a group closes its own; a partial read closes nothing and keeps every id.
+ * shortcut: the position remembers at most 150 plain groups and 100 split items, so an item past that bound is not archived when it closes; keep the archive set in mount state when accounts hold more.
  * @param context The session, the web address and the clock.
  * @param position Where the last poll ended.
  * @param signal Cancels the calls.
@@ -145,7 +180,7 @@ async function pollOpen(
   position: FeedPosition | null,
   signal: AbortSignal,
 ): Promise<Result<PollPage, ProviderError>> {
-  const at = savedPosition(Position, position, { open: [] });
+  const at = savedPosition(Position, position, { open: [], split: [] });
   const read = await readOpen(context, signal);
   if (!read.ok) return read;
   const { whole } = read.value;
@@ -156,21 +191,24 @@ async function pollOpen(
       raisable(issues, placeless),
     ),
   );
-  const gone = whole ? at.open.filter((id) => !groups.has(id)) : [];
-  const raised = raisedOf(groups, at.open, context.maxPerPoll);
-  const seen = new Date(context.now()).toISOString();
+  const split = new Set(at.split.map(groupOf));
+  const raised = raisedOf(groups, [...new Set([...at.open, ...split])], context.maxPerPoll);
   const placement = context.placement ?? { places: {} };
-  const items = [
-    ...[...raised].map(([id, issues]) => openItem(id, issues, context.app, placement)),
-    ...gone.map((id) => closedItem(id, seen, context.app)),
-  ];
-  const kept = whole ? [] : at.open;
-  const open = [...new Set([...kept, ...raised.keys()])].slice(0, trackedLimit);
-  return ok({ items, next: feedPosition.parse(JSON.stringify({ open })), complete: true });
+  const opened = [...raised].flatMap(([id, issues]) =>
+    openItems(id, issues, { app: context.app, placement, split: split.has(id) }),
+  );
+  const previous = [...at.open.map(String), ...at.split];
+  const current = opened.map((item) => String(item.upstreamId));
+  const made = new Set(current);
+  const seen = new Date(context.now()).toISOString();
+  const closed = whole ? previous.filter((id) => !made.has(id)) : [];
+  const items = [...opened, ...closed.map((id) => closedItem(id, seen, context.app))];
+  const next = positionOf(whole ? current : [...new Set([...previous, ...current])]);
+  return ok({ items, next, complete: true });
 }
 
 /**
- * Builds the Aikido feeder: each poll reads the open issues, one machine-written work item per issue group, and archives the groups that closed.
+ * Builds the Aikido feeder: each poll reads the open issues, one machine-written work item per issue group, or per project of a group whose places name several, and archives the items that closed.
  * @param context The session, the web address, the clock and the mount's routing, floor and cap.
  * @returns The feeder.
  */
