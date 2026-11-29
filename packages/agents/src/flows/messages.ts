@@ -212,7 +212,7 @@ function lastLines(text: string, room: number): string {
  * @param refusal The refusal's sentence, from the error catalog.
  * @param outputs The end of each failed check's output, when checks refused the change.
  * @param attempts The attempts spent when the limit parked it, or undefined for a repeat.
- * @returns The question, with where to answer.
+ * @returns The question, then the logs, then where to answer, so the answer line is the last thing read.
  */
 export function blockedQuestion(
   refusal: string,
@@ -223,14 +223,15 @@ export function blockedQuestion(
     attempts === undefined
       ? 'I hit the same problem twice in a row.'
       : `My change was refused ${attempts} times, as many attempts as this workspace allows.`;
-  let text = `${opening} ${sentence(clip(refusal, 140))} Should I try one more round, or stop? ${answerWhere}`;
+  let text = `${opening} ${sentence(clip(refusal, 140))} Should I try one more round, or stop?`;
+  const answer = `\n\n${answerWhere}`;
   for (const output of outputs) {
     const head = `\n\nThe last lines of ${output.check}:\n\`\`\`\n`;
-    const room = longestQuestion - text.length - head.length - 4;
+    const room = longestQuestion - text.length - answer.length - head.length - 4;
     if (room < 1) break;
     text += `${head}${lastLines(output.tail, room)}\n\`\`\``;
   }
-  return text;
+  return `${text}${answer}`;
 }
 
 /**
@@ -362,12 +363,12 @@ export function answerText(said: {
 }
 
 /**
- * The card as a notice names it: by its short key, such as ENG-412, or by the tracker id when the feeder gave no key, as for a run stored before keys were kept; shortcut: the card's source is not in the run input, so it is left out, add it when the feeder passes it.
+ * The card as a notice names it: by its short key, such as ENG-412, when the feeder gave one, and by its title alone otherwise, since a tracker's own id, such as a UUID, means nothing to a reader; shortcut: the card's source is not in the run input, so it is left out, add it when the feeder passes it.
  * @param item The card.
  * @returns The notice's card.
  */
 function cardOf(item: NoticeItem): NoticeCard {
-  return { id: item.key ?? item.upstreamId, url: item.url, title: item.title, source: undefined };
+  return { id: item.key, url: item.url, title: item.title, source: undefined };
 }
 
 /**

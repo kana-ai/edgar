@@ -159,6 +159,7 @@ describe('githubFeeder', () => {
     expect(result.value.items).toEqual([
       {
         upstreamId: 'octocat/Hello-World#596',
+        key: 'octocat/Hello-World#596',
         version: '2020-02-19T16:20:02Z',
         author: { id: '1000001', email: undefined },
         title: 'The greeting is missing a comma',

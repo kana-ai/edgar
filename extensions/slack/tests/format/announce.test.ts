@@ -44,6 +44,18 @@ const ready: Announced = {
 };
 
 describe('announcement of pulls ready (A7)', () => {
+  test('links the change itself when the card has no short key, never a tracker id', () => {
+    const keyless = {
+      ...ready,
+      card: { ...card, id: undefined },
+      behalf: undefined,
+      risk: undefined,
+    };
+    expect(announcement(keyless, undefined).split('\n')[0]).toBe(
+      '<https://tracker.example.com/issue/ENG-695|Security-fix: Check the payload length before slicing it (audit)>',
+    );
+  });
+
   test('says who asked, the card and the change, every pull request, and the merge risk', () => {
     expect(announcement(ready, 'U0123ABCD')).toBe(
       [

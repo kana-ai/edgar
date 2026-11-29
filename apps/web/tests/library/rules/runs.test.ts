@@ -170,6 +170,10 @@ describe('ticketOf', () => {
     const issue = 'https://github.com/acme/web/issues/13';
     expect(ticketOf('OCT-12', card)).toEqual({ label: 'OCT-12', href: card });
     expect(ticketOf('acme/web#13')).toEqual({ label: 'web#13', href: issue });
+    expect(ticketOf('acme/web#13', undefined, 'acme/web#13')).toEqual({
+      label: 'web#13',
+      href: issue,
+    });
     expect(ticketOf('acme/web#13', issue.replace('issues', 'pull'))).toEqual({
       label: 'web#13',
       href: 'https://github.com/acme/web/pull/13',

@@ -6,9 +6,9 @@ import type { RepositoryName } from './forge';
 /** What kind of change a card asks for, as its headline names it. */
 export type ChangeKind = 'bug_fix' | 'improvement' | 'security_fix' | 'performance_fix';
 
-/** The card a notice is about: its id, its link when it has one, its title and where it came from. */
+/** The card a notice is about: the short key people know it by, such as ENG-412, when it has one, its link when it has one, its title and where it came from. */
 export interface NoticeCard {
-  readonly id: string;
+  readonly id: string | undefined;
   readonly url: string | undefined;
   readonly title: string;
   readonly source: string | undefined;

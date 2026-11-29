@@ -80,7 +80,7 @@ describe('post', () => {
     expect(result).toEqual({ ok: true, value: { thread } });
     expect(sent[0]?.body).toMatchObject({
       channel: 'C0QUESTION1',
-      text: 'ENG-2 - Justify the merge\nNeeds a person, not code: Add a justification for the merged pull request.',
+      text: 'ENG-2 - Justify the merge\n*Needs a person, not code.*\n>Add a justification for the merged pull request.',
     });
   });
 
@@ -95,7 +95,7 @@ describe('post', () => {
     expect(result).toEqual({ ok: true, value: { thread } });
     expect(sent[0]?.body).toMatchObject({
       channel: 'C0QUESTION1',
-      text: 'ENG-1 - Fix it\nRequires a human: May it?',
+      text: 'ENG-1 - Fix it\n*Requires a human:* May it?',
     });
   });
 
@@ -126,7 +126,9 @@ describe('post', () => {
     };
     const posted = answer(200, { ok: true, channel: 'C0QUESTION1', ts: '1795709999.000001' });
     const { sent } = await post(update, [await fixture('lookup'), posted]);
-    expect(sent[1]?.body).toMatchObject({ text: 'Requires a human again (<@U0ADA00001>): Still?' });
+    expect(sent[1]?.body).toMatchObject({
+      text: '*Requires a human again* (<@U0ADA00001>): Still?',
+    });
   });
 
   test.each([

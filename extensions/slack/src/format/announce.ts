@@ -12,16 +12,15 @@ const changeWords = {
 } as const satisfies Record<ChangeKind, string>;
 
 /**
- * The first line: the card linked, then what the change is; with no card, what the change is alone.
+ * The first line: the card's short key linked, then what the change is; a card with no short key links what the change is, and with no card it stands alone.
  * @param card The card, if any.
  * @param what What the change is, already escaped.
  * @returns The headline.
  */
 function headline(card: NoticeCard | undefined, what: string): string {
-  const id = card?.id.trim() ?? '';
-  return [id === '' ? '' : link(card?.url, escaped(id)), what]
-    .filter((part) => part !== '')
-    .join(' - ');
+  const id = card?.id?.trim() ?? '';
+  if (id === '') return what === '' ? '' : link(card?.url, what);
+  return [link(card?.url, escaped(id)), what].filter((part) => part !== '').join(' - ');
 }
 
 /**
