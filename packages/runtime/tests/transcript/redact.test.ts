@@ -48,8 +48,8 @@ describe('redactor', () => {
     'xoxa-1234567890-abcdef',
     'xoxs-1234567890-abcdef',
     'xapp-1-A0123456-7890-abcdef',
-    'AKIAABCDEFGHIJKLMNOP',
-    'ASIAABCDEFGHIJKLMNOP',
+    `AKIA${'ABCD2345'.repeat(2)}`,
+    `ASIA${'ABCD2345'.repeat(2)}`,
     `AIza${'F'.repeat(35)}`,
     `sk_live_${'G'.repeat(24)}`,
     `rk_live_${'G'.repeat(24)}`,
@@ -84,10 +84,7 @@ describe('redactor', () => {
 
   test("redacts a service account's private_key value inside JSON text, and keeps the JSON valid", () => {
     const value = `MIIEvQ${'Ef'.repeat(30)}\\n`;
-    const text = JSON.stringify({ type: 'service_account' }).replace(
-      '}',
-      `,"private_key": "${value}"}`,
-    );
+    const text = `${JSON.stringify({ type: 'service_account' }).slice(0, -1)},"private_key": "${value}"}`;
     expect(JSON.parse(String(redact(text)))).toEqual({
       type: 'service_account',
       private_key: '[redacted]',
