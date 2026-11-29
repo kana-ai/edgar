@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { answerWhere, upstreamId, type NoticePull } from '@edgar/core';
-import { blockedQuestion, questionNotice } from '../../src/flows/messages';
+import {
+  blockedQuestion,
+  declinedText,
+  questionNotice,
+  reviseQuestion,
+} from '../../src/flows/messages';
 
 const item = {
   upstreamId: upstreamId.parse('00000000-0000-4000-8000-000000000412'),
@@ -52,5 +57,20 @@ describe('blockedQuestion', () => {
     expect(text).toBe(
       `My change failed the same way twice in a row. These checks did not pass: lint. Should I try one more round, or stop?\n\nThe last lines of lint:\n\`\`\`\nsrc/a.ts: 1 problem\n\`\`\`\n\n${answerWhere}`,
     );
+  });
+});
+
+describe('model text in a message', () => {
+  test('starts a model reason with a capital, as its own sentence', () => {
+    expect(declinedText('plan', 'the fix belongs in the vendor SDK')).toBe(
+      "I looked into this and won't change any code. The fix belongs in the vendor SDK.",
+    );
+  });
+
+  test("ends the reviser's question with a question mark, whatever it ended with", () => {
+    expect(reviseQuestion('Should the redirect keep the query string.')).toBe(
+      `Should the redirect keep the query string? ${answerWhere}`,
+    );
+    expect(reviseQuestion('Keep the query string?')).toBe(`Keep the query string? ${answerWhere}`);
   });
 });

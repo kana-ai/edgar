@@ -338,7 +338,7 @@ describe('every post ends with who wrote it, the open pull requests and the run'
     const notice: Notice = {
       kind: 'question',
       card,
-      question: "Should I stop? Reply on the card, or answer in Edgar's web app.",
+      question: "Should I stop? Reply on the card, or answer in EDGAR's web app.",
       context,
     };
     const { sent } = await post(notice, [await fixture('posted')]);

@@ -51,7 +51,7 @@ export type QuestionUpdate =
   | { readonly kind: 'moved_on' };
 
 /** The sentence a question ends with to say where to answer; a notifier that knows the run's page may link it there. */
-export const answerWhere = "Reply on the card, or answer in Edgar's web app.";
+export const answerWhere = "Reply on the card, or answer in EDGAR's web app.";
 
 /** What a notice may add about its run: the run's page in the web console, and its open pull requests in order; a notice stored before this existed has none. */
 export interface NoticeContext {

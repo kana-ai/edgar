@@ -9,7 +9,7 @@ const sentenceBreak = /(?<=[.?!])\s+(?=\S)/;
 
 /** The sentences a flow question ends with to say where to answer, today's, the one stored questions still carry, and today's as Slack links it to the run's page; on the answer screen they say nothing. */
 const answerHere =
-  /^(?:Reply on the card, or answer in Edgar's web app\.|Answer in Edgar's web app\.|Reply on the card, or <[^|>]+\|answer in EDGAR's web app>\.)$/;
+  /^(?:Reply on the card, or answer in (?:Edgar|EDGAR)'s web app\.|Answer in Edgar's web app\.|Reply on the card, or <[^|>]+\|answer in EDGAR's web app>\.)$/;
 
 const paragraphsOf = (text: string) =>
   text
