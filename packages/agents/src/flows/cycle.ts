@@ -431,7 +431,7 @@ export async function watched(
 }
 
 /**
- * Tells the card the forge's word: merged, which moves the card to testing and waits for the fix to run when the project names its releases and the forge named the merge commit, or else goes to the last step; or closed without a merge, which hands the problem to the last step. A pull request that conflicts with its base goes to the catch-up instead, counted in the state.
+ * Tells the card the forge's word: merged, which moves the card to testing and waits for the fix to run when the project names its releases and the forge named the merge commit, or else moves it to done, since nothing would ever move it on, and goes to the last step; or closed without a merge, which hands the problem to the last step. A pull request that conflicts with its base goes to the catch-up instead, counted in the state.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param closed What the merge wait received.
@@ -462,8 +462,9 @@ export async function merged(
     return ok(
       new Jump('ended', { halt: problem(errors, 'error_pull_closed', { number: closed.number }) }),
     );
-  await moved(ports, context, state.value, 'testing');
-  return ok(deployWatchOf(ports, state.value, closed) ?? new Jump('ended', closed));
+  const watch = deployWatchOf(ports, state.value, closed);
+  await moved(ports, context, state.value, watch === undefined ? 'done' : 'testing');
+  return ok(watch ?? new Jump('ended', closed));
 }
 
 /**

@@ -285,13 +285,13 @@ workflow = "card.to-pr"
 statuses = { working = "In Progress", review = "In Review", waiting = "Waiting", testing = "In Testing", done = "Done" }
 ```
 
-| Stage     | When the card moves there                                                            |
-| --------- | ------------------------------------------------------------------------------------ |
-| `working` | Triage decides to work on it, and each time the run goes on after a person answered. |
-| `review`  | The pull request is marked ready for review.                                         |
-| `waiting` | The run asks a person and waits for the answer.                                      |
-| `testing` | The pull request is merged.                                                          |
-| `done`    | The merged fix runs where the project deploys. Needs [`[releases]`](#releases).      |
+| Stage     | When the card moves there                                                                                                                               |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `working` | Triage decides to work on it, and each time the run goes on after a person answered.                                                                    |
+| `review`  | The pull request is marked ready for review.                                                                                                            |
+| `waiting` | The run asks a person and waits for the answer.                                                                                                         |
+| `testing` | The pull request is merged, and the project's [`[releases]`](#releases) watch for it.                                                                   |
+| `done`    | The merged fix runs where the project deploys, or the pull request is merged in a project that names no releases, since nothing would move the card on. |
 
 A stage left out moves nothing. A move only goes forward: a card a person completed or canceled stays where it is, and so does a card already in the stage's state or in the state of a later stage (`review`, `testing`, `done` after `working`; `testing` and `done` after `review` or `waiting`). A waiting card moves back to `working` when its run goes on. An outside author's card is never moved. The `linear` tracker moves a card to the column with that name. The `github` tracker has no columns, so each name is a label: the issue carries the label of its stage and no other stage's, GitHub creates a label the repository does not have yet, and the move to `done` also closes the issue. An issue a person closed is never moved. Another tracker refuses the move as a value it cannot take.
 
