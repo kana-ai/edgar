@@ -60,6 +60,7 @@ import {
   pollLoop,
   sourcesOf,
   syncProjectFeeds,
+  unservedFeeders,
   watchLoop,
   type Sources,
 } from './feeds';
@@ -413,6 +414,28 @@ function workflowsOf(
 }
 
 /**
+ * Warns once at start about the feeders this worker leaves unpolled, since their items would otherwise wait for a worker that never comes, with no word.
+ * @param projects The workspace's projects.
+ * @param workflows The workflows this worker runs.
+ * @param logger The logger.
+ */
+function warnUnserved(
+  projects: Workspace['projects'],
+  workflows: readonly Workflow[],
+  logger: Logger,
+): void {
+  const unserved = unservedFeeders(
+    projects,
+    workflows.map((workflow) => workflow.name),
+  );
+  if (unserved.length === 0) return;
+  logger.log('warn', 'feeders not polled', {
+    feeders: unserved,
+    fix: 'Give this worker the session variables, so it runs the card workflows, or start a worker that has them.',
+  });
+}
+
+/**
  * Prepares the feeds and agents, starts the sessions and runs the engine; a failure stops what already started.
  * @param input The workspace, its variables, the database, its URL and the release.
  * @param context Where the engine logs, where a bug goes, the mount loader and the session settings.
@@ -436,6 +459,7 @@ async function launch(
     await sessions.value?.stop();
     return err([workflows.error]);
   }
+  warnUnserved(workspace.projects, workflows.value, context.logger);
   const started = await run(
     {
       database,
