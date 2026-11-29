@@ -188,7 +188,7 @@ export interface LeasesTable {
   readonly acquired_at: Generated<Date>;
 }
 
-/** The `artifacts` table: files a run wrote under its folder. */
+/** The `artifacts` table: files a run wrote under its folder, and the public name of an evidence image the server shows without sign-in. */
 export interface ArtifactsTable {
   readonly id: Generated<string>;
   readonly run_id: string;
@@ -197,6 +197,7 @@ export interface ArtifactsTable {
   readonly path: string;
   readonly sha256: Buffer;
   readonly bytes: number;
+  readonly public_name: string | null;
   readonly created_at: Generated<Date>;
 }
 
@@ -211,7 +212,7 @@ export interface QuestionsTable {
   readonly asked_at: Generated<Date>;
 }
 
-/** The tables of migrations 0004 and 0013. */
+/** The tables of migrations 0004 and 0013, with the public names of 0027. */
 export interface EngineTables {
   readonly runs: RunsTable;
   readonly steps: StepsTable;

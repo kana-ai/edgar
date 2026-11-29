@@ -14,7 +14,7 @@ import type { CardPorts } from './ports';
 import type { EvidenceEntry, Vetted } from './state';
 
 /**
- * Asks one provider for its evidence and keeps its files; a failure, an answer outside the contract, or files that cannot be kept leave only the failure's code.
+ * Asks one provider for its evidence and keeps its files with the public names of its images; a failure, an answer outside the contract, or files that cannot be kept leave only the failure's code.
  * @param ports The ports.
  * @param context The step's context.
  * @param mount The provider's mount.
@@ -41,7 +41,8 @@ async function entryOf(
   const kept = await ports.keep(context, mount, parsed.data.files);
   if (!kept.ok) return { mount, failure: kept.error.code };
   const files = parsed.data.files.map((entry) => entry.name);
-  return { mount, section: parsed.data.section, files };
+  const images = Object.keys(kept.value).length === 0 ? {} : { images: kept.value };
+  return { mount, section: parsed.data.section, files, ...images };
 }
 
 /**

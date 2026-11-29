@@ -121,6 +121,7 @@ export {
 export type { FleetRelease, ReleasePlacement, ReleaseTarget, Releases } from './sources/releases';
 export {
   evidenceSectionLimit,
+  EvidenceImageName,
   RunEvidence,
   type EvidenceProvider,
   type EvidenceRequest,

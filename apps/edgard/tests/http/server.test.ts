@@ -36,6 +36,10 @@ const serving = startServer({
     seen.push(`mcp ${request.method}`);
     return Response.json({ ok: true });
   },
+  pub: async (request, address) => {
+    seen.push(`pub ${new URL(request.url).pathname} ${address}`);
+    return new Response('image');
+  },
 });
 
 afterAll(async () => {
@@ -63,6 +67,15 @@ describe('startServer', () => {
     expect(answer.status).toBe(500);
     expect(await answer.text()).not.toContain('secret stack detail');
     expect(fatals).toHaveLength(1);
+  });
+
+  test('hands GET /pub/ to the public images with the client address, and nothing else under it', async () => {
+    seen.length = 0;
+    expect((await fetch(new URL('/pub/a.png', serving.url))).status).toBe(200);
+    expect((await fetch(new URL('/pub/a.png', serving.url), { method: 'POST' })).status).toBe(404);
+    expect((await fetch(new URL('/pub/a.png', server.url))).status).toBe(404);
+    expect(seen).toEqual(['pub /pub/a.png 127.0.0.1']);
+    seen.length = 0;
   });
 
   test('hands /v1 requests to the API with the client address, and /mcp to the tools', async () => {
