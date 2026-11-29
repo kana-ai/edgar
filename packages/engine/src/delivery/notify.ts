@@ -35,7 +35,9 @@ export function extraNotifierSubscriber(mountId: string): string {
 export type QueuedNotice =
   | Extract<
       Notice,
-      { readonly kind: 'pulls_ready' | 'review_done' | 'question' | 'declined' | 'health' }
+      {
+        readonly kind: 'pulls_ready' | 'review_done' | 'question' | 'declined' | 'ended' | 'health';
+      }
     >
   | {
       readonly kind: 'question_update';
@@ -112,6 +114,7 @@ const queuedNotice: z.ZodType<QueuedNotice> = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('review_done'), ...announced, context }),
   z.strictObject({ kind: z.literal('question'), card, question: z.string(), context }),
   z.strictObject({ kind: z.literal('declined'), card, reason: z.string(), context }),
+  z.strictObject({ kind: z.literal('ended'), card, text: z.string(), context }),
   z.strictObject({
     kind: z.literal('question_update'),
     question: z.string(),
@@ -169,8 +172,30 @@ export async function enqueueHealth(
 }
 
 /**
- * Queues one update to the run's latest thread; a run that never posted a notice gets none, so no new thread is opened.
+ * Finds the run's latest notice that opened a thread, by its dedupe key.
  * shortcut: a notice still waiting to post has no thread yet and is not followed up; follow it once updates come before their first post lands.
+ * @param open The caller's transaction.
+ * @param run The run.
+ * @returns The notice's dedupe key, or undefined when the run never posted one.
+ */
+export async function postedQuestion(
+  open: DatabaseTransaction,
+  run: RunId,
+): Promise<string | undefined> {
+  const posted = await open
+    .selectFrom('outbox')
+    .select('dedupe_key')
+    .where('subscriber', '=', notifierSubscriber)
+    .where('run_id', '=', run)
+    .where('thread', 'is not', null)
+    .orderBy('created_at', 'desc')
+    .orderBy('id', 'desc')
+    .executeTakeFirst();
+  return posted?.dedupe_key;
+}
+
+/**
+ * Queues one update to the run's latest thread; a run that never posted a notice gets none, so no new thread is opened.
  * @param open The caller's transaction.
  * @param run The run.
  * @param dedupeKey The update's own dedupe key, so a repeat is kept once.
@@ -183,20 +208,12 @@ export async function followThread(
   dedupeKey: string,
   update: QuestionUpdate,
 ): Promise<void> {
-  const posted = await open
-    .selectFrom('outbox')
-    .select('dedupe_key')
-    .where('subscriber', '=', notifierSubscriber)
-    .where('run_id', '=', run)
-    .where('thread', 'is not', null)
-    .orderBy('created_at', 'desc')
-    .orderBy('id', 'desc')
-    .executeTakeFirst();
-  if (posted === undefined) return;
+  const question = await postedQuestion(open, run);
+  if (question === undefined) return;
   await enqueueNotice(open, {
     runId: run,
     dedupeKey,
-    notice: { kind: 'question_update', question: posted.dedupe_key, update },
+    notice: { kind: 'question_update', question, update },
   });
 }
 

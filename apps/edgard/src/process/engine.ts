@@ -94,7 +94,7 @@ type LoadMounts = (
   environment: Environment,
 ) => Promise<Result<readonly ExtensionMount[], Problems>>;
 
-/** Where the engine logs, where a bug in a timer goes, how mounts load (tests replace it), where agent sessions live, when this worker runs them, how many worker processes the deployment runs, the web console's address, and the address pull requests link kept images under. */
+/** Where the engine logs, where a bug in a timer goes, how mounts load (tests replace it), where agent sessions live, when this worker runs them, how many worker processes the deployment runs, the web console's address, the address pull requests link kept images under, and the clock (tests replace it). */
 export interface EngineContext {
   readonly logger: Logger;
   readonly fatal: (thrown: unknown) => void;
@@ -103,7 +103,11 @@ export interface EngineContext {
   readonly sessions?: SessionSettings | undefined;
   readonly web?: string | undefined;
   readonly publicAddress?: string | undefined;
+  readonly now?: () => Date;
 }
+
+/** How long the started and stopped notices of one deploy share a key: every worker of a rolling deploy starts inside it, and a later restart of the same release gets a pair of its own. */
+const healthWindowMilliseconds = 15 * 60_000;
 
 /** How often a worker logs its heartbeat and, while every pass is healthy, stamps its row in `workers`. */
 const heartbeatMilliseconds = 30_000;
@@ -258,24 +262,30 @@ export async function beat(
 }
 
 /**
- * Queues one notice about a worker of this release starting or stopping; the release in its dedupe key keeps it once however many workers do the same, and a failure is only logged, since the worker goes on either way.
+ * Queues one notice about a worker of this release starting or stopping; the release and the time window in its dedupe key keep it once however many workers of one deploy do the same, while a later restart of the same release tells people again, and a failure is only logged, since the worker goes on either way. shortcut: a deploy that crosses a window's edge sends its notice twice; key it on a deploy id when deploys carry one.
  * @param database The worker's database.
  * @param health The state, the release and the plain sentences people read.
- * @param logger Where a failure is logged.
+ * @param context Where a failure is logged, and the clock.
  * @returns Once queued or logged.
  */
 async function announce(
   database: Database,
-  health: { readonly state: HealthState; readonly release: string; readonly summary: string },
-  logger: Logger,
+  health: {
+    readonly state: HealthState;
+    readonly release: string;
+    readonly summary: string;
+  },
+  context: Pick<EngineContext, 'logger' | 'now'>,
 ): Promise<void> {
   const { state, release, summary } = health;
-  const dedupeKey = `health:${state}:${release}`;
+  const time = (context.now?.() ?? new Date()).getTime();
+  const window = Math.floor(time / healthWindowMilliseconds) * healthWindowMilliseconds;
+  const dedupeKey = `health:${state}:${release}:${new Date(window).toISOString().slice(0, 16)}`;
   const queued = await transaction(database, async (open) =>
     ok(await enqueueHealth(open, { runId: null, dedupeKey, state, summary })),
   );
   if (!queued.ok)
-    logger.log('warn', 'health notice not queued', { state, code: queued.error.code });
+    context.logger.log('warn', 'health notice not queued', { state, code: queued.error.code });
 }
 
 /**
@@ -457,7 +467,7 @@ async function run(
   if (!engine.ok) return err([engine.error]);
   logger.log('info', 'engine started', { worker: engine.value.workerId, release, slots });
   const summary = startedText(release, context.processes ?? 1);
-  await announce(database, { state: 'started', release, summary }, logger);
+  await announce(database, { state: 'started', release, summary }, context);
   const feeds = { ...pollBounds, feeders: sources.feeders, workflows, release, signal };
   const held = new Map<string, boolean>();
   const fixes = { releases: sources.releases, forges: sources.forges, held };
@@ -477,7 +487,7 @@ async function run(
     stop: async () => {
       clearInterval(heartbeat);
       const stopping = `A worker of EDGAR ${release} is stopping, as it does for a deploy or a restart.`;
-      await announce(database, { state: 'stopped', release, summary: stopping }, logger);
+      await announce(database, { state: 'stopped', release, summary: stopping }, context);
       controller.abort();
       await Promise.all([engine.value.stopped, polling, watching, deploying, hearing, sweeping]);
     },

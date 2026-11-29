@@ -372,6 +372,7 @@ export async function startSessions(
     git,
     repositoryOf: repositoryOf(database, workspace.projects),
     wait: pause,
+    now: Date.now,
     listen: startGuard,
     reviewer: judgedReviewer(proxy, send, proxy.secrets()),
     guardRoot: settings.guardRoot,

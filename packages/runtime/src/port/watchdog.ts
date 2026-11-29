@@ -7,11 +7,13 @@ export type Wait = (milliseconds: number, signal: AbortSignal) => Promise<void>;
 /** How long a session may send no event before its turn stops: 30 minutes. */
 const silenceMinutes = 30;
 
-/** The watch over one turn: the runtime and step a failure names, the step's timeout in minutes, and the clock it waits on. */
+/** The watch over one turn: the runtime and step a failure names, the step's timeout in minutes, the run's deadline, and the clock it reads and waits on. */
 export interface TurnWatch {
   readonly runtime: string;
   readonly step: string;
   readonly timeoutMinutes: number;
+  readonly deadline: Date;
+  readonly now: () => number;
   readonly wait: Wait;
 }
 
@@ -39,20 +41,30 @@ export function pause(milliseconds: number, signal: AbortSignal): Promise<void> 
 }
 
 /**
- * Names a limit once its minutes pass.
+ * Names a limit once its time passes.
  * @param watch The watch, for its clock.
- * @param minutes The limit.
+ * @param milliseconds The limit.
  * @param name The limit's name.
  * @param signal Clears the wait.
- * @returns The name, once the minutes passed.
+ * @returns The name, once the time passed.
  */
 function alarm(
   watch: TurnWatch,
-  minutes: number,
+  milliseconds: number,
   name: Alarm,
   signal: AbortSignal,
 ): Promise<Alarm> {
-  return watch.wait(minutes * 60_000, signal).then(() => name);
+  return watch.wait(milliseconds, signal).then(() => name);
+}
+
+/**
+ * How long a turn may run: its step's timeout, or less when the run's deadline comes first, and nothing once it passed.
+ * @param watch The watch.
+ * @returns The milliseconds left.
+ */
+function lateAfter(watch: TurnWatch): number {
+  const left = watch.deadline.getTime() - watch.now();
+  return Math.max(0, Math.min(watch.timeoutMinutes * 60_000, left));
 }
 
 /**
@@ -93,7 +105,7 @@ async function* drain(
 }
 
 /**
- * Watches one turn: a session that sends no event for 30 minutes, or a turn that runs past its step's timeout, is stopped through its signal, and its turn ends with `error_runtime_silent`, temporary and internal so a retry spends one of the step's attempts, or `error_runtime_timed_out` at the deadline; the silence is counted while the turn is awaited, not while its events are journaled.
+ * Watches one turn: a session that sends no event for 30 minutes, or a turn that runs past its step's timeout or the run's deadline, whichever comes first, is stopped through its signal, and its turn ends with `error_runtime_silent`, temporary and internal so a retry spends one of the step's attempts, or `error_runtime_timed_out` at the deadline, which the engine reads as the run's deadline once that passed; the silence is counted while the turn is awaited, not while its events are journaled.
  * @param turn Starts the session's turn on the signal it must honour.
  * @param watch The runtime, the step, its timeout and the clock.
  * @param signal Cancels the turn.
@@ -107,13 +119,13 @@ export async function* watchTurn(
   const stop = new AbortController();
   const done = new AbortController();
   const events = turn(AbortSignal.any([signal, stop.signal]))[Symbol.asyncIterator]();
-  const late = alarm(watch, watch.timeoutMinutes, 'late', done.signal);
+  const late = alarm(watch, lateAfter(watch), 'late', done.signal);
   for (let pending = events.next(); ; pending = events.next()) {
     const quiet = new AbortController();
     const next = await Promise.race([
       pending,
       late,
-      alarm(watch, silenceMinutes, 'silent', quiet.signal),
+      alarm(watch, silenceMinutes * 60_000, 'silent', quiet.signal),
     ]);
     quiet.abort();
     if (typeof next === 'string') {

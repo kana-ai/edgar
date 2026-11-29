@@ -15,7 +15,7 @@ import { errors } from '../error';
 import { announcement } from '../format/announce';
 import { askBlocks, askText } from '../format/ask';
 import { footer } from '../format/markup';
-import { declinedText, questionText, updateText } from '../format/question';
+import { declinedText, endedText, questionText, updateText } from '../format/question';
 import type { Accounts, SlackAccess } from './people';
 import { channelPattern, placeOf, threadOf, type Channels, type SlackNotice } from './thread';
 
@@ -56,6 +56,8 @@ async function textOf(
       return ok(questionText(notice.card, notice.question, notice.context));
     case 'declined':
       return ok(declinedText(notice.card, notice.reason));
+    case 'ended':
+      return ok(endedText(notice.card, notice.text));
     case 'ask': {
       const named = await Promise.all(
         notice.people
