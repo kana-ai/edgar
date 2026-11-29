@@ -31,6 +31,12 @@ const codexTable: readonly TextRow[] = [
     retry: 'permanent',
     progress: 'refused',
   },
+  {
+    pattern: /failed to initialize in-process app-server client/i,
+    code: 'error_runtime_setup_failed',
+    retry: 'permanent',
+    progress: 'not_sent',
+  },
 ];
 
 /**

@@ -420,20 +420,22 @@ async function playTurn(
 }
 
 /**
- * Closes a session row with how its last turn ended.
+ * Closes a session row with how its last turn ended and the model that answered it, which is the fallback when the primary did not answer.
  * @param open The transaction.
  * @param id The session.
  * @param outcome The turn outcome.
+ * @param model The model that answered.
  * @returns Once the row is closed.
  */
 async function closeSession(
   open: DatabaseTransaction,
   id: SessionId,
   outcome: TurnOutcome,
+  model: string,
 ): Promise<void> {
   await open
     .updateTable('sessions')
-    .set({ status: 'closed', outcome, closed_at: sql<Date>`now()` })
+    .set({ status: 'closed', outcome, model, closed_at: sql<Date>`now()` })
     .where('id', '=', id)
     .execute();
 }
@@ -471,7 +473,7 @@ async function settleTurn(
       spent: money.spent_micro_usd,
     });
   }
-  await closeSession(open, session, ended.outcome);
+  await closeSession(open, session, ended.outcome, step.answered.model);
   if (ended.outcome === 'cancelled' && isCancelled(execution.signal))
     return cancelHeld(open, execution);
   const output =
@@ -500,7 +502,7 @@ async function settleTurn(
  * Retries a turn whose runtime failure is temporary within the step's attempts, after a backoff, keeping the session open so the next attempt resumes it; an outage requeues without spending an attempt until the deadline; a permanent or exhausted failure closes the session and fails the step.
  * @param open The transaction.
  * @param execution The execution.
- * @param step The definition, the running step row at its current attempt, and its session.
+ * @param step The definition, the running step row at its current attempt, its session, and the model that answered it.
  * @param failure The runtime failure the turn ended with.
  * @returns Where the step and run ended up, or the refusal that rolls back.
  */
@@ -511,6 +513,7 @@ async function retryOrFail(
     readonly definition: AgentStep<unknown, unknown>;
     readonly row: StepRow;
     readonly session: SessionId;
+    readonly answered: Answered;
   },
   failure: ProviderError,
 ): Promise<Result<StepOutcome, Problem>> {
@@ -530,10 +533,10 @@ async function retryOrFail(
     case 'requeue':
       return backOff(open, execution, row, decision);
     case 'cancel':
-      await closeSession(open, session, 'cancelled');
+      await closeSession(open, session, 'cancelled', step.answered.model);
       return cancelHeld(open, execution);
     case 'fail':
-      await closeSession(open, session, 'failed');
+      await closeSession(open, session, 'failed', step.answered.model);
       return failStep(open, execution, { id: row.id, from: 'running' }, decision.failure);
     case 'succeed':
     case 'lookup':
