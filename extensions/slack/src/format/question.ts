@@ -17,6 +17,8 @@ const endings = {
   cancelled: 'No longer needed. Now cancelled.',
   duplicate: 'No longer needed. Now closed as duplicate.',
   deleted: 'No longer needed. The card was deleted.',
+  failed: 'I stopped: the run hit a problem I could not get past.',
+  timed_out: 'I stopped: the run ran out of time.',
 } as const satisfies Record<Extract<QuestionUpdate, { readonly kind: 'ended' }>['outcome'], string>;
 
 /**

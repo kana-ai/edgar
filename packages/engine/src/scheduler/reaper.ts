@@ -8,6 +8,7 @@ import {
 } from '@edgar/database';
 import { sql } from 'kysely';
 import { backoffSeconds, defaultRetryPolicy, internalRetryBudget } from '../budget/budget';
+import { tellEnded } from '../delivery/endings';
 import { errors } from '../error';
 import { unfinishedStep } from '../store/cancel';
 import { commit, type RunPatch } from '../store/guard';
@@ -90,6 +91,7 @@ export async function reapLease(
       },
     });
     if (!moved.ok) return moved;
+    if (target.to === 'parked') await tellEnded(open, id, 'crashed');
   }
   const deleted = await open
     .deleteFrom('leases')
