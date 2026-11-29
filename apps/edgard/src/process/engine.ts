@@ -333,11 +333,13 @@ async function run(
   if (!engine.ok) return err([engine.error]);
   logger.log('info', 'engine started', { worker: engine.value.workerId, release, slots });
   const feeds = { ...pollBounds, feeders: sources.feeders, workflows, release, signal };
-  const polled = { ...feeds, access: { grants: access.grants, bots: [] }, routes };
+  const held = new Map<string, boolean>();
+  const fixes = { releases: sources.releases, forges: sources.forges, held };
+  const polled = { ...feeds, access: { grants: access.grants, bots: [] }, routes, fixes };
   const polling = pollLoop(() => pollFeed(database, polled), signal, logger);
   const watch = { forges: sources.forges, release, signal, limit: 50 };
   const watching = watchLoop('pull', () => watchPulls(database, watch), signal, logger);
-  const deploys = { ...watch, releases: sources.releases, now: () => new Date(), held: new Map() };
+  const deploys = { ...watch, releases: sources.releases, now: () => new Date(), held };
   const deploying = watchLoop('deploy', () => watchDeploys(database, deploys), signal, logger);
   const hearing = startReplies(sources.channel, { database, release, access, logger }, signal);
   const sweeping = sweepOf(root, database, context, signal);

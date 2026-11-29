@@ -43,6 +43,14 @@ import {
   type Routing,
 } from './routes';
 import { feedSettings } from './sync';
+import {
+  seenOf,
+  sightingKey,
+  sightingsOf,
+  tell,
+  type FixChecks,
+  type Sighting,
+} from './recurrence';
 import { intake, trustOf, type TrustRules } from './trust';
 
 /** A feeder and the extension it comes from, such as github, which decides whether its author ids are GitHub ids. */
@@ -51,7 +59,7 @@ interface MountedFeeder {
   readonly kind: string;
 }
 
-/** What one poll tick needs: the feeders by mount, the workflows this release runs, who is on the team, what each run gets, the bounds of the tick, and the routing of each mount several projects share. */
+/** What one poll tick needs: the feeders by mount, the workflows this release runs, who is on the team, what each run gets, the bounds of the tick, the routing of each mount several projects share, and what a sighting of a fixed card is checked against; with no checks, a sighting links to its card's run as any new version does. */
 export interface PollOptions {
   readonly feeders: ReadonlyMap<string, MountedFeeder>;
   readonly workflows: readonly Workflow[];
@@ -63,6 +71,7 @@ export interface PollOptions {
   readonly maxPages: number;
   readonly signal: AbortSignal;
   readonly routes?: ReadonlyMap<string, Routing> | undefined;
+  readonly fixes?: FixChecks | undefined;
 }
 
 /** What one tick did to one feed: pages committed, items stored, runs started, how it ended, and the items of a shared mount that routed nowhere or whose labels named two projects, when there were any. */
@@ -75,10 +84,11 @@ export interface PollTally {
   readonly routing?: readonly RouteNote[];
 }
 
-/** What the items of one page are routed with: each project's feed on the polled mount, by slug, and the routes worth logging. */
+/** What the items of one page are routed with: each project's feed on the polled mount, by slug, the routes worth logging, and the sightings of fixed cards decided before the page's transaction. */
 interface PageRoutes {
   readonly feeds: ReadonlyMap<string, ProjectFeed>;
   readonly notes: RouteNote[];
+  readonly sightings: ReadonlyMap<string, Sighting>;
 }
 
 /** Where an item goes: the feed of the project that runs it, none when it routes nowhere, and the route worth logging, if any. */
@@ -325,6 +335,7 @@ function itemInput(item: StoredItem) {
     labels: [...item.labels],
     url: item.url,
     state: item.state,
+    ...seenOf(item),
   };
 }
 
@@ -335,6 +346,7 @@ function itemInput(item: StoredItem) {
  * @param trust Whether its author is on the team.
  * @param options The workflow, release, budget and deadline.
  * @param batching The finding's batch, or undefined when it is worked alone.
+ * @param recurrence The fixed run whose fix did not hold, when the item is seen again on a build that holds it.
  * @returns The new run.
  */
 function runOf(
@@ -343,6 +355,7 @@ function runOf(
   trust: Trust,
   options: PollOptions,
   batching: Batching | undefined,
+  recurrence?: Extract<Sighting, { readonly kind: 'recurred' }>,
 ): NewRun {
   const workflow = options.workflows.find((candidate) => candidate.name === feed.settings.workflow);
   if (workflow === undefined)
@@ -351,7 +364,7 @@ function runOf(
     projectId: feed.project_id,
     workflow,
     release: options.release,
-    triggerKey: `${feed.extension}:${item.upstreamId}`,
+    triggerKey: `${feed.extension}:${item.upstreamId}${recurrence === undefined ? '' : `:recurrence:${recurrence.n}`}`,
     title: item.title,
     ticket: item.upstreamId,
     requestedBy: null,
@@ -363,7 +376,12 @@ function runOf(
       tracker: feed.settings.tracker,
       ...(batching === undefined ? {} : { batch: batching.kind }),
     },
-    input: { trust, item: itemInput(item), ...(batching === undefined ? {} : { riders: [] }) },
+    input: {
+      trust,
+      item: itemInput(item),
+      ...(batching === undefined ? {} : { riders: [] }),
+      ...(recurrence === undefined ? {} : { recurrenceOf: recurrence.fixed.id }),
+    },
     actor: { kind: 'feeder', id: feed.name },
     ...(batching === undefined
       ? {}
@@ -421,8 +439,8 @@ async function targetOf(
  * @param feed The polled feed.
  * @param raw The item as the feeder read it.
  * @param options The tick's options.
- * @param page Each project's feed on the mount, and where an item that routed nowhere or by a label conflict is noted.
- * @returns skipped, stored (no run, routed nowhere, or an existing run took the new version), or started.
+ * @param page Each project's feed on the mount, where an item that routed nowhere or by a label conflict is noted, and the page's sightings of fixed cards.
+ * @returns skipped, stored (no run, routed nowhere, a sighting the fixed card is told of, or an existing run took the new version), or started.
  */
 async function storeItem(
   open: DatabaseTransaction,
@@ -461,14 +479,20 @@ async function storeItem(
   const target = await targetOf(open, feed, item, options, page);
   if (target.note !== undefined) page.notes.push(target.note);
   if (target.feed === undefined || !wakes(target.feed, item)) return 'stored';
+  const sighting = page.sightings.get(sightingKey(item));
+  if (sighting?.kind === 'told') {
+    await tell(open, sighting, new Date());
+    return 'stored';
+  }
   const owned = trustOf(raw, rulesOf(target.feed, options));
-  return runFor(open, { polled: feed, runs: target.feed }, item, owned, options, inserted.id);
+  const feeds = { polled: feed, runs: target.feed, recurrence: sighting };
+  return runFor(open, feeds, item, owned, options, inserted.id);
 }
 
 /**
- * Starts the run a stored item wakes, or puts a batched finding into the run of its batch, and links the item's row to that run.
+ * Starts the run a stored item wakes, or puts a batched finding into the run of its batch, and links the item's row to that run; a sighting whose fix did not hold starts a recurrence of the fixed run, never batched.
  * @param open The page's transaction.
- * @param feeds The polled feed, which stored the item, and the feed that runs it.
+ * @param feeds The polled feed, which stored the item, the feed that runs it, and the item's recurrence when it is one.
  * @param item The item, its text cleaned.
  * @param trust Whether its author is on the team, by the running feed's rules.
  * @param options The tick's options.
@@ -477,13 +501,19 @@ async function storeItem(
  */
 async function runFor(
   open: DatabaseTransaction,
-  feeds: { readonly polled: PolledFeed; readonly runs: PolledFeed },
+  feeds: {
+    readonly polled: PolledFeed;
+    readonly runs: PolledFeed;
+    readonly recurrence: Extract<Sighting, { readonly kind: 'recurred' }> | undefined;
+  },
   item: StoredItem,
   trust: Trust,
   options: PollOptions,
   row: string,
 ): Promise<'stored' | 'started'> {
-  const batching = batchingOf(feeds.runs.settings, item, trust);
+  const { recurrence } = feeds;
+  const batching =
+    recurrence === undefined ? batchingOf(feeds.runs.settings, item, trust) : undefined;
   const place = {
     storedBy: feeds.polled.feed_id,
     upstreamId: item.upstreamId,
@@ -494,7 +524,7 @@ async function runFor(
     batching === undefined ? undefined : await joinBatch(open, place, batching, itemInput(item));
   const run =
     joined === undefined
-      ? await createRun(open, runOf(feeds.runs, item, trust, options, batching))
+      ? await createRun(open, runOf(feeds.runs, item, trust, options, batching, recurrence))
       : { runId: joined, created: false };
   await open
     .updateTable('feed_items')
@@ -511,6 +541,7 @@ async function runFor(
  * @param items The items that fit their columns.
  * @param comments The page's comments.
  * @param options The tick's options.
+ * @param sightings The page's sightings of fixed cards.
  * @returns How many items and comments were stored and runs started, and the routes worth logging.
  */
 async function storeAll(
@@ -519,12 +550,13 @@ async function storeAll(
   items: readonly FeedItem[],
   comments: readonly FeedComment[],
   options: PollOptions,
+  sightings: ReadonlyMap<string, Sighting>,
 ): Promise<PageTally> {
   const notes: RouteNote[] = [];
   const tally = { stored: 0, started: 0, notes };
   const routing = options.routes?.get(feed.extension);
   const names = options.workflows.map((workflow) => workflow.name);
-  const page = { feeds: await feedsOf(open, feed, routing, names), notes };
+  const page = { feeds: await feedsOf(open, feed, routing, names), notes, sightings };
   const outcomes = [];
   for (const item of items) outcomes.push(await storeItem(open, feed, item, options, page));
   outcomes.push(...(await storeComments(open, feed, comments, options, page.feeds)));
@@ -542,6 +574,7 @@ async function storeAll(
  * @param page The page.
  * @param dueSeconds When the feed is due again: the lease while the tick pages on, 0 when it stops with pages left, else its interval.
  * @param options The tick's options.
+ * @param sightings The page's sightings of fixed cards, decided before this transaction.
  * @returns How many items were stored and runs started with the routes worth logging, or undefined when another poller moved the cursor.
  */
 async function commitPage(
@@ -550,6 +583,7 @@ async function commitPage(
   page: PollPage,
   dueSeconds: number,
   options: PollOptions,
+  sightings: ReadonlyMap<string, Sighting>,
 ): Promise<Result<PageTally | undefined, never>> {
   const checked = page.items.map((item) => ({ item, misfit: misfitOf(item) }));
   const skipped = checked.find((entry) => entry.misfit !== undefined);
@@ -570,7 +604,7 @@ async function commitPage(
     .executeTakeFirst();
   if (moved.numUpdatedRows !== 1n) return ok(undefined);
   const fitting = checked.flatMap((entry) => (entry.misfit === undefined ? [entry.item] : []));
-  return ok(await storeAll(open, feed, fitting, page.comments ?? [], options));
+  return ok(await storeAll(open, feed, fitting, page.comments ?? [], options, sightings));
 }
 
 /**
@@ -596,6 +630,35 @@ async function fetchPage(
 }
 
 /**
+ * Decides the sightings of fixed cards among a page's items that would wake a run, under the tick's timeout; none without fix checks.
+ * @param database The typed database.
+ * @param feed The polled feed.
+ * @param page The page.
+ * @param options The fix checks, the routing, the timeout and the stop signal.
+ * @returns The sightings, undefined when the page must wait for its questions, or the database failure.
+ */
+async function sightingsFor(
+  database: Database,
+  feed: PolledFeed,
+  page: PollPage,
+  options: PollOptions,
+): Promise<Result<ReadonlyMap<string, Sighting> | undefined, DatabaseFailure>> {
+  if (options.fixes === undefined) return ok(new Map());
+  const waking = page.items.filter((item) => misfitOf(item) === undefined && wakes(feed, item));
+  const shared = options.routes?.has(feed.extension) === true;
+  const signal = AbortSignal.any([
+    options.signal,
+    AbortSignal.timeout(options.timeoutSeconds * 1000),
+  ]);
+  return sightingsOf(
+    database,
+    { extension: feed.extension, project: shared ? undefined : feed.project_id },
+    waking,
+    { checks: options.fixes, signal },
+  );
+}
+
+/**
  * Reads pages from the claimed feed and commits each, until it is caught up, its cursor repeats, another poller wins, a call fails, or the page bound is reached.
  * @param database The typed database.
  * @param feed The claimed feed.
@@ -617,11 +680,15 @@ async function pages(
   while (tally.pages < options.maxPages && !options.signal.aborted) {
     const page = await fetchPage(mounted.feeder, current.position, options);
     if (!page.ok) return failed(database, current, page.error, summary());
+    const sightings = await sightingsFor(database, current, page.value, options);
+    if (!sightings.ok) return failed(database, current, sightings.error, summary());
+    const decided = sightings.value;
+    if (decided === undefined) return ok({ ...summary(), outcome: 'more' });
     const more = !page.value.complete && page.value.next !== current.position;
     const last = tally.pages + 1 >= options.maxPages;
     const due = !more ? current.poll_seconds : last ? 0 : leaseSeconds(options);
     const committed = await transaction(database, (open) =>
-      commitPage(open, current, page.value, due, options),
+      commitPage(open, current, page.value, due, options, decided),
     );
     if (!committed.ok) return failed(database, current, committed.error, summary());
     if (committed.value === undefined) return ok({ ...summary(), outcome: 'lost' });
