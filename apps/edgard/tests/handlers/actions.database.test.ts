@@ -156,16 +156,19 @@ describe('runsRetry', () => {
   test('starts a retry from the start with the input of the run that began there, when the run retried is itself a retry from a later stage', async () => {
     const first = await seedRun(database, alpha, {
       status: 'cancelled',
-      input: jsonb({ item: 'card' }),
+      input: { item: 'card' },
       ...finished,
     });
     const later = await seedRun(database, alpha, {
       status: 'cancelled',
-      input: jsonb({ plan: 'frozen' }),
-      retry_of: first,
-      retry_from_stage: 3,
+      input: { plan: 'frozen' },
       ...finished,
     });
+    await database
+      .updateTable('runs')
+      .set({ retry_of: first, retry_from_stage: 3 })
+      .where('id', '=', later)
+      .execute();
     const started = await retry(
       routes.runsRetry.input.parse({ runId: later, expectedVersion: 0 }),
       operator,

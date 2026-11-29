@@ -8,6 +8,7 @@ import {
   transaction,
   type Database,
   type DatabaseTransaction,
+  type JsonValue,
 } from '@edgar/database';
 import { cancelRun, createRun, resendOwed, returnRun } from '@edgar/engine';
 import { errors } from '../error';
@@ -177,7 +178,7 @@ async function retryStart(
   open: DatabaseTransaction,
   run: RunRecord,
   stage: number,
-): Promise<Result<{ readonly input: unknown } | undefined, Problem>> {
+): Promise<Result<{ readonly input: JsonValue } | undefined, Problem>> {
   let current = run;
   for (;;) {
     const from = current.retry_from_stage ?? 0;
