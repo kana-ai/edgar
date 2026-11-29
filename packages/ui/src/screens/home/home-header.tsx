@@ -24,11 +24,18 @@ const isFilter = (value: string): value is HomeFilter => value === 'everyone' ||
 const PROJECT_BUTTON =
   'ms-1 inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-control border-0 bg-transparent px-2 text-body whitespace-nowrap text-text outline-none hover-fine:hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus';
 
-const ProjectMenu = ({
+export type ProjectMenuProps = Pick<HomeHeaderProps, 'project' | 'projects' | 'onProjectChange'> & {
+  /** Offers All projects first; true when left out. */
+  every?: boolean | undefined;
+};
+
+/** The header's project menu: the project shown, and every project the person can see. */
+export const ProjectMenu = ({
   project,
   projects,
   onProjectChange,
-}: Pick<HomeHeaderProps, 'project' | 'projects' | 'onProjectChange'>) => (
+  every = true,
+}: ProjectMenuProps) => (
   <Menu.Root>
     <Menu.Trigger className={PROJECT_BUTTON}>
       <Icon icon={FolderLibraryIcon} size={14} className="text-muted" />
@@ -37,7 +44,7 @@ const ProjectMenu = ({
     </Menu.Trigger>
     <Menu.Popup align="start" className="w-56">
       <Menu.RadioGroup value={project ?? ''}>
-        {['', ...projects].map((choice) => (
+        {(every ? ['', ...projects] : projects).map((choice) => (
           <Menu.RadioItem
             key={choice}
             value={choice}
