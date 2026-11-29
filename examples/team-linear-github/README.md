@@ -11,7 +11,7 @@ team-linear-github/
 ├── edgar.toml                 # workspace, access grants, two slots per worker
 ├── edgar.config.ts            # linear, github and claude-code
 ├── projects/api/edgar.toml    # the repository, the Linear feeder, two checks
-├── agents/<role>/AGENT.md     # the six agents card.to-pr runs
+├── agents/<role>/AGENT.md     # every agent the workflows run
 └── skills/team-rules/SKILL.md # rules every agent reads
 ```
 
