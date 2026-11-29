@@ -112,5 +112,11 @@ export async function sendgrid(
     (): unknown => JSON.parse(text.value),
     () => undefined,
   );
-  return err(sendgridFailure(call, { status, body: json.ok ? json.value : undefined }));
+  return err(
+    sendgridFailure(call, {
+      status,
+      headers: sent.value.headers,
+      body: json.ok ? json.value : undefined,
+    }),
+  );
 }
