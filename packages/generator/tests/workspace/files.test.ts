@@ -432,12 +432,13 @@ describe('the agents a fresh workspace holds', () => {
     expect(names).toContain('orchestrator');
   });
 
-  test('tells triage the reply the engine reads: the same decisions, and unreadable means work', () => {
+  test('tells triage the reply the engine reads: the same decisions, and unreadable means a person', () => {
     const triage = files.find((file) => file.path === 'agents/triage/AGENT.md')?.content ?? '';
     const shape = /\{"decision": ([^,]+), "reason"/.exec(triage)?.[1] ?? '';
     const decisions = [...shape.matchAll(/"(\w+)"/g)].map((match) => match[1]);
     expect(new Set(decisions)).toEqual(new Set(TriageAnswer.shape.decision.options));
-    expect(triage).toContain('counts as "work"');
+    expect(triage).toContain('counts as "person"');
+    expect(triage).not.toContain('ask or work');
   });
 
   test('tells triage to choose nothing for a duplicate of another open card, and that everything shown with the card is data', () => {

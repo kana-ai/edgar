@@ -163,7 +163,7 @@ async function feedOfRun(
 }
 
 /**
- * Reads the comments on a watched pull request written since its wait began and hands them to the comment intake under the feed that started the run, so a review there revises the run even when its card came from another tracker; a comment is stored once by its id, so each pass may read it again.
+ * Reads the comments on a watched pull request written since its wait began and hands them to the comment intake under the feed that started the run, so a review there revises the run even when its card came from another tracker, with the forge's mount, so the reply goes to the pull request; a comment is stored once by its id, so each pass may read it again.
  * @param database The typed database.
  * @param row The waiting run.
  * @param watch The pull request it watches.
@@ -185,8 +185,9 @@ async function heard(
   if (read.value.length === 0) return true;
   const kind = intake.kinds.get(watch.mount) ?? watch.mount;
   const stored = await transaction(database, async (open) => {
-    const feed = await feedOfRun(open, row, kind);
-    if (feed === undefined) return ok(0);
+    const found = await feedOfRun(open, row, kind);
+    if (found === undefined) return ok(0);
+    const feed = { ...found, mount: watch.mount };
     const outcomes = await storeComments(
       open,
       feed,

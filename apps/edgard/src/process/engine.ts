@@ -1,4 +1,4 @@
-import { triageCap } from '@edgar/agents';
+import { triageCap, windowInvestigate } from '@edgar/agents';
 import {
   loadConfiguration,
   loadWorkspace,
@@ -21,6 +21,7 @@ import {
   type Problems,
   type Result,
   type RunId,
+  type Tracker,
 } from '@edgar/core';
 import {
   createDatabase,
@@ -78,9 +79,11 @@ import {
   type Sources,
 } from './feeds';
 import type { Logger } from './logger';
+import { askSubscriber, deliverAsk, type AskDelivery } from './asks';
 import { openSocket, startReplies } from './replies';
 import { gitOptions, startSessions, type RunningSessions } from './sessions';
 import { sweepBounds, sweepLoop, sweepSlots } from './sweep';
+import { filingTrackers, unfiledWindows, windowLoop, windowPorts } from './windows';
 
 /** The engine as the daemon sees it: a health check and a stop. */
 export interface DaemonEngine {
@@ -94,7 +97,7 @@ type LoadMounts = (
   environment: Environment,
 ) => Promise<Result<readonly ExtensionMount[], Problems>>;
 
-/** Where the engine logs, where a bug in a timer goes, how mounts load (tests replace it), where agent sessions live, when this worker runs them, how many worker processes the deployment runs, and the clock (tests replace it). */
+/** Where the engine logs, where a bug in a timer goes, how mounts load (tests replace it), where agent sessions live, when this worker runs them, how many worker processes the deployment runs, the web console's address, the address pull requests link kept images under, and the clock (tests replace it). */
 export interface EngineContext {
   readonly logger: Logger;
   readonly fatal: (thrown: unknown) => void;
@@ -102,6 +105,7 @@ export interface EngineContext {
   readonly load?: LoadMounts;
   readonly sessions?: SessionSettings | undefined;
   readonly web?: string | undefined;
+  readonly publicAddress?: string | undefined;
   readonly now?: () => Date;
 }
 
@@ -261,6 +265,23 @@ export async function beat(
 }
 
 /**
+ * Beats every heartbeat interval until cleared; a bug in a beat goes to fatal.
+ * @param database The worker's database.
+ * @param engine The running engine.
+ * @param context The logger, and where a bug goes.
+ * @returns The interval, which the stop clears.
+ */
+function startHeartbeat(
+  database: Database,
+  engine: Pick<Engine, 'workerId' | 'lagging'>,
+  context: Pick<EngineContext, 'logger' | 'fatal'>,
+): ReturnType<typeof setInterval> {
+  return setInterval(() => {
+    beat(database, engine, context.logger).then(undefined, context.fatal);
+  }, heartbeatMilliseconds);
+}
+
+/**
  * Queues one notice about a worker of this release starting or stopping; the release and the time window in its dedupe key keep it once however many workers of one deploy do the same, while a later restart of the same release tells people again, and a failure is only logged, since the worker goes on either way. shortcut: a deploy that crosses a window's edge sends its notice twice; key it on a deploy id when deploys carry one.
  * @param database The worker's database.
  * @param health The state, the release and the plain sentences people read.
@@ -345,11 +366,12 @@ async function prepare(
 const extraNotifiers = extraNotifierSubscriber('');
 
 /**
- * Routes a claimed outbox message: a notice to the first notifier mount, which copies it to the other notifier mounts, and a copy to its own mount's notifier, either skipped when its mount is gone or none is mounted; a finding to close to the feeder of its mount, whose decision is then kept; and every other message to the built-in delivery.
+ * Routes a claimed outbox message: a notice to the first notifier mount, which copies it to the other notifier mounts, and a copy to its own mount's notifier, either skipped when its mount is gone or none is mounted; a finding to close to the feeder of its mount, whose decision is then kept; the answer of an ask heard on the channel to that channel; and every other message to the built-in delivery.
  * @param database The worker's database, where a notice's thread is kept.
  * @param notifiers The mounted notifiers by mount id, in mount order.
  * @param web The web console's address, which a notice links its run's page under, when it is set.
  * @param silencing The feeders that can close findings in their scanner, by mount id.
+ * @param asks The channel asks are heard on and the filing an ask for work goes to.
  * @returns The engine's delivery.
  */
 export function deliveryOf(
@@ -357,6 +379,7 @@ export function deliveryOf(
   notifiers: ReadonlyMap<string, Notifier>,
   web: string | undefined,
   silencing: ReadonlyMap<string, Feeder> = new Map(),
+  asks: Omit<AskDelivery, 'web'> = { channel: undefined, file: undefined },
 ): (message: OutboxMessage, signal: AbortSignal) => Promise<Result<OutboxSent, CallFailure>> {
   const [first, ...others] = [...notifiers];
   const extras = new Map(
@@ -367,6 +390,7 @@ export function deliveryOf(
     const page = (run: RunId) => runPage(web, run);
     if (message.subscriber === silenceSubscriber)
       return closeAndKeep(database, silencing, message, signal);
+    if (message.subscriber === askSubscriber) return deliverAsk({ ...asks, web }, message, signal);
     if (message.subscriber === notifierSubscriber)
       return deliverNotice(database, first?.[1], message, signal, page, copies);
     if (message.subscriber.startsWith(extraNotifiers))
@@ -418,9 +442,10 @@ function engineCheck(engine: Pick<Engine, 'lagging'>): Check {
     : { name: 'engine', status: 'fail', detail: `lagging: ${lagging.join(', ')}` };
 }
 
-/** What the engine of a worker runs on: its database, URL, release, slots, sources, `[access]`, agent port, workflows, triage cap and the routing of each shared feeder mount. */
+/** What the engine of a worker runs on: its database, URL, release, slots, sources, `[access]`, agent port, workflows, triage cap, the routing of each shared feeder mount and the projects whose windows it starts. */
 interface RunOptions {
   readonly database: Database;
+  readonly projects: Workspace['projects'];
   readonly url: DatabaseURL;
   readonly root: string;
   readonly release: string;
@@ -431,6 +456,7 @@ interface RunOptions {
   readonly workflows: readonly Workflow[];
   readonly cap: StageCap;
   readonly routes: ReadonlyMap<string, MountRouting>;
+  readonly chatAnswerUsd: number | undefined;
   readonly environments: RunEnvironments;
 }
 
@@ -455,7 +481,7 @@ async function run(
     release,
     workflows,
     slots,
-    deliver: deliveryOf(database, sources.notifiers, context.web, silencingOf(sources)),
+    deliver: deliveryOf(database, sources.notifiers, context.web, silencingOf(sources), sources),
     owed: sources.owed,
     signal,
     log: logger.log,
@@ -476,11 +502,10 @@ async function run(
   const watching = watchLoop('pull', () => watchPulls(database, watch), signal, logger);
   const deploys = { ...watch, releases: sources.releases, now: () => new Date(), held };
   const deploying = watchLoop('deploy', () => watchDeploys(database, deploys), signal, logger);
-  const hearing = startReplies(sources, { database, release, access, logger }, signal);
+  const hearing = startReplies(sources, { ...options, logger }, signal);
   const sweeping = sweepOf(root, database, context, options.environments, signal);
-  const heartbeat = setInterval(() => {
-    beat(database, engine.value, logger).then(undefined, context.fatal);
-  }, heartbeatMilliseconds);
+  const windowing = windowLoop(database, options.projects, { ...feeds, ...sources }, logger);
+  const heartbeat = startHeartbeat(database, engine.value, { logger, fatal: context.fatal });
   return ok({
     check: () => engineCheck(engine.value),
     stop: async () => {
@@ -488,7 +513,8 @@ async function run(
       const stopping = `A worker of EDGAR ${release} is stopping, as it does for a deploy or a restart.`;
       await announce(database, { state: 'stopped', release, summary: stopping }, context);
       controller.abort();
-      await Promise.all([engine.value.stopped, polling, watching, deploying, hearing, sweeping]);
+      const loops = [polling, watching, deploying, hearing, sweeping, windowing];
+      await Promise.all([engine.value.stopped, ...loops]);
     },
   });
 }
@@ -526,9 +552,9 @@ async function sessionsOf(
 }
 
 /**
- * Lists the workflows this worker runs: the built-in ones, and card.to-pr, card.revise and card.answer when it runs agent sessions, since their agent steps need them.
+ * Lists the workflows this worker runs: the built-in ones, and card.to-pr, card.revise, card.answer and window.investigate when it runs agent sessions, since their agent steps need them.
  * @param input The workspace, its variables and the database.
- * @param prepared The forges the card workflow pushes through, and the runs' slot environments its checks get.
+ * @param prepared The forges the card workflow pushes through, the runs' slot environments its checks get, and the log sources the windows read.
  * @param sessions The running sessions, whose registry tunnel the card's checks use.
  * @param context The logger and the session settings.
  * @returns The workflows, or why a card workflow cannot be built.
@@ -555,23 +581,30 @@ function workflowsOf(
     logger: context.logger,
     registryProxyUrl: sessions.registryProxyUrl,
     environments: prepared.environments,
+    publicAddress: context.publicAddress,
   });
   if (!cards.ok) return cards;
-  const workflows = [...builtIn, ...cards.value];
+  const windows = windowInvestigate(
+    windowPorts(database, sources.logs, sources.trackers, workspace.projects),
+  );
+  if (!windows.ok) return windows;
+  const workflows = [...builtIn, ...cards.value, windows.value];
   const triggers = checkTriggers(workflows);
   return triggers.ok ? ok(workflows) : triggers;
 }
 
 /**
- * Warns once at start about the feeders this worker leaves unpolled and the `[[investigate]]` entries it leaves unrun, since their items and windows would otherwise wait for a worker that never comes, with no word.
+ * Warns once at start about the feeders this worker leaves unpolled and the `[[investigate]]` entries it leaves unrun, as a worker without agent sessions does, since their items and windows would otherwise wait for a worker that never comes, with no word; and on a worker that runs them, about the entries whose tracker cannot file findings, whose windows never start a run.
  * @param projects The workspace's projects.
  * @param workflows The workflows this worker runs.
  * @param logger The logger.
+ * @param trackers Every tracker built, by mount id.
  */
 function warnUnserved(
   projects: Workspace['projects'],
   workflows: readonly Workflow[],
   logger: Logger,
+  trackers: ReadonlyMap<string, Tracker>,
 ): void {
   const unserved = unservedFeeders(
     projects,
@@ -589,7 +622,13 @@ function warnUnserved(
   if (unrun.length > 0)
     logger.log('warn', 'investigate entries not run', {
       entries: unrun,
-      fix: 'No worker runs window.investigate yet. To file a log source\'s incidents now, add a feeder on its mount with trust = "team".',
+      fix: 'Give this worker the session variables, so it runs window.investigate, or start a worker that has them.',
+    });
+  const unfiled = unrun.length > 0 ? [] : unfiledWindows(projects, filingTrackers(trackers));
+  if (unfiled.length > 0)
+    logger.log('warn', 'investigate entries not filed', {
+      entries: unfiled,
+      fix: 'Point each entry at a tracker that files and lists cards, such as a linear mount; until then its windows start no run.',
     });
 }
 
@@ -617,7 +656,8 @@ async function launch(
     await sessions.value?.stop();
     return err([workflows.error]);
   }
-  warnUnserved(workspace.projects, workflows.value, context.logger);
+  const { trackers } = prepared.value.sources;
+  warnUnserved(workspace.projects, workflows.value, context.logger, trackers);
   const started = await run(
     {
       database,
@@ -631,7 +671,9 @@ async function launch(
       workflows: workflows.value,
       cap: triageCap(workspace.file.limits.triage_concurrency),
       routes: routesOf(workspace.file, workspace.projects),
+      chatAnswerUsd: workspace.file.limits.chat_answer_usd,
       environments: prepared.value.environments,
+      projects: workspace.projects,
     },
     context,
   );

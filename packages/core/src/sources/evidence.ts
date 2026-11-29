@@ -31,6 +31,11 @@ export const RunEvidence = z.strictObject({
 /** What a provider gives back. */
 export type RunEvidence = z.infer<typeof RunEvidence>;
 
+/** The public name of a kept image: 32 random hex characters and the extension its bytes show, never derived from the run. */
+export const EvidenceImageName = z
+  .string()
+  .regex(/^[0-9a-f]{32}\.(?:png|jpg|webp)$/, 'use a public image name');
+
 /**
  * What a provider is asked about: the repository and its checkout after the checks passed, the paths the change touched, the run's variables, and the signal that stops the work.
  * shortcut: `variables` is empty until a slot can carry its own environment; fill it from the slot once that exists.

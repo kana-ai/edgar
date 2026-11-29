@@ -50,8 +50,8 @@ export const errors = {
   },
   error_linear_team_unknown: {
     kind: 'invalid',
-    description: 'Linear has no team #{team} to file a card in.',
-    fix: 'Set the mount option teams to a Linear team key, such as ENG; a card is filed in the first one.',
+    description: 'Linear has no team #{team} that the API key can see, to file a card in.',
+    fix: 'Set the mount option teams to a Linear team key the API key can see, such as ENG; a card is filed in the first one.',
   },
   error_linear_state_unknown: {
     kind: 'invalid',
