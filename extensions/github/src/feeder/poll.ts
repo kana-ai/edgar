@@ -1,9 +1,8 @@
 import {
   err,
   feedPosition,
-  fromThrowing,
   ok,
-  problem,
+  savedPosition,
   untrusted,
   upstreamId,
   type FeedComment,
@@ -16,10 +15,9 @@ import {
   type Result,
 } from '@edgar/core';
 import { z } from 'zod';
-import { badAnswer, notSent, type Call } from '../client/mapping';
+import { badAnswer, type Call } from '../client/mapping';
 import { rest } from '../client/rest';
 import { accountPath, credentialOf, type GithubVariables } from '../client/token';
-import { errors } from '../error';
 
 /** What the GitHub feeder is built from: the mount's options, its token and the host's fetcher. */
 export interface GithubFeedContext {
@@ -104,23 +102,6 @@ const Comment = z.object({
 type Comment = z.output<typeof Comment>;
 
 const Comments = z.array(Comment).max(commentPageSize);
-
-/**
- * Parses a saved position; `null` starts every repository from the beginning.
- * @param position The saved position.
- * @param call The call it is for.
- * @returns The position, or `error_github_position_invalid`.
- */
-function readPosition(position: FeedPosition | null, call: Call): Result<Position, ProviderError> {
-  if (position === null) return ok({ turn: 0, repos: [] });
-  const json = fromThrowing(
-    (): unknown => JSON.parse(position),
-    () => undefined,
-  );
-  const parsed = Position.safeParse(json.ok ? json.value : undefined);
-  if (parsed.success) return ok(parsed.data);
-  return err(notSent(problem(errors, 'error_github_position_invalid'), call, parsed.error.issues));
-}
 
 /**
  * Builds the issues query of one page of a sweep, oldest change first.
@@ -320,14 +301,13 @@ async function pollPage(
   signal: AbortSignal,
 ): Promise<Result<PollPage, ProviderError>> {
   const repos = context.options.repos ?? [];
-  const at = readPosition(position, { operation: 'issues.list', target: undefined, read: true });
-  if (!at.ok) return at;
-  const turn = at.value.turn % Math.max(repos.length, 1);
+  const at = savedPosition(Position, position, { turn: 0, repos: [] });
+  const turn = at.turn % Math.max(repos.length, 1);
   const repo = repos[turn];
   if (repo === undefined)
     return ok({ items: [], next: feedPosition.parse('{"turn":0,"repos":[]}'), complete: true });
-  const sweeps = repos.map((name) => sweepOf(at.value, name));
-  const sweep = sweeps[turn] ?? sweepOf(at.value, repo);
+  const sweeps = repos.map((name) => sweepOf(at, name));
+  const sweep = sweeps[turn] ?? sweepOf(at, repo);
   const call: Call = { operation: 'issues.list', target: repo, read: true };
   const answer = await rest(
     {

@@ -60,6 +60,7 @@ export { recordedPaths, type RecordedPaths } from './git/paths';
 export type { Brand } from './ids/brand';
 export {
   feedPosition,
+  savedPosition,
   upstreamId,
   type FeedComment,
   type FeedItem,

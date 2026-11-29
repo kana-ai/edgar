@@ -237,17 +237,33 @@ describe('alertsFeeder', () => {
     expect(sent).toHaveLength(0);
   });
 
-  test('refuses a saved position it cannot read, without calling GitHub', async () => {
-    const { feeder, sent } = feederWith([]);
-    const result = await feeder.poll(
-      feedPosition.parse('{"turn":0,"repos":[{"repo":"x"}]}'),
-      signal,
-    );
-    expect(result).toMatchObject({
-      ok: false,
-      error: { code: 'error_github_position_invalid', retry: 'permanent', progress: 'not_sent' },
-    });
-    expect(sent).toHaveLength(0);
+  test.each([
+    ['a sweep it cannot read', '{"turn":0,"repos":[{"repo":"x"}]}'],
+    [
+      'an issues feed position',
+      JSON.stringify({
+        turn: 0,
+        repos: [
+          {
+            repo,
+            since: '2026-11-28T22:45:21.000Z',
+            newest: null,
+            page: 1,
+            etag: null,
+            comments: '2026-11-28T22:45:21.000Z',
+          },
+        ],
+      }),
+    ],
+  ])('starts over from a position holding %s as from no position', async (_case, text) => {
+    const run = async (position: FeedPosition | null) => {
+      const { feeder, sent } = feederWith([answer(200, [])]);
+      const result = await feeder.poll(position, signal);
+      return { result, paths: sent.map((each) => new URL(each.url).pathname) };
+    };
+    const fresh = await run(null);
+    expect(fresh.result.ok).toBe(true);
+    expect(await run(feedPosition.parse(text))).toEqual(fresh);
   });
 
   test('refuses a next link whose cursor it cannot keep', async () => {

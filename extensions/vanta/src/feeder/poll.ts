@@ -1,9 +1,8 @@
 import {
   err,
   feedPosition,
-  fromThrowing,
   ok,
-  problem,
+  savedPosition,
   type FeedItem,
   type FeedPosition,
   type Feeder,
@@ -13,9 +12,8 @@ import {
   type Result,
 } from '@edgar/core';
 import { z } from 'zod';
-import { badAnswer, notSent, type Call } from '../client/mapping';
+import { badAnswer, type Call } from '../client/mapping';
 import type { Session } from '../client/token';
-import { errors } from '../error';
 import { changedAt, Entity, internal, stateOf, Test, testItem, type Failing } from './item';
 
 /** What the Vanta feeder is built from: its session, the clock and, when the mount sets them, how resources route and which repositories are internal. */
@@ -56,24 +54,6 @@ const Entities = z.object({
 });
 
 const listCall: Call = { operation: 'tests.list', target: undefined };
-
-/**
- * Parses a saved position: where the sweep stands and since when a flip counts.
- * @param position The saved position; null starts the first sweep.
- * @returns The position, or `error_vanta_position_invalid`, never sent.
- */
-function readPosition(position: FeedPosition | null): Result<Position, ProviderError> {
-  if (position === null) return ok({ since: null, started: null, cursor: null });
-  const json = fromThrowing(
-    (): unknown => JSON.parse(position),
-    () => undefined,
-  );
-  const parsed = Position.safeParse(json.ok ? json.value : undefined);
-  if (parsed.success) return ok(parsed.data);
-  return err(
-    notSent(problem(errors, 'error_vanta_position_invalid'), listCall, parsed.error.issues),
-  );
-}
 
 /** A test that becomes an item, and the state of that item. */
 interface Changed {
@@ -171,10 +151,9 @@ async function pollPage(
   position: FeedPosition | null,
   signal: AbortSignal,
 ): Promise<Result<PollPage, ProviderError>> {
-  const at = readPosition(position);
-  if (!at.ok) return at;
-  const { since, cursor } = at.value;
-  const started = at.value.started ?? new Date(context.now()).toISOString();
+  const at = savedPosition(Position, position, { since: null, started: null, cursor: null });
+  const { since, cursor } = at;
+  const started = at.started ?? new Date(context.now()).toISOString();
   const query = new URLSearchParams({
     pageSize: String(pageSize),
     ...(cursor === null ? {} : { pageCursor: cursor }),

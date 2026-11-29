@@ -272,12 +272,15 @@ describe('uptimeFeeder', () => {
     expect(result).toMatchObject({ ok: false, error: { code: 'error_uptimerobot_bad_answer' } });
   });
 
-  test('refuses a position it did not write without calling UptimeRobot', async () => {
-    const { result, queries } = await poll([], [[0, 1, 2]]);
-    expect(result).toMatchObject({
-      ok: false,
-      error: { code: 'error_uptimerobot_position_invalid', progress: 'not_sent' },
-    });
-    expect(queries).toHaveLength(0);
+  test('starts over from a position it did not write as from no position', async () => {
+    const seen = ({ result, queries }: Awaited<ReturnType<typeof poll>>) =>
+      JSON.stringify([result, queries.map((query) => query.split('?')[0])]).replaceAll(
+        /data-[0-9a-f]{32}/g,
+        'fence',
+      );
+    const fresh = await poll([page([incident(800123456)])]);
+    const unread = await poll([page([incident(800123456)])], [[0, 1, 2]]);
+    expect(fresh.result.ok).toBe(true);
+    expect(seen(unread)).toBe(seen(fresh));
   });
 });

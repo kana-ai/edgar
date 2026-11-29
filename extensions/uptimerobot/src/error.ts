@@ -53,11 +53,6 @@ export const errors = {
       'UptimeRobot answered #{operation} with status #{status} and code #{code}, which Edgar does not classify.',
     fix: 'Report it with the logged cause so the mapping table can learn it.',
   },
-  error_uptimerobot_position_invalid: {
-    kind: 'invalid',
-    description: 'The saved UptimeRobot feed position cannot be read.',
-    fix: 'Reset the feed cursor; the next poll treats every monitor that is down as a new incident.',
-  },
   error_uptimerobot_cursor_invalid: {
     kind: 'invalid',
     description: 'The UptimeRobot incident cursor cannot be read.',

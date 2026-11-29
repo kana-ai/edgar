@@ -1,11 +1,9 @@
 import {
-  err,
   feedPosition,
   fence,
-  fromThrowing,
   incidentAuthor,
   ok,
-  problem,
+  savedPosition,
   untrusted,
   upstreamId,
   type FeedItem,
@@ -17,9 +15,7 @@ import {
   type Result,
 } from '@edgar/core';
 import { z } from 'zod';
-import { notSent, type Call } from '../client/mapping';
 import type { Session } from '../client/rest';
-import { errors } from '../error';
 import { pageLimit, readPage, type Incident } from './page';
 
 /** What the UptimeRobot feeder is built from: its session, the clock, a logger and, when the mount sets them, the monitors it never raises and how long a monitor must stay down before it is raised. */
@@ -70,28 +66,16 @@ interface Down {
   readonly whole: boolean;
 }
 
-const call: Call = { operation: 'incidents.list', target: undefined };
-
 /**
  * Parses a saved position: the monitors followed, as [monitor, opened, resolved, count].
  * @param position The saved position; null follows none.
- * @returns The followed monitors by id, or `error_uptimerobot_position_invalid`, never sent.
+ * @returns The followed monitors by id; none for a position it cannot read.
  */
-function readPosition(position: FeedPosition | null): Result<Map<number, Followed>, ProviderError> {
-  if (position === null) return ok(new Map());
-  const json = fromThrowing(
-    (): unknown => JSON.parse(position),
-    () => undefined,
-  );
-  const parsed = Position.safeParse(json.ok ? json.value : undefined);
-  if (!parsed.success)
-    return err(
-      notSent(problem(errors, 'error_uptimerobot_position_invalid'), call, parsed.error.issues),
-    );
-  const entries = parsed.data.open.map(
+function readPosition(position: FeedPosition | null): Map<number, Followed> {
+  const entries = savedPosition(Position, position, { open: [] }).open.map(
     ([monitor, opened, resolved, count]) => [monitor, { opened, resolved, count }] as const,
   );
-  return ok(new Map(entries));
+  return new Map(entries);
 }
 
 /**
@@ -265,11 +249,9 @@ async function pollMonitors(
   position: FeedPosition | null,
   signal: AbortSignal,
 ): Promise<Result<PollPage, ProviderError>> {
-  const at = readPosition(position);
-  if (!at.ok) return at;
   const read = await readDown(context, signal);
   if (!read.ok) return read;
-  const followed = at.value;
+  const followed = readPosition(position);
   const now = Math.floor(context.now() / 1000);
   const raising = { skip: context.skip ?? [], latest: now - (context.downAfterSeconds ?? 0) };
   const raised = raise(followed, read.value.incidents, raising);

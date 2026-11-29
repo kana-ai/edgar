@@ -1,9 +1,8 @@
 import {
   err,
   feedPosition,
-  fromThrowing,
   ok,
-  problem,
+  savedPosition,
   untrusted,
   upstreamId,
   type FeedComment,
@@ -18,8 +17,7 @@ import {
 } from '@edgar/core';
 import { z } from 'zod';
 import { graphql } from '../client/graphql';
-import { badAnswer, notSent, type Call } from '../client/mapping';
-import { errors } from '../error';
+import { badAnswer, type Call } from '../client/mapping';
 
 /** What the Linear feeder is built from: the mount's options, its API key and the host's fetcher. */
 export interface LinearFeedContext {
@@ -143,22 +141,6 @@ const Answer = z.object({
 });
 
 const call: Call = { operation: 'issues.list', target: undefined, read: true };
-
-/**
- * Parses a saved position; `null` starts from the beginning.
- * @param position The saved position.
- * @returns The position, or `error_linear_position_invalid`.
- */
-function readPosition(position: FeedPosition | null): Result<Position, ProviderError> {
-  if (position === null) return ok(start);
-  const json = fromThrowing(
-    (): unknown => JSON.parse(position),
-    () => undefined,
-  );
-  const parsed = Position.safeParse(json.ok ? json.value : undefined);
-  if (parsed.success) return ok(parsed.data);
-  return err(notSent(problem(errors, 'error_linear_position_invalid'), call, parsed.error.issues));
-}
 
 /**
  * Builds the GraphQL comment filter: comments on issues of the configured teams and label, changed after a time; whoever is assigned, so a request to take an unassigned card is read too.
@@ -325,13 +307,12 @@ async function pollPage(
   position: FeedPosition | null,
   signal: AbortSignal,
 ): Promise<Result<PollPage, ProviderError>> {
-  const at = readPosition(position);
-  if (!at.ok) return at;
-  const comments = at.value.comments ?? { ...start, updatedAfter: at.value.updatedAfter };
+  const at = savedPosition(Position, position, start);
+  const comments = at.comments ?? { ...start, updatedAfter: at.updatedAfter };
   const variables = {
-    filter: filterOf(context.options, at.value.updatedAfter),
+    filter: filterOf(context.options, at.updatedAfter),
     first: pageSize,
-    after: at.value.after,
+    after: at.after,
     comments: commentFilterOf(context.options, comments.updatedAfter),
     commentsAfter: comments.after,
   };
@@ -349,7 +330,7 @@ async function pollPage(
   );
   const kept = nodes.filter((issue) => !excluded.has(issue.assignee?.email.toLowerCase() ?? ''));
   const step = advance(
-    at.value,
+    at,
     nodes.map((issue) => issue.updatedAt),
     pageInfo,
   );

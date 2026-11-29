@@ -233,14 +233,15 @@ describe('incidentFeeder', () => {
       'a bad fingerprint',
       JSON.stringify({ cursor: null, day: null, raised: 0, open: [['xyz', 1, 1, 1]] }),
     ],
-  ])('refuses a position holding %s without reading', async (_case, text) => {
-    const { feeder, queries } = feederOf([]);
-    const result = await feeder.poll(feedPosition.parse(text), signal);
-    expect(result).toMatchObject({
-      ok: false,
-      error: { code: 'error_log_position_invalid', retry: 'permanent', progress: 'not_sent' },
-    });
-    expect(queries).toHaveLength(0);
+  ])('starts over from a position holding %s as from no position', async (_case, text) => {
+    const run = async (position: FeedPosition | null) => {
+      const { feeder, queries } = feederOf([page(storm(3))]);
+      const result = await feeder.poll(position, signal);
+      expect(result.ok).toBe(true);
+      const cursors = queries.map((query) => query.cursor);
+      return JSON.stringify([result, cursors]).replaceAll(/data-[0-9a-f]{32}/g, 'fence');
+    };
+    expect(await run(feedPosition.parse(text))).toBe(await run(null));
   });
 
   test('marks itself as machine-written, so a feeder entry may trust its incidents', () => {

@@ -42,11 +42,6 @@ export const errors = {
     description: '#{route} got input that does not parse: #{reason}',
     fix: 'Send input that matches the schema of #{route}.',
   },
-  error_log_position_invalid: {
-    kind: 'invalid',
-    description: 'The saved position of the #{source} log feed cannot be read.',
-    fix: 'Reset the feed cursor; the next poll reads the newest lines again.',
-  },
   error_route_output_invalid: {
     kind: 'internal',
     description: '#{route} answered outside its output schema: #{reason}',
