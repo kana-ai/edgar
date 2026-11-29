@@ -2,6 +2,7 @@ import type { z } from 'zod';
 import type { Problem } from '../result/problem';
 import type { Result } from '../result/value';
 import type { Channel } from '../sources/chat';
+import type { EvidenceProvider } from '../sources/evidence';
 import type { LogSource } from '../logs/entry';
 import type { Feeder } from '../sources/feeder';
 import type { Forge } from '../sources/forge';
@@ -112,6 +113,9 @@ export interface ExtensionCapabilities<
   readonly releases?: (
     context: CapabilityContext<z.output<Options>, z.output<Variables>>,
   ) => Releases;
+  readonly evidence?: (
+    context: CapabilityContext<z.output<Options>, z.output<Variables>>,
+  ) => EvidenceProvider;
   readonly tools?: readonly ToolDefinition<
     CapabilityContext<z.output<Options>, z.output<Variables>>
   >[];
@@ -153,6 +157,7 @@ export interface ExtensionMount<Name extends string = string> {
   readonly channel: MountCapability<Channel>;
   readonly logs: MountCapability<LogSource>;
   readonly releases: MountCapability<Releases>;
+  readonly evidence: MountCapability<EvidenceProvider>;
   readonly tools: MountCapability<readonly MountedTool[]>;
   readonly routes: MountCapability<readonly MountedRoute[]>;
   readonly skills: readonly SkillEntry[] | undefined;

@@ -234,6 +234,7 @@ function mountOf(runtime: object | undefined): ExtensionMount {
     channel: undefined,
     logs: undefined,
     releases: undefined,
+    evidence: undefined,
     runtime,
   };
 }

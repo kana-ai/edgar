@@ -23,6 +23,7 @@ import {
   type Workflow,
 } from '@edgar/engine';
 import { z } from 'zod';
+import { collected } from './collect';
 import { behind, cycled, ended, merged, opened, readied, rechecked, watched } from './cycle';
 import { deployed } from './deploy';
 import {
@@ -475,7 +476,7 @@ function fixSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The verifier, after the checks passed and the review loop ended: ship goes to the branch, hold parks on a person with no limit.
+ * The verifier, after the checks passed and the review loop ended: ship goes on to the evidence the mounted providers collect, then the branch; hold parks on a person with no limit.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -487,7 +488,7 @@ function vetSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       6,
       z.union([Vetted, Reviewed]),
       (context, reply) => vetted(ports, context, reply),
-      ['branch', 'vet'],
+      ['evidence', 'vet'],
     ),
     personWait('hold', 6, Vetted, cardAnswers.hold),
     defineLocalStep({
@@ -500,6 +501,13 @@ function vetSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       output: z.union([Vetted, Halt]),
       run: (context, answer) => released(ports, context, answer),
     }),
+    idempotent(
+      'evidence',
+      6,
+      { input: Vetted, output: Vetted },
+      (state) => state.slot.path,
+      (context, state, signal) => collected(ports, context, state, signal),
+    ),
   ];
 }
 
