@@ -523,6 +523,24 @@ describe('a request to take a card', () => {
   });
 });
 
+describe('a comment on a mount several projects share', () => {
+  test('is read and stored once, and revises the run of the project that opened its pull request', async () => {
+    const { first, second, routes } = await sharedFeeds();
+    const parent = await readyRun(second);
+    await pollBoth([first, second], [comment('s1')], routes);
+    const stored = await database()
+      .selectFrom('feed_items')
+      .select('upstream_id')
+      .where('upstream_id', '=', 'comment:s1')
+      .execute();
+    expect(stored).toHaveLength(1);
+    expect((await startedFor(second)).runs).toMatchObject([
+      { trigger_key: 'revise:s1', input: { runId: parent } },
+    ]);
+    expect((await startedFor(first)).runs).toEqual([]);
+  });
+});
+
 describe('a mention on a mount several projects share', () => {
   test('starts one answer run, in the lead project', async () => {
     const { first, second, routes } = await sharedFeeds();

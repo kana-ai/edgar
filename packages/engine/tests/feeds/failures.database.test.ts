@@ -156,6 +156,22 @@ describe('failureLog', () => {
     expect(again.ok && again.value.entries).toEqual([]);
   });
 
+  test("never reads a run its mount started in a project whose items another project's feed stored", async () => {
+    const lead = await seedProject(database());
+    const routed = await seedProject(database());
+    await failedRun(routed, {
+      trigger: 'edgar-self:abcd-2',
+      ticket: 'abcd-2',
+      code: 'error_loop',
+      ago: 400,
+    });
+    await feedItem(lead, 'edgar-self', 'abcd-2');
+    const source = failureLog(database(), 'edgar-self');
+    const since = '2000-01-01T00:00:00.000Z';
+    const read = await source.read({ since, limit: 100, maxBytes: 1024, signal });
+    expect(read.ok && read.value.entries).toEqual([]);
+  });
+
   test('starts a new feed at the newest settled failure, so old failures raise nothing', async () => {
     const project = await seedProject(database());
     await failedRun(project, { code: 'error_old_bug', ago: 900 });

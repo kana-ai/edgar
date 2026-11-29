@@ -172,7 +172,7 @@ Each item of a shared mount starts one run, in one project, by these rules in or
 
 The `github` Dependabot feeder labels each alert `svc:<repository name>`, and `aikido` and `vanta` label each finding with the project of each place it names, so give a project the names its repositories, images or resources go by as aliases.
 
-A card stays with the project that first ran it, even when a later edit names another. Comments act in one project too: a mention or a request to take the card counts in the project that ran the card, or else in the default project, or else the first project that reads the mount. Routing reads only what the item carries, so it works for any feeder whose items have labels and text. Each project still polls the shared mount on its own, so a mount three projects read costs three times the requests; raise `poll_seconds` when the vendor limits them.
+A card stays with the project that first ran it, even when a later edit names another. Comments act in one project too: a mention or a request to take the card counts in the project that ran the card, or else in the default project, or else the first project that reads the mount. Routing reads only what the item carries, so it works for any feeder whose items have labels and text. A shared mount is polled once per interval, by the feed of its lead project (the default project when it reads the mount, else the first), and each item is stored once. The run an item starts still takes the trust, `workflow`, `tracker` and `mentions` of the `[[feeders]]` entry of the project it routes to, so `poll_seconds` is the lead project's.
 
 ## projects/<name>/edgar.toml
 
