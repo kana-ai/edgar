@@ -19,11 +19,13 @@ import {
   type Result,
   type RunId,
 } from '@edgar/core';
+import { DEFAULT_STAGE_TIMEOUT_MINUTES } from '@edgar/configuration';
 import type { AgentPort, AgentRequest, OpenedSession } from '@edgar/engine';
 import {
   buildPrefix,
   redactor,
   runtimeOf,
+  watchTurn,
   type Asker,
   type GitPort,
   type PermissionPolicy,
@@ -34,6 +36,8 @@ import {
   type SessionHandle,
   type SessionSpec,
   type Slots,
+  type TurnWatch,
+  type Wait,
 } from '@edgar/runtime';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -62,7 +66,10 @@ const modelIds: ReadonlyMap<string, string> = new Map([
   ['haiku', 'claude-haiku-5-5'],
 ]);
 
-/** What the agent port is built from; every outside effect is injected. */
+/** The timeout each stage of a project names, by agent step. */
+type Stages = Readonly<Record<string, { readonly timeout_minutes: number }>>;
+
+/** What the agent port is built from; every outside effect is injected, the clock the turns are watched on included. */
 export interface PortDependencies {
   readonly registry: Registry;
   readonly mounts: readonly ExtensionMount[];
@@ -75,12 +82,14 @@ export interface PortDependencies {
         readonly repository: Repository;
         readonly base?: string;
         readonly project: string;
+        readonly stages: Stages;
         readonly seenCommit?: string;
         readonly protected?: readonly string[];
       },
       Problem
     >
   >;
+  readonly wait: Wait;
   readonly listen: Listen;
   readonly reviewer: ReviewerFactory | undefined;
   readonly guardRoot: string;
@@ -121,6 +130,7 @@ interface Prepared {
   readonly runtime: Runtime;
   readonly slot: string;
   readonly project: string;
+  readonly timeoutMinutes: number;
   readonly protected: readonly string[];
   readonly tools: readonly ToolName[];
   readonly guidance: readonly Guidance[];
@@ -248,7 +258,7 @@ async function pinnedSlot(
  * Borrows the slot a session reads: for an analysis agent of a run whose item names the commit it was seen on, the run's pinned checkout at that commit; otherwise, or when the pinned checkout cannot be made, which is logged with its code, the run's slot at the repository and base commit the workflow chose. The run owns the slot, so a failed open leaves it.
  * @param dependencies The repository resolver, the slots, git and the logger.
  * @param request The step's request.
- * @returns The slot path, the commit of the pinned checkout or undefined for the run's slot, the run's project and its protected globs, or why the slot could not be made.
+ * @returns The slot path, the commit of the pinned checkout or undefined for the run's slot, the run's project, its protected globs and its stages, or why the slot could not be made.
  */
 async function slotFor(
   dependencies: PortDependencies,
@@ -260,6 +270,7 @@ async function slotFor(
       readonly project: string;
       readonly pinned: string | undefined;
       readonly protected: readonly string[];
+      readonly stages: Stages;
     },
     ProviderError
   >
@@ -267,7 +278,7 @@ async function slotFor(
   const { runId } = request;
   const target = await dependencies.repositoryOf(runId);
   if (!target.ok) return err(refused(target.error, 'slot', runId));
-  const { repository, base, project, seenCommit, protected: globs = [] } = target.value;
+  const { repository, base, project, stages, seenCommit, protected: globs = [] } = target.value;
   if (seenCommit !== undefined && analysisAgents.has(request.agent)) {
     const pinned = await pinnedSlot(dependencies, runId, repository, seenCommit);
     if (pinned.ok)
@@ -276,6 +287,7 @@ async function slotFor(
         project,
         pinned: pinned.value.commit,
         protected: globs,
+        stages,
       });
     dependencies.logger.log('warn', 'analysis reads the run checkout, not the seen commit', {
       run: runId,
@@ -284,7 +296,7 @@ async function slotFor(
   }
   const slot = await dependencies.slots.create(runId, repository, base);
   return slot.ok
-    ? ok({ path: slot.value.path, project, pinned: undefined, protected: globs })
+    ? ok({ path: slot.value.path, project, pinned: undefined, protected: globs, stages })
     : err(refused(slot.error, 'slot', repository.name));
 }
 
@@ -402,16 +414,18 @@ function specOf(
 }
 
 /**
- * Wraps a started session so disposing it disposes the session, then the guard, then revokes the token, once.
+ * Wraps a started session so each turn is watched for silence and its step's timeout, and disposing it disposes the session, then the guard, then revokes the token, once.
  * @param session The runtime's session.
  * @param close Stops the guard and revokes the token.
  * @param live The sessions still open.
+ * @param watch The watch over each turn.
  * @returns The handle the engine holds.
  */
 function closing(
   session: SessionHandle,
   close: () => Promise<void>,
   live: Set<SessionHandle>,
+  watch: TurnWatch,
 ): SessionHandle {
   let closed: Promise<void> | undefined;
   const dispose = async (): Promise<void> => {
@@ -421,7 +435,7 @@ function closing(
   };
   const handle: SessionHandle = {
     id: session.id,
-    turn: (input, signal) => session.turn(input, signal),
+    turn: (input, signal) => watchTurn((inner) => session.turn(input, inner), watch, signal),
     [Symbol.asyncDispose]: async () => {
       closed ??= dispose();
       await closed;
@@ -471,6 +485,21 @@ interface Launches {
   readonly runtime: Runtime;
   readonly spec: SessionSpec;
   readonly tokens: string[];
+}
+
+/**
+ * Builds the watch over a session's turns: its runtime, its step and the timeout of the step's stage, on the port's clock.
+ * @param dependencies The port's clock.
+ * @param prepared The request, the runtime and the stage's timeout.
+ * @returns The watch.
+ */
+function watchOf(dependencies: PortDependencies, prepared: Prepared): TurnWatch {
+  return {
+    runtime: prepared.runtime.name,
+    step: prepared.request.step,
+    timeoutMinutes: prepared.timeoutMinutes,
+    wait: dependencies.wait,
+  };
 }
 
 /**
@@ -561,13 +590,14 @@ async function startSession(
     for (const token of launches.tokens) proxy.revoke(token);
   };
   const { handle, answered } = started.value;
+  const guided = withGuidance(handle, prepared.guidance, spec.prefix);
   return ok({
     runtime: runtime.name,
     resumes: runtime.capabilities.resume,
     model: answered().model,
     prefixSha256: spec.prefix.sha256,
     definitionSha256: definition.definitionSha256,
-    handle: closing(withGuidance(handle, prepared.guidance, spec.prefix), close, state.live),
+    handle: closing(guided, close, state.live, watchOf(dependencies, prepared)),
     runFolder: join(dependencies.runsRoot, request.runId),
     redact: (value) => redactor([...proxy.secrets(), ...launches.tokens])(value),
     answered,
@@ -617,6 +647,8 @@ async function open(
       runtime: runtime.value,
       slot: slot.value.path,
       project: slot.value.project,
+      timeoutMinutes:
+        slot.value.stages[request.step]?.timeout_minutes ?? DEFAULT_STAGE_TIMEOUT_MINUTES,
       protected: slot.value.protected,
       tools: slot.value.pinned === undefined ? tools.value : pinnedTools(tools.value),
       guidance,

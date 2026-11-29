@@ -356,8 +356,10 @@ function portWith(
           repository: { name: 'example', url: 'https://example.com/octo/example.git' },
           base,
           project: 'example',
+          stages: {},
         }),
       ),
+    wait: () => new Promise<void>(() => undefined),
     listen: (options) => {
       trace.guards.push(options);
       return ok({
@@ -411,6 +413,7 @@ function requestFor(name: string, resume = false, recorded: string[] = []): Agen
     runId,
     stepId: stepIdSchema.parse('9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d'),
     sessionId,
+    step: 'implement',
     agent: name,
     capMicroUsd: microUsd.parse(2_500),
     deadline: new Date('2026-12-01T00:00:00Z'),
@@ -521,6 +524,30 @@ describe('createAgentPort open', () => {
     expect(trace.specs[1] === undefined ? true : 'effort' in trace.specs[1].agent).toBe(false);
   });
 
+  test("watches each turn with its stage's timeout from the project, four hours for a stage it gives none, and 30 minutes of silence", async () => {
+    const asked: number[] = [];
+    const { sessions } = portWith(() => ({
+      repositoryOf: () =>
+        Promise.resolve(
+          ok({
+            repository: { name: 'example', url: 'https://example.com/octo/example.git' },
+            project: 'example',
+            stages: { implement: { timeout_minutes: 90 } },
+          }),
+        ),
+      wait: (milliseconds) => {
+        asked.push(milliseconds);
+        return new Promise<void>(() => undefined);
+      },
+    }));
+    for (const step of ['implement', 'review']) {
+      const opened = await sessions.port.open({ ...requestFor('coder'), step }, signal);
+      if (opened.ok)
+        await Array.fromAsync(opened.value.handle.turn({ message: 'go', context: '' }, signal));
+    }
+    expect(asked).toEqual([90 * 60_000, 30 * 60_000, 240 * 60_000, 30 * 60_000]);
+  });
+
   test('copies no skill for an agent that names none', async () => {
     const { sessions, trace } = portWith();
     await sessions.port.open(requestFor('reader'), signal);
@@ -562,6 +589,7 @@ describe('createAgentPort open', () => {
             repository: { name: 'example', url: 'https://example.com/octo/example.git' },
             base,
             project: 'example',
+            stages: {},
             protected: ['certs/**'],
           }),
         ),
@@ -889,6 +917,7 @@ function seenOn(seenCommit: string): () => Partial<PortDependencies> {
           repository: { name: 'example', url: 'https://example.com/octo/example.git' },
           base,
           project: 'example',
+          stages: {},
           seenCommit,
         }),
       ),
