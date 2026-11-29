@@ -178,8 +178,7 @@ export async function checked(
       message: refusal.message,
       fix,
     };
-    const said = { event: 'missing', text: `I stopped: ${refusal.message} ${fix}` };
-    return ok(await halted(ports, context, slotted, said, found));
+    return ok(await halted(ports, context, slotted, `I stopped: ${refusal.message} ${fix}`, found));
   }
   const last = slotted.failures.at(-1);
   const next = { ...slotted, failures: [...slotted.failures, refusal] };
@@ -291,8 +290,7 @@ export async function answered(
       const found = problem(errors, 'error_flow_stopped', {
         step: 'the question after the review',
       });
-      const said = { event: 'stopped', text: stoppedText };
-      return ok(await halted(ports, context, state.value, said, found));
+      return ok(await halted(ports, context, state.value, stoppedText, found));
     }
     default:
       choice satisfies never;
@@ -323,8 +321,7 @@ export async function unblocked(
   const found = problem(errors, 'error_flow_stopped', {
     step: 'the question after the same problem came back',
   });
-  const said = { event: 'stopped', text: stoppedText };
-  return ok(await halted(ports, context, state.value, said, found));
+  return ok(await halted(ports, context, state.value, stoppedText, found));
 }
 
 /**
@@ -379,8 +376,7 @@ export async function released(
   const found = problem(errors, 'error_flow_stopped', {
     step: 'the question about the unproven change',
   });
-  const said = { event: 'stopped', text: stoppedText };
-  return ok(await halted(ports, context, state.value, said, found));
+  return ok(await halted(ports, context, state.value, stoppedText, found));
 }
 
 /**
@@ -420,10 +416,10 @@ export async function triaged(
     case 'nothing':
     case 'person': {
       const found = problem(errors, 'error_flow_declined', { step: 'triage', reason });
-      const said = { event: 'declined', text: declinedText('triage', reason) };
+      const text = declinedText('triage', reason);
       if (decision === 'person')
         await ports.notify(context, declinedNotice(seen.input, reason), 'declined');
-      return ok(await halted(ports, context, seen, said, found));
+      return ok(await halted(ports, context, seen, text, found));
     }
     default:
       decision satisfies never;
@@ -454,6 +450,5 @@ export async function asked(
     return ok({ ...seen, reason, replan: null });
   }
   const found = problem(errors, 'error_flow_stopped', { step: 'the question from triage' });
-  const said = { event: 'stopped', text: stoppedText };
-  return ok(await halted(ports, context, seen, said, found));
+  return ok(await halted(ports, context, seen, stoppedText, found));
 }

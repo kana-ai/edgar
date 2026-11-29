@@ -51,7 +51,7 @@ edgar-workspace/
 3. The engine **creates a run** once per project and item. A repeat of the same item finds the run that exists instead of making a second one. On a feeder with `batch`, a team finding that one change can fix together with others, such as a dependency to move, joins the project's waiting run of its kind instead. See `batch` in the [configuration reference](../reference/configuration.md#feeders).
 4. A **worker** claims the run, takes a lease on it, and runs its steps one by one. Each step's result is stored before the next step starts.
 5. When the run needs a person, it **waits**: for an answer to a question, or for a person to merge the pull request.
-6. The run ends as `succeeded`, `failed` or `cancelled`. A run that keeps crashing ends as `parked`, for a person to look at.
+6. The run ends as `succeeded`, `failed` or `cancelled`. A run that keeps crashing ends as `parked`, for a person to look at. When a run fails, runs out of time or is parked by EDGAR, its card gets one comment that says why, unless a step already said why the run stopped, and the run's thread in the chat tool, if it has one, hears once that it stopped.
 
 ## Run states
 

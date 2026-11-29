@@ -9,7 +9,13 @@ import {
   type StepId,
   type WorkerId,
 } from '@edgar/core';
-import { transaction, type Database, type StepsTable } from '@edgar/database';
+import {
+  jsonb,
+  transaction,
+  type Database,
+  type JsonValue,
+  type StepsTable,
+} from '@edgar/database';
 import { sql, type Insertable } from 'kysely';
 import { commit } from '../src/store/guard';
 import type { Fence } from '../src/store/leases';
@@ -199,4 +205,74 @@ export async function runningRun(database: Database): Promise<Fence> {
   const fence = await claimRun(database, await seedRun(database, await seedProject(database)));
   await startRun(database, fence);
   return fence;
+}
+
+/**
+ * Puts a run on a card in a tracker, with a notice already posted to a thread, so its ending has a card and a thread to tell.
+ * @param database The test database.
+ * @param run The run.
+ * @returns Once the run has a card and a thread.
+ */
+export async function seedCardThread(database: Database, run: RunId): Promise<void> {
+  await database
+    .updateTable('runs')
+    .set({ ticket: 'ENG-412', settings: jsonb({ tracker: 'linear' }) })
+    .where('id', '=', run)
+    .execute();
+  await database
+    .insertInto('outbox')
+    .values({
+      subscriber: 'notifier',
+      run_id: run,
+      dedupe_key: `${run}:question`,
+      payload: jsonb({}),
+      max_attempts: 5,
+      thread: 'C0123456789:1700000000.000100',
+    })
+    .execute();
+}
+
+/** What a run told about how it ended: the version of each comment owed in its ended slot, and each ended update queued for its thread. */
+export interface Told {
+  readonly comments: readonly number[];
+  readonly notices: readonly JsonValue[];
+}
+
+/**
+ * Reads what a run told about how it ended.
+ * @param database The test database.
+ * @param run The run.
+ * @returns The owed comments and the queued updates.
+ */
+export async function toldOf(database: Database, run: RunId): Promise<Told> {
+  const comments = await database
+    .selectFrom('owed_writes')
+    .select('version')
+    .where('run_id', '=', run)
+    .where('slot', '=', `comment:ended:${run}`)
+    .execute();
+  const notices = await database
+    .selectFrom('outbox')
+    .select('payload')
+    .where('run_id', '=', run)
+    .where('dedupe_key', '=', `${run}:ended`)
+    .execute();
+  return {
+    comments: comments.map((row) => row.version),
+    notices: notices.map((row) => row.payload),
+  };
+}
+
+/**
+ * The update a run's thread is queued when the run ends.
+ * @param run The run.
+ * @param outcome How it ended.
+ * @returns The queued notice, as stored.
+ */
+export function endedNotice(run: RunId, outcome: 'failed' | 'timed_out'): JsonValue {
+  return {
+    kind: 'question_update',
+    question: `${run}:question`,
+    update: { kind: 'ended', outcome },
+  };
 }

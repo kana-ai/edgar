@@ -429,9 +429,9 @@ describe('cardToPr', () => {
     expect(driven.failure).toBeUndefined();
     expect(driven.cancelled?.code).toBe('error_flow_declined');
     expect(driven.cancelled?.message).toBe(`Edgar declined the card at triage: ${reason}`);
-    expect(state.log).toEqual(['owe:reaction:seen', 'agent:triage', `owe:comment:declined:${run}`]);
+    expect(state.log).toEqual(['owe:reaction:seen', 'agent:triage', `owe:comment:ended:${run}`]);
     expect(comments(state)).toEqual([
-      [`comment:declined:${run}`, `I won't change any code for this card. ${reason}.`],
+      [`comment:ended:${run}`, `I won't change any code for this card. ${reason}.`],
     ]);
     expect(state.notified).toEqual([]);
   });
@@ -581,7 +581,7 @@ describe('cardToPr', () => {
     expect(driven.failure?.code).toBe('error_flow_stopped');
     expect(state.log).not.toContain('agent:plan');
     expect(comments(state).at(-1)).toEqual([
-      `comment:stopped:${run}`,
+      `comment:ended:${run}`,
       "Stopped as asked. I didn't open a pull request.",
     ]);
   });
@@ -1068,7 +1068,7 @@ describe('review loop', () => {
     expect(driven.failure?.code).toBe('error_flow_stopped');
     expect(state.log).not.toContain('forge:branch');
     expect(comments(state).at(-1)).toEqual([
-      `comment:stopped:${run}`,
+      `comment:ended:${run}`,
       "Stopped as asked. I didn't open a pull request.",
     ]);
   });
@@ -1273,7 +1273,7 @@ describe('implementer retry', () => {
     expect(driven.reached.slice(-3)).toEqual(['verify', 'checked', 'ended']);
     expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(1);
     expect(state.asked).toEqual([]);
-    expect(comments(state).map(([slot]) => slot)).toEqual([`comment:missing:${run}`]);
+    expect(comments(state).map(([slot]) => slot)).toEqual([`comment:ended:${run}`]);
   });
 
   test('the same failure twice in a row parks on a person, and stop ends the run', async () => {
@@ -1318,7 +1318,7 @@ describe('implementer retry', () => {
     expect(comments(again).map(([slot]) => slot)).toEqual([
       `comment:question:${run}:blocked:1`,
       `comment:question:${run}:blocked:2`,
-      `comment:stopped:${run}`,
+      `comment:ended:${run}`,
     ]);
   });
 
@@ -1404,7 +1404,7 @@ describe('agents can say no', () => {
     );
     expect(comments(state)).toEqual([
       [
-        `comment:declined:${run}`,
+        `comment:ended:${run}`,
         "I looked into this and won't change any code. The change belongs in another repository.",
       ],
     ]);
@@ -1439,7 +1439,7 @@ describe('agents can say no', () => {
     expect(driven.failure?.code).toBe('error_plan_rejected');
     expect(comments(state)).toEqual([
       [
-        `comment:plan_rejected:${run}`,
+        `comment:ended:${run}`,
         'I stopped because my plan turned out wrong twice. The button lives in src/form.ts, not src/button.ts.',
       ],
     ]);
@@ -1526,7 +1526,7 @@ describe('CI', () => {
     expect(driven.reached.slice(-2)).toEqual(['watch', 'ended']);
     expect(state.log).not.toContain('forge:ready');
     expect(comments(state).at(-1)).toEqual([
-      `comment:ci_stopped:${run}`,
+      `comment:ended:${run}`,
       `CI failed on my pull request ${pullLink}: build. It stays a draft until those checks pass.`,
     ]);
     expect(state.notified).toEqual([]);
@@ -1763,7 +1763,7 @@ describe('cardToPr limits', () => {
     expect(driven.failure?.code).toBe('error_ci_stopped');
     expect(state.log).not.toContain('forge:ready');
     expect(comments(state).at(-1)).toEqual([
-      `comment:ci_stopped:${run}`,
+      `comment:ended:${run}`,
       `I left my pull request ${pullLink} as a draft: its CI did not finish within the time this workspace allows.`,
     ]);
   });
@@ -1806,7 +1806,7 @@ describe('cardToPr limits', () => {
     expect(driven.failure?.code).toBe('error_pulls_limited');
     expect(state.drafts).toEqual([]);
     expect(comments(state).at(-1)).toEqual([
-      `comment:pulls_limited:${run}`,
+      `comment:ended:${run}`,
       'I did not open a pull request: this workspace already opened as many as its limits allow (2 in the last hour, 40 in the last day), and my time ran out while I waited. Retry the run to try again.',
     ]);
   });
