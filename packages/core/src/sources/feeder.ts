@@ -124,7 +124,13 @@ export interface Silence {
   readonly decidedAt: string;
 }
 
-/** Reads new and changed items from one source, one page per call; `machine` is true when a machine writes every item it reads, such as a log incident or a security alert, so a feeder entry may set trust = "team"; `silence`, on a mount that opts in, closes one of its findings in the scanner itself, with the person's words, and does nothing when it is already closed. */
+/** Who a card is assigned to now: Edgar's own account, a person, or nobody. */
+export type Assignee =
+  | { readonly kind: 'edgar' }
+  | { readonly kind: 'person'; readonly person: NoticePerson }
+  | { readonly kind: 'nobody' };
+
+/** Reads new and changed items from one source, one page per call; `machine` is true when a machine writes every item it reads, such as a log incident or a security alert, so a feeder entry may set trust = "team"; `silence`, on a mount that opts in, closes one of its findings in the scanner itself, with the person's words, and does nothing when it is already closed; `assignees`, on a tracker that can tell, reads who each card is assigned to now, leaving out a card it cannot find, so a card a person took from Edgar ends its waiting run. */
 export interface Feeder {
   readonly machine?: boolean;
   readonly poll: (
@@ -135,4 +141,8 @@ export interface Feeder {
     silence: Silence,
     signal: AbortSignal,
   ) => Promise<Result<void, ProviderError>>;
+  readonly assignees?: (
+    ids: readonly UpstreamId[],
+    signal: AbortSignal,
+  ) => Promise<Result<ReadonlyMap<UpstreamId, Assignee>, ProviderError>>;
 }
