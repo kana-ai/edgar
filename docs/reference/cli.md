@@ -47,7 +47,8 @@ Checks a workspace (the current folder by default) and prints one line per check
 - each variable EDGAR or an extension reads (it never prints a value), and warns when `.env` can be read by others or sets variables nothing reads;
 - who `google-iap` lets in, when it is mounted;
 - the database: the server version and the `vector` and `pg_search` extensions;
-- that the application database URL signs in with its own role, not the owner's.
+- that the application database URL signs in with its own role, not the owner's;
+- `model prices`: that every model an agent names, as `model` or `fallback_model`, has a price in force in the database, since the model proxy refuses a call to a model with no price. An alias such as `sonnet` is read as the model id it names.
 
 It exits with 0 when no check fails, and 1 otherwise.
 
