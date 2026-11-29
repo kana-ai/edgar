@@ -1,5 +1,6 @@
 'use client';
 
+import type { Outcome } from '@edgar/contracts';
 import { CommandMenu, type Theme } from '@edgar/ui/navigation';
 import { useRouter } from 'next/navigation';
 import {
@@ -40,26 +41,36 @@ const ShellContext = createContext<Shell>({
 });
 
 /** Finds runs for the typed text on the server. */
-type SearchRuns = (query: string) => Promise<readonly RunHit[]>;
+type SearchRuns = (query: string) => Promise<Outcome<readonly RunHit[]>>;
+
+/** The runs found for the text on screen, and whether the search failed, so the menu can say so. */
+type RunSearch = { readonly runs: readonly RunHit[]; readonly failed: boolean };
+
+/** What a search finds before it answers: nothing, and no failure. */
+const unanswered: RunSearch = { runs: [], failed: false };
 
 /**
  * Looks up the runs for the typed text a moment after typing stops; an older answer never replaces a newer one.
  * @param query The typed text.
  * @param search Finds runs on the server.
- * @returns The runs found for the text on screen.
+ * @returns The runs found for the text on screen, and whether that search failed.
  */
-function useRunSearch(query: string, search: SearchRuns): readonly RunHit[] {
-  const [found, setFound] = useState<{ readonly query: string; readonly runs: readonly RunHit[] }>({
+function useRunSearch(query: string, search: SearchRuns): RunSearch {
+  const [found, setFound] = useState<{ readonly query: string; readonly search: RunSearch }>({
     query: '',
-    runs: [],
+    search: unanswered,
   });
   const wanted = query.trim();
   useEffect(() => {
     if (wanted === '') return undefined;
     let live = true;
     const timer = setTimeout(() => {
-      search(wanted).then((runs) => {
-        if (live) setFound({ query: wanted, runs });
+      search(wanted).then((outcome) => {
+        if (!live) return;
+        setFound({
+          query: wanted,
+          search: outcome.ok ? { runs: outcome.value, failed: false } : { runs: [], failed: true },
+        });
       }, reportError);
     }, 200);
     return () => {
@@ -67,7 +78,7 @@ function useRunSearch(query: string, search: SearchRuns): readonly RunHit[] {
       clearTimeout(timer);
     };
   }, [wanted, search]);
-  return found.query === wanted ? found.runs : [];
+  return found.query === wanted ? found.search : unanswered;
 }
 
 /**
@@ -112,7 +123,7 @@ export function ShellProvider(props: {
   const [theme, onTheme] = useTheme(props.theme);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const runs = useRunSearch(query, props.searchRuns);
+  const search = useRunSearch(query, props.searchRuns);
   const shell = useMemo<Shell>(
     () => ({
       accountName: props.accountName,
@@ -140,12 +151,17 @@ export function ShellProvider(props: {
           setOpen(next);
           if (!next) setQuery('');
         }}
-        groups={commandGroupsOf(runs)}
+        groups={commandGroupsOf(search.runs)}
         onSelect={(item) => {
           router.push(item.id);
         }}
         onQueryChange={setQuery}
         placeholder="Search pages, or a run by its ticket or id"
+        note={
+          search.failed
+            ? 'Run search didn’t answer. Pages still work; try again in a moment.'
+            : undefined
+        }
       />
     </ShellContext>
   );

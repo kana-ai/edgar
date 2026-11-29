@@ -188,6 +188,20 @@ export const PickAFilter: Story = {
   },
 };
 
+/** When the people did not load, Started by says so under its picker instead of offering only Me in silence. */
+export const PeopleDidNotLoad: Story = {
+  args: { notes: { startedBy: 'Other people didn’t load. Reload the page to try again.' } },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Started by' }));
+    const dialog = await within(document.body).findByRole('dialog', {
+      name: 'Filter by started by',
+    });
+    await expect(
+      within(dialog).getByText('Other people didn’t load. Reload the page to try again.'),
+    ).toBeVisible();
+  },
+};
+
 export const PickShortFilter: Story = {
   name: 'Pick a filter, short list',
   play: async ({ args, canvasElement }) => {

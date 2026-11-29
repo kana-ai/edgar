@@ -52,6 +52,22 @@ describe('sendgridFailure', () => {
     });
   });
 
+  test.each([
+    ['Retry-After', { 'retry-after': '90' }, 90_000],
+    [
+      'the reset time',
+      { 'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) + 120) },
+      120_000,
+    ],
+  ])('keeps when a 429 may be sent again from %s', async (_case, headers, wait) => {
+    const before = Date.now();
+    const result = await call(answer(429, { errors: [] }, headers));
+    if (result.ok) throw new Error('expected a failure');
+    const at = result.error.retryAt?.getTime() ?? 0;
+    expect(at - before).toBeGreaterThan(wait - 2000);
+    expect(at - before).toBeLessThanOrEqual(wait + 1000);
+  });
+
   test.each([500, 503])('maps a %p to a temporary unavailable, maybe sent', async (status) => {
     expect(await call(answer(status, null))).toMatchObject({
       ok: false,

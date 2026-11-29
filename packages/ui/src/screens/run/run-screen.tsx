@@ -50,6 +50,8 @@ export type RunScreenProps = {
   onSelectStep?: ((id: string) => void) | undefined;
   onCopy: (text: string) => void;
   onDownloadTranscript: () => void;
+  /** Told when Try again is pressed on a tab that did not load. */
+  onReload: () => void;
   /** Set while the transcript has later turns than it shows. */
   moreTurns?: MoreTurns | undefined;
   /** Told when a changed file is opened, so lines not fetched yet can load. */
@@ -218,6 +220,7 @@ export const RunScreen = (props: RunScreenProps) => {
                 props.onOpenFile?.(path);
               }}
               onDownloadTranscript={props.onDownloadTranscript}
+              onReload={props.onReload}
               moreTurns={props.moreTurns}
               onCopy={props.onCopy}
             />
