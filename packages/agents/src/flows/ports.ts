@@ -34,7 +34,7 @@ export interface QuestionOption {
   readonly label: string;
 }
 
-/** A question a run asks a person before it waits: the wait it is for, its text, and the answers that wait accepts; D67 gives a parked loop no recommendation. */
+/** A question a run asks a person before it waits: the wait it is for, its text, with Edgar's recommended answer where it has one (never ship, D67), and the answers that wait accepts. */
 export interface AskedQuestion {
   readonly waitStep: string;
   readonly prompt: string;
