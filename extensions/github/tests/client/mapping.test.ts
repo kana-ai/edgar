@@ -127,6 +127,7 @@ describe('githubFailure', () => {
     });
     if (result.ok) throw new Error('expected a failure');
     expect(result.error.message).toContain(new Date(1795840320 * 1000).toISOString());
+    expect(result.error.retryAt?.getTime()).toBe(1795840320 * 1000);
   });
 
   test('maps the captured secondary rate limit to a temporary refusal, retried after a minute', async () => {

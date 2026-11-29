@@ -1,5 +1,6 @@
 import {
   problem,
+  retryAtOf,
   type MappingRow,
   type Problem,
   type Progress,
@@ -87,22 +88,22 @@ function provider(
     readonly progress: Progress;
     readonly vendorCode: string | undefined;
     readonly cause: unknown;
+    readonly retryAt?: Date | undefined;
   },
 ): ProviderError {
   return { ...found, ...facts, provider: 'linear', operation: call.operation, target: call.target };
 }
 
 /**
- * Reads when a rate limit resets from Linear's headers.
+ * Reads when a rate limit resets from Linear's headers: Retry-After, then the requests reset in milliseconds.
  * @param headers The answer's headers.
- * @returns The reset time in ISO form, or words saying it is unknown.
+ * @returns The reset time, or undefined when Linear gave none.
  */
-function resetOf(headers: Headers): string {
-  const after = Number(headers.get('retry-after') ?? Number.NaN);
-  if (Number.isFinite(after) && after >= 0)
-    return new Date(Date.now() + after * 1000).toISOString();
+function resetOf(headers: Headers): Date | undefined {
+  const after = retryAtOf(headers, Date.now());
+  if (after !== undefined) return after;
   const at = Number(headers.get('x-ratelimit-requests-reset') ?? Number.NaN);
-  return Number.isFinite(at) && at > 0 ? new Date(at).toISOString() : 'an unknown time';
+  return Number.isFinite(at) && at > 0 ? new Date(at) : undefined;
 }
 
 /**
@@ -136,15 +137,17 @@ export function linearFailure(call: Call, answer: Answer): ProviderError {
     return provider(found, call, { retry: 'permanent', progress: 'bad_answer', vendorCode, cause });
   }
   const unsafe = row.retry === 'temporary' && !call.read && row.progress !== 'refused';
+  const retryAt = resetOf(answer.headers);
   const found = problem(errors, row.code, {
     operation: call.operation,
-    reset: resetOf(answer.headers),
+    reset: retryAt?.toISOString() ?? 'an unknown time',
   });
   return provider(found, call, {
     retry: unsafe ? 'permanent' : row.retry,
     progress: row.progress,
     vendorCode,
     cause,
+    retryAt,
   });
 }
 
