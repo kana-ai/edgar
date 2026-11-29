@@ -27,6 +27,12 @@ export const errors = {
     description: 'The conversation of #{runtime} no longer fits the model context.',
     fix: 'Start a new session, or compact the conversation first.',
   },
+  error_runtime_command_too_large: {
+    kind: 'invalid',
+    description:
+      "A turn's command line holds #{bytes} bytes in #{part}, past the #{limit} bytes Linux takes, so the agent's program would not start.",
+    fix: 'Give the agent less to read at once: shorter skills, repository guidance or check output.',
+  },
   error_runtime_binary_missing: {
     kind: 'unavailable',
     description: 'The program #{binary} that #{runtime} runs is not installed.',

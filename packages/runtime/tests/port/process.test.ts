@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { err, ok, problem, runId } from '@edgar/core';
 import { errors } from '../../src/error';
-import { runtimeFailure } from '../../src/port/failure';
+import { binaryMissing, runtimeFailure } from '../../src/port/failure';
 import {
   launchTurn,
   processTurn,
@@ -170,5 +170,44 @@ describe('removeSlot', () => {
     );
     const call = `sudo -n /usr/local/sbin/edgar-session-run remove ${slotRun}`;
     expect([ran, refused]).toEqual([[call, call], 'refused']);
+  });
+});
+
+describe('launchTurn and the size of a command line', () => {
+  const unused = (): never => {
+    throw new Error('unreachable');
+  };
+
+  test('ends the turn with error_runtime_command_too_large and launches nothing when one argument or the whole command is past what Linux takes', async () => {
+    const launched: string[][] = [];
+    const processes = {
+      launch: (command: readonly string[]) => {
+        launched.push([...command]);
+        return { ok: false as const, error: binaryMissing('claude', 'claude', undefined) };
+      },
+      stop: () => Promise.resolve(),
+    };
+    const ended = async (command: readonly string[]) => {
+      const events: RuntimeEvent[] = [];
+      for await (const event of launchTurn(
+        processes,
+        command,
+        unused,
+        unused,
+        new AbortController().signal,
+      ))
+        events.push(event);
+      return events.map((event) =>
+        event.type === 'turn.ended' ? event.failure?.code : event.type,
+      );
+    };
+    expect(await ended(['claude', '-p', 'x'.repeat(131_072)])).toEqual([
+      'error_runtime_command_too_large',
+    ]);
+    expect(
+      await ended(['claude', ...Array.from({ length: 9 }, () => 'y'.repeat(120_000))]),
+    ).toEqual(['error_runtime_command_too_large']);
+    expect(launched).toEqual([]);
+    expect(errors.error_runtime_command_too_large.kind).toBe('invalid');
   });
 });
