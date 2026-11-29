@@ -296,6 +296,55 @@ describe('sourcesOf', () => {
     expect(sources.ok && [...sources.value.feeders.keys()]).toEqual(['alerts']);
   });
 
+  test('builds the log source of each mount an [[investigate]] entry reads, and of no other mount', () => {
+    const file = ProjectFile.parse({
+      project: { name: 'qa' },
+      repositories: [{ url: 'https://example.com/qa' }],
+      investigate: [{ source: 'logs', tracker: 'cards', every_minutes: 15 }],
+    });
+    const projects = [{ folder: '/w/projects/qa', file }];
+    const watched = [...mounts, watcher({}, { id: 'logs' }), watcher({}, { id: 'quiet' })];
+    const sources = sourcesOf(watched, context, projects);
+    expect(sources.ok && [...sources.value.logs.keys()]).toEqual(['logs']);
+  });
+
+  test('fails the sources when the log source an [[investigate]] entry reads cannot be built', () => {
+    const locked = defineExtension({
+      name: 'locked',
+      version: '1.0.0',
+      options: z.strictObject({}).default({}),
+      environment: z.object({ LOCKED_TOKEN: z.string().min(1).max(200) }),
+      logs: () => ({
+        read: async () => ok({ entries: [], cursor: null, gaps: [], bytes: 0, complete: true }),
+      }),
+    });
+    const file = ProjectFile.parse({
+      project: { name: 'qa' },
+      repositories: [{ url: 'https://example.com/qa' }],
+      investigate: [{ source: 'locked', tracker: 'cards', every_minutes: 15 }],
+    });
+    const sources = sourcesOf([...mounts, locked()], context, [{ folder: '/w/projects/qa', file }]);
+    expect(sources.ok ? [] : sources.error.map((found) => found.code)).toEqual([
+      'error_extension_setup_invalid',
+    ]);
+  });
+
+  test('lets a team tracker take a new card an [[investigate]] entry files', async () => {
+    const opened: string[] = [];
+    const team = {
+      ...trackerOf('cards'),
+      file: async () => {
+        opened.push('file cards');
+        return ok({ key: 'card-9', url: 'https://example.com/card-9' });
+      },
+    };
+    const target = owedTarget(new Map(), new Map([['cards', team]]));
+    const card = JSON.stringify({ title: 'Timeouts', body: 'Seen.', labels: ['incident'] });
+    const write = { ...owed('cards', 'file'), target: 'run-1:0123456789abcdef', desired: card };
+    expect(await target.write(write, signal)).toEqual(ok(undefined));
+    expect(opened).toEqual(['file cards']);
+  });
+
   test('lets the feeder of a log mount trust its incidents', () => {
     const projects = [projectWith([{ mount: 'logs', workflow: 'card.to-pr', trust: 'team' }])];
     const sources = sourcesOf([...mounts, watcher({}, { id: 'logs' })], context, projects);

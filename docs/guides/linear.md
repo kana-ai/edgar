@@ -3,7 +3,7 @@
 The `linear` extension connects EDGAR to Linear with an API key. It gives two capabilities:
 
 - a **feeder** that reads Linear issues, newest changes first, as work items;
-- a **tracker** that writes comments, the status, labels, the "seen" reaction and EDGAR as the assignee back to an issue.
+- a **tracker** that writes comments, the status, labels, the "seen" reaction and EDGAR as the assignee back to an issue. For an `[[investigate]]` entry it also lists the open issues of a label and files new issues with their labels, unassigned, in the mount's first team in `teams`. An issue is created under an id made from its key, so a retry finds it and never files a second. A label the team lacks is created.
 
 ## The smallest example
 
@@ -104,6 +104,7 @@ The rules are in [Configuration](../reference/configuration.md#routing). They wo
 | ---------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `LINEAR_API_KEY is not set (needed by linear)` | Set `LINEAR_API_KEY` in the workspace `.env`.                                                   |
 | `error_linear_unauthenticated`                 | The key is wrong or was revoked. Make a new one.                                                |
+| `error_linear_team_unknown`                    | The mount has no `teams`, or the API key sees no team with that key. Fix `teams`.               |
 | `error_linear_state_unknown`                   | The team has no state with that name. Add the state in Linear, or change the name EDGAR writes. |
 | `error_linear_label_unknown`                   | Linear has no label with that name. Create it in Linear.                                        |
 | `error_linear_rate_limited`                    | Linear limits the key until the time it names. EDGAR retries after it.                          |
