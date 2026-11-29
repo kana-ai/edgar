@@ -6,10 +6,11 @@ Workflows are TypeScript code today. There is no workflow file format.
 
 ## The workflows that exist
 
-| Workflow     | Where                                   | Loaded by `edgard`                                                                                                                                                                                                                                 |
-| ------------ | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `edgar.demo` | `packages/engine/src/workflows/demo.ts` | Yes. Start it with `edgar run demo`.                                                                                                                                                                                                               |
-| `card.to-pr` | `packages/agents/src/flows/workflow.ts` | Only by a worker that has the session variables, since every step after the first needs an agent session. A worker without them does not poll feeders that name `card.to-pr`, and says so at start: a `feeders not polled` warning names each one. |
+| Workflow             | Where                                   | Loaded by `edgard`                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| -------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `edgar.demo`         | `packages/engine/src/workflows/demo.ts` | Yes. Start it with `edgar run demo`.                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `card.to-pr`         | `packages/agents/src/flows/workflow.ts` | Only by a worker that has the session variables, since every step after the first needs an agent session. A worker without them does not poll feeders that name `card.to-pr`, and says so at start: a `feeders not polled` warning names each one.                                                                                                                                                                                                |
+| `window.investigate` | `packages/agents/src/flows/window.ts`   | Only by a worker that has the session variables, since its `investigator` agent needs a session. That worker starts one run per window of each `[[investigate]]` entry, at most once, however many workers run, and only for an entry whose tracker can file and list cards. A worker without them says so at start: an `investigate entries not run` warning names each entry. See [[[investigate]]](../reference/configuration.md#investigate). |
 
 ## Step kinds
 
@@ -46,14 +47,13 @@ The loops are limited by `[limits]` in `edgar.toml`: `max_attempts` for verify, 
 
 ## Being built
 
-Four more agent roles are being built. Each will have its own step, and a workspace defines the agent in `agents/<name>/AGENT.md`. This section will say how each one starts when its step is in the engine.
+Three more agent roles are being built. Each will have its own step, and a workspace defines the agent in `agents/<name>/AGENT.md`. This section will say how each one starts when its step is in the engine.
 
-| Agent          | What it will do                                                                                                                                                                                                                                   | Tools     |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| `reviser`      | Changes EDGAR's pull request as a team member asks in its comments, in a review that asks for changes, or on the card, while the run waits for a merge. Someone outside the team never starts it.                                                 | Edits     |
-| `answerer`     | Answers a question asked of EDGAR on a card or in chat, in the same thread, and names its sources.                                                                                                                                                | Read-only |
-| `verifier`     | After the checks pass, lists what the change did not prove. The list goes in a "Not verified" section of the pull request.                                                                                                                        | Read-only |
-| `investigator` | Reads a time window of logs and turns each fault into one card, or adds it to an incident that is already open. Log text is untrusted. Until it is built, `[[investigate]]` entries parse, and a worker warns at start that it does not run them. | Read-only |
+| Agent      | What it will do                                                                                                                                                                                   | Tools     |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| `reviser`  | Changes EDGAR's pull request as a team member asks in its comments, in a review that asks for changes, or on the card, while the run waits for a merge. Someone outside the team never starts it. | Edits     |
+| `answerer` | Answers a question asked of EDGAR on a card or in chat, in the same thread, and names its sources.                                                                                                | Read-only |
+| `verifier` | After the checks pass, lists what the change did not prove. The list goes in a "Not verified" section of the pull request.                                                                        | Read-only |
 
 Only remote steps on the host call the forge. An agent never holds the push credentials.
 
