@@ -15,6 +15,7 @@ import {
   projectOf,
   storedOf,
 } from '../../src/cards/records';
+import { askSubscriber } from '../../src/process/asks';
 import { seedProject, seedRun, seedStep } from '../handlers/seed';
 
 const fresh = await freshDatabase();
@@ -524,6 +525,40 @@ describe('the comment port', () => {
 
   test('owes nothing for a chat message, whose answer the run itself keeps', async () => {
     expect(await replied('reply:ui:m-1', ['Yes.'], 'ui')).toEqual([]);
+  });
+
+  test('owes the answer of an ask heard on a chat channel to that channel once, with its card and verdict', async () => {
+    const run = await runOf('replying');
+    const chat = upstreamId.parse('0195f0a0-0000-7000-8000-0000000000d1');
+    const card = { key: 'chat:C0ASKS00001:1.2', title: 'Fix the login', body: 'Fix it.' };
+    const channel = { thread: 'C0ASKS00001:1.2', card, work: true };
+    for (const text of ['Filing it.', 'Filing it again.'])
+      await transaction(fresh.database, async (open) => {
+        await commentOf()(
+          { runId: run, step: 'answered', transaction: open },
+          {
+            key: 'reply:ui:m-9',
+            item: { mount: 'ui', upstreamId: chat, url: `/chat?thread=${chat}` },
+            parentId: 'ui:m-9',
+            text,
+            queuedAt: new Date('2026-11-28T00:00:00Z'),
+            channel,
+          },
+        );
+        return ok(undefined);
+      });
+    const rows = await fresh.database
+      .selectFrom('outbox')
+      .select(['subscriber', 'dedupe_key', 'payload'])
+      .where('run_id', '=', run)
+      .execute();
+    expect(rows).toEqual([
+      {
+        subscriber: askSubscriber,
+        dedupe_key: 'reply:ui:m-9',
+        payload: { thread: channel.thread, chat, text: 'Filing it.', work: true, card },
+      },
+    ]);
   });
 
   test('keeps one reply when the same key is owed again', async () => {

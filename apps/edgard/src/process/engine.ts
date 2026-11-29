@@ -79,6 +79,7 @@ import {
   type Sources,
 } from './feeds';
 import type { Logger } from './logger';
+import { askSubscriber, deliverAsk, type AskDelivery } from './asks';
 import { openSocket, startReplies } from './replies';
 import { gitOptions, startSessions, type RunningSessions } from './sessions';
 import { sweepBounds, sweepLoop, sweepSlots } from './sweep';
@@ -96,7 +97,7 @@ type LoadMounts = (
   environment: Environment,
 ) => Promise<Result<readonly ExtensionMount[], Problems>>;
 
-/** Where the engine logs, where a bug in a timer goes, how mounts load (tests replace it), where agent sessions live, when this worker runs them, and how many worker processes the deployment runs. */
+/** Where the engine logs, where a bug in a timer goes, how mounts load (tests replace it), where agent sessions live, when this worker runs them, how many worker processes the deployment runs, the web console's address, the address pull requests link kept images under, and the clock (tests replace it). */
 export interface EngineContext {
   readonly logger: Logger;
   readonly fatal: (thrown: unknown) => void;
@@ -104,7 +105,12 @@ export interface EngineContext {
   readonly load?: LoadMounts;
   readonly sessions?: SessionSettings | undefined;
   readonly web?: string | undefined;
+  readonly publicAddress?: string | undefined;
+  readonly now?: () => Date;
 }
+
+/** How long the started and stopped notices of one deploy share a key: every worker of a rolling deploy starts inside it, and a later restart of the same release gets a pair of its own. */
+const healthWindowMilliseconds = 15 * 60_000;
 
 /** How often a worker logs its heartbeat and, while every pass is healthy, stamps its row in `workers`. */
 const heartbeatMilliseconds = 30_000;
@@ -276,24 +282,30 @@ function startHeartbeat(
 }
 
 /**
- * Queues one notice about a worker of this release starting or stopping; the release in its dedupe key keeps it once however many workers do the same, and a failure is only logged, since the worker goes on either way.
+ * Queues one notice about a worker of this release starting or stopping; the release and the time window in its dedupe key keep it once however many workers of one deploy do the same, while a later restart of the same release tells people again, and a failure is only logged, since the worker goes on either way. shortcut: a deploy that crosses a window's edge sends its notice twice; key it on a deploy id when deploys carry one.
  * @param database The worker's database.
  * @param health The state, the release and the plain sentences people read.
- * @param logger Where a failure is logged.
+ * @param context Where a failure is logged, and the clock.
  * @returns Once queued or logged.
  */
 async function announce(
   database: Database,
-  health: { readonly state: HealthState; readonly release: string; readonly summary: string },
-  logger: Logger,
+  health: {
+    readonly state: HealthState;
+    readonly release: string;
+    readonly summary: string;
+  },
+  context: Pick<EngineContext, 'logger' | 'now'>,
 ): Promise<void> {
   const { state, release, summary } = health;
-  const dedupeKey = `health:${state}:${release}`;
+  const time = (context.now?.() ?? new Date()).getTime();
+  const window = Math.floor(time / healthWindowMilliseconds) * healthWindowMilliseconds;
+  const dedupeKey = `health:${state}:${release}:${new Date(window).toISOString().slice(0, 16)}`;
   const queued = await transaction(database, async (open) =>
     ok(await enqueueHealth(open, { runId: null, dedupeKey, state, summary })),
   );
   if (!queued.ok)
-    logger.log('warn', 'health notice not queued', { state, code: queued.error.code });
+    context.logger.log('warn', 'health notice not queued', { state, code: queued.error.code });
 }
 
 /**
@@ -354,11 +366,12 @@ async function prepare(
 const extraNotifiers = extraNotifierSubscriber('');
 
 /**
- * Routes a claimed outbox message: a notice to the first notifier mount, which copies it to the other notifier mounts, and a copy to its own mount's notifier, either skipped when its mount is gone or none is mounted; a finding to close to the feeder of its mount, whose decision is then kept; and every other message to the built-in delivery.
+ * Routes a claimed outbox message: a notice to the first notifier mount, which copies it to the other notifier mounts, and a copy to its own mount's notifier, either skipped when its mount is gone or none is mounted; a finding to close to the feeder of its mount, whose decision is then kept; the answer of an ask heard on the channel to that channel; and every other message to the built-in delivery.
  * @param database The worker's database, where a notice's thread is kept.
  * @param notifiers The mounted notifiers by mount id, in mount order.
  * @param web The web console's address, which a notice links its run's page under, when it is set.
  * @param silencing The feeders that can close findings in their scanner, by mount id.
+ * @param asks The channel asks are heard on and the filing an ask for work goes to.
  * @returns The engine's delivery.
  */
 export function deliveryOf(
@@ -366,6 +379,7 @@ export function deliveryOf(
   notifiers: ReadonlyMap<string, Notifier>,
   web: string | undefined,
   silencing: ReadonlyMap<string, Feeder> = new Map(),
+  asks: Omit<AskDelivery, 'web'> = { channel: undefined, file: undefined },
 ): (message: OutboxMessage, signal: AbortSignal) => Promise<Result<OutboxSent, CallFailure>> {
   const [first, ...others] = [...notifiers];
   const extras = new Map(
@@ -376,6 +390,7 @@ export function deliveryOf(
     const page = (run: RunId) => runPage(web, run);
     if (message.subscriber === silenceSubscriber)
       return closeAndKeep(database, silencing, message, signal);
+    if (message.subscriber === askSubscriber) return deliverAsk({ ...asks, web }, message, signal);
     if (message.subscriber === notifierSubscriber)
       return deliverNotice(database, first?.[1], message, signal, page, copies);
     if (message.subscriber.startsWith(extraNotifiers))
@@ -441,6 +456,7 @@ interface RunOptions {
   readonly workflows: readonly Workflow[];
   readonly cap: StageCap;
   readonly routes: ReadonlyMap<string, MountRouting>;
+  readonly chatAnswerUsd: number | undefined;
   readonly environments: RunEnvironments;
 }
 
@@ -465,7 +481,7 @@ async function run(
     release,
     workflows,
     slots,
-    deliver: deliveryOf(database, sources.notifiers, context.web, silencingOf(sources)),
+    deliver: deliveryOf(database, sources.notifiers, context.web, silencingOf(sources), sources),
     owed: sources.owed,
     signal,
     log: logger.log,
@@ -476,7 +492,7 @@ async function run(
   if (!engine.ok) return err([engine.error]);
   logger.log('info', 'engine started', { worker: engine.value.workerId, release, slots });
   const summary = startedText(release, context.processes ?? 1);
-  await announce(database, { state: 'started', release, summary }, logger);
+  await announce(database, { state: 'started', release, summary }, context);
   const feeds = { ...pollBounds, feeders: sources.feeders, workflows, release, signal };
   const held = new Map<string, boolean>();
   const fixes = { releases: sources.releases, forges: sources.forges, held };
@@ -486,7 +502,7 @@ async function run(
   const watching = watchLoop('pull', () => watchPulls(database, watch), signal, logger);
   const deploys = { ...watch, releases: sources.releases, now: () => new Date(), held };
   const deploying = watchLoop('deploy', () => watchDeploys(database, deploys), signal, logger);
-  const hearing = startReplies(sources, { database, release, access, logger }, signal);
+  const hearing = startReplies(sources, { ...options, logger }, signal);
   const sweeping = sweepOf(root, database, context, options.environments, signal);
   const windowing = windowLoop(database, options.projects, { ...feeds, ...sources }, logger);
   const heartbeat = startHeartbeat(database, engine.value, { logger, fatal: context.fatal });
@@ -495,7 +511,7 @@ async function run(
     stop: async () => {
       clearInterval(heartbeat);
       const stopping = `A worker of EDGAR ${release} is stopping, as it does for a deploy or a restart.`;
-      await announce(database, { state: 'stopped', release, summary: stopping }, logger);
+      await announce(database, { state: 'stopped', release, summary: stopping }, context);
       controller.abort();
       const loops = [polling, watching, deploying, hearing, sweeping, windowing];
       await Promise.all([engine.value.stopped, ...loops]);
@@ -565,6 +581,7 @@ function workflowsOf(
     logger: context.logger,
     registryProxyUrl: sessions.registryProxyUrl,
     environments: prepared.environments,
+    publicAddress: context.publicAddress,
   });
   if (!cards.ok) return cards;
   const windows = windowInvestigate(
@@ -654,6 +671,7 @@ async function launch(
       workflows: workflows.value,
       cap: triageCap(workspace.file.limits.triage_concurrency),
       routes: routesOf(workspace.file, workspace.projects),
+      chatAnswerUsd: workspace.file.limits.chat_answer_usd,
       environments: prepared.value.environments,
       projects: workspace.projects,
     },

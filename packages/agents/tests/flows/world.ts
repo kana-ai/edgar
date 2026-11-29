@@ -135,7 +135,8 @@ export interface World {
   readonly started: { readonly project: string; readonly input: RunInput }[];
   partPulls: PartPull[];
   readonly evidence: Map<string, EvidenceProvider>;
-  keep: Result<undefined, Problem>;
+  keep: Result<Readonly<Record<string, string>>, Problem>;
+  publicAddress: string | null;
   readonly kept: { readonly mount: string; readonly names: readonly string[] }[];
   now: Date;
 }
@@ -254,7 +255,8 @@ export function world(): World {
     started: [],
     partPulls: [],
     evidence: new Map(),
-    keep: ok(undefined),
+    keep: ok({}),
+    publicAddress: null,
     kept: [],
     now: new Date('2026-01-02T03:04:05Z'),
   };
@@ -412,6 +414,7 @@ export function ports(state: World): CardPorts {
       state.kept.push({ mount, names: files.map((entry) => entry.name) });
       return state.keep;
     },
+    publicAddress: state.publicAddress,
     now: () => state.now,
   };
 }
