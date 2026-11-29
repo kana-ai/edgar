@@ -1,16 +1,18 @@
 # @edgar/extension-aikido
 
-Turns open Aikido security issues into work items. It fills one slot, the **feeder**, and only reads.
+Turns open Aikido security issues into work items. It fills one slot, the **feeder**. It only reads, unless `upstream` is true.
 
 - Each issue group, as Aikido groups them, becomes one work item, or one per project when its places name several. Code, dependency, cloud and container findings are all included.
 - The item carries the worst severity of the group, its type, and every place Aikido found it: repository, image or cloud, file and line, package, installed and fixed versions, and CVE.
 - When a group is no longer open, because it was fixed, ignored or snoozed, its work item is archived.
+- With `upstream: true`, a team member's word ignores a finding in Aikido: the whole group for a group's item, or that project's issues for a project's item.
 
 ## Token
 
 Create a REST API client in Aikido, on the integrations page under the public REST API. A workspace admin can do it.
 
-- Give the client only the `issues:read` permission. The extension never writes to Aikido.
+- Give the client the `issues:read` permission. Without `upstream`, the extension never writes to Aikido.
+- With `upstream: true`, also give it `issues:write`. Without it, each close fails with `error_aikido_write_refused`.
 - Put its client id in `AIKIDO_CLIENT_ID` and its secret in `AIKIDO_CLIENT_SECRET`.
 
 Edgar exchanges the two for an access token with the OAuth client credentials grant, sends them only as HTTP Basic to the token endpoint, and keeps the token in memory until a minute before it expires. The secret and the token never appear in errors or logs.
@@ -24,6 +26,7 @@ aikido({
   defaultProject: 'api',
   minSeverity: 'medium',
   maxPerPoll: 10,
+  upstream: true,
 });
 ```
 
@@ -33,6 +36,7 @@ aikido({
 - `minSeverity`: the least severity raised, `low`, `medium`, `high` or `critical`. Defaults to `low`, every finding.
 - `maxPerPoll`: the most new groups raised in one poll, 1 to 500, worst first. Defaults to no cap.
 - `placelessTypes`: the issue types raised when a group names no repository, image or cloud, at most 20. Defaults to `ai_pentest`, since a pentest names the application it tested. Any other group without a place, such as an account setting, has no code to change and is left out.
+- `upstream`: when true, a team member's word ignores the finding a run came from. Defaults to false.
 
 ## Variables
 
@@ -52,7 +56,9 @@ It calls the host of its region only: `app.aikido.dev`, `app.us.aikido.dev`, `ap
 From the public API reference at apidocs.aikido.dev:
 
 - `POST /api/oauth/token` with `grant_type=client_credentials` ("Get access token").
-- `GET /api/public/v1/issues/export?format=json&filter_status=open&per_page=500&page=N` ("Export all issues").
+- `GET /api/public/v1/issues/export?format=json&filter_status=open&per_page=500&page=N` ("Export all issues"), with `filter_issue_group_id` before a close.
+- `PUT /api/public/v1/issues/groups/{issue_group_id}/ignore` with `reason` ("Ignore issue group").
+- `PUT /api/public/v1/issues/{issue_id}/ignore` with `reason` ("Ignore issue").
 
 ## How it reads
 
@@ -72,4 +78,5 @@ From the public API reference at apidocs.aikido.dev:
 - The position follows at most 150 open groups and 100 items of split groups. An item past that bound is still raised, but it is not archived when it closes.
 - Aikido allows 20 calls a minute per workspace. A rate limit's `Retry-After` holds every call until it passes; other failures back off with the feed.
 - An Aikido item is written by `finding:aikido` and the feeder is machine-written, so it starts a read-only run unless its feeder entry sets `trust = "team"`. The finding text stays fenced as untrusted data either way.
+- A close reads every open issue of the group first, at most 4 pages of 500, and writes nothing when there are more: `error_aikido_group_too_large`. A group's item ignores the group, unless an issue was first found after the person decided: `error_aikido_group_changed`. A project's item, `<group>:<project>`, ignores one by one only the issues whose places map to that project and that were found before the person decided; the issues that name no place stay open.
 - Closing a finding in Aikido once its fix merges is not yet built.

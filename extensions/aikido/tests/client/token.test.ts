@@ -5,6 +5,7 @@ import { session } from '../../src/client/token';
 const signal = new AbortController().signal;
 const secret = 'aikido-secret-never-logged';
 const call = { operation: 'issues.export', target: undefined };
+const write = { operation: 'issues.ignore', target: '1001' };
 
 /** Aikido's documented token answer, with a fake token. */
 const granted = (token: string) =>
@@ -120,6 +121,26 @@ describe('session', () => {
       },
     });
     expect(JSON.stringify(result)).not.toContain(secret);
+  });
+
+  test('puts JSON with the bearer token', async () => {
+    const { reader, fake } = sessionOf([granted('jwt-one'), Response.json({ status: 'ok' })]);
+    const body = { reason: 'Accepted for now.' };
+    const result = await reader.put(write, '/api/public/v1/issues/1001/ignore', body, signal);
+    expect(result).toMatchObject({ ok: true, value: { json: { status: 'ok' } } });
+    expect(fake.sent[1]?.url).toBe('https://app.aikido.dev/api/public/v1/issues/1001/ignore');
+    expect(fake.sent[1]?.headers.get('authorization')).toBe('Bearer jwt-one');
+    expect(fake.sent[1]?.headers.get('content-type')).toBe('application/json');
+    expect(JSON.parse(String(fake.sent[1]?.body))).toEqual(body);
+  });
+
+  test('maps a write Aikido forbids to the write refusal', async () => {
+    const forbidden = Response.json({ reason_phrase: 'Forbidden' }, { status: 403 });
+    const { reader } = sessionOf([granted('jwt-one'), forbidden]);
+    expect(await reader.put(write, '/api/public/v1/issues/1001/ignore', {}, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_aikido_write_refused', retry: 'permanent', progress: 'refused' },
+    });
   });
 
   test('maps a token answer of the wrong shape to a bad answer', async () => {

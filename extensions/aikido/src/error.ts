@@ -12,6 +12,28 @@ export const errors = {
     description: 'The Aikido client may not run #{operation}.',
     fix: 'Give the REST API client the issues:read permission in Aikido.',
   },
+  error_aikido_write_refused: {
+    kind: 'denied',
+    description: 'The Aikido client may not write, so #{operation} was not done.',
+    fix: 'Give the REST API client the issues:write permission in Aikido, or set upstream = false on the mount.',
+  },
+  error_aikido_item_unknown: {
+    kind: 'invalid',
+    description: 'Item #{target} is not an Aikido issue group or a project of one.',
+    fix: 'Report it with the logged cause; only items the aikido feeder wrote can be closed in Aikido.',
+  },
+  error_aikido_group_changed: {
+    kind: 'conflict',
+    description:
+      'Aikido issue group #{group} has an issue first found after the person decided, so the group was left open.',
+    fix: 'Look at the group in Aikido, then ask again: the new issue was not part of the decision.',
+  },
+  error_aikido_group_too_large: {
+    kind: 'rejected',
+    description:
+      'Aikido issue group #{group} has more than #{limit} open issues, more than EDGAR reads before it ignores them.',
+    fix: 'Ignore the issues in Aikido.',
+  },
   error_aikido_rate_limited: {
     kind: 'rate_limited',
     description: 'Aikido rate limited #{operation} until #{reset}.',

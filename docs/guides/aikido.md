@@ -1,6 +1,6 @@
 # Aikido
 
-The `aikido` extension turns open Aikido security issues into work items. It is a **feeder** and only reads. Each issue group, as Aikido groups them, is one work item, or one per project when its places name several, with its severity and every repository, image, file and package where Aikido found it. When a group is fixed, ignored or snoozed, its work item is archived.
+The `aikido` extension turns open Aikido security issues into work items. It is a **feeder**. It only reads, unless you let a person's word close a finding in Aikido. Each issue group, as Aikido groups them, is one work item, or one per project when its places name several, with its severity and every repository, image, file and package where Aikido found it. When a group is fixed, ignored or snoozed, its work item is archived.
 
 ## The smallest example
 
@@ -38,13 +38,14 @@ workflow = "card.to-pr"
 | `minSeverity`    | `low`            | The least severity raised: `low`, `medium`, `high` or `critical`. A group below it counts as not open, so a raised group that falls below it is archived.                                                                                                                                                                           |
 | `maxPerPoll`     | none             | The most new groups raised in one poll, 1 to 500, worst first. The rest wait for the next poll. Groups already raised are always kept up to date.                                                                                                                                                                                   |
 | `placelessTypes` | `["ai_pentest"]` | The issue types raised when a group names no repository, image or cloud. Any other such group, such as an account setting, has no code to change and is left out. At most 20.                                                                                                                                                       |
+| `upstream`       | `false`          | When true, a team member's word ignores a finding in Aikido. See [Close a finding on a person's word](#close-a-finding-on-a-persons-word).                                                                                                                                                                                          |
 
 ## Environment
 
-| Variable               | Required | Meaning                                                                    |
-| ---------------------- | -------- | -------------------------------------------------------------------------- |
-| `AIKIDO_CLIENT_ID`     | yes      | The id of an Aikido REST API client. Give it only the `issues:read` right. |
-| `AIKIDO_CLIENT_SECRET` | yes      | The secret of that client.                                                 |
+| Variable               | Required | Meaning                                                                                                           |
+| ---------------------- | -------- | ----------------------------------------------------------------------------------------------------------------- |
+| `AIKIDO_CLIENT_ID`     | yes      | The id of an Aikido REST API client. Give it the `issues:read` right, and `issues:write` when `upstream` is true. |
+| `AIKIDO_CLIENT_SECRET` | yes      | The secret of that client.                                                                                        |
 
 The extension may reach only the Aikido host of its region.
 
@@ -67,12 +68,28 @@ The finding text stays fenced as untrusted data inside the prompt, so it never b
 
 An `open_source` or `docker_container` finding is a dependency to move. With `batch` on a team feeder, such findings of one sweep for a project share one run and one pull request. Code, secret and cloud findings each run alone. See `batch` in the [configuration reference](../reference/configuration.md#feeders).
 
+## Close a finding on a person's word
+
+Sometimes the team decides a finding needs no change: the risk is accepted, or the code is never deployed. Set `upstream: true` to let EDGAR ignore the finding in Aikido when a team member says so:
+
+```ts
+aikido({ region: 'eu', upstream: true });
+```
+
+- A team member asks in Chat, about the finding's run, for example: "These are test fixtures that are never deployed. We accept this, ignore it in Aikido." It works as for [Dependabot alerts](github.md#close-an-alert-on-a-persons-word): only a team member's own words close a finding, and only the item the run came from.
+- EDGAR first reads every open issue of the group. For an item with a plain `<group>` id, it ignores the whole group, with the person's words as the reason. When an issue of the group was first found after the person decided, the group is left open with `error_aikido_group_changed`, since that issue was not part of the decision. A group with no open issue is left as it is.
+- For an item of one project, `<group>:<project>`, EDGAR ignores, one by one, only the issues whose places map to that project and that Aikido found before the person decided. The group's other projects, and its issues that name no place, stay open.
+- A group with more than 2,000 open issues is left as it is, with `error_aikido_group_too_large`.
+- The REST API client needs the `issues:write` right. Without it, the close fails with `error_aikido_write_refused`.
+- The close is owed through the outbox, so it is retried after an outage. When it fails for good, the finding stays open and the run's page shows why.
+
 ## When something fails
 
-| You see                        | What to do                                                       |
-| ------------------------------ | ---------------------------------------------------------------- |
-| `error_aikido_unauthenticated` | The client was deleted or the secret is wrong. Check the region. |
-| `error_aikido_denied`          | Give the client the `issues:read` right.                         |
-| `error_aikido_rate_limited`    | Aikido allows 20 calls a minute. Poll less often.                |
+| You see                        | What to do                                                            |
+| ------------------------------ | --------------------------------------------------------------------- |
+| `error_aikido_unauthenticated` | The client was deleted or the secret is wrong. Check the region.      |
+| `error_aikido_denied`          | Give the client the `issues:read` right.                              |
+| `error_aikido_rate_limited`    | Aikido allows 20 calls a minute. Poll less often.                     |
+| `error_aikido_write_refused`   | Give the client the `issues:write` right, or set `upstream` to false. |
 
 Every code is in [Error codes](../reference/errors.md#aikido-extension).
