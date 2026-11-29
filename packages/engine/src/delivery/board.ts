@@ -69,7 +69,7 @@ function groupsOf(board: Board): readonly { readonly slot: string; readonly grou
 }
 
 /**
- * Owes the labels that say on a run's card who it waits on and which stage runs, as earlier versions labelled cards, in the transaction that moves the run; a group already owed with the same value owes nothing more, and a run with no card or no tracker, or that answers a question asked on a card another run works, owes nothing.
+ * Owes the labels that say on a run's card who it waits on and which stage runs, as earlier versions labelled cards, in the transaction that moves the run; a group already owed with the same value owes nothing more, and a run with no card or no tracker, that answers a question asked on a card another run works, or that is one part of a change whose planning run labels the card, owes nothing.
  * @param open The transaction that moves the run.
  * @param run The run.
  * @param board What the card should say.
@@ -86,7 +86,8 @@ export async function showBoard(
     .where('id', '=', run)
     .executeTakeFirst();
   const settings = RunTracker.safeParse(row?.settings);
-  if (row === undefined || row.ticket === null || row.trigger_key.startsWith('answer:')) return;
+  if (row === undefined || row.ticket === null) return;
+  if (row.trigger_key.startsWith('answer:') || row.trigger_key.startsWith('part:')) return;
   if (!settings.success || settings.data.tracker === 'none') return;
   const extension = settings.data.tracker;
   for (const { slot, group } of groupsOf(board)) {

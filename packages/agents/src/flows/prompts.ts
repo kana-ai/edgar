@@ -1,6 +1,7 @@
 import { fence, untrusted } from '@edgar/core';
 import type { z } from 'zod';
 import { cutAtWord } from './messages';
+import { siblingsOf } from './parts';
 import type { RoundFacts } from './review';
 import { advisoryText, failsOnBaseText } from './verify';
 import {
@@ -8,6 +9,7 @@ import {
   reaskReplyLimit,
   type Drafted,
   type Findings,
+  type Planned,
   type Reask,
   type Reviewable,
   type Reviewed,
@@ -129,8 +131,37 @@ function planned(state: z.infer<typeof Slotted>): string {
     `Plan: ${state.plan.summary}`,
     `Expected paths: ${state.plan.paths.join(', ')}`,
     `Tests to add: ${state.plan.tests.join('; ') || 'none'}`,
+    ...siblingLines(state),
   ];
   return fence(untrusted(lines.join('\n')), 'the triage and the plan');
+}
+
+/**
+ * Says which other repositories a change across repositories also changes, each in its own run and pull request, so this one changes only its own.
+ * @param state A planned state.
+ * @returns The line, or nothing for a change in one repository.
+ */
+function siblingLines(state: z.infer<typeof Planned>): string[] {
+  const others = siblingsOf(state);
+  return others.length === 0
+    ? []
+    : [
+        `This is one part of a change across repositories. The other parts change ${others.join(', ')}, each in its own run and pull request; change only this repository.`,
+      ];
+}
+
+/**
+ * Lists the workspace's other projects for the plan, so a change that also needs code in another repository names it as a part.
+ * @param state The triaged state.
+ * @returns The note and the list, or nothing when the workspace has one project.
+ */
+function neighbourLines(state: z.infer<typeof Triaged>): string[] {
+  const { neighbours } = state.project;
+  if (neighbours.length === 0) return [];
+  return [
+    `This workspace has other projects, each with its own repository:\n${neighbours.map((neighbour) => `- ${neighbour.project}: ${neighbour.repository}`).join('\n')}`,
+    'When the change cannot work without code in one of them too, add "parts": [{"project": string, "paths": [paths in that repository], "summary": string}] with at most 3 of those projects, and keep "paths" and "summary" for this repository. Each part gets its own run and pull request on this card, linked to this one. Leave "parts" out when this repository is enough.',
+  ];
 }
 
 /**
@@ -258,6 +289,7 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
     'Plan the change. The title is imperative, at most 72 characters, with no type prefix. riskReason says in one sentence why the risk is what it is. Set breaking to true only when people who use the project must change what they do, and then say in migration what they change.',
     voice,
     'Reply with one JSON object: {"title": string, "type": "bug-fix" | "improvement" | "security-fix" | "performance-fix", "paths": [repository paths], "tests": [tests to add], "risk": "low" | "medium" | "high", "riskReason": string, "summary": string, "breaking": boolean, "migration"?: string}. If the card should get no code change after all, reply {"decline": string} with the reason instead.',
+    ...neighbourLines(state),
     card(state),
     ...discussion(state),
     ...otherCards(

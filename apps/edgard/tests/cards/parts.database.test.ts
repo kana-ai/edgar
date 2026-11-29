@@ -1,0 +1,169 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+import type { RunInput } from '@edgar/agents';
+import { ProjectFile } from '@edgar/configuration';
+import { ok, runId, upstreamId, type RunId } from '@edgar/core';
+import { jsonb, transaction } from '@edgar/database';
+import { freshDatabase } from '@edgar/database/harness';
+import type { LocalContext } from '@edgar/engine';
+import { partsOf, startPartOf } from '../../src/cards/parts';
+import { seedProject, seedRun, seedStep } from '../handlers/seed';
+
+const fresh = await freshDatabase();
+
+afterAll(async () => {
+  await fresh.drop();
+});
+
+/**
+ * A workspace project on one repository.
+ * @param name The project.
+ * @returns The project.
+ */
+function projectNamed(name: string) {
+  return {
+    folder: `/w/projects/${name}`,
+    file: ProjectFile.parse({
+      project: { name },
+      repositories: [{ url: `https://github.com/octo/${name}.git` }],
+    }),
+  };
+}
+
+const workspace = [projectNamed('web'), projectNamed('api')];
+const web = await seedProject(fresh.database, 'web');
+const api = await seedProject(fresh.database, 'api');
+
+/**
+ * The input of the api part of a change the run planned.
+ * @param run The run that planned the change.
+ * @returns The part's input.
+ */
+function partInput(run: RunId): RunInput {
+  return {
+    trust: 'team',
+    item: {
+      upstreamId: upstreamId.parse('card-1'),
+      version: '1',
+      authorId: 'member-1',
+      title: 'Submit once',
+      body: '',
+      labels: [],
+      url: 'https://example.com/cards/1',
+      state: 'open',
+    },
+    riders: [],
+    base: null,
+    part: {
+      of: run,
+      reason: 'The button submits twice.',
+      plan: {
+        title: 'Submit once',
+        type: 'bug-fix',
+        paths: ['src/submit.ts'],
+        tests: [],
+        risk: 'low',
+        riskReason: 'One handler changes.',
+        summary: 'Accept one submit per request id.',
+      },
+      siblings: ['octo/web'],
+    },
+  };
+}
+
+/**
+ * Starts a part of the run's change in a project, in a step of the run.
+ * @param run The run.
+ * @param project The part's project.
+ * @returns What the port answered.
+ */
+async function start(run: RunId, project: string) {
+  return transaction(fresh.database, async (open) => {
+    const context: LocalContext = { runId: run, step: 'planned', transaction: open };
+    return ok(await startPartOf()(context, { project, input: partInput(run) }));
+  });
+}
+
+/**
+ * Stores the pull request a run's draft step opened.
+ * @param run The run.
+ * @param url The pull request's address.
+ * @returns Once stored.
+ */
+async function drafted(run: string, url: string): Promise<void> {
+  const step = await seedStep(fresh.database, run, { name: 'draft', seq: 30, stage: 9 });
+  await fresh.database
+    .updateTable('steps')
+    .set({ output: jsonb({ pull: { number: 3, url } }) })
+    .where('id', '=', step)
+    .execute();
+}
+
+describe('a change across repositories', () => {
+  test("starts the part's run once, in the part's project, on the same card and settings", async () => {
+    const run = runId.parse(
+      await seedRun(fresh.database, web, { ticket: 'card-1', title: 'Submit once' }),
+    );
+    await fresh.database
+      .updateTable('runs')
+      .set({ settings: jsonb({ tracker: 'linear', feed: 'cards' }) })
+      .where('id', '=', run)
+      .execute();
+    expect(await start(run, 'api')).toEqual(ok(ok(undefined)));
+    expect(await start(run, 'api')).toEqual(ok(ok(undefined)));
+    const parts = await fresh.database
+      .selectFrom('runs')
+      .select(['project_id', 'ticket', 'title', 'settings', 'workflow'])
+      .where('trigger_key', '=', `part:${run}:api`)
+      .execute();
+    expect(parts).toEqual([
+      {
+        project_id: api,
+        ticket: 'card-1',
+        title: 'Submit once',
+        settings: { tracker: 'linear', feed: 'cards' },
+        workflow: 'card.flow',
+      },
+    ]);
+    const input = await fresh.database
+      .selectFrom('runs')
+      .select('input')
+      .where('trigger_key', '=', `part:${run}:api`)
+      .executeTakeFirstOrThrow();
+    expect(input.input).toMatchObject({ part: { of: run, siblings: ['octo/web'] } });
+  });
+
+  test('refuses a part in a project the database does not hold, and starts nothing', async () => {
+    const run = runId.parse(await seedRun(fresh.database, web));
+    const started = await start(run, 'billing');
+    expect(started).toMatchObject({
+      ok: true,
+      value: { ok: false, error: { code: 'error_part_project_unknown' } },
+    });
+    const rows = await fresh.database
+      .selectFrom('runs')
+      .select('id')
+      .where('trigger_key', 'like', `part:${run}:%`)
+      .execute();
+    expect(rows).toEqual([]);
+  });
+
+  test("lists the other runs' pull requests by repository, for the planning run and for a part, never its own", async () => {
+    const run = runId.parse(await seedRun(fresh.database, web));
+    await start(run, 'api');
+    const part = await fresh.database
+      .selectFrom('runs')
+      .select('id')
+      .where('trigger_key', '=', `part:${run}:api`)
+      .executeTakeFirstOrThrow();
+    const read = partsOf(fresh.database, workspace);
+    expect(await read({ runId: run, step: 'ready' })).toEqual(ok([]));
+    await drafted(part.id, 'https://example.com/octo/api/pull/3');
+    await drafted(run, 'https://example.com/octo/web/pull/7');
+    expect(await read({ runId: run, step: 'ready' })).toEqual(
+      ok([{ repository: 'octo/api', url: 'https://example.com/octo/api/pull/3' }]),
+    );
+    expect(await read({ runId: runId.parse(part.id), step: 'ready' })).toEqual(
+      ok([{ repository: 'octo/web', url: 'https://example.com/octo/web/pull/7' }]),
+    );
+  });
+});

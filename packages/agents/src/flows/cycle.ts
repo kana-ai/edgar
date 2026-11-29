@@ -326,7 +326,7 @@ export async function opened(
 }
 
 /**
- * Updates the pull request's body with CI's outcome, once per head: the operation id comes from the run and the head, so a replay asks the forge for the write it already made, which the forge skips; a forge that cannot edit pull requests keeps the body it opened with.
+ * Updates the pull request's body with CI's outcome and the pull requests the other parts of a change across repositories opened by then, once per head: the operation id comes from the run and the head, so a replay asks the forge for the write it already made, which the forge skips; a forge that cannot edit pull requests keeps the body it opened with.
  * @param ports The ports.
  * @param context The step's context, for the run id.
  * @param forge The forge.
@@ -344,7 +344,9 @@ async function described(
   signal: AbortSignal,
 ): Promise<Result<void, CallFailure>> {
   if (forge.editBody === undefined) return ok(undefined);
-  const { body } = textOf(state, ports.limits.largeDiffLines, ci);
+  const pulls = await ports.parts(context);
+  if (!pulls.ok) return pulls;
+  const { body } = textOf(state, ports.limits.largeDiffLines, ci, pulls.value);
   return forge.editBody(
     {
       repository: state.project.repository,

@@ -52,6 +52,7 @@ import {
   projectOf,
   storedOf,
 } from './records';
+import { partsOf, startPartOf } from './parts';
 
 /** What the card.to-pr ports are built from, all of which the worker already holds: the database, the loaded workspace and its variables, the session settings, the forges by mount, the mounts whose feeder can close findings in their scanner, the git options and the logger. */
 export interface CardContext {
@@ -146,17 +147,15 @@ function toolPrepareOf(context: CardContext, slotService: Slots): Toolchain {
 }
 
 /**
- * Builds every outside effect of card.to-pr from the worker's real effects.
- * shortcut: the slot service is a second one beside the sessions' own, so a mirror can be fetched by both at once; git's lock fails one, and the slot step retries it.
+ * What every session unit a check runs in is given: where sessions and tools live, the workspace's scripts, the host's effects and facts, and the credential values the units keep out of their output.
  * @param context What the worker holds.
- * @returns The ports.
+ * @returns The units' settings.
  */
-export function cardPorts(context: CardContext): CardPorts {
-  const { database, workspace, settings } = context;
-  const git = gitPortFor(context.git);
+function unitsOf(context: CardContext) {
+  const { workspace, settings } = context;
   const { toolchains } = settings;
   let facts: Promise<HostFacts> | undefined;
-  const units = {
+  return {
     sessionRoot: settings.sessionRoot,
     searchPath: settings.searchPath,
     registryProxyUrl: context.registryProxyUrl,
@@ -168,6 +167,18 @@ export function cardPorts(context: CardContext): CardPorts {
     facts: () => (facts ??= readHostFacts()),
     logger: context.logger,
   };
+}
+
+/**
+ * Builds every outside effect of card.to-pr from the worker's real effects.
+ * shortcut: the slot service is a second one beside the sessions' own, so a mirror can be fetched by both at once; git's lock fails one, and the slot step retries it.
+ * @param context What the worker holds.
+ * @returns The ports.
+ */
+export function cardPorts(context: CardContext): CardPorts {
+  const { database, workspace, settings } = context;
+  const git = gitPortFor(context.git);
+  const units = unitsOf(context);
   const slotService = slots(
     { slots: settings.slotsRoot, mirrors: settings.mirrorsRoot },
     git,
@@ -191,6 +202,8 @@ export function cardPorts(context: CardContext): CardPorts {
     forges: context.forges,
     limits: limitsOf(workspace),
     others: othersOf(),
+    startPart: startPartOf(),
+    parts: partsOf(database, workspace.projects),
     pace: paceOf(),
     slot: slotOf(checkout),
     merge: mergeOf(checkout),

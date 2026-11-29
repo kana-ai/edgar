@@ -58,6 +58,7 @@ export {
 export type {
   CardPorts,
   MergeFacts,
+  PartPull,
   PullPace,
   RunLimits,
   SlotFacts,
