@@ -133,9 +133,9 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
             'the last plan',
           ),
         ]),
-    'Plan the change. The title is imperative, at most 72 characters, with no type prefix. riskReason says in one sentence why the risk is what it is.',
+    'Plan the change. The title is imperative, at most 72 characters, with no type prefix. riskReason says in one sentence why the risk is what it is. Set breaking to true only when people who use the project must change what they do, and then say in migration what they change.',
     voice,
-    'Reply with one JSON object: {"title": string, "type": "bug-fix" | "improvement" | "security-fix" | "performance-fix", "paths": [repository paths], "tests": [tests to add], "risk": "low" | "medium" | "high", "riskReason": string, "summary": string}. If the card should get no code change after all, reply {"decline": string} with the reason instead.',
+    'Reply with one JSON object: {"title": string, "type": "bug-fix" | "improvement" | "security-fix" | "performance-fix", "paths": [repository paths], "tests": [tests to add], "risk": "low" | "medium" | "high", "riskReason": string, "summary": string, "breaking": boolean, "migration"?: string}. If the card should get no code change after all, reply {"decline": string} with the reason instead.',
     card(state),
   ].join('\n\n');
 }

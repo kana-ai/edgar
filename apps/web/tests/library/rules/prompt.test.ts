@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { askedOf } from '#web/library/rules/prompt';
 
 const stuck = [
-  "I hit the same problem twice in a row. These checks did not pass: root-tests (failed). Should I try one more round, or stop? Answer in Edgar's web app.",
+  "My change failed the same way twice in a row. These checks did not pass: root-tests (failed). Should I try one more round, or stop? Answer in Edgar's web app.",
   '',
   'The last lines of root-tests:',
   '```',
@@ -23,7 +23,7 @@ describe('askedOf', () => {
       context: [
         {
           kind: 'prose',
-          text: 'I hit the same problem twice in a row. These checks did not pass: root-tests (failed).',
+          text: 'My change failed the same way twice in a row. These checks did not pass: root-tests (failed).',
         },
         {
           kind: 'code',
@@ -37,18 +37,19 @@ describe('askedOf', () => {
   });
 
   test("drops today's answer line and the one stored questions still carry", () => {
-    const asked = 'I hit the same problem twice in a row. Should I try one more round, or stop?';
+    const asked =
+      'My change failed the same way twice in a row. Should I try one more round, or stop?';
     expect([
       askedOf(`${asked} Reply on the card, or answer in Edgar's web app.`),
       askedOf(`${asked} Answer in Edgar's web app.`),
     ]).toEqual([
       {
         text: 'Should I try one more round, or stop?',
-        context: [{ kind: 'prose', text: 'I hit the same problem twice in a row.' }],
+        context: [{ kind: 'prose', text: 'My change failed the same way twice in a row.' }],
       },
       {
         text: 'Should I try one more round, or stop?',
-        context: [{ kind: 'prose', text: 'I hit the same problem twice in a row.' }],
+        context: [{ kind: 'prose', text: 'My change failed the same way twice in a row.' }],
       },
     ]);
   });

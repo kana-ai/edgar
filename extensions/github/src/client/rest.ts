@@ -47,7 +47,7 @@ export interface GithubCredential {
 export interface RestRequest {
   readonly fetch: Fetcher;
   readonly token: GithubCredential;
-  readonly method: 'GET' | 'POST' | 'PATCH' | 'PUT';
+  readonly method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   readonly path: string;
   readonly body?: unknown;
   readonly etag?: string | null | undefined;

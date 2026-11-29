@@ -16,7 +16,13 @@ describe('parsePlan', () => {
     expect(parsePlan(plan)).toEqual({ ok: true, value: plan });
   });
 
+  test('keeps whether the change breaks existing use and what a user does to move to it', () => {
+    const breaking = { ...plan, breaking: true, migration: 'Rename the submit option to send.' };
+    expect(parsePlan(breaking)).toEqual({ ok: true, value: breaking });
+  });
+
   test.each([
+    ['an empty migration', { ...plan, migration: '' }, 'migration'],
     ['an absolute path', { ...plan, paths: ['/srv/app.ts'] }, 'paths.0'],
     ['a parent segment', { ...plan, paths: ['src/../../x'] }, 'paths.0'],
     ['a path under .git', { ...plan, paths: ['.git/config'] }, 'paths.0'],

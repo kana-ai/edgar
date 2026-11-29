@@ -478,3 +478,30 @@ describe('a preset project with log investigations and releases', () => {
     });
   });
 });
+
+describe('a preset project with pull request labels', () => {
+  test('writes labels into each [[repositories]] entry of a project file that loads with the same values', () => {
+    const text = [
+      '[workspace]\nname = "team"\nextensions = ["github"]',
+      '[[projects]]\nname = "api"',
+      'repositories = ["https://github.com/example/api", "https://github.com/example/web"]',
+      'labels = ["agent-authored", "needs-review"]\n',
+    ].join('\n');
+    const preset = parsePresetFile('team.toml', text);
+    const project = (preset.ok ? workspaceFiles(preset.value) : []).find(
+      (generated) => generated.path === 'projects/api/edgar.toml',
+    );
+    const labels = ['agent-authored', 'needs-review'];
+    expect(
+      parseTomlFile('projects/api/edgar.toml', project?.content ?? '', ProjectFile),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        repositories: [
+          { url: 'https://github.com/example/api', labels },
+          { url: 'https://github.com/example/web', labels },
+        ],
+      },
+    });
+  });
+});

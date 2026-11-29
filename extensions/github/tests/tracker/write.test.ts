@@ -9,6 +9,22 @@ const operation = operationId('row-1', 1);
 
 const issue = '/repos/octocat/Hello-World/issues/566';
 
+/** A move to the review label that leaves an issue in testing or done and takes it on from working or waiting. */
+const review = JSON.stringify({
+  state: 'edgar: review',
+  ahead: ['edgar: testing', 'edgar: done'],
+  behind: ['edgar: working', 'edgar: waiting'],
+  stage: 'review',
+});
+
+/** A move to done, from every earlier stage. */
+const done = JSON.stringify({
+  state: 'edgar: done',
+  ahead: [],
+  behind: ['edgar: working', 'edgar: review', 'edgar: waiting', 'edgar: testing'],
+  stage: 'done',
+});
+
 /**
  * Builds a tracker over a fake fetcher.
  * @param answers The fetcher's answers.
@@ -89,6 +105,62 @@ describe('githubTracker.write', () => {
     const result = await tracker.write(owed('status', 'closed'), signal);
     expect(result).toEqual({ ok: true, value: { remoteId: 'octocat/Hello-World#566' } });
     expect(sent[0]).toMatchObject({ init: { method: 'PATCH' }, body: { state: 'closed' } });
+  });
+
+  test('moves an open issue to the label of its stage and takes off the label of an earlier stage', async () => {
+    const { tracker, sent } = trackerWith([
+      answer(200, { state: 'open', labels: [{ name: 'bug' }, { name: 'Edgar: Working' }] }),
+      answer(200, [{ name: 'bug' }, { name: 'Edgar: Working' }, { name: 'edgar: review' }]),
+      answer(200, [{ name: 'bug' }, { name: 'edgar: review' }]),
+    ]);
+    const result = await tracker.write(owed('status', review), signal);
+    expect(result).toEqual({ ok: true, value: { remoteId: 'octocat/Hello-World#566' } });
+    expect(sent.map((call) => [call.init.method, new URL(call.url).pathname])).toEqual([
+      ['GET', issue],
+      ['POST', `${issue}/labels`],
+      ['DELETE', `${issue}/labels/Edgar%3A%20Working`],
+    ]);
+    expect(sent[1]?.body).toEqual({ labels: ['edgar: review'] });
+  });
+
+  test('closes the issue as completed on done, after moving its label', async () => {
+    const { tracker, sent } = trackerWith([
+      answer(200, { state: 'open', labels: [{ name: 'edgar: testing' }] }),
+      answer(200, [{ name: 'edgar: testing' }, { name: 'edgar: done' }]),
+      answer(200, [{ name: 'edgar: done' }]),
+      answer(200, { number: 566, state: 'closed' }),
+    ]);
+    expect(await tracker.write(owed('status', done), signal)).toMatchObject({ ok: true });
+    expect(sent.map((call) => call.init.method)).toEqual(['GET', 'POST', 'DELETE', 'PATCH']);
+    expect(sent[3]?.body).toEqual({ state: 'closed', state_reason: 'completed' });
+  });
+
+  test.each([
+    ['a person closed', { state: 'closed', labels: [{ name: 'edgar: working' }] }],
+    [
+      'that already carries the label of a later stage',
+      { state: 'open', labels: [{ name: 'edgar: testing' }] },
+    ],
+    [
+      'that already carries its label alone',
+      { state: 'open', labels: [{ name: 'edgar: review' }] },
+    ],
+  ])('leaves an issue %s as it is', async (_case, now) => {
+    const { tracker, sent } = trackerWith([answer(200, now)]);
+    expect(await tracker.write(owed('status', review), signal)).toMatchObject({ ok: true });
+    expect(sent).toHaveLength(1);
+  });
+
+  test('stops at a refused label, before it takes any label off', async () => {
+    const { tracker, sent } = trackerWith([
+      answer(200, { state: 'open', labels: [{ name: 'edgar: working' }] }),
+      answer(422, { message: 'Validation Failed' }),
+    ]);
+    expect(await tracker.write(owed('status', review), signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_invalid' },
+    });
+    expect(sent).toHaveLength(2);
   });
 
   test('refuses a status other than open or closed, without calling GitHub', async () => {

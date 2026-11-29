@@ -226,6 +226,42 @@
     }
   },
   {
+    "name": "releases_list",
+    "description": "Read a project's release notes, newest release first: the cards each release shipped, breaking changes first.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "maxLength": 63,
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        },
+        "environment": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "cursor": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[0-9]+$"
+        },
+        "limit": {
+          "default": 10,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
     "name": "runs_retry",
     "description": "Start a new run that retries this one, from a stage.",
     "inputSchema": {

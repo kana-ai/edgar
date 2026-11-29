@@ -112,7 +112,7 @@ export function spawnProcess(
 }
 
 /** The most bytes Linux takes in one argument, its terminating zero included (MAX_ARG_STRLEN). */
-const argumentLimit = 131_072;
+export const argumentLimit = 131_072;
 
 /** The most bytes a command's arguments may take together: half of Linux's usual 2 MiB for arguments and environment, so the environment always fits. */
 const commandLimit = 1_048_576;
