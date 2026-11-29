@@ -91,6 +91,15 @@ const dialogOf = async (canvasElement: HTMLElement) => {
   return within(dialog);
 };
 
+/** Counts the boxes that scroll up and down around an element. */
+const scrollersAbove = (element: HTMLElement): number => {
+  let count = 0;
+  for (let box = element.parentElement; box !== null; box = box.parentElement) {
+    if (['auto', 'scroll'].includes(getComputedStyle(box).overflowY)) count += 1;
+  }
+  return count;
+};
+
 export const Light: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -101,6 +110,7 @@ export const Light: Story = {
       canvas.getByRole('button', { name: /^Nov 19, \$151\.20, Limit reached/ }),
     ).toBeVisible();
     await expect(canvas.getByText('1–20 of 214 runs')).toBeVisible();
+    await expect(scrollersAbove(canvas.getByText('1–20 of 214 runs'))).toBe(1);
     await expect(canvas.getByText('≈ still running, settles when the stage ends')).toBeVisible();
     await expect(canvas.getByRole('link', { name: 'web#13' })).toHaveAttribute(
       'href',

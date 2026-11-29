@@ -1,6 +1,5 @@
-import { useState } from 'react';
-import { Changes, ChecksList, LoadMore, Transcript } from '#ui/data-display/index';
-import { Tab, TabList, TabPanel, Tabs } from '#ui/navigation/index';
+import { Changes, ChecksList, Transcript } from '#ui/data-display/index';
+import { Tab, TabList, TabPanel, Tabs, usePaged } from '#ui/navigation/index';
 import { RunTimeline } from '#ui/timeline/index';
 import type { RunPage, RunTab } from './types';
 
@@ -33,9 +32,6 @@ const Quiet = ({ children }: { children: string }) => (
   <p className="m-0 px-2.5 py-2 text-body text-muted">{children}</p>
 );
 
-/** How many changed files the list shows at a time. */
-const FILE_PAGE = 20;
-
 /** The later pages of a transcript, read in the background after the first. */
 export type MoreTurns = { readonly busy: boolean };
 
@@ -45,10 +41,9 @@ type ChangesPanelProps = {
   onSelectFile: (path: string) => void;
 };
 
-/** The changed files, 20 at a time, and the diff of the selected one. */
+/** The changed files, a page at a time, and the diff of the selected one. */
 const ChangesPanel = ({ changes, selectedFile, onSelectFile }: ChangesPanelProps) => {
-  const [count, setCount] = useState(FILE_PAGE);
-  const shown = changes.files.slice(0, count);
+  const [shown, pager] = usePaged(changes.files, 'files', 'ps-0 pe-0', 'Pages of changed files');
   const file = selectedFile ?? shown[0]?.path ?? '';
   return (
     <>
@@ -59,14 +54,7 @@ const ChangesPanel = ({ changes, selectedFile, onSelectFile }: ChangesPanelProps
         lines={changes.lines[file] ?? []}
         note={changes.note}
       />
-      {changes.files.length > shown.length ? (
-        <LoadMore
-          note={`${shown.length} of ${changes.files.length} files`}
-          onLoad={() => {
-            setCount((current) => current + FILE_PAGE);
-          }}
-        />
-      ) : null}
+      {pager}
     </>
   );
 };
