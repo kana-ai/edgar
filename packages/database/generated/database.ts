@@ -107,6 +107,16 @@ export interface Cursors {
   version: Generated<number>;
 }
 
+export interface Decisions {
+  decided_at: Timestamp;
+  extension: string;
+  finding: string;
+  note: string;
+  reason: string;
+  run_id: string | null;
+  updated_at: Generated<Timestamp>;
+}
+
 export interface FeedItems {
   author_id: string;
   body: string;
@@ -408,6 +418,7 @@ export interface DB {
   credential_usage: CredentialUsage;
   credentials: Credentials;
   cursors: Cursors;
+  decisions: Decisions;
   feed_items: FeedItems;
   feeds: Feeds;
   leases: Leases;

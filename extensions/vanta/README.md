@@ -4,7 +4,7 @@ Turns failing Vanta tests into work items. It fills one slot, the **feeder**. It
 
 - A test that needs attention becomes an open work item, with its failing resources and its remediation text.
 - A test that passes again, or no longer applies, archives its work item.
-- With `upstream: true`, a team member's word deactivates the test's failing resources in Vanta.
+- With `upstream: true`, a team member's word deactivates the test's failing resources in Vanta. Each item names its findings, the test with each resource's name without its tag or digest, when every failing resource was read, so the next push of a decided image is deactivated again instead of starting a run.
 - With `internalPulls` as well, the pull requests a listed test fails on that were merged without an approval in an internal repository are deactivated in Vanta, and never filed.
 
 ## Token

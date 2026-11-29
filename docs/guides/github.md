@@ -136,7 +136,8 @@ github({ repos: ['acme/api'], feed: 'dependabot', upstream: true }, { id: 'githu
 - The dismissal is owed through the outbox in the same transaction as the answer, so it is retried after an outage and never lost. Before it dismisses, EDGAR reads the alert: one that is no longer open is left as it is, and one that changed after the person decided, such as one reopened since, is left open with `error_github_alert_changed`.
 - When the dismissal fails for good, the alert stays open, and the run's page shows why. An item from a mount without `upstream: true` is not closed, and the answer says so.
 - The token must also write Dependabot alerts: on a fine-grained token, the "Dependabot alerts" read and write permission; on a classic token, the `security_events` scope. A refusal is `error_github_denied`.
-- The [Aikido](aikido.md#close-a-finding-on-a-persons-word) and [Vanta](vanta.md#close-a-finding-on-a-persons-word) extensions close a finding the same way. Not yet built: dismissing a newer alert of a finding decided this way on a later sweep.
+- Once a close is delivered, EDGAR keeps the decision for this mount, by what the finding is: the alert's repository, advisory id and manifest, so a new alert for the same advisory in the same manifest is dismissed again. When a later sweep opens a newer record whose findings all have a kept decision, EDGAR owes the same close again, with the same words and reason, instead of starting a run. The poll's log lists such items as `renewed`. A record with any finding nobody decided starts a run as before.
+- The [Aikido](aikido.md#close-a-finding-on-a-persons-word) and [Vanta](vanta.md#close-a-finding-on-a-persons-word) extensions close a finding the same way.
 
 ## Mount it twice
 

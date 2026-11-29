@@ -133,6 +133,7 @@ describe('aikidoFeeder', () => {
       '- Acme/API package-lock.json lodash at 4.17.20 fixed in 4.17.21 CVE-2026-12345',
     );
     expect(first?.batch).toBe('dependencies');
+    expect(first?.findings).toEqual(['24']);
     expect(second).toMatchObject({ upstreamId: '31', title: 'high sast: SQL injection' });
     expect(second?.batch).toBeUndefined();
     expect(second?.body).toContain('- acme/api src/db.ts:42');

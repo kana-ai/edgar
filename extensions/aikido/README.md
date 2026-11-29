@@ -5,7 +5,7 @@ Turns open Aikido security issues into work items. It fills one slot, the **feed
 - Each issue group, as Aikido groups them, becomes one work item, or one per project when its places name several. Code, dependency, cloud and container findings are all included.
 - The item carries the worst severity of the group, its type, and every place Aikido found it: repository, image or cloud, file and line, package, installed and fixed versions, and CVE.
 - When a group is no longer open, because it was fixed, ignored or snoozed, its work item is archived.
-- With `upstream: true`, a team member's word ignores a finding in Aikido: the whole group for a group's item, or that project's issues for a project's item.
+- With `upstream: true`, a team member's word ignores a finding in Aikido: the whole group for a group's item, or that project's issues for a project's item. Each item names its own id as its finding, so a decided group that opens again is ignored again instead of starting a run.
 
 ## Token
 

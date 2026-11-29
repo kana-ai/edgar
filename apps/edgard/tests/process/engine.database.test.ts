@@ -438,7 +438,8 @@ describe('deliveryOf', () => {
     expect(await deliver(messageTo('nobody'), signal)).toMatchObject({ ok: false });
   });
 
-  test('hands a finding to close to the feeder of the mount it came from', async () => {
+  test('hands a finding to close to the feeder of the mount it came from, then keeps the decision about what it holds', async () => {
+    const finding = 'acme/api|GHSA-aaaa-bbbb-cccc|package.json';
     const asked: Silence[] = [];
     const feeder = {
       poll: async () => err(unpolled),
@@ -459,6 +460,7 @@ describe('deliveryOf', () => {
       note: 'We accept this.',
       reason: 'accepted',
       decidedAt: '2026-11-20T10:00:00.000Z',
+      findings: [finding],
     };
     const sent = await deliver(
       { ...messageTo(silenceSubscriber), payload },
@@ -466,6 +468,12 @@ describe('deliveryOf', () => {
     );
     expect(sent).toEqual(ok(undefined));
     expect(asked).toMatchObject([{ upstreamId: 'acme/api/dependabot/7', reason: 'accepted' }]);
+    const kept = await current()
+      .database.selectFrom('decisions')
+      .select(['finding', 'note'])
+      .where('extension', '=', 'alerts')
+      .execute();
+    expect(kept).toEqual([{ finding, note: payload.note }]);
   });
 });
 

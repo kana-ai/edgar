@@ -1192,3 +1192,87 @@ describe('pollFeed on an incident seen again after its quiet window', () => {
     expect(await keysOf(project)).toEqual([`cards:${kind}-1`, `cards:${kind}-2`]);
   });
 });
+
+describe('pollFeed on a newer record of a finding a person closed upstream', () => {
+  const finding = 'acme/api|GHSA-aaaa-bbbb-cccc|package.json';
+  const note = 'We accept this: the parser only reads our own files.';
+
+  /**
+   * Keeps a person's delivered decision about a finding on the cards mount.
+   * @param key The finding's stable key.
+   * @returns Once it is kept.
+   */
+  async function decided(key: string): Promise<void> {
+    await database()
+      .insertInto('decisions')
+      .values({
+        extension: 'cards',
+        finding: key,
+        note,
+        reason: 'accepted',
+        decided_at: new Date('2026-11-20T10:00:00Z'),
+        run_id: null,
+      })
+      .onConflict((conflict) => conflict.columns(['extension', 'finding']).doNothing())
+      .execute();
+  }
+
+  /**
+   * A fake feeder that may close findings.
+   * @param pages The pages it answers.
+   * @returns The feeder.
+   */
+  function closing(pages: readonly PollPage[]): Feeder {
+    return { ...feeder(pages.map((each) => ok(each))).feeder, silence: async () => ok(undefined) };
+  }
+
+  /**
+   * Reads the closes owed for an item.
+   * @param id The item's upstream id.
+   * @returns The dedupe keys and payloads.
+   */
+  async function closesOf(id: string) {
+    return database()
+      .selectFrom('outbox')
+      .select(['dedupe_key', 'payload', 'run_id'])
+      .where('subscriber', '=', 'silence')
+      .where(sql<boolean>`payload->>'upstreamId' = ${id}`)
+      .execute();
+  }
+
+  test('owes closing it again with the same words, instead of starting a run, when a decision covers every finding it holds', async () => {
+    const project = await oneFeed();
+    await decided(finding);
+    const id = `n-${crypto.randomUUID()}`;
+    const source = closing([page([card(id, { findings: [finding] })], 'p-1')]);
+    const tally = await pollFeed(database(), options(source));
+    expect(tally).toEqual(
+      ok({ feed: 'cards', pages: 1, stored: 1, started: 0, outcome: 'caught_up', renewed: [id] }),
+    );
+    expect(await keysOf(project)).toEqual([]);
+    const owed = await closesOf(id);
+    expect(owed).toHaveLength(1);
+    expect(owed).toMatchObject([
+      {
+        dedupe_key: `renew:cards:${id}:2099-01-01T00:00:00.000Z`,
+        payload: { mount: 'cards', upstreamId: id, note, reason: 'accepted' },
+        run_id: null,
+      },
+    ]);
+  });
+
+  test('starts a run as before when a finding it holds was never decided, or the mount cannot close findings', async () => {
+    const project = await oneFeed();
+    await decided(finding);
+    const partly = `n-${crypto.randomUUID()}`;
+    const unclosable = `n-${crypto.randomUUID()}`;
+    const findings = [finding, 'acme/api|GHSA-dddd-eeee-ffff|package.json'];
+    const first = closing([page([card(partly, { findings })], 'p-1')]);
+    await pollFeed(database(), options(first));
+    await due(project);
+    const second = feeder([ok(page([card(unclosable, { findings: [finding] })], 'p-2'))]);
+    await pollFeed(database(), options(second.feeder));
+    expect(await keysOf(project)).toEqual([`cards:${partly}`, `cards:${unclosable}`].toSorted());
+    expect([...(await closesOf(partly)), ...(await closesOf(unclosable))]).toEqual([]);
+  });
+});

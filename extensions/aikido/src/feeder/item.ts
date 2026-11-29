@@ -163,7 +163,7 @@ export function placedOf(issue: Issue, places: Placement['places']): Placed {
 }
 
 /**
- * Builds one open work item from issues of a group: its worst issue names it, its newest actionable change versions it, every place listed is fenced as data, and a dependency finding may share a change with others.
+ * Builds one open work item from issues of a group: its worst issue names it, its newest actionable change versions it, every place listed is fenced as data, a dependency finding may share a change with others, and its finding is its own id, which the group keeps when it opens again.
  * @param upstream The item's upstream id.
  * @param group The issue group id.
  * @param listed The issues, at least one, each with the place to name it by.
@@ -203,6 +203,7 @@ function itemOf(
     labels: ['security', worst.severity, worst.type, ...context.labels],
     url: `${context.app}/issues/${group}/detail`,
     state: 'open',
+    findings: [upstream],
     ...(dependencyTypes.has(worst.type) ? { batch: 'dependencies' } : {}),
   };
 }

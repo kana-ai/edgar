@@ -36,6 +36,7 @@ import {
   builtInWorkflows,
   deliverNotice,
   deliverSilence,
+  keepDecision,
   failureLog,
   notifierSubscriber,
   pollFeed,
@@ -263,7 +264,7 @@ async function prepare(
 }
 
 /**
- * Routes a claimed outbox message: a notice to the mounted notifier, which skips it when none is mounted, a finding to close to the feeder of its mount, and every other message to the built-in delivery.
+ * Routes a claimed outbox message: a notice to the mounted notifier, which skips it when none is mounted, a finding to close to the feeder of its mount, whose decision is then kept, and every other message to the built-in delivery.
  * @param database The worker's database, where a notice's thread is kept.
  * @param notifier The mounted notifier, if any.
  * @param web The web console's address, which a notice links its run's page under, when it is set.
@@ -277,11 +278,30 @@ export function deliveryOf(
   silencing: ReadonlyMap<string, Feeder> = new Map(),
 ): (message: OutboxMessage, signal: AbortSignal) => Promise<Result<OutboxSent, CallFailure>> {
   return (message, signal) => {
-    if (message.subscriber === silenceSubscriber) return deliverSilence(silencing, message, signal);
+    if (message.subscriber === silenceSubscriber)
+      return closeAndKeep(database, silencing, message, signal);
     return message.subscriber === notifierSubscriber
       ? deliverNotice(database, notifier, message, signal, (run) => runPage(web, run))
       : builtInDelivery(message);
   };
+}
+
+/**
+ * Closes an owed finding in its scanner, then keeps the person's decision for newer records of it; a decision that cannot be kept is tried again with the close, which then changes nothing in the scanner.
+ * @param database The worker's database.
+ * @param silencing The feeders that can close findings, by mount id.
+ * @param message The claimed outbox message.
+ * @param signal Cancels the call.
+ * @returns Nothing once closed and kept, or the failure.
+ */
+async function closeAndKeep(
+  database: Database,
+  silencing: ReadonlyMap<string, Feeder>,
+  message: OutboxMessage,
+  signal: AbortSignal,
+): Promise<Result<OutboxSent, CallFailure>> {
+  const closed = await deliverSilence(silencing, message, signal);
+  return closed.ok ? keepDecision(database, message) : closed;
 }
 
 /**

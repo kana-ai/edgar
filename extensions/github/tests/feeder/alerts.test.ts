@@ -113,6 +113,7 @@ describe('alertsFeeder', () => {
       author: { id: `dependabot:${repo}` },
       labels: ['dependabot', 'high', 'svc:hello-world'],
       batch: 'dependencies',
+      findings: [`${repo}|GHSA-rf4j-j272-fj86|path/to/requirements.txt`],
       url: `https://github.com/${repo}/security/dependabot/2`,
       state: 'open',
     });

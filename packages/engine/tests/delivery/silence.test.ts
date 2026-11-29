@@ -77,6 +77,22 @@ describe('deliverSilence', () => {
     ]);
   });
 
+  test('hands over a finding owed with the stable keys of what it holds, without them', async () => {
+    const asked: Silence[] = [];
+    const feeders = new Map([['github-alerts', silencing(asked)]]);
+    const findings = ['acme/api|GHSA-aaaa-bbbb-cccc|package.json'];
+    const sent = await deliverSilence(feeders, messageOf({ ...owed, findings }), signal);
+    expect(sent).toEqual({ ok: true, value: undefined });
+    expect(asked).toEqual([
+      {
+        upstreamId: upstreamId.parse('acme/api/dependabot/7'),
+        note: owed.note,
+        reason: 'accepted',
+        decidedAt: owed.decidedAt,
+      },
+    ]);
+  });
+
   test('passes on what the feeder refused, so the outbox retries or gives up as the failure says', async () => {
     const refusing: Feeder = {
       poll: async () => err(unreachable),

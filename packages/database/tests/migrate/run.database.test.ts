@@ -63,7 +63,7 @@ describe('the migrations', () => {
       again,
     }).toEqual({
       up: { ok: true, value: all },
-      built: 28,
+      built: 29,
       downs: all.map(() => true),
       emptied: [],
       again: { ok: true, value: all },

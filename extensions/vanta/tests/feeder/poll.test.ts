@@ -174,6 +174,23 @@ describe('vantaFeeder', () => {
     });
   });
 
+  test('names the findings of a test only when every resource failing it was read, each without its tag', async () => {
+    const at = { since, started: null, cursor: null };
+    const image = {
+      ...entityOf('registry.example.com/acme/api:1.2'),
+      responseType: 'Container image',
+    };
+    const { result: read } = await poll([page([vantaTest()]), page([image])], at);
+    const { result: more } = await poll([page([vantaTest()]), page([image], 'next-page')], at);
+    const { result: history } = await poll([page([vantaTest()])]);
+    if (!read.ok || !more.ok || !history.ok) throw new Error('a poll failed');
+    expect(read.value.items[0]?.findings).toEqual([
+      'aws-account-access-removed-on-termination|registry.example.com/acme/api',
+    ]);
+    expect(more.value.items[0]?.findings).toBeUndefined();
+    expect(history.value.items[0]?.findings).toBeUndefined();
+  });
+
   test('fences the remediation text and the failing resources as data in a later sweep', async () => {
     const { result, queries } = await poll([page([vantaTest()]), entities], {
       since,
@@ -188,6 +205,9 @@ describe('vantaFeeder', () => {
     expect(body.match(/<<<data-/g)).toHaveLength(4);
     expect(body).toContain('Remove all accounts listed from AWS.');
     expect(body).toContain('- account-123456789012 (AWS account)');
+    expect(result.value.items[0]?.findings).toEqual([
+      'aws-account-access-removed-on-termination|account-123456789012',
+    ]);
     expect(body).toContain(
       'Status NEEDS_ATTENTION, remediation OVERDUE, remediate by 2026-12-01T00:00:00.000Z.',
     );
