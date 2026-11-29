@@ -48,3 +48,21 @@ export const reservedPrefixes = ['edgar-', 'system-'] as const;
 export function reservedPrefix(name: string): string | undefined {
   return reservedPrefixes.find((prefix) => name.startsWith(prefix));
 }
+
+/** The model id each alias names. */
+const modelIds: ReadonlyMap<string, string> = new Map([
+  ['opus', 'claude-opus-5-5'],
+  ['sonnet', 'claude-sonnet-5-5'],
+  ['fable', 'claude-fable-5-2'],
+  ['haiku', 'claude-haiku-5-5'],
+]);
+
+/**
+ * Turns an agent's model alias into the model id the vendor's CLI sends, so the proxy's exact model check and the price lookup see the same name the call carries.
+ * shortcut: only the Anthropic aliases agents use today; move this to a model catalog beside the prices when another vendor needs aliases.
+ * @param alias The agent's model, an alias or already an id.
+ * @returns The model id.
+ */
+export function modelOf(alias: string): string {
+  return modelIds.get(alias) ?? alias;
+}
