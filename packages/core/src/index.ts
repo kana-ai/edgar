@@ -93,16 +93,18 @@ export {
   type PullRequest,
   type RepositoryName,
 } from './sources/forge';
-export type {
-  ChangeKind,
-  MergeRisk,
-  Notice,
-  NoticeCard,
-  NoticeDelivery,
-  NoticePerson,
-  NoticePull,
-  Notifier,
-  QuestionUpdate,
+export {
+  answerWhere,
+  type ChangeKind,
+  type MergeRisk,
+  type Notice,
+  type NoticeCard,
+  type NoticeContext,
+  type NoticeDelivery,
+  type NoticePerson,
+  type NoticePull,
+  type Notifier,
+  type QuestionUpdate,
 } from './sources/notifier';
 export type { FleetRelease, ReleasePlacement, ReleaseTarget, Releases } from './sources/releases';
 export { marker, operationId, type OwedWrite, type Slot, type Tracker } from './sources/tracker';

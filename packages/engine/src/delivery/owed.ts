@@ -10,7 +10,7 @@ import {
 } from '@edgar/core';
 import { jsonb, type DatabaseTransaction, type JsonValue } from '@edgar/database';
 import { sql } from 'kysely';
-import { backoffSeconds, defaultRetryPolicy } from '../budget/budget';
+import { backoffSeconds, deliveryRetryPolicy } from '../budget/budget';
 import { errors } from '../error';
 import { failureJson } from '../store/guard';
 import {
@@ -131,7 +131,7 @@ async function lapsedDead(open: DatabaseTransaction, release: string): Promise<r
     })
     .where('status', '=', 'sending')
     .where('lease_expires_at', '<', sql<Date>`now()`)
-    .where('attempts', '>=', defaultRetryPolicy.attempts)
+    .where('attempts', '>=', deliveryRetryPolicy.attempts)
     .returning(['id', 'run_id'])
     .execute();
   return dead.map((row) => ({
@@ -226,7 +226,7 @@ async function settle(
   write: OwedWrite,
   outcome: Result<void, CallFailure>,
 ): Promise<Result<Settlement, Problem>> {
-  const settlement = settlementOf(outcome, write.attempts, defaultRetryPolicy.attempts);
+  const settlement = settlementOf(outcome, write.attempts, deliveryRetryPolicy.attempts);
   const spent = settlement === 'dead' && !outcome.ok && outcome.error.retry === 'temporary';
   const failure = outcome.ok
     ? null
@@ -244,7 +244,7 @@ async function settle(
       lease_token_hash: null,
       lease_expires_at: null,
       last_failure: failure === null ? null : jsonb(failure),
-      ready_at: sql<Date>`now() + make_interval(secs => ${settlement === 'retrying' ? backoffSeconds(write.attempts, defaultRetryPolicy, Math.random) : 0})`,
+      ready_at: sql<Date>`now() + make_interval(secs => ${settlement === 'retrying' ? backoffSeconds(write.attempts, deliveryRetryPolicy, Math.random) : 0})`,
       updated_at: sql<Date>`now()`,
     })
     .where('id', '=', write.id)

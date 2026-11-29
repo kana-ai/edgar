@@ -24,6 +24,7 @@ import {
 } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
+import { pullTitle } from './body';
 import { raise } from './loop';
 import { pullLink, reviseQuestion, revisedText, type RevisedOutcome } from './messages';
 import { Plan } from './plan';
@@ -270,7 +271,9 @@ async function revised(
   if (question !== null) {
     const prompt = reviseQuestion(question);
     const count = state.talk.length + 1;
-    const asked = { waitStep: 'question', prompt, options: [], count };
+    const { repository } = state.project;
+    const pull = { repository, ...state.pull, title: pullTitle(state.plan) };
+    const asked = { waitStep: 'question', prompt, options: [], count, pulls: [pull] };
     await raise(ports, context, state.card.item, asked);
     return ok({ ...state, pending: question });
   }

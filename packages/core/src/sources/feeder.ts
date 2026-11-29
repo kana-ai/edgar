@@ -37,7 +37,7 @@ export function savedPosition<T>(schema: z.ZodType<T>, position: FeedPosition | 
 /** Whether an author is a member of the team or someone outside it, decided from a stable author id. */
 export type Trust = 'team' | 'outside';
 
-/** One item a feeder read: a card or an issue, with its text kept untrusted; `key` is the short id people know it by, such as ENG-412, when the tracker's own id is not one; `assignedToEdgar` is set when the tracker assigned it to Edgar's own account, and `batch` names the kind of finding it is, such as `dependencies`, when one change may fix it together with others of the same kind. `comments` are the card's newest comments, newest first, and `links` its attachment and linked-card links its body does not already hold; an item with neither carries none. */
+/** One item a feeder read: a card or an issue, with its text kept untrusted; `key` is the short id people know it by, such as ENG-412, when the tracker's own id is not one; `assignedToEdgar` is set when the tracker assigned it to Edgar's own account, `batch` names the kind of finding it is, such as `dependencies`, when one change may fix it together with others of the same kind; and a sighting, such as a log incident seen again, says when it was seen (`seenAt`, an ISO 8601 time), on which build (`seenCommit`, a full commit id) and in which environment, so intake can tell whether an earlier fix held; `fingerprint` names what stays the same across sightings of one problem, such as a log incident's kind, so a sighting under a new upstream id is still matched to the run that fixed it. `comments` are the card's newest comments, newest first, and `links` its attachment and linked-card links its body does not already hold; an item with neither carries none. */
 export interface FeedItem {
   readonly upstreamId: UpstreamId;
   readonly key?: string;
@@ -50,6 +50,10 @@ export interface FeedItem {
   readonly state: 'open' | 'closed' | 'merged';
   readonly assignedToEdgar?: boolean;
   readonly batch?: string;
+  readonly seenAt?: string;
+  readonly seenCommit?: string;
+  readonly environment?: string;
+  readonly fingerprint?: string;
   readonly comments?: readonly UntrustedText[];
   readonly links?: readonly string[];
 }

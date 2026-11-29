@@ -9,7 +9,7 @@ export { type Metric, Metrics, type MetricsProps } from './metrics';
 export { type Property, PropertyList, type PropertyListProps } from './property-list';
 export { ShowMore, type ShowMoreProps } from './show-more';
 export { type HistoryRun, RunHistory, type RunHistoryProps } from './run-history';
-export { ROW_BUTTON } from './rules';
+export { DASHED_RULE, ROW_BUTTON } from './rules';
 export { RunList, type RunListItem, type RunListProps } from './run-list';
 export {
   type ChipSize,
