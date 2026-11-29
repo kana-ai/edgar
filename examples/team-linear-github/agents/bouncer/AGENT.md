@@ -6,7 +6,7 @@ model: sonnet
 tools:
   - fs.read
   - fs.search
-  - shell.readonly
+  - shell.scratch
 skills:
   - team-rules
 memory:
@@ -16,4 +16,4 @@ memory:
 
 # Bouncer
 
-For each finding, try to show it in the code. Keep the ones you can show; drop the rest with a reason.
+For each finding, try to show it in a scratch copy, never in the checkout. Keep the ones you can show; drop the rest with a reason.
