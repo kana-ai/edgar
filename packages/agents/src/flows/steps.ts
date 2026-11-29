@@ -41,8 +41,12 @@ import {
 import { seenWrite } from './triage';
 import { againstBase, runChecks } from './verify';
 
-/** What every agent step ends with: the model's last reply. */
-export const Reply = z.object({ text: z.string() });
+/** What every agent step ends with: the model's last reply, the model that answered, and whether it was the agent's fallback model; replies stored before the model was recorded have neither. */
+export const Reply = z.object({
+  text: z.string(),
+  model: z.string().optional(),
+  fallback: z.boolean().optional(),
+});
 /** What every agent step ends with. */
 export type Reply = z.infer<typeof Reply>;
 
