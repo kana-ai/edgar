@@ -1,12 +1,4 @@
-import {
-  fromThrowing,
-  ok,
-  operationId,
-  problem,
-  type CallFailure,
-  type Problem,
-  type Result,
-} from '@edgar/core';
+import { ok, operationId, problem, type CallFailure, type Problem, type Result } from '@edgar/core';
 import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
@@ -45,7 +37,7 @@ import {
   type Refused,
   type Triaged,
 } from './state';
-import { carried, halted, moved, reread, type Reply } from './steps';
+import { carried, halted, moved, replyJson, reread, type Reply } from './steps';
 import { parseTriage, TriageAnswer } from './triage';
 
 /** How each answer a person may give reads, keyed by the value its wait parses. */
@@ -408,10 +400,7 @@ export async function triaged(
   const read = reread('triage', reply, TriageAnswer, stored.value);
   if (read.ok && read.value instanceof Jump) return ok(read.value);
   const { reask: _reask, ...seen } = stored.value;
-  const json = fromThrowing(
-    (): unknown => JSON.parse(reply.text),
-    () => undefined,
-  );
+  const json = replyJson(reply.text);
   const { decision, reason } = parseTriage(json.ok ? json.value : undefined);
   switch (decision) {
     case 'work':
