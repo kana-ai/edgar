@@ -381,7 +381,7 @@ add = ["open_pr"]
 
 Each entry reads the last whole window of a log source and files what the `investigator` agent finds on a tracker. Log text is untrusted.
 
-The same sources also reach the agents of a team run that name `logs.read`, such as the `analyst`. When such a session starts, EDGAR reads the last 24 hours of each source, warnings and errors only, within the same byte caps, and gives the lines in the session's first message, fenced as data, each with an evidence reference the agent cites. A run an outside author started never gets them, so their text cannot steer internal log lines into a public pull request. A project with no entry gives no lines, and a source that cannot be read is named with its error code.
+The same sources also reach the agents of a team run that name `logs.read`, such as the `analyst`, when the project's first repository sets `private = true`. A public repository's agents get no lines, so its public pull requests never show one. When such a session starts, EDGAR reads the last 24 hours of each source, warnings and errors only, within the same byte caps, and gives the lines in the session's first message, fenced as data, each with an evidence reference the agent cites. A run an outside author started never gets them, so their text cannot steer internal log lines into a public pull request. A project with no entry gives no lines, and a source that cannot be read is named with its error code.
 
 ```toml
 [[investigate]]

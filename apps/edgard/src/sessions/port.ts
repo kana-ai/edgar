@@ -763,7 +763,7 @@ async function toolsFor(
 }
 
 /**
- * Reads the project's logs for a new session whose agent names logs.read in a run whose mode allows it, and logs which sources it read, never their lines. An outside author's run never gets them, so its text cannot steer internal log lines into a public pull request; window.investigate reads its own window in its flow; a resumed session already holds them.
+ * Reads the project's logs for a new session whose agent names logs.read in a run whose mode allows it, and logs which sources it read, never their lines. An outside author's run never gets them, so its text cannot steer internal log lines into a public pull request, and a public repository has none to give; window.investigate reads its own window in its flow; a resumed session already holds them.
  * @param dependencies The project's log sources, the clock and the logger.
  * @param request The step's request.
  * @param access The run's mode and the session's tools.

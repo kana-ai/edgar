@@ -6,7 +6,7 @@ import {
   type RunMode,
   type SkillCatalog,
 } from '@edgar/agents';
-import type { Project, Workspace } from '@edgar/configuration';
+import { repositoryPrivate, type Project, type Workspace } from '@edgar/configuration';
 import {
   describeThrown,
   err,
@@ -84,19 +84,20 @@ export interface SessionContext {
   readonly logs: ReadonlyMap<string, LogSource>;
 }
 
-/** The part of a project that names its log sources: its name and its `[[investigate]]` entries. */
+/** The part of a project that names its log sources: its name, its repositories and its `[[investigate]]` entries. */
 type LoggedProject = {
   readonly file: {
     readonly project: { readonly name: string };
+    readonly repositories: readonly { readonly private: boolean }[];
     readonly investigate: readonly { readonly source: string; readonly tracker: string }[];
   };
 };
 
 /**
- * Lists a project's log sources: the mounts its `[[investigate]]` entries read that have a logs slot.
+ * Lists a project's log sources: the mounts its `[[investigate]]` entries read that have a logs slot, only when its repository is private, since a public repository's pull request must never show a log line.
  * @param projects The workspace's projects.
  * @param sources The built log sources, by mount id.
- * @returns A lookup by project name; a project with none, or not in the workspace, has none.
+ * @returns A lookup by project name; a public project, one with no source, or one not in the workspace has none.
  */
 export function projectLogs(
   projects: readonly LoggedProject[],
@@ -104,7 +105,7 @@ export function projectLogs(
 ): (project: string) => readonly ProjectLog[] {
   return (name) =>
     projects
-      .filter((project) => project.file.project.name === name)
+      .filter((project) => project.file.project.name === name && repositoryPrivate(project))
       .flatMap((project) =>
         project.file.investigate.flatMap((entry) => {
           const logs = sources.get(entry.source);
