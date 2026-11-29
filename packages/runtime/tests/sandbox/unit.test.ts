@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { sessionId } from '@edgar/core';
-import { sessionUnit, unitProperties, type UnitSpec } from '../../src/sandbox/unit';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { readOnlyPaths, sessionUnit, unitProperties, type UnitSpec } from '../../src/sandbox/unit';
 
 const id = sessionId.parse('0190f5e2-7c1a-7000-8000-000000000001');
 const everything = new Set(unitProperties);
@@ -62,6 +65,23 @@ describe('sessionUnit', () => {
     ]);
   });
 
+  test('asks the launcher to make each read-only path of the slot read-only, after the cache', () => {
+    const readOnly = ['/srv/slots/run-1/CLAUDE.md', '/srv/slots/run-1/certs'];
+    const unit = sessionUnit(
+      { ...reviewer, cache: '/srv/cache/projects/qa', readOnly },
+      everything,
+    );
+    expect(unit.ok ? unit.value.argv.slice(9, -3) : []).toEqual([
+      '--cache',
+      '/srv/cache/projects/qa',
+      '--read-only',
+      '/srv/slots/run-1/CLAUDE.md',
+      '--read-only',
+      '/srv/slots/run-1/certs',
+      '--',
+    ]);
+  });
+
   test('passes a shell script to the unit as written, though systemd expands ${...} in a command line', () => {
     const script = 'out=$c/${dir##*-}; echo $$';
     const unit = sessionUnit({ ...reviewer, command: ['/bin/sh', '-c', script] }, everything);
@@ -110,8 +130,42 @@ describe('sessionUnit', () => {
     { ...reviewer, limits: { ...reviewer.limits, memoryMaxBytes: 1.5 } },
     { ...reviewer, environment: { 'BAD NAME': 'x' } },
     { ...reviewer, environment: { TOKEN: 'one\nINJECTED=two' } },
+    { ...reviewer, readOnly: ['/srv/slots/run-10/CLAUDE.md'] },
+    { ...reviewer, readOnly: ['/srv/slots/run-1/my notes.md'] },
   ])('refuses a spec it cannot build safely (%#)', (spec) => {
     expect(sessionUnit(spec, everything)).toMatchObject({
+      ok: false,
+      error: { code: 'error_sandbox_invalid' },
+    });
+  });
+});
+
+describe('readOnlyPaths', () => {
+  test('lists the existing paths a protected glob matches, leaving out .git and symbolic links', async () => {
+    const slot = await mkdtemp(join(tmpdir(), 'edgar-slot-'));
+    await mkdir(join(slot, 'certs'));
+    await mkdir(join(slot, '.git'));
+    await Promise.all([
+      writeFile(join(slot, 'CLAUDE.md'), 'Rules.'),
+      writeFile(join(slot, 'certs', 'key.pem'), 'key'),
+      writeFile(join(slot, '.git', 'key.pem'), 'key'),
+      writeFile(join(slot, 'server.js'), 'serve();'),
+    ]);
+    await symlink(join(slot, 'server.js'), join(slot, 'link.pem'));
+    const found = readOnlyPaths(slot, ['CLAUDE.md', '**/*.pem', 'missing.md']);
+    await rm(slot, { recursive: true });
+    expect(found).toEqual({
+      ok: true,
+      value: [join(slot, 'CLAUDE.md'), join(slot, 'certs/key.pem')],
+    });
+  });
+
+  test('lists nothing for a project that protects nothing', () => {
+    expect(readOnlyPaths('/srv/slots/missing', [])).toEqual({ ok: true, value: [] });
+  });
+
+  test('refuses a slot it cannot read with error_sandbox_invalid', () => {
+    expect(readOnlyPaths(join(tmpdir(), 'edgar-no-such-slot'), ['CLAUDE.md'])).toMatchObject({
       ok: false,
       error: { code: 'error_sandbox_invalid' },
     });

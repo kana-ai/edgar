@@ -22,7 +22,7 @@ export interface CommitRequest {
   readonly merge?: string;
 }
 
-/** A pull request as the forge reports it; `mergeCommit` is the commit a merge put on the base branch, set only once the forge says it was merged; `mergeable` is whether it merges into its base, unknown while the forge works it out, and absent from a forge that does not say. */
+/** A pull request as the forge reports it; `mergeCommit` is the commit a merge put on the base branch, set only once the forge says it was merged; `mergeable` is whether it merges into its base, unknown while the forge works it out, and absent from a forge that does not say; `private` is whether the repository it goes into is private, absent from a forge that does not say. */
 export interface PullRequest {
   readonly number: number;
   readonly url: string;
@@ -32,6 +32,7 @@ export interface PullRequest {
   readonly state: 'open' | 'closed' | 'merged';
   readonly mergeCommit?: string;
   readonly mergeable?: 'mergeable' | 'conflicting' | 'unknown';
+  readonly private?: boolean;
 }
 
 /** What Edgar asks the forge to open: always a draft, from a branch Edgar pushed, into the base branch. */

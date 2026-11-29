@@ -57,7 +57,7 @@ import {
   type ProjectFacts,
 } from './state';
 import { carried, halted, moved, replyJson, Reply, reread } from './steps';
-import { parseTriage, TriageAnswer } from './triage';
+import { factName, parseTriage, TriageAnswer } from './triage';
 
 /** How each answer a person may give reads, keyed by the value its wait parses. */
 const answerLabels = {
@@ -152,7 +152,7 @@ async function ask<S extends z.infer<typeof Slotted>>(
 }
 
 /**
- * Decides after verify: a check whose program is missing tells the card and ends the run, since no code change can fix it; a verified change goes to review, unless no check ran at all, neither the project's nor a CI's, which parks on a person before any branch, as the CI stage would refuse it after; a refusal goes back to the implementer, unless it repeats the one before, which is no progress, or the run spent the attempts `max_attempts` allows; both park on a person.
+ * Decides after verify: a check whose program is missing tells the card and ends the run, since no code change can fix it; a verified change goes to review, unless no check ran at all, neither the project's nor a CI's, which parks on a person before any branch, as the CI stage would refuse it after; a refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows; both park on a person.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The verified or refused state.
@@ -193,7 +193,7 @@ export async function checked(
   }
   const last = slotted.failures.at(-1);
   const next = { ...slotted, failures: [...slotted.failures, refusal] };
-  const repeated = last?.code === refusal.code && last.message === refusal.message;
+  const repeated = last !== undefined && stalled(last, refusal);
   const spent = next.failures.length >= ports.limits.maxAttempts;
   if (!repeated && !spent) return ok(new Jump('implement', next));
   const prompt = blockedQuestion(
@@ -204,6 +204,22 @@ export async function checked(
   );
   const options = optionsOf(RetryOption.options);
   return ok(await ask(ports, context, next, { waitStep: 'blocked', prompt, options }));
+}
+
+/**
+ * Tells whether a refusal makes no progress on the one before it: the same code with the same sentence, or for work left undone, a list that did not shrink.
+ * @param last The refusal before.
+ * @param refusal The new refusal.
+ * @returns True when the implementer got no further.
+ */
+function stalled(
+  last: z.infer<typeof Refused>['refusal'],
+  refusal: z.infer<typeof Refused>['refusal'],
+): boolean {
+  if (last.code !== refusal.code) return false;
+  if (last.undone === undefined || refusal.undone === undefined)
+    return last.message === refusal.message;
+  return refusal.undone >= last.undone;
 }
 
 /**
@@ -412,7 +428,7 @@ export const Confirmed = Reply.extend({
 });
 
 /**
- * Checks the facts a "nothing" decline rests on before the run ends on it: each commit it cites must be in the project's repository and on its default branch, read through the forge. A decline that cites no commit, and every other decision, passes as it is. A temporary forge failure is returned, so the step is tried again; anything else that cannot be confirmed is listed.
+ * Checks the facts a "nothing" decline rests on before the run ends on it: each commit it cites must be in the project's repository and on its default branch, read through the forge, and any other fact it cites cannot be checked here, so it is listed. A decline that cites no fact, and every other decision, passes as it is. A temporary forge failure is returned, so the step is tried again; anything else that cannot be confirmed is listed.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply Triage's reply.
@@ -427,9 +443,12 @@ export async function confirmed(
 ): Promise<Result<z.infer<typeof Confirmed>, CallFailure>> {
   const json = replyJson(reply.text);
   const verdict = parseTriage(json.ok ? json.value : undefined);
+  if (verdict.decision !== 'nothing') return ok({ text: reply.text, unconfirmed: [] });
   const commits = verdict.facts.flatMap((fact) => (fact.kind === 'commit' ? [fact] : []));
-  if (verdict.decision !== 'nothing' || commits.length === 0)
-    return ok({ text: reply.text, unconfirmed: [] });
+  const unconfirmed = verdict.facts.flatMap((fact) =>
+    fact.kind === 'commit' ? [] : [`${factName(fact)} cannot be checked at triage`],
+  );
+  if (commits.length === 0) return ok({ text: reply.text, unconfirmed });
   const stored = await carried(ports, context, 'triage', Seen);
   if (!stored.ok) return stored;
   const { project } = stored.value;
@@ -438,7 +457,6 @@ export async function confirmed(
   const head = await forge.value.head(project.repository, project.defaultBranch, signal);
   if (!head.ok && head.error.retry === 'temporary') return head;
   const tip = head.ok ? head.value : undefined;
-  const unconfirmed: string[] = [];
   for (const fact of commits) {
     const short = fact.sha.slice(0, 12);
     const compare = forge.value.contains;
@@ -493,7 +511,7 @@ export async function triaged(
   if (read.ok && read.value instanceof Jump) return ok(read.value);
   const { reask: _reask, ...seen } = stored.value;
   const json = replyJson(reply.text);
-  const { decision, reason } = parseTriage(json.ok ? json.value : undefined);
+  const { decision, reason, facts } = parseTriage(json.ok ? json.value : undefined);
   const refuted = decision === 'nothing' && reply.unconfirmed.length > 0;
   const acted = refuted ? 'work' : decision;
   switch (acted) {
@@ -502,7 +520,7 @@ export async function triaged(
       const why = refuted
         ? `${reason}\n\nTriage declined the card as already done, but Edgar could not confirm it: ${reply.unconfirmed.join('; ')}. So the card is worked.`
         : reason;
-      return ok(new Jump(afterTriage(seen.project), { ...seen, reason: why, replan: null }));
+      return ok(new Jump(afterTriage(seen.project), { ...seen, reason: why, replan: null, facts }));
     }
     case 'nothing':
     case 'person': {

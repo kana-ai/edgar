@@ -50,6 +50,7 @@ The extension may reach only `api.linear.app`.
 - A feeder that sets `statuses` lets team runs move their issues through the team's columns: `working` when triage decides to work, `review` when the pull request is ready, `waiting` while a person is asked, `testing` after the merge, and `done` once the merged fix runs where the project deploys, which needs [`[releases]`](../reference/configuration.md#releases). See [`[[feeders]]`](../reference/configuration.md#feeders).
 - The feeder reads one page per poll and resumes from where it stopped.
 - An issue assigned to the user that owns `LINEAR_API_KEY` starts a team run, whoever wrote it. The feeder reads that user with each page, in the same request.
+- The feeder names whose request an issue is, for the message that its pull request is ready: whoever last assigned it to EDGAR's user, or, when EDGAR took it on a team member's request in a comment, that member; else its author. On an issue EDGAR filed from a chat, it is the person named in the issue's last line, `Asked in chat by <address>.`. It reads the newest 50 entries of the issue's history and the 50 comments it reads for context.
 - A status write reads the issue's state first, then moves it to the team's state with that name. It never moves an issue a person completed or canceled, and never moves an issue back from a later column of its feeder's `statuses`. A label write sets labels by name.
 - Every comment EDGAR writes carries a hidden marker, so a lost answer is read back, not posted twice.
 

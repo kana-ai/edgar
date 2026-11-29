@@ -441,6 +441,7 @@ function specOf(
     policy: guard.policy,
     slot: prepared.slot,
     project: prepared.project,
+    ...(prepared.protected.length === 0 ? {} : { protected: prepared.protected }),
     guardSocket: guard.socket,
     budget: { sessionCapMicroUsd: request.capMicroUsd, runCapMicroUsd: null },
     deadline: request.deadline,
