@@ -43,6 +43,20 @@ describe('pull', () => {
     expect(new URL(sent[0]?.url ?? '').pathname).toBe(`/repos/octo/example/pulls/${number}`);
   });
 
+  test('gives a merged pull request the commit it merged as, and an open or closed one none', async () => {
+    const merged = contextWith([await fixture('forge/pulls/merged')]).context;
+    const open = contextWith([await fixture('forge/pulls/open')]).context;
+    const closed = contextWith([await fixture('forge/pulls/closed')]).context;
+    expect(await pull(merged, 'octo/example', 45, signal)).toMatchObject({
+      ok: true,
+      value: { mergeCommit: '7638417db6d59f3c431d3e1f261cc637155684cd' },
+    });
+    for (const context of [open, closed]) {
+      const read = await pull(context, 'octo/example', 43, signal);
+      expect(read.ok && 'mergeCommit' in read.value).toBe(false);
+    }
+  });
+
   test('maps a missing pull request to a permanent not found', async () => {
     const { context } = contextWith([await fixture('errors/missing')]);
     expect(await pull(context, 'octo/example', 9, signal)).toMatchObject({

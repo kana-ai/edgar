@@ -1,0 +1,70 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4980",
+    "x-ratelimit-reset": "1795840320",
+    "x-ratelimit-resource": "core",
+    "x-github-api-version-selected": "2022-11-28"
+  },
+  "body": {
+    "url": "https://api.github.com/repos/octo/example/compare/6dcb09b5b57875f334f61aebed695e2e4193db5e...aa218f56b14c9653891f9e74264a383fa43fefbd",
+    "html_url": "https://github.com/octo/example/compare/6dcb09b5b57875f334f61aebed695e2e4193db5e...aa218f56b14c9653891f9e74264a383fa43fefbd",
+    "permalink_url": "https://github.com/octo/example/compare/octo:6dcb09b...octo:aa218f5",
+    "diff_url": "https://github.com/octo/example/compare/6dcb09b5b57875f334f61aebed695e2e4193db5e...aa218f56b14c9653891f9e74264a383fa43fefbd.diff",
+    "patch_url": "https://github.com/octo/example/compare/6dcb09b5b57875f334f61aebed695e2e4193db5e...aa218f56b14c9653891f9e74264a383fa43fefbd.patch",
+    "base_commit": {
+      "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+      "node_id": "C_kwDOAAAAAAAAAAAA",
+      "url": "https://api.github.com/repos/octo/example/commits/6dcb09b5b57875f334f61aebed695e2e4193db5e",
+      "html_url": "https://github.com/octo/example/commit/6dcb09b5b57875f334f61aebed695e2e4193db5e",
+      "commit": {
+        "message": "Fix the stylesheet",
+        "author": {
+          "name": "Example User",
+          "email": "user@example.com",
+          "date": "2026-11-20T10:00:00Z"
+        }
+      },
+      "parents": []
+    },
+    "merge_base_commit": {
+      "sha": "9fceb02d0ae598e95dc970b74767f19372d61af8",
+      "node_id": "C_kwDOAAAAAAAAAAAA",
+      "url": "https://api.github.com/repos/octo/example/commits/9fceb02d0ae598e95dc970b74767f19372d61af8",
+      "html_url": "https://github.com/octo/example/commit/9fceb02d0ae598e95dc970b74767f19372d61af8",
+      "commit": {
+        "message": "Fix the stylesheet",
+        "author": {
+          "name": "Example User",
+          "email": "user@example.com",
+          "date": "2026-11-20T10:00:00Z"
+        }
+      },
+      "parents": []
+    },
+    "status": "diverged",
+    "ahead_by": 1,
+    "behind_by": 4,
+    "total_commits": 1,
+    "commits": [
+      {
+        "sha": "aa218f56b14c9653891f9e74264a383fa43fefbd",
+        "node_id": "C_kwDOAAAAAAAAAAAA",
+        "url": "https://api.github.com/repos/octo/example/commits/aa218f56b14c9653891f9e74264a383fa43fefbd",
+        "html_url": "https://github.com/octo/example/commit/aa218f56b14c9653891f9e74264a383fa43fefbd",
+        "commit": {
+          "message": "Fix the stylesheet",
+          "author": {
+            "name": "Example User",
+            "email": "user@example.com",
+            "date": "2026-11-20T10:00:00Z"
+          }
+        },
+        "parents": []
+      }
+    ],
+    "files": []
+  }
+}

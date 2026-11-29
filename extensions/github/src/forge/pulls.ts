@@ -15,6 +15,7 @@ const Pull = z.object({
   state: z.enum(['open', 'closed']),
   draft: z.boolean().default(false),
   merged_at: z.iso.datetime().nullable(),
+  merge_commit_sha: Sha.nullable().default(null),
   head: z.object({ ref: z.string().max(255), sha: Sha }),
 });
 
@@ -27,7 +28,7 @@ const Ready = z.object({
 });
 
 /**
- * Maps GitHub's pull request to the port's; merged only when GitHub gives a merge time.
+ * Maps GitHub's pull request to the port's; merged only when GitHub gives a merge time, and only then with the commit it merged as, since GitHub also names a test merge for an open one.
  * @param pull The pull request as GitHub sends it.
  * @returns The pull request.
  */
@@ -39,6 +40,9 @@ function toPull(pull: z.output<typeof Pull>): PullRequest {
     headSha: pull.head.sha,
     draft: pull.draft,
     state: pull.merged_at === null ? pull.state : 'merged',
+    ...(pull.merged_at === null || pull.merge_commit_sha === null
+      ? {}
+      : { mergeCommit: pull.merge_commit_sha }),
   };
 }
 
