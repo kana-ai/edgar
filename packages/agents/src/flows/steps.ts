@@ -98,6 +98,23 @@ function reasonOf(issue: z.core.$ZodIssue): string {
   return `${bound} ${unit}${had}`;
 }
 
+/** A reply wrapped whole in one code fence, with an optional json tag. */
+const fencedReply = /^```(?:json)?[ \t]*\n([\s\S]*?)\n?```$/i;
+
+/**
+ * Parses an agent's reply as JSON, reading inside one code fence when the fence wraps the whole reply, as models often send it.
+ * @param text The reply.
+ * @returns The parsed value, or not JSON.
+ */
+export function replyJson(text: string): Result<unknown, string> {
+  const trimmed = text.trim();
+  const inner = fencedReply.exec(trimmed)?.[1] ?? trimmed;
+  return fromThrowing(
+    (): unknown => JSON.parse(inner),
+    () => 'not JSON',
+  );
+}
+
 /**
  * Parses an agent's reply as one JSON object of a shape. The first reply that does not match goes back to its agent step once, with each problem named in the state, which the step's prompt shows; a second stops the run with the first issue.
  * @param step The agent step the reply came from, which the jump goes back to.
@@ -113,10 +130,7 @@ export function reread<N extends string, S extends { readonly reask?: Reask | un
   state: S,
 ): Result<Read<T, S> | Jump<N, S>, Stop> {
   const { reask: last, ...rest } = state;
-  const json = fromThrowing(
-    (): unknown => JSON.parse(reply.text),
-    () => 'not JSON',
-  );
+  const json = replyJson(reply.text);
   const parsed = schema.safeParse(json.ok ? json.value : undefined, { reportInput: true });
   if (parsed.success) return ok({ value: parsed.data, state: rest });
   const issues = parsed.error.issues;
