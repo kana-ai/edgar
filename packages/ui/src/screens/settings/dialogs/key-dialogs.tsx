@@ -57,6 +57,7 @@ export const AddKeyDialog = ({ open, onOpenChange, onAdd }: AddKeyDialogProps) =
           <p className="m-0 text-meta font-medium text-ink">Provider</p>
           <Select
             label="Provider"
+            className="w-full"
             value={provider}
             options={PROVIDERS}
             onValueChange={(next) => {
@@ -70,6 +71,7 @@ export const AddKeyDialog = ({ open, onOpenChange, onAdd }: AddKeyDialogProps) =
           <p className="m-0 text-meta font-medium text-ink">Kind</p>
           <Select
             label="Kind"
+            className="w-full"
             value={kind}
             options={kindsFor(provider)}
             note={provider === 'openai' ? 'OpenAI takes API keys only.' : undefined}
