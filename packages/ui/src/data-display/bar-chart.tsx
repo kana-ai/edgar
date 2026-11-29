@@ -110,7 +110,7 @@ export const BarChart = ({
   height = 150,
   className,
 }: BarChartProps) => (
-  <figure className={cn('m-0 grid grid-cols-[44px_minmax(0,1fr)] gap-x-2', className)}>
+  <figure className={cn('relative m-0 grid grid-cols-[44px_minmax(0,1fr)] gap-x-2', className)}>
     <figcaption className="col-span-2 mb-2 flex justify-between gap-4 text-meta">
       <span className="font-medium text-text">{caption}</span>
       <Legend limit={limit !== undefined} />
@@ -186,17 +186,19 @@ export const BarChart = ({
       ))}
     </div>
     {onSelect === undefined ? (
-      <table className="sr-only">
-        <caption>{caption}</caption>
-        <tbody>
-          {bars.map((bar) => (
-            <tr key={bar.key}>
-              <th scope="row">{bar.label}</th>
-              <td>{describeValue(bar, format)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="sr-only">
+        <table>
+          <caption>{caption}</caption>
+          <tbody>
+            {bars.map((bar) => (
+              <tr key={bar.key}>
+                <th scope="row">{bar.label}</th>
+                <td>{describeValue(bar, format)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     ) : null}
   </figure>
 );
