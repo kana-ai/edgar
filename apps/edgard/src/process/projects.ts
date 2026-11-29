@@ -1,6 +1,7 @@
 import type { Project } from '@edgar/configuration';
 import { ok, type Result } from '@edgar/core';
 import { transaction, type Database, type DatabaseFailure } from '@edgar/database';
+import { sql } from 'kysely';
 import { createHash } from 'node:crypto';
 
 /** What a project sync changed: names upserted and names archived. */
@@ -19,7 +20,7 @@ export function projectDigest(project: Project): string {
 }
 
 /**
- * Makes the projects table match the workspace in one transaction: one active row per project name, its name, folder and digest kept current; a project no longer listed is archived, never deleted.
+ * Makes the projects table match the workspace in one transaction: one active row per project name, its name, folder and digest kept current; a project no longer listed is archived, never deleted. The archive time is the database's clock, the one `created_at` comes from, so a host clock behind it cannot break the row's check.
  * @param database The worker's database.
  * @param projects The workspace's projects.
  * @returns The names kept active and the names archived, or the database failure.
@@ -43,7 +44,7 @@ export async function syncProjects(
     const active = projects.map((project) => project.file.project.name);
     const stale = open
       .updateTable('projects')
-      .set({ archived_at: new Date() })
+      .set({ archived_at: sql<Date>`now()` })
       .where('archived_at', 'is', null);
     const archived = await (active.length === 0 ? stale : stale.where('slug', 'not in', active))
       .returning('slug')

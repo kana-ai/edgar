@@ -56,6 +56,7 @@ export interface HostEffects {
   readonly run: RunCommand;
   readonly capture: (
     argv: readonly string[],
+    input?: string,
   ) => Promise<{ readonly code: number; readonly output: string }>;
   readonly read: (
     argv: readonly string[],
@@ -254,8 +255,14 @@ function pipeProcess(
   return ok({ stdin, stdout: child.stdout, exited: child.exited, kill });
 }
 
+/** How long a launcher call, such as a unit's stop or a slot's removal, may run before it is killed. */
+const runMilliseconds = 2 * 60_000;
+
+/** How long a read, such as a tool install, a version read or a Go module fetch, may run before it is killed. */
+const readMilliseconds = 10 * 60_000;
+
 /**
- * Runs one host command, such as the launcher's stop, and resolves its exit code; a program that cannot start exits 127.
+ * Runs one host command, such as the launcher's stop, and resolves its exit code; a program that cannot start exits 127, and one killed after two minutes exits 137.
  * @param argv The command.
  * @returns The exit code.
  */
@@ -267,6 +274,8 @@ async function runCommand(argv: readonly string[]): Promise<number> {
         stdin: 'ignore',
         stdout: 'ignore',
         stderr: 'ignore',
+        timeout: runMilliseconds,
+        killSignal: 'SIGKILL',
       }).exited,
     () => 127,
   );
@@ -279,16 +288,18 @@ const capturedBytes = 64 * 1024;
 /**
  * Runs one host command, such as a check's unit, and keeps the end of its stdout and stderr together, in the order they arrive.
  * @param argv The command.
+ * @param input What it reads on stdin, nothing when not given.
  * @returns Its exit code, 127 when it could not start, and the last 64 KiB of its output.
  */
 async function captureCommand(
   argv: readonly string[],
+  input?: string,
 ): Promise<{ readonly code: number; readonly output: string }> {
   const ran = await fromPromise(
     async () => {
       const child = Bun.spawn([...argv], {
         env: systemEnvironment,
-        stdin: 'ignore',
+        stdin: input === undefined ? 'ignore' : new Blob([input]),
         stdout: 'pipe',
         stderr: 'pipe',
       });
@@ -308,10 +319,26 @@ async function captureCommand(
 }
 
 /**
- * Runs one host command and reads its output.
+ * Says why a read host command gave no output: killed at its time limit, or its exit code, with the end of what it wrote to stderr.
+ * @param ended How it ended: its exit code, whether it was killed at the limit, and the end of its stderr.
+ * @returns The reason.
+ */
+export function readFailure(ended: {
+  readonly code: number;
+  readonly killed: boolean;
+  readonly stderr: string;
+}): string {
+  const why = ended.killed
+    ? `it ran past ${readMilliseconds / 60_000} minutes and was killed`
+    : `it exited ${ended.code}`;
+  return ended.stderr === '' ? why : `${why}: ${ended.stderr}`;
+}
+
+/**
+ * Runs one host command and reads its output; a command still running after ten minutes is killed.
  * @param argv The command.
  * @param environment Its environment.
- * @returns The output of a command that exits 0, or why it did not, with the end of what it wrote to stderr.
+ * @returns The output of a command that exits 0, or why it did not.
  */
 async function readCommand(
   argv: readonly string[],
@@ -323,17 +350,19 @@ async function readCommand(
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'pipe',
+      timeout: readMilliseconds,
+      killSignal: 'SIGKILL',
     });
     const [output, stderr] = await Promise.all([
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
     ]);
-    return { output, stderr: stderr.trim().slice(-2000), code: await child.exited };
+    const code = await child.exited;
+    return { output, stderr: stderr.trim().slice(-2000), code, killed: child.killed };
   }, describeThrown);
   if (!ran.ok) return ran;
-  const { output, stderr, code } = ran.value;
-  if (code === 0) return ok(output);
-  return err(stderr === '' ? `it exited ${code}` : `it exited ${code}: ${stderr}`);
+  if (ran.value.code === 0 && !ran.value.killed) return ok(ran.value.output);
+  return err(readFailure(ran.value));
 }
 
 /** The real host effects: a private file write, the launcher spawned plain or piped, and host commands run or read. */

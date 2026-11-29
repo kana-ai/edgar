@@ -107,6 +107,7 @@ export const Light: Story = {
     const ticket = canvas.getByRole('link', { name: 'web#212' });
     await expect(ticket).toHaveAttribute('href', 'https://github.com/acme/web/issues/212');
     await expect(ticket).toHaveAttribute('target', '_blank');
+    await expect(canvas.getByText('revision 2')).toBeVisible();
     await userEvent.click(canvas.getByRole('button', { name: 'Page 2' }));
     await expect(args.onPageChange).toHaveBeenCalledWith(2);
     await userEvent.click(canvas.getByRole('button', { name: 'Next page' }));

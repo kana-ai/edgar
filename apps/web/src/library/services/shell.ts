@@ -8,14 +8,24 @@ export type Shell = {
   readonly viewer: boolean;
 };
 
-/** Who the sidebar's account button and menu name: the account, and its workspace role when edgard read it. */
-export type Account = { readonly name: string; readonly detail?: string | undefined };
+/** Who the sidebar's account button and menu name: the account, its workspace role when edgard read it, and where Sign out goes when IAP signed the person in. */
+export type Account = {
+  readonly name: string;
+  readonly detail?: string | undefined;
+  readonly signOut?: string | undefined;
+};
+
+/** The address that clears IAP's sign-in cookie for this app, so the next page asks the person to sign in again. */
+const iapSignOut = '/?gcp-iap-mode=CLEAR_LOGIN_COOKIE';
 
 /** The words each workspace role shows under the account in its menu. */
 const roleWords = { admin: 'Admin', operator: 'Operator', viewer: 'Viewer' } as const;
 
 /** A run the command menu found: what it opens, matches and shows. */
-export type RunHit = Pick<RunListItem, 'runId' | 'ticket' | 'ticketKey' | 'title'>;
+export type RunHit = Pick<
+  RunListItem,
+  'runId' | 'ticket' | 'ticketKey' | 'ticketUrl' | 'source' | 'revision' | 'title'
+>;
 
 /** The header IAP adds to each request with the person it signed in, as `accounts.google.com:<email>`. */
 const emailHeader = 'x-goog-authenticated-user-email';
@@ -47,15 +57,17 @@ export function signedInOf(incoming: Pick<Headers, 'get'>): string {
 }
 
 /**
- * Names the signed-in person at the foot of the sidebar on every page, with their workspace role for the account menu.
+ * Names the signed-in person at the foot of the sidebar on every page, with their workspace role for the account menu, and offers Sign out when IAP signed them in; without IAP there is no sign-in to end.
  * @param client The client for this request.
  * @param incoming The page request's headers.
- * @returns The account's email and role, or who the request names when edgard refuses.
+ * @returns The account's email and role, or who the request names when edgard refuses, and IAP's sign-out address.
  */
 export async function accountOf(client: Client, incoming: Pick<Headers, 'get'>): Promise<Account> {
   const account = await client.call('account', {});
-  if (!account.ok) return { name: signedInOf(incoming) };
-  return { name: account.value.email, detail: roleWords[account.value.role] };
+  const vouched = incoming.get(emailHeader);
+  const signOut = vouched === null || vouched === '' ? {} : { signOut: iapSignOut };
+  if (!account.ok) return { name: signedInOf(incoming), ...signOut };
+  return { name: account.value.email, detail: roleWords[account.value.role], ...signOut };
 }
 
 /**
@@ -83,8 +95,16 @@ export async function findRuns(client: Client, query: string): Promise<readonly 
 /**
  * Keeps what the command menu needs of a run.
  * @param run The run as edgard sent it.
- * @returns Its id, ticket, the card's short key when the run kept one, and title.
+ * @returns Its id, ticket, source and title, and the card's key, page and revision when it has them.
  */
-function hitOf({ runId, ticket, ticketKey, title }: RunHit): RunHit {
-  return { runId, ticket, ...(ticketKey === undefined ? {} : { ticketKey }), title };
+function hitOf({ runId, ticket, ticketKey, ticketUrl, source, revision, title }: RunHit): RunHit {
+  return {
+    runId,
+    ticket,
+    source,
+    title,
+    ...(ticketKey === undefined ? {} : { ticketKey }),
+    ...(ticketUrl === undefined ? {} : { ticketUrl }),
+    ...(revision === undefined ? {} : { revision }),
+  };
 }

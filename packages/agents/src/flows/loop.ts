@@ -57,7 +57,7 @@ import {
   type ProjectFacts,
 } from './state';
 import { carried, halted, moved, replyJson, Reply, reread } from './steps';
-import { parseTriage, TriageAnswer } from './triage';
+import { factName, parseTriage, TriageAnswer } from './triage';
 
 /** How each answer a person may give reads, keyed by the value its wait parses. */
 const answerLabels = {
@@ -73,11 +73,35 @@ const FixAnswer = z.union([
   z.strictObject({ refusal: z.string().min(1).max(1000) }),
 ]);
 
-/** The question a person wait shows: the wait, its text and its answers. */
+/** What the verifier must answer: a hold also names the question a person must answer and the answer it recommends, so a hold without them goes back to the verifier. */
+const VetReply = z.discriminatedUnion('verdict', [
+  Vetting.extend({ verdict: z.literal('ship') }),
+  Vetting.extend({
+    verdict: z.literal('hold'),
+    question: Vetting.shape.question.unwrap(),
+    recommendation: HoldOption,
+  }),
+]);
+
+/** The question a person wait shows: the wait, its text, its answers, and the answer Edgar recommends, which the text also says. */
 interface Question {
   readonly waitStep: 'blocked' | 'park' | 'hold' | 'ci-park' | 'catch-up-park';
   readonly prompt: string;
   readonly options: readonly QuestionOption[];
+  readonly recommendation?: keyof typeof answerLabels;
+}
+
+/**
+ * Says Edgar's recommended answer in a question, and keeps it beside the question, so the web app marks it.
+ * @param prompt The question.
+ * @param recommendation The answer Edgar recommends.
+ * @returns The question that says the recommendation, and the recommendation.
+ */
+function advised(
+  prompt: string,
+  recommendation: keyof typeof answerLabels,
+): Required<Pick<Question, 'prompt' | 'recommendation'>> {
+  return { prompt: recommended(prompt, answerLabels[recommendation]), recommendation };
 }
 
 /**
@@ -152,7 +176,7 @@ async function ask<S extends z.infer<typeof Slotted>>(
 }
 
 /**
- * Decides after verify: a check whose program is missing tells the card and ends the run, since no code change can fix it; a verified change goes to review, unless no check ran at all, neither the project's nor a CI's, which parks on a person before any branch, as the CI stage would refuse it after; a refusal goes back to the implementer, unless it repeats the one before, which is no progress, or the run spent the attempts `max_attempts` allows; both park on a person.
+ * Decides after verify: a check whose program is missing tells the card and ends the run, since no code change can fix it; a verified change goes to review, unless no check ran at all, neither the project's nor a CI's, which parks on a person before any branch, as the CI stage would refuse it after; a refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows; both park on a person.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The verified or refused state.
@@ -177,8 +201,8 @@ export async function checked(
       return ok(new Jump('review', state));
     const { proof: _proof, test: _test, verify: _verify, diff: _diff, ...slotted } = state;
     const options = optionsOf(RetryOption.options);
-    const prompt = uncheckedQuestion;
-    return ok(await ask(ports, context, slotted, { waitStep: 'blocked', prompt, options }));
+    const advice = advised(uncheckedQuestion, 'stop');
+    return ok(await ask(ports, context, slotted, { waitStep: 'blocked', options, ...advice }));
   }
   const { refusal, outputs, verify: _verify, ...slotted } = state;
   if (refusal.code === 'error_check_command_missing') {
@@ -193,17 +217,36 @@ export async function checked(
   }
   const last = slotted.failures.at(-1);
   const next = { ...slotted, failures: [...slotted.failures, refusal] };
-  const repeated = last?.code === refusal.code && last.message === refusal.message;
+  const repeated = last !== undefined && stalled(last, refusal);
   const spent = next.failures.length >= ports.limits.maxAttempts;
   if (!repeated && !spent) return ok(new Jump('implement', next));
+  const recommendation = repeated ? 'stop' : 'one_more_round';
   const prompt = blockedQuestion(
     refusal.message,
     outputs,
     repeated ? undefined : next.failures.length,
-    answerLabels[repeated ? 'stop' : 'one_more_round'],
+    answerLabels[recommendation],
   );
   const options = optionsOf(RetryOption.options);
-  return ok(await ask(ports, context, next, { waitStep: 'blocked', prompt, options }));
+  return ok(
+    await ask(ports, context, next, { waitStep: 'blocked', prompt, options, recommendation }),
+  );
+}
+
+/**
+ * Tells whether a refusal makes no progress on the one before it: the same code with the same sentence, or for work left undone, a list that did not shrink.
+ * @param last The refusal before.
+ * @param refusal The new refusal.
+ * @returns True when the implementer got no further.
+ */
+function stalled(
+  last: z.infer<typeof Refused>['refusal'],
+  refusal: z.infer<typeof Refused>['refusal'],
+): boolean {
+  if (last.code !== refusal.code) return false;
+  if (last.undone === undefined || refusal.undone === undefined)
+    return last.message === refusal.message;
+  return refusal.undone >= last.undone;
 }
 
 /**
@@ -224,14 +267,11 @@ export async function decided(
   const next = nextRound(state.rounds, limits, state.plan.paths);
   if (next.continue) return ok(state);
   if (next.stop.kind === 'clean') return ok(new Jump('vet', state));
-  const advice = answerLabels[parkRecommendation(next.stop, state.rounds)];
-  const prompt = recommended(
-    parkQuestion(next.stop, state.rounds.at(-1)?.upheld ?? []).question,
-    advice,
-  );
+  const question = parkQuestion(next.stop, state.rounds.at(-1)?.upheld ?? []).question;
+  const advice = advised(question, parkRecommendation(next.stop, state.rounds));
   const options = optionsOf(ParkOption.options);
   return ok(
-    new Jump('park', await ask(ports, context, state, { waitStep: 'park', prompt, options })),
+    new Jump('park', await ask(ports, context, state, { waitStep: 'park', options, ...advice })),
   );
 }
 
@@ -259,9 +299,9 @@ export async function fixed(
   if (read.value instanceof Jump) return ok(read.value);
   const { value: said, state } = read.value;
   if ('refusal' in said) {
-    const prompt = refusedQuestion(said.refusal);
+    const advice = advised(refusedQuestion(said.refusal), 'stop');
     const options = optionsOf(ParkOption.options);
-    const parked = await ask(ports, context, state, { waitStep: 'park', prompt, options });
+    const parked = await ask(ports, context, state, { waitStep: 'park', options, ...advice });
     return ok(new Jump('park', parked));
   }
   const { verify: _verify, ...proved } = state;
@@ -341,7 +381,7 @@ export async function unblocked(
 }
 
 /**
- * Reads the verifier's reply: ship goes on to the evidence and the branch with what no check proved; hold, a change to a protected path, or a project whose approvals ask a person before the branch or the pull request, owes one plain question and parks on a person before any branch.
+ * Reads the verifier's reply: ship goes on to the evidence and the branch with what no check proved; hold, a change to a protected path, or a project whose approvals ask a person before the branch or the pull request, owes one plain question with the answer Edgar recommends and parks on a person before any branch: a hold says the verifier's own question and recommendation, and the others recommend ship, since the verifier cleared the change.
  * shortcut: `push_branch` and `open_pr` share this one wait before the branch, so nothing reaches the forge unapproved; split them once a project needs the branch pushed before a person approves the pull request.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
@@ -361,7 +401,7 @@ export async function vetted(
 > {
   const stored = await carried(ports, context, 'vet', Reviewed);
   if (!stored.ok) return stored;
-  const read = reread('vet', reply, Vetting, stored.value);
+  const read = reread('vet', reply, VetReply, stored.value);
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: vetting, state } = read.value;
@@ -370,16 +410,16 @@ export async function vetted(
   const approval = next.project.approvals.length > 0;
   if (vetting.verdict === 'ship' && touched.length === 0 && !approval)
     return ok(new Jump('evidence', next));
-  const prompt =
-    vetting.verdict === 'ship' && touched.length === 0
-      ? approvalQuestion
-      : holdQuestion(
-          touched.length === 0
-            ? vetting.riskReason
-            : problem(errors, 'error_protected_path', { paths: touched.join(', ') }).message,
-        );
+  const reason =
+    touched.length === 0
+      ? vetting.riskReason
+      : problem(errors, 'error_protected_path', { paths: touched.join(', ') }).message;
+  const advice =
+    vetting.verdict === 'hold'
+      ? advised(holdQuestion(reason, vetting.question), vetting.recommendation)
+      : advised(touched.length === 0 ? approvalQuestion : holdQuestion(reason), 'ship');
   const options = optionsOf(HoldOption.options);
-  return ok(await ask(ports, context, next, { waitStep: 'hold', prompt, options }));
+  return ok(await ask(ports, context, next, { waitStep: 'hold', options, ...advice }));
 }
 
 /**
@@ -412,7 +452,7 @@ export const Confirmed = Reply.extend({
 });
 
 /**
- * Checks the facts a "nothing" decline rests on before the run ends on it: each commit it cites must be in the project's repository and on its default branch, read through the forge. A decline that cites no commit, and every other decision, passes as it is. A temporary forge failure is returned, so the step is tried again; anything else that cannot be confirmed is listed.
+ * Checks the facts a "nothing" decline rests on before the run ends on it: each commit it cites must be in the project's repository and on its default branch, read through the forge, and any other fact it cites cannot be checked here, so it is listed. A decline that cites no fact, and every other decision, passes as it is. A temporary forge failure is returned, so the step is tried again; anything else that cannot be confirmed is listed.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply Triage's reply.
@@ -427,9 +467,12 @@ export async function confirmed(
 ): Promise<Result<z.infer<typeof Confirmed>, CallFailure>> {
   const json = replyJson(reply.text);
   const verdict = parseTriage(json.ok ? json.value : undefined);
+  if (verdict.decision !== 'nothing') return ok({ text: reply.text, unconfirmed: [] });
   const commits = verdict.facts.flatMap((fact) => (fact.kind === 'commit' ? [fact] : []));
-  if (verdict.decision !== 'nothing' || commits.length === 0)
-    return ok({ text: reply.text, unconfirmed: [] });
+  const unconfirmed = verdict.facts.flatMap((fact) =>
+    fact.kind === 'commit' ? [] : [`${factName(fact)} cannot be checked at triage`],
+  );
+  if (commits.length === 0) return ok({ text: reply.text, unconfirmed });
   const stored = await carried(ports, context, 'triage', Seen);
   if (!stored.ok) return stored;
   const { project } = stored.value;
@@ -438,7 +481,6 @@ export async function confirmed(
   const head = await forge.value.head(project.repository, project.defaultBranch, signal);
   if (!head.ok && head.error.retry === 'temporary') return head;
   const tip = head.ok ? head.value : undefined;
-  const unconfirmed: string[] = [];
   for (const fact of commits) {
     const short = fact.sha.slice(0, 12);
     const compare = forge.value.contains;
@@ -493,7 +535,7 @@ export async function triaged(
   if (read.ok && read.value instanceof Jump) return ok(read.value);
   const { reask: _reask, ...seen } = stored.value;
   const json = replyJson(reply.text);
-  const { decision, reason } = parseTriage(json.ok ? json.value : undefined);
+  const { decision, reason, facts } = parseTriage(json.ok ? json.value : undefined);
   const refuted = decision === 'nothing' && reply.unconfirmed.length > 0;
   const acted = refuted ? 'work' : decision;
   switch (acted) {
@@ -502,7 +544,7 @@ export async function triaged(
       const why = refuted
         ? `${reason}\n\nTriage declined the card as already done, but Edgar could not confirm it: ${reply.unconfirmed.join('; ')}. So the card is worked.`
         : reason;
-      return ok(new Jump(afterTriage(seen.project), { ...seen, reason: why, replan: null }));
+      return ok(new Jump(afterTriage(seen.project), { ...seen, reason: why, replan: null, facts }));
     }
     case 'nothing':
     case 'person': {

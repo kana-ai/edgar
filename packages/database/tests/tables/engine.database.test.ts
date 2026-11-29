@@ -228,6 +228,19 @@ describe('the engine tables', () => {
     expect(result).toMatchObject({ ok: true, value: { rows: [{ done: 1 }] } });
   });
 
+  test('index step_events in the order the events feed pages through them', async () => {
+    const indexes = await sql<{ definition: string }>`
+      SELECT indexdef AS definition FROM pg_indexes WHERE indexname = 'step_events_order_index'`.execute(
+      database,
+    );
+    expect(indexes.rows).toEqual([
+      {
+        definition:
+          'CREATE INDEX step_events_order_index ON public.step_events USING btree (at, run_id, n)',
+      },
+    ]);
+  });
+
   test('keep step_events append-only for the owner, by trigger', async () => {
     await runStatement(database, event(1000, 'run_created'));
     expect({

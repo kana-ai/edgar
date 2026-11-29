@@ -318,6 +318,13 @@ describe('the checks port', () => {
     expect(recorded.files.map((file) => file.path)).toEqual(['src/fix.ts', 'tests/fix.test.ts']);
   });
 
+  test('tells a check which paths the change touched, one per line', async () => {
+    const { context, asked } = contextWith();
+    await checksOf(context)(slot)(check, signal);
+    const [, text] = [...asked.files][0] ?? ['', ''];
+    expect(text).toContain('EDGAR_CHANGED_PATHS="src/fix.ts\ntests/fix.test.ts"');
+  });
+
   test('runs no check when the changes could not be recorded', async () => {
     const failed = problem(runtimeErrors, 'error_git_failed', { operation: 'diff', target: '.' });
     const { context, asked } = contextWith({ diff: err(failed) });
@@ -352,6 +359,8 @@ describe('the base check port', () => {
     expect(asked.log).toContain(`create octo/web ${base}`);
     expect(asked.log.find((line) => line.startsWith('run '))).toContain(` rw ${copy} `);
     expect(await Bun.file(join(copy, 'tests', 'fix.test.ts')).exists()).toBe(false);
+    const [, text] = [...asked.files][0] ?? ['', ''];
+    expect(text).not.toContain('EDGAR_CHANGED_PATHS');
   });
 });
 

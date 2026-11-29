@@ -359,7 +359,10 @@ describe('the checks a project declares', () => {
       },
       record: () => undefined,
       askTimeoutMilliseconds: 1_000,
-      checks: { folder: '/srv/slots/run-1', commands: [check] },
+      checks: {
+        folder: '/srv/slots/run-1',
+        commands: [{ run: check }, { run: 'npm ci && npm test', cwd: 'web' }],
+      },
     };
   }
 
@@ -374,6 +377,39 @@ describe('the checks a project declares', () => {
       });
       expect(answer).toMatchObject({ decision: 'allow', clearedBy: 'policy' });
       expect(asked).toEqual([]);
+    },
+  );
+
+  test.each([
+    'npm ci && npm test',
+    'cd web && npm ci && npm test',
+    "cd 'web' && npm ci && npm test",
+    'cd /srv/slots/run-1/web && npm ci && npm test',
+  ])(
+    'allows %p, the check that runs in its own folder, without asking the judge',
+    async (command) => {
+      const asked: string[] = [];
+      const answer = await judge(declaring(asked), {
+        callId: 'c-1',
+        tool: 'shell',
+        input: { command },
+      });
+      expect(answer).toMatchObject({ decision: 'allow', clearedBy: 'policy' });
+      expect(asked).toEqual([]);
+    },
+  );
+
+  test.each(['cd api && npm ci && npm test', 'cd /srv/slots/run-1/api && npm ci && npm test'])(
+    'sends %p to the judge, as it runs the check from another folder',
+    async (command) => {
+      const asked: string[] = [];
+      const answer = await judge(declaring(asked), {
+        callId: 'c-1',
+        tool: 'shell',
+        input: { command },
+      });
+      expect(answer).toMatchObject({ decision: 'deny', clearedBy: 'reviewer' });
+      expect(asked).toEqual([command]);
     },
   );
 
