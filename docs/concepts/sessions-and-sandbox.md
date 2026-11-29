@@ -14,7 +14,7 @@ Sessions need Linux with systemd. Without the six session variables (see [Enviro
 | **Guard**       | Checks every tool call before it runs, over a socket that only that session can reach.                                                         |
 | **Model proxy** | A server on loopback that forwards model calls to the provider with the real key, and meters the spend.                                        |
 
-The launcher, its systemd slice and its sudoers lines are in `packages/runtime/host/`, with the stack helper `edgar-stack-run`, which runs a project's dev stack for a run with Docker Compose (see [`[stack]`](../reference/configuration.md#stack)). Sessions and checks never reach Docker; only `edgard` calls the helper, and the stack's services reach them on loopback. The launcher also removes a finished run's slot (`edgar-session-run remove <run-id>`), since the files an agent user wrote there belong to that user and `edgard` cannot delete them itself.
+The launcher, its systemd slice and its sudoers lines are in `packages/runtime/host/`, with the stack helper `edgar-stack-run`, which runs a project's dev stack for a run with Docker Compose on rootless Docker, as a dedicated stack user and never as root (see [`[stack]`](../reference/configuration.md#stack)). Sessions and checks never reach Docker; only `edgard` calls the helper, and the stack's services reach them on loopback. The launcher also removes a finished run's slot (`edgar-session-run remove <run-id>`), since the files an agent user wrote there belong to that user and `edgard` cannot delete them itself.
 
 ## What the sandbox enforces
 

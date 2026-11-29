@@ -55,10 +55,10 @@ function stacked(name: string, stack: object): Project {
   return { folder: `/w/projects/${name}`, file };
 }
 
-/** What the fake host saw: each helper call as its verb, project and slot, each check as its command and the API_URL its unit got, and every file written. */
+/** What the fake host saw: each helper call as its verb, project and slot, each check as its command and the API_URL its unit got, and what each helper verb read on stdin. */
 interface Host {
   readonly log: string[];
-  readonly files: Map<string, string>;
+  readonly inputs: Map<string, string>;
   readonly effects: ChecksContext['effects'];
 }
 
@@ -69,23 +69,23 @@ interface Host {
  */
 function hostOf(answers: Readonly<Partial<Record<string, readonly number[]>>> = {}): Host {
   const log: string[] = [];
-  const files = new Map<string, string>();
+  const inputs = new Map<string, string>();
   const asked = new Map<string, number>();
   let unitFile = '';
   const effects: ChecksContext['effects'] = {
-    write: (path, text) => {
-      files.set(path, text);
-      if (!path.includes('/stack-')) unitFile = text;
+    write: (_path, text) => {
+      unitFile = text;
       return ok(undefined);
     },
     run: async () => 0,
-    capture: async (argv) => {
-      if (argv[2] !== stackHelper) {
+    capture: async (argv, input) => {
+      if (argv[4] !== stackHelper) {
         const url = /^API_URL="([^"]*)"$/m.exec(unitFile)?.[1] ?? 'none';
         log.push(`check ${argv.at(-1) ?? ''} API_URL=${url}`);
         return { code: 0, output: '' };
       }
-      const [verb = '', project = '', slot = ''] = argv.slice(3);
+      const [verb = '', project = '', slot = ''] = argv.slice(5);
+      inputs.set(verb, input ?? '');
       const count = asked.get(verb) ?? 0;
       asked.set(verb, count + 1);
       const codes = answers[verb] ?? [0];
@@ -93,7 +93,7 @@ function hostOf(answers: Readonly<Partial<Record<string, readonly number[]>>> = 
       return { code: codes[Math.min(count, codes.length - 1)] ?? 0, output: `${verb} said no\n` };
     },
   };
-  return { log, files, effects };
+  return { log, inputs, effects };
 }
 
 /**
@@ -107,7 +107,6 @@ function stacksOf(projects: readonly Project[], host: Host, room: HostRoom = ple
   const built = stackEnvironments(projects, {
     database: fresh.database,
     effects: host.effects,
-    sessionRoot: '/srv/sessions',
     room: async () => room,
     pauseMilliseconds: 10,
     logger: quiet,
@@ -156,9 +155,7 @@ describe('a stack slot environment', () => {
       STACK: 'acme-1',
     });
     expect(host.log).toEqual(['up shop 1', 'health shop 1', 'health shop 1', 'health shop 1']);
-    expect(host.files.get(`/srv/sessions/stack-${run}-up.env`)).toBe(
-      "API_URL='http://127.0.0.1:3000'\nSTACK='acme-1'\n",
-    );
+    expect(host.inputs.get('up')).toBe("API_URL='http://127.0.0.1:3000'\nSTACK='acme-1'\n");
     expect(await heldLease(fresh.database, run)).toEqual(ok({ project: 'shop', slot: 1 }));
     if (lease.ok) expect(await lease.value.release()).toEqual(ok(undefined));
     expect(host.log.at(-1)).toBe('down shop 1');
@@ -305,7 +302,6 @@ describe('a stack that cannot be given', () => {
     const built = stackEnvironments([clashing, one], {
       database: fresh.database,
       effects: hostOf().effects,
-      sessionRoot: '/srv/sessions',
       room: async () => plenty,
       pauseMilliseconds: 10,
       logger: quiet,

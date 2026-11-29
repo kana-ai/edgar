@@ -1,5 +1,6 @@
-# The installer replaces edgar with the service user edgard runs as.
+# The installer replaces edgar with the service user edgard runs as, and edgar-stack with the
+# dedicated stack user, who owns the rootless Docker daemon the dev stacks run on.
 Defaults!/usr/local/sbin/edgar-session-run !requiretty, !log_allowed
 edgar ALL=(root) NOPASSWD: /usr/local/sbin/edgar-session-run
 Defaults!/usr/local/sbin/edgar-stack-run !requiretty, !log_allowed
-edgar ALL=(root) NOPASSWD: /usr/local/sbin/edgar-stack-run
+edgar ALL=(edgar-stack) NOPASSWD: /usr/local/sbin/edgar-stack-run

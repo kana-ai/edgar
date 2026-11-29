@@ -1,9 +1,10 @@
 #!/bin/bash
-# Runs one verb on a run's dev stack with docker compose. It runs as root through sudo and
-# builds every docker command itself, so the caller names a verb, a project, a slot of the
-# stack pool and the run, never a path, a file or a flag. The compose file is the project's
+# Runs one verb on a run's dev stack with docker compose. It runs through sudo as the dedicated
+# stack user, never as root, against that user's rootless Docker daemon, and builds every docker
+# command itself, so the caller names a verb, a project, a slot of the stack pool and the run,
+# never a path, a file, a flag or a daemon. The compose file is the project's
 # compose.yaml in the workspace, the compose project is edgar-<project>-<slot>, and the
-# variables are the ones edgard wrote for this call from the project's [stack] template.
+# variables are the NAME='value' lines edgard sends on stdin from the project's [stack] template.
 # compose also gets EDGAR_STACK_SLOT and EDGAR_STACK_CHECKOUT, the run's checkout.
 # Usage: edgar-stack-run up <project> <slot> <run-id>
 #        edgar-stack-run health <project> <slot> <run-id>
@@ -15,7 +16,6 @@
 set -euo pipefail
 
 readonly config=/etc/edgar-sessions.conf
-readonly private_root=/run/edgar-stacks
 readonly uuid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 readonly name='^[a-z0-9][a-z0-9-]{0,62}$'
 # Every verb the helper runs, each by its verb_<name> function. A new verb joins this list.
@@ -35,9 +35,9 @@ setting() {
   printf '%s' "$value"
 }
 
-owned_private() {
+owned_by() {
   local owner mode
-  [[ -f $1 && ! -L $1 ]] || refuse "$2 is not a regular file"
+  [[ ! -L $1 && -e $1 ]] || refuse "$2 is missing or a link"
   read -r owner mode < <(stat -c '%u %a' -- "$1") || refuse "cannot read the owner of $2"
   [[ $owner == "$3" && $mode == "$4" ]] || refuse "$2 must be owned by uid $3 with mode $4"
 }
@@ -47,13 +47,13 @@ real_path() {
 }
 
 compose() {
-  env -i PATH=/usr/local/bin:/usr/bin:/bin EDGAR_STACK_SLOT="$slot" EDGAR_STACK_CHECKOUT="$checkout" \
+  env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$home" DOCKER_HOST="$docker_host" EDGAR_STACK_SLOT="$slot" EDGAR_STACK_CHECKOUT="$checkout" \
     docker compose --project-name "$project_name" --project-directory "$project_folder" \
     --file "$compose_file" --env-file "$private" "$@"
 }
 
 docker_of_stack() {
-  env -i PATH=/usr/local/bin:/usr/bin:/bin docker "$@"
+  env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$home" DOCKER_HOST="$docker_host" docker "$@"
 }
 
 # Prints each port a container of the stack publishes beyond 127.0.0.1, and each container on the host's network.
@@ -109,13 +109,25 @@ done
 [[ $slot =~ ^[1-9][0-9]{0,2}$ ]] || refuse 'the slot is not a number from 1 to 999'
 [[ $run =~ $uuid ]] || refuse 'the run id is not a lowercase uuid'
 
-owned_private "$config" "$config" 0 644
+uid=$(id -u)
+((uid != 0)) || refuse 'it never runs as root; run it as the stack user'
+owned_by "$config" "$config" 0 644
+[[ -f $config ]] || refuse "$config is not a regular file"
+stack_user=$(setting STACK_USER)
+[[ $(id -un) == "$stack_user" ]] || refuse "it runs only as STACK_USER, $stack_user"
+runtime=/run/user/$uid
+owned_by "$runtime" "the runtime folder of $stack_user" "$uid" 700
+[[ -S $runtime/docker.sock ]] || refuse "the rootless Docker daemon of $stack_user is not running"
+[[ $(stat -c %u -- "$runtime/docker.sock") == "$uid" ]] || refuse "the Docker socket is not owned by $stack_user"
+readonly docker_host=unix://$runtime/docker.sock
+home=$(getent passwd "$uid" | cut -d: -f6)
+real_path "$home" "the home folder of $stack_user"
+readonly private_root=$runtime/edgar-stacks
 pool_size=$(setting STACK_POOL_SIZE)
 [[ $pool_size =~ ^[1-9][0-9]{0,2}$ ]] || refuse "STACK_POOL_SIZE in $config is not a number from 1 to 999"
 ((slot <= pool_size)) || refuse "the slot is above STACK_POOL_SIZE, $pool_size"
 workspace_root=$(setting WORKSPACE_ROOT)
 slot_root=$(setting SLOT_ROOT)
-session_root=$(setting SESSION_ROOT)
 real_path "$workspace_root" "WORKSPACE_ROOT in $config"
 project_folder=$workspace_root/projects/$project
 real_path "$project_folder" 'the project folder'
@@ -125,17 +137,16 @@ real_path "$compose_file" 'the compose file of the project'
 checkout=$slot_root/$run
 project_name=edgar-$project-$slot
 
-[[ ${SUDO_UID:-} =~ ^[0-9]+$ ]] || refuse 'run it through sudo'
-env_file=$session_root/stack-$run-$verb.env
-owned_private "$env_file" 'the environment file' "$SUDO_UID" 600
-install -d -m 700 -o root -g root -- "$private_root"
+umask 077
+[[ -d $private_root && ! -L $private_root ]] || mkdir -m 700 -- "$private_root"
+owned_by "$private_root" 'the private folder' "$uid" 700
 private=$private_root/$run-$verb.env
 trap 'rm -f -- "$private"' EXIT
-mv -T -- "$env_file" "$private"
-owned_private "$private" 'the environment file' "$SUDO_UID" 600
+head -c 65537 >"$private"
+(($(stat -c %s -- "$private") <= 65536)) || refuse 'the variables on stdin are over 64 KiB'
 while IFS= read -r line || [[ -n $line ]]; do
-  [[ $line =~ ^[A-Z][A-Z0-9_]*=\'[^\']*\'$ ]] || refuse 'the environment file holds a line that is not NAME='"'"'value'"'"''
-  [[ ! $line =~ ^(COMPOSE_|DOCKER_|EDGAR_STACK_) ]] || refuse 'the environment file sets a name the helper keeps'
+  [[ $line =~ ^[A-Z][A-Z0-9_]*=\'[^\']*\'$ ]] || refuse 'the variables on stdin hold a line that is not NAME='"'"'value'"'"''
+  [[ ! $line =~ ^(COMPOSE_|DOCKER_|EDGAR_STACK_) ]] || refuse 'the variables on stdin set a name the helper keeps'
 done <"$private"
 
 exec {lock}>"$private_root/$project-$slot.lock"

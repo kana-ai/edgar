@@ -8,13 +8,15 @@ import {
   type Result,
   type Retry,
 } from '@edgar/core';
-import { join } from 'node:path';
 import type { RunVariables } from '../cards/environments';
 import { errors } from '../error';
 import type { HostEffects } from '../sessions/host';
 
 /** The root-owned helper that runs a run's dev stack with docker compose; edgard reaches it through sudo and names only a verb, a project, a slot and a run, never a path or a flag. */
 export const stackHelper = '/usr/local/sbin/edgar-stack-run';
+
+/** The dedicated user the helper runs as through sudo, never root, whose rootless Docker daemon runs the stacks. */
+export const stackUser = 'edgar-stack';
 
 /** The verbs the stack helper runs, the same list as its own; a new verb joins both. */
 export const stackVerbs = ['up', 'health', 'down'] as const;
@@ -35,10 +37,9 @@ export interface StackTarget {
   readonly run: string;
 }
 
-/** What a call to the helper needs: the host's write and capture, and the session root, where edgard writes the environment file the helper reads. */
+/** What a call to the helper needs: the host's capture, which hands the helper the stack's variables on stdin. */
 export interface HelperContext {
-  readonly effects: Pick<HostEffects, 'write' | 'capture'>;
-  readonly sessionRoot: string;
+  readonly effects: Pick<HostEffects, 'capture'>;
 }
 
 /** How the helper's call ended: its exit code and the end of its output. */
@@ -91,7 +92,17 @@ export function helperArguments(
     return refused('the slot', 'it is not a whole number from 1 to 999');
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(target.run))
     return refused('the run', 'it is not a lowercase uuid');
-  return ok(['sudo', '-n', stackHelper, verb, target.project, String(target.slot), target.run]);
+  return ok([
+    'sudo',
+    '-n',
+    '-u',
+    stackUser,
+    stackHelper,
+    verb,
+    target.project,
+    String(target.slot),
+    target.run,
+  ]);
 }
 
 /**
@@ -107,8 +118,8 @@ export function environmentText(variables: RunVariables): string {
 }
 
 /**
- * Calls one helper verb on a run's stack: writes the stack's variables where the helper reads them, at mode 600, then runs the helper through sudo.
- * @param context The host's effects and the session root.
+ * Calls one helper verb on a run's stack: runs the helper through sudo as the stack user and hands it the stack's variables on stdin, so no file is shared between the two users.
+ * @param context The host's capture.
  * @param verb The verb.
  * @param target The project, slot and run.
  * @param variables The stack's variables.
@@ -122,16 +133,5 @@ export async function callHelper(
 ): Promise<Result<HelperExit, ProviderError>> {
   const argv = helperArguments(verb, target);
   if (!argv.ok) return err(stackFailure(argv.error, verb, 'permanent', 'not_sent'));
-  const path = join(context.sessionRoot, `stack-${target.run}-${verb}.env`);
-  const written = context.effects.write(path, environmentText(variables));
-  if (!written.ok)
-    return err(
-      stackFailure(
-        problem(errors, 'error_session_environment_unwritable', { path, reason: written.error }),
-        verb,
-        'permanent',
-        'not_sent',
-      ),
-    );
-  return ok(await context.effects.capture(argv.value));
+  return ok(await context.effects.capture(argv.value, environmentText(variables)));
 }

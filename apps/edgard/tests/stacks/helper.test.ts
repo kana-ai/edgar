@@ -5,16 +5,17 @@ import {
   environmentText,
   helperArguments,
   stackHelper,
+  stackUser,
   stackVerbs,
 } from '../../src/stacks/helper';
 
 const run = '0195f0a0-0000-7000-8000-0000000000a1';
 
 describe('helperArguments', () => {
-  test('calls the helper through sudo with the verb, the project, the slot and the run, and nothing else', () => {
+  test('calls the helper through sudo as the stack user with the verb, the project, the slot and the run, and nothing else', () => {
     for (const verb of stackVerbs)
       expect(helperArguments(verb, { project: 'web-2', slot: 12, run })).toEqual(
-        ok(['sudo', '-n', stackHelper, verb, 'web-2', '12', run]),
+        ok(['sudo', '-n', '-u', stackUser, stackHelper, verb, 'web-2', '12', run]),
       );
   });
 
@@ -52,46 +53,34 @@ describe('environmentText', () => {
 });
 
 describe('callHelper', () => {
-  test("writes the call's environment file in the session root before it runs the helper", async () => {
+  test("runs the helper as the stack user, never as root, and hands it the stack's variables on its input", async () => {
     const steps: string[] = [];
-    const effects = {
-      write: (path: string, text: string) => {
-        steps.push(`write ${path} ${text}`);
-        return ok(undefined);
-      },
-      capture: async (argv: readonly string[]) => {
-        steps.push(`run ${argv.join(' ')}`);
-        return { code: 0, output: '' };
-      },
+    const capture = async (argv: readonly string[], input?: string) => {
+      steps.push(`run ${argv.join(' ')} <<< ${input ?? 'nothing'}`);
+      return { code: 0, output: '' };
     };
     const target = { project: 'web', slot: 2, run };
-    const exit = await callHelper({ effects, sessionRoot: '/srv/sessions' }, 'up', target, {
+    const exit = await callHelper({ effects: { capture } }, 'up', target, {
       API_URL: 'http://127.0.0.1:4000',
     });
     expect(exit).toEqual(ok({ code: 0, output: '' }));
     expect(steps).toEqual([
-      `write /srv/sessions/stack-${run}-up.env API_URL='http://127.0.0.1:4000'\n`,
-      `run sudo -n ${stackHelper} up web 2 ${run}`,
+      `run sudo -n -u ${stackUser} ${stackHelper} up web 2 ${run} <<< API_URL='http://127.0.0.1:4000'\n`,
     ]);
   });
 
-  test('runs nothing when the environment file cannot be written, or a value is refused', async () => {
+  test('runs nothing when a value is refused', async () => {
     const ran: string[] = [];
     const capture = async (argv: readonly string[]) => {
       ran.push(argv.join(' '));
       return { code: 0, output: '' };
     };
-    const unwritable = {
-      effects: { write: () => ({ ok: false, error: 'read-only file system' }) as const, capture },
-      sessionRoot: '/srv/sessions',
-    };
-    const failed = await callHelper(unwritable, 'up', { project: 'web', slot: 1, run }, {});
-    expect(failed.ok ? undefined : failed.error.code).toBe('error_session_environment_unwritable');
-    const writable = {
-      effects: { write: () => ok(undefined), capture },
-      sessionRoot: '/srv/sessions',
-    };
-    const refused = await callHelper(writable, 'up', { project: 'Web', slot: 1, run }, {});
+    const refused = await callHelper(
+      { effects: { capture } },
+      'up',
+      { project: 'Web', slot: 1, run },
+      {},
+    );
     expect(refused.ok ? undefined : refused.error.code).toBe('error_stack_call_invalid');
     expect(ran).toEqual([]);
   });

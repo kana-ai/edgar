@@ -40,7 +40,7 @@ export interface HostRoom {
   readonly memoryBytes: number;
 }
 
-/** What a worker's stacks are built from: the database the leases live in, the host's write and capture, the session root, the host's free room, how long to wait between two health checks, and the logger. */
+/** What a worker's stacks are built from: the database the leases live in, the host's capture, the host's free room, how long to wait between two health checks, and the logger. */
 export interface StackContext extends HelperContext {
   readonly database: Database;
   readonly room: () => Promise<HostRoom>;

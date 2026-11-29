@@ -344,7 +344,6 @@ function stacksOf(
   return stackEnvironments(workspace.projects, {
     database,
     effects: hostEffects,
-    sessionRoot: context.sessions.sessionRoot,
     room: hostRoom,
     pauseMilliseconds: 5000,
     logger: context.logger,
