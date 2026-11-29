@@ -20,7 +20,7 @@ export const maximumBytes = 8_388_608;
 /** One call: its facts, the URL, the method, the headers and an optional body. */
 export interface Request extends Call {
   readonly url: string;
-  readonly method: 'GET' | 'POST';
+  readonly method: 'GET' | 'POST' | 'PUT';
   readonly headers: Readonly<Record<string, string>>;
   readonly body?: string;
 }

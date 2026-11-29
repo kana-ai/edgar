@@ -150,7 +150,7 @@ interface Placed {
  * @param places The map of places to projects.
  * @returns The issue and its places.
  */
-function placedOf(issue: Issue, places: Placement['places']): Placed {
+export function placedOf(issue: Issue, places: Placement['places']): Placed {
   return {
     issue,
     places: placesOf([issue]).flatMap((place) =>

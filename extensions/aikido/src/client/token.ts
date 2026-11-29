@@ -1,7 +1,7 @@
 import { err, ok, Secret, type Fetcher, type ProviderError, type Result } from '@edgar/core';
 import { z } from 'zod';
-import { badAnswer, type Call } from './mapping';
-import { transport, type Answer, type Transport } from './rest';
+import { badAnswer, refusedWrite, type Call } from './mapping';
+import { transport, type Answer, type Request, type Transport } from './rest';
 
 /** What a session is built from: the guarded fetcher, the REST API client's id and secret, the region's base URL and the clock. */
 export interface SessionContext {
@@ -12,12 +12,18 @@ export interface SessionContext {
   readonly now: () => number;
 }
 
-/** Reads Aikido's public API with an access token it caches until a minute before it expires. */
+/** Reads and writes Aikido's public API with an access token it caches until a minute before it expires. */
 export interface Session {
   readonly get: (
     call: Call,
     path: string,
     query: URLSearchParams,
+    signal: AbortSignal,
+  ) => Promise<Result<Answer, ProviderError>>;
+  readonly put: (
+    call: Call,
+    path: string,
+    body: unknown,
     signal: AbortSignal,
   ) => Promise<Result<Answer, ProviderError>>;
 }
@@ -75,7 +81,7 @@ async function exchange(
 }
 
 /**
- * Builds the session of one mount: one transport, one cached token, dropped when Aikido refuses it.
+ * Builds the session of one mount: one transport, one cached token, dropped when Aikido refuses it; a write Aikido forbids is a write refusal.
  * @param context The fetcher, the credentials, the base URL and the clock.
  * @returns The session.
  */
@@ -90,18 +96,28 @@ export function session(context: SessionContext): Session {
     cached = fresh.value;
     return ok(fresh.value.token);
   };
+  const send = async (request: Omit<Request, 'headers'>, signal: AbortSignal) => {
+    const bearer = await token(signal);
+    if (!bearer.ok) return bearer;
+    const authorization = `Bearer ${bearer.value.reveal()}`;
+    const json = request.body === undefined ? {} : { 'content-type': 'application/json' };
+    const headers = { accept: 'application/json', authorization, ...json };
+    const answer = await http.send({ ...request, headers }, signal);
+    if (!answer.ok && answer.error.kind === 'unauthenticated') cached = undefined;
+    return answer;
+  };
   return {
-    get: async (call, path, query, signal) => {
-      const bearer = await token(signal);
-      if (!bearer.ok) return bearer;
-      const headers = {
-        accept: 'application/json',
-        authorization: `Bearer ${bearer.value.reveal()}`,
-      };
-      const url = `${context.base}${path}?${query.toString()}`;
-      const answer = await http.send({ ...call, url, method: 'GET', headers }, signal);
-      if (!answer.ok && answer.error.kind === 'unauthenticated') cached = undefined;
-      return answer;
+    get: (call, path, query, signal) =>
+      send({ ...call, url: `${context.base}${path}?${query.toString()}`, method: 'GET' }, signal),
+    put: async (call, path, body, signal) => {
+      const url = `${context.base}${path}`;
+      const answer = await send(
+        { ...call, url, method: 'PUT', body: JSON.stringify(body) },
+        signal,
+      );
+      return !answer.ok && answer.error.code === 'error_aikido_denied'
+        ? err(refusedWrite(call))
+        : answer;
     },
   };
 }

@@ -55,6 +55,7 @@ function sessionOf(answers: readonly unknown[]) {
       const answer: Answer = { json: next, headers: new Headers(), bytes: 0 };
       return ok(answer);
     },
+    put: async () => ok({ json: null, headers: new Headers(), bytes: 0 }),
   };
   return { reader, queries };
 }

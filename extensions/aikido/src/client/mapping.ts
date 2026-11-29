@@ -210,3 +210,33 @@ export function badAnswer(call: Call, cause: unknown): ProviderError {
     cause,
   });
 }
+
+/**
+ * Builds the failure of a write Aikido forbade: the REST API client lacks the issues:write permission.
+ * @param call The write.
+ * @returns A permanent refusal.
+ */
+export function refusedWrite(call: Call): ProviderError {
+  const found = problem(errors, 'error_aikido_write_refused', { operation: call.operation });
+  return provider(found, call, {
+    retry: 'permanent',
+    progress: 'refused',
+    vendorCode: undefined,
+    cause: undefined,
+  });
+}
+
+/**
+ * Builds a permanent failure, never sent, from a problem the extension found itself.
+ * @param found The problem.
+ * @param call The call it stopped.
+ * @returns The provider error.
+ */
+export function notSent(found: Problem, call: Call): ProviderError {
+  return provider(found, call, {
+    retry: 'permanent',
+    progress: 'not_sent',
+    vendorCode: undefined,
+    cause: undefined,
+  });
+}
