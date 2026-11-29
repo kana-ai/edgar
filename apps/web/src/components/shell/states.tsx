@@ -6,8 +6,9 @@ import { Figure, PageHeader, ScreenFrame, type FigureName } from '@edgar/ui/scre
 import { useRouter } from 'next/navigation';
 import type { ReactNode } from 'react';
 import type { RefusalState } from '#web/library/rules/outcome';
-import { useScreenNav } from './navigation';
+import { copyText, useScreenNav } from './navigation';
 import { useShell } from './provider';
+import { say } from './toasts';
 
 /** What the frame shows around a state page. */
 type FrameFacts = {
@@ -56,14 +57,28 @@ function Framed(
 }
 
 /**
- * The page edgard refused: a padlock when the person may not see it, a query that found nothing when it does not exist, and a pulled plug with Try again when edgard is not answering.
- * @param props The frame's facts, how the refusal reads, and the server's sentence.
+ * Puts a page's title inside a sentence: "This run" reads "this run", a screen's name stays as it is.
+ * @param title The page's title.
+ * @returns The title as a sentence says it.
+ */
+function inSentence(title: string): string {
+  return title.startsWith('This ') ? `this ${title.slice(5)}` : title;
+}
+
+/**
+ * The page edgard refused: a closed door with Copy the link when the person may not see it, a query that found nothing with the way back when it does not exist, and a pulled plug with Retry when edgard is not answering.
+ * @param props The frame's facts, how the refusal reads, the server's sentence, and the list to go back to when the page does not exist.
  * @returns The framed state page.
  */
 export function Refused(
-  props: FrameFacts & { readonly state: RefusalState; readonly sentence: string },
+  props: FrameFacts & {
+    readonly state: RefusalState;
+    readonly sentence: string;
+    readonly back?: { readonly label: string; readonly href: string } | undefined;
+  },
 ) {
   const router = useRouter();
+  const nav = useScreenNav();
   switch (props.state) {
     case 'denied':
       return (
@@ -71,7 +86,16 @@ export function Refused(
           {...props}
           figure="padlock"
           label="A closed padlock"
-          heading="You can’t open this page"
+          heading={`You have no access to ${inSentence(props.title)}`}
+          action={
+            <Button
+              onClick={() => {
+                copyText(window.location.href, 'Link copied. Send it to an admin.', say);
+              }}
+            >
+              Copy the link
+            </Button>
+          }
         >
           {props.sentence}
         </Framed>
@@ -83,6 +107,17 @@ export function Refused(
           figure="query"
           label="A query that found nothing"
           heading={`${props.title} doesn’t exist`}
+          action={
+            props.back === undefined ? undefined : (
+              <Button
+                onClick={() => {
+                  if (props.back !== undefined) nav.onNavigate(props.back.href);
+                }}
+              >
+                {props.back.label}
+              </Button>
+            )
+          }
         >
           {props.sentence}
         </Framed>
@@ -100,7 +135,7 @@ export function Refused(
                 router.refresh();
               }}
             >
-              Try again
+              Retry
             </Button>
           }
         >
@@ -129,7 +164,7 @@ export function Failure(props: {
       figure="plug"
       label="A plug pulled from its socket"
       heading="This page didn’t load"
-      action={<Button onClick={props.onRetry}>Try again</Button>}
+      action={<Button onClick={props.onRetry}>Retry</Button>}
     >
       {props.digest === undefined
         ? 'Something broke while the page was drawn. Runs keep going without it.'

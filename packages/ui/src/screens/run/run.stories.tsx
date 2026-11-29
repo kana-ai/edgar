@@ -122,8 +122,8 @@ export const NotFound: Story = {
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByRole('heading', { name: 'This run doesn’t exist' })).toBeVisible();
-    await expect(canvas.getByRole('button', { name: 'Go to Runs' })).toBeEnabled();
+    await expect(canvas.getByRole('heading', { name: 'No run R-1999' })).toBeVisible();
+    await expect(canvas.getByRole('button', { name: 'Open Runs' })).toBeEnabled();
   },
 };
 

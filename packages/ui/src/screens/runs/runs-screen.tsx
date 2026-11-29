@@ -151,7 +151,7 @@ const RunsBody = (props: RunsScreenProps & { fit: Fit }) => {
       <StatePage
         figure={<Figure name="plug" label="A plug pulled from its socket" />}
         title="Runs didn’t load"
-        action={<Button onClick={props.onRetry}>Try again</Button>}
+        action={<Button onClick={props.onRetry}>Retry</Button>}
       >
         The server didn’t answer. Runs keep going; nothing is lost.
       </StatePage>
