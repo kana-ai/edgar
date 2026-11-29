@@ -2765,9 +2765,42 @@ describe('card context', () => {
       );
     }
     expect(triage).toContain(
-      'Other open cards of this project that Edgar already has runs for (1).',
+      'Other open cards of this project that Edgar already has runs for (1), each with the pull request Edgar opened for it, if any.',
     );
     expect(triage.indexOf(said)).toBeLessThan(triage.indexOf('It also happens on Safari.'));
+  });
+
+  test('triage and plan show the pull request Edgar opened for another open card, fenced with that card', async () => {
+    const state = world();
+    state.others = [
+      {
+        title: 'Submit twice on the signup form',
+        url: 'https://example.com/octo/example/issues/9',
+        pull: {
+          title: 'Submit the signup form once per click',
+          url: 'https://example.com/octo/example/pull/12',
+        },
+      },
+      { title: 'Slow search', url: 'https://example.com/octo/example/issues/10' },
+    ];
+    await drive(flow(state), state, team);
+    const triage = state.prompts[0] ?? '';
+    const plan = state.prompts.find((prompt) => prompt.startsWith('Triage chose')) ?? '';
+    for (const prompt of [triage, plan]) {
+      expect(blockOf(prompt, 'Slow search')).toContain(
+        "- Submit twice on the signup form (https://example.com/octo/example/issues/9); Edgar's pull request: Submit the signup form once per click (https://example.com/octo/example/pull/12)\n- Slow search (https://example.com/octo/example/issues/10)\n",
+      );
+    }
+    expect(triage).toContain('or the pull request Edgar opened for one of them already makes it');
+  });
+
+  test('reads another open card stored before pull requests were listed as one with none', () => {
+    const stored = {
+      input: { ...team, riders: [], base: null },
+      project: world().project,
+      others: [{ title: 'Slow search', url: 'https://example.com/octo/example/issues/10' }],
+    };
+    expect(Seen.parse(stored).others[0]).not.toHaveProperty('pull');
   });
 
   test('leaves the comments, links and other cards out of the prompts of a card with none', async () => {

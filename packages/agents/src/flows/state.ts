@@ -116,8 +116,12 @@ export type Reask = z.infer<typeof Reask>;
 /** The optional field every state an agent step reads carries for its one second try. */
 export const reask = Reask.optional();
 
-/** Another open card of the project that Edgar has a run for: its title, untrusted, and its link. */
-const OtherCard = z.strictObject({ title: z.string(), url: z.string() });
+/** Another open card of the project that Edgar has a run for: its title, untrusted, its link, and the title and link of the pull request its run opened, absent before one opened and on a card read before pull requests were listed. */
+const OtherCard = z.strictObject({
+  title: z.string(),
+  url: z.string(),
+  pull: z.strictObject({ title: z.string(), url: z.string() }).exactOptional(),
+});
 /** Another open card of the project that Edgar has a run for. */
 export type OtherCard = z.infer<typeof OtherCard>;
 
