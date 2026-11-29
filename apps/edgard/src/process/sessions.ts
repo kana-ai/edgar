@@ -16,6 +16,7 @@ import {
   type Environment,
   type Fetcher,
   type ExtensionMount,
+  type LogSource,
   type Problem,
   type Problems,
   type Result,
@@ -48,6 +49,7 @@ import { hostEffects, releaseSlot, type HostDependencies } from '../sessions/hos
 import type { RunEnvironments } from '../cards/environments';
 import { goModCache, projectCaches } from '../cards/toolchains';
 import { judgedReviewer } from '../sessions/judge';
+import type { ProjectLog } from '../sessions/logs';
 import { createAgentPort, type PortDependencies } from '../sessions/port';
 import {
   startModelProxy,
@@ -71,7 +73,7 @@ const unconfiguredEdgar: RuntimeAdapter = defineRuntime({
   create: () => err(problem(errors, 'error_session_runtime_unconfigured', { agent: 'edgar' })),
 });
 
-/** What the sessions of a worker are built from: the workspace, its variables, the database, the mounts, the logger and the runs' slot environments. */
+/** What the sessions of a worker are built from: the workspace, its variables, the database, the mounts, the logger, the runs' slot environments and the log sources the `[[investigate]]` entries read, by mount id. */
 export interface SessionContext {
   readonly workspace: Workspace;
   readonly environment: Environment;
@@ -79,6 +81,36 @@ export interface SessionContext {
   readonly mounts: readonly ExtensionMount[];
   readonly logger: Logger;
   readonly environments: RunEnvironments;
+  readonly logs: ReadonlyMap<string, LogSource>;
+}
+
+/** The part of a project that names its log sources: its name and its `[[investigate]]` entries. */
+type LoggedProject = {
+  readonly file: {
+    readonly project: { readonly name: string };
+    readonly investigate: readonly { readonly source: string; readonly tracker: string }[];
+  };
+};
+
+/**
+ * Lists a project's log sources: the mounts its `[[investigate]]` entries read that have a logs slot.
+ * @param projects The workspace's projects.
+ * @param sources The built log sources, by mount id.
+ * @returns A lookup by project name; a project with none, or not in the workspace, has none.
+ */
+export function projectLogs(
+  projects: readonly LoggedProject[],
+  sources: ReadonlyMap<string, LogSource>,
+): (project: string) => readonly ProjectLog[] {
+  return (name) =>
+    projects
+      .filter((project) => project.file.project.name === name)
+      .flatMap((project) =>
+        project.file.investigate.flatMap((entry) => {
+          const logs = sources.get(entry.source);
+          return logs === undefined ? [] : [{ source: entry.source, tracker: entry.tracker, logs }];
+        }),
+      );
 }
 
 /** A worker's agent sessions: the port the engine opens them through, and a stop that closes them and the proxy. */
@@ -383,6 +415,7 @@ export async function startSessions(
     runsRoot: settings.runsRoot,
     logger,
     modeOf: modeOf(database),
+    logs: projectLogs(workspace.projects, context.logs),
   });
   logger.log('info', 'sessions ready', { proxy: proxy.baseUrl('anthropic') });
   return ok({
