@@ -59,6 +59,7 @@ The extension may reach `slack.com` and any single name under it, such as `wss-p
 - An approval has **Approve** and **Deny** buttons, tied to one version of what is approved.
 - It tags the people who can act on a question.
 - Every message and thread reply ends with one line: `EDGAR`, each open pull request of the run that the message does not already list, and a link to the run's page. A question also lists the run's open pull requests under it, and links "answer in EDGAR's web app" to the run's page. The run's page is linked only when `edgard` has `EDGAR_WEB_URL` set ([Environment variables](../reference/environment.md#edgard)).
+- A pull request ready for review starts with "On behalf of @person" when a person asked for the card: whoever assigned it to EDGAR, or asked EDGAR in a comment to take it, else its author; for a card EDGAR filed from Slack, the colleague who asked. It tags them when Slack knows their address, and names them otherwise. The card comment does not repeat it.
 - When a run that already posted fails, runs out of time or is parked by EDGAR, it says so once in that run's latest thread. A run that never posted opens no new thread.
 - When a member answers a question, from Slack, the web app or a comment on the card, the run's latest thread says "Answered by <name>. Picking it back up." once. An answer from someone who is not a member names nobody.
 - Text from someone outside `domains` is passed on as untrusted, and never starts a code change.
@@ -73,7 +74,7 @@ Mention EDGAR in a channel it is in, or send it a direct message, with what you 
 @EDGAR In the playground, the health check should also report the uptime in seconds.
 ```
 
-EDGAR answers in the thread with "On it.", files a card with your words, assigned to itself, in the first team of the first tracker it reads cards from that can file cards (today Linear, in the first team of its `teams` option), and then answers "Filed ENG-12 and assigned it to myself - follow it there:" with the card's link. The card says who asked. That tracker's feeder takes the card on its next poll and starts its run, as for any card assigned to EDGAR. The card is keyed by the message, so a message Slack delivers twice files one card.
+EDGAR answers in the thread with "On it.", files a card with your words, assigned to itself, in the first team of the first tracker it reads cards from that can file cards (today Linear, in the first team of its `teams` option), and then answers "Filed ENG-12 and assigned it to myself - follow it there:" with the card's link. The card says who asked, and the pull request's message names them. That tracker's feeder takes the card on its next poll and starts its run, as for any card assigned to EDGAR. The card is keyed by the message, so a message Slack delivers twice files one card.
 
 A mention inside a thread works the same way, in any thread, and EDGAR answers in that thread. Each mention files its own card, so two asks in one thread file two cards. EDGAR reads only the mention's words, not the thread's earlier messages, so write the whole ask in the mention. A mention under an open question is its answer instead.
 

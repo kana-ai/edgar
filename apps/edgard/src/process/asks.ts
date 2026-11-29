@@ -1,4 +1,4 @@
-import type { ChannelEvent, ChannelOutcome, Tracker } from '@edgar/core';
+import { askedLine, type ChannelEvent, type ChannelOutcome, type Tracker } from '@edgar/core';
 import type { Logger } from './logger';
 
 /** What a chat ask is filed with: who may ask for work, the filing of the first tracker Edgar feeds from that files cards, a reply in the ask's thread, and the logger. */
@@ -82,7 +82,7 @@ export async function fileAsk(
     return 'refused';
   }
   await reply(event.thread, askLines.working);
-  const body = `${event.text.replace(mentions, '').trim()}\n\nAsked in chat by ${email}.`;
+  const body = `${event.text.replace(mentions, '').trim()}\n\n${askedLine(email)}`;
   const filed = await file({ key: `chat:${event.id}`, title, body }, signal);
   if (!filed.ok) {
     logger.log('error', 'chat ask not filed', { code: filed.error.code });
