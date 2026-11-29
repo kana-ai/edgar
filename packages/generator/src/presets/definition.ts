@@ -8,7 +8,7 @@ export interface PresetRepository {
   readonly ci?: boolean;
 }
 
-/** A project `edgar init` writes, with the feeders, setup steps, checks and routing aliases its edgar.toml carries; none unless set. */
+/** A project `edgar init` writes, with the feeders, setup steps, checks, routing aliases, log investigations and releases its edgar.toml carries; none unless set. */
 export interface PresetProject {
   readonly name: string;
   readonly repositories: readonly PresetRepository[];
@@ -16,6 +16,8 @@ export interface PresetProject {
   readonly setup?: ProjectFile['setup'];
   readonly checks?: ProjectFile['checks'];
   readonly routing?: ProjectFile['routing'];
+  readonly investigate?: ProjectFile['investigate'];
+  readonly releases?: NonNullable<ProjectFile['releases']>;
 }
 
 /** An extension `edgar init` mounts, and the call written into edgar.config.ts. */

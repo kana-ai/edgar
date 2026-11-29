@@ -38,6 +38,8 @@ const PresetFile = z
           setup: ProjectFile.shape.setup,
           checks: ProjectFile.shape.checks,
           routing: ProjectFile.shape.routing,
+          investigate: ProjectFile.shape.investigate,
+          releases: ProjectFile.shape.releases,
         }),
       )
       .default([]),
@@ -87,18 +89,33 @@ function callOf(name: BuiltInName, options: Readonly<Record<string, unknown>> | 
  * @returns The preset projects.
  */
 function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] {
-  return projects.map(({ name, repositories, branch, ci, feeders, setup, checks, routing }) => ({
-    name,
-    repositories: repositories.map((url) => ({
-      url,
-      ...(branch === undefined ? {} : { branch }),
-      ...(ci ? {} : { ci }),
-    })),
-    feeders,
-    setup,
-    checks,
-    routing,
-  }));
+  return projects.map(
+    ({
+      name,
+      repositories,
+      branch,
+      ci,
+      feeders,
+      setup,
+      checks,
+      routing,
+      investigate,
+      releases,
+    }) => ({
+      name,
+      repositories: repositories.map((url) => ({
+        url,
+        ...(branch === undefined ? {} : { branch }),
+        ...(ci ? {} : { ci }),
+      })),
+      feeders,
+      setup,
+      checks,
+      routing,
+      investigate,
+      ...(releases === undefined ? {} : { releases }),
+    }),
+  );
 }
 
 /**

@@ -128,7 +128,7 @@ function tableOf(header: string, entry: Readonly<Record<string, TomlValue | unde
 }
 
 /**
- * Writes a project's `edgar.toml`.
+ * Writes a project's `edgar.toml`, with its log investigations and releases when the preset sets them.
  * @param project The project.
  * @returns The file's text.
  */
@@ -143,6 +143,11 @@ function projectToml(project: PresetProject): string {
   const feeders = (project.feeders ?? []).flatMap((feeder) => tableOf('feeders', feeder));
   const setup = (project.setup ?? []).flatMap((step) => tableOf('setup', step));
   const checks = (project.checks ?? []).flatMap((check) => tableOf('checks', check));
+  const investigate = (project.investigate ?? []).flatMap((entry) => tableOf('investigate', entry));
+  const releases =
+    project.releases === undefined
+      ? []
+      : ['', ...sectionOf('releases', project.releases).slice(0, -1)];
   const aliases = project.routing?.aliases ?? [];
   return [
     '[project]',
@@ -151,6 +156,8 @@ function projectToml(project: PresetProject): string {
     ...feeders,
     ...setup,
     ...checks,
+    ...investigate,
+    ...releases,
     ...(aliases.length === 0 ? [] : ['', '[routing]', `aliases = ${valueOf(aliases)}`]),
     '',
   ].join('\n');
