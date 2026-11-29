@@ -236,7 +236,7 @@ async function copyTests(
 }
 
 /**
- * Builds the port that runs one test against the base commit's code with the change's test files kept: a copy of the base is made from the mirror as a slot of its own and readied like one, the tests are copied in, the test runs there in a session unit, and the copy is removed.
+ * Builds the port that runs one test against the base commit's code with the change's test files kept: a copy of the base is made from the mirror as a slot of its own and readied like one, the tests are copied in, the test runs there in a session unit, and the copy is removed. A copy whose setup did not finish runs no test, since a test failing there would prove nothing about the fix.
  * A worker that dies mid-proof leaves the copy in the slots folder, where the slot sweep removes it once it is a day old.
  * @param context The checks context.
  * @returns The port.
@@ -250,8 +250,10 @@ export function onBaseOf(context: ChecksContext): CardPorts['onBase'] {
     const made = await context.checkout.slots.create(copyId, repository, slot.base);
     if (!made.ok) return made;
     const copy = made.value.path;
-    await context.checkout.prepare?.(copy, project, signal);
-    const copied = await copyTests(context, slot, copy);
+    const ready = (await context.checkout.prepare?.(copy, project, signal)) ?? true;
+    const copied = ready
+      ? await copyTests(context, slot, copy)
+      : err(problem(errors, 'error_base_setup_failed', { project }));
     const command = { ...test, folder: copy, project, setup: false };
     const exit = copied.ok ? await runInUnit(context, command, signal) : copied;
     await context.checkout.slots.remove(copyId);

@@ -138,10 +138,11 @@ describe('the slot port', () => {
     expect(made.log).toEqual([`create ${run} octo/web ${base}`]);
   });
 
-  test("readies the new slot of the run's project before answering it, and nothing when git failed", async () => {
+  test("readies the new slot of the run's project before answering it, keeps it when its setup did not finish, and readies nothing when git failed", async () => {
     const prepared: string[] = [];
-    const prepare = async (path: string, project: string, given: AbortSignal): Promise<void> => {
+    const prepare = async (path: string, project: string, given: AbortSignal): Promise<boolean> => {
       prepared.push(`${path} ${project} ${String(given === signal)}`);
+      return false;
     };
     const port = slotOf(contextWith({ prepare }));
     expect(await port(step, 'octo/web', base, signal)).toEqual({ ok: true, value: slot.path });
