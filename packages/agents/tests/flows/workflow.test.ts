@@ -1587,6 +1587,19 @@ describe('implementer retry', () => {
     expect(comments(state).map(([slot]) => slot)).toEqual([`comment:ended:${run}`]);
   });
 
+  test("a check whose command is missing keeps each check's verdict, exit code and seconds in verify's output", async () => {
+    const state = world();
+    state.verifyExit = { exitCode: 127, timedOut: false, seconds: 0 };
+    await drive(flow(state), state, team);
+    expect(state.stored.get('checked')).toMatchObject({
+      refusal: { code: 'error_check_command_missing' },
+      verify: {
+        verdict: 'unavailable',
+        checks: [{ name: 'unit', verdict: 'unavailable', exitCode: 127, seconds: 0 }],
+      },
+    });
+  });
+
   test('the same failure twice in a row parks on a person, and stop ends the run', async () => {
     const state = world();
     state.verifyExit = { exitCode: 1, timedOut: false };
