@@ -4,6 +4,7 @@ import {
   operationId,
   problem,
   type CallFailure,
+  type NoticePull,
   type Problem,
   type Result,
 } from '@edgar/core';
@@ -89,16 +90,16 @@ function optionsOf(answers: readonly (keyof typeof answerLabels)[]): readonly Qu
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param item The card the question goes on.
- * @param question The wait it is for, its text, its options, and how many questions that wait asked with this one.
+ * @param question The wait it is for, its text, its options, how many questions that wait asked with this one, and the run's open pull requests the notice lists.
  * @returns Nothing.
  */
 export async function raise(
   ports: Pick<CardPorts, 'ask' | 'owe' | 'notify' | 'now'>,
   context: LocalContext,
   item: NoticeItem,
-  question: AskedQuestion & { readonly count: number },
+  question: AskedQuestion & { readonly count: number; readonly pulls?: readonly NoticePull[] },
 ): Promise<void> {
-  const { count, ...asked } = question;
+  const { count, pulls, ...asked } = question;
   await ports.ask(context, asked);
   await ports.owe(
     context,
@@ -111,7 +112,7 @@ export async function raise(
     },
     'source',
   );
-  const { notice, key } = questionNotice(item, asked.waitStep, count, asked.prompt);
+  const { notice, key } = questionNotice(item, asked.waitStep, count, asked.prompt, pulls);
   await ports.notify(context, notice, key);
 }
 
