@@ -2,6 +2,7 @@ import {
   cardAnswer,
   cardRevise,
   cardToPr,
+  type AnswerPorts,
   type CardPorts,
   type RevisePorts,
   type RunLimits,
@@ -36,6 +37,7 @@ import { hostEffects, releaseSlot } from '../sessions/host';
 import { readOf, scanOf, slotOf, treeOf, type CheckoutContext } from './checkout';
 import { baselineOf, checksOf, onBaseOf } from './checks';
 import { prepareOf, setupOf } from './setup';
+import { silenceOf } from './silence';
 import { download } from './mise';
 import { goModCache, projectCaches, toolchainsOf, type Mirror, type Toolchain } from './toolchains';
 import {
@@ -51,13 +53,14 @@ import {
   storedOf,
 } from './records';
 
-/** What the card.to-pr ports are built from, all of which the worker already holds: the database, the loaded workspace and its variables, the session settings, the forges by mount, the git options and the logger. */
+/** What the card.to-pr ports are built from, all of which the worker already holds: the database, the loaded workspace and its variables, the session settings, the forges by mount, the mounts whose feeder can close findings in their scanner, the git options and the logger. */
 export interface CardContext {
   readonly database: Database;
   readonly workspace: Workspace;
   readonly environment: Environment;
   readonly settings: SessionSettings;
   readonly forges: ReadonlyMap<string, Forge>;
+  readonly silences: ReadonlySet<string>;
   readonly git: GitPortOptions;
   readonly logger: Logger;
   readonly registryProxyUrl: string;
@@ -225,6 +228,15 @@ export function revisePorts(context: CardContext): RevisePorts {
 }
 
 /**
+ * Builds the ports of card.answer: the thread's, plus closing a finding in its scanner on a team member's word.
+ * @param context What the worker holds.
+ * @returns The ports.
+ */
+function answerPorts(context: CardContext): AnswerPorts {
+  return { ...threadPorts(context), silence: silenceOf(context.silences) };
+}
+
+/**
  * Builds card.to-pr, card.revise and card.answer on the worker's real effects, for the engine to register.
  * @param context What the worker holds.
  * @returns The workflows, or the first problem with a definition.
@@ -233,7 +245,7 @@ export function cardWorkflows(context: CardContext): Result<readonly Workflow[],
   const built = [
     cardToPr(cardPorts(context)),
     cardRevise(revisePorts(context)),
-    cardAnswer(threadPorts(context)),
+    cardAnswer(answerPorts(context)),
   ];
   const workflows: Workflow[] = [];
   for (const workflow of built) {

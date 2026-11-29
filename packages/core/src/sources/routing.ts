@@ -11,17 +11,42 @@ export interface Placement {
 }
 
 /**
- * The last path segment of a place, lower case, as in api for acme/api.
+ * A place's name without what changes from one build or change to the next, lower case: an image's tag or digest, and a pull request's #number, as in acme/api for acme/api:1.2 or acme/api#12.
  * @param place The place.
- * @returns The segment.
+ * @returns The bare name.
  */
-function lastSegment(place: string): string {
-  const lowered = place.trim().toLowerCase();
-  return lowered.slice(lowered.lastIndexOf('/') + 1) || lowered;
+function bareName(place: string): string {
+  return place
+    .trim()
+    .toLowerCase()
+    .replace(/@sha256:[0-9a-f]+$/, '')
+    .replace(/(^|\/)([^/:@]+):[^/:@]+$/, '$1$2')
+    .replace(/#\d+$/, '');
 }
 
 /**
- * Builds the routing labels of an item from the places it names: each place becomes a svc: label with the project the map gives it, matched case aside, then by its last path segment, else with its own last path segment; the default project becomes a default: label.
+ * The last path segment of a bare name, as in api for acme/api.
+ * @param bare The bare name.
+ * @returns The segment.
+ */
+function lastSegment(bare: string): string {
+  return bare.slice(bare.lastIndexOf('/') + 1) || bare;
+}
+
+/**
+ * The project a map gives a place: by its whole name, then its bare name, then the last path segment of that, case aside; else that segment itself.
+ * @param place The place.
+ * @param map The places to projects, keys in lower case.
+ * @returns The project name or alias.
+ */
+function projectOf(place: string, map: ReadonlyMap<string, string>): string {
+  const bare = bareName(place);
+  const segment = lastSegment(bare);
+  return map.get(place.trim().toLowerCase()) ?? map.get(bare) ?? map.get(segment) ?? segment;
+}
+
+/**
+ * Builds the routing labels of an item from the places it names: each place becomes a svc: label with the project the map gives it, matched case aside by its whole name, then without an image tag or digest or a pull request number, then by the last path segment of that, else with that segment itself; the default project becomes a default: label.
  * @param places The repositories, images or other resources the item names.
  * @param placement The map of places to projects and the default project.
  * @returns The labels, each once.
@@ -35,11 +60,7 @@ export function placeLabels(places: readonly string[], placement: Placement): re
   );
   const named = places
     .filter((place) => place.trim() !== '')
-    .map(
-      (place) =>
-        map.get(place.trim().toLowerCase()) ?? map.get(lastSegment(place)) ?? lastSegment(place),
-    )
-    .map((project) => `${projectLabel}${project}`);
+    .map((place) => `${projectLabel}${projectOf(place, map)}`);
   const fallback =
     placement.defaultProject === undefined ? [] : [`${defaultLabel}${placement.defaultProject}`];
   return [...new Set([...named, ...fallback])];
