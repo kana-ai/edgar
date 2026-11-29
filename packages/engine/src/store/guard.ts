@@ -11,6 +11,7 @@ import {
 } from '@edgar/core';
 import { jsonb, type DatabaseTransaction, type JsonValue, type Tables } from '@edgar/database';
 import { sql, type UpdateObject } from 'kysely';
+import { boardOfEnd, boardOfWait, showBoard } from '../delivery/board';
 import { errors } from '../error';
 import type { EventType, RunMove, RunStatus } from '../machine/run';
 import { stepMoves, type StepStatus } from '../machine/step';
@@ -238,6 +239,25 @@ function journalActor(actor: Actor): JournalActor {
 }
 
 /**
+ * Owes the labels that say on the run's card who it waits on, once the run starts waiting or ends.
+ * @param transaction The commit's transaction.
+ * @param intent The state change, already written.
+ * @returns Once owed or skipped.
+ */
+async function showMove<From extends RunStatus>(
+  transaction: DatabaseTransaction,
+  intent: Intent<From>,
+): Promise<void> {
+  const to: RunStatus = intent.run.to ?? intent.run.from;
+  if (to === intent.run.from) return;
+  if (to === 'succeeded' || to === 'failed' || to === 'cancelled')
+    await showBoard(transaction, intent.runId, boardOfEnd(to));
+  const on = intent.run.set?.waiting_on;
+  if (to === 'waiting' && (on === 'person' || on === 'signal' || on === 'time'))
+    await showBoard(transaction, intent.runId, boardOfWait(on));
+}
+
+/**
  * The one guarded write: moves the run under its fence, moves the step, and appends the journal line, all in the caller's transaction.
  * @param transaction The caller's transaction; a refusal must roll it back.
  * @param intent The state change.
@@ -261,6 +281,7 @@ export async function commit<From extends RunStatus>(
     release: intent.release,
     event: intent.event,
   });
+  await showMove(transaction, intent);
   return ok({ epoch: epoch.parse(moved.epoch), n: moved.event_count });
 }
 

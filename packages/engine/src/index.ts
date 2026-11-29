@@ -89,11 +89,10 @@ export {
   type OutboxMessage,
   type OutboxSent,
 } from './delivery/outbox';
+export { owe, type OwedInput } from './delivery/owe';
 export {
-  owe,
   owedLane,
   resendOwed,
-  type OwedInput,
   type OwedTarget,
   type OwedWrite,
   type ResentWrite,

@@ -1,6 +1,7 @@
 import { err, ok, problem, stepId, type Problem, type Result, type StepId } from '@edgar/core';
 import { jsonb, transaction, type DatabaseTransaction, type JsonValue } from '@edgar/database';
 import { sql } from 'kysely';
+import { boardOfStep, showBoard } from '../delivery/board';
 import { errors } from '../error';
 import { recover } from '../machine/recover';
 import { commit, type FailureFacts } from '../store/guard';
@@ -104,6 +105,8 @@ export async function insertStep(
     })
     .returning('id')
     .executeTakeFirstOrThrow();
+  const board = boardOfStep(definition);
+  if (board !== undefined) await showBoard(open, runId, board);
   return ok(stepId.parse(row.id));
 }
 

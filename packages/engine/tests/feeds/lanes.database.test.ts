@@ -3,7 +3,8 @@ import { err, ok, operationId, type ProviderError, type Tracker } from '@edgar/c
 import { transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { drain } from '../../src/delivery/drain';
-import { owe, owedLane } from '../../src/delivery/owed';
+import { owe } from '../../src/delivery/owe';
+import { owedLane } from '../../src/delivery/owed';
 import { trackerTarget } from '../../src/feeds/lanes';
 import { release } from '../seed';
 

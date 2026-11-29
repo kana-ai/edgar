@@ -221,6 +221,20 @@ describe('sourcesOf', () => {
     expect(calls).toEqual(['write cards', 'find cards']);
   });
 
+  test("lets a team tracker take a group of Edgar's own labels, which never touches the team's labels", async () => {
+    const projects = [projectWith([{ mount: 'cards', workflow: 'card.to-pr', tracker: 'cards' }])];
+    const sources = sourcesOf(mounts, context, projects);
+    if (!sources.ok) throw new Error('the sources did not build');
+    calls.length = 0;
+    expect(await sources.value.owed.write(owed('cards', 'labels:stage'), signal)).toEqual(
+      ok(undefined),
+    );
+    expect(await sources.value.owed.find(owed('cards', 'labels:owner'), signal)).toEqual(
+      ok('absent'),
+    );
+    expect(calls).toEqual(['write cards', 'find cards']);
+  });
+
   test('lets a team tracker take Edgar as the assignee of a card a team member asked it to take', async () => {
     const projects = [projectWith([{ mount: 'cards', workflow: 'card.to-pr', tracker: 'cards' }])];
     const sources = sourcesOf(mounts, context, projects);

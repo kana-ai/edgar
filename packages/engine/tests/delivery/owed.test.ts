@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { outward } from '../../src/delivery/owed';
+import { outward } from '../../src/delivery/owe';
 
 describe('outward', () => {
   test('redacts every key shape in a text, and in the texts and keys of nested JSON', () => {

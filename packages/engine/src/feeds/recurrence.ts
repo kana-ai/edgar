@@ -18,7 +18,7 @@ import {
 } from '@edgar/database';
 import { sql } from 'kysely';
 import { z } from 'zod';
-import { owe } from '../delivery/owed';
+import { owe } from '../delivery/owe';
 import { clean, clipBytes } from './comments';
 import { DeployWatch, holds } from './deploys';
 

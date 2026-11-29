@@ -38,10 +38,14 @@ const clockMarginMilliseconds = 5 * 60 * 1000;
 /**
  * Checks a slot name against the slots a tracker writes.
  * @param slot The owed write's slot.
- * @returns Whether it is status, labels, reaction:seen, assignee, or a comment with an id, such as reply:<comment id>.
+ * @returns Whether it is status, labels, a group of Edgar's labels such as labels:stage, reaction:seen, assignee, or a comment with an id, such as reply:<comment id>.
  */
 function isSlot(slot: string): slot is Slot {
-  return fixedSlots.has(slot) || /^comment:[A-Za-z0-9_:-]{1,300}$/.test(slot);
+  return (
+    fixedSlots.has(slot) ||
+    /^comment:[A-Za-z0-9_:-]{1,300}$/.test(slot) ||
+    /^labels:[a-z][a-z0-9-]{0,30}$/.test(slot)
+  );
 }
 
 /**

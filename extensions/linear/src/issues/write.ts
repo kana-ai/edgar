@@ -11,6 +11,7 @@ import {
 import { z } from 'zod';
 import { badAnswer, notSent } from '../client/mapping';
 import { errors } from '../error';
+import { findGroup, setGroup } from './group';
 import {
   ask,
   labelNames,
@@ -306,19 +307,23 @@ function deliver(
 ): Promise<Written> {
   if (write.slot === 'status') return setStatus(context, write, signal);
   if (write.slot === 'labels') return setLabels(context, write, signal);
+  if (write.slot.startsWith('labels:')) return setGroup(context, write, signal);
   if (write.slot === 'reaction:seen') return react(context, write, signal);
   if (write.slot === 'assignee') return assign(context, write, signal);
   return comment(context, write, signal);
 }
 
 /**
- * Builds the Linear tracker: comments, status, labels, the "seen" reaction and Edgar as the assignee, each read back on a lost answer.
+ * Builds the Linear tracker: comments, status, labels, groups of Edgar's own labels, the "seen" reaction and Edgar as the assignee, each read back on a lost answer.
  * @param context The API key and the host's fetcher.
  * @returns The tracker.
  */
 export function linearTracker(context: LinearTrackerContext): Tracker {
   return {
     write: (write, signal) => deliver(context, write, signal),
-    find: (write, signal) => readBack(context, write, signal),
+    find: (write, signal) =>
+      write.slot.startsWith('labels:')
+        ? findGroup(context, write, signal)
+        : readBack(context, write, signal),
   };
 }

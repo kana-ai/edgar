@@ -3,7 +3,7 @@ import { ok } from '@edgar/core';
 import { transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { tellEnded } from '../../src/delivery/endings';
-import { owe } from '../../src/delivery/owed';
+import { owe } from '../../src/delivery/owe';
 import { endedNotice, runningRun, seedCardThread, toldOf } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
