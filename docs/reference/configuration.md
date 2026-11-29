@@ -412,7 +412,7 @@ Read the diff and the card. List each finding with the file and the line.
 
 The instructions after the front matter hold at most 32 KB. The front matter must be plain YAML: a fence such as `---js` is refused.
 
-The `card.to-pr` workflow runs six agents by role: `triage`, `planner`, `implementer`, `reviewer`, `bouncer` and `fixer`.
+The `card.to-pr` workflow runs seven agents by role: `triage`, `planner`, `implementer`, `reviewer`, `bouncer`, `fixer` and `verifier`. `card.revise` runs `reviser`, `card.answer` runs `answerer`, and `window.investigate` runs `investigator`. A workspace needs an `AGENT.md` for each agent its workflows run, and `edgar init` writes them all.
 
 ### skills/<name>/SKILL.md
 
