@@ -22,7 +22,10 @@ const iapSignOut = '/?gcp-iap-mode=CLEAR_LOGIN_COOKIE';
 const roleWords = { admin: 'Admin', operator: 'Operator', viewer: 'Viewer' } as const;
 
 /** A run the command menu found: what it opens, matches and shows. */
-export type RunHit = Pick<RunListItem, 'runId' | 'ticket' | 'ticketKey' | 'title'>;
+export type RunHit = Pick<
+  RunListItem,
+  'runId' | 'ticket' | 'ticketKey' | 'ticketUrl' | 'source' | 'revision' | 'title'
+>;
 
 /** The header IAP adds to each request with the person it signed in, as `accounts.google.com:<email>`. */
 const emailHeader = 'x-goog-authenticated-user-email';
@@ -92,8 +95,16 @@ export async function findRuns(client: Client, query: string): Promise<readonly 
 /**
  * Keeps what the command menu needs of a run.
  * @param run The run as edgard sent it.
- * @returns Its id, ticket, the card's short key when the run kept one, and title.
+ * @returns Its id, ticket, source and title, and the card's key, page and revision when it has them.
  */
-function hitOf({ runId, ticket, ticketKey, title }: RunHit): RunHit {
-  return { runId, ticket, ...(ticketKey === undefined ? {} : { ticketKey }), title };
+function hitOf({ runId, ticket, ticketKey, ticketUrl, source, revision, title }: RunHit): RunHit {
+  return {
+    runId,
+    ticket,
+    source,
+    title,
+    ...(ticketKey === undefined ? {} : { ticketKey }),
+    ...(ticketUrl === undefined ? {} : { ticketUrl }),
+    ...(revision === undefined ? {} : { revision }),
+  };
 }

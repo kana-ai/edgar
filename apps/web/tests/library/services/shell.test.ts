@@ -86,7 +86,15 @@ describe('findRuns', () => {
     const { client, asked } = fakeClient({ ok: true, value: detail() });
     const found = await findRuns(client, ` ${runId} `);
     expect(asked).toEqual([`/v1/runs/${runId}`]);
-    expect(found).toEqual([{ runId, ticket: 'OCT-12', title: 'Add the export button' }]);
+    expect(found).toEqual([
+      {
+        runId,
+        ticket: 'OCT-12',
+        ticketKey: 'OCT-12',
+        source: 'linear',
+        title: 'Add the export button',
+      },
+    ]);
   });
 
   test('lists the runs of a ticket as typed and in capitals, each run once', async () => {
@@ -99,7 +107,15 @@ describe('findRuns', () => {
       '/v1/runs?ticket=OCT-12&limit=10',
       '/v1/runs?ticket=oct-12&limit=10',
     ]);
-    expect(found).toEqual([{ runId, ticket: 'OCT-12', title: 'Add the export button' }]);
+    expect(found).toEqual([
+      {
+        runId,
+        ticket: 'OCT-12',
+        ticketKey: 'OCT-12',
+        source: 'linear',
+        title: 'Add the export button',
+      },
+    ]);
   });
 
   test('a refused search finds nothing', async () => {

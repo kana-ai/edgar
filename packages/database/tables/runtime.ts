@@ -119,7 +119,15 @@ export interface CredentialUsageTable {
   readonly recorded_at: Generated<Date>;
 }
 
-/** The tables of migrations 0007 and 0014. */
+/** The `stack_leases` table: the slot of its project's stack pool each run holds, one run per slot and one slot per run. */
+export interface StackLeasesTable {
+  readonly project: string;
+  readonly slot: number;
+  readonly run_id: string;
+  readonly leased_at: Generated<Date>;
+}
+
+/** The tables of migrations 0007 and 0014, and the stack leases of 0029. */
 export interface RuntimeTables {
   readonly prices: PricesTable;
   readonly sessions: SessionsTable;
@@ -127,4 +135,5 @@ export interface RuntimeTables {
   readonly usage: UsageTable;
   readonly credentials: CredentialsTable;
   readonly credential_usage: CredentialUsageTable;
+  readonly stack_leases: StackLeasesTable;
 }
