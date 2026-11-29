@@ -35,6 +35,7 @@ const context: CardContext = {
     searchPath: '/usr/bin:/bin',
   },
   forges: new Map<string, Forge>(),
+  evidence: new Map(),
   silences: new Set<string>(),
   git: {},
   registryProxyUrl: 'http://127.0.0.1:7002',

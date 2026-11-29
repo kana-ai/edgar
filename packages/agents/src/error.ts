@@ -330,4 +330,9 @@ export const errors = {
     description: 'The embedding provider answered with status #{status}.',
     fix: 'Try again; report the status if it persists.',
   },
+  error_evidence_invalid: {
+    kind: 'internal',
+    description: 'The evidence from #{mount} does not match its contract: #{reason}',
+    fix: 'Update the extension behind #{mount}; this is a bug in the extension.',
+  },
 } as const satisfies ErrorCatalog;

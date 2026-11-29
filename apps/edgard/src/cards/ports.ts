@@ -14,6 +14,7 @@ import {
   ok,
   problem,
   type Environment,
+  type EvidenceProvider,
   type Forge,
   type Problem,
   type Result,
@@ -36,6 +37,7 @@ import { repositoryNameOf, repositoryOf } from '../process/sessions';
 import { hostEffects, releaseSlot } from '../sessions/host';
 import { mergeOf, readOf, scanOf, slotOf, treeOf, type CheckoutContext } from './checkout';
 import { baselineOf, checksOf, onBaseOf } from './checks';
+import { keepOf } from './evidence';
 import { prepareOf, setupOf } from './setup';
 import { silenceOf } from './silence';
 import { download } from './mise';
@@ -54,13 +56,14 @@ import {
 } from './records';
 import { partsOf, startPartOf } from './parts';
 
-/** What the card.to-pr ports are built from, all of which the worker already holds: the database, the loaded workspace and its variables, the session settings, the forges by mount, the mounts whose feeder can close findings in their scanner, the git options and the logger. */
+/** What the card.to-pr ports are built from, all of which the worker already holds: the database, the loaded workspace and its variables, the session settings, the forges and the evidence providers by mount, the mounts whose feeder can close findings in their scanner, the git options and the logger. */
 export interface CardContext {
   readonly database: Database;
   readonly workspace: Workspace;
   readonly environment: Environment;
   readonly settings: SessionSettings;
   readonly forges: ReadonlyMap<string, Forge>;
+  readonly evidence: ReadonlyMap<string, EvidenceProvider>;
   readonly silences: ReadonlySet<string>;
   readonly git: GitPortOptions;
   readonly logger: Logger;
@@ -213,6 +216,8 @@ export function cardPorts(context: CardContext): CardPorts {
     tree: treeOf(checkout),
     read: readOf(),
     scan: scanOf(checkout, secretsOf(context.environment)),
+    evidence: context.evidence,
+    keep: keepOf(settings.runsRoot),
     now: () => new Date(),
   };
 }
