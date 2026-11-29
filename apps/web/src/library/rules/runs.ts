@@ -175,10 +175,10 @@ export function listItemOf(item: RunListItem): ListRow {
  * Maps the first page of each open group to Home; the queue counts every queued run, and a group with a next page links to all of them.
  * shortcut: run list rows carry no finish time, so Finished today stays empty until the contract sends one.
  * @param groups The first page of each group.
- * @param spentTodayCents What today cost so far.
+ * @param spent What the Finished group says today cost, empty for none.
  * @returns Home's groups, and which of them hold more runs than they show.
  */
-export function homeOf(groups: HomeGroups, spentTodayCents: number): HomeData {
+export function homeOf(groups: HomeGroups, spent: string): HomeData {
   const { waiting, running, queued } = groups;
   return {
     waiting: waiting.runs.map(listItemOf),
@@ -187,7 +187,7 @@ export function homeOf(groups: HomeGroups, spentTodayCents: number): HomeData {
       items: queued.runs.map(listItemOf),
       note: queued.total === 0 ? '' : `${queued.total} queued`,
     },
-    finished: { items: [], cost: `${formatCents(spentTodayCents)} spent today` },
+    finished: { items: [], cost: spent },
     more: {
       waiting: waiting.nextCursor !== null,
       running: running.nextCursor !== null,

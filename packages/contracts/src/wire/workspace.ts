@@ -132,11 +132,20 @@ export const SettingsApplied = z.strictObject({
   report: DoctorReport,
 });
 
-/** A usage window, how to group it and a page of its rows; at most 92 days, counting both ends. A step groups by the name of the step that spent, a model by the model the proxy priced. The cursor is the place of the last row of the page before. */
+/** A usage window, how to group it and a page of its rows; at most 92 days, counting both ends, as calendar days in `zone` (UTC by default). `project` narrows it to one project. A step groups by the name of the step that spent, a model by the model the proxy priced. The cursor is the place of the last row of the page before. */
 export const UsageQuery = z
   .strictObject({
     from: z.iso.date(),
     to: z.iso.date(),
+    project: ProjectSlug.optional(),
+    zone: z
+      .string()
+      .max(64)
+      .refine(
+        (zone) => zone === 'UTC' || Intl.supportedValuesOf('timeZone').includes(zone),
+        'zone must be an IANA time zone, such as Europe/Paris',
+      )
+      .default('UTC'),
     by: z.enum(['day', 'project', 'agent', 'runtime', 'run', 'step', 'model']).default('day'),
     cursor: z.string().min(1).max(400).optional(),
     limit: Limit,
