@@ -99,7 +99,7 @@ async function answered(
  * shortcut: an approval is refused, since there is no approvals table yet; decide it here once there is one.
  * @param dependencies Who may answer, the member lookup, the answer route and the logger.
  * @param signal Ends answers when the worker stops.
- * @returns The handler; it never rejects, and a failure it did not expect is logged and refused.
+ * @returns The handler; an expected failure is refused, and a throw, a bug, rejects it so it reaches the process's fatal handler.
  */
 export function replyHandler(
   dependencies: ReplyDependencies,
@@ -108,28 +108,13 @@ export function replyHandler(
   return async (event) => {
     switch (event.kind) {
       case 'answer': {
-        const done = await fromPromise(
-          () => answered(dependencies, event, signal),
-          () => undefined,
-        );
-        if (!done.ok) {
-          dependencies.logger.log('error', 'slack answer refused', { reason: 'failed' });
-          return 'refused';
-        }
-        if (done.value.ok) return 'accepted';
-        dependencies.logger.log('info', 'slack answer refused', { reason: done.value.error });
+        const done = await answered(dependencies, event, signal);
+        if (done.ok) return 'accepted';
+        dependencies.logger.log('info', 'slack answer refused', { reason: done.error });
         return 'refused';
       }
-      case 'message': {
-        const asks = { ...dependencies.asks, start: startOf(dependencies) };
-        const taken = await fromPromise(
-          () => takeAsk(asks, event),
-          () => undefined,
-        );
-        if (taken.ok) return taken.value;
-        dependencies.logger.log('error', 'chat ask refused', { reason: 'failed' });
-        return 'refused';
-      }
+      case 'message':
+        return takeAsk({ ...dependencies.asks, start: startOf(dependencies) }, event);
       case 'approval':
         return 'refused';
       default:
