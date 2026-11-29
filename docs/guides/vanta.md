@@ -18,11 +18,11 @@ workflow = "card.to-pr"
 
 ## Options
 
-| Option                 | Default | Meaning                                                                                                                                                                                                                |
-| ---------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `assets`               | `{}`    | A map from a failing resource's name (case aside, or its last path segment, such as an image path's last part) to a project name or alias. At most 200. A resource not in the map routes by its own last path segment. |
-| `defaultProject`       | none    | The project a test falls back to when no label or text routes it, before the workspace's `default_project`. A test whose resources were not read gets only this.                                                       |
-| `internalRepositories` | `[]`    | Repositories, as `owner/name`, whose resources are left out of a test, such as tooling that never reaches production. A test that fails only on them is not raised. At most 50.                                        |
+| Option                 | Default | Meaning                                                                                                                                                                                                                                                                                                       |
+| ---------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `assets`               | `{}`    | A map from a failing resource's name (case aside) to a project name or alias. At most 200. A name is tried whole, then without an image tag or digest (`:1.2`, `@sha256:...`) or a pull request number (`#12`), then by the last path segment of that. A resource not in the map routes by that last segment. |
+| `defaultProject`       | none    | The project a test falls back to when no label or text routes it, before the workspace's `default_project`. A test whose resources were not read gets only this.                                                                                                                                              |
+| `internalRepositories` | `[]`    | Repositories, as `owner/name`, whose resources are left out of a test, such as tooling that never reaches production. A test that fails only on them is not raised. At most 50.                                                                                                                               |
 
 ```ts
 vanta({
