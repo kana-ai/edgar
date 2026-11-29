@@ -1,4 +1,6 @@
+import { commentSlot } from '@edgar/agents';
 import { routes } from '@edgar/contracts';
+import { jsonb } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createRunsStep, createRunsTimeline } from '../../src/handlers/timeline';
@@ -220,6 +222,49 @@ describe('runsTimeline', () => {
       ok: false,
       error: { code: 'error_run_not_found' },
     });
+  });
+
+  test('tells each run whether its own opened comment reached the card, though two runs worked the same card', async () => {
+    const seeded = async (
+      slot: (id: string) => string,
+      status: 'settled' | 'failed',
+    ): Promise<string> => {
+      const id = await seedRun(database, alpha, { status: 'running', started_at: started });
+      await seedStep(database, id, {
+        name: 'opened',
+        seq: 1,
+        stage: 0,
+        kind: 'local',
+        status: 'succeeded',
+        started_at: started,
+        finished_at: later(1),
+      });
+      await database
+        .insertInto('owed_writes')
+        .values({
+          extension: 'github',
+          target: 'octo/example#9',
+          slot: slot(id),
+          desired: jsonb('Opened.'),
+          run_id: id,
+          status,
+        })
+        .execute();
+      return id;
+    };
+    const first = await seeded((id) => commentSlot('opened', id), 'settled');
+    const second = await seeded((id) => commentSlot('opened', id), 'failed');
+    const older = await seeded(() => 'comment:opened', 'settled');
+    const tagOf = async (id: string) => {
+      const answer = await timeline({ runId: id }, viewer);
+      if (!answer.ok) throw new Error(`the timeline failed: ${answer.error.code}`);
+      return routes.runsTimeline.output.parse(answer.value).stages[0]?.steps[0]?.tag?.text;
+    };
+    expect([await tagOf(first), await tagOf(second), await tagOf(older)]).toEqual([
+      'Card told',
+      'Card not told',
+      'Card told',
+    ]);
   });
 
   test('passes a database failure through', async () => {
