@@ -38,7 +38,7 @@ import type {
 } from '../../src/flows/ports';
 import type { RevisePorts } from '../../src/flows/revise';
 import type { ThreadReply } from '../../src/flows/thread';
-import type { ProjectFacts } from '../../src/flows/state';
+import type { OtherCard, ProjectFacts } from '../../src/flows/state';
 import type { CheckExit } from '../../src/flows/verify';
 
 /** The run every flow test drives. */
@@ -119,6 +119,7 @@ export interface World {
   readonly replied: Map<string, ThreadReply>;
   limits: RunLimits;
   paces: PullPace[];
+  others: OtherCard[];
   now: Date;
 }
 
@@ -223,6 +224,7 @@ export function world(): World {
       largeDiffLines: 200,
     },
     paces: [{ lastHour: 0, lastDay: 0, deadline: new Date('2026-01-03T03:04:05Z') }],
+    others: [],
     now: new Date('2026-01-02T03:04:05Z'),
   };
 }
@@ -328,6 +330,7 @@ export function ports(state: World): CardPorts {
     },
     forges: new Map([['github', forge(state)]]),
     limits: state.limits,
+    others: async () => state.others,
     pace: async () => {
       state.log.push('pace');
       const pace = state.paces.length > 1 ? state.paces.shift() : state.paces[0];

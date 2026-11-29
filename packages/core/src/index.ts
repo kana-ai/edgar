@@ -59,6 +59,9 @@ export { inside } from './git/inside';
 export { protectedPaths, recordedPaths, type RecordedPaths } from './git/paths';
 export type { Brand } from './ids/brand';
 export {
+  cardContext,
+  commentCharacters,
+  commentLimit,
   feedPosition,
   savedPosition,
   upstreamId,

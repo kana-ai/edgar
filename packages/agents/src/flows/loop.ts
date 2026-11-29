@@ -21,6 +21,7 @@ import {
   pullLink,
   questionComment,
   questionNotice,
+  recommended,
   refusedQuestion,
   stoppedText,
   uncheckedQuestion,
@@ -28,7 +29,7 @@ import {
 } from './messages';
 import type { AskedQuestion, CardPorts, QuestionOption } from './ports';
 import { forgeOf, touchedProtected } from './push';
-import { nextRound, parkQuestion, reviewLimits } from './review';
+import { nextRound, parkQuestion, parkRecommendation, reviewLimits } from './review';
 import {
   AskOption,
   Asking,
@@ -195,6 +196,7 @@ export async function checked(
     refusal.message,
     outputs,
     repeated ? undefined : next.failures.length,
+    answerLabels[repeated ? 'stop' : 'one_more_round'],
   );
   const options = optionsOf(RetryOption.options);
   return ok(await ask(ports, context, next, { waitStep: 'blocked', prompt, options }));
@@ -218,7 +220,11 @@ export async function decided(
   const next = nextRound(state.rounds, limits, state.plan.paths);
   if (next.continue) return ok(state);
   if (next.stop.kind === 'clean') return ok(new Jump('vet', state));
-  const prompt = parkQuestion(next.stop, state.rounds.at(-1)?.upheld ?? []).question;
+  const advice = answerLabels[parkRecommendation(next.stop, state.rounds)];
+  const prompt = recommended(
+    parkQuestion(next.stop, state.rounds.at(-1)?.upheld ?? []).question,
+    advice,
+  );
   const options = optionsOf(ParkOption.options);
   return ok(
     new Jump('park', await ask(ports, context, state, { waitStep: 'park', prompt, options })),
