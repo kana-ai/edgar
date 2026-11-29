@@ -251,6 +251,11 @@ export const errors = {
     description: 'These checks did not pass: #{checks}.',
     fix: 'Fix the change so every check passes.',
   },
+  error_check_command_missing: {
+    kind: 'invalid',
+    description: 'The check #{check} could not start: the program it runs was not found.',
+    fix: "Install the program the check runs, or correct the check's command in the project file.",
+  },
   error_flow_stopped: {
     kind: 'rejected',
     description: 'A person answered stop to #{step}, so the run ended without a pull request.',

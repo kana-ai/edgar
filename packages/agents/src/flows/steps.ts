@@ -518,7 +518,11 @@ export async function verified(
     output === undefined || output === '' ? [] : [{ check: name, tail: output }],
   );
   const { proof: _proof, test: _test, ...slotted } = state;
-  return ok(refused(slotted, problem(errors, 'error_verify_failed', { checks: named }), outputs));
+  const missing = outcome.checks.find(
+    (check) => check.problem?.code === 'error_check_command_missing',
+  )?.problem;
+  const found = missing ?? problem(errors, 'error_verify_failed', { checks: named });
+  return ok(refused(slotted, found, outputs));
 }
 
 /** What the reviewer answers: its findings, or what kept it from reading the change. */

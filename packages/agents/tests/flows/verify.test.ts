@@ -96,6 +96,41 @@ describe('runChecks', () => {
     expect(outcome.verdict).toBe('pending');
   });
 
+  test.each([
+    ['bash', 'bash: line 1: bun: command not found'],
+    ['sh', 'sh: 1: bun: not found'],
+    ['env', 'env: ‘bun’: No such file or directory'],
+  ])('a check whose program %s cannot find is a missing command', async (_shell, output) => {
+    const port = fakePort({ test: ok({ exitCode: 2, timedOut: false, output }) });
+    const outcome = await runChecks(checks, port.runCheck, new AbortController().signal);
+    expect(outcome.checks[1]?.problem?.code).toBe('error_check_command_missing');
+  });
+
+  test.each([
+    ['bash', 'bash: line 1: ./scripts/check.sh: No such file or directory'],
+    ['sh', 'sh: 1: ./scripts/check.sh: not found'],
+  ])('a script path %s cannot find is a missing command', async (_shell, output) => {
+    const script: readonly ProjectCheck[] = [{ name: 'script', run: './scripts/check.sh --all' }];
+    const port = fakePort({ script: ok({ exitCode: 2, timedOut: false, output }) });
+    const outcome = await runChecks(script, port.runCheck, new AbortController().signal);
+    expect(outcome.checks[0]?.problem?.code).toBe('error_check_command_missing');
+  });
+
+  test('exit code 127 is a missing command whatever the output says', async () => {
+    const port = fakePort({ lint: ok({ exitCode: 127, timedOut: false }) });
+    const outcome = await runChecks(checks, port.runCheck, new AbortController().signal);
+    expect(outcome.checks[0]?.verdict).toBe('unavailable');
+    expect(outcome.checks[0]?.problem?.code).toBe('error_check_command_missing');
+  });
+
+  test("a not found line for another name in the check's own output is an ordinary failure", async () => {
+    const output = 'sh: 1: left-pad: not found\nerror: Cannot find module "bun-types": not found';
+    const port = fakePort({ test: ok({ exitCode: 1, timedOut: false, output }) });
+    const outcome = await runChecks(checks, port.runCheck, new AbortController().signal);
+    expect(outcome.checks[1]?.verdict).toBe('failed');
+    expect(outcome.checks[1]?.problem).toBeUndefined();
+  });
+
   test('zero checks is its own verdict, which cannot claim passed', async () => {
     const port = fakePort({});
     const outcome = await runChecks([], port.runCheck, new AbortController().signal);

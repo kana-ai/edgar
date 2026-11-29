@@ -1162,6 +1162,21 @@ describe('implementer retry', () => {
     });
   });
 
+  test('a check whose command is missing ends the run at once with no repair round', async () => {
+    const state = world();
+    state.verifyExit = {
+      exitCode: 127,
+      timedOut: false,
+      output: 'bash: line 1: bun: command not found',
+    };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure?.code).toBe('error_check_command_missing');
+    expect(driven.reached.slice(-3)).toEqual(['verify', 'checked', 'ended']);
+    expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(1);
+    expect(state.asked).toEqual([]);
+    expect(comments(state).map(([slot]) => slot)).toEqual([`comment:missing:${run}`]);
+  });
+
   test('the same failure twice in a row parks on a person, and stop ends the run', async () => {
     const state = world();
     state.verifyExit = { exitCode: 1, timedOut: false };
