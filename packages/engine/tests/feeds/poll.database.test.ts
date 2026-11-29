@@ -217,7 +217,10 @@ describe('pollFeed', () => {
     const source = feeder([
       ok(
         page(
-          [card('c-1'), card('c-2', { author: { id: 'stranger', email: 'x@example.com' } })],
+          [
+            card('c-1', { key: 'ENG-1' }),
+            card('c-2', { author: { id: 'stranger', email: 'x@example.com' } }),
+          ],
           'p-1',
         ),
       ),
@@ -235,8 +238,9 @@ describe('pollFeed', () => {
     ]);
     expect(stored.runs[0]?.input).toMatchObject({
       trust: 'team',
-      item: { upstreamId: 'c-1', body: 'Please fix it.' },
+      item: { upstreamId: 'c-1', key: 'ENG-1', body: 'Please fix it.' },
     });
+    expect(stored.runs[1]?.input).not.toHaveProperty('item.key');
     expect(stored.items.map((item) => [item.upstream_id, item.trust, item.run_id])).toEqual(
       stored.runs.map((run, index) => [`c-${index + 1}`, index === 0 ? 'team' : 'outside', run.id]),
     );

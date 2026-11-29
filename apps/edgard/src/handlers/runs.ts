@@ -50,6 +50,9 @@ const microUsdPerCent = 10_000;
 /** The part of a run's input that holds its ticket's page, as a feeder stored it. */
 const StoredItem = z.object({ item: z.object({ url: WebLink }) });
 
+/** The part of a run's input that holds its card's short key, such as ENG-412, when the feeder gave one. */
+const StoredKey = z.object({ item: z.object({ key: z.string().min(1) }) });
+
 /** The part of a draft step's output that holds the pull request it opened. */
 const StoredPull = z.object({ pull: z.object({ url: WebLink }) });
 
@@ -96,7 +99,7 @@ export function currentStep<Step extends StepBrief>(steps: readonly Step[]): Ste
 }
 
 /**
- * Builds one run list row; the ticket links to the page the feeder stored for it, when that is an https address. Stages show one-based. `version` is the run's `event_count`, which every guarded write raises, so actions compare it. The total counts the stages that have steps, since steps are written as the run reaches them. A person wait needs a question; no table holds approvals yet, so none is ever needed.
+ * Builds one run list row; the ticket links to the page the feeder stored for it, when that is an https address, and is named by the card's short key when the run kept one. Stages show one-based. `version` is the run's `event_count`, which every guarded write raises, so actions compare it. The total counts the stages that have steps, since steps are written as the run reaches them. A person wait needs a question; no table holds approvals yet, so none is ever needed.
  * @param facts The run and what it needs of its project, requester and steps.
  * @param now The time elapsed is counted to while the run is not finished.
  * @returns The row.
@@ -106,6 +109,7 @@ export function listItem(facts: RunFacts, now: Date): RunListItem {
   const current = currentStep(facts.steps);
   const detail = run.park_reason ?? failureText(run.failure) ?? current?.name ?? '';
   const stored = StoredItem.safeParse(run.input);
+  const key = StoredKey.safeParse(run.input);
   return {
     runId: run.id,
     version: run.event_count,
@@ -127,6 +131,7 @@ export function listItem(facts: RunFacts, now: Date): RunListItem {
     createdAt: run.created_at.toISOString(),
     startedAt: run.started_at?.toISOString() ?? null,
     ...(stored.success ? { ticketUrl: stored.data.item.url } : {}),
+    ...(key.success ? { ticketKey: key.data.item.key.slice(0, 40) } : {}),
   };
 }
 

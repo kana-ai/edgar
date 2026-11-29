@@ -1,4 +1,4 @@
-import type { CardPorts, CheckExit, SlotFacts } from '@edgar/agents';
+import type { CardPorts, CheckExit, ProjectCheck, SlotFacts } from '@edgar/agents';
 import {
   err,
   fromPromise,
@@ -160,7 +160,8 @@ export async function runInUnit(
   if (code === busyExit) return err(problem(errors, 'error_check_busy', { check: command.name }));
   if (code === refusedExit)
     return err(problem(errors, 'error_check_refused', { check: command.name }));
-  const tail = code === 0 ? '' : outputTail(output, context.secrets);
+  const tail =
+    code === 0 ? '' : outputTail(output, context.secrets).replaceAll(command.folder, '.');
   return ok({ exitCode: code, timedOut: false, ...(tail === '' ? {} : { output: tail }) });
 }
 
@@ -242,21 +243,51 @@ async function copyTests(
  * @returns The port.
  */
 export function onBaseOf(context: ChecksContext): CardPorts['onBase'] {
-  return async (slot, test, signal) => {
-    const found = await targetOf(context.checkout, slot.path);
-    if (!found.ok) return found;
-    const { repository, project } = found.value;
-    const copyId = runId.parse(crypto.randomUUID());
-    const made = await context.checkout.slots.create(copyId, repository, slot.base);
-    if (!made.ok) return made;
-    const copy = made.value.path;
-    const ready = (await context.checkout.prepare?.(copy, project, signal)) ?? true;
-    const copied = ready
-      ? await copyTests(context, slot, copy)
-      : err(problem(errors, 'error_base_setup_failed', { project }));
-    const command = { ...test, folder: copy, project, setup: false };
-    const exit = copied.ok ? await runInUnit(context, command, signal) : copied;
-    await context.checkout.slots.remove(copyId);
-    return exit;
-  };
+  return (slot, test, signal) =>
+    onCopy(context, slot, test, signal, (copy) => copyTests(context, slot, copy));
+}
+
+/**
+ * Builds the port that runs a project check on a copy of the base commit as it is, made, readied and removed the way the base proof's copy is.
+ * shortcut: one copy per failed check; a project with many failing checks pays one setup each.
+ * @param context The checks context.
+ * @returns The port.
+ */
+export function baselineOf(context: ChecksContext): CardPorts['baseline'] {
+  return (slot) => (check, signal) =>
+    onCopy(context, slot, check, signal, async () => ok(undefined));
+}
+
+/**
+ * Runs a command on a fresh copy of the slot's base commit: the copy is made from the mirror, readied like a slot, filled, run in a session unit, and removed; a copy whose setup did not finish runs nothing.
+ * @param context The checks context.
+ * @param slot The slot.
+ * @param command The check or test.
+ * @param signal Stops it.
+ * @param fill Puts what the run needs into the copy.
+ * @returns How the command ended, or why it could not run.
+ */
+async function onCopy(
+  context: ChecksContext,
+  slot: SlotFacts,
+  command: ProjectCheck,
+  signal: AbortSignal,
+  fill: (copy: string) => Promise<Result<void, Problem>>,
+): Promise<Result<CheckExit, Problem>> {
+  const found = await targetOf(context.checkout, slot.path);
+  if (!found.ok) return found;
+  const { repository, project } = found.value;
+  const copyId = runId.parse(crypto.randomUUID());
+  const made = await context.checkout.slots.create(copyId, repository, slot.base);
+  if (!made.ok) return made;
+  const copy = made.value.path;
+  const ready = (await context.checkout.prepare?.(copy, project, signal)) ?? true;
+  const filled = ready
+    ? await fill(copy)
+    : err(problem(errors, 'error_base_setup_failed', { project }));
+  const exit = filled.ok
+    ? await runInUnit(context, { ...command, folder: copy, project, setup: false }, signal)
+    : filled;
+  await context.checkout.slots.remove(copyId);
+  return exit;
 }
