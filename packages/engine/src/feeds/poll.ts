@@ -13,6 +13,7 @@ import {
   type MicroUsd,
   type PollPage,
   type Result,
+  type RunId,
   type Trust,
 } from '@edgar/core';
 import {
@@ -74,7 +75,14 @@ export interface PollOptions {
   readonly fixes?: FixChecks | undefined;
 }
 
-/** What one tick did to one feed: pages committed, items stored, runs started, how it ended, and the items of a shared mount that routed nowhere or whose labels named two projects, when there were any. */
+/** A sighting that started no run while the run that fixed its card writes back nowhere, so nobody was told: the item, the fixed run and why. */
+interface UntoldNote {
+  readonly item: string;
+  readonly run: RunId;
+  readonly reason: string;
+}
+
+/** What one tick did to one feed: pages committed, items stored, runs started, how it ended, the items of a shared mount that routed nowhere or whose labels named two projects, and the sightings told to no card, when there were any. */
 export interface PollTally {
   readonly feed: string;
   readonly pages: number;
@@ -82,13 +90,15 @@ export interface PollTally {
   readonly started: number;
   readonly outcome: 'caught_up' | 'more' | 'lost' | 'failed';
   readonly routing?: readonly RouteNote[];
+  readonly untold?: readonly UntoldNote[];
 }
 
-/** What the items of one page are routed with: each project's feed on the polled mount, by slug, the routes worth logging, and the sightings of fixed cards decided before the page's transaction. */
+/** What the items of one page are routed with: each project's feed on the polled mount, by slug, the routes worth logging, the sightings of fixed cards decided before the page's transaction, and those told to no card. */
 interface PageRoutes {
   readonly feeds: ReadonlyMap<string, ProjectFeed>;
   readonly notes: RouteNote[];
   readonly sightings: ReadonlyMap<string, Sighting>;
+  readonly untold: UntoldNote[];
 }
 
 /** Where an item goes: the feed of the project that runs it, none when it routes nowhere, and the route worth logging, if any. */
@@ -102,6 +112,7 @@ interface PageTally {
   readonly stored: number;
   readonly started: number;
   readonly notes: readonly RouteNote[];
+  readonly untold: readonly UntoldNote[];
 }
 
 interface ClaimRow {
@@ -481,7 +492,9 @@ async function storeItem(
   if (target.feed === undefined || !wakes(target.feed, item)) return 'stored';
   const sighting = page.sightings.get(sightingKey(item));
   if (sighting?.kind === 'told') {
-    await tell(open, sighting, new Date());
+    if (sighting.fixed.card === undefined)
+      page.untold.push({ item: item.upstreamId, run: sighting.fixed.id, reason: sighting.reason });
+    else await tell(open, sighting, new Date());
     return 'stored';
   }
   const owned = trustOf(raw, rulesOf(target.feed, options));
@@ -553,10 +566,11 @@ async function storeAll(
   sightings: ReadonlyMap<string, Sighting>,
 ): Promise<PageTally> {
   const notes: RouteNote[] = [];
-  const tally = { stored: 0, started: 0, notes };
+  const untold: UntoldNote[] = [];
+  const tally = { stored: 0, started: 0, notes, untold };
   const routing = options.routes?.get(feed.extension);
   const names = options.workflows.map((workflow) => workflow.name);
-  const page = { feeds: await feedsOf(open, feed, routing, names), notes, sightings };
+  const page = { feeds: await feedsOf(open, feed, routing, names), notes, sightings, untold };
   const outcomes = [];
   for (const item of items) outcomes.push(await storeItem(open, feed, item, options, page));
   outcomes.push(...(await storeComments(open, feed, comments, options, page.feeds)));
@@ -675,7 +689,12 @@ async function pages(
     throw new Error(`feed ${feed.name} was claimed for a feeder this release does not serve`);
   const tally = { feed: feed.name, pages: 0, stored: 0, started: 0 };
   const notes: RouteNote[] = [];
-  const summary = () => (notes.length === 0 ? tally : { ...tally, routing: notes });
+  const untold: UntoldNote[] = [];
+  const summary = () => ({
+    ...tally,
+    ...(notes.length === 0 ? {} : { routing: notes }),
+    ...(untold.length === 0 ? {} : { untold }),
+  });
   let current: PolledFeed = { ...feed, kind: mounted.kind };
   while (tally.pages < options.maxPages && !options.signal.aborted) {
     const page = await fetchPage(mounted.feeder, current.position, options);
@@ -696,6 +715,7 @@ async function pages(
     tally.stored += committed.value.stored;
     tally.started += committed.value.started;
     notes.push(...committed.value.notes);
+    untold.push(...committed.value.untold);
     current = { ...current, position: page.value.next, version: current.version + 1, failures: 0 };
     if (!more) return ok({ ...summary(), outcome: 'caught_up' });
   }

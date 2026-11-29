@@ -36,9 +36,14 @@ interface FixedRun {
   readonly watch: DeployWatch;
 }
 
-/** What a sighting of a fixed card means: the fixed card is told why no run starts, or the build seen holds the fix, so the fix did not hold and recurrence `n` of the fixed run starts. */
+/** What a sighting of a fixed card means: the fixed card is told why no run starts, with the reason in short, or the build seen holds the fix, so the fix did not hold and recurrence `n` of the fixed run starts. */
 export type Sighting =
-  | { readonly kind: 'told'; readonly fixed: FixedRun; readonly text: string }
+  | {
+      readonly kind: 'told';
+      readonly fixed: FixedRun;
+      readonly text: string;
+      readonly reason: string;
+    }
   | { readonly kind: 'recurred'; readonly fixed: FixedRun; readonly n: number };
 
 /** The sighting fields a run carries, each kept only when it is well formed. */
@@ -146,7 +151,7 @@ function familyOf(
 }
 
 /**
- * Reads a family's runs, newest first.
+ * Reads a family's runs, newest first: the runs its trigger key or fingerprint names, and every retry of them down the retry chain, since a retry copies the run's card under a trigger key of its own.
  * @param open The transaction.
  * @param family The trigger key, or the mount and fingerprint.
  * @param project The project whose runs count, or undefined on a mount several projects share.
@@ -157,22 +162,35 @@ async function familyRuns(
   family: Family,
   project: ProjectId | undefined,
 ) {
-  const query = open
+  return open
+    .withRecursive('family(id)', (creator) => {
+      const named = creator
+        .selectFrom('runs')
+        .select('id')
+        .where((where) =>
+          'key' in family
+            ? where.or([
+                where('trigger_key', '=', family.key),
+                sql<boolean>`starts_with(trigger_key, ${`${family.key}:recurrence:`})`,
+              ])
+            : where.and([
+                sql<boolean>`input->'item'->>'fingerprint' = ${family.fingerprint}`,
+                sql<boolean>`starts_with(trigger_key, ${`${family.extension}:`})`,
+              ]),
+        );
+      const roots = project === undefined ? named : named.where('project_id', '=', project);
+      return roots.union(
+        creator
+          .selectFrom('runs')
+          .innerJoin('family', 'family.id', 'runs.retry_of')
+          .select('runs.id'),
+      );
+    })
     .selectFrom('runs')
     .select(['id', 'status', 'ticket', 'settings', 'trigger_key'])
-    .where((where) =>
-      'key' in family
-        ? where.or([
-            where('trigger_key', '=', family.key),
-            sql<boolean>`starts_with(trigger_key, ${`${family.key}:recurrence:`})`,
-          ])
-        : where.and([
-            sql<boolean>`input->'item'->>'fingerprint' = ${family.fingerprint}`,
-            sql<boolean>`starts_with(trigger_key, ${`${family.extension}:`})`,
-          ]),
-    )
-    .orderBy('created_at', 'desc');
-  return (project === undefined ? query : query.where('project_id', '=', project)).execute();
+    .where('id', 'in', (creator) => creator.selectFrom('family').select('family.id'))
+    .orderBy('created_at', 'desc')
+    .execute();
 }
 
 /**
@@ -347,6 +365,10 @@ export async function sightingsOf(
             kind: 'told',
             fixed: fix.fixed,
             text: toldText(verdict, fields, fix.fixed.watch.commit),
+            reason:
+              verdict.kind === 'unplaced'
+                ? verdict.reason
+                : 'the build seen does not hold the fix yet',
           },
     );
   }

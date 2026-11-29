@@ -349,6 +349,36 @@ describe('pollLoop', () => {
     expect(lines[0]).not.toHaveProperty('routing');
   });
 
+  test('warns about the sightings that started no run and were told to no card, apart from the tally', async () => {
+    const controller = new AbortController();
+    const lines: unknown[] = [];
+    const logger = createLogger((line) => {
+      lines.push(JSON.parse(line));
+    });
+    const run = runId.parse('0198c3a0-0000-7000-8000-000000000001');
+    const untold = [{ item: 'k-2', run, reason: 'the build seen does not hold the fix yet' }];
+    const tally: PollTally = {
+      feed: 'incidents',
+      pages: 1,
+      stored: 1,
+      started: 0,
+      outcome: 'caught_up',
+      untold,
+    };
+    const answers = [ok(tally)];
+    const tick = async () => {
+      const answer = answers.shift();
+      if (answer === undefined) controller.abort();
+      return answer ?? ok(undefined);
+    };
+    await pollLoop(tick, controller.signal, logger, 1);
+    expect(lines).toMatchObject([
+      { level: 'info', message: 'feed polled', feed: 'incidents' },
+      { level: 'warn', message: 'sightings told to no card', feed: 'incidents', sightings: untold },
+    ]);
+    expect(lines[0]).not.toHaveProperty('untold');
+  });
+
   test('polls again at once after a tick that read a feed, sleeps when none is due or a tick failed, and stops on abort', async () => {
     const controller = new AbortController();
     const lines: string[] = [];
