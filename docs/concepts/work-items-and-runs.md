@@ -48,7 +48,7 @@ edgar-workspace/
 
 1. A **feeder** polls its source every `poll_seconds` and returns a page of items. Each item has an upstream id, a version, an author, a title, a body, labels, a URL and a state. The title and body are marked as untrusted text.
 2. **Intake** decides what to do with each item: start a team run, start a read-only run, or drop it. See [Trust](#trust).
-3. The engine **creates a run** once per project and item. A repeat of the same item finds the run that exists instead of making a second one.
+3. The engine **creates a run** once per project and item. A repeat of the same item finds the run that exists instead of making a second one. On a feeder with `batch`, a team finding that one change can fix together with others, such as a dependency to move, joins the project's waiting run of its kind instead. See `batch` in the [configuration reference](../reference/configuration.md#feeders).
 4. A **worker** claims the run, takes a lease on it, and runs its steps one by one. Each step's result is stored before the next step starts.
 5. When the run needs a person, it **waits**: for an answer to a question, or for a person to merge the pull request.
 6. The run ends as `succeeded`, `failed` or `cancelled`. A run that keeps crashing ends as `parked`, for a person to look at.

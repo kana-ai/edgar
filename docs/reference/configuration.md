@@ -236,6 +236,17 @@ At most 50. A feeder connects a mounted extension's feeder to a workflow.
 | `poll_seconds` | 10 to 86400          | `60`                 | How often the feeder reads.                                                                                                                                                                                                                                                                                                                         |
 | `trust`        | `authors` or `team`  | `authors`            | `authors` decides trust from each item's author, as in [Trust](../concepts/work-items-and-runs.md#trust). `team` is for a machine-written feeder: the incidents of a log feeder or of `edgar-self`, the alerts of a github mount with `feed = "dependabot"`, and the findings of `aikido` and `vanta` start team runs that may open a pull request. |
 | `statuses`     | table of state names | none                 | The tracker states a team run moves its card to on the feeder's own mount, by stage: `working`, `review`, `waiting`, `testing` and `done`. Without it, EDGAR only comments there. See the note below.                                                                                                                                               |
+| `batch`        | table                | none                 | How many findings of one kind one run may fix together, and how long the first waits for the rest of its sweep: `max` 2 to 20 cards (default 8), `wait_minutes` 1 to 60 (default 15). Only team runs batch. See the note below.                                                                                                                     |
+
+With `batch`, a feeder's findings that one change can fix together share one run. The github extension's Dependabot alerts and Aikido's `open_source` and `docker_container` findings are of the kind `dependencies`. Other findings, and every item a person wrote, run alone. The first finding of a kind starts a run that waits `wait_minutes` before a worker takes it. Each later finding of the same kind for the same project joins that run while it waits, up to `max` cards. The planner and every agent after it read all the cards, as data. The run moves, comments on and reacts to every card it carries, and its pull request lists the others under "Also fixes". A later change to a carried finding goes to the same run. A question the run asks goes to its first card only. Not yet built: a batch whose run fails is not split into runs of one card; retry the run, or close the finding that breaks it.
+
+```toml
+[[feeders]]
+mount = "github-alerts"
+workflow = "card.to-pr"
+trust = "team"
+batch = { max = 8, wait_minutes = 15 }
+```
 
 On a mount a feeder reads, EDGAR writes only comments and its "seen" reaction, on the item a run came from: a run's question goes there whatever `tracker` says, with its answers in words, and a team member's reply answers it: its first line names an answer and the lines after it are an instruction. It never writes labels to a mount it feeds from, and writes status there only when the feeder sets `statuses`. When `tracker` names the same mount as a feeder that sets no `statuses`, `edgard` logs `team trackers take comments only`, posts the run's comments there and refuses its status and label writes. To write labels back, name a different mount id.
 

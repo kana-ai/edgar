@@ -100,7 +100,7 @@ function oneLine(text: string, most: number): string {
 }
 
 /**
- * Maps one Dependabot alert to a feed item: its advisory text untrusted, the description fenced as data, its link built on github.com, a dismissed or fixed alert closed, and a svc: label with the repository's name, so a mount several projects share routes the alert to the project of that name or alias.
+ * Maps one Dependabot alert to a feed item: its advisory text untrusted, the description fenced as data, its link built on github.com, a dismissed or fixed alert closed, and a svc: label with the repository's name, so a mount several projects share routes the alert to the project of that name or alias; every alert is a dependency to move, so one change may fix several.
  * @param repo The repository.
  * @param alert The alert.
  * @returns The feed item, written by `dependabot:<repo>`.
@@ -133,6 +133,7 @@ function alertItem(repo: string, alert: Alert): FeedItem {
     title: untrusted(`Dependabot: ${oneLine(advisory.summary, 200)} (${named})`),
     body: untrusted(lines.join('\n')),
     labels: ['dependabot', severity, ...placeLabels([repo], { places: {} })],
+    batch: 'dependencies',
     url,
     state: alert.state === 'open' ? 'open' : 'closed',
   };

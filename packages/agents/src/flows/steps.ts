@@ -180,9 +180,28 @@ export async function seen(
 ): Promise<Result<z.infer<typeof Seen>, CallFailure>> {
   const project = await ports.project(context);
   if (!project.ok) return project;
-  const operation = operationId(context.runId, 0);
-  await ports.owe(context, seenWrite(input.item.upstreamId, operation, ports.now()));
+  for (const card of cardsOf(input)) {
+    const operation =
+      card.suffix === ''
+        ? operationId(context.runId, 0)
+        : operationId(`${context.runId}:seen${card.suffix}`, 0);
+    await ports.owe(context, seenWrite(card.target, operation, ports.now()));
+  }
   return ok({ input, project: project.value });
+}
+
+/**
+ * The cards a run answers for: its own, then each other finding its batch carries, with the suffix that keeps each card's writes apart; its own card has none, so a run stored before batches owes the same writes.
+ * @param input The run input.
+ * @returns Each card's id and suffix.
+ */
+function cardsOf(
+  input: RunInput,
+): readonly { readonly target: RunInput['item']['upstreamId']; readonly suffix: string }[] {
+  return [
+    { target: input.item.upstreamId, suffix: '' },
+    ...input.riders.map((rider) => ({ target: rider.upstreamId, suffix: `:${rider.upstreamId}` })),
+  ];
 }
 
 /**
@@ -196,7 +215,7 @@ export function commentSlot(event: string, run: string): Slot {
 }
 
 /**
- * Owes one comment on the card for an event; the event names the slot and the write's operation, so a replay posts it once.
+ * Owes one comment for an event on the card and on each other card its batch carries; the event names the slot and the write's operation, so a replay posts it once.
  * @param ports The ports.
  * @param context The step's context, whose transaction the write joins.
  * @param state Any state with the run input.
@@ -211,17 +230,19 @@ export async function comment(
   event: string,
   text: string,
 ): Promise<void> {
-  await ports.owe(context, {
-    operationId: operationId(`${context.runId}:comment:${event}`, 0),
-    target: state.input.item.upstreamId,
-    slot: commentSlot(event, context.runId),
-    desired: text,
-    queuedAt: ports.now(),
-  });
+  for (const card of cardsOf(state.input)) {
+    await ports.owe(context, {
+      operationId: operationId(`${context.runId}:comment:${event}${card.suffix}`, 0),
+      target: card.target,
+      slot: commentSlot(event, context.runId),
+      desired: text,
+      queuedAt: ports.now(),
+    });
+  }
 }
 
 /**
- * Owes the move of a team run's card to a stage, on its feed's own mount, where the feed's `statuses` name the state; a feed that names none moves nothing, and an outside author's card, whose run never changes code, is never moved.
+ * Owes the move of a team run's card, and of each other card its batch carries, to a stage, on its feed's own mount, where the feed's `statuses` name the state; a feed that names none moves nothing, and an outside author's card, whose run never changes code, is never moved.
  * shortcut: nothing moves a card to done yet; a deploy watch, not yet built, will call this with done.
  * @param ports The ports.
  * @param context The step's context, whose transaction the write joins.
@@ -236,14 +257,16 @@ export async function moved(
   stage: CardStage,
 ): Promise<void> {
   if (state.input.trust !== 'team') return;
-  const write = {
-    operationId: operationId(`${context.runId}:status:${stage}`, 0),
-    target: state.input.item.upstreamId,
-    slot: 'status',
-    desired: stage,
-    queuedAt: ports.now(),
-  } as const;
-  await ports.owe(context, write, 'source');
+  for (const card of cardsOf(state.input)) {
+    const write = {
+      operationId: operationId(`${context.runId}:status:${stage}${card.suffix}`, 0),
+      target: card.target,
+      slot: 'status',
+      desired: stage,
+      queuedAt: ports.now(),
+    } as const;
+    await ports.owe(context, write, 'source');
+  }
 }
 
 /**

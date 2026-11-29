@@ -8,7 +8,7 @@ import type { VerifyOutcome } from './verify';
 /** The forge's CI as the body reports it: no CI, still running, or the ready decision. */
 export type CiState = { readonly kind: 'none' } | { readonly kind: 'running' } | ReadyAction;
 
-/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the base proof, the review rounds, what the verifier found no check proved, and the issue it closes in its own repository, or null. */
+/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, and the other cards of its batch. */
 export interface BodyInput {
   readonly plan: Plan;
   readonly cardTitle: UntrustedText;
@@ -18,6 +18,7 @@ export interface BodyInput {
   readonly rounds: readonly RoundFacts[];
   readonly untested: readonly { readonly what: string; readonly why: string }[];
   readonly closes: number | null;
+  readonly alsoFixes: readonly { readonly title: UntrustedText; readonly url: string }[];
 }
 
 const denied = [
@@ -210,6 +211,13 @@ export function pullText(input: BodyInput): { readonly title: string; readonly b
     `This change answers the request ${code(input.cardTitle)}.`,
     '',
     ...(input.closes === null ? [] : [`Closes #${input.closes}.`, '']),
+    ...(input.alsoFixes.length === 0
+      ? []
+      : [
+          '## Also fixes',
+          ...input.alsoFixes.map((other) => `- ${code(other.title)}: ${scrub(other.url)}`),
+          '',
+        ]),
     '## What changed',
     paragraphs(plan.summary),
     '',

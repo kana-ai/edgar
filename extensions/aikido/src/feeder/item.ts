@@ -109,8 +109,11 @@ function whereOf(issue: Issue): string {
     .join(' ');
 }
 
+/** Aikido's issue types that are a dependency to move, so one change may fix several of them; its code, secret and cloud findings are each worked alone. */
+const dependencyTypes = new Set(['open_source', 'docker_container']);
+
 /**
- * Builds the work item of one open Aikido issue group: its worst issue names it, its newest actionable change versions it, every place Aikido found it is fenced as data, and its places become routing labels.
+ * Builds the work item of one open Aikido issue group: its worst issue names it, its newest actionable change versions it, every place Aikido found it is fenced as data, its places become routing labels, and a dependency finding may share a change with others.
  * @param id The issue group id.
  * @param issues The group's open issues, at least one.
  * @param app The web address of the account's region.
@@ -149,6 +152,7 @@ export function openItem(
     labels: ['security', worst.severity, worst.type, ...placeLabels(placesOf(issues), placement)],
     url: `${app}/issues/${id}/detail`,
     state: 'open',
+    ...(dependencyTypes.has(worst.type) ? { batch: 'dependencies' } : {}),
   };
 }
 

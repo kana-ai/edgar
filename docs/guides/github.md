@@ -115,6 +115,7 @@ workflow = "card.to-pr"
 - The feeder reads every repository in turn, newest change first, one page of 50 per poll, and stops once it reaches what the last sweep saw. Each poll sends one request, so 25 repositories cost 25 requests a sweep, well inside GitHub's 5,000 an hour.
 - Each alert carries the label `svc:<repository name>`. When several projects read the mount, the alert goes to the project with that name or alias; see [`[routing]`](../reference/configuration.md#routing).
 - An alert's author is `dependabot:<owner/name>`. No person wrote it, so by default it starts a read-only run. Set `trust = "team"` on the feeder to let alerts start team runs that may open a pull request. A person still merges.
+- Every alert is a dependency to move. With `batch` on a team feeder, the alerts of one sweep for a project share one run and one pull request; see `batch` in the [configuration reference](../reference/configuration.md#feeders).
 - The token must read Dependabot alerts: on a fine-grained token, the "Dependabot alerts" read permission; on a classic token, the `security_events` scope (`public_repo` is enough for a public repository). Dependabot alerts must be on in the repository's Code security settings. Otherwise each poll fails with `error_github_alerts_denied`.
 - An alert item takes no comments: a run's question on one fails with `error_github_target_invalid`. Name a different `tracker` to have run comments go elsewhere.
 
