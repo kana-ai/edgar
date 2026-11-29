@@ -217,15 +217,19 @@ export function claudeSdkRuntime(options: ClaudeSdkOptions): Runtime {
   };
 }
 
+/** The program the runtime runs from the session PATH. */
+const binary = 'claude';
+
 /** The Claude Agent SDK runtime on edgard's host: the SDK's own query, `claude` from the session PATH, and the host's piped processes; credentials stay with the host's model proxy. */
 export const claudeSdkAdapter: RuntimeAdapter = defineRuntime({
   name: 'claude-sdk',
   capabilities: claudeSdkCapabilities,
+  binary,
   create: (host) =>
     ok(
       claudeSdkRuntime({
         query,
-        executable: 'claude',
+        executable: binary,
         askTimeoutMilliseconds,
         spawn: host.spawn,
         stop: (spec) => host.processes(spec).stop(),

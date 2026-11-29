@@ -8,7 +8,7 @@ import { BreakdownTabs } from './overview/breakdown';
 import { BudgetRow } from './overview/budget-row';
 import { SpendOverview } from './overview/spend-overview';
 import { OpenPanel } from './panels/open-panel';
-import type { UsageData, UsagePanel, UsageTab } from './types';
+import type { CostLine, UsageData, UsagePanel, UsageTab } from './types';
 import { UsageHeader, UsageRange } from './usage-header';
 import { UsageSkeleton } from './usage-skeleton';
 
@@ -26,6 +26,8 @@ export type UsageScreenProps = {
   onTabChange: (tab: UsageTab) => void;
   panel?: UsagePanel | undefined;
   onPanel: (panel: UsagePanel | undefined) => void;
+  /** The runs of the day open in the panel, read when the day opens. */
+  dayRuns?: Remote<readonly CostLine[], 'unavailable'> | undefined;
   exporting: boolean;
   onExportingChange: (open: boolean) => void;
   onExport: (grain: ExportGrain) => void;
@@ -165,6 +167,7 @@ export const UsageScreen = (props: UsageScreenProps) => {
           <OpenPanel
             data={loaded}
             panel={props.panel}
+            dayRuns={props.dayRuns}
             canManage={props.canChangeLimits}
             onPanel={props.onPanel}
             onStopRun={props.onStopRun}

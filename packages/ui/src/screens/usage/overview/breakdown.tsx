@@ -100,9 +100,9 @@ export const Breakdown = ({
     }
   };
   return (
-    <div className="flex min-h-56 flex-1 flex-col">
+    <div className="flex flex-col">
       <BreakdownTabs tab={tab} meta={data.meta[tab]} onTabChange={onTabChange} />
-      <div className="-mx-2.5 min-h-0 flex-1 overflow-y-auto overscroll-contain">{table()}</div>
+      <div className="-mx-2.5">{table()}</div>
     </div>
   );
 };

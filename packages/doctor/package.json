@@ -21,7 +21,8 @@
     "@edgar/agents": "workspace:*",
     "@edgar/configuration": "workspace:*",
     "@edgar/core": "workspace:*",
-    "@edgar/database": "workspace:*"
+    "@edgar/database": "workspace:*",
+    "@edgar/runtime": "workspace:*"
   },
   "devDependencies": {
     "@edgar/typescript-config": "workspace:*",

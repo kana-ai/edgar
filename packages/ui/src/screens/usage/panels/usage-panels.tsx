@@ -1,4 +1,5 @@
 import { Button } from '#ui/button/index';
+import { StatePage } from '#ui/feedback/index';
 import {
   formatCents,
   KindTile,
@@ -10,6 +11,8 @@ import {
 import { AiBrain01Icon, ArrowLeft01Icon, ArrowRight01Icon, Icon } from '#ui/icon/index';
 import { usePaged } from '#ui/navigation/index';
 import { cn } from '#ui/styling/index';
+import { Figure } from '#ui/screens/figures/index';
+import { type Remote, Skeleton } from '#ui/screens/frame/index';
 import { DetailPanel } from '#ui/surfaces/index';
 import type { CostLine, DayCost, Overrun } from '#ui/screens/usage/types';
 
@@ -151,11 +154,62 @@ export const OverrunPanel = ({ overrun, canManage, onClose, onStop, onAdd }: Ove
 
 export type DayPanelProps = {
   day: DayCost;
-  lines: readonly CostLine[];
+  lines: Remote<readonly CostLine[], 'unavailable'>;
   previous?: string | undefined;
   next?: string | undefined;
   onDay: (key: string) => void;
   onClose: () => void;
+};
+
+/**
+ * The day's runs and their total, grey bars while they load, or Try again when they did not.
+ * @param props The day, its runs, and Try again, which opens the day again.
+ * @returns The panel's body.
+ */
+const DayRuns = ({ day, lines, onDay }: Pick<DayPanelProps, 'day' | 'lines' | 'onDay'>) => {
+  if (lines.state === 'loading') {
+    return (
+      <div
+        aria-busy="true"
+        aria-label="Loading the day’s runs"
+        className="flex flex-col gap-3 py-2"
+      >
+        {[180, 220, 160].map((width) => (
+          <Skeleton key={width} width={width} />
+        ))}
+      </div>
+    );
+  }
+  if (!lines.result.ok) {
+    return (
+      <StatePage
+        size="section"
+        figure={<Figure name="plug" label="A plug pulled from its socket" />}
+        title="Runs didn’t load"
+        action={
+          <Button
+            onClick={() => {
+              onDay(day.key);
+            }}
+          >
+            Try again
+          </Button>
+        }
+      >
+        The server didn’t answer. The day’s total on the chart is still right.
+      </StatePage>
+    );
+  }
+  const runs = lines.result.value;
+  return (
+    <div className="flex flex-col gap-2">
+      <CostLines key={day.key} lines={runs} />
+      <p className="m-0 flex justify-between border-t border-line pt-2.5 text-meta text-muted">
+        <span>{runs.length === 1 ? '1 run' : `${runs.length} runs`}</span>
+        <b className="font-medium text-ink">{formatCents(day.cents)}</b>
+      </p>
+    </div>
+  );
 };
 
 /** A bar opened: every run that day with its cost, summing to the bar. */
@@ -190,12 +244,6 @@ export const DayPanel = ({ day, lines, previous, next, onDay, onClose }: DayPane
       </span>
     }
   >
-    <div className="flex flex-col gap-2">
-      <CostLines key={day.key} lines={lines} />
-      <p className="m-0 flex justify-between border-t border-line pt-2.5 text-meta text-muted">
-        <span>{`${lines.length} rows, all settled`}</span>
-        <b className="font-medium text-ink">{formatCents(day.cents)}</b>
-      </p>
-    </div>
+    <DayRuns day={day} lines={lines} onDay={onDay} />
   </DetailPanel>
 );
