@@ -77,6 +77,14 @@ describe('sessionUnit', () => {
     expect(unit.ok ? unit.value.environmentFile.text : '').toBe('TOKEN="a\\"b\\\\c\\$d\\`e"\n');
   });
 
+  test('keeps a value of several lines inside its quotes, which systemd reads as one value', () => {
+    const environment = { PATHS: 'a.ts\nINJECTED="x"\n#b.ts' };
+    const unit = sessionUnit({ ...reviewer, environment }, everything);
+    expect(unit.ok ? unit.value.environmentFile.text : '').toBe(
+      'PATHS="a.ts\nINJECTED=\\"x\\"\n#b.ts"\n',
+    );
+  });
+
   test('keeps the lowercase proxy variables that curl and pip read', () => {
     const unit = sessionUnit(
       { ...reviewer, environment: { https_proxy: 'http://127.0.0.1:7002' } },
@@ -109,7 +117,8 @@ describe('sessionUnit', () => {
     { ...reviewer, limits: { ...reviewer.limits, tasksMax: 0 } },
     { ...reviewer, limits: { ...reviewer.limits, memoryMaxBytes: 1.5 } },
     { ...reviewer, environment: { 'BAD NAME': 'x' } },
-    { ...reviewer, environment: { TOKEN: 'one\nINJECTED=two' } },
+    { ...reviewer, environment: { TOKEN: 'one\r\nINJECTED=two' } },
+    { ...reviewer, environment: { TOKEN: 'one\0two' } },
   ])('refuses a spec it cannot build safely (%#)', (spec) => {
     expect(sessionUnit(spec, everything)).toMatchObject({
       ok: false,

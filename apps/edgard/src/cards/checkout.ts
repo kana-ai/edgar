@@ -358,12 +358,12 @@ export function treeOf(context: CheckoutContext): CardPorts['tree'] {
  * Records the slot's changed files with their diff lines in the run's changes file, which the changes routes show and the commit keeps to; written whole, then moved into place.
  * @param context Git and the runs folder.
  * @param slot The slot.
- * @returns Nothing, or why the changes could not be read or written.
+ * @returns The changed paths, or why the changes could not be read or written.
  */
 export async function recordChanges(
   context: CheckoutContext,
   slot: SlotFacts,
-): Promise<Result<void, Problem>> {
+): Promise<Result<readonly string[], Problem>> {
   const diff = await diffOf(context.git, slot);
   if (!diff.ok) return diff;
   const run = basename(slot.path);
@@ -381,7 +381,7 @@ export async function recordChanges(
     await rename(temporary, join(folder, changesFile));
   }, describeThrown);
   return written.ok
-    ? ok(undefined)
+    ? ok(files.map((file) => file.path))
     : err(problem(errors, 'error_changes_unwritable', { run, reason: written.error }));
 }
 

@@ -282,7 +282,10 @@ describe('the tree port', () => {
 
   test('keeps the paths recorded before the checks, and changes the fingerprint with the tree', async () => {
     const context = contextWith();
-    expect(await recordChanges(context, slot)).toEqual({ ok: true, value: undefined });
+    expect(await recordChanges(context, slot)).toEqual({
+      ok: true,
+      value: ['gone.txt', 'keep.txt', 'café menu.txt'],
+    });
     const written = Written.parse(
       JSON.parse(await readFile(join(root, 'runs', run, 'changes.json'), 'utf8')),
     );
