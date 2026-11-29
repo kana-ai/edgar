@@ -139,6 +139,15 @@ const shellDenies = {
 } as const satisfies Record<string, readonly (readonly string[])[]>;
 
 /**
+ * Narrows the tools of a session on a pinned checkout to those that neither write the slot nor run a shell, so the guard refuses every edit, build and install there.
+ * @param tools The session's tools.
+ * @returns The tools that only read.
+ */
+export function pinnedTools(tools: readonly ToolName[]): readonly ToolName[] {
+  return tools.filter((tool) => !writesSlot[tool] && !shellTools.has(tool));
+}
+
+/**
  * Builds the deny rules of one shell tool.
  * @param tool The shell tool.
  * @returns One rule per denied command, with its reason.
