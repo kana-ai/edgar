@@ -22,10 +22,17 @@ describe('builtInExtensions', () => {
     expect(found).toEqual(entries.map(() => true));
   });
 
-  test('every extension mounts with no options', () => {
-    expect(entries.map((entry) => entry.definition.options.safeParse(undefined).success)).toEqual(
-      entries.map(() => true),
+  test('every extension but google-cloud-logging mounts with no options', () => {
+    const plain = entries.filter((entry) => entry !== builtInExtensions['google-cloud-logging']);
+    expect(plain.map((entry) => entry.definition.options.safeParse(undefined).success)).toEqual(
+      plain.map(() => true),
     );
+  });
+
+  test('google-cloud-logging needs the project it reads', () => {
+    const options = builtInExtensions['google-cloud-logging'].definition.options;
+    expect(options.safeParse(undefined).success).toBe(false);
+    expect(options.safeParse({ projectId: 'demo-project' }).success).toBe(true);
   });
 
   test('claude-code needs one of its sign-in variables', () => {

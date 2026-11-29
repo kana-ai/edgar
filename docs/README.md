@@ -37,8 +37,8 @@ Every page describes the code as it is today. Anything planned but not built say
 | [Aikido](guides/aikido.md)                             | Open security issues as work items.                      |
 | [Vanta](guides/vanta.md)                               | Failing compliance tests as work items.                  |
 | [UptimeRobot](guides/uptimerobot.md)                   | Monitors that are down as incidents.                     |
-| [Docker logs](guides/docker.md)                        | Container logs to incidents. Not mountable yet.          |
-| [Google Cloud Logging](guides/google-cloud-logging.md) | Cloud log entries to incidents. Not mountable yet.       |
+| [Docker logs](guides/docker.md)                        | Container logs to incidents.                             |
+| [Google Cloud Logging](guides/google-cloud-logging.md) | Cloud log entries to incidents.                          |
 | [Writing an extension](guides/writing-an-extension.md) | Your own feeder, tracker or tool, step by step.          |
 
 ## Reference

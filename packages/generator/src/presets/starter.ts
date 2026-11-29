@@ -9,6 +9,8 @@ const optIn: ReadonlySet<BuiltInName> = new Set([
   'aikido',
   'vanta',
   'uptimerobot',
+  'google-cloud-logging',
+  'docker',
 ]);
 
 /** A workspace with one example project and every extension this Edgar ships, except the ones a workspace opts in to. */

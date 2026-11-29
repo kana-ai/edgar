@@ -1,7 +1,5 @@
 # Google Cloud Logging
 
-> **Not mountable yet.** This package exists in `extensions/`, but it is not in EDGAR's built-in list (`packages/extensions/src/registry/builtin.ts`). A workspace's `edgar.config.ts` cannot import `@edgar/extension-google-cloud-logging` today. This page describes the extension as the code is written.
-
 The `google-cloud-logging` extension reads the log entries of one Google Cloud project with a service account key. It gives two capabilities:
 
 - **logs**, to read log entries as evidence;

@@ -101,9 +101,9 @@ The same extension can be mounted twice with different ids. A project's `[[feede
 | [Aikido](../guides/aikido.md)                             | `@edgar/extension-aikido`               | feeder                 | yes      |
 | [Vanta](../guides/vanta.md)                               | `@edgar/extension-vanta`                | feeder                 | yes      |
 | [UptimeRobot](../guides/uptimerobot.md)                   | `@edgar/extension-uptimerobot`          | logs, feeder           | yes      |
-| [Docker](../guides/docker.md)                             | `@edgar/extension-docker`               | logs, feeder           | not yet  |
-| [Google Cloud Logging](../guides/google-cloud-logging.md) | `@edgar/extension-google-cloud-logging` | logs, feeder           | not yet  |
+| [Docker](../guides/docker.md)                             | `@edgar/extension-docker`               | logs, feeder           | yes      |
+| [Google Cloud Logging](../guides/google-cloud-logging.md) | `@edgar/extension-google-cloud-logging` | logs, feeder           | yes      |
 
-"Built in" means the package is in `packages/extensions/src/registry/builtin.ts`. A workspace can import a built-in extension without installing it. The two that are not built in yet cannot be imported by a workspace today.
+"Built in" means the package is in `packages/extensions/src/registry/builtin.ts`. A workspace can import a built-in extension without installing it.
 
 To write your own, read [Writing an extension](../guides/writing-an-extension.md). To type-check and test it in your workspace's own repository, install the SDK from the release your EDGAR runs, as [Releasing](../operating/releasing.md#use-the-sdk-from-a-release) shows.
