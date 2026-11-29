@@ -34,7 +34,7 @@ All sessions run in `edgar-sessions.slice`, which caps them together. A host tha
 
 ## What a session sees
 
-A session starts with an empty environment. It gets a fixed `PATH`, a home folder inside the slot's `.git`, the proxy's address, and a **session token** in place of every API key. The real keys stay in `edgard`'s memory. See [Environment](../reference/environment.md#inside-an-agent-session).
+A session starts with an empty environment. It gets a fixed `PATH`, a home folder inside the slot's `.git`, the proxy's address, and a **session token** in place of every API key. The real keys stay in `edgard`'s memory. A run whose project names a [slot environment](../reference/configuration.md#slot_environment) also gets that environment's variables, under EDGAR's own, which they never replace. See [Environment](../reference/environment.md#inside-an-agent-session).
 
 The agent's skills are copied into `skills/<name>/` in that home before the session starts, since the session cannot see the workspace. Each new session copies them again, so a change a session makes to a copy does not reach the next one. A skill the agent names that the workspace does not hold stops the session before anything is copied, with `error_session_skill_missing`.
 

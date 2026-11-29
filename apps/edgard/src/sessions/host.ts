@@ -33,6 +33,7 @@ import {
 } from '@edgar/runtime';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { RunVariables } from '../cards/environments';
 import { errors } from '../error';
 import type { ModelProxy } from './proxy';
 
@@ -74,10 +75,12 @@ export interface HostDependencies {
   readonly limits: UnitLimits;
   readonly cli: readonly string[];
   readonly effects: HostEffects;
+  /** The variables of a run's slot environment that this worker holds, which its sessions get under their own. */
+  readonly variables: (run: RunId) => RunVariables;
 }
 
 /**
- * Builds the unit of one session command and writes its environment file, which holds the session token, at mode 600.
+ * Builds the unit of one session command and writes its environment file, which holds the session token, at mode 600; the variables of the run's slot environment go under the session's own, which they never replace.
  * @param dependencies The proxy, the session root, the limits and the effects.
  * @param properties The unit properties this host enforces.
  * @param spec The session.
@@ -115,7 +118,7 @@ function preparedUnit(
       sessionRoot: dependencies.sessionRoot,
       access: spec.access,
       limits: dependencies.limits,
-      environment: { ...environment, PATH: searchPath },
+      environment: { ...dependencies.variables(spec.runId), ...environment, PATH: searchPath },
       command,
     },
     properties,
