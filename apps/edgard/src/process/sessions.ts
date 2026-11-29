@@ -21,12 +21,12 @@ import {
   credentialSecrets,
   defineRuntime,
   gitPortFor,
+  pause,
   readHostFacts,
   slots,
   startGuard,
   startProxy,
   type GitPortOptions,
-  type Repository,
   type RuntimeAdapter,
   type UnitLimits,
   registryTunnel,
@@ -40,7 +40,7 @@ import { errors } from '../error';
 import { hostEffects, releaseSlot, type HostDependencies } from '../sessions/host';
 import { goModCache, projectCaches } from '../cards/toolchains';
 import { judgedReviewer } from '../sessions/judge';
-import { createAgentPort } from '../sessions/port';
+import { createAgentPort, type PortDependencies } from '../sessions/port';
 import {
   startModelProxy,
   vendorEnvironment,
@@ -92,7 +92,7 @@ export function repositoryNameOf(url: string): string {
 const SeenInput = z.object({ item: z.object({ seenCommit: z.string().regex(/^[0-9a-f]{40}$/) }) });
 
 /**
- * Finds the repository a run works on: the first repository of its project in the workspace, with the project's name, and the commit the run's item was seen on when it names one.
+ * Finds the repository a run works on: the first repository of its project in the workspace, with the project's name, the timeouts its stages name, and the commit the run's item was seen on when it names one.
  * @param database The worker's database.
  * @param projects The workspace's projects.
  * @returns A lookup by run, with the project's protected globs when it lists some, refusing a run whose project the workspace no longer has.
@@ -100,18 +100,7 @@ const SeenInput = z.object({ item: z.object({ seenCommit: z.string().regex(/^[0-
 export function repositoryOf(
   database: Database,
   projects: readonly Project[],
-): (runId: RunId) => Promise<
-  Result<
-    {
-      readonly repository: Repository;
-      readonly base?: string;
-      readonly project: string;
-      readonly seenCommit?: string;
-      readonly protected?: readonly string[];
-    },
-    Problem
-  >
-> {
+): PortDependencies['repositoryOf'] {
   return async (runId) => {
     const found = await transaction(database, async (open) =>
       ok(
@@ -134,6 +123,7 @@ export function repositoryOf(
     return ok({
       repository,
       project: project.file.project.name,
+      stages: project.file.stages,
       ...(globs.length === 0 ? {} : { protected: globs }),
       ...(first.branch === undefined ? {} : { base: first.branch }),
       ...(seen === undefined ? {} : { seenCommit: seen }),
@@ -343,6 +333,7 @@ export async function startSessions(
     slots: slots(folders, git, releaseSlot),
     git,
     repositoryOf: repositoryOf(database, workspace.projects),
+    wait: pause,
     listen: startGuard,
     reviewer: judgedReviewer(proxy, send, proxy.secrets()),
     guardRoot: settings.guardRoot,

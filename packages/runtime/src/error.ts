@@ -63,6 +63,18 @@ export const errors = {
     description: '#{runtime} runs read-only sessions only; agent #{agent} asks to write.',
     fix: 'Give #{agent} a runtime with a pre-tool hook, or make it read-only.',
   },
+  error_runtime_silent: {
+    kind: 'internal',
+    description:
+      'The session of #{runtime} sent nothing for #{minutes} minutes, so Edgar stopped its turn.',
+    fix: 'Nothing to do: Edgar tries the step again and resumes the session. When it falls silent again, read the last tool call in the session transcript.',
+  },
+  error_runtime_timed_out: {
+    kind: 'unavailable',
+    description:
+      'The step #{step} ran for #{minutes} minutes, its limit, so Edgar stopped its session.',
+    fix: 'Give the step more time with timeout_minutes under [stages.#{step}] in the project edgar.toml, or split the work into smaller cards.',
+  },
   error_runtime_unexpected: {
     kind: 'internal',
     description: '#{runtime} failed in a way Edgar does not classify.',
