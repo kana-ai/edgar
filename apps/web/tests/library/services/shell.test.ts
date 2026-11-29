@@ -50,12 +50,27 @@ describe('accountOf', () => {
     });
   });
 
+  test('offers Sign out through IAP only when IAP signed the person in', async () => {
+    const { client } = fakeClient({
+      ok: true,
+      value: { email: 'lena@example.com', role: 'operator', waitingOnYou: 2 },
+    });
+    const incoming = new Headers({
+      'x-goog-authenticated-user-email': 'accounts.google.com:lena@example.com',
+    });
+    expect((await accountOf(client, incoming)).signOut).toBe('/?gcp-iap-mode=CLEAR_LOGIN_COOKIE');
+    expect(await accountOf(client, new Headers())).not.toHaveProperty('signOut');
+  });
+
   test('falls back to the request when edgard refuses', async () => {
     const { client } = fakeClient(refusal, 401);
     const incoming = new Headers({
       'x-goog-authenticated-user-email': 'accounts.google.com:sam@example.com',
     });
-    expect(await accountOf(client, incoming)).toEqual({ name: 'sam@example.com' });
+    expect(await accountOf(client, incoming)).toEqual({
+      name: 'sam@example.com',
+      signOut: '/?gcp-iap-mode=CLEAR_LOGIN_COOKIE',
+    });
     expect(await accountOf(client, new Headers())).toEqual({ name: 'Not signed in' });
   });
 });
