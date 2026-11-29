@@ -81,11 +81,12 @@ export const vanta = defineExtension({
       { message: 'internalPulls needs the internalRepositories it names', path: ['internalPulls'] },
     )
     .prefault({}),
-  environment: githubAppVariables
-    .extend({
+  environment: z
+    .object({
       VANTA_CLIENT_ID: z.string().min(1).max(200),
       VANTA_CLIENT_SECRET: z.string().max(500).pipe(secret),
       GITHUB_TOKEN: z.string().max(500).pipe(secret).optional(),
+      ...githubAppVariables.shape,
     })
     .superRefine(githubIssues),
   hosts: ['api.vanta.com', 'api.github.com'],

@@ -92,8 +92,11 @@ export const githubAppVariables = z.object({
 });
 
 /** A github mount's variables: GITHUB_TOKEN, or the GitHub App's id, installation id and private key. */
-export const githubVariables = githubAppVariables
-  .extend({ GITHUB_TOKEN: z.string().max(500).pipe(secret).optional() })
+export const githubVariables = z
+  .object({
+    GITHUB_TOKEN: z.string().max(500).pipe(secret).optional(),
+    ...githubAppVariables.shape,
+  })
   .superRefine(signInIssues);
 
 /** A github mount's parsed variables. */
