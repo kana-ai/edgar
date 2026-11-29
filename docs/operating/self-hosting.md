@@ -110,7 +110,7 @@ Skip this section if you only run workflows with no agent steps.
 
 Skip this section unless a project has [`[stack]`](../reference/configuration.md#stack). Stacks run on rootless Docker under a dedicated stack user, `edgar-stack`, never on a rootful Docker daemon and never as root. The helper refuses to run as root, and the sudo rule lets the service user run it only as the stack user.
 
-1. **Make the stack user and give it rootless Docker.** Docker rootless needs `uidmap`, a range of sub-uids and sub-gids, and lingering, so the user's daemon runs without a login. Install Docker's `docker-ce-rootless-extras` package (or its static `docker-rootless-extras` archive) and `slirp4netns`, then:
+1. **Make the stack user and give it rootless Docker.** Docker rootless needs `uidmap`, a range of sub-uids and sub-gids, and lingering, so the user's daemon runs without a login. Install `uidmap`, `slirp4netns` and Docker's `docker-ce-rootless-extras` package. With your distribution's Docker package instead, unpack Docker's static `docker-rootless-extras` archive of the same version into the folder that holds `docker` and `dockerd`, usually `/usr/bin`: the setup tool runs `docker` from its own folder, and when it cannot, it never enables the daemon, which then does not start again after a reboot. Then:
 
    ```bash
    sudo useradd --create-home --shell /usr/sbin/nologin edgar-stack
@@ -153,13 +153,16 @@ Skip this section unless a project has [`[stack]`](../reference/configuration.md
 
    The rule also stops the stack user's own processes from reaching the address, which none of them needs.
 
-5. **For screenshots, make the capture folder.** Skip this step unless a project lists `[[stack.screenshots]]`. The helper writes each run's screenshots to `/var/lib/edgar-captures/<run id>/`, which the stack user owns and the service user's group reads:
+5. **For screenshots, make the capture folder and build the browser.** Skip this step unless a project lists `[[stack.screenshots]]`. The helper writes each run's screenshots to `/var/lib/edgar-captures/<run id>/`, which the stack user owns and the service user's group reads. The browser is a headless Chromium on a supported Alpine pinned by digest, built once on the stack user's rootless Docker:
 
    ```bash
    sudo install -d -m 2750 -o edgar-stack -g edgar /var/lib/edgar-captures
+   uid=$(id -u edgar-stack)
+   sudo -u edgar-stack DOCKER_HOST=unix:///run/user/$uid/docker.sock \
+     docker build -t edgar-capture:1 - < packages/runtime/host/edgar-capture.Dockerfile
    ```
 
-   The helper refuses to capture when the folder has any other owner or mode. It runs a headless Chromium image pinned by digest, on the stack user's rootless Docker, and pulls it the first time.
+   The helper refuses to capture when the folder has any other owner or mode, and exits 78 while `edgar-capture:1` is missing; it never pulls a browser. Build the image again to take Chromium's security fixes. The browser shares the network of the stack user's Docker, where the stack's loopback ports are open, and the nftables rule above applies to it too.
 
 The helper takes only a verb (`up`, `health`, `down` or `capture`), a project name, a slot number and a run id, and builds every `docker` call itself. `capture` also takes a screenshot name, a port and a path, opens only `http://127.0.0.1:<port><path>`, and only for a port a container of the run's stack publishes on 127.0.0.1; the browser refuses every other host. `down` also removes the run's screenshots. The compose file is always the project folder's `compose.yaml`, and the compose project is always `edgar-<project>-<slot>`. `edgard` hands it the stack's variables on stdin, so no file is shared between the two users; the helper keeps them in a folder of its own under the stack user's runtime folder, at mode 600, and refuses any line that is not `NAME='value'`. Calls on one slot run one at a time. Agent sessions and checks never get Docker, and cannot call the helper: `NoNewPrivileges` stops `sudo` in their units.
 

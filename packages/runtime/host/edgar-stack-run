@@ -14,9 +14,10 @@
 # publishes a port beyond 127.0.0.1 or uses the host's network. health exits 0 when every service runs, healthy when
 # it has a health check, or has exited 0, and 75 while one is not there yet. down removes the
 # stack's containers, networks and volumes, and the run's screenshots. capture opens
-# http://127.0.0.1:<port><path> in a headless browser pinned by digest, only for a port a container
-# of the stack publishes on 127.0.0.1, with every other host refused, and writes
-# <name>.png to /var/lib/edgar-captures/<run-id>/, which the service user's group reads.
+# http://127.0.0.1:<port><path> in the headless browser of the local image edgar-capture:1, built
+# from edgar-capture.Dockerfile, only for a port a container of the stack publishes on 127.0.0.1,
+# with every other host refused, and writes <name>.png to /var/lib/edgar-captures/<run-id>/, which
+# the service user's group reads. It exits 78 while that image is not built.
 set -euo pipefail
 
 readonly config=/etc/edgar-sessions.conf
@@ -25,7 +26,7 @@ readonly name='^[a-z0-9][a-z0-9-]{0,62}$'
 # Every verb the helper runs, each by its verb_<name> function. A new verb joins this list.
 readonly verbs=(up health down capture)
 readonly capture_root=/var/lib/edgar-captures
-readonly browser=zenika/alpine-chrome@sha256:eb3378c1ed0079f94db054a5fe1aaa790a254ec0d6bbc67eda052420d86a179d
+readonly browser=edgar-capture:1
 
 refuse() {
   printf 'edgar-stack-run: %s\n' "$1" >&2
@@ -120,13 +121,17 @@ stack_publishes() {
 verb_capture() {
   local folder
   [[ $(stack_publishes "$shot_port") == yes ]] || refuse "no container of the stack publishes port $shot_port on 127.0.0.1"
+  if ! docker_of_stack image inspect "$browser" >/dev/null 2>&1; then
+    printf 'edgar-stack-run: the image %s is missing; build it once as %s from packages/runtime/host/edgar-capture.Dockerfile\n' "$browser" "$stack_user" >&2
+    exit 78
+  fi
   owned_by "$capture_root" "$capture_root" "$uid" 2750
   folder=$capture_root/$run
   [[ -d $folder && ! -L $folder ]] || mkdir -m 2750 -- "$folder"
   owned_by "$folder" 'the capture folder of the run' "$uid" 2750
   box=edgar-capture-$run-$shot
   trap 'rm -f -- "$private"; docker_of_stack rm --force "$box" >/dev/null 2>&1 || :' EXIT
-  docker_of_stack create --name "$box" --network host --cap-drop ALL --security-opt no-new-privileges \
+  docker_of_stack create --pull never --name "$box" --network host --cap-drop ALL --security-opt no-new-privileges \
     --memory 1g --pids-limit 512 --shm-size 256m --entrypoint chromium-browser "$browser" \
     --headless --no-sandbox --disable-gpu --hide-scrollbars --window-size=1280,800 --virtual-time-budget=10000 \
     --host-resolver-rules='MAP * ~NOTFOUND, EXCLUDE 127.0.0.1' --proxy-server=http://127.0.0.1:9 \
