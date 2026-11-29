@@ -28,7 +28,7 @@ aikido({
 ```
 
 - `region`: where the Aikido account lives: `eu`, `us`, `au` or `me`. Defaults to `eu`.
-- `locations`: a map from a place (repository, image or cloud, case aside, or its last path segment) to a project name or alias, at most 200. Defaults to none.
+- `locations`: a map from a place (repository, image or cloud, case aside) to a project name or alias, at most 200. A name is tried whole, then without an image tag or digest (`:1.2`, `@sha256:...`) or a pull request number (`#12`), then by the last path segment of that. Defaults to none.
 - `defaultProject`: the project a finding falls back to when no label or text routes it. Defaults to none.
 - `minSeverity`: the least severity raised, `low`, `medium`, `high` or `critical`. Defaults to `low`, every finding.
 - `maxPerPoll`: the most new groups raised in one poll, 1 to 500, worst first. Defaults to no cap.
@@ -59,7 +59,7 @@ From the public API reference at apidocs.aikido.dev:
 - An item's version is the newest `actionable_at` of its issues, so a group that changes or opens again becomes a new version.
 - The position remembers the open groups of the last poll. A group missing from a full read is archived. A read that stops at the page bound, or has an issue that does not parse, archives nothing.
 - Every place is vendor text. It is fenced as untrusted data before an agent sees it.
-- Each item is labelled `svc:<project>` for every place, mapped through `locations` or else by its last path segment, and `default:<project>` when `defaultProject` is set. The engine routes a shared mount's items by these labels.
+- Each item is labelled `svc:<project>` for every place, mapped through `locations` or else by its last path segment without a tag, digest or number, and `default:<project>` when `defaultProject` is set. The engine routes a shared mount's items by these labels.
 - Issues below `minSeverity` are left out before grouping, so a group that falls below the floor is archived like a closed one.
 - With `maxPerPoll`, every group the last poll raised is kept up to date, and new groups are raised worst first up to the cap. The rest are raised by later polls.
 
