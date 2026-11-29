@@ -30,10 +30,10 @@ EDGAR_EMAIL_FROM=edgar@example.com
 
 ## Options
 
-| Option | Default                                              | Meaning                                                                                                                |
-| ------ | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `to`   | none                                                 | The addresses each mail goes to, 1 to 20. Required.                                                                    |
-| `on`   | `pulls_ready`, `review_done`, `question`, `declined` | The notices sent. `ask`, `question_update` and `health` can be added. A notice of another kind is skipped, not failed. |
+| Option | Default                                              | Meaning                                                                                                                                                                                |
+| ------ | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `to`   | none                                                 | The addresses each mail goes to, 1 to 20. Required.                                                                                                                                    |
+| `on`   | `pulls_ready`, `review_done`, `question`, `declined` | The notices sent. `ask`, `ended`, `question_update` and `health` can be added; `ended` is how a run that never posted a notice ended. A notice of another kind is skipped, not failed. |
 
 ## Environment
 
