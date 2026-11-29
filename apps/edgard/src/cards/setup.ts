@@ -3,6 +3,7 @@ import { describeThrown, fromPromise, type RunId } from '@edgar/core';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runInUnit, type UnitContext } from './checks';
+import type { RunEnvironments } from './environments';
 import type { Toolchain } from './toolchains';
 
 /** Readies a new checkout of a project and resolves whether every setup step finished; the signal stops it, and a run's own checkout names its run, which records the tools it was readied with. */
@@ -85,14 +86,22 @@ async function stepFinished(
 }
 
 /**
- * Readies a new checkout: its toolchains first, since setup steps build with them, then its project's setup steps.
+ * Readies a new checkout: its toolchains first, since setup steps build with them, then its project's setup steps, then, for a run's own checkout, the run's slot environment, which the run's checks get again when this one failed.
  * @param toolchains Readies the checkout's toolchains.
  * @param setup Runs the project's setup steps.
- * @returns The step, which resolves what the setup steps resolve.
+ * @param environments The runs' slot environments, none on a worker that gives none.
+ * @returns The step, which resolves true when the setup steps finished and the run's environment, if any, was acquired.
  */
-export function prepareOf(toolchains: Toolchain, setup: Prepare): Prepare {
+export function prepareOf(
+  toolchains: Toolchain,
+  setup: Prepare,
+  environments?: RunEnvironments,
+): Prepare {
   return async (slot, project, signal, run) => {
     await toolchains(slot, project, run);
-    return setup(slot, project, signal);
+    const ready = await setup(slot, project, signal);
+    if (run === undefined || environments === undefined) return ready;
+    const acquired = await environments.acquire({ project, runId: run, checkout: slot, signal });
+    return ready && acquired.ok;
   };
 }

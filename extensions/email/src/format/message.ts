@@ -100,6 +100,11 @@ function contentOf(notice: Notice): Content {
         subject: `Needs a person: ${cardName(notice.card)}`,
         paragraphs: [cardName(notice.card), notice.reason],
       };
+    case 'ended':
+      return {
+        subject: `Stopped: ${cardName(notice.card)}`,
+        paragraphs: [cardName(notice.card), notice.text],
+      };
     case 'question_update':
       return { subject: 'Update on a question', paragraphs: [updateLine(notice.update)] };
     case 'health':
