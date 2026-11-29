@@ -1,11 +1,20 @@
+import { protectedPaths } from '@edgar/core';
+
 /** What a rule does with a call that matches it. */
 export type Effect = 'allow' | 'ask' | 'deny';
 
-/** One permission rule: an effect on a tool, optionally narrowed by its leading arguments, and why it exists, which a refused agent is told. */
+/** Path globs relative to a root, such as a project's protected paths in its slot. */
+export interface PathGlobs {
+  readonly root: string;
+  readonly globs: readonly string[];
+}
+
+/** One permission rule: an effect on a tool, optionally narrowed by its leading arguments or, for a deny or an ask, by the paths its other words name, and why it exists, which a refused agent is told. */
 export interface Rule {
   readonly effect: Effect;
   readonly tool: string;
   readonly args?: readonly string[];
+  readonly paths?: PathGlobs;
   readonly reason?: string;
 }
 
@@ -24,7 +33,7 @@ export interface ParsedCall {
 const strictness = { allow: 0, ask: 1, deny: 2 } as const satisfies Record<Effect, number>;
 
 /**
- * Tells whether a rule covers a call: an allow needs its words as the call's leading words, an ask or deny needs its first word first and the rest anywhere.
+ * Tells whether a rule covers a call: an allow needs its words as the call's leading words, an ask or deny needs its first word first and the rest anywhere, and one with paths also a later word naming a path its globs match.
  * @param rule The rule.
  * @param call The call.
  * @returns Whether the rule matches.
@@ -35,7 +44,10 @@ function matches(rule: Rule, call: ParsedCall): boolean {
   if (rule.effect === 'allow') return words.every((word, index) => call.args[index] === word);
   const [first, ...rest] = words;
   if (first !== undefined && call.args[0] !== first) return false;
-  return rest.every((word) => call.args.includes(word));
+  if (!rest.every((word) => call.args.includes(word))) return false;
+  const { paths } = rule;
+  if (paths === undefined) return true;
+  return protectedPaths(paths.root, paths.globs, call.args.slice(words.length)).length > 0;
 }
 
 /**

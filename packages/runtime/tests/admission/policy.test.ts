@@ -100,6 +100,32 @@ describe('decide', () => {
   });
 });
 
+describe('a deny narrowed to paths', () => {
+  const paths = { root: '/work/slot', globs: ['certs/**'] };
+  const guarded: PermissionPolicy = {
+    version: 1,
+    rules: [
+      { effect: 'allow', tool: 'fs.edit' },
+      { effect: 'allow', tool: 'shell' },
+      { effect: 'deny', tool: 'fs.edit', paths },
+      { effect: 'deny', tool: 'shell', args: ['cp'], paths },
+    ],
+  };
+
+  test.each([
+    ['fs.edit', ['certs/key.pem'], 'deny'],
+    ['fs.edit', ['/work/slot/certs/ca/root.pem'], 'deny'],
+    ['fs.edit', ['src/a.ts'], 'allow'],
+    ['fs.edit', [], 'allow'],
+    ['shell', ['cp', 'new.pem', 'certs/key.pem'], 'deny'],
+    ['shell', ['cp', 'certs/key.pem'], 'deny'],
+    ['shell', ['cat', 'certs/key.pem'], 'allow'],
+    ['shell', ['cp', 'a.ts', 'b.ts'], 'allow'],
+  ] as const)('%s %p is %s', (tool, args, effect) => {
+    expect(decide(guarded, { tool, args })).toBe(effect);
+  });
+});
+
 describe('denyingRule', () => {
   test('names the deny rule that covers a call, and none for a call only missing an allow', () => {
     expect(denyingRule(policy, { tool: 'shell', args: ['git', 'push', '--force'] })).toEqual({
