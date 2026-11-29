@@ -3,7 +3,16 @@ import { PlayListIcon } from '@edgar/ui/icon';
 import { commandGroupsOf } from '#web/components/shell/commands';
 import { runId } from '#tests/fixtures/runs';
 
-const pages = ['/', '/runs', '/chat', '/agents', '/integrations', '/usage', '/settings'];
+const pages = [
+  '/',
+  '/runs',
+  '/releases',
+  '/chat',
+  '/agents',
+  '/integrations',
+  '/usage',
+  '/settings',
+];
 
 describe('commandGroupsOf', () => {
   test('lists every page, each opening its address', () => {
@@ -13,6 +22,7 @@ describe('commandGroupsOf', () => {
     expect(groups[0]?.items.map((item) => item.label)).toEqual([
       'Home',
       'Runs',
+      'Releases',
       'Chat',
       'Agents',
       'Integrations',

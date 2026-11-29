@@ -308,7 +308,7 @@ export function parsePresetFile(file: string, text: string): Result<Preset, Prob
   const routed = routingProblems(
     { routing },
     parsed.value.projects.map(({ name, feeders, routing: aliases }) => ({
-      file: { project: { name, analyze: false }, feeders, routing: aliases },
+      file: { project: { name, analyze: false, protected: [] }, feeders, routing: aliases },
     })),
   );
   if (routed.length > 0) return err(routed);

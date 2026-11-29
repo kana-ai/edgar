@@ -662,3 +662,48 @@ describe('routing', () => {
     });
   });
 });
+
+describe('protected paths in a project file', () => {
+  const path = 'projects/qa/edgar.toml';
+
+  /**
+   * Puts a `protected` line under the project's [project] table.
+   * @param line The line.
+   * @returns The project file.
+   */
+  function protecting(line: string): string {
+    return project.replace('[project]\n', `[project]\n${line}\n`);
+  }
+
+  test('protects nothing unless the project lists paths', () => {
+    expect(parseTomlFile(path, project, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { project: { protected: [] } },
+    });
+  });
+
+  test('keeps each glob the project lists', () => {
+    const text = protecting('protected = ["certs/**", "include/generated.h", "*.override.toml"]');
+    expect(parseTomlFile(path, text, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { project: { protected: ['certs/**', 'include/generated.h', '*.override.toml'] } },
+    });
+  });
+
+  test.each([
+    ['an absolute path', 'protected = ["/etc/certs/**"]'],
+    ['a path that leaves the repository', 'protected = ["../other/**"]'],
+    ['a parent folder in the middle', 'protected = ["certs/../../x"]'],
+    ['an empty glob', 'protected = [""]'],
+    ['a glob above 200 characters', `protected = ["${'a'.repeat(201)}"]`],
+    [
+      'more than 50 globs',
+      `protected = [${Array.from({ length: 51 }, (_, index) => `"p${index}"`).join(', ')}]`,
+    ],
+  ])('refuses %s', (_case, line) => {
+    expect(parseTomlFile(path, protecting(line), ProjectFile)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_invalid_value' }],
+    });
+  });
+});

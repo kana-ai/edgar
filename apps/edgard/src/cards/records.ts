@@ -167,7 +167,7 @@ export function parentOf(database: Database): RevisePorts['parent'] {
 }
 
 /**
- * Reads what the workflow needs of a project: its first repository, the forge mount it names or the only one mounted, whether its commits are signed off, the labels its pull requests get, its checks and the configuration a plan freezes.
+ * Reads what the workflow needs of a project: its first repository, the forge mount it names or the only one mounted, whether its commits are signed off, the labels its pull requests get, its protected globs, its checks and the configuration a plan freezes.
  * shortcut: a repository with no branch is taken as main; add the default branch to the project file when a target needs it.
  * @param project The project.
  * @param forges The mounted forges by mount id.
@@ -194,6 +194,7 @@ function factsOf(project: Project, forges: readonly string[]): Result<ProjectFac
     ci: first.ci ? 'expected' : 'none',
     signOff: first.sign_off,
     labels: first.labels,
+    protected: project.file.project.protected,
     analyze: project.file.project.analyze,
     configuration: { repository: { url: first.url, branch: first.branch ?? null }, checks },
     ...(releases === undefined
@@ -264,6 +265,32 @@ export function paceOf(): CardPorts['pace'] {
       lastDay: counts?.day ?? 0,
       deadline: run?.deadline_at ?? new Date(0),
     };
+  };
+}
+
+/** What a run's stored input says of its card: its link. */
+const RunCard = z.object({ item: z.object({ url: z.string() }) });
+
+/**
+ * Builds the port that lists the other open cards of the run's project that Edgar has card runs for, newest first, at most 50, in the step's own transaction: each card with an unfinished run, which a card closed upstream would have cancelled, by its run's title and the link its run input carries.
+ * shortcut: a card whose runs all ended is left out though it may still be open; read the tracker when triage needs those too.
+ * @returns The port.
+ */
+export function othersOf(): CardPorts['others'] {
+  return async (context) => {
+    const latest = await sql<{ readonly title: string; readonly input: unknown }>`
+      SELECT title, input FROM (
+        SELECT DISTINCT ON (r.ticket) r.title, r.input, r.created_at
+        FROM runs r JOIN runs own ON own.id = ${context.runId}
+        WHERE r.project_id = own.project_id AND r.workflow = ${cardWorkflow}
+          AND r.ticket IS NOT NULL AND r.ticket IS DISTINCT FROM own.ticket
+          AND r.status NOT IN ('succeeded', 'failed', 'cancelled')
+        ORDER BY r.ticket, r.created_at DESC
+      ) open ORDER BY created_at DESC LIMIT 50`.execute(context.transaction);
+    return latest.rows.flatMap((row) => {
+      const card = RunCard.safeParse(row.input);
+      return card.success ? [{ title: row.title, url: card.data.item.url }] : [];
+    });
   };
 }
 

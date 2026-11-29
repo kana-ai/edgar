@@ -16,6 +16,18 @@ const signal = new AbortController().signal;
 /** GitHub's answer when no comment changed. */
 const noComments = (): Response => answer(200, []);
 
+/** GitHub's GraphQL answer for issues with no comments and nothing linking to them. */
+const noContext = (): Response => answer(200, { data: { repository: {} } });
+
+/**
+ * Tells a call for the context of a page's issues from the feed's REST calls.
+ * @param url The request's URL.
+ * @returns True for a context call.
+ */
+function asksContext(url: string): boolean {
+  return new URL(url).pathname === '/graphql';
+}
+
 /**
  * Tells the list of open pull requests the review read asks for, which these tests answer empty.
  * @param url The request's URL.
@@ -31,14 +43,21 @@ const repo = 'octocat/Hello-World';
  * @param repos The repositories to poll.
  * @returns The feeder and what it sent.
  */
-function feederWith(answers: readonly (Response | Error)[], repos: readonly string[] = [repo]) {
+function feederWith(
+  answers: readonly (Response | Error)[],
+  repos: readonly string[] = [repo],
+  contexts: readonly (Response | Error)[] = [],
+) {
   const fake = replay(answers);
+  const asked = replay([...contexts, ...Array.from({ length: 10 }, noContext)]);
+  const fetch: Fetcher = (url, init) =>
+    asksContext(url) ? asked.fetch(url, init) : fake.fetch(url, init);
   const feeder = githubFeeder({
     options: { repos, label: 'edgar' },
     environment: { GITHUB_TOKEN: new Secret('ghp_token') },
-    fetch: async (url, init) => (listsPulls(url) ? answer(200, []) : fake.fetch(url, init)),
+    fetch: async (url, init) => (listsPulls(url) ? answer(200, []) : fetch(url, init)),
   });
-  return { feeder, sent: fake.sent };
+  return { feeder, sent: fake.sent, contexts: asked.sent };
 }
 
 /**
@@ -86,6 +105,7 @@ function stamp(seconds: number): string {
  */
 function listing(issues: ReturnType<typeof issueAt>[]): Fetcher {
   return async (url) => {
+    if (asksContext(url)) return noContext();
     if (new URL(url).pathname.endsWith('/issues/comments') || listsPulls(url)) return noComments();
     const query = new URL(url).searchParams;
     const since = Date.parse(query.get('since') ?? '1970-01-01T00:00:00Z');
@@ -133,10 +153,12 @@ describe('githubFeeder', () => {
       (_, index) => `${'o'.repeat(39)}/${'r'.repeat(98)}${String(index).padStart(2, '0')}`,
     );
     const etag = `W/"${'e'.repeat(maximumEtag - 4)}"`;
-    const fetch: Fetcher = async (url) =>
-      new URL(url).pathname.endsWith('/issues/comments') || listsPulls(url)
+    const fetch: Fetcher = async (url) => {
+      if (asksContext(url)) return noContext();
+      return new URL(url).pathname.endsWith('/issues/comments') || listsPulls(url)
         ? noComments()
         : answer(200, [issueAt(1, stamp(0))], { 'content-type': 'application/json', etag });
+    };
     const feeder = githubFeeder({
       options: { repos },
       environment: { GITHUB_TOKEN: new Secret('ghp_token') },
@@ -372,6 +394,7 @@ describe('githubFeeder', () => {
       answer(200, [{ ...issueAt(7, stamp(0)), assignees: [{ id: 77 }] }]),
       answer(200, { id: 123456, slug: 'edgar-app' }),
       answer(200, { id: 77, login: 'edgar-app[bot]' }),
+      noContext(),
       noComments(),
       answer(200, []),
     ]);
@@ -491,6 +514,68 @@ describe('githubFeeder', () => {
       false,
       { turn: 0, repos: [{ comments: stamp(commentPageSize - 1) }, expect.anything()] },
     ]);
+  });
+
+  test('adds the newest comments of each open issue, newest first, and the issues and pull requests linking to it', async () => {
+    const issue = {
+      ...issueAt(7, stamp(0)),
+      body: 'Also see https://github.com/octocat/Hello-World/issues/2',
+    };
+    const closed = { ...issueAt(8, stamp(1)), state: 'closed' };
+    const read = {
+      comments: { nodes: [{ body: 'Older.' }, { body: 'Newest: it fails on Safari too.' }] },
+      timelineItems: {
+        nodes: [
+          { source: { url: `https://github.com/${repo}/pull/9` } },
+          { subject: { url: 'https://github.com/octocat/Spoon-Knife/issues/4' } },
+          { source: { url: 'https://github.com/octocat/Hello-World/issues/2' } },
+          { source: {} },
+        ],
+      },
+    };
+    const { feeder, contexts } = feederWith(
+      [answer(200, [issue, closed]), noComments()],
+      [repo],
+      [answer(200, { data: { repository: { i7: read } } })],
+    );
+    const result = await feeder.poll(null, signal);
+    if (!result.ok) throw new Error(result.error.code);
+    expect(contexts).toHaveLength(1);
+    expect(contexts[0]?.body).toMatchObject({
+      variables: { owner: 'octocat', name: 'Hello-World' },
+    });
+    expect(JSON.stringify(contexts[0]?.body)).toContain('i7: issue(number: 7)');
+    expect(JSON.stringify(contexts[0]?.body)).not.toContain('issue(number: 8)');
+    expect(result.value.items.map((item) => [item.comments, item.links])).toEqual([
+      [
+        ['Newest: it fails on Safari too.', 'Older.'],
+        [`https://github.com/${repo}/pull/9`, 'https://github.com/octocat/Spoon-Knife/issues/4'],
+      ],
+      [undefined, undefined],
+    ]);
+  });
+
+  test('leaves the issues without context when their context answer cannot be read', async () => {
+    const { feeder } = feederWith(
+      [answer(200, [issueAt(7, stamp(0))]), noComments()],
+      [repo],
+      [answer(200, { data: { repository: 'none' } })],
+    );
+    const result = await feeder.poll(null, signal);
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.items.map((item) => item.comments)).toEqual([undefined]);
+  });
+
+  test('fails the page when the context call fails for any other reason', async () => {
+    const { feeder } = feederWith(
+      [answer(200, [issueAt(7, stamp(0))]), noComments()],
+      [repo],
+      [await fixture('errors/limited')],
+    );
+    expect(await feeder.poll(null, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_rate_limited' },
+    });
   });
 
   test('maps a page of the wrong shape to a bad answer', async () => {

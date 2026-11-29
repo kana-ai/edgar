@@ -34,7 +34,7 @@ The extension may reach only `logging.googleapis.com` and `oauth2.googleapis.com
 
 The feeder works like the [Docker](docker.md) one: lines of one kind stay one incident while they keep coming within 60 minutes, with at most `dailyCap` new incidents a day. Each work item links to the project's logs in the Google Cloud console.
 
-Each log line also says where it ran and on which build, when the entry carries it, so EDGAR can later tell whether a fix reached that build. The environment is the resource's Kubernetes namespace (`namespace_name`), or else its location (`location`, such as the region of a Cloud Run service). Use the same names your releases extension uses for its environments. The commit is the entry label `commit-sha`, or the pod label `k8s-pod/commit-sha` on GKE, and only when it is a full 40-character commit id in lowercase hex. Anything else is left out, never guessed. Passing them on to the incident items as `environment` and `seenCommit` is not yet built.
+Each log line also says where it ran and on which build, when the entry carries it, so EDGAR can later tell whether a fix reached that build. The environment is the resource's Kubernetes namespace (`namespace_name`), or else its location (`location`, such as the region of a Cloud Run service). Use the same names your releases extension uses for its environments. The commit is the entry label `commit-sha`, or the pod label `k8s-pod/commit-sha` on GKE, and only when it is a full 40-character commit id in lowercase hex. Anything else is left out, never guessed. Each incident item carries the environment and the commit of its newest line as `environment` and `seenCommit`, so EDGAR can tell whether a fix reached the build that wrote it.
 
 ## Let incidents open pull requests
 

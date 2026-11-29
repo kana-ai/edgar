@@ -259,6 +259,20 @@ const check = command('check', 'unit-tests');
 
 const setupStep = command('setup step', 'native-libraries');
 
+/** One `protected` glob of a project file: a path glob relative to the repository root, such as `certs/**`, that never leaves it. */
+const protectedGlob = z
+  .string()
+  .min(1, 'give each protected glob at least one character')
+  .max(200, 'keep each protected glob to 200 characters')
+  .refine(
+    (glob) => !glob.includes('\0') && !/^([/\\]|[A-Za-z]:)/.test(glob),
+    'use a path relative to the repository root, such as certs/**',
+  )
+  .refine(
+    (glob) => !glob.split(/[/\\]/).includes('..'),
+    "keep each protected glob inside the repository; remove '..'",
+  );
+
 /** `[routing]` of a project file: the names, besides the project's own, that route an item of a shared feeder mount to this project when a label or the item's text names one. */
 const ProjectRouting = z.strictObject({
   aliases: z
@@ -273,11 +287,15 @@ const ProjectRouting = z.strictObject({
     .default([]),
 });
 
-/** `projects/<name>/edgar.toml`. A repository without a branch uses its default branch, and its `labels` go on every pull request Edgar opens there; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker; `[releases]` names the extension mount, service and environment a merged fix waits to run in, and how many days before the team is asked to check. */
+/** `projects/<name>/edgar.toml`. `protected` under `[project]` lists the path globs agents never edit: the session guard refuses an edit there, and a change that touches one waits for a person before its pull request; a repository without a branch uses its default branch, and its `labels` go on every pull request Edgar opens there; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker; `[releases]` names the extension mount, service and environment a merged fix waits to run in, and how many days before the team is asked to check. */
 export const ProjectFile = z.strictObject({
   project: z.strictObject({
     name: ProjectName,
     description: z.string().max(500).optional(),
+    protected: z
+      .array(protectedGlob)
+      .max(50, 'protect at most 50 globs; cover a folder with one glob such as certs/**')
+      .default([]),
     analyze: z.boolean().default(false),
   }),
   repositories: z
