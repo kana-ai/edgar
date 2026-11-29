@@ -51,7 +51,7 @@ export const feedStatuses = z.strictObject({
 });
 
 /** How a feed batches its findings: how many cards one run may carry, and how many minutes a new batch waits for the rest of its sweep. */
-export const feedBatch = z.strictObject({
+const feedBatch = z.strictObject({
   max: z.int().min(2).max(20),
   wait_minutes: z.int().min(1).max(60),
 });
