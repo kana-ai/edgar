@@ -268,5 +268,6 @@ export function cardAnswer(ports: AnswerPorts): Result<Workflow, Problem> {
         ['answer'],
       ),
     ],
+    triggers: ['answer'],
   });
 }
