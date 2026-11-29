@@ -5,6 +5,7 @@ import { read, type Database } from '@edgar/database';
 import type { Handler } from '../http/pipeline';
 import { pageInMemory } from './cursor';
 import { visibleProjects } from './projects';
+import { waitsOnPerson } from './runs';
 
 /** What the account and member handlers read from: the database, and each email's roles from `[access]`. */
 export interface AccountDependencies {
@@ -33,8 +34,7 @@ export function createAccount(
               .selectFrom('runs')
               .select((select) => select.fn.countAll<number>().as('count'))
               .where('project_id', 'in', ids)
-              .where('status', '=', 'waiting')
-              .where('waiting_on', '=', 'person')
+              .where(waitsOnPerson)
               .executeTakeFirst(),
           );
     if (!counted.ok) return counted;
