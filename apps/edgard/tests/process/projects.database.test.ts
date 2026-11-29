@@ -1,6 +1,6 @@
 import { ProjectFile, type Project } from '@edgar/configuration';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { projectDigest, syncProjects } from '../../src/process/projects';
 
 const fresh: { current?: FreshDatabase } = {};
@@ -53,6 +53,15 @@ function rows() {
 }
 
 describe('syncProjects', () => {
+  test("archives by the database's clock, so a host clock behind it never breaks the sync", async () => {
+    await syncProjects(current().database, [project('web'), project('api')]);
+    setSystemTime(new Date(Date.now() - 3_600_000));
+    const archived = await syncProjects(current().database, [project('web')]).finally(() => {
+      setSystemTime();
+    });
+    expect(archived).toEqual({ ok: true, value: { active: ['web'], archived: ['api'] } });
+  });
+
   test('creates, updates and archives rows to match the workspace, never deleting one', async () => {
     const web = project('web');
     const first = await syncProjects(current().database, [web, project('api')]);
