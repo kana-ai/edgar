@@ -16,7 +16,12 @@ export {
   type ModelAlias,
   type SkillName,
 } from './definitions/names';
-export { loadRegistry, type Registry } from './definitions/registry';
+export {
+  loadProjectSkills,
+  loadRegistry,
+  type ProjectFolder,
+  type Registry,
+} from './definitions/registry';
 export { syncPermanentAgents, type SyncedAgent, type SyncReport } from './definitions/sync';
 export { errors } from './error';
 export { pullText, type BodyInput, type CiState } from './flows/body';
