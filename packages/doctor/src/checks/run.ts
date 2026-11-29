@@ -6,7 +6,7 @@ import { checkAgents, type LoadRegistry } from './agents';
 import { checkApplicationDatabase, checkDatabase, type InspectDatabase } from './database';
 import { checkEnvironment } from './environment';
 import { checkExtensions, type LoadConfiguration } from './extensions';
-import { checkProjects } from './projects';
+import { checkForges, checkProjects } from './projects';
 import { checkReplies } from './replies';
 import { checkWorkspace, type LoadWorkspace } from './workspace';
 
@@ -54,6 +54,7 @@ export async function runDoctor(
     ...checkProjects(workspace.workspace),
     ...agents,
     ...extensions.checks,
+    ...checkForges(workspace.workspace, extensions.forges),
     ...variables,
     ...access,
     ...checkReplies(extensions.extensions, environment),

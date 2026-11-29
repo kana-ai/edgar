@@ -1,4 +1,4 @@
-import type { Project } from '@edgar/configuration';
+import { forgeProblems, type Project } from '@edgar/configuration';
 import {
   err,
   fromPromise,
@@ -210,7 +210,7 @@ function feederMounts(projects: readonly Project[]): {
 }
 
 /**
- * Builds the feeders the projects read from and the trackers they write back to; every mount a feeder reads gets its tracker for comments and the seen reaction on the run's own item, so a question or a reply lands where the person can answer, and the card's status when its feeder sets `statuses`; a tracker that is also some feeder's mount, and that no feeder lets Edgar move, is a team tracker, listed as refused, whose status and labels Edgar never writes; "none" writes nowhere.
+ * Builds the feeders the projects read from and the trackers they write back to; every mount a feeder reads gets its tracker for comments and the seen reaction on the run's own item, so a question or a reply lands where the person can answer, and the card's status when its feeder sets `statuses`; a tracker that is also some feeder's mount, and that no feeder lets Edgar move, is a team tracker, listed as refused, whose status and labels Edgar never writes; "none" writes nowhere. A repository whose forge mount cannot be picked fails the sources, so a second forge never breaks runs only once they start.
  * shortcut: the first mount with a notifier posts every notice; route notices by project when a workspace mounts two.
  * shortcut: one channel per workspace, the first mount that offers one, heard only when SLACK_APP_TOKEN is set, like the notifier; route replies by mount when a workspace mounts two.
  * @param mounts The mounted extensions.
@@ -252,7 +252,10 @@ export function sourcesOf(
       (read.has(mount.mountId) ? conversations : trackers).set(mount.mountId, tracker.value);
     if (tracker?.ok === false) problems.push(tracker.error);
   }
-  problems.push(...misplacedTrust(mounts, projects, feeders));
+  problems.push(
+    ...misplacedTrust(mounts, projects, feeders),
+    ...forgeProblems(projects, [...forges.keys()]),
+  );
   const releases = releasesOf(mounts, context, projects);
   if (!releases.ok) problems.push(...releases.error);
   if (problems.length > 0 || !releases.ok) return err(problems);

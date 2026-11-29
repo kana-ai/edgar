@@ -330,6 +330,16 @@ describe('cardToPr', () => {
     expect(deployWaitSeconds).toBe(30 * 24 * 3600);
   });
 
+  test('asks the forge to sign off its commit only when the project asks for it', async () => {
+    const plain = world();
+    await drive(flow(plain), plain, team);
+    expect(plain.commits[0]?.signOff).toBe(false);
+    const signed = world();
+    signed.project = { ...signed.project, signOff: true };
+    await drive(flow(signed), signed, team);
+    expect(signed.commits[0]?.signOff).toBe(true);
+  });
+
   test('starts from the base commit the run input names instead of the default branch head', async () => {
     const state = world();
     const older = 'c'.repeat(40);

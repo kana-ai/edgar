@@ -51,8 +51,9 @@ export const reviseAgents = { revise: 'reviser' } as const satisfies Record<stri
 export interface RevisePorts extends ThreadPorts {
   /** Reads the input the revised run's `opened` step was stored with: its drafted state, with the card, the plan, the branch and the pull request. */
   readonly parent: (context: StepContext, runId: string) => Promise<Result<unknown, CallFailure>>;
-  /** Reads the end of a failing check's log on the forge. */
+  /** Reads the end of a failing check's log on the forge mount the repository is pushed through. */
   readonly logTail: (
+    mount: string,
     repository: RepositoryName,
     check: CheckRun,
     signal: AbortSignal,
@@ -176,7 +177,7 @@ async function failingOf(
   const named = failed.find((check) => body.includes(check.name.toLowerCase()));
   const check = named ?? (aboutChecks.test(body) ? failed[0] : undefined);
   if (check === undefined) return ok(null);
-  const tail = await ports.logTail(state.project.repository, check, signal);
+  const tail = await ports.logTail(state.project.mount, state.project.repository, check, signal);
   return ok({ check: check.name, tail: tail.ok ? tail.value.slice(-4000) : null });
 }
 

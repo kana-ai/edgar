@@ -192,19 +192,15 @@ function threadPorts(context: CardContext): ThreadPorts {
 }
 
 /**
- * Builds the port that reads a failing check's log through the one mounted forge that reads logs.
- * shortcut: no forge, or more than one, that reads logs is error_forge_unresolved with how many do; give it a code of its own when a second forge kind ships.
+ * Builds the port that reads a failing check's log through the forge mount the repository is pushed through.
  * @param forges The forges by mount.
- * @returns The port.
+ * @returns The port; a mount that is not a forge, or a forge that reads no logs, is error_forge_unresolved.
  */
 function logTailOf(forges: ReadonlyMap<string, Forge>): RevisePorts['logTail'] {
-  const readers = [...forges.values()].flatMap((forge) =>
-    forge.log === undefined ? [] : [forge.log],
-  );
-  return async (repository, check, signal) => {
-    const [read] = readers;
-    if (read === undefined || readers.length > 1)
-      return err(failure(problem(errors, 'error_forge_unresolved', { count: readers.length })));
+  return async (mount, repository, check, signal) => {
+    const read = forges.get(mount)?.log;
+    if (read === undefined)
+      return err(failure(problem(errors, 'error_forge_unresolved', { count: 0 })));
     return read(repository, check.id, signal);
   };
 }

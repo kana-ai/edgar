@@ -1,6 +1,6 @@
 import { ProjectFile, WorkspaceFile, type Project, type Workspace } from '@edgar/configuration';
 import { describe, expect, test } from 'bun:test';
-import { checkProjects } from '../../src/checks/projects';
+import { checkForges, checkProjects } from '../../src/checks/projects';
 
 /**
  * Builds a loaded project.
@@ -70,5 +70,23 @@ describe('checkProjects', () => {
     expect(checkProjects(workspaceWith([projectWith('jobs', [], false)]))).toEqual([
       expect.objectContaining({ status: 'warn', code: 'error_project_unverifiable' }),
     ]);
+  });
+});
+
+describe('checkForges', () => {
+  test('fails for a repository that names no forge while two are mounted', () => {
+    expect(checkForges(workspaceWith([tested]), ['github', 'github-public'])).toEqual([
+      expect.objectContaining({
+        name: 'projects',
+        status: 'fail',
+        code: 'error_repository_forge_unnamed',
+      }),
+    ]);
+  });
+
+  test('says nothing when each repository has its forge, or when the configuration did not load', () => {
+    expect(checkForges(workspaceWith([tested]), ['github'])).toEqual([]);
+    expect(checkForges(workspaceWith([tested]), undefined)).toEqual([]);
+    expect(checkForges(undefined, ['github', 'gitlab'])).toEqual([]);
   });
 });

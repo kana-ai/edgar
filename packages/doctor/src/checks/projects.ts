@@ -1,7 +1,7 @@
-import type { Project, Workspace } from '@edgar/configuration';
+import { forgeProblems, type Project, type Workspace } from '@edgar/configuration';
 import { problem } from '@edgar/core';
 import { errors } from '../error';
-import { pass, warning, type Check } from '../report/check';
+import { failures, pass, warning, type Check } from '../report/check';
 
 /**
  * Tells whether any repository of a project has its CI turned off.
@@ -35,4 +35,19 @@ export function checkProjects(workspace: Workspace | undefined): readonly Check[
   const quiet = projects.filter(ciOff).map((project) => project.file.project.name);
   const off = quiet.length === 0 ? '' : `; CI off for ${quiet.join(', ')}`;
   return [pass('projects', `checks set for ${projects.length}${off}`)];
+}
+
+/**
+ * Checks that each repository can be pushed through one forge: the mount it names, or the only forge mounted.
+ * @param workspace The workspace, when it loaded.
+ * @param forges The ids of the forge mounts, when the configuration loaded.
+ * @returns One failure per repository whose forge cannot be picked, or no line.
+ */
+export function checkForges(
+  workspace: Workspace | undefined,
+  forges: readonly string[] | undefined,
+): readonly Check[] {
+  if (workspace === undefined || forges === undefined) return [];
+  const problems = forgeProblems(workspace.projects, forges);
+  return problems.length === 0 ? [] : failures('projects', problems);
 }

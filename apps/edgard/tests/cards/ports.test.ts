@@ -75,22 +75,33 @@ describe('the card ports', () => {
     ]);
   });
 
-  test("reads a failing check's log through the one forge that reads logs", async () => {
+  test("reads a failing check's log through the forge mount the repository is pushed through", async () => {
     const asked: string[] = [];
-    const forge = forgeWith(async (repository, check) => {
-      asked.push(`${repository} ${check}`);
-      return ok('lint failed');
-    });
-    const ports = revisePorts({ ...context, forges: new Map([['github', forge]]) });
+    const reader = (mount: string) =>
+      forgeWith(async (repository, check) => {
+        asked.push(`${mount} ${repository} ${check}`);
+        return ok(`lint failed on ${mount}`);
+      });
+    const forges = new Map([
+      ['github', reader('github')],
+      ['github-public', reader('github-public')],
+    ]);
+    const ports = revisePorts({ ...context, forges });
     const check = { id: '4003', name: 'lint', verdict: 'failed' } as const;
-    expect(await ports.logTail('octo/web', check, signal)).toEqual(ok('lint failed'));
-    expect(asked).toEqual(['octo/web 4003']);
+    expect(await ports.logTail('github-public', 'acme/web', check, signal)).toEqual(
+      ok('lint failed on github-public'),
+    );
+    expect(asked).toEqual(['github-public acme/web 4003']);
   });
 
-  test('refuses a log read when no forge reads logs', async () => {
+  test('refuses a log read when the mount is no forge or its forge reads no logs', async () => {
     const ports = revisePorts({ ...context, forges: new Map([['github', forgeWith(undefined)]]) });
     const check = { id: '4003', name: 'lint', verdict: 'failed' } as const;
-    expect(await ports.logTail('octo/web', check, signal)).toMatchObject({
+    expect(await ports.logTail('gitlab', 'octo/web', check, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_forge_unresolved' },
+    });
+    expect(await ports.logTail('github', 'octo/web', check, signal)).toMatchObject({
       ok: false,
       error: { code: 'error_forge_unresolved', retry: 'permanent', progress: 'not_sent' },
     });

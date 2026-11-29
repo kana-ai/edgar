@@ -131,6 +131,7 @@ describe('the project port', () => {
         defaultBranch: 'main',
         checks: [{ name: 'unit', run: 'bun test' }],
         ci: 'expected',
+        signOff: false,
         configuration: {
           repository: { url: 'https://github.com/octo/web.git', branch: null },
           checks: [{ name: 'unit', run: 'bun test' }],
@@ -155,15 +156,46 @@ describe('the project port', () => {
     });
   });
 
-  test('refuses a workspace with no forge or two', async () => {
+  test('refuses a workspace with no forge, and two forges when the repository names none', async () => {
     const run = await runOf('web');
-    for (const forges of [[], ['github', 'gitlab']])
-      expect(
-        await projectOf({ database: fresh.database, projects: [web], forges })({
-          runId: run,
-          step: 'seen',
-        }),
-      ).toMatchObject({ ok: false, error: { code: 'error_forge_unresolved', retry: 'permanent' } });
+    const read = (forges: readonly string[]) =>
+      projectOf({ database: fresh.database, projects: [web], forges })({
+        runId: run,
+        step: 'seen',
+      });
+    expect(await read([])).toMatchObject({
+      ok: false,
+      error: { code: 'error_forge_unresolved', retry: 'permanent' },
+    });
+    expect(await read(['github', 'gitlab'])).toMatchObject({
+      ok: false,
+      error: { code: 'error_repository_forge_unnamed', retry: 'permanent' },
+    });
+  });
+
+  test('pushes through the forge mount the repository names, signed off when it asks, and refuses a name that is no forge', async () => {
+    const run = await runOf('web');
+    const named = (forge: string) => ({
+      ...web,
+      file: ProjectFile.parse({
+        project: { name: 'web' },
+        repositories: [{ url: 'https://github.com/octo/web.git', forge, sign_off: true }],
+      }),
+    });
+    const forges = ['github', 'github-public'];
+    const read = (forge: string) =>
+      projectOf({ database: fresh.database, projects: [named(forge)], forges })({
+        runId: run,
+        step: 'seen',
+      });
+    expect(await read('github-public')).toMatchObject({
+      ok: true,
+      value: { mount: 'github-public', signOff: true },
+    });
+    expect(await read('gitlab')).toMatchObject({
+      ok: false,
+      error: { code: 'error_repository_forge_unknown', retry: 'permanent' },
+    });
   });
 
   test('refuses a run whose project the workspace no longer has', async () => {
