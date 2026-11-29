@@ -151,8 +151,16 @@ export function session(context: SessionContext): Session {
         'content-type': 'application/json',
         authorization,
       };
-      const request = { ...call, url: `${context.base}${path}`, method: 'POST' as const, headers };
-      const answer = await send({ ...request, body: JSON.stringify(body) }, signal);
+      const answer = await send(
+        {
+          ...call,
+          url: `${context.base}${path}`,
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body),
+        },
+        signal,
+      );
       if (!answer.ok && answer.error.code === 'error_vanta_denied')
         return err(refusedWrite(call, 'refused'));
       return answer;
