@@ -38,6 +38,7 @@ import { hostEffects, releaseSlot } from '../sessions/host';
 import { mergeOf, readOf, scanOf, slotOf, treeOf, type CheckoutContext } from './checkout';
 import { baselineOf, checksOf, onBaseOf } from './checks';
 import { keepOf } from './evidence';
+import type { RunEnvironments } from './environments';
 import { prepareOf, setupOf } from './setup';
 import { silenceOf } from './silence';
 import { download } from './mise';
@@ -56,7 +57,7 @@ import {
 } from './records';
 import { partsOf, startPartOf } from './parts';
 
-/** What the card.to-pr ports are built from, all of which the worker already holds: the database, the loaded workspace and its variables, the session settings, the forges and the evidence providers by mount, the mounts whose feeder can close findings in their scanner, the git options and the logger. */
+/** What the card.to-pr ports are built from, all of which the worker already holds: the database, the loaded workspace and its variables, the session settings, the forges and the evidence providers by mount, the mounts whose feeder can close findings in their scanner, the git options, the logger, the registry tunnel's URL and the runs' slot environments. */
 export interface CardContext {
   readonly database: Database;
   readonly workspace: Workspace;
@@ -68,6 +69,7 @@ export interface CardContext {
   readonly git: GitPortOptions;
   readonly logger: Logger;
   readonly registryProxyUrl: string;
+  readonly environments: RunEnvironments;
 }
 
 /** Variable names whose values are credentials the push scan looks for. */
@@ -150,7 +152,7 @@ function toolPrepareOf(context: CardContext, slotService: Slots): Toolchain {
 }
 
 /**
- * What every session unit a check runs in is given: where sessions and tools live, the workspace's scripts, the host's effects and facts, and the credential values the units keep out of their output.
+ * What every session unit a check runs in is given: where sessions and tools live, the workspace's scripts, the host's effects and facts, the credential values the units keep out of their output, and the runs' slot environments.
  * @param context What the worker holds.
  * @returns The units' settings.
  */
@@ -169,6 +171,7 @@ function unitsOf(context: CardContext) {
     secrets: secretsOf(context.environment),
     facts: () => (facts ??= readHostFacts()),
     logger: context.logger,
+    environments: context.environments,
   };
 }
 
@@ -192,7 +195,11 @@ export function cardPorts(context: CardContext): CardPorts {
     git,
     repositoryOf: repositoryOf(database, workspace.projects),
     runsRoot: settings.runsRoot,
-    prepare: prepareOf(toolPrepareOf(context, slotService), setupOf(units, workspace.projects)),
+    prepare: prepareOf(
+      toolPrepareOf(context, slotService),
+      setupOf(units, workspace.projects),
+      context.environments,
+    ),
   };
   const checks = { ...units, checkout };
   const forges = [...context.forges.keys()];
