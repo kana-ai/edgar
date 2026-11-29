@@ -3,7 +3,7 @@ import type { ProviderError } from '../errors/provider';
 import { branded, type Brand } from '../ids/brand';
 import { fromThrowing } from '../result/capture';
 import type { Result } from '../result/value';
-import type { UntrustedText } from './fence';
+import { untrusted, type UntrustedText } from './fence';
 
 /** The id of an item upstream, such as a Linear issue id or `owner/repo#123`. */
 export type UpstreamId = Brand<string, 'UpstreamId'>;
@@ -37,7 +37,7 @@ export function savedPosition<T>(schema: z.ZodType<T>, position: FeedPosition | 
 /** Whether an author is a member of the team or someone outside it, decided from a stable author id. */
 export type Trust = 'team' | 'outside';
 
-/** One item a feeder read: a card or an issue, with its text kept untrusted; `key` is the short id people know it by, such as ENG-412, when the tracker's own id is not one; `assignedToEdgar` is set when the tracker assigned it to Edgar's own account, `batch` names the kind of finding it is, such as `dependencies`, when one change may fix it together with others of the same kind; and a sighting, such as a log incident seen again, says when it was seen (`seenAt`, an ISO 8601 time), on which build (`seenCommit`, a full commit id) and in which environment, so intake can tell whether an earlier fix held; `fingerprint` names what stays the same across sightings of one problem, such as a log incident's kind, so a sighting under a new upstream id is still matched to the run that fixed it. */
+/** One item a feeder read: a card or an issue, with its text kept untrusted; `key` is the short id people know it by, such as ENG-412, when the tracker's own id is not one; `assignedToEdgar` is set when the tracker assigned it to Edgar's own account, `batch` names the kind of finding it is, such as `dependencies`, when one change may fix it together with others of the same kind; and a sighting, such as a log incident seen again, says when it was seen (`seenAt`, an ISO 8601 time), on which build (`seenCommit`, a full commit id) and in which environment, so intake can tell whether an earlier fix held; `fingerprint` names what stays the same across sightings of one problem, such as a log incident's kind, so a sighting under a new upstream id is still matched to the run that fixed it. `comments` are the card's newest comments, newest first, and `links` its attachment and linked-card links its body does not already hold; an item with neither carries none. */
 export interface FeedItem {
   readonly upstreamId: UpstreamId;
   readonly key?: string;
@@ -54,6 +54,36 @@ export interface FeedItem {
   readonly seenCommit?: string;
   readonly environment?: string;
   readonly fingerprint?: string;
+  readonly comments?: readonly UntrustedText[];
+  readonly links?: readonly string[];
+}
+
+/** The most comments a feed item carries. */
+export const commentLimit = 50;
+
+/** The most characters of one comment a feed item keeps. */
+export const commentCharacters = 2000;
+
+/**
+ * Builds the context a feeder adds to a card: its newest comments, each clipped, and the links its body does not already hold, once each.
+ * @param body The card's body.
+ * @param comments The card's comments, newest first.
+ * @param links The card's attachment and linked-card links.
+ * @returns The `comments` and `links` of the feed item, each left out when empty.
+ */
+export function cardContext(
+  body: string,
+  comments: readonly string[],
+  links: readonly string[],
+): Pick<FeedItem, 'comments' | 'links'> {
+  const clipped = comments
+    .slice(0, commentLimit)
+    .map((text) => untrusted(Array.from(text).slice(0, commentCharacters).join('')));
+  const unseen = [...new Set(links)].filter((link) => !body.includes(link)).slice(0, commentLimit);
+  return {
+    ...(clipped.length === 0 ? {} : { comments: clipped }),
+    ...(unseen.length === 0 ? {} : { links: unseen }),
+  };
 }
 
 /** One comment a feeder read on a card or on a pull request, with its text kept untrusted: `on` is the upstream id of what it was posted on and `onUrl` that item's web address, so a run's card or pull request can be matched; `createdAt` keeps a new feed from acting on old comments, `source` says whether it is on a card or a pull request, and `adopt` is set when it mentions Edgar's own account asking for work on a card not yet assigned to it, so the engine owes the card's assignee to Edgar. */
@@ -77,11 +107,29 @@ export interface PollPage {
   readonly complete: boolean;
 }
 
-/** Reads new and changed items from one source, one page per call; `machine` is true when a machine writes every item it reads, such as a log incident or a security alert, so a feeder entry may set trust = "team". */
+/** Why a person closed a finding in its scanner: they accept the risk, the finding is wrong, or the code does not use what it names. */
+export const silenceReason = z.enum(['accepted', 'inaccurate', 'unused']);
+
+/** Why a person closed a finding in its scanner. */
+export type SilenceReason = z.infer<typeof silenceReason>;
+
+/** One finding to close in its scanner on a person's word: the item, the person's words as the note, why, and when they decided (an ISO 8601 time), so a finding that changed since is left open. */
+export interface Silence {
+  readonly upstreamId: UpstreamId;
+  readonly note: string;
+  readonly reason: SilenceReason;
+  readonly decidedAt: string;
+}
+
+/** Reads new and changed items from one source, one page per call; `machine` is true when a machine writes every item it reads, such as a log incident or a security alert, so a feeder entry may set trust = "team"; `silence`, on a mount that opts in, closes one of its findings in the scanner itself, with the person's words, and does nothing when it is already closed. */
 export interface Feeder {
   readonly machine?: boolean;
   readonly poll: (
     position: FeedPosition | null,
     signal: AbortSignal,
   ) => Promise<Result<PollPage, ProviderError>>;
+  readonly silence?: (
+    silence: Silence,
+    signal: AbortSignal,
+  ) => Promise<Result<void, ProviderError>>;
 }

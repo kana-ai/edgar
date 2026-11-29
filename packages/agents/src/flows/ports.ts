@@ -10,7 +10,7 @@ import type {
 import type { LocalContext, QueuedNotice, StepContext } from '@edgar/engine';
 import type { OpenIncident, WindowFinding } from './evidence';
 import type { Fingerprint } from './review';
-import type { ProjectFacts } from './state';
+import type { OtherCard, ProjectFacts } from './state';
 import type { CheckExit, ProjectCheck, RunCheck } from './verify';
 
 /** A run's checkout: its folder and the base commit it was made at. */
@@ -34,7 +34,7 @@ export interface QuestionOption {
   readonly label: string;
 }
 
-/** A question a run asks a person before it waits: the wait it is for, its text, and the answers that wait accepts; D67 gives a parked loop no recommendation. */
+/** A question a run asks a person before it waits: the wait it is for, its text, with Edgar's recommended answer where it has one (never ship, D67), and the answers that wait accepts. */
 export interface AskedQuestion {
   readonly waitStep: string;
   readonly prompt: string;
@@ -75,6 +75,8 @@ export interface CardPorts {
   readonly forges: ReadonlyMap<string, Forge>;
   /** The run limits. */
   readonly limits: RunLimits;
+  /** Lists the project's other open cards Edgar has runs for, newest first, at most 50, in the step's own transaction. */
+  readonly others: (context: LocalContext) => Promise<readonly OtherCard[]>;
   /** Counts the pull requests opened lately, in the step's own transaction. */
   readonly pace: (context: LocalContext) => Promise<PullPace>;
   /** Makes the run's checkout at a full commit id and readies it, which the signal stops; idempotent per run. */

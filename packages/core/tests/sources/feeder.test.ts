@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 import { z } from 'zod';
-import { feedPosition, savedPosition, upstreamId } from '../../src/sources/feeder';
+import {
+  cardContext,
+  commentCharacters,
+  commentLimit,
+  feedPosition,
+  savedPosition,
+  upstreamId,
+} from '../../src/sources/feeder';
 import { operationId } from '../../src/sources/tracker';
 
 describe('source values', () => {
@@ -27,6 +34,26 @@ describe('source values', () => {
       fresh,
       { page: 3 },
     ]);
+  });
+
+  it('keeps the newest comments, each clipped by characters, and the links the body does not hold, once each', () => {
+    const comments = Array.from({ length: commentLimit + 5 }, (_, index) => `comment ${index}`);
+    const long = 'é'.repeat(commentCharacters + 10);
+    const context = cardContext(
+      'See https://example.com/a for the log.',
+      [long, ...comments],
+      ['https://example.com/a', 'https://example.com/b', 'https://example.com/b'],
+    );
+    expect(context.comments).toHaveLength(commentLimit);
+    expect(context.comments?.slice(0, 2).map(String)).toEqual([
+      'é'.repeat(commentCharacters),
+      'comment 0',
+    ]);
+    expect(context.links).toEqual(['https://example.com/b']);
+  });
+
+  it('leaves out the comments and links a card has none of', () => {
+    expect(cardContext('https://example.com/a', [], ['https://example.com/a'])).toEqual({});
   });
 
   it('derives the same operation id for the same row and version, and another for the next version', () => {
