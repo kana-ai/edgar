@@ -359,7 +359,7 @@ export function askOf(): CardPorts['ask'] {
         wait_step: question.waitStep,
         prompt: question.prompt,
         options: jsonb(question.options.map(({ optionId, label }) => ({ optionId, label }))),
-        recommendation: null,
+        recommendation: question.recommendation ?? null,
       })
       .execute();
   };
