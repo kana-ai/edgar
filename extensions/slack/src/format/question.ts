@@ -36,6 +36,17 @@ export function questionText(card: NoticeCard, question: string): string {
 }
 
 /**
+ * Writes the note for a card only a person can resolve: the card as a question shows it, then what the person must do.
+ * @param card The card.
+ * @param reason What the person must do.
+ * @returns The message text.
+ */
+export function declinedText(card: NoticeCard, reason: string): string {
+  const [head = ''] = questionText(card, '').split('\n');
+  return `${head}\nNeeds a person, not code: ${escaped(reason.trim())}`;
+}
+
+/**
  * Writes what became of a question, said in its thread.
  * @param update What became of it.
  * @param mention The Slack user id of whoever answered before, for a question asked again.
