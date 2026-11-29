@@ -8,6 +8,15 @@ const setupFailure = [
 ].join('\n');
 
 describe('codexFailure', () => {
+  test('a model at capacity is overloaded, so the fallback model is tried', () => {
+    expect(
+      codexFailure('Selected model is at capacity. Please try a different model.'),
+    ).toMatchObject({
+      code: 'error_runtime_overloaded',
+      provider: 'codex',
+    });
+  });
+
   test('a Codex that cannot set itself up in its sandbox failed before any model request', () => {
     expect(codexFailure(setupFailure)).toMatchObject({
       code: 'error_runtime_setup_failed',

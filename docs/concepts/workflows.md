@@ -77,4 +77,4 @@ Both queues retry a send that failed for a reason that may pass, such as a rate 
 
 ## Money and time
 
-Each run has a spend cap, its spend so far and a deadline. The wait for a merge moves the deadline to its own end, since the run spends nothing while it waits. The model proxy meters each request and adds its cost to the run, priced by the dated price in force. A model with no price is refused by the proxy. See [Sessions and sandbox](sessions-and-sandbox.md).
+Each run has a spend cap, its spend so far and a deadline. The wait for a merge moves the deadline to its own end, since the run spends nothing while it waits. An agent session stops at the earlier of its stage's `timeout_minutes` and the run's deadline. The model proxy meters each request and adds its cost to the run, priced by the dated price in force. A model with no price is refused by the proxy. See [Sessions and sandbox](sessions-and-sandbox.md).

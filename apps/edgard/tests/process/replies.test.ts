@@ -6,7 +6,6 @@ import {
   problem,
   runId,
   untrusted,
-  type CardRequest,
   type Channel,
   type ChannelEvent,
   type ChatActor,
@@ -16,12 +15,15 @@ import {
 import { describe, expect, test } from 'bun:test';
 import { errors } from '../../src/error';
 import type { Handler } from '../../src/http/pipeline';
+import { askLines } from '../../src/process/asks';
 import { createLogger } from '../../src/process/logger';
 import { hearReplies, mayAsk, openSocket, replyHandler } from '../../src/process/replies';
 
 const member = memberId.parse('019ac8a0-0000-7000-8000-00000000000a');
 
 const run = runId.parse('019ac8a0-0000-7000-8000-00000000000b');
+
+const chat = '019ac8a0-0000-7000-8000-00000000000d';
 
 const access = AccessSection.parse({
   default_role: 'none',
@@ -48,15 +50,11 @@ function harness(
   const calls: { readonly input: unknown; readonly email: string; readonly key: string }[] = [];
   const lines: string[] = [];
   const said: string[] = [];
-  const filed: CardRequest[] = [];
+  const asked: { readonly text: string; readonly thread: string; readonly key: string }[] = [];
   const logger = createLogger((line) => {
     lines.push(line);
   });
   const asks = {
-    file: async (card: CardRequest) => {
-      filed.push(card);
-      return ok({ key: 'ENG-7', url: 'https://linear.app/example/issue/ENG-7' });
-    },
     mayAsk: () => true,
     reply: async (thread: string, text: string) => {
       said.push(`${thread} ${text}`);
@@ -71,12 +69,16 @@ function harness(
         calls.push({ input, email: context.scope.email, key: context.scope.key });
         return answered;
       },
+      ask: async (scope, input, channel) => {
+        asked.push({ text: input.text, thread: channel?.thread ?? 'none', key: scope.key });
+        return ok({ threadId: chat, messageId: input.messageId, runId: run, started: true });
+      },
       asks,
       logger,
     },
     new AbortController().signal,
   );
-  return { handler, calls, lines, said, filed };
+  return { handler, calls, lines, said, asked };
 }
 
 /**
@@ -157,19 +159,26 @@ describe('replyHandler', () => {
     expect(lines.join('\n')).toContain('error_question_closed');
   });
 
-  test("files a colleague's mention as a card and says so in its thread", async () => {
-    const { handler, filed, said } = harness();
-    const mention: ChannelEvent = {
+  test("starts a colleague's mention as a chat answer, as the member their email names, and tells one with no member row to sign in", async () => {
+    const { handler, asked, said } = harness();
+    const thread = 'C0ASKS00001:1795701157.992089';
+    const mention = (email: string): ChannelEvent => ({
       kind: 'message',
       text: untrusted('<@U0BOT00001> Add the uptime to the health check.'),
-      actor: actor('ana@example.com'),
-      thread: 'C0ASKS00001:1795701157.992089',
-      id: 'C0ASKS00001:1795701157.992089',
+      actor: actor(email),
+      thread,
+      id: thread,
       opens: true,
-    };
-    expect(await handler(mention)).toBe('accepted');
-    expect(filed.map((card) => card.key)).toEqual(['chat:C0ASKS00001:1795701157.992089']);
-    expect(said).toHaveLength(2);
+    });
+    expect(await handler(mention('ana@example.com'))).toBe('accepted');
+    expect(asked).toEqual([{ text: 'Add the uptime to the health check.', thread, key: member }]);
+    expect(await handler(mention('new@example.com'))).toBe('refused');
+    expect(asked).toHaveLength(1);
+    expect(said).toEqual([
+      `${thread} ${askLines.working}`,
+      `${thread} ${askLines.working}`,
+      `${thread} ${askLines.member}`,
+    ]);
   });
 
   test('refuses approvals and replies under its own posts, and never rejects when the route throws', async () => {
@@ -181,9 +190,9 @@ describe('replyHandler', () => {
           throw new Error('a bug');
         },
         answer: async () => ok({ runId: run, version: 1 }),
+        ask: async () => err(problem(errors, 'error_chat_member_only')),
         asks: {
           mayAsk: () => true,
-          file: undefined,
           reply: async () => undefined,
           logger: createLogger(() => undefined),
         },

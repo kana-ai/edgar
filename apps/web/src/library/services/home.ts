@@ -102,7 +102,7 @@ function countOf(groups: HomeGroups): number | undefined {
 
 /**
  * Reads Home: the first page of each open group, everyone's and the person's, in the project shown, today's spend, the projects the menu offers, and the selected run.
- * shortcut: budgets live in edgar.toml and no route a viewer may read sends them, so the daily limit is left out.
+ * Today's spend is the project's when one is shown, counted in the display zone; the person's own runs show none, since spend is not recorded per person. edgar.toml sets no money limit, so none is shown.
  * @param client The client for this request.
  * @param address The project shown and the run selected, from the address.
  * @param now The moment the page is drawn.
@@ -120,17 +120,18 @@ export async function loadHome(
   const [everyone, own, usage, panel] = await Promise.all([
     groupsOf(client, undefined, project),
     groupsOf(client, 'me', project),
-    client.call('usage', { from: today, to: today, by: 'day' }),
+    client.call('usage', { from: today, to: today, project, zone, by: 'day' }),
     selected === undefined ? undefined : selectedOf(client, selected, now, zone),
   ]);
   const seen = everyone.ok ? everyone.value.waiting.projects : [];
   const cents = usage.ok ? usage.value.totalCents : undefined;
+  const spent = cents === undefined ? 'Spend didn’t load' : `${formatCents(cents)} spent today`;
   const home = remoteOf(
-    everyone.ok ? { ok: true, value: homeOf(everyone.value, cents ?? 0) } : everyone,
+    everyone.ok ? { ok: true, value: homeOf(everyone.value, spent) } : everyone,
   );
   return {
     home,
-    mine: own.ok ? homeOf(own.value, cents ?? 0) : undefined,
+    mine: own.ok ? homeOf(own.value, '') : undefined,
     mineCount: own.ok ? countOf(own.value) : undefined,
     spend: { today: cents === undefined ? '—' : formatCents(cents) },
     project,

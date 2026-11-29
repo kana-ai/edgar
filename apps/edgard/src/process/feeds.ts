@@ -17,6 +17,7 @@ import {
   type Problem,
   type Problems,
   type Releases,
+  type SlotEnvironment,
   type Result,
   type Tracker,
   type CallFailure,
@@ -45,6 +46,7 @@ export interface Sources {
   readonly forgeKinds: ReadonlyMap<string, string>;
   readonly releases: ReadonlyMap<string, Releases>;
   readonly evidence: ReadonlyMap<string, EvidenceProvider>;
+  readonly environments: ReadonlyMap<string, SlotEnvironment>;
   readonly owed: OwedTarget;
   readonly refused: readonly string[];
   readonly notifiers: ReadonlyMap<string, Notifier>;
@@ -197,6 +199,57 @@ function releasesOf(
 }
 
 /**
+ * Builds the slot environment of each project whose `[slot_environment]` names a mount; a named mount with no slot environment is refused.
+ * @param mounts The mounted extensions.
+ * @param context The host context the capabilities are built with.
+ * @param projects The workspace's projects.
+ * @returns The slot environments by project name, and one problem per project that cannot have one.
+ */
+function environmentsOf(
+  mounts: readonly ExtensionMount[],
+  context: MountContext,
+  projects: readonly Project[],
+): { readonly environments: ReadonlyMap<string, SlotEnvironment>; readonly problems: Problem[] } {
+  const environments = new Map<string, SlotEnvironment>();
+  const problems: Problem[] = [];
+  for (const project of projects) {
+    const named = project.file.slot_environment?.mount;
+    if (named === undefined) continue;
+    const built = mounts.find((mount) => mount.mountId === named)?.slotEnvironment?.(context);
+    const name = project.file.project.name;
+    if (built?.ok === true) environments.set(name, built.value);
+    else
+      problems.push(
+        built?.ok === false
+          ? built.error
+          : problem(errors, 'error_slot_environment_unmounted', { project: name, mount: named }),
+      );
+  }
+  return { environments, problems };
+}
+
+/**
+ * Builds what the projects name by mount: the releases each `[releases]` names, and the slot environment each `[slot_environment]` names.
+ * @param mounts The mounted extensions.
+ * @param context The host context the capabilities are built with.
+ * @param projects The workspace's projects.
+ * @returns The releases by mount id, the slot environments by project name, and the problems of the ones that cannot be built.
+ */
+function projectedOf(
+  mounts: readonly ExtensionMount[],
+  context: MountContext,
+  projects: readonly Project[],
+) {
+  const releases = releasesOf(mounts, context, projects);
+  const stacks = environmentsOf(mounts, context, projects);
+  return {
+    releases: releases.ok ? releases.value : new Map<string, Releases>(),
+    environments: stacks.environments,
+    problems: [...(releases.ok ? [] : releases.error), ...stacks.problems],
+  };
+}
+
+/**
  * Sorts the mounts the projects' feeders name: the mounts they read, the trackers they name, the mounts whose cards a feeder moves, and the named trackers refused as team trackers, read by a feeder that moves no card there.
  * @param projects The workspace's projects.
  * @returns The four sets of mount ids.
@@ -234,7 +287,8 @@ export function sourcesOf(
   const { read, named, moves, refused } = feederMounts(projects);
   const built = forgesOf(mounts, context);
   const shown = evidenceOf(mounts, context);
-  const problems: Problem[] = [...built.problems, ...shown.problems];
+  const projected = projectedOf(mounts, context, projects);
+  const problems: Problem[] = [...built.problems, ...shown.problems, ...projected.problems];
   const feeders = new Map<string, { readonly feeder: Feeder; readonly kind: string }>();
   const trackers = new Map<string, Tracker>();
   const conversations = new Map<string, Tracker>();
@@ -262,15 +316,14 @@ export function sourcesOf(
     ...misplacedTrust(mounts, projects, feeders),
     ...forgeProblems(projects, [...built.forges.keys()]),
   );
-  const releases = releasesOf(mounts, context, projects);
-  if (!releases.ok) problems.push(...releases.error);
-  if (problems.length > 0 || !releases.ok) return err(problems);
+  if (problems.length > 0) return err(problems);
   return ok({
     feeders,
     forges: built.forges,
     forgeKinds: built.kinds,
-    releases: releases.value,
+    releases: projected.releases,
     evidence: shown.evidence,
+    environments: projected.environments,
     owed: owedTarget(trackers, conversations, moves),
     refused,
     notifiers,

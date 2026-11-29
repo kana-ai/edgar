@@ -53,4 +53,4 @@ A notice for a channel left unset fails with `error_slack_channel_unset`.
 - Editing a question in place once it is answered: Edgar says so in its thread instead.
 - Answers by thread reply and reminders need a store for the extension's state, which Edgar does not give extensions yet; button answers are heard.
 - Approvals are heard but refused: Edgar does not record approvals yet.
-- A mention, in a channel or inside any thread, or a direct message is filed as a card for work (see the Slack guide); answering a question in the thread is not built yet.
+- A mention, in a channel or inside any thread, or a direct message is answered in its thread when it asks a question, or filed as a card when it asks for work (see the Slack guide); an answer that fails says nothing more in the thread.
