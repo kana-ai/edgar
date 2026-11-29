@@ -271,7 +271,7 @@ export async function toldOf(database: Database, run: RunId): Promise<Told> {
  * @param outcome How it ended.
  * @returns The queued notice, as stored.
  */
-export function endedNotice(run: RunId, outcome: 'failed' | 'timed_out'): JsonValue {
+export function endedNotice(run: RunId, outcome: 'failed' | 'timed_out' | 'cancelled'): JsonValue {
   return {
     kind: 'question_update',
     question: `${run}:question`,
