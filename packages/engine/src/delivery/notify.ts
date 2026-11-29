@@ -200,6 +200,20 @@ export async function followThread(
   });
 }
 
+const kinded = z.looseObject({ kind: z.string() });
+
+/**
+ * Why a row holds no notice this release can read: one with a kind may come from a newer release during an update, so it is tried again later, when a newer worker may post it; one with no kind never becomes a notice.
+ * @param message The claimed outbox message.
+ * @returns error_notice_unknown, retried with the usual backoff until its attempts run out, or error_notice_invalid, given up at once.
+ */
+function unreadable(message: OutboxMessage): CallFailure {
+  if (!kinded.safeParse(message.payload).success)
+    return unsendable(problem(errors, 'error_notice_invalid', { row: message.id }));
+  const failure = problem(errors, 'error_notice_unknown', { row: message.id });
+  return { ...failure, retry: 'temporary', progress: 'not_sent' };
+}
+
 /**
  * A permanent failure of a notice nothing can be sent for.
  * @param failure Why, as an engine problem.
@@ -297,8 +311,7 @@ export async function deliverNotice(
 ): Promise<Result<OutboxSent, CallFailure>> {
   if (notifier === undefined) return ok('skipped');
   const queued = queuedNotice.safeParse(message.payload);
-  if (!queued.success)
-    return err(unsendable(problem(errors, 'error_notice_invalid', { row: message.id })));
+  if (!queued.success) return err(unreadable(message));
   const copied = await copyToExtras(database, message, queued.data.kind, extras);
   if (!copied.ok) return copied;
   const notice = await noticeOf(database, queued.data);
