@@ -52,6 +52,24 @@ describe('reread', () => {
     expect(jump?.output.reask?.problems).toEqual(['the top level: not JSON']);
   });
 
+  test.each([
+    '```json\n{"title":"ok","tags":[]}\n```',
+    '  ```\n{"title":"ok","tags":[]}\n```\n',
+    '```JSON\n{"title":"ok","tags":[]}```',
+  ])('reads a reply wrapped whole in one code fence as its JSON: %p', (text) => {
+    expect(reread('plan', { text }, Shape, state)).toEqual({
+      ok: true,
+      value: { value: { title: 'ok', tags: [] }, state: { input: 'card' } },
+    });
+  });
+
+  test('a fence with prose around it is still not JSON', () => {
+    const text = 'Here it is:\n```json\n{"title":"ok","tags":[]}\n```';
+    const read = reread('plan', { text }, Shape, state);
+    const jump = read.ok && read.value instanceof Jump ? read.value : undefined;
+    expect(jump?.output.reask?.problems).toEqual(['the top level: not JSON']);
+  });
+
   test('keeps the reply only up to its limit', () => {
     const read = reread('plan', { text: 'x'.repeat(30_000) }, Shape, state);
     const jump = read.ok && read.value instanceof Jump ? read.value : undefined;

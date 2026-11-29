@@ -110,6 +110,18 @@ default_project = "api"
 [options.github] # optional, per extension
 repos = ["acme/api", "acme/web"]
 
+[[workspace.mounts]] # optional: an extension of the workspace's own
+id = "status-stage"
+from = "./extensions/status/index.ts"
+export = "statusPage"
+options = { path = "/api/incidents.json" }
+environment = { STATUS_TOKEN = "STATUS_TOKEN_STAGE" }
+
+[[workspace.mounts]] # optional: a built-in extension again, under its own id
+id = "linear-stage"
+extension = "linear"
+environment = { LINEAR_API_KEY = "LINEAR_API_KEY_STAGE" }
+
 [[projects]]
 name = "api"
 repositories = ["https://github.com/acme/api"]
@@ -125,7 +137,29 @@ repositories = ["https://github.com/acme/web"]
 feeders = [{ mount = "linear", workflow = "card.to-pr" }]
 ```
 
-`extensions` lists built-in extension names: `github`, `linear`, `slack`, `claude-code`, `claude-sdk`, `codex`, `google-iap`, `edgar-self`, `aikido`, `vanta`, `uptimerobot`. Options are checked against each extension's schema.
+`extensions` lists built-in extension names: `github`, `linear`, `slack`, `claude-code`, `claude-sdk`, `codex`, `google-iap`, `edgar-self`, `aikido`, `vanta`, `uptimerobot`, `google-cloud-logging`, `docker`. Each is mounted under its own name. Options are checked against each extension's schema.
+
+Each `[[workspace.mounts]]` entry mounts one more extension, under its own `id`. Up to 32 entries.
+
+| Key           | Rule                                                                                                                                                                                          |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`          | The mount id: lowercase letters, digits and dashes. No two mounts share an id, and an id from `extensions` is taken.                                                                          |
+| `extension`   | A built-in extension name, to mount it again, such as a second `linear` with another key. Set either `extension` or `from`.                                                                   |
+| `from`        | A file of the workspace that exports the extension: a `./` path to a `.ts` or `.js` file, with no `.` or `..` segment, so it never points outside the workspace. Absolute paths are refused.  |
+| `export`      | The name the file exports the extension under, such as `statusPage`. Needed with `from`, and only there. It may not be a name another module already gives `edgar.config.ts`.                 |
+| `options`     | The extension's options. For a built-in extension they are checked against its schema now; for a file of the workspace, when `edgar doctor` or `edgard` loads the configuration.              |
+| `environment` | Variable renames, from the extension's own name to the one this mount reads, such as `{ LINEAR_API_KEY = "LINEAR_API_KEY_STAGE" }`. For a built-in extension, each name must be one it reads. |
+
+`edgar init` writes one import per module and one call per mount into `edgar.config.ts`, every value as a JSON literal:
+
+```ts
+import { statusPage } from "./extensions/status/index.ts";
+
+statusPage({"path":"/api/incidents.json"}, {"id":"status-stage","environment":{"STATUS_TOKEN":"STATUS_TOKEN_STAGE"}}),
+linear(undefined, {"id":"linear-stage","environment":{"LINEAR_API_KEY":"LINEAR_API_KEY_STAGE"}}),
+```
+
+A project's `feeders`, `tracker`, `investigate` and `releases` name a mount by its id, such as `mount = "status-stage"`. `.env.example` lists the variables of each built-in mount under their new names, and for a file of the workspace the names its `environment` gives. `edgar init` does not copy the file: put it at its `from` path, then run `edgar doctor`, which names every variable it still needs.
 
 `[access]`, `[workers]`, `[limits]` and `[routing]` have the same keys and checks as in the [root edgar.toml](configuration.md#edgartoml), and `edgar init` writes them there. `workspace.default_role` is a short form of `[access] default_role`; set it in one place only.
 

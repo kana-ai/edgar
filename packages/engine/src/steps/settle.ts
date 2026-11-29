@@ -10,6 +10,7 @@ import {
 import { jsonb, type Database, type DatabaseTransaction, type JsonValue } from '@edgar/database';
 import { sql } from 'kysely';
 import { z } from 'zod';
+import { tellEnded } from '../delivery/endings';
 import { errors } from '../error';
 import type { RunStatus } from '../machine/run';
 import type { StepStatus } from '../machine/step';
@@ -139,7 +140,15 @@ export async function failStep(
     run: { from: 'running', to: 'failed', set: { failure: jsonb(json) } },
     event: { type: 'run_failed', data: json },
   });
-  return left.ok ? ok({ step: 'failed', run: 'failed' }) : left;
+  if (!left.ok) return left;
+  const ending =
+    failure.code === 'error_run_deadline_passed'
+      ? 'deadline'
+      : failure.code === 'error_run_budget_spent'
+        ? 'budget'
+        : 'failed';
+  await tellEnded(open, execution.fence.runId, ending);
+  return ok({ step: 'failed', run: 'failed' });
 }
 
 /**

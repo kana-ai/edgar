@@ -44,7 +44,10 @@ export type QuestionUpdate =
     }
   | { readonly kind: 'answered'; readonly by: NoticePerson }
   | { readonly kind: 'taken'; readonly by: NoticePerson }
-  | { readonly kind: 'ended'; readonly outcome: 'closed' | 'cancelled' | 'duplicate' | 'deleted' }
+  | {
+      readonly kind: 'ended';
+      readonly outcome: 'closed' | 'cancelled' | 'duplicate' | 'deleted' | 'failed' | 'timed_out';
+    }
   | { readonly kind: 'moved_on' };
 
 /** A message for people: pull requests ready for review, a review done, a question on a card, a card only a person can resolve, or what became of a question. */

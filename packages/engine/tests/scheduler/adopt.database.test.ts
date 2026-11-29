@@ -14,7 +14,16 @@ import {
 } from '../../src/steps/define';
 import { claimRuns } from '../../src/store/claim';
 import { sendSignal } from '../../src/store/signals';
-import { release, seedProject, seedRun, seedStep, seedWorker } from '../seed';
+import {
+  endedNotice,
+  release,
+  seedCardThread,
+  seedProject,
+  seedRun,
+  seedStep,
+  seedWorker,
+  toldOf,
+} from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
 
@@ -206,6 +215,18 @@ describe('adoptRuns', () => {
     expect(runs).toMatchObject([failed, failed]);
     expect(steps.map((step) => step.status)).toEqual(['cancelled', 'cancelled']);
     expect((await journal(waiting)).at(-1)?.type).toBe('run_failed');
+  });
+
+  test('tells the card and the thread once when it fails a run whose steps changed, and a second pass tells nothing more', async () => {
+    const current = flow([prepare, pace]);
+    const waiting = await waitingRun(current);
+    await seedCardThread(database(), waiting);
+    await adoptRuns(database(), { release, workflows: [current] });
+    await adoptRuns(database(), { release, workflows: [current] });
+    expect(await toldOf(database(), waiting)).toEqual({
+      comments: [1],
+      notices: [endedNotice(waiting, 'failed')],
+    });
   });
 
   test('leaves runs of the current fingerprint, finished runs and claimed runs alone', async () => {

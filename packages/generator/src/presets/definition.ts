@@ -1,5 +1,4 @@
 import type { AccessSection, ProjectFile, WorkspaceFile } from '@edgar/configuration';
-import type { BuiltInExtension } from '@edgar/extensions';
 
 /** A repository a project works on; without a branch it uses the default branch, without ci it has CI, and its labels go on every pull request opened there. */
 export interface PresetRepository {
@@ -21,10 +20,14 @@ export interface PresetProject {
   readonly releases?: NonNullable<ProjectFile['releases']>;
 }
 
-/** An extension `edgar init` mounts, and the call written into edgar.config.ts. */
+/** An extension `edgar init` mounts: its mount id, the import and call written into edgar.config.ts, and the variables it reads after its map; a workspace's own extension lists only the variables its map renames. */
 export interface PresetExtension {
-  readonly extension: BuiltInExtension;
+  readonly id: string;
+  readonly importFrom: string;
+  readonly exportName: string;
   readonly call: string;
+  readonly variables: readonly string[];
+  readonly source: 'built-in' | 'workspace';
 }
 
 /** What `edgar init` writes: a workspace name, its projects, its extensions and, when set, its access rules, workers, run limits, routing and the skills every agent loads. */

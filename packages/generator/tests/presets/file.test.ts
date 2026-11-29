@@ -202,3 +202,96 @@ describe('parsePresetFile', () => {
     });
   });
 });
+
+const mounted = [
+  '[workspace]\nname = "team"\nextensions = ["github", "linear"]',
+  '[[workspace.mounts]]\nid = "sym-stage"\nfrom = "./extensions/sym/index.ts"\nexport = "sym"',
+  'options = { source = "stage" }\nenvironment = { SYM_API_KEY = "SYM_API_KEY_STAGE" }',
+  '[[workspace.mounts]]\nid = "linear-stage"\nextension = "linear"',
+  'environment = { LINEAR_API_KEY = "LINEAR_API_KEY_STAGE" }\n',
+].join('\n');
+
+/**
+ * Writes a preset that mounts github, then one [[workspace.mounts]] entry.
+ * @param lines The entry's lines.
+ * @returns The preset text.
+ */
+function mountPreset(...lines: readonly string[]): string {
+  return `[workspace]\nname = "team"\nextensions = ["github", "linear"]\n[[workspace.mounts]]\n${lines.join('\n')}\n`;
+}
+
+const symFrom = 'from = "./extensions/sym/index.ts"\nexport = "sym"';
+
+describe('parsePresetFile with [[workspace.mounts]]', () => {
+  test('mounts a workspace extension and a built-in one again, each with its id and variable map', () => {
+    expect(parsePresetFile('team.toml', mounted)).toMatchObject({
+      ok: true,
+      value: {
+        extensions: [
+          { id: 'github', call: 'github()', source: 'built-in' },
+          { id: 'linear', call: 'linear()', variables: ['LINEAR_API_KEY'] },
+          {
+            id: 'sym-stage',
+            importFrom: './extensions/sym/index.ts',
+            exportName: 'sym',
+            call: 'sym({"source":"stage"}, {"id":"sym-stage","environment":{"SYM_API_KEY":"SYM_API_KEY_STAGE"}})',
+            variables: ['SYM_API_KEY_STAGE'],
+            source: 'workspace',
+          },
+          {
+            id: 'linear-stage',
+            importFrom: '@edgar/extension-linear',
+            call: 'linear(undefined, {"id":"linear-stage","environment":{"LINEAR_API_KEY":"LINEAR_API_KEY_STAGE"}})',
+            variables: ['LINEAR_API_KEY_STAGE'],
+            source: 'built-in',
+          },
+        ],
+      },
+    });
+  });
+
+  test.each([
+    ['an absolute path', 'id = "sym"\nfrom = "/srv/sym/index.ts"\nexport = "sym"'],
+    ['a path that climbs out', 'id = "sym"\nfrom = "../sym/index.ts"\nexport = "sym"'],
+    ['a .. segment inside', 'id = "sym"\nfrom = "./extensions/../../sym.ts"\nexport = "sym"'],
+    ['a . segment', 'id = "sym"\nfrom = "./extensions/./sym.ts"\nexport = "sym"'],
+    ['a path without ./', 'id = "sym"\nfrom = "extensions/sym/index.ts"\nexport = "sym"'],
+    ['a package name', 'id = "sym"\nfrom = "@acme/sym"\nexport = "sym"'],
+    ['a backslash', 'id = "sym"\nfrom = ".\\\\extensions\\\\sym.ts"\nexport = "sym"'],
+    ['an export that is no name', 'id = "sym"\nfrom = "./sym.ts"\nexport = "sym()"'],
+    ['from without export', 'id = "sym"\nfrom = "./sym.ts"'],
+    ['both extension and from', `id = "sym"\nextension = "linear"\n${symFrom}`],
+    ['neither extension nor from', 'id = "sym"'],
+    ['an id that is no mount id', `id = "Sym Stage"\n${symFrom}`],
+    ['an id a listed extension already has', `id = "linear"\n${symFrom}`],
+    [
+      'a variable linear does not read',
+      'id = "l2"\nextension = "linear"\nenvironment = { TOKEN = "T2" }',
+    ],
+    ['options linear refuses', 'id = "l2"\nextension = "linear"\noptions = { teams = "ENG" }'],
+    [
+      'a rename that is no variable name',
+      `id = "sym"\n${symFrom}\nenvironment = { SYM_API_KEY = "sym-key" }`,
+    ],
+    ['an export another module gives', 'id = "sym"\nfrom = "./sym.ts"\nexport = "linear"'],
+  ])('refuses %s', (_case, entry) => {
+    expect(parsePresetFile('team.toml', mountPreset(entry))).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_invalid_value' }],
+    });
+  });
+
+  test('refuses two mounts with one id', () => {
+    const text = `${mountPreset(`id = "sym"\n${symFrom}`)}[[workspace.mounts]]\nid = "sym"\nextension = "linear"\n`;
+    expect(parsePresetFile('team.toml', text)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_invalid_value' }],
+    });
+  });
+
+  test('refuses an unknown key in a mount', () => {
+    expect(
+      parsePresetFile('team.toml', mountPreset(`id = "sym"\n${symFrom}\ncolour = "red"`)),
+    ).toMatchObject({ ok: false, error: [{ code: 'error_unknown_key' }] });
+  });
+});

@@ -105,6 +105,7 @@ const DesiredMove = z.strictObject({
   state: z.string().min(1).max(200),
   ahead: z.array(z.string().min(1).max(200)).max(10),
   behind: z.array(z.string().min(1).max(200)).max(10).default([]),
+  stage: z.string().min(1).max(20).optional(),
 });
 
 /** The state a `status` write moves the card to, the states it leaves a card in, which come after it, and the states it moves a card on from, which come before it. */

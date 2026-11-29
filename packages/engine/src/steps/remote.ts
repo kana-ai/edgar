@@ -4,6 +4,7 @@ import { sql } from 'kysely';
 import { backoffSeconds } from '../budget/budget';
 import { decide, interruption, isCancelled, type Decision } from '../machine/decide';
 import type { Recovery } from '../machine/recover';
+import { tellEnded } from '../delivery/endings';
 import { commit } from '../store/guard';
 import { callCapSeconds, callMarginSeconds, leaseLost } from '../store/leases';
 import type { RemoteStep } from './define';
@@ -415,5 +416,7 @@ async function lookupFailed(
     },
     ...(requeue ? { unlessCancelled: true } : {}),
   });
-  return left.ok ? ok({ step: 'unknown', run: requeue ? 'pending' : 'parked' }) : left;
+  if (!left.ok) return left;
+  if (!requeue) await tellEnded(open, execution.fence.runId, 'unknown');
+  return ok({ step: 'unknown', run: requeue ? 'pending' : 'parked' });
 }

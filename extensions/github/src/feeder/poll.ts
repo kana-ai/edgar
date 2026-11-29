@@ -18,6 +18,7 @@ import { z } from 'zod';
 import { badAnswer, type Call } from '../client/mapping';
 import { rest } from '../client/rest';
 import { accountPath, credentialOf, type GithubVariables } from '../client/token';
+import { readReviews } from './reviews';
 
 /** What the GitHub feeder is built from: the mount's options, its token and the host's fetcher. */
 export interface GithubFeedContext {
@@ -257,23 +258,28 @@ async function readComments(
 }
 
 /**
- * Reads the next page of a repository's comments once its issue sweep is done; while the issues still page, the comment sweep waits where it stands.
+ * Reads the next page of a repository's comments, and the reviews asking for changes on EDGAR's open pull requests since the same time, once its issue sweep is done; while the issues still page, the comment sweep waits where it stands.
  * @param context The token and the fetcher.
  * @param repo The repository.
  * @param sweep The repository's sweep before this page.
  * @param step The issue sweep after this page.
  * @param signal Cancels the call.
- * @returns The comments, where the comment sweep stands next and whether it is done, or the classified failure; a first comment sweep starts where the issue sweep re-covers from.
+ * @returns The comments, the reviews after them, where the comment sweep stands next and whether it is done, or the classified failure; a first comment sweep starts where the issue sweep re-covers from.
  */
-function commentsAfter(
+async function commentsAfter(
   context: GithubFeedContext,
   repo: string,
   sweep: Sweep,
   step: { readonly next: Sweep; readonly done: boolean },
   signal: AbortSignal,
 ): ReturnType<typeof readComments> {
-  if (step.done) return readComments(context, repo, sweep.comments ?? step.next.since, signal);
-  return Promise.resolve(ok({ comments: [], since: sweep.comments ?? null, done: false }));
+  if (!step.done) return ok({ comments: [], since: sweep.comments ?? null, done: false });
+  const since = sweep.comments ?? step.next.since;
+  const read = await readComments(context, repo, since, signal);
+  if (!read.ok) return read;
+  const reviews = await readReviews(context, repo, since, signal);
+  if (!reviews.ok) return reviews;
+  return ok({ ...read.value, comments: [...read.value.comments, ...reviews.value] });
 }
 
 /**

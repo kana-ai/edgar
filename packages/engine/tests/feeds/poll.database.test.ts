@@ -8,19 +8,23 @@ import {
   upstreamId,
   type FeedItem,
   type Feeder,
+  type Forge,
+  type Releases,
+  type RunId,
   type PollPage,
   type ProjectId,
   type ProviderError,
   type Result,
 } from '@edgar/core';
-import { transaction } from '@edgar/database';
+import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { pollFeed, type PollOptions } from '../../src/feeds/poll';
+import type { FixChecks } from '../../src/feeds/recurrence';
 import type { Routing } from '../../src/feeds/routes';
 import { syncFeeds, type FeederEntry } from '../../src/feeds/sync';
-import { release, seedProject, testWorkflow } from '../seed';
+import { release, seedProject, seedRun, seedStep, testWorkflow } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
 
@@ -362,6 +366,68 @@ describe('pollFeed', () => {
       runs: [],
       linked: [null, null, null],
     });
+  });
+
+  test('cancels the unfinished run of a card closed upstream, with the reason, and leaves the other cards alone', async () => {
+    const project = await oneFeed();
+    await pollFeed(
+      database(),
+      options(feeder([ok(page([card('c-1'), card('c-2')], 'p-1'))]).feeder),
+    );
+    await due(project);
+    const closed = card('c-1', { state: 'closed', version: '2099-01-02T00:00:00.000Z' });
+    await pollFeed(database(), options(feeder([ok(page([closed], 'p-2'))]).feeder));
+    const runs = await database()
+      .selectFrom('runs')
+      .select(['id', 'trigger_key', 'status'])
+      .where('project_id', '=', project)
+      .orderBy('trigger_key')
+      .execute();
+    const journal = await database()
+      .selectFrom('step_events')
+      .select(['actor_kind', 'actor_id', 'data'])
+      .where('run_id', '=', runs[0]?.id ?? '')
+      .where('type', '=', 'run_cancelled')
+      .execute();
+    expect(runs.map((run) => [run.trigger_key, run.status])).toEqual([
+      ['cards:c-1', 'cancelled'],
+      ['cards:c-2', 'pending'],
+    ]);
+    expect(journal).toEqual([
+      {
+        actor_kind: 'feeder',
+        actor_id: 'cards',
+        data: { by: 'cards', reason: 'The card was closed upstream.' },
+      },
+    ]);
+  });
+
+  test('leaves the run of a closed card alone once it opened a pull request, since its own merge may have closed the card', async () => {
+    const project = await oneFeed();
+    await pollFeed(database(), options(feeder([ok(page([card('c-1')], 'p-1'))]).feeder));
+    const run = await database()
+      .selectFrom('runs')
+      .select('id')
+      .where('project_id', '=', project)
+      .executeTakeFirstOrThrow();
+    await seedStep(database(), {
+      run_id: run.id,
+      name: 'draft',
+      kind: 'local',
+      status: 'succeeded',
+      started_at: new Date(),
+      finished_at: new Date(),
+      output: { pull: { url: 'https://forge.example.com/acme/app/pull/1' } },
+    });
+    await due(project);
+    const closed = card('c-1', { state: 'closed', version: '2099-01-02T00:00:00.000Z' });
+    await pollFeed(database(), options(feeder([ok(page([closed], 'p-2'))]).feeder));
+    const after = await database()
+      .selectFrom('runs')
+      .select('status')
+      .where('id', '=', run.id)
+      .executeTakeFirstOrThrow();
+    expect(after.status).toBe('pending');
   });
 
   test('starts no second run for an item after its feeder is renamed', async () => {
@@ -737,5 +803,206 @@ describe('pollFeed on a feed that batches findings', () => {
       ['cards:d-1', [], false],
       ['cards:d-2', [], true],
     ]);
+  });
+});
+
+const fix = '1'.repeat(40);
+const shipped = '2'.repeat(40);
+const older = '3'.repeat(40);
+
+const fixWatch = {
+  releases: 'deploys',
+  service: 'api',
+  environment: 'production',
+  forge: 'code',
+  repository: 'acme/api',
+  commit: fix,
+  deadline: '2099-01-01T00:00:00.000Z',
+};
+
+const unanswered = async () => err(rateLimited);
+
+/**
+ * The checks a sighting is judged by: a forge where only the shipped build holds the fix, and releases that answer as given.
+ * @param running What the releases answer, counted.
+ * @returns The checks, and how many times the releases were asked.
+ */
+function fixChecks(running: Releases['running']): {
+  readonly checks: FixChecks;
+  readonly asked: number[];
+} {
+  const asked: number[] = [];
+  const forge: Forge = {
+    head: unanswered,
+    branch: unanswered,
+    commit: unanswered,
+    pull: unanswered,
+    findPull: unanswered,
+    openDraft: unanswered,
+    checks: unanswered,
+    rerun: unanswered,
+    ready: unanswered,
+    contains: async (_repository, ancestor, build) => ok(ancestor === fix && build === shipped),
+  };
+  const releases: Releases = {
+    running: async (target, signal) => {
+      asked.push(1);
+      return running(target, signal);
+    },
+  };
+  return {
+    asked,
+    checks: {
+      releases: new Map([['deploys', releases]]),
+      forges: new Map([['code', forge]]),
+      held: new Map(),
+    },
+  };
+}
+
+const shippedEverywhere: Releases['running'] = async () =>
+  ok({
+    kind: 'placed',
+    fleets: [{ fleet: 'main', commit: shipped, deployedAt: '2026-01-01T00:00:00.000Z' }],
+  });
+
+/**
+ * Seeds the run that fixed a card: succeeded, its card on the tracker mount, and, when its project names releases, the deploy wait it went through.
+ * @param project The project.
+ * @param id The card's upstream id.
+ * @param released Whether the project names releases, so the run waited for its fix to deploy.
+ * @returns The run id.
+ */
+async function fixedRun(project: ProjectId, id: string, released: boolean = true): Promise<RunId> {
+  const run = await seedRun(database(), project, `cards:${id}`);
+  await database()
+    .updateTable('runs')
+    .set({
+      status: 'succeeded',
+      finished_at: sql<Date>`now()`,
+      ticket: id,
+      settings: jsonb({ mode: 'feeder_team', feed: 'cards', tracker: 'tracker' }),
+    })
+    .where('id', '=', run)
+    .execute();
+  if (released)
+    await seedStep(database(), {
+      run_id: run,
+      name: 'deployed',
+      kind: 'wait',
+      status: 'succeeded',
+      finished_at: new Date(),
+      input: JSON.stringify(fixWatch),
+    });
+  return run;
+}
+
+/**
+ * Reads the writes owed to a card.
+ * @param id The card's upstream id.
+ * @returns The extension of each, whether its slot is a recurrence comment, and its run.
+ */
+async function owedTo(id: string) {
+  const rows = await database()
+    .selectFrom('owed_writes')
+    .select(['extension', 'slot', 'run_id'])
+    .where('target', '=', id)
+    .execute();
+  return rows.map((row) => [row.extension, row.slot.startsWith('comment:recurrence:'), row.run_id]);
+}
+
+describe('pollFeed on a sighting of a fixed card', () => {
+  test('tells the fixed card once a day when the build seen lacks the fix, and starts no run', async () => {
+    const project = await oneFeed();
+    const id = `s-${crypto.randomUUID()}`;
+    const fixed = await fixedRun(project, id);
+    const { checks, asked } = fixChecks(shippedEverywhere);
+    const source = feeder([
+      ok(page([card(id, { seenCommit: older })], 'p-1')),
+      ok(page([card(id, { seenCommit: older, version: '2099-01-02T00:00:00.000Z' })], 'p-2')),
+    ]);
+    const first = await pollFeed(database(), { ...options(source.feeder), fixes: checks });
+    await due(project);
+    await pollFeed(database(), { ...options(source.feeder), fixes: checks });
+    expect(first).toEqual(
+      ok({ feed: 'cards', pages: 1, stored: 1, started: 0, outcome: 'caught_up' }),
+    );
+    expect(await keysOf(project)).toEqual([`cards:${id}`]);
+    expect(asked).toEqual([]);
+    expect(await owedTo(id)).toEqual([['tracker', true, fixed]]);
+  });
+
+  test('tells the fixed card why when the build seen cannot be placed, and starts no run', async () => {
+    const project = await oneFeed();
+    const id = `s-${crypto.randomUUID()}`;
+    const fixed = await fixedRun(project, id);
+    const { checks, asked } = fixChecks(async () => err(rateLimited));
+    const source = feeder([ok(page([card(id, { environment: 'production' })], 'p-1'))]);
+    const tally = await pollFeed(database(), { ...options(source.feeder), fixes: checks });
+    expect(tally).toMatchObject(ok({ stored: 1, started: 0, outcome: 'caught_up' }));
+    expect(asked).toEqual([1]);
+    expect(await keysOf(project)).toEqual([`cards:${id}`]);
+    expect(await owedTo(id)).toEqual([['tracker', true, fixed]]);
+    const told = await database()
+      .selectFrom('owed_writes')
+      .select('desired')
+      .where('target', '=', id)
+      .executeTakeFirstOrThrow();
+    const text = JSON.stringify(told.desired);
+    expect(text).toContain(rateLimited.code);
+    expect(text).not.toContain(rateLimited.message);
+  });
+
+  test('starts a recurrence of the fixed run when the build seen holds the fix, carrying the sighting', async () => {
+    const project = await oneFeed();
+    const id = `s-${crypto.randomUUID()}`;
+    const fixed = await fixedRun(project, id);
+    const { checks } = fixChecks(shippedEverywhere);
+    const seen = { seenAt: '2026-06-01T00:00:00.000Z', environment: 'production' };
+    const source = feeder([ok(page([card(id, seen)], 'p-1'))]);
+    const tally = await pollFeed(database(), { ...options(source.feeder), fixes: checks });
+    expect(tally).toMatchObject(ok({ stored: 1, started: 1 }));
+    const stored = await storedFor(project);
+    const recurrence = stored.runs.find((run) => run.trigger_key === `cards:${id}:recurrence:1`);
+    expect(recurrence?.input).toMatchObject({
+      recurrenceOf: fixed,
+      item: { upstreamId: id, ...seen },
+    });
+    expect(stored.items.map((item) => item.run_id)).toEqual([recurrence?.id ?? null]);
+    expect(await owedTo(id)).toEqual([]);
+  });
+
+  test('links a sighting to its run as before when the project names no releases, and asks nothing', async () => {
+    const project = await oneFeed();
+    const id = `s-${crypto.randomUUID()}`;
+    const fixed = await fixedRun(project, id, false);
+    const { checks, asked } = fixChecks(shippedEverywhere);
+    const source = feeder([ok(page([card(id, { seenAt: '2026-06-01T00:00:00.000Z' })], 'p-1'))]);
+    const tally = await pollFeed(database(), { ...options(source.feeder), fixes: checks });
+    expect(tally).toMatchObject(ok({ stored: 1, started: 0 }));
+    expect(asked).toEqual([]);
+    expect(await keysOf(project)).toEqual([`cards:${id}`]);
+    expect((await storedFor(project)).items.map((item) => item.run_id)).toEqual([fixed]);
+    expect(await owedTo(id)).toEqual([]);
+  });
+
+  test('holds the cursor when a page asks too many questions, and moves on once the answers are known', async () => {
+    const project = await oneFeed();
+    const id = `s-${crypto.randomUUID()}`;
+    await fixedRun(project, id);
+    const { checks } = fixChecks(shippedEverywhere);
+    const sightings = Array.from({ length: 21 }, (_, index) =>
+      card(id, {
+        seenCommit: index.toString(16).padStart(40, 'a'),
+        version: new Date(Date.parse('2099-01-01T00:00:00.000Z') + index * 1000).toISOString(),
+      }),
+    );
+    const source = feeder([ok(page(sightings, 'p-1'))]);
+    const held = await pollFeed(database(), { ...options(source.feeder), fixes: checks });
+    expect(held).toEqual(ok({ feed: 'cards', pages: 0, stored: 0, started: 0, outcome: 'more' }));
+    expect((await storedFor(project)).cursor).toMatchObject({ position: null, version: 1 });
+    await due(project);
+    const moved = await pollFeed(database(), { ...options(source.feeder), fixes: checks });
+    expect(moved).toMatchObject(ok({ pages: 1, stored: 21, started: 0 }));
   });
 });

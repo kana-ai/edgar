@@ -87,11 +87,11 @@ const heldLimit = 10_000;
  * @param options The known answers and the stop signal.
  * @returns Whether it holds the fix, or undefined when the forge cannot tell.
  */
-async function holds(
+export async function holds(
   forge: Forge,
-  watch: DeployWatch,
+  watch: Pick<DeployWatch, 'repository' | 'commit'>,
   build: string,
-  options: DeployOptions,
+  options: Pick<DeployOptions, 'held' | 'signal'>,
 ): Promise<boolean | undefined> {
   const key = `${watch.repository}:${watch.commit}:${build}`;
   const known = options.held.get(key);
