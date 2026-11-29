@@ -20,7 +20,7 @@ function bareName(place: string): string {
     .trim()
     .toLowerCase()
     .replace(/@sha256:[0-9a-f]+$/, '')
-    .replace(/:[^/:@]+$/, '')
+    .replace(/(^|\/)([^/:@]+):[^/:@]+$/, '$1$2')
     .replace(/#\d+$/, '');
 }
 

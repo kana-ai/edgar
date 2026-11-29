@@ -33,6 +33,13 @@ describe('placeLabels', () => {
     ).toEqual(['svc:web', 'svc:worker']);
   });
 
+  test('keeps a name with several colons in its last segment whole, as a cloud resource name', () => {
+    expect(placeLabels(['arn:aws:s3:::acme-logs', 'arn:aws:s3:::acme-data'], { places: {} })).toEqual([
+      'svc:arn:aws:s3:::acme-logs',
+      'svc:arn:aws:s3:::acme-data',
+    ]);
+  });
+
   test('prefers the whole name, tag included, to the name without it', () => {
     const placement = { places: { 'acme/api:legacy': 'old', 'acme/api': 'web' } };
     expect(placeLabels(['acme/api:legacy', 'acme/api:2.0'], placement)).toEqual([
