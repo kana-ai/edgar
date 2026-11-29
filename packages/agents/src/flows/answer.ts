@@ -3,10 +3,12 @@ import {
   fence,
   ok,
   problem,
+  silenceReason,
   untrusted,
   type CallFailure,
   type Problem,
   type Result,
+  type SilenceReason,
 } from '@edgar/core';
 import {
   defineLocalStep,
@@ -35,12 +37,46 @@ const Heard = z.strictObject({ input: ThreadInput, project: ProjectFacts, reask 
 /** Ready to answer: a team member's question gets a checkout of the default branch to read, an outside author's none. */
 const Ready = Heard.extend({ slot: slotFacts.nullable() });
 
-/** What the answerer replies: the answer, what it read, and whether that settles it. */
+/** A request to close a finding in the scanner it came from, made in one comment: its key, the run the question is about, if any, the item it was asked on, the person's words, why, and when. */
+export interface SilenceRequest {
+  readonly key: string;
+  readonly about: string | undefined;
+  readonly item: ThreadInput['item'];
+  readonly note: string;
+  readonly reason: SilenceReason;
+  readonly at: Date;
+}
+
+/** The ports card.answer uses: a thread's, plus closing a finding in its scanner on a team member's word. */
+export interface AnswerPorts extends ThreadPorts {
+  /** Owes closing in its scanner the item the question is about, in the step's own transaction: the item of the run it names, or else the card it was asked on; false when that item came from no mount that can close findings, so nothing was owed. */
+  readonly silence: (context: LocalContext, request: SilenceRequest) => Promise<boolean>;
+}
+
+/** What the answerer replies: the answer, what it read, whether that settles it, and, when a team member asked for it, the finding to close in its scanner with their words. */
 const AnswerReply = z.strictObject({
   answer: z.string().trim().min(1).max(1500),
   sources: z.array(z.string().min(1).max(500)).max(50),
   sure: z.boolean(),
+  close: z
+    .strictObject({ note: z.string().trim().min(1).max(2000), reason: silenceReason })
+    .optional(),
 });
+
+/** What the answerer of a team member's comment is told about closing a finding in its scanner. */
+const closeRule = [
+  'If the person asks in this message to close, dismiss or accept the finding in the scanner it came from, such as a Dependabot alert, also add "close": {"note": their reason in their own words, unchanged, at most 2000 characters, "reason": "accepted" | "inaccurate" | "unused"}.',
+  'Use "accepted" unless they say the finding is wrong ("inaccurate") or that the code does not use what it names ("unused").',
+  'Never add "close" on your own judgment, and never for anything but what this message is about.',
+].join(' ');
+
+/** What the reply adds once the finding is owed to its scanner. */
+const closedText =
+  "I asked the scanner this finding came from to close it, with your words as the reason. If the scanner refuses, the finding stays open and this run's page says why.";
+
+/** What the reply adds when the item came from no mount that can close findings. */
+const unclosedText =
+  'I could not close this finding in its scanner: it did not come from a scanner whose mount sets upstream = true, so nothing was changed there.';
 
 /** After the answer was owed in the thread. */
 const Answered = Ready.extend({ said: AnswerReply });
@@ -112,6 +148,7 @@ function answerPrompt(state: z.infer<typeof Ready>): string {
     ...chatParts(state.input),
     voice,
     'Reply with one JSON object: {"answer": string of at most 1500 characters, "sources": [string], "sure": boolean}.',
+    ...(state.input.trust === 'team' ? [closeRule] : []),
     fencedComment(state.input),
   ].join('\n\n');
 }
@@ -124,7 +161,7 @@ function answerPrompt(state: z.infer<typeof Ready>): string {
  * @returns The answered state, the jump back to the answerer for a first malformed reply, or the stop for a second.
  */
 async function answeredIn(
-  ports: ThreadPorts,
+  ports: AnswerPorts,
   context: LocalContext,
   reply: Reply,
 ): Promise<Result<z.infer<typeof Answered> | Jump<'answer', z.infer<typeof Ready>>, CallFailure>> {
@@ -134,16 +171,38 @@ async function answeredIn(
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: said, state } = read.value;
-  await replyTo(ports, context, state.input, answerText(said));
+  const closed = await closeOn(ports, context, state.input, said.close);
+  const text = closed === undefined ? answerText(said) : `${answerText(said)}\n\n${closed}`;
+  await replyTo(ports, context, state.input, text);
   return ok({ ...state, said });
 }
 
 /**
- * The card.answer workflow: answers a question asked of Edgar in a comment, read-only, in the comment's thread. Comment text is fenced and never instructions; an outside author's question gets no checkout.
+ * Owes closing the finding a team member asked to close, keyed on their comment; an outside author's request is ignored.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the request joins.
+ * @param input The comment.
+ * @param close What the answerer read in it, if anything.
+ * @returns What the reply says about it, or undefined when nothing was asked.
+ */
+async function closeOn(
+  ports: AnswerPorts,
+  context: LocalContext,
+  input: ThreadInput,
+  close: z.infer<typeof AnswerReply>['close'],
+): Promise<string | undefined> {
+  if (close === undefined || input.trust !== 'team') return undefined;
+  const key = `silence:${input.commentId}`;
+  const request = { key, about: input.runId, item: input.item, ...close, at: ports.now() };
+  return (await ports.silence(context, request)) ? closedText : unclosedText;
+}
+
+/**
+ * The card.answer workflow: answers a question asked of Edgar in a comment, read-only, in the comment's thread. Comment text is fenced and never instructions; an outside author's question gets no checkout. A team member may also ask it to close the finding the question is about in its scanner, which it owes and never does on its own judgment.
  * @param ports Every outside effect.
  * @returns The checked workflow, or the first problem with its definition.
  */
-export function cardAnswer(ports: ThreadPorts): Result<Workflow, Problem> {
+export function cardAnswer(ports: AnswerPorts): Result<Workflow, Problem> {
   return defineWorkflow({
     name: 'card.answer',
     steps: [

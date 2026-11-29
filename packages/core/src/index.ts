@@ -61,12 +61,15 @@ export type { Brand } from './ids/brand';
 export {
   feedPosition,
   savedPosition,
+  silenceReason,
   upstreamId,
   type FeedComment,
   type FeedItem,
   type FeedPosition,
   type Feeder,
   type PollPage,
+  type Silence,
+  type SilenceReason,
   type Trust,
   type UpstreamId,
 } from './sources/feeder';

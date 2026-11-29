@@ -35,11 +35,12 @@ workflow = "card.to-pr"
 
 ## Options
 
-| Option  | Default  | Meaning                                                                                                                                        |
-| ------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `repos` | none     | 1 to 25 repositories as `owner/name`, such as `octocat/hello-world`. The feeder reads issues from these. Without it, the feeder reads nothing. |
-| `label` | none     | Only issues with this label become work items. 1 to 50 characters.                                                                             |
-| `feed`  | `issues` | What the mount's feeder reads: `issues`, or `dependabot` for the repositories' Dependabot alerts. A `dependabot` mount takes no `label`.       |
+| Option     | Default  | Meaning                                                                                                                                                                                     |
+| ---------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `repos`    | none     | 1 to 25 repositories as `owner/name`, such as `octocat/hello-world`. The feeder reads issues from these. Without it, the feeder reads nothing.                                              |
+| `label`    | none     | Only issues with this label become work items. 1 to 50 characters.                                                                                                                          |
+| `feed`     | `issues` | What the mount's feeder reads: `issues`, or `dependabot` for the repositories' Dependabot alerts. A `dependabot` mount takes no `label`.                                                    |
+| `upstream` | `false`  | On a `dependabot` mount, lets EDGAR dismiss an alert when a team member asks it to. See [Close an alert on a person's word](#close-an-alert-on-a-persons-word). Any other mount refuses it. |
 
 ## Environment
 
@@ -122,6 +123,21 @@ workflow = "card.to-pr"
 - The token must read Dependabot alerts: on a fine-grained token, the "Dependabot alerts" read permission; on a classic token, the `security_events` scope (`public_repo` is enough for a public repository). Dependabot alerts must be on in the repository's Code security settings. Otherwise each poll fails with `error_github_alerts_denied`.
 - An alert item takes no comments: a run's question on one fails with `error_github_target_invalid`. Name a different `tracker` to have run comments go elsewhere.
 
+### Close an alert on a person's word
+
+Sometimes the team decides an alert needs no change: the risk is accepted, the advisory is wrong, or the code does not use the package. Set `upstream: true` on the alerts mount to let EDGAR close the alert on GitHub when a team member says so:
+
+```ts
+github({ repos: ['acme/api'], feed: 'dependabot', upstream: true }, { id: 'github-alerts' }),
+```
+
+- A team member asks in Chat, about the alert's run, for example: "We accept this risk: the parser only reads our own files. Close it in Dependabot." The answerer reads the request in their words; nothing looks for a fixed phrase. An outside author's words never close an alert.
+- EDGAR dismisses exactly the alert the run came from, never one the message names. The person's words become the dismissal comment, cut to the 280 characters GitHub takes. The reason is `tolerable_risk`, or `inaccurate` or `not_used` when the person says the advisory is wrong or the package is not used.
+- The dismissal is owed through the outbox in the same transaction as the answer, so it is retried after an outage and never lost. Before it dismisses, EDGAR reads the alert: one that is no longer open is left as it is, and one that changed after the person decided, such as one reopened since, is left open with `error_github_alert_changed`.
+- When the dismissal fails for good, the alert stays open, and the run's page shows why. An item from a mount without `upstream: true` is not closed, and the answer says so.
+- The token must also write Dependabot alerts: on a fine-grained token, the "Dependabot alerts" read and write permission; on a classic token, the `security_events` scope. A refusal is `error_github_denied`.
+- Not yet built: dismissing a newer alert of a finding decided this way on a later sweep, and closing findings in Vanta or Aikido.
+
 ## Mount it twice
 
 To read two sets of repositories with two tokens:
@@ -146,6 +162,7 @@ A feeder then names `mount = "oss"`.
 | `error_github_denied`                                            | The token lacks a permission for that call. Give it the permission, or use another token.                                                                               |
 | `error_github_alerts_denied`                                     | Dependabot alerts are off, or the token may not read them. Turn them on, and give the token the Dependabot alerts read permission.                                      |
 | `error_github_rate_limited`                                      | GitHub limits the token until the time it names. EDGAR retries after it.                                                                                                |
+| `error_github_alert_changed`                                     | The alert changed after the person decided, so EDGAR left it open. Read it on GitHub, and ask again or dismiss it there.                                                |
 | `error_github_conflict`                                          | The branch or pull request changed since EDGAR read it. The step reads again.                                                                                           |
 | No work items arrive                                             | Check `repos`, `label` and the feeder's `workflow`. A worker polls only feeders whose workflow it loads, and it loads `card.to-pr` only with the session variables set. |
 
