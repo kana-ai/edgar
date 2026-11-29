@@ -25,6 +25,9 @@ const CardItem = z.strictObject({
   key: z.string().min(1).max(100).exactOptional(),
   version: z.string(),
   authorId: z.string(),
+  requestedBy: z
+    .strictObject({ name: z.string().min(1).max(200), email: z.string().max(320).exactOptional() })
+    .exactOptional(),
   title: z.string(),
   body: z.string(),
   labels: z.array(z.string()),
@@ -365,9 +368,13 @@ const CatchUp = z
   })
   .default(noCatchUp);
 
-/** After the draft pull request was opened, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, and its catch-ups with the base. */
+/** After the draft pull request was opened, whether the forge said its repository is private, false for a state stored before it did, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, and its catch-ups with the base. */
 export const Drafted = Committed.extend({
-  pull: z.strictObject({ number: z.int().min(1), url: z.string() }),
+  pull: z.strictObject({
+    number: z.int().min(1),
+    url: z.string(),
+    private: z.boolean().default(false),
+  }),
   ci: CiProgress,
   repairs: z.int().min(0).default(0),
   catchUp: CatchUp,

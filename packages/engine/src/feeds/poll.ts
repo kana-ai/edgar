@@ -425,7 +425,21 @@ async function renewed(
 }
 
 /**
- * The item as a run carries it, its text plain stored text, with its short key, comments and links when the feeder gave them, so a run of an item with none carries the shape it had before they existed.
+ * Whose request the item is, as a run carries it: their name and address cleaned and bounded, and nobody when no name is left.
+ * @param item The item.
+ * @returns The run's requestedBy, or nothing.
+ */
+function requestedOf(item: StoredItem) {
+  const person = item.requestedBy;
+  if (person === undefined) return {};
+  const name = clipBytes(clean(person.name), 200);
+  if (name.trim() === '') return {};
+  const email = person.email === undefined ? undefined : clipBytes(clean(person.email), 320);
+  return { requestedBy: { name, ...(email === undefined ? {} : { email }) } };
+}
+
+/**
+ * The item as a run carries it, its text plain stored text, with its short key, whose request it is, comments and links when the feeder gave them, so a run of an item with none carries the shape it had before they existed.
  * @param item The item, its text clipped.
  * @returns The run's copy of the item.
  */
@@ -441,6 +455,7 @@ function itemInput(item: StoredItem) {
     url: item.url,
     state: item.state,
     ...seenOf(item),
+    ...requestedOf(item),
     ...(item.findings === undefined || item.findings.length === 0
       ? {}
       : { findings: [...item.findings] }),

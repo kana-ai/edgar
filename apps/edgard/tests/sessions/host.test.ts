@@ -196,6 +196,30 @@ describe('runtimeHost processes', () => {
   });
 });
 
+describe('runtimeHost protected paths', () => {
+  test("makes each protected path that exists in the slot read-only in the session's unit, so no program writes it", async () => {
+    const slot = await mkdtemp(join(tmpdir(), 'edgar-slot-'));
+    await writeFile(join(slot, 'CLAUDE.md'), 'Rules.');
+    await writeFile(join(slot, 'server.js'), 'serve();');
+    const { host, steps } = hostWith();
+    const launched = host.processes({ ...spec, slot, protected: ['CLAUDE.md', 'certs/**'] });
+    expect(launched.launch(['claude', '-p']).ok).toBe(true);
+    const unprotected = hostWith();
+    unprotected.host.processes({ ...spec, slot }).launch(['claude', '-p']);
+    await rm(slot, { recursive: true });
+    expect(steps.at(-1)).toContain(` 3600 --read-only ${slot}/CLAUDE.md -- claude -p`);
+    expect(unprotected.steps.at(-1)).not.toContain('--read-only');
+  });
+
+  test('starts nothing when the protected paths of the slot cannot be read', () => {
+    const { host, steps } = hostWith();
+    const slot = join(tmpdir(), 'edgar-no-such-slot');
+    const launched = host.processes({ ...spec, slot, protected: ['CLAUDE.md'] }).launch(['claude']);
+    expect(launched.ok ? undefined : launched.error.code).toBe('error_sandbox_invalid');
+    expect(steps).toEqual([]);
+  });
+});
+
 describe('runtimeHost spawn', () => {
   test('writes the environment file before it pipes the launcher, and kill runs the stop argv', async () => {
     const { host, steps, files } = hostWith();
