@@ -302,6 +302,9 @@ export function RunView(props: RunViewProps) {
       onDownloadTranscript={() => {
         download(page);
       }}
+      onReload={() => {
+        router.refresh();
+      }}
     />
   );
 }

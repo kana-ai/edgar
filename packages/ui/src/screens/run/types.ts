@@ -178,6 +178,8 @@ export type RunPage = {
         readonly stages?: Readonly<Record<string, LogStage>> | undefined;
       }
     | undefined;
+  /** The tabs whose data did not load; each offers Try again instead of its empty text. */
+  readonly failed?: readonly RunTab[] | undefined;
   /** A run waiting for a worker shows its place in line instead of tabs. */
   readonly queue?:
     | { readonly lead: string; readonly text: string; readonly stages: StageProgress }

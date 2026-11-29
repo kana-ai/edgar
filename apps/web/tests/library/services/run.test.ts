@@ -55,6 +55,19 @@ describe('loadRun', () => {
   });
 });
 
+describe('loadRun when a part fails', () => {
+  test('marks the tab whose part was refused as failed, not empty', async () => {
+    const { client } = routedClient((path) =>
+      path === `${base}/checks` ? refused : runPage(path),
+    );
+    const load = await loadRun(client, runId, false, undefined, now, 'UTC');
+    expect(load).toMatchObject({
+      kind: 'page',
+      run: { result: { ok: true, value: { failed: ['checks'] } } },
+    });
+  });
+});
+
 describe('loadTurns', () => {
   test('reads the page after a cursor, with clocks in the zone', async () => {
     const { client, asked } = routedClient(() => accepted(transcript));

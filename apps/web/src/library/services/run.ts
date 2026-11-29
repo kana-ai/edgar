@@ -31,7 +31,7 @@ export type RunLoad =
   | { readonly kind: 'refused'; readonly refusal: Refusal };
 
 /**
- * Reads the parts of a run page besides the run itself, and the open step with its model requests; each part that is refused is left out.
+ * Reads the parts of a run page besides the run itself, and the open step with its model requests; each part that is refused is left out and its tab marked failed.
  * @param client The client for this request.
  * @param detail The run.
  * @param stepId The step open in the panel, when the address names one.
@@ -62,6 +62,14 @@ async function partsOf(
     diffs: diffs.flatMap((diff) => (diff.ok ? [diff.value] : [])),
     transcript: valueOf(transcript),
     step: step === undefined ? undefined : valueOf(step),
+    failed: (
+      [
+        ['timeline', timeline],
+        ['checks', checks],
+        ['changes', changes],
+        ['transcript', transcript],
+      ] as const
+    ).flatMap(([tab, part]) => (part.ok ? [] : [tab])),
   };
 }
 
