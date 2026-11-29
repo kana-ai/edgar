@@ -9,6 +9,7 @@ const kinds = [
   'review_done',
   'question',
   'declined',
+  'ended',
   'ask',
   'question_update',
   'health',

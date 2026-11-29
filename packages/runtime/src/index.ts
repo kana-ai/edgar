@@ -72,6 +72,7 @@ export {
   resumeUnsupported,
   runtimeFailure,
   sandboxRefused,
+  stepTimedOut,
   vendorExcerpt,
   versionUnsupported,
   type ClassifiedCode,
