@@ -59,7 +59,7 @@ function refusalOf(
 }
 
 /**
- * Files a colleague's ask as a card assigned to Edgar, whose feeder then starts its run, and says so in the ask's thread; the card is keyed by the ask's thread, so an ask heard twice files one card. A reply under Edgar's own post is left alone, anyone outside the team is told Edgar answers only colleagues, and a colleague who is not an operator or admin, as a card's author must be for its run to change code, is told so.
+ * Files a colleague's ask as a card assigned to Edgar, whose feeder then starts its run, and says so in the ask's thread; the card is keyed by the ask's own message, so an ask heard twice files one card and two asks in one thread file two. A reply under Edgar's own post is left alone, anyone outside the team is told Edgar answers only colleagues, and a colleague who is not an operator or admin, as a card's author must be for its run to change code, is told so.
  * shortcut: every ask is filed as work, and the run's triage declines one that asks for nothing to change; read the ask's intent, and answer a question in the thread, once chat turns run from a chat app.
  * @param dependencies The filing, the reply and the logger.
  * @param event The message.
@@ -83,7 +83,7 @@ export async function fileAsk(
   }
   await reply(event.thread, askLines.working);
   const body = `${event.text.replace(mentions, '').trim()}\n\nAsked in chat by ${email}.`;
-  const filed = await file({ key: `chat:${event.thread}`, title, body }, signal);
+  const filed = await file({ key: `chat:${event.id}`, title, body }, signal);
   if (!filed.ok) {
     logger.log('error', 'chat ask not filed', { code: filed.error.code });
     await reply(event.thread, askLines.failed);

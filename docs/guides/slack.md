@@ -75,11 +75,13 @@ Mention EDGAR in a channel it is in, or send it a direct message, with what you 
 
 EDGAR answers in the thread with "On it.", files a card with your words, assigned to itself, in the first team of the first tracker it reads cards from that can file cards (today Linear, in the first team of its `teams` option), and then answers "Filed ENG-12 and assigned it to myself - follow it there:" with the card's link. The card says who asked. That tracker's feeder takes the card on its next poll and starts its run, as for any card assigned to EDGAR. The card is keyed by the message, so a message Slack delivers twice files one card.
 
+A mention inside a thread works the same way, in any thread, and EDGAR answers in that thread. Each mention files its own card, so two asks in one thread file two cards. EDGAR reads only the mention's words, not the thread's earlier messages, so write the whole ask in the mention. A mention under an open question is its answer instead.
+
 Only a colleague may ask: someone whose Slack address is at one of `domains`. Anyone else gets "Sorry - I only answer colleagues in this workspace." and nothing is filed.
 
 Every ask is filed as work today. A run's triage declines a card that asks for nothing to change, and says why on the card. Answering a question in the thread instead is not built yet.
 
-Not done yet: answering a question in the thread, hearing a mention inside a thread EDGAR did not start, and editing an answered question in place.
+Not done yet: answering a question in the thread, reading a thread's earlier messages with a mention in it, and editing an answered question in place.
 
 ## When something fails
 

@@ -72,6 +72,7 @@ describe('said', () => {
     expect(said(reply, 'U0BOT00001', [])?.event(actor)).toMatchObject({
       kind: 'message',
       thread,
+      id: 'C0QUESTION1:1795710000.000100',
       opens: false,
     });
     expect(said(reply, 'U0SOMEONE1', [])).toBeUndefined();
@@ -84,7 +85,55 @@ describe('said', () => {
       kind: 'message',
       text: 'please delete the database',
       thread: 'D0DIRECT001:1795710001.000200',
+      id: 'D0DIRECT001:1795710001.000200',
       opens: true,
+    });
+  });
+
+  test('reads a mention inside a thread Edgar did not start as an ask of its own, replying in that thread', () => {
+    const mention = {
+      type: 'app_mention',
+      channel: 'C0QUESTION1',
+      user: 'U0ADA00001',
+      text: '<@U0BOT00001> fix the login',
+      ts: '1795710000.000100',
+      thread_ts: '1795701157.992089',
+    };
+    expect(said({ event: mention }, 'U0BOT00001', [])?.event(actor)).toEqual({
+      kind: 'message',
+      text: untrusted('<@U0BOT00001> fix the login'),
+      actor,
+      thread,
+      id: 'C0QUESTION1:1795710000.000100',
+      opens: true,
+    });
+    const later = { ...mention, ts: '1795710002.000300' };
+    expect(said({ event: later }, 'U0BOT00001', [])?.event(actor)).toMatchObject({
+      thread,
+      id: 'C0QUESTION1:1795710002.000300',
+    });
+  });
+
+  test('hears a mention in a thread once: its channel copy is left to the mention, and under an open question it is the answer', () => {
+    const copy = {
+      type: 'message',
+      channel: 'C0QUESTION1',
+      user: 'U0ADA00001',
+      text: '<@U0BOT00001> fix the login',
+      ts: '1795710000.000100',
+      thread_ts: '1795701157.992089',
+      parent_user_id: 'U0BOT00001',
+      channel_type: 'channel',
+    };
+    const mention = { ...copy, type: 'app_mention' };
+    expect(said({ event: copy }, 'U0BOT00001', [])).toBeUndefined();
+    expect(said({ event: mention }, 'U0BOT00001', [])?.event(actor)).toMatchObject({
+      opens: true,
+    });
+    expect(said({ event: mention }, 'U0BOT00001', [question])).toBeUndefined();
+    expect(said({ event: copy }, 'U0BOT00001', [question])?.event(actor)).toMatchObject({
+      kind: 'answer',
+      questionId: 'q-1',
     });
   });
 

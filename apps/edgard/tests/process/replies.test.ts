@@ -164,6 +164,7 @@ describe('replyHandler', () => {
       text: untrusted('<@U0BOT00001> Add the uptime to the health check.'),
       actor: actor('ana@example.com'),
       thread: 'C0ASKS00001:1795701157.992089',
+      id: 'C0ASKS00001:1795701157.992089',
       opens: true,
     };
     expect(await handler(mention)).toBe('accepted');
@@ -205,6 +206,7 @@ describe('replyHandler', () => {
         text: untrusted('hi'),
         actor: who,
         thread: 't',
+        id: 't',
         opens: false,
       }),
       await thrower(answer(who)),

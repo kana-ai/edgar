@@ -37,19 +37,21 @@ const broken: ProviderError = {
  * @param who.email Their address, if the chat shares it.
  * @param who.trust Whether they are on the team.
  * @param opens Whether it starts its thread.
+ * @param id The message's own id.
  * @returns The event.
  */
 function message(
   text: string,
   who: { readonly email?: string | undefined; readonly trust?: ChatActor['trust'] } = {},
   opens = true,
+  id = thread,
 ): Extract<ChannelEvent, { readonly kind: 'message' }> {
   const actor: ChatActor = {
     id: 'U1',
     email: 'email' in who ? who.email : 'ana@example.com',
     trust: who.trust ?? 'team',
   };
-  return { kind: 'message', text: untrusted(text), actor, thread, opens };
+  return { kind: 'message', text: untrusted(text), actor, thread, id, opens };
 }
 
 /**
@@ -84,7 +86,7 @@ function harness(answer: Result<FiledCard, ProviderError> | 'none' = ok(card)) {
 const signal = new AbortController().signal;
 
 describe('fileAsk', () => {
-  test('files a colleague ask as a card keyed by its thread, then says where it is', async () => {
+  test('files a colleague ask as a card keyed by its message, then says where it is', async () => {
     const { dependencies, filed, said } = harness();
     const ask = message('<@U0BOT00001> In the playground, add the uptime to the health check.');
     expect(await fileAsk(dependencies, ask, signal)).toBe('accepted');
@@ -99,6 +101,19 @@ describe('fileAsk', () => {
       `${thread} ${askLines.working}`,
       `${thread} Filed ENG-7 and assigned it to myself - follow it there: ${card.url}`,
     ]);
+  });
+
+  test('files each mention in one thread as its own card, replying in that thread', async () => {
+    const { dependencies, filed, said } = harness();
+    const first = message('fix the login', {}, true, 'C0ASKS00001:1795710000.000100');
+    const second = message('fix the logout', {}, true, 'C0ASKS00001:1795710002.000300');
+    expect(await fileAsk(dependencies, first, signal)).toBe('accepted');
+    expect(await fileAsk(dependencies, second, signal)).toBe('accepted');
+    expect(filed.map((request) => request.key)).toEqual([
+      'chat:C0ASKS00001:1795710000.000100',
+      'chat:C0ASKS00001:1795710002.000300',
+    ]);
+    expect(said.every((line) => line.startsWith(`${thread} `))).toBe(true);
   });
 
   test('tells an outsider or a person with no address that it answers only colleagues, and files nothing', async () => {

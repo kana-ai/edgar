@@ -49,6 +49,8 @@ export type ChannelEvent =
       readonly text: UntrustedText;
       readonly actor: ChatActor;
       readonly thread: string;
+      /** The message's own id in the chat, which keys the card it files, so a message heard twice files one card and two mentions in one thread file two. */
+      readonly id: string;
       /** True when the message starts its thread, as a mention or a direct message does; false for a reply under Edgar's own post. */
       readonly opens: boolean;
     };

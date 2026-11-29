@@ -96,7 +96,8 @@ export function pressed(payload: unknown): Heard | undefined {
 }
 
 /**
- * Reads a message: a reply under an open question is its answer, a reply under Edgar's own post or a direct message or mention is a message, and anything else is not for Edgar.
+ * Reads a message: a reply under an open question is its answer, a reply under Edgar's own post or a direct message or mention is a message, and anything else is not for Edgar. A mention inside a thread opens a card of its own and replies in that thread; Slack also sends it as a channel message, which is left to the mention so it is heard once.
+ * shortcut: a mention inside a thread carries only its own words, not the thread's earlier messages; read the thread too once an ask needs what was said before it.
  * @param payload The events API payload.
  * @param self Edgar's own Slack user id.
  * @param asks The open asks.
@@ -115,26 +116,31 @@ export function said(payload: unknown, self: string, asks: readonly OpenAsk[]): 
       ? message.thread_ts
       : undefined;
   const thread = threadOf(message.channel, parent ?? message.ts);
+  const id = threadOf(message.channel, message.ts);
   const said = (event: Heard['event']): Heard => ({ user: message.user, event });
-  if (parent !== undefined && message.type === 'message') {
-    const open = asks.find((ask) => ask.thread === thread && ask.kind === 'question');
-    if (open !== undefined) {
-      const questionId = open.id;
-      return said((actor) => ({
-        kind: 'answer',
-        questionId,
-        optionId: undefined,
-        text,
-        actor,
-        thread,
-      }));
-    }
-    if (message.parent_user_id !== self) return undefined;
-    return said((actor) => ({ kind: 'message', text, actor, thread, opens: false }));
+  const mention = message.type === 'app_mention';
+  const open =
+    parent === undefined
+      ? undefined
+      : asks.find((ask) => ask.thread === thread && ask.kind === 'question');
+  if (open !== undefined) {
+    if (mention) return undefined;
+    const questionId = open.id;
+    return said((actor) => ({
+      kind: 'answer',
+      questionId,
+      optionId: undefined,
+      text,
+      actor,
+      thread,
+    }));
   }
   const direct = message.type === 'message' && message.channel_type === 'im';
-  const mention = message.type === 'app_mention';
-  return parent === undefined && (direct || mention)
-    ? said((actor) => ({ kind: 'message', text, actor, thread, opens: true }))
+  if (mention || (direct && parent === undefined)) {
+    return said((actor) => ({ kind: 'message', text, actor, thread, id, opens: true }));
+  }
+  const mentioned = !direct && message.text.includes(`<@${self}>`);
+  return parent !== undefined && message.parent_user_id === self && !mentioned
+    ? said((actor) => ({ kind: 'message', text, actor, thread, id, opens: false }))
     : undefined;
 }
