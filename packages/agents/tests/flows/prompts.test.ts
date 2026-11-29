@@ -1,0 +1,45 @@
+import { describe, expect, test } from 'bun:test';
+import { triagePrompt } from '../../src/flows/prompts';
+import { Seen } from '../../src/flows/state';
+import { run, world } from './world';
+
+/**
+ * The seen state of a card, as a feeder run starts it.
+ * @param extra The input fields beyond a plain card.
+ * @returns The state.
+ */
+function seenState(extra: Record<string, unknown> = {}) {
+  return Seen.parse({
+    input: {
+      trust: 'team',
+      item: {
+        upstreamId: 'acme-1',
+        version: '2026-01-01T00:00:00.000Z',
+        authorId: 'author',
+        title: 'The export fails',
+        body: 'It fails again.',
+        labels: [],
+        url: 'https://tracker.example.com/acme-1',
+        state: 'open',
+        seenAt: '2026-06-01T00:00:00.000Z',
+        seenCommit: '2'.repeat(40),
+        environment: 'production',
+      },
+      ...extra,
+    },
+    project: world().project,
+  });
+}
+
+describe('triagePrompt', () => {
+  test('tells triage the earlier fix did not hold when the run is a recurrence', () => {
+    const prompt = triagePrompt(seenState({ recurrenceOf: run }));
+    expect(prompt).toContain(run);
+    expect(prompt).toContain('2'.repeat(40));
+    expect(prompt).toContain('did not hold');
+  });
+
+  test('says nothing of an earlier fix for a first run', () => {
+    expect(triagePrompt(seenState())).not.toContain('did not hold');
+  });
+});
