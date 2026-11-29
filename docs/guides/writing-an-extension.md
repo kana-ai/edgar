@@ -79,6 +79,19 @@ export default defineConfig({ extensions: [statusPage()] });
 
 Then run `edgar doctor <workspace>`. It loads the configuration, checks the options and variables, and builds each capability against its port.
 
+To mount it from a preset file for `edgar init`, add a `[[workspace.mounts]]` entry. One extension can be mounted several times, each with its own id and variable renames:
+
+```toml
+[[workspace.mounts]]
+id = "status-stage"
+from = "./extensions/status/index.ts"
+export = "statusPage"
+options = { path = "/api/incidents.json" }
+environment = { STATUS_TOKEN = "STATUS_TOKEN_STAGE" }
+```
+
+`edgar init` writes the import and the call into `edgar.config.ts`, and a project's `[[feeders]]` can then read `mount = "status-stage"`. `from` must stay inside the workspace. See [Preset files](../reference/cli.md#preset-files).
+
 EDGAR resolves `@edgar/core` and the built-in extensions to its own copy. Any other package the extension imports, such as `zod`, must be installed in the workspace folder.
 
 ## 7. Test it

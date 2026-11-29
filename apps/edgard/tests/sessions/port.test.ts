@@ -800,14 +800,14 @@ function prefixText(spec: SessionSpec | undefined): string {
 
 describe('the checkout of the commit a problem was seen on', () => {
   test('tells a session on the pinned checkout which commit it reads, by its short id', async () => {
-    const { sessions, trace } = portWith(seenOn('abc1234'));
+    const { sessions, trace } = portWith(seenOn(seenFull));
     await sessions.port.open(requestFor('triage'), signal);
     expect(prefixText(trace.specs[0])).toContain(pinnedSentence);
   });
 
   test('tells a session nothing of a seen commit when the commit is unknown and it reads the run checkout', async () => {
     const { sessions, trace } = portWith(() => ({
-      ...seenOn('abc1234')(),
+      ...seenOn(seenFull)(),
       git: { run: () => Promise.resolve(ok('')) },
     }));
     await sessions.port.open(requestFor('triage'), signal);
@@ -822,7 +822,7 @@ describe('the checkout of the commit a problem was seen on', () => {
   });
 
   test('opens triage and the planner on one read-only checkout at the seen commit, with no shell or edit', async () => {
-    const { sessions, trace } = portWith(seenOn('abc1234'));
+    const { sessions, trace } = portWith(seenOn(seenFull));
     expect((await sessions.port.open(requestFor('triage'), signal)).ok).toBe(true);
     expect((await sessions.port.open(requestFor('planner'), signal)).ok).toBe(true);
     const [first, second] = trace.specs;
@@ -832,12 +832,12 @@ describe('the checkout of the commit a problem was seen on', () => {
     expect(second?.slot).toBe(pinned);
     expect(first).toMatchObject({ access: 'read-only', tools: ['fs.read', 'fs.search'] });
     expect(JSON.stringify(first?.policy)).not.toContain('"shell"');
-    expect(trace.git).toContain(`-C ${pinned} rev-parse --verify --quiet abc1234^{commit}`);
+    expect(trace.git).toContain(`-C ${pinned} rev-parse --verify --quiet ${seenFull}^{commit}`);
     expect(trace.git).toContain(`-C ${pinned} checkout --quiet --detach ${seenFull}`);
   });
 
   test('keeps the implementer on the run checkout at its base', async () => {
-    const { sessions, trace } = portWith(seenOn('abc1234'));
+    const { sessions, trace } = portWith(seenOn(seenFull));
     await sessions.port.open(requestFor('coder'), signal);
     expect(trace.specs[0]).toMatchObject({
       slot: `/srv/slots/${runId}`,
@@ -859,7 +859,7 @@ describe('the checkout of the commit a problem was seen on', () => {
 
   test('goes on with the run checkout and logs error_seen_commit_unknown when the repository has no such commit', async () => {
     const { sessions, trace } = portWith((current) => ({
-      ...seenOn('abc1234')(),
+      ...seenOn(seenFull)(),
       git: {
         run: (args) => {
           current.git.push(args.join(' '));

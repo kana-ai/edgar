@@ -505,3 +505,83 @@ describe('a preset project with pull request labels', () => {
     });
   });
 });
+
+const mountedPreset = parsePresetFile(
+  'team.toml',
+  [
+    '[workspace]\nname = "team"\nextensions = ["github", "linear"]',
+    '[[workspace.mounts]]\nid = "sym-stage"\nfrom = "./extensions/sym/index.ts"\nexport = "sym"',
+    'options = { teams = ["ENG"] }\nenvironment = { LINEAR_API_KEY = "SYM_API_KEY_STAGE" }',
+    '[[workspace.mounts]]\nid = "linear-stage"\nextension = "linear"',
+    'environment = { LINEAR_API_KEY = "LINEAR_API_KEY_STAGE" }',
+    '[[projects]]\nname = "api"\nrepositories = ["https://github.com/example/api"]',
+    'feeders = [{ mount = "sym-stage", workflow = "card.to-pr", tracker = "sym-stage" }]\n',
+  ].join('\n'),
+);
+const mountedFiles = mountedPreset.ok ? workspaceFiles(mountedPreset.value) : [];
+
+describe('a preset with [[workspace.mounts]]', () => {
+  test('imports each module once and lists the renamed variables in .env.example', () => {
+    const configuration =
+      mountedFiles.find((file) => file.path === 'edgar.config.ts')?.content ?? '';
+    const example = mountedFiles.find((file) => file.path === '.env.example')?.content ?? '';
+    expect({
+      imports: configuration.split('\n').filter((line) => line.startsWith('import ')),
+      variables: example
+        .split('\n')
+        .filter((line) => line.endsWith('='))
+        .map((line) => line.slice(0, -1)),
+    }).toEqual({
+      imports: [
+        'import { defineConfig } from "@edgar/core";',
+        'import { github } from "@edgar/extension-github";',
+        'import { linear } from "@edgar/extension-linear";',
+        'import { sym } from "./extensions/sym/index.ts";',
+      ],
+      variables: [
+        'GITHUB_TOKEN',
+        'GITHUB_APP_ID',
+        'GITHUB_APP_INSTALLATION_ID',
+        'GITHUB_APP_PRIVATE_KEY',
+        'LINEAR_API_KEY',
+        'SYM_API_KEY_STAGE',
+        'LINEAR_API_KEY_STAGE',
+      ],
+    });
+  });
+
+  test('writes an edgar.config.ts that loads with every mount id, and a feeder that reads the workspace mount', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'edgar-init-'));
+    folders.push(root);
+    await writeWorkspace(
+      root,
+      [
+        ...mountedFiles,
+        {
+          path: 'extensions/sym/index.ts',
+          content: "export { linear as sym } from '@edgar/extension-linear';\n",
+        },
+      ],
+      { force: false },
+    );
+    const environment = {
+      GITHUB_TOKEN: 'demo',
+      LINEAR_API_KEY: 'demo',
+      LINEAR_API_KEY_STAGE: 'demo',
+      SYM_API_KEY_STAGE: 'demo',
+    };
+    const configuration = await loadConfiguration(root, environment, resolveHostModule);
+    const workspace = await loadWorkspace(root);
+    expect({
+      mounts: configuration.ok ? configuration.value.mounts.map((mount) => mount.mountId) : [],
+      options: configuration.ok ? configuration.value.mounts[2]?.options : undefined,
+      feeders: workspace.ok
+        ? workspace.value.projects[0]?.file.feeders.map((feeder) => feeder.mount)
+        : [],
+    }).toEqual({
+      mounts: ['github', 'linear', 'sym-stage', 'linear-stage'],
+      options: { teams: ['ENG'] },
+      feeders: ['sym-stage'],
+    });
+  });
+});

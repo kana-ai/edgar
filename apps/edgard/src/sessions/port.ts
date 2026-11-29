@@ -210,7 +210,7 @@ function pinnedId(run: RunId): RunId {
  * @param dependencies The slots and git.
  * @param run The run.
  * @param repository The run's repository.
- * @param seen The commit the problem was seen on, short or full.
+ * @param seen The full id of the commit the problem was seen on.
  * @returns The slot's path and the full commit it is at, `error_seen_commit_unknown`, or why the slot could not be made.
  */
 async function pinnedSlot(

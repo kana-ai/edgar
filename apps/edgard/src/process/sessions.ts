@@ -6,7 +6,6 @@ import {
   fromThrowing,
   ok,
   problem,
-  seenCommit,
   type Environment,
   type Fetcher,
   type ExtensionMount,
@@ -90,7 +89,7 @@ export function repositoryNameOf(url: string): string {
 }
 
 /** The part of a run's input that names the commit its item was seen on. */
-const SeenInput = z.object({ item: z.object({ seenCommit }) });
+const SeenInput = z.object({ item: z.object({ seenCommit: z.string().regex(/^[0-9a-f]{40}$/) }) });
 
 /**
  * Finds the repository a run works on: the first repository of its project in the workspace, with the project's name, and the commit the run's item was seen on when it names one.

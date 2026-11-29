@@ -34,13 +34,10 @@ export function savedPosition<T>(schema: z.ZodType<T>, position: FeedPosition | 
   return parsed.success ? parsed.data : fresh;
 }
 
-/** Parses the commit a sighting was seen on: a git commit id, short or full. */
-export const seenCommit = z.string().regex(/^[0-9a-f]{7,40}$/);
-
 /** Whether an author is a member of the team or someone outside it, decided from a stable author id. */
 export type Trust = 'team' | 'outside';
 
-/** One item a feeder read: a card or an issue, with its text kept untrusted; `key` is the short id people know it by, such as ENG-412, when the tracker's own id is not one; `assignedToEdgar` is set when the tracker assigned it to Edgar's own account, `batch` names the kind of finding it is, such as `dependencies`, when one change may fix it together with others of the same kind, and `seenCommit` is the commit that was running when the problem was seen, which the run's analysis reads. */
+/** One item a feeder read: a card or an issue, with its text kept untrusted; `key` is the short id people know it by, such as ENG-412, when the tracker's own id is not one; `assignedToEdgar` is set when the tracker assigned it to Edgar's own account, `batch` names the kind of finding it is, such as `dependencies`, when one change may fix it together with others of the same kind; and a sighting, such as a log incident seen again, says when it was seen (`seenAt`, an ISO 8601 time), on which build (`seenCommit`, a full commit id) and in which environment, so intake can tell whether an earlier fix held. */
 export interface FeedItem {
   readonly upstreamId: UpstreamId;
   readonly key?: string;
@@ -53,7 +50,9 @@ export interface FeedItem {
   readonly state: 'open' | 'closed' | 'merged';
   readonly assignedToEdgar?: boolean;
   readonly batch?: string;
+  readonly seenAt?: string;
   readonly seenCommit?: string;
+  readonly environment?: string;
 }
 
 /** One comment a feeder read on a card or on a pull request, with its text kept untrusted: `on` is the upstream id of what it was posted on and `onUrl` that item's web address, so a run's card or pull request can be matched; `createdAt` keeps a new feed from acting on old comments, `source` says whether it is on a card or a pull request, and `adopt` is set when it mentions Edgar's own account asking for work on a card not yet assigned to it, so the engine owes the card's assignee to Edgar. */

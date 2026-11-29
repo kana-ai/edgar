@@ -270,7 +270,7 @@ statuses = { working = "In Progress", review = "In Review", waiting = "Waiting",
 | `testing` | The pull request is merged.                                                          |
 | `done`    | The merged fix runs where the project deploys. Needs [`[releases]`](#releases).      |
 
-A stage left out moves nothing. A move only goes forward: a card a person completed or canceled stays where it is, and so does a card already in the stage's state or in the state of a later stage (`review`, `testing`, `done` after `working`; `testing` and `done` after `review` or `waiting`). A waiting card moves back to `working` when its run goes on. An outside author's card is never moved. Only the `linear` tracker moves cards this way; another tracker refuses the move as a value it cannot take.
+A stage left out moves nothing. A move only goes forward: a card a person completed or canceled stays where it is, and so does a card already in the stage's state or in the state of a later stage (`review`, `testing`, `done` after `working`; `testing` and `done` after `review` or `waiting`). A waiting card moves back to `working` when its run goes on. An outside author's card is never moved. The `linear` tracker moves a card to the column with that name. The `github` tracker has no columns, so each name is a label: the issue carries the label of its stage and no other stage's, GitHub creates a label the repository does not have yet, and the move to `done` also closes the issue. An issue a person closed is never moved. Another tracker refuses the move as a value it cannot take.
 
 `trust = "team"` lifts only items a machine writes: log incidents and UptimeRobot downtime (author `logs:<source>`), Dependabot alerts (author `dependabot:<owner/name>`) and scanner findings (author `finding:aikido` or `finding:vanta`), never an item a person wrote. `edgard` refuses to start with `error_feeder_trust_needs_logs` when the feeder's mount has no `logs` capability and its feeder is not machine-written.
 
@@ -334,6 +334,14 @@ wait_days = 14
 | `wait_days`   | whole number, 1 to 28     | `14`           | How long to wait for the fix to run before asking the team to check the deploy.                         |
 
 The fix counts as running once every fleet of the environment runs a build that holds the commit the merge put on the base branch. The forge compares the two commits. Each answer is asked once and kept, since it never changes. A service the extension does not know, or one with nothing deployed, is not running. When the extension cannot tell, EDGAR asks again on the next pass, every minute. Once the fix runs, the card gets one comment: the fix runs in that environment, and since when. A feeder that sets `statuses` also moves the card to `done` then. After `wait_days` without that, the card gets a comment that asks the team to check the deploy. Either way the run ends succeeded, since the merge happened. A mount with no releases capability stops `edgard` from starting (`error_releases_unmounted`). A merge whose forge names no merge commit ends the run at once, as before.
+
+A feeder item can be a sighting: an incident or report seen again, with when it was seen (`seenAt`), on which build (`seenCommit`) and in which environment. When the card's last run succeeded after this wait, EDGAR first asks whether the fix held. It takes the build from `seenCommit`, or else asks the releases extension what runs in that environment, which counts only when every fleet was deployed before `seenAt`, and the forge compares that build with the fix:
+
+- The build does not hold the fix yet: the fixed card gets a comment, at most one a day, and no run starts.
+- EDGAR cannot tell which build it was, for example because the extension did not answer or the environment was deployed again since: the fixed card gets a comment that says why, at most one a day, and no run starts.
+- The build holds the fix: the fix did not hold. A new run starts with the trigger key `<mount>:<upstream id>:recurrence:<n>`, its input names the earlier run in `recurrenceOf`, and triage is told the earlier fix did not hold.
+
+A page whose sightings need more than 20 new questions to the extension and the forge waits: its cursor does not move, and the next poll asks again with the answers it already has. A project without `[releases]` treats a sighting as any new version of its card.
 
 A project with `[releases]` also gets release notes: `edgar releases --project <slug>` and the `releases_list` tool. See [Release notes](../concepts/work-items-and-runs.md#release-notes).
 

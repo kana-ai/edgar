@@ -57,7 +57,7 @@ describe('the sessions wiring', () => {
   test("reads the commit a run's item was seen on, and leaves out a value that is not a commit id", async () => {
     const project = await seedProject(fresh.database, 'seen');
     const seen = await seedRun(fresh.database, project, {
-      input: { item: { seenCommit: 'abc1234' } },
+      input: { item: { seenCommit: 'abc1234'.padEnd(40, '0') } },
     });
     const odd = await seedRun(fresh.database, project, {
       input: { item: { seenCommit: 'main' } },
@@ -73,7 +73,7 @@ describe('the sessions wiring', () => {
     ]);
     expect(await find(runIdSchema.parse(seen))).toMatchObject({
       ok: true,
-      value: { base: 'trunk', seenCommit: 'abc1234' },
+      value: { base: 'trunk', seenCommit: 'abc1234'.padEnd(40, '0') },
     });
     const found = await find(runIdSchema.parse(odd));
     expect(found.ok ? 'seenCommit' in found.value : undefined).toBe(false);

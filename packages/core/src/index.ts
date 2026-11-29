@@ -61,7 +61,6 @@ export type { Brand } from './ids/brand';
 export {
   feedPosition,
   savedPosition,
-  seenCommit,
   upstreamId,
   type FeedComment,
   type FeedItem,
