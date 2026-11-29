@@ -1,14 +1,18 @@
 import type { Client, Outcome, OutputOf } from '@edgar/contracts';
-import type { FilterChoices, Remote, RunsData } from '@edgar/ui/screens';
+import type { FilterChoices, FilterNotes, Remote, RunsData } from '@edgar/ui/screens';
 import type { RunsAddress } from '#web/library/rules/address';
 import { remoteOf } from '#web/library/rules/outcome';
 import { choicesOf, queryOf, runsOf } from '#web/library/rules/runs';
 
-/** The Runs table, with its page and the count of each tab, and what each filter offers. */
+/** The Runs table, with its page and the count of each tab, what each filter offers, and why a filter offers less when its choices did not load. */
 export type RunsLoad = {
   readonly runs: Remote<RunsData, 'unavailable'>;
   readonly choices: FilterChoices;
+  readonly notes: FilterNotes;
 };
+
+/** What Started by says when the workspace's members did not load, so it offers only Me. */
+const membersUnread = 'Other people didn’t load. Reload the page to try again.';
 
 /** The page when the tab and the filters leave no run to match. */
 const nothing: Outcome<OutputOf<'runsList'>> = {
@@ -45,5 +49,6 @@ export async function loadRuns(
   return {
     runs: remoteOf(page.ok ? { ok: true, value: runsOf(page.value, address, now, zone) } : page),
     choices: choicesOf(page.ok ? page.value : undefined, emails, address),
+    notes: members.ok ? {} : { startedBy: membersUnread },
   };
 }
