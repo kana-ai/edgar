@@ -32,7 +32,11 @@ afterAll(async () => {
 async function member(name: string): Promise<MemberId> {
   const row = await database()
     .insertInto('members')
-    .values({ identity: `id-${name}`, email: `${name}@example.com`, display_name: name })
+    .values({
+      identity: `id-${name}`,
+      email: `${name.toLowerCase()}@example.com`,
+      display_name: name,
+    })
     .returning('id')
     .executeTakeFirstOrThrow();
   return memberId.parse(row.id);
