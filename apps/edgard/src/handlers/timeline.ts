@@ -5,6 +5,7 @@ import {
   type TimelineStep,
 } from '@edgar/contracts';
 import { err, ok, problem, type Result } from '@edgar/core';
+import { commentSlot } from '@edgar/agents';
 import {
   parseRow,
   read,
@@ -62,8 +63,11 @@ const KeptOutputs = z.object({
   outputs: z.array(z.object({ check: z.string(), tail: z.string() })).min(1),
 });
 
-/** The slot of the card comment the `opened` step owes, saying the pull request is open. */
-const openedSlot = 'comment:opened';
+/**
+ * The slot a run from before comments were kept per run owed its `opened` comment under.
+ * shortcut: read beside the run's own slot so those runs still show whether the card was told; drop once no such run is open.
+ */
+const legacyOpenedSlot = 'comment:opened';
 
 /** The tag of the `opened` step by how far its card comment got: only a written comment is told. */
 const toldNotes = {
@@ -380,7 +384,7 @@ async function toldOf(
       .selectFrom('owed_writes')
       .select('status')
       .where('run_id', '=', runId)
-      .where('slot', '=', openedSlot)
+      .where('slot', 'in', [commentSlot('opened', runId), legacyOpenedSlot])
       .orderBy('updated_at', 'desc')
       .limit(1)
       .executeTakeFirst(),

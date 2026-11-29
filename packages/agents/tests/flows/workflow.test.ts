@@ -1,9 +1,15 @@
 import { callKey, ok, type ProviderError } from '@edgar/core';
-import { PullWatch, pullSignal, type Workflow } from '@edgar/engine';
+import { DeployWatch, deploySignal, PullWatch, pullSignal, type Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { questionComment } from '../../src/flows/messages';
 import { Seen } from '../../src/flows/state';
-import { cardAgents, cardToPr, checksSeconds, mergeWaitSeconds } from '../../src/flows/workflow';
+import {
+  cardAgents,
+  cardToPr,
+  checksSeconds,
+  deployWaitSeconds,
+  mergeWaitSeconds,
+} from '../../src/flows/workflow';
 import type { TreeFacts } from '../../src/flows/ports';
 import { base, drive, made, ports, run, world, type World } from './world';
 
@@ -80,6 +86,13 @@ const loopOnly = new Set([
   'pace-again',
 ]);
 
+/** The steps only a project that names its releases reaches. */
+const deployOnly = new Set(['deploy', 'deployed']);
+
+/** A project's `[releases]` as its facts carry it, and the commit a merge put on main. */
+const releases = { mount: 'ledger', service: 'web', environment: 'production', waitDays: 14 };
+const mergedAs = '7638417db6d59f3c431d3e1f261cc637155684cd';
+
 /** The reviewer's finding the bouncer upholds, and the bouncer's verdicts. */
 const upheld = JSON.stringify({ upheld: ['f1'], dropped: [] });
 const clean = JSON.stringify({ upheld: [], dropped: [] });
@@ -128,7 +141,9 @@ describe('cardToPr', () => {
     const driven = await drive(workflow, state, team);
     expect(driven.failure).toBeUndefined();
     expect(driven.reached).toEqual(
-      workflow.steps.map((step) => step.name).filter((name) => !loopOnly.has(name)),
+      workflow.steps
+        .map((step) => step.name)
+        .filter((name) => !loopOnly.has(name) && !deployOnly.has(name)),
     );
     expect(
       state.log.filter(
@@ -151,10 +166,10 @@ describe('cardToPr', () => {
       'pace',
       'forge:findPull',
       'forge:openDraft',
-      'owe:comment:opened',
+      `owe:comment:opened:${run}`,
       'forge:ready',
       'owe:status',
-      'owe:comment:merged',
+      `owe:comment:merged:${run}`,
       'owe:status',
     ]);
     expect(state.commits[0]?.expectedHead).toBe(base);
@@ -171,10 +186,10 @@ describe('cardToPr', () => {
     await drive(flow(state), state, team);
     expect(comments(state)).toEqual([
       [
-        'comment:opened',
+        `comment:opened:${run}`,
         `I opened a pull request for this: ${pullLink}. My checks passed; CI is running. It needs a review and a merge.`,
       ],
-      ['comment:merged', `Merged in ${pullLink}.`],
+      [`comment:merged:${run}`, `Merged in ${pullLink}.`],
     ]);
     expect(state.notified).toEqual([
       {
@@ -214,7 +229,7 @@ describe('cardToPr', () => {
     state.checks = project.ci === 'none' ? [[]] : state.checks;
     await drive(flow(state), state, team);
     expect(comments(state)[0]).toEqual([
-      'comment:opened',
+      `comment:opened:${run}`,
       `I opened a pull request for this: ${pullLink}. ${said} It needs a review and a merge.`,
     ]);
   });
@@ -236,7 +251,7 @@ describe('cardToPr', () => {
     expect(driven.reached.slice(-2)).toEqual(['merged', 'ended']);
     expect(driven.failure?.code).toBe('error_pull_closed');
     expect(comments(state).at(-1)).toEqual([
-      'comment:closed',
+      `comment:closed:${run}`,
       `The pull request ${pullLink} was closed without a merge, so I stopped here.`,
     ]);
   });
@@ -260,6 +275,61 @@ describe('cardToPr', () => {
     });
   });
 
+  test('a project that names its releases waits for the merged fix to run, then tells the card it is live', async () => {
+    const state = world();
+    state.project = { ...state.project, releases };
+    state.closed = { ...state.closed, mergeCommit: mergedAs };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.slice(-4)).toEqual(['merged', 'deploy', 'deployed', 'ended']);
+    expect(DeployWatch.parse(state.stored.get('deploy'))).toEqual({
+      releases: 'ledger',
+      service: 'web',
+      environment: 'production',
+      forge: 'github',
+      repository: 'octo/example',
+      commit: mergedAs,
+      deadline: '2026-01-16T03:04:05.000Z',
+    });
+    expect(comments(state).at(-1)).toEqual([
+      'comment:live',
+      'This fix now runs in production: every fleet runs a build with it, the last since 2026-01-05 09:30 UTC.',
+    ]);
+  });
+
+  test('an overdue deploy wait asks the team to check the deploy, and the run still succeeds', async () => {
+    const state = world();
+    state.project = { ...state.project, releases };
+    state.closed = { ...state.closed, mergeCommit: mergedAs };
+    state.heard = { outcome: 'overdue', environment: 'production' };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.slice(-2)).toEqual(['deployed', 'ended']);
+    expect(comments(state).at(-1)).toEqual([
+      'comment:overdue',
+      'This was merged 14 days ago, but production still does not run a build with it. Please check the deploy.',
+    ]);
+  });
+
+  test('a merge with no merge commit ends the run at once, even in a project that names its releases', async () => {
+    const state = world();
+    state.project = { ...state.project, releases };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.slice(-2)).toEqual(['merged', 'ended']);
+  });
+
+  test('the deploy wait waits on deploy.live past the longest wait a project can name', () => {
+    const deploy = flow(world()).steps.find((step) => step.name === 'deploy');
+    expect(deploy).toMatchObject({
+      kind: 'wait',
+      on: 'signal',
+      signal: deploySignal,
+      timeoutSeconds: deployWaitSeconds,
+    });
+    expect(deployWaitSeconds).toBe(30 * 24 * 3600);
+  });
+
   test('starts from the base commit the run input names instead of the default branch head', async () => {
     const state = world();
     const older = 'c'.repeat(40);
@@ -277,9 +347,9 @@ describe('cardToPr', () => {
     expect(driven.reached.slice(-2)).toEqual(['triaged', 'ended']);
     expect(driven.failure?.code).toBe('error_flow_declined');
     expect(driven.failure?.message).toBe(`Edgar declined the card at triage: ${reason}`);
-    expect(state.log).toEqual(['owe:reaction:seen', 'agent:triage', 'owe:comment:declined']);
+    expect(state.log).toEqual(['owe:reaction:seen', 'agent:triage', `owe:comment:declined:${run}`]);
     expect(comments(state)).toEqual([
-      ['comment:declined', `I won't change any code for this card. ${reason}.`],
+      [`comment:declined:${run}`, `I won't change any code for this card. ${reason}.`],
     ]);
   });
 
@@ -413,7 +483,7 @@ describe('cardToPr', () => {
     expect(driven.failure?.code).toBe('error_flow_stopped');
     expect(state.log).not.toContain('agent:plan');
     expect(comments(state).at(-1)).toEqual([
-      'comment:stopped',
+      `comment:stopped:${run}`,
       "Stopped as asked. I didn't open a pull request.",
     ]);
   });
@@ -658,6 +728,20 @@ describe('card status', () => {
     ]);
   });
 
+  test('moves the card to done once its merged fix runs, and leaves it in testing when the deploy is overdue', async () => {
+    const live = world();
+    live.project = { ...live.project, releases };
+    live.closed = { ...live.closed, mergeCommit: mergedAs };
+    await drive(flow(live), live, team);
+    expect(moves(live)).toEqual(['working', 'review', 'testing', 'done']);
+    const overdue = world();
+    overdue.project = { ...overdue.project, releases };
+    overdue.closed = { ...overdue.closed, mergeCommit: mergedAs };
+    overdue.heard = { outcome: 'overdue', environment: 'production' };
+    await drive(flow(overdue), overdue, team);
+    expect(moves(overdue)).toEqual(['working', 'review', 'testing']);
+  });
+
   test('moves no card for a pull request closed without a merge, nor after stop', async () => {
     const closed = world();
     closed.closed = { ...closed.closed, state: 'closed' };
@@ -701,7 +785,7 @@ describe('who may push', () => {
     ).toEqual([]);
     expect(state.owed.map((write) => [write.slot, write.desired])).toEqual([
       ['reaction:seen', 'eyes'],
-      ['comment:answer', 'Submit the form once per click.'],
+      [`comment:answer:${run}`, 'Submit the form once per click.'],
     ]);
   });
 
@@ -886,7 +970,7 @@ describe('review loop', () => {
     expect(driven.failure?.code).toBe('error_flow_stopped');
     expect(state.log).not.toContain('forge:branch');
     expect(comments(state).at(-1)).toEqual([
-      'comment:stopped',
+      `comment:stopped:${run}`,
       "Stopped as asked. I didn't open a pull request.",
     ]);
   });
@@ -1092,7 +1176,7 @@ describe('implementer retry', () => {
     expect(comments(again).map(([slot]) => slot)).toEqual([
       `comment:question:${run}:blocked:1`,
       `comment:question:${run}:blocked:2`,
-      'comment:stopped',
+      `comment:stopped:${run}`,
     ]);
   });
 
@@ -1177,7 +1261,7 @@ describe('agents can say no', () => {
     );
     expect(comments(state)).toEqual([
       [
-        'comment:declined',
+        `comment:declined:${run}`,
         "I looked into this and won't change any code. The change belongs in another repository.",
       ],
     ]);
@@ -1212,7 +1296,7 @@ describe('agents can say no', () => {
     expect(driven.failure?.code).toBe('error_plan_rejected');
     expect(comments(state)).toEqual([
       [
-        'comment:plan_rejected',
+        `comment:plan_rejected:${run}`,
         'I stopped because my plan turned out wrong twice. The button lives in src/form.ts, not src/button.ts.',
       ],
     ]);
@@ -1299,7 +1383,7 @@ describe('CI', () => {
     expect(driven.reached.slice(-2)).toEqual(['watch', 'ended']);
     expect(state.log).not.toContain('forge:ready');
     expect(comments(state).at(-1)).toEqual([
-      'comment:ci_stopped',
+      `comment:ci_stopped:${run}`,
       `CI failed on my pull request ${pullLink}: build. It stays a draft until those checks pass.`,
     ]);
     expect(state.notified).toEqual([]);
@@ -1521,7 +1605,7 @@ describe('cardToPr limits', () => {
     const late = new Date(start.getTime() + 31 * 60_000);
     const timed = {
       ...ports(state),
-      now: () => (state.log.includes('owe:comment:opened') ? late : start),
+      now: () => (state.log.includes(`owe:comment:opened:${run}`) ? late : start),
     };
     const built = cardToPr(timed);
     if (!built.ok) throw new Error(built.error.code);
@@ -1529,7 +1613,7 @@ describe('cardToPr limits', () => {
     expect(driven.failure?.code).toBe('error_ci_stopped');
     expect(state.log).not.toContain('forge:ready');
     expect(comments(state).at(-1)).toEqual([
-      'comment:ci_stopped',
+      `comment:ci_stopped:${run}`,
       `I left my pull request ${pullLink} as a draft: its CI did not finish within the time this workspace allows.`,
     ]);
   });
@@ -1572,7 +1656,7 @@ describe('cardToPr limits', () => {
     expect(driven.failure?.code).toBe('error_pulls_limited');
     expect(state.drafts).toEqual([]);
     expect(comments(state).at(-1)).toEqual([
-      'comment:pulls_limited',
+      `comment:pulls_limited:${run}`,
       'I did not open a pull request: this workspace already opened as many as its limits allow (2 in the last hour, 40 in the last day), and my time ran out while I waited. Retry the run to try again.',
     ]);
   });
