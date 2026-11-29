@@ -5,7 +5,14 @@ import {
   loadWorkspace,
   parseTomlFile,
 } from '@edgar/configuration';
-import { cardAgents, loadRegistry, TriageAnswer, windowAgents } from '@edgar/agents';
+import {
+  answerAgents,
+  cardAgents,
+  loadRegistry,
+  reviseAgents,
+  TriageAnswer,
+  windowAgents,
+} from '@edgar/agents';
 import { checkAgents } from '@edgar/doctor';
 import { resolveHostModule } from '@edgar/extensions';
 import { afterAll, describe, expect, test } from 'bun:test';
@@ -366,7 +373,12 @@ describe('the agents a fresh workspace holds', () => {
     const names: readonly string[] = registry.ok
       ? registry.value.agents.map((agent) => agent.frontmatter.name)
       : [];
-    const roles = [...Object.values(cardAgents), ...Object.values(windowAgents)];
+    const roles = [
+      ...Object.values(cardAgents),
+      ...Object.values(reviseAgents),
+      ...Object.values(answerAgents),
+      ...Object.values(windowAgents),
+    ];
     expect(roles.filter((agent) => !names.includes(agent))).toEqual([]);
     expect(names).toContain('orchestrator');
   });
@@ -411,10 +423,12 @@ describe('the agents a fresh workspace holds', () => {
       bouncer: 'high',
       fixer: 'high',
       implementer: 'max',
+      answerer: 'unset',
       investigator: 'unset',
       orchestrator: 'unset',
       planner: 'max',
       reviewer: 'max',
+      reviser: 'high',
       triage: 'medium',
       verifier: 'unset',
     });

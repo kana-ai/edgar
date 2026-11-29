@@ -50,7 +50,7 @@ Created the starter workspace in /home/you/edgar-workspace (15 files):
 | `.gitignore`                      | Keeps `.env` and `.edgar/` out of Git.                                                                                           |
 | `README.md`                       | What each file is for, and the variables each extension reads.                                                                   |
 | `projects/example/edgar.toml`     | One project and its repository.                                                                                                  |
-| `agents/<name>/AGENT.md`          | The instructions of a permanent agent: the orchestrator, and short generic versions of the six agents `card.to-pr` runs.         |
+| `agents/<name>/AGENT.md`          | The instructions of a permanent agent: the orchestrator, and short generic versions of the agents the workflows run.             |
 | `skills/workspace-rules/SKILL.md` | A skill any agent can use.                                                                                                       |
 
 ## 3. Start the database
