@@ -145,8 +145,8 @@ describe('post', () => {
   });
 
   test.each([
-    ['answered', 'Answered by <@U0ADA00001>. Picking it back up.\nEDGAR'],
-    ['taken', 'This has been taken by <@U0ADA00001>.\nEDGAR'],
+    ['answered', 'It was taken by <@U0ADA00001>.\nEDGAR'],
+    ['taken', 'It was taken by <@U0ADA00001>.\nEDGAR'],
   ] as const)(
     'tags the person when the question was %s, looked up by address',
     async (kind, text) => {

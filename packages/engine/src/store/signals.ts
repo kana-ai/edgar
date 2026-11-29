@@ -28,6 +28,8 @@ export interface SignalInput {
   readonly release: string;
   /** The email of the person who answered, when a person's answer is the signal; the question's thread hears who it was, if they are a member. */
   readonly answeredBy?: string;
+  /** What that person answered, in their words, which the thread quotes after their name. */
+  readonly answer?: string;
 }
 
 /** The receipt of a signal; a repeat returns the first signal's id. */
@@ -128,24 +130,44 @@ async function wake(
   if (!woken.ok) return woken;
   await notifyWake(transaction);
   if (run.waiting_on === 'person' && input.answeredBy !== undefined)
-    await tellAnswered(transaction, input.runId, input.dedupeKey, input.answeredBy);
+    await tellAnswered(transaction, input.runId, input.dedupeKey, {
+      email: input.answeredBy,
+      answer: input.answer,
+    });
   return ok(undefined);
 }
 
+/** The most characters of a person's answer the thread quotes. */
+const longestQuote = 300;
+
 /**
- * Queues "Answered by" to the run's latest thread, once per answer, when the email belongs to an active member; nobody else is named.
+ * Folds a person's answer onto one line and cuts it at a word past the quote's limit.
+ * @param text The answer.
+ * @returns The line, or undefined when it says nothing.
+ */
+function quoteOf(text: string | undefined): string | undefined {
+  const line = text?.replace(/\s+/g, ' ').trim() ?? '';
+  if (line === '') return undefined;
+  return line.length <= longestQuote
+    ? line
+    : `${line.slice(0, longestQuote).replace(/\s+\S*$/, '')}…`;
+}
+
+/**
+ * Queues "It was taken by" with the person's answer to the run's latest thread, once per answer, when the email belongs to an active member; nobody else is named.
  * @param transaction The sender's transaction.
  * @param run The run the answer woke.
- * @param answer The answer's dedupe key.
- * @param email Who answered.
+ * @param key The answer's dedupe key.
+ * @param by Who answered, by email, and what they answered.
  * @returns Once the update is queued or skipped.
  */
 async function tellAnswered(
   transaction: DatabaseTransaction,
   run: RunId,
-  answer: string,
-  email: string,
+  key: string,
+  by: { readonly email: string; readonly answer: string | undefined },
 ): Promise<void> {
+  const { email } = by;
   const member = await transaction
     .selectFrom('members')
     .select(['display_name', 'email'])
@@ -153,9 +175,11 @@ async function tellAnswered(
     .where('archived_at', 'is', null)
     .executeTakeFirst();
   if (member === undefined) return;
-  await followThread(transaction, run, `${run}:answered:${answer}`, {
+  const quote = quoteOf(by.answer);
+  await followThread(transaction, run, `${run}:answered:${key}`, {
     kind: 'answered',
     by: { name: member.display_name, email: member.email },
+    ...(quote === undefined ? {} : { answer: quote }),
   });
 }
 

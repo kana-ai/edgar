@@ -60,6 +60,7 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 - An agent CLI that writes a lot to stderr, or loops writing to it, no longer grows the worker's memory without limit. A worker now keeps only the last 64 KiB of each turn's stderr, which is where a CLI says why it failed, and marks what it kept when the start was cut.
 - During a rolling update, a worker still on the older release no longer takes back the runs a newer release started or carried over, so a run is not moved back and forth between releases or failed with `error_run_workflow_changed`. It still carries over the runs of its own and older releases, and those of a newer release that is gone, as after a rollback. Before, it took every run whose workflow differed from its own. See [upgrades](docs/operating/upgrades.md).
 - A worker low on disk no longer starts runs that would fail half way. Below `[limits] min_free_disk_gb`, 2 GB unless set, it starts no new run until there is more, while runs already going finish; its health check warns, and one `unhealthy` notice goes out each time it goes low, as earlier versions did. 0 turns the floor off. See [configuration](docs/reference/configuration.md#limits).
+- A question's thread now says "It was taken by @person: <their answer>" when a person answers it, quoting what they answered, and "It was taken by @person." when a person takes the card. The email says the same. Before, it said "Answered by" without the answer. See [Slack](docs/guides/slack.md).
 
 ## [0.1.0] - 2026-11-29
 
