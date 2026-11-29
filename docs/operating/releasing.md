@@ -31,7 +31,7 @@ A workspace that writes its own extensions installs the SDK and the extensions i
 }
 ```
 
-Bun records each tarball's checksum in `bun.lock`. Each packed `package.json` has the tag's version, pins its dependencies to the versions this release was tested with, and names its `@edgar/*` dependencies by their tarball in the same release. The tarballs hold TypeScript sources, for type checks and unit tests in Bun. When EDGAR loads the workspace, it resolves every `@edgar/*` import to its own copy, so an extension always runs against the EDGAR that loads it. Use the same version as the EDGAR you run.
+Bun records each tarball's checksum in `bun.lock`. Each packed `package.json` has the tag's version, pins its dependencies to the versions this release was tested with, and names its `@edgar/*` dependencies by their tarball in the same release. The tarballs hold TypeScript sources, for type checks and unit tests in Bun; add `@types/bun` to the workspace's development dependencies for the Bun and Node types they use. When EDGAR loads the workspace, it resolves every `@edgar/*` import to its own copy, so an extension always runs against the EDGAR that loads it. Use the same version as the EDGAR you run.
 
 The packed set is `@edgar/core` and every built-in extension whose `@edgar/*` dependencies are packed too: the ones a workspace can import, as [Extensions](../concepts/extensions.md#extensions-that-ship-with-edgar) lists them. The agent adapters `claude-code`, `claude-sdk` and `codex` build on the server's runtime, so they are not packed.
 
