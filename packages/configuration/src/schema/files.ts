@@ -317,6 +317,7 @@ export const ProjectFile = z.strictObject({
       .array(protectedGlob)
       .max(50, 'protect at most 50 globs; cover a folder with one glob such as certs/**')
       .default([]),
+    analyze: z.boolean().default(false),
   }),
   repositories: z
     .array(
