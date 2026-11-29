@@ -34,7 +34,7 @@ describe('blockedQuestion', () => {
       { check: 'lint', tail: 'src/a.ts: 1 problem' },
     ]);
     expect(text).toBe(
-      `I hit the same problem twice in a row. These checks did not pass: lint. Should I try one more round, or stop?\n\nThe last lines of lint:\n\`\`\`\nsrc/a.ts: 1 problem\n\`\`\`\n\n${answerWhere}`,
+      `My change failed the same way twice in a row. These checks did not pass: lint. Should I try one more round, or stop?\n\nThe last lines of lint:\n\`\`\`\nsrc/a.ts: 1 problem\n\`\`\`\n\n${answerWhere}`,
     );
   });
 });
