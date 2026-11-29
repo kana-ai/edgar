@@ -14,6 +14,7 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 
 ### Fixed
 
+- A triage answer EDGAR cannot read twice, such as one that says "ask" or another decision triage does not have, now ends the run and tells a person where questions go, with the reason on the card. Before, it counted as "work", so EDGAR changed code on an answer it could not read. A fresh workspace's triage agent now names its decisions nothing, person or work. See [the card.to-pr workflow](docs/concepts/workflows.md#the-cardto-pr-workflow).
 - A notice queued during an update, such as a health notice, is no longer lost when a worker still on the older release picks it up first. A notice of a kind or shape that release does not know is now tried again later, with the usual backoff, so a worker on the newer release posts it; it is given up only once its attempts run out, like any other notice that keeps failing. Before, the older worker gave it up at once. See [error codes](docs/reference/errors.md#edgarengine).
 - A review asking for changes, or a comment, on one of EDGAR's pull requests is now read for a project whose cards come from another tracker, such as Linear, so it starts a revision. Before, only a project that also had a feed from that forge read them.
 
