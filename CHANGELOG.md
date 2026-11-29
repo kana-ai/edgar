@@ -8,6 +8,7 @@ No release has been published yet. This is what exists in the code today.
 
 ### Fixed
 
+- When EDGAR itself ends a run (a failed step, the deadline, the budget, a wait that ran out, too many crashes, an outcome it can't tell, or an update), the card comment now also says whose fault it was and what to do next, as earlier versions did: retry a failed run from its page, or look at a parked one. Before, it said only that the run stopped.
 - A project can name its own bug labels with `bug_labels` under `[project]`; before, only a card labelled `bug` had to prove its fix against the base commit. A pull request with no base proof now says so in "How it was checked", with the implementer's reason when it gave one, so every pull request says how its change was proven.
 - Card comments, pull request comments and Slack notices are now redacted of every known key shape, such as a GitHub, Slack, cloud or model provider token, before they are queued. Before, an agent's question, refusal or quoted check output went out as written, so a token in a log line could be posted to the card or the channel.
 - A check that fails on the network, such as a registry that does not resolve, a dropped connection or a 502, 503 or 504 answer, or that finds every agent user busy, now runs once more two minutes later, as earlier versions did. Before, one network blip during `bun install` or `go mod download` refused the change and sent the implementer to fix code that was not broken.
