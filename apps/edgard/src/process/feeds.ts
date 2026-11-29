@@ -37,14 +37,14 @@ import { errors } from '../error';
 import type { Logger } from './logger';
 import { syncProjects } from './projects';
 
-/** What the feeds of a worker read from and write back to: the feeders by mount, the owed-write target with the private trackers, the forges whose pull requests it watches, the releases its projects' merged fixes wait on, the notifier that posts notices for people, and the channel that hears their replies. */
+/** What the feeds of a worker read from and write back to: the feeders by mount, the owed-write target with the private trackers, the forges whose pull requests it watches, the releases its projects' merged fixes wait on, the notifiers that post notices for people by mount id in mount order, the first one's threads carrying a question's updates, and the channel that hears their replies. */
 export interface Sources {
   readonly feeders: PollOptions['feeders'];
   readonly forges: ReadonlyMap<string, Forge>;
   readonly releases: ReadonlyMap<string, Releases>;
   readonly owed: OwedTarget;
   readonly refused: readonly string[];
-  readonly notifier: Notifier | undefined;
+  readonly notifiers: ReadonlyMap<string, Notifier>;
   readonly channel: Channel | undefined;
 }
 
@@ -211,7 +211,7 @@ function feederMounts(projects: readonly Project[]): {
 
 /**
  * Builds the feeders the projects read from and the trackers they write back to; every mount a feeder reads gets its tracker for comments and the seen reaction on the run's own item, so a question or a reply lands where the person can answer, and the card's status when its feeder sets `statuses`; a tracker that is also some feeder's mount, and that no feeder lets Edgar move, is a team tracker, listed as refused, whose status and labels Edgar never writes; "none" writes nowhere. A repository whose forge mount cannot be picked fails the sources, so a second forge never breaks runs only once they start.
- * shortcut: the first mount with a notifier posts every notice; route notices by project when a workspace mounts two.
+ * Every mount with a notifier posts every notice, each from its own outbox row; only the first one, in mount order, posts a question's updates, into the thread its question's post opened.
  * shortcut: one channel per workspace, the first mount that offers one, heard only when SLACK_APP_TOKEN is set, like the notifier; route replies by mount when a workspace mounts two.
  * @param mounts The mounted extensions.
  * @param context The host context the capabilities are built with.
@@ -229,12 +229,12 @@ export function sourcesOf(
   const trackers = new Map<string, Tracker>();
   const conversations = new Map<string, Tracker>();
   const forges = new Map<string, Forge>();
-  let notifier: Notifier | undefined;
+  const notifiers = new Map<string, Notifier>();
   let channel: Channel | undefined;
   const listens = (context.environment['SLACK_APP_TOKEN'] ?? '') !== '';
   for (const mount of mounts) {
-    const posts = notifier === undefined ? mount.notifier?.(context) : undefined;
-    if (posts?.ok === true) notifier = posts.value;
+    const posts = mount.notifier?.(context);
+    if (posts?.ok === true) notifiers.set(mount.mountId, posts.value);
     if (posts?.ok === false) problems.push(posts.error);
     const hears = channel === undefined && listens ? mount.channel?.(context) : undefined;
     if (hears?.ok === true) channel = hears.value;
@@ -265,7 +265,7 @@ export function sourcesOf(
     releases: releases.value,
     owed: owedTarget(trackers, conversations, moves),
     refused,
-    notifier,
+    notifiers,
     channel,
   });
 }

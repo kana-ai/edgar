@@ -11,7 +11,13 @@ import {
 import { transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { drain } from '../../src/delivery/drain';
-import { deliverNotice, enqueueNotice, type QueuedNotice } from '../../src/delivery/notify';
+import {
+  deliverNotice,
+  enqueueNotice,
+  extraNotifierSubscriber,
+  notifierSubscriber,
+  type QueuedNotice,
+} from '../../src/delivery/notify';
 import { enqueue, outboxLane } from '../../src/delivery/outbox';
 import { errors } from '../../src/error';
 import { tokenHash, newLeaseToken } from '../../src/store/leases';
@@ -302,6 +308,118 @@ describe('the notifier subscriber', () => {
     expect(kept).toEqual([
       { run_id: run, status: 'pending', attempts: 3, max_attempts: 10 },
       { run_id: null, status: 'dead', attempts: 3, max_attempts: 3 },
+    ]);
+  });
+});
+
+/**
+ * Drains the outbox through two notifier mounts: the first one's rows, copied to the mount named mail, and mail's own rows.
+ * @param first The first notifier.
+ * @param mail The notifier of the mail mount.
+ * @returns The drain's tally.
+ */
+async function drainBoth(first: Notifier, mail: Notifier) {
+  const lane = outboxLane(
+    (message, signal) =>
+      message.subscriber === notifierSubscriber
+        ? deliverNotice(database(), first, message, signal, undefined, ['mail'])
+        : deliverNotice(database(), mail, message, signal),
+    release,
+  );
+  return drain(database(), lane, {
+    batch: 20,
+    maxBatches: 5,
+    signal: new AbortController().signal,
+  });
+}
+
+/**
+ * Reads the outbox rows in order, with their subscriber.
+ * @returns Their subscriber, dedupe key, status and attempts.
+ */
+async function lanes() {
+  return database()
+    .selectFrom('outbox')
+    .select(['subscriber', 'dedupe_key', 'status', 'attempts'])
+    .orderBy('id')
+    .execute();
+}
+
+/**
+ * Makes every pending row ready now.
+ * @returns Once updated.
+ */
+async function readyNow(): Promise<void> {
+  await database().updateTable('outbox').set({ ready_at: new Date() }).execute();
+}
+
+describe('notifier mounts after the first', () => {
+  test('get each notice once, from their own row', async () => {
+    await queue([['question-1', question]]);
+    const [first, mail] = [fakeNotifier(), fakeNotifier()];
+    expect(await drainBoth(first.notifier, mail.notifier)).toEqual(ok({ sent: 2, dead: 0 }));
+    expect(first.posts.map((post) => post.notice)).toEqual([question]);
+    expect(mail.posts.map((post) => post.notice)).toEqual([question]);
+    expect(await lanes()).toEqual([
+      { subscriber: 'notifier', dedupe_key: 'question-1', status: 'delivered', attempts: 1 },
+      {
+        subscriber: extraNotifierSubscriber('mail'),
+        dedupe_key: 'question-1',
+        status: 'delivered',
+        attempts: 1,
+      },
+    ]);
+  });
+
+  test("retry their own failure without posting the first notifier's notice again", async () => {
+    await queue([['question-1', question]]);
+    const first = fakeNotifier();
+    await drainBoth(first.notifier, fakeNotifier(failure('temporary')).notifier);
+    const failed = await lanes();
+    await readyNow();
+    const mail = fakeNotifier();
+    await drainBoth(first.notifier, mail.notifier);
+    expect(failed.map((row) => [row.subscriber, row.status])).toEqual([
+      ['notifier', 'delivered'],
+      ['notifier:mail', 'pending'],
+    ]);
+    expect(first.posts).toHaveLength(1);
+    expect(mail.posts).toHaveLength(1);
+    expect((await lanes()).map((row) => [row.status, row.attempts])).toEqual([
+      ['delivered', 1],
+      ['delivered', 2],
+    ]);
+  });
+
+  test("get no copy of a question's update, whose thread belongs to the first notifier", async () => {
+    await queue([
+      ['question-1', question],
+      [
+        'update-1',
+        { kind: 'question_update', question: 'question-1', update: { kind: 'moved_on' } },
+      ],
+    ]);
+    const [first, mail] = [fakeNotifier(), fakeNotifier()];
+    await drainBoth(first.notifier, mail.notifier);
+    expect(first.posts.map((post) => post.notice.kind)).toEqual(['question', 'question_update']);
+    expect(mail.posts.map((post) => post.notice.kind)).toEqual(['question']);
+    expect((await lanes()).map((row) => [row.subscriber, row.dedupe_key])).toEqual([
+      ['notifier', 'question-1'],
+      ['notifier', 'update-1'],
+      ['notifier:mail', 'question-1'],
+    ]);
+  });
+
+  test('get their notice once while the first notifier fails, then refuses for good', async () => {
+    await queue([['question-1', question]]);
+    const mail = fakeNotifier();
+    await drainBoth(fakeNotifier(failure('temporary')).notifier, mail.notifier);
+    await readyNow();
+    await drainBoth(fakeNotifier(failure('permanent')).notifier, mail.notifier);
+    expect(mail.posts).toHaveLength(1);
+    expect(await lanes()).toEqual([
+      { subscriber: 'notifier', dedupe_key: 'question-1', status: 'dead', attempts: 2 },
+      { subscriber: 'notifier:mail', dedupe_key: 'question-1', status: 'delivered', attempts: 1 },
     ]);
   });
 });

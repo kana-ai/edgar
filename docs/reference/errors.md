@@ -37,6 +37,7 @@ Tests assert on codes, never on messages. Messages may change; codes stay.
 - [github extension](#github-extension)
 - [linear extension](#linear-extension)
 - [slack extension](#slack-extension)
+- [email extension](#email-extension)
 - [google-iap extension](#google-iap-extension)
 - [docker extension](#docker-extension)
 - [google-cloud-logging extension](#google-cloud-logging-extension)
@@ -448,6 +449,23 @@ Source: `extensions/slack/src/error.ts`
 | `error_slack_reminders_unchecked` | internal        | Edgar could not check the open asks for reminders this time and will try again at the next check. | Report it; reading the open asks or looking up the people to remind broke.                                                                            |
 | `error_slack_app_token_unset`     | invalid         | SLACK_APP_TOKEN is not set, so Edgar cannot hear answers in Slack.                                | Create an app-level token with connections:write and set SLACK_APP_TOKEN to it (it starts with xapp-).                                                |
 | `error_slack_readback_incomplete` | internal        | Too many messages arrived in <target> since the post to read them all back.                       | Look in the channel by hand and settle the notice in the outbox.                                                                                      |
+
+## email extension
+
+Source: `extensions/email/src/error.ts`
+
+| Code                           | Kind            | Meaning                                                                            | Fix                                                                                               |
+| ------------------------------ | --------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `error_email_unauthenticated`  | unauthenticated | SendGrid refused the API key for <operation>.                                      | Set SENDGRID_API_KEY to a SendGrid API key that is still active; it starts with SG.               |
+| `error_email_denied`           | denied          | SendGrid does not let the API key run <operation>.                                 | Verify the sender in EDGAR_EMAIL_FROM in SendGrid, and give the API key the Mail Send permission. |
+| `error_email_invalid`          | invalid         | SendGrid refused <operation> as invalid.                                           | Check the addresses in to and EDGAR_EMAIL_FROM; otherwise report it with the logged cause.        |
+| `error_email_rate_limited`     | rate_limited    | SendGrid rate limited <operation>.                                                 | Wait; Edgar tries again on its own.                                                               |
+| `error_email_unavailable`      | unavailable     | SendGrid did not answer <operation>.                                               | Wait and let Edgar try again; check the SendGrid status page if it lasts.                         |
+| `error_email_redirected`       | rejected        | SendGrid answered <operation> with a redirect, which Edgar never follows.          | Check that no proxy between Edgar and api.sendgrid.com redirects calls.                           |
+| `error_email_fetch_refused`    | internal        | Edgar refused to send <operation>: its URL is not a declared https host.           | Report it with the URL in the logged cause; the extension called a host it does not declare.      |
+| `error_email_bad_answer`       | internal        | SendGrid answered <operation> with a body Edgar cannot read.                       | Report it with the logged cause; the SendGrid API may have changed.                               |
+| `error_email_unexpected`       | internal        | SendGrid answered <operation> with status <status>, which Edgar does not classify. | Report it with the logged cause so the mapping table can learn it.                                |
+| `error_email_state_unreadable` | unavailable     | Edgar could not read which notices the email mount already sent.                   | Check that edgard can reach its database; Edgar tries again on its own.                           |
 
 ## google-iap extension
 

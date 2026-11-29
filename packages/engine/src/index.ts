@@ -70,6 +70,7 @@ export { drain, type DeliveryLease, type DrainLane, type Settlement } from './de
 export {
   deliverNotice,
   enqueueNotice,
+  extraNotifierSubscriber,
   notifierSubscriber,
   type QueuedNotice,
 } from './delivery/notify';

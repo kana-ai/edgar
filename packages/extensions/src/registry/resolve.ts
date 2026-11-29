@@ -6,6 +6,7 @@ import * as claudeSdk from '@edgar/extension-claude-sdk';
 import * as codex from '@edgar/extension-codex';
 import * as docker from '@edgar/extension-docker';
 import * as edgarSelf from '@edgar/extension-edgar-self';
+import * as email from '@edgar/extension-email';
 import * as github from '@edgar/extension-github';
 import * as googleCloudLogging from '@edgar/extension-google-cloud-logging';
 import * as googleIap from '@edgar/extension-google-iap';
@@ -23,6 +24,7 @@ export const resolveHostModule = hostResolver({
   '@edgar/extension-codex': codex,
   '@edgar/extension-docker': docker,
   '@edgar/extension-edgar-self': edgarSelf,
+  '@edgar/extension-email': email,
   '@edgar/extension-github': github,
   '@edgar/extension-google-cloud-logging': googleCloudLogging,
   '@edgar/extension-google-iap': googleIap,

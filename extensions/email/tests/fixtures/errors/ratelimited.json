@@ -1,0 +1,15 @@
+{
+  "status": 429,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "errors": [
+      {
+        "field": null,
+        "message": "too many requests",
+        "help": null
+      }
+    ]
+  }
+}

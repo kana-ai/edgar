@@ -26,6 +26,7 @@
     "@edgar/extension-codex": "workspace:*",
     "@edgar/extension-docker": "workspace:*",
     "@edgar/extension-edgar-self": "workspace:*",
+    "@edgar/extension-email": "workspace:*",
     "@edgar/extension-github": "workspace:*",
     "@edgar/extension-google-cloud-logging": "workspace:*",
     "@edgar/extension-google-iap": "workspace:*",
