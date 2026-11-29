@@ -12,6 +12,7 @@ import {
   memberRowsOf,
   pageNote,
   pageOf,
+  pauseOf,
   problemOf,
   settingProblemOf,
   settingsOf,
@@ -99,7 +100,47 @@ describe('pageOf', () => {
 
 describe('pages', () => {
   test('lists every backed page for an admin and only Model keys for anyone else, in the nav order', () => {
-    expect([adminPages, memberPages]).toEqual([['general', 'members', 'keys', 'files'], ['keys']]);
+    expect([adminPages, memberPages]).toEqual([
+      ['general', 'members', 'keys', 'pause', 'files'],
+      ['keys'],
+    ]);
+  });
+});
+
+describe('pauseOf', () => {
+  const entry = {
+    by: 'Ada',
+    at: '2026-11-29T09:05:00Z',
+    reason: 'Upgrading the database',
+    resumedBy: null,
+    resumedAt: null,
+  };
+
+  test('shows the open pause with who, when, why and how many wait, and each past pause', () => {
+    const data = pauseOf(
+      {
+        paused: entry,
+        waiting: 3,
+        running: 2,
+        lately: [entry, { ...entry, reason: 'Deploying', resumedBy: 'Lin', resumedAt: entry.at }],
+      },
+      'UTC',
+    );
+    expect(data).toEqual({
+      paused: { by: 'Ada', at: '2026-11-29 09:05', reason: 'Upgrading the database', waiting: 3 },
+      running: 2,
+      lately: [
+        { title: 'Paused by Ada', note: 'Upgrading the database', when: '2026-11-29 09:05' },
+        { title: 'Paused by Ada', note: 'Deploying · resumed by Lin', when: '2026-11-29 09:05' },
+      ],
+    });
+  });
+
+  test('shows nothing paused once resumed', () => {
+    expect(pauseOf({ paused: null, waiting: 0, running: 1, lately: [] }, 'UTC')).toEqual({
+      running: 1,
+      lately: [],
+    });
   });
 });
 

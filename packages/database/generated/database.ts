@@ -229,6 +229,15 @@ export interface OwedWrites {
   version: Generated<number>;
 }
 
+export interface Pauses {
+  id: Generated<string>;
+  paused_at: Generated<Timestamp>;
+  paused_by: string | null;
+  reason: string;
+  resumed_at: Timestamp | null;
+  resumed_by: string | null;
+}
+
 export interface Prices {
   cache_read_micro_usd_per_mtok: number;
   cache_write_micro_usd_per_mtok: number;
@@ -427,6 +436,7 @@ export interface DB {
   memory_scopes: MemoryScopes;
   outbox: Outbox;
   owed_writes: OwedWrites;
+  pauses: Pauses;
   prices: Prices;
   projects: Projects;
   questions: Questions;

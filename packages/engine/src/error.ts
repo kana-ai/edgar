@@ -137,6 +137,16 @@ export const errors = {
     description: 'The step name "#{step}" in #{workflow} is not lowercase words joined by dashes.',
     fix: 'Rename the step, for example "open-pull-request".',
   },
+  error_work_paused: {
+    kind: 'conflict',
+    description: 'New work is paused already.',
+    fix: 'Resume it first, or leave the pause that is open.',
+  },
+  error_work_not_paused: {
+    kind: 'not_found',
+    description: 'New work is not paused, so there is nothing to resume.',
+    fix: 'Pause new work first, or carry on: new runs start as they come.',
+  },
   error_workflow_trigger_conflict: {
     kind: 'invalid',
     description: 'The workflows #{first} and #{second} both start on #{trigger}.',

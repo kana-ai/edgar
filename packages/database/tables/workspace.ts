@@ -43,10 +43,21 @@ export interface SettingsChangesTable {
   readonly created_at: Generated<Date>;
 }
 
-/** The tables of migration 0003. */
+/** The `pauses` table: each time an Admin paused new work, and who resumed it when, with no member for the server's own command line; at most one is open. */
+export interface PausesTable {
+  readonly id: Generated<string>;
+  readonly paused_by: string | null;
+  readonly reason: string;
+  readonly paused_at: Generated<Date>;
+  readonly resumed_by: string | null;
+  readonly resumed_at: Date | null;
+}
+
+/** The tables of migration 0003, and the pauses of 0026. */
 export interface WorkspaceTables {
   readonly projects: ProjectsTable;
   readonly members: MembersTable;
   readonly config_generations: ConfigGenerationsTable;
   readonly settings_changes: SettingsChangesTable;
+  readonly pauses: PausesTable;
 }

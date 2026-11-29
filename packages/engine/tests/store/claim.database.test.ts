@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { ok, projectId, workerId } from '@edgar/core';
+import { memberId, ok, projectId, workerId } from '@edgar/core';
 import { transaction } from '@edgar/database';
 import { race } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { claimRuns, claimStatement, type ClaimRequest } from '../../src/store/claim';
+import { pauseWork, resumeWork } from '../../src/store/pause';
 import {
   release,
   runningRun,
@@ -140,6 +141,31 @@ describe('claimRuns', () => {
     );
     expect(claimed.ok && claimed.value.map((run) => run.fence.runId)).toEqual([resumed]);
     expect(older).not.toBe(resumed);
+  });
+
+  test('while new work is paused claims only runs already under way, and the waiting ones once resumed', async () => {
+    await quiet();
+    const project = await seedProject(database());
+    const fresh = await seedRun(database(), project);
+    const resumed = await seedRun(database(), project);
+    await database().updateTable('runs').set({ epoch: 2 }).where('id', '=', resumed).execute();
+    const member = await database()
+      .insertInto('members')
+      .values({ identity: `pause-${fresh}`, email: 'ops@example.com', display_name: 'Ops' })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    const by = memberId.parse(member.id);
+    await transaction(database(), (open) => pauseWork(open, by, 'Upgrading the database'));
+    const worker = await seedWorker(database());
+    const claim = () =>
+      transaction(database(), async (open) => ok(await claimRuns(open, request(worker, 4))));
+    const paused = await claim();
+    const second = await claim();
+    await transaction(database(), (open) => resumeWork(open, by));
+    const after = await claim();
+    expect(paused.ok && paused.value.map((run) => run.fence.runId)).toEqual([resumed]);
+    expect(second.ok && second.value).toEqual([]);
+    expect(after.ok && after.value.map((run) => run.fence.runId)).toEqual([fresh]);
   });
 
   test('journals run_claimed and leases each claimed run with the hash of its token', async () => {
