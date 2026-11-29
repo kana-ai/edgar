@@ -335,6 +335,8 @@ wait_days = 14
 
 The fix counts as running once every fleet of the environment runs a build that holds the commit the merge put on the base branch. The forge compares the two commits. Each answer is asked once and kept, since it never changes. A service the extension does not know, or one with nothing deployed, is not running. When the extension cannot tell, EDGAR asks again on the next pass, every minute. Once the fix runs, the card gets one comment: the fix runs in that environment, and since when. A feeder that sets `statuses` also moves the card to `done` then. After `wait_days` without that, the card gets a comment that asks the team to check the deploy. Either way the run ends succeeded, since the merge happened. A mount with no releases capability stops `edgard` from starting (`error_releases_unmounted`). A merge whose forge names no merge commit ends the run at once, as before.
 
+A project with `[releases]` also gets release notes: `edgar releases --project <slug>` and the `releases_list` tool. See [Release notes](../concepts/work-items-and-runs.md#release-notes).
+
 ## edgar.config.ts
 
 ```ts

@@ -15,7 +15,7 @@ const repositoryPath = z
 /** The kinds of change v1 named on its board, which a plan picks one of. */
 const changeTypes = ['bug-fix', 'improvement', 'security-fix', 'performance-fix'] as const;
 
-/** The saved plan: the pull request's title, the kind of change, the paths it expects to touch, the tests to add, the risk with its reason, and a summary. */
+/** The saved plan: the pull request's title, the kind of change, the paths it expects to touch, the tests to add, the risk with its reason, a summary, and, for release notes, whether it breaks existing use and what a user does to move to it; a plan stored before those two has neither. */
 export const Plan = z.strictObject({
   title: z.string().min(1).max(200),
   type: z.enum(changeTypes),
@@ -24,6 +24,8 @@ export const Plan = z.strictObject({
   risk: z.enum(['low', 'medium', 'high']),
   riskReason: z.string().min(1).max(500),
   summary: z.string().min(1).max(4000),
+  breaking: z.boolean().exactOptional(),
+  migration: z.string().min(1).max(2000).exactOptional(),
 });
 /** The saved plan. */
 export type Plan = z.infer<typeof Plan>;
