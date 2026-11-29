@@ -106,7 +106,9 @@ export const RunsCostTable = ({
             }}
             className="ps-2.5 pe-0"
           />
-          <Foot>≈ still running, settles when the stage ends</Foot>
+          {view.rows.some((row) => row.estimate) && (
+            <Foot>≈ still running, settles when the stage ends</Foot>
+          )}
         </>
       );
     case 'live':
