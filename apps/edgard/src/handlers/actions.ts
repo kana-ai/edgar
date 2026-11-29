@@ -2,7 +2,14 @@ import { authorize, type Action, type Scope } from '@edgar/access';
 import { ProjectName } from '@edgar/configuration';
 import type { OutputOf } from '@edgar/contracts';
 import { err, ok, problem, projectId, runId, type Problem, type Result } from '@edgar/core';
-import { transaction, type Database, type DatabaseTransaction } from '@edgar/database';
+import {
+  parseRow,
+  runRow,
+  transaction,
+  type Database,
+  type DatabaseTransaction,
+  type JsonValue,
+} from '@edgar/database';
 import { cancelRun, createRun, resendOwed, returnRun } from '@edgar/engine';
 import { errors } from '../error';
 import type { Handler, HandlerContext } from '../http/pipeline';
@@ -161,6 +168,36 @@ async function stageInput(open: DatabaseTransaction, run: RunRecord, stage: numb
 }
 
 /**
+ * Reads the input a retry from a stage starts with, from the run or, when the run is itself a retry from a later stage and so never ran that stage, from the run it retried, and so on up: a run's own input is the input of the first step of the stage it started from, never the workflow's input when that stage is not the first.
+ * @param open The transaction.
+ * @param run The run retried.
+ * @param stage The zero-based stage.
+ * @returns The input, or undefined when no run of the chain reached the stage from its start.
+ */
+async function retryStart(
+  open: DatabaseTransaction,
+  run: RunRecord,
+  stage: number,
+): Promise<Result<{ readonly input: JsonValue } | undefined, Problem>> {
+  let current = run;
+  for (;;) {
+    const from = current.retry_from_stage ?? 0;
+    if (stage === from) return ok({ input: current.input });
+    if (stage > from) return ok(await stageInput(open, current, stage));
+    if (current.retry_of === null) return ok(undefined);
+    const parent = await open
+      .selectFrom('runs')
+      .selectAll()
+      .where('id', '=', current.retry_of)
+      .executeTakeFirst();
+    if (parent === undefined) return ok(undefined);
+    const parsed = parseRow(runRow, 'runs', parent.id, parent);
+    if (!parsed.ok) return parsed;
+    current = parsed.value;
+  }
+}
+
+/**
  * Keeps a retried Chat answer marked as one, so the run list and the Chat facts leave it out as they left out the run it retries.
  * @param run The run retried.
  * @returns The Chat answer prefix, or nothing for any other run.
@@ -180,7 +217,9 @@ export function createRunsRetry(dependencies: ActionDependencies): Handler<'runs
       if (run.status !== 'failed' && run.status !== 'cancelled')
         return err(problem(errors, 'error_run_not_retryable', { run: run.id, status: run.status }));
       const stage = (input.fromStage ?? 1) - 1;
-      const start = stage === 0 ? { input: run.input } : await stageInput(open, run, stage);
+      const started = await retryStart(open, run, stage);
+      if (!started.ok) return started;
+      const start = started.value;
       if (start === undefined)
         return err(problem(errors, 'error_run_stage_unreached', { run: run.id, stage: stage + 1 }));
       const window = run.deadline_at.getTime() - run.created_at.getTime();
