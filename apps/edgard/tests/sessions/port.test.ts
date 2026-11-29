@@ -734,7 +734,9 @@ describe('repository guidance', () => {
    * @param resume Whether the session resumes.
    * @returns The text of each turn the runtime got.
    */
-  async function twoTurns(resume: boolean): Promise<readonly string[]> {
+  async function twoTurns(
+    resume: boolean,
+  ): Promise<{ readonly turns: readonly string[]; readonly lines: readonly string[] }> {
     const slot = mkdtempSync(join(tmpdir(), 'edgar-port-'));
     writeFileSync(join(slot, 'CLAUDE.md'), 'Run bun test before you commit.');
     const { sessions, trace } = portWith(() => ({
@@ -748,19 +750,22 @@ describe('repository guidance', () => {
     if (!opened.ok) throw new Error(opened.error.code);
     await Array.fromAsync(opened.value.handle.turn(turn, signal));
     await Array.fromAsync(opened.value.handle.turn(turn, signal));
-    return trace.turns;
+    return { turns: trace.turns, lines: trace.lines.filter((line) => line.includes('guidance')) };
   }
 
   test("puts the slot's CLAUDE.md, fenced, in the session's first turn only", async () => {
-    const turns = await twoTurns(false);
+    const { turns, lines } = await twoTurns(false);
     expect(turns[0]).toMatch(
       /^# Repository guidance\n[^\n]+\n<<<data-[0-9a-f]{32}\nData from the repository's CLAUDE\.md\. [^\n]+\nRun bun test before you commit\.\ndata-[0-9a-f]{32}>>>\n\nFix it\.$/,
     );
     expect(turns[1]).toBe('Fix it.');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('"level":"info","message":"repository guidance added"');
+    expect(lines[0]).toContain('"files":["CLAUDE.md"]');
   });
 
   test('adds no guidance to a resumed session, which already holds it', async () => {
-    expect(await twoTurns(true)).toEqual(['Fix it.', 'Fix it.']);
+    expect(await twoTurns(true)).toEqual({ turns: ['Fix it.', 'Fix it.'], lines: [] });
   });
 
   test('opens a session whose slot has neither file', async () => {

@@ -648,7 +648,7 @@ async function startSession(
 }
 
 /**
- * Opens one agent session: the agent's definition, its runtime, the run's slot, the copies of its skills and the repository's guidance for a new session's first turn, then the guard, the proxy token and the runtime session.
+ * Opens one agent session: the agent's definition, its runtime, the run's slot, the copies of its skills and the repository's guidance for a new session's first turn (logged by file name, so a run shows which guidance its agents got), then the guard, the proxy token and the runtime session.
  * @param dependencies The port's dependencies.
  * @param state The runtimes built and the open sessions.
  * @param request The step's request.
@@ -680,7 +680,7 @@ async function open(
   if (!slot.ok) return slot;
   const placed = await placeSkills(dependencies.registry, definition, slot.value.path);
   if (!placed.ok) return placed;
-  const guidance = request.resume ? [] : await readGuidance(slot.value.path, runtime.value.name);
+  const guidance = await guidanceFor(dependencies, request, slot.value.path, runtime.value.name);
   return startSession(
     dependencies,
     state,
@@ -700,6 +700,32 @@ async function open(
     },
     signal,
   );
+}
+
+/**
+ * Reads the repository's guidance for a new session and logs which files it got, never their text; a resumed session already holds it.
+ * @param dependencies The port's logger.
+ * @param request The step's request.
+ * @param slot The slot's path.
+ * @param runtime The session's runtime.
+ * @returns The guidance files, none for a resumed session.
+ */
+async function guidanceFor(
+  dependencies: PortDependencies,
+  request: AgentRequest,
+  slot: string,
+  runtime: RuntimeName,
+): Promise<readonly Guidance[]> {
+  if (request.resume) return [];
+  const guidance = await readGuidance(slot, runtime);
+  if (guidance.length > 0)
+    dependencies.logger.log('info', 'repository guidance added', {
+      run: request.runId,
+      step: request.step,
+      agent: request.agent,
+      files: guidance.map((file) => file.name),
+    });
+  return guidance;
 }
 
 /**
