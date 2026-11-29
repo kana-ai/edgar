@@ -73,7 +73,7 @@ export function registryEnvironment(
 }
 
 /**
- * Builds a session's environment from nothing: a fixed PATH, HOME inside the slot's git folder so it never shows in a diff, the proxy base URLs, the session token in place of every API key, the registry tunnel when there is one, and the project's cache folder as EDGAR_PROJECT_CACHE when there is one.
+ * Builds a session's environment from nothing: a fixed PATH, HOME inside the slot's git folder so it never shows in a diff, Codex's home in the unit's private /var/tmp, since sessions of one run share the slot home as different agent users and Codex changes the mode of state files it finds there, which only their owner may, the proxy base URLs, the session token in place of every API key, the registry tunnel when there is one, and the project's cache folder as EDGAR_PROJECT_CACHE when there is one.
  * @param input The slot, the proxy URLs, the session token and the registry tunnel's URL.
  * @returns The variables, and no others.
  */
@@ -88,6 +88,7 @@ export function sessionEnvironment(input: EnvironmentInput): Readonly<Record<str
     OPENAI_BASE_URL: input.openaiBaseUrl,
     ANTHROPIC_API_KEY: input.sessionToken,
     OPENAI_API_KEY: input.sessionToken,
+    CODEX_HOME: '/var/tmp',
     ...(input.slot === '' ? {} : slotTrust(input.slot)),
     ...(input.registryProxyUrl === undefined
       ? {}

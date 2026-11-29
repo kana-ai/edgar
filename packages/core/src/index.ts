@@ -125,6 +125,7 @@ export {
   type EvidenceProvider,
   type EvidenceRequest,
 } from './sources/evidence';
+export type { EnvironmentLease, EnvironmentRequest, SlotEnvironment } from './sources/environment';
 export {
   groupChange,
   LabelGroup,

@@ -155,7 +155,7 @@ describe('sourcesOf', () => {
     expect(await sources.value.owed.write(owed('notes'), signal)).toEqual(ok(undefined));
     expect(await sources.value.owed.write(owed('spare'), signal)).toMatchObject({
       ok: false,
-      error: { code: 'error_owed_unroutable', kind: 'not_found', retry: 'permanent' },
+      error: { code: 'error_owed_unroutable', kind: 'not_found', retry: 'temporary' },
     });
     expect(calls).toEqual(['write notes']);
   });
@@ -575,6 +575,61 @@ describe('evidence', () => {
     expect(sourcesOf([screens()], context, [])).toMatchObject({
       ok: false,
       error: [{ code: 'error_extension_setup_invalid' }],
+    });
+  });
+});
+
+describe('slot environments', () => {
+  const stack = defineExtension({
+    name: 'stack',
+    version: '1.0.0',
+    options: z.strictObject({}).default({}),
+    environment: z.object({}),
+    slotEnvironment: () => ({
+      acquire: async () => ok({ variables: {}, release: async () => ok(undefined) }),
+    }),
+  });
+
+  /**
+   * Builds a project whose runs get a slot environment from a mount.
+   * @param name The project's name.
+   * @param mount The `[slot_environment]` mount.
+   * @returns The loaded project.
+   */
+  function stacked(name: string, mount: string): Project {
+    const file = ProjectFile.parse({
+      project: { name },
+      repositories: [{ url: `https://example.com/${name}` }],
+      slot_environment: { mount },
+    });
+    return { folder: `/w/projects/${name}`, file };
+  }
+
+  const plain: Project = {
+    folder: '/w/projects/qa',
+    file: ProjectFile.parse({
+      project: { name: 'qa' },
+      repositories: [{ url: 'https://example.com/qa' }],
+    }),
+  };
+
+  test('builds the slot environment of each project that names a mount, by project', () => {
+    const sources = sourcesOf([...mounts, stack({}, { id: 'acme-stack' })], context, [
+      stacked('web', 'acme-stack'),
+      stacked('api', 'acme-stack'),
+      plain,
+    ]);
+    expect(sources.ok && [...sources.value.environments.keys()]).toEqual(['web', 'api']);
+  });
+
+  test('refuses a project whose slot environment mount has no slot environment', () => {
+    expect(sourcesOf(mounts, context, [stacked('web', 'cards')])).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_slot_environment_unmounted' }],
+    });
+    expect(sourcesOf(mounts, context, [stacked('web', 'nowhere')])).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_slot_environment_unmounted' }],
     });
   });
 });

@@ -20,7 +20,8 @@ const codexTable: readonly TextRow[] = [
     progress: 'refused',
   },
   {
-    pattern: /server_is_overloaded|503 service unavailable|model is overloaded/i,
+    pattern:
+      /server_is_overloaded|503 service unavailable|model is overloaded|model is at capacity/i,
     code: 'error_runtime_overloaded',
     retry: 'temporary',
     progress: 'refused',
@@ -30,6 +31,12 @@ const codexTable: readonly TextRow[] = [
     code: 'error_runtime_context_too_long',
     retry: 'permanent',
     progress: 'refused',
+  },
+  {
+    pattern: /failed to initialize in-process app-server client/i,
+    code: 'error_runtime_setup_failed',
+    retry: 'permanent',
+    progress: 'not_sent',
   },
 ];
 

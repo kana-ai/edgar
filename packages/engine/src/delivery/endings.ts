@@ -1,7 +1,7 @@
 import type { QuestionUpdate, RunId, Slot } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { z } from 'zod';
-import { enqueueHealth, followThread } from './notify';
+import { enqueueHealth, enqueueNotice, postedQuestion } from './notify';
 import { owe } from './owe';
 
 /** How a run's thread hears it ended. */
@@ -39,8 +39,22 @@ const endings = {
   },
 } as const satisfies Record<string, { readonly outcome: EndedOutcome; readonly text: string }>;
 
-/** A way the engine itself ends a run: failed, out of time, out of budget, a wait that ran out, too many crashes, an outcome nobody knows, or a changed workflow. */
-export type Ending = keyof typeof endings;
+/** A way the engine itself ends a run: failed, out of time, out of budget, a wait that ran out, too many crashes, an outcome nobody knows, a changed workflow, or a step that reached its stage's time limit. */
+export type Ending = keyof typeof endings | { readonly stage: string };
+
+/**
+ * What the card and the thread are told when the engine ends its run this way: a step that reached its stage's limit ran out of time, and gets more under its stage.
+ * @param ending How the engine ended the run.
+ * @returns The outcome the thread hears and the comment's text.
+ */
+function saidOf(ending: Ending): { readonly outcome: EndedOutcome; readonly text: string } {
+  if (typeof ending === 'string') return endings[ending];
+  const step = ending.stage;
+  return {
+    outcome: 'timed_out',
+    text: `I stopped: the ${step} step ran out of time. If it needs longer, raise timeout_minutes under [stages.${step}] in the project's edgar.toml, then retry the run from its page.`,
+  };
+}
 
 /**
  * What the card is told when the engine ends its run this way.
@@ -48,7 +62,7 @@ export type Ending = keyof typeof endings;
  * @returns The comment's text.
  */
 export function endedText(ending: Ending): string {
-  return endings[ending].text;
+  return saidOf(ending).text;
 }
 
 /** The part of a run's settings that names the tracker its card comments go to. */
@@ -92,6 +106,47 @@ async function tellCard(open: DatabaseTransaction, run: RunId, text: string): Pr
 }
 
 /**
+ * Queues one ended notice for people: an update in the run's latest thread when it posted one, or else a notice of its own naming the run's card by its key and title, with the card comment's sentence.
+ * @param open The transaction that ends the run.
+ * @param run The run.
+ * @param said The outcome the thread hears and the comment's text.
+ * @returns Once the notice is queued; a repeat of the same run's notice is kept once.
+ */
+async function tellPeople(
+  open: DatabaseTransaction,
+  run: RunId,
+  said: { readonly outcome: EndedOutcome; readonly text: string },
+): Promise<void> {
+  const dedupeKey = `${run}:ended`;
+  const question = await postedQuestion(open, run);
+  if (question !== undefined) {
+    const update: QuestionUpdate = { kind: 'ended', outcome: said.outcome };
+    await enqueueNotice(open, {
+      runId: run,
+      dedupeKey,
+      notice: { kind: 'question_update', question, update },
+    });
+    return;
+  }
+  const row = await open
+    .selectFrom('runs')
+    .select(['ticket', 'title'])
+    .where('id', '=', run)
+    .executeTakeFirst();
+  const card = {
+    id: row?.ticket ?? undefined,
+    url: undefined,
+    title: row?.title.trim() ?? '',
+    source: undefined,
+  };
+  await enqueueNotice(open, {
+    runId: run,
+    dedupeKey,
+    notice: { kind: 'ended', card, text: said.text },
+  });
+}
+
+/**
  * Queues one notice that a run spent its whole budget, naming the run's card title when it has one.
  * @param open The transaction that ends the run.
  * @param run The run.
@@ -114,7 +169,7 @@ async function tellBudget(open: DatabaseTransaction, run: RunId): Promise<void> 
 }
 
 /**
- * Tells a run's card, once, why the engine ended it, and its thread, once, that it stopped, in the transaction that ends it, and people, once, when it spent its budget; a second pass owes nothing more.
+ * Tells a run's card, once, why the engine ended it, and people, once, that it stopped: in its thread when it posted one, or else in a notice of its own, in the transaction that ends it, and people, once, when it spent its budget; a second pass owes nothing more.
  * shortcut: only the run's own card is told, not the other cards its batch carries; tell those too once batched runs end this way often.
  * @param open The transaction that ends the run.
  * @param run The run.
@@ -126,8 +181,8 @@ export async function tellEnded(
   run: RunId,
   ending: Ending,
 ): Promise<void> {
-  const said = endings[ending];
-  await tellCard(open, run, endedText(ending));
-  await followThread(open, run, `${run}:ended`, { kind: 'ended', outcome: said.outcome });
+  const said = saidOf(ending);
+  await tellCard(open, run, said.text);
+  await tellPeople(open, run, said);
   if (ending === 'budget') await tellBudget(open, run);
 }

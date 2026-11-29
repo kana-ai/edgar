@@ -2,7 +2,7 @@
 
 The `slack` extension lets EDGAR talk with people in Slack. It gives two capabilities:
 
-- a **notifier** that posts pull requests ready for review, reviews done, questions and approvals;
+- a **notifier** that posts pull requests ready for review, reviews done, questions, approvals and how a run ended;
 - a **channel** that hears answers (a button, a reply in the thread, or a direct message) and asks for work (a mention or a direct message).
 
 It listens with Socket Mode, so EDGAR needs no public URL.
@@ -59,7 +59,7 @@ The extension may reach `slack.com` and any single name under it, such as `wss-p
 - An approval has **Approve** and **Deny** buttons, tied to one version of what is approved.
 - It tags the people who can act on a question.
 - Every message and thread reply ends with one line: `EDGAR`, each open pull request of the run that the message does not already list, and a link to the run's page. A question also lists the run's open pull requests under it, and links "answer in EDGAR's web app" to the run's page. The run's page is linked only when `edgard` has `EDGAR_WEB_URL` set ([Environment variables](../reference/environment.md#edgard)).
-- When a run that already posted fails, runs out of time or is parked by EDGAR, it says so once in that run's latest thread. A run that never posted opens no new thread.
+- When EDGAR ends a run because it failed, ran out of time, waited too long or was parked, it says so once: in that run's latest thread when the run posted before, or else in one new message in the `questions` channel with the card's key and title and the same sentence as the card comment.
 - When a member answers a question, from Slack, the web app or a comment on the card, the run's latest thread says "Answered by <name>. Picking it back up." once. An answer from someone who is not a member names nobody.
 - Text from someone outside `domains` is passed on as untrusted, and never starts a code change.
 - When Slack drops the connection, EDGAR connects again, waiting longer after each failure, from one second up to five minutes.

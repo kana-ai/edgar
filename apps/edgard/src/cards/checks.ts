@@ -10,6 +10,7 @@ import {
   sessionId,
   type Problem,
   type Result,
+  type RunId,
 } from '@edgar/core';
 import {
   enforceable,
@@ -29,9 +30,10 @@ import { errors } from '../error';
 import type { Logger } from '../process/logger';
 import type { HostEffects } from '../sessions/host';
 import { diffOf, readInside, recordChanges, type CheckoutContext } from './checkout';
+import type { RunEnvironments, RunVariables } from './environments';
 import { placeScripts } from './scripts';
 
-/** What project checks run with: the session root and PATH, the registry tunnel's URL, the Go module cache, the folder of the project caches, the workspace scripts folder, the host's write, run and capture effects, the credential values a failed check's output is redacted of, the host's facts, the checkout, and the logger. */
+/** What project checks run with: the session root and PATH, the registry tunnel's URL, the Go module cache, the folder of the project caches, the workspace scripts folder, the host's write, run and capture effects, the credential values a failed check's output is redacted of, the host's facts, the checkout, the logger, and the runs' slot environments, none on a worker that gives none. */
 export interface ChecksContext {
   readonly sessionRoot: string;
   readonly searchPath: string;
@@ -44,12 +46,13 @@ export interface ChecksContext {
   readonly facts: () => Promise<HostFacts>;
   readonly checkout: CheckoutContext;
   readonly logger: Logger;
+  readonly environments?: RunEnvironments | undefined;
 }
 
 /** What a project command's unit runs with: the checks context without the checkout. */
 export type UnitContext = Omit<ChecksContext, 'checkout'>;
 
-/** One project command for a unit: its name and shell line, the checkout it runs on, its project, whether it is a setup step, which reads the checkout and writes the project's cache, where a check writes the checkout and reads the cache, and, for a check, how many seconds it may run and the repository folder it runs in. */
+/** One project command for a unit: its name and shell line, the checkout it runs on, its project, whether it is a setup step, which reads the checkout and writes the project's cache, where a check writes the checkout and reads the cache, and, for a check, how many seconds it may run, the repository folder it runs in and the variables of its run's slot environment. */
 export interface UnitCommand {
   readonly name: string;
   readonly run: string;
@@ -58,6 +61,7 @@ export interface UnitCommand {
   readonly setup: boolean;
   readonly timeoutSeconds?: number | undefined;
   readonly cwd?: string | undefined;
+  readonly variables?: RunVariables | undefined;
 }
 
 /** What one check's unit may use by default: an hour, like a CI job, within the session caps; a check's `timeout_seconds` replaces the hour. */
@@ -111,19 +115,21 @@ export function outputTail(output: string, secrets: readonly string[]): string {
 }
 
 /**
- * Builds the variables of a project command's unit from nothing: the workspace scripts when there are any, then the slot's toolchains, first on PATH, HOME in the slot's git folder, the slot named safe for git, the registry tunnel, and the project's cache folder when there is one.
+ * Builds the variables of a project command's unit from nothing: its run's slot environment, under the workspace scripts when there are any, then the slot's toolchains, first on PATH, HOME in the slot's git folder, the slot named safe for git, the registry tunnel, and the project's cache folder when there is one, which a slot environment never replaces.
  * @param context What the unit runs with.
- * @param folder The checkout.
+ * @param command The command, its checkout and its run's variables.
  * @param cache The project's cache folder, if any.
  * @returns The variables.
  */
 function unitEnvironment(
   context: UnitContext,
-  folder: string,
+  command: UnitCommand,
   cache: string | undefined,
 ): Readonly<Record<string, string>> {
+  const { folder } = command;
   const path = `${toolchainFolder(folder)}:${context.searchPath}`;
   return {
+    ...command.variables,
     PATH: context.scripts === undefined ? path : `${scriptsFolder(folder)}:${path}`,
     HOME: join(folder, '.git', 'edgar-home'),
     LANG: 'C.UTF-8',
@@ -155,7 +161,7 @@ export async function runInUnit(
   }
   const cache =
     context.projectCaches === undefined ? undefined : join(context.projectCaches, command.project);
-  const environment = unitEnvironment(context, folder, cache);
+  const environment = unitEnvironment(context, command, cache);
   const unit = sessionUnit(
     {
       sessionId: sessionId.parse(crypto.randomUUID()),
@@ -242,7 +248,25 @@ async function targetOf(checkout: CheckoutContext, path: string) {
 }
 
 /**
- * Builds the port that runs project checks in session units on the slot; the first check of each verify records the changed paths first, so files a check writes are never committed.
+ * Gets the variables of the slot environment of a slot's run, none on a worker that gives none.
+ * @param context The checks context.
+ * @param target The run and its project.
+ * @param checkout The run's checkout.
+ * @param signal Stops the acquire.
+ * @returns The variables, or `error_slot_environment_failed`.
+ */
+function variablesOf(
+  context: ChecksContext,
+  target: { readonly run: RunId; readonly project: string },
+  checkout: string,
+  signal: AbortSignal,
+): Promise<Result<RunVariables, Problem>> {
+  const request = { project: target.project, runId: target.run, checkout, signal };
+  return context.environments?.acquire(request) ?? Promise.resolve(ok({}));
+}
+
+/**
+ * Builds the port that runs project checks in session units on the slot, with the variables of the run's slot environment; the first check of each verify records the changed paths first, so files a check writes are never committed, and gets the run's environment, whose failure every check of that verify answers.
  * @param context The checks context.
  * @returns The port.
  */
@@ -250,6 +274,7 @@ export function checksOf(context: ChecksContext): CardPorts['checks'] {
   return (slot) => {
     let recording: Promise<Result<void, Problem>> | undefined;
     let target: ReturnType<typeof targetOf> | undefined;
+    let variables: Promise<Result<RunVariables, Problem>> | undefined;
     return async (check, signal) => {
       recording ??= recordChanges(context.checkout, slot);
       const recorded = await recording;
@@ -257,7 +282,17 @@ export function checksOf(context: ChecksContext): CardPorts['checks'] {
       target ??= targetOf(context.checkout, slot.path);
       const found = await target;
       if (!found.ok) return found;
-      const command = { ...check, folder: slot.path, project: found.value.project, setup: false };
+      variables ??= variablesOf(context, found.value, slot.path, signal);
+      const acquired = await variables;
+      if (!acquired.ok) return acquired;
+      const { project } = found.value;
+      const command = {
+        ...check,
+        folder: slot.path,
+        project,
+        setup: false,
+        variables: acquired.value,
+      };
       const exit = await runInUnit(context, command, signal);
       context.logger.log('info', 'check finished', {
         check: check.name,
@@ -322,7 +357,7 @@ export function baselineOf(context: ChecksContext): CardPorts['baseline'] {
 }
 
 /**
- * Runs a command on a fresh copy of the slot's base commit: the copy is made from the mirror, readied like a slot, filled, run in a session unit, and removed; a copy whose setup did not finish runs nothing.
+ * Runs a command on a fresh copy of the slot's base commit: the copy is made from the mirror, readied like a slot, filled, run in a session unit with the variables of the run's own slot environment, and removed; a copy whose setup did not finish runs nothing.
  * @param context The checks context.
  * @param slot The slot.
  * @param command The check or test.
@@ -339,6 +374,8 @@ async function onCopy(
 ): Promise<Result<CheckExit, Problem>> {
   const found = await targetOf(context.checkout, slot.path);
   if (!found.ok) return found;
+  const acquired = await variablesOf(context, found.value, slot.path, signal);
+  if (!acquired.ok) return acquired;
   const { repository, project } = found.value;
   const copyId = runId.parse(crypto.randomUUID());
   const made = await context.checkout.slots.create(copyId, repository, slot.base);
@@ -349,7 +386,11 @@ async function onCopy(
     ? await fill(copy)
     : err(problem(errors, 'error_base_setup_failed', { project }));
   const exit = filled.ok
-    ? await runInUnit(context, { ...command, folder: copy, project, setup: false }, signal)
+    ? await runInUnit(
+        context,
+        { ...command, folder: copy, project, setup: false, variables: acquired.value },
+        signal,
+      )
     : filled;
   await context.checkout.slots.remove(copyId);
   return exit;

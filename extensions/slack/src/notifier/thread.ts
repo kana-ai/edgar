@@ -27,6 +27,7 @@ const optionOf = {
   review_done: 'requests',
   question: 'questions',
   declined: 'questions',
+  ended: 'questions',
   question_update: 'questions',
   ask: 'questions',
 } as const satisfies Record<SlackNotice['kind'], keyof Channels>;

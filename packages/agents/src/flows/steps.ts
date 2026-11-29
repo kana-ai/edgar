@@ -607,6 +607,12 @@ async function checkedOutcome(
   );
 }
 
+/** The check problems a refused verify is named by in place of `error_verify_failed`, since no change to the code fixes them: a command the checkout lacks, and a run's slot environment the worker could not get. */
+const stoppingProblems: ReadonlySet<string> = new Set([
+  'error_check_command_missing',
+  'error_slot_environment_failed',
+]);
+
 /**
  * Runs the project's checks; only all passed, or no checks at all, goes on with the change's diff for the reviewer, and a refusal from the base proof passes through.
  * @param ports The ports.
@@ -656,11 +662,11 @@ export async function verified(
       : [{ check: name, tail: output, ...(seconds === undefined ? {} : { seconds }) }],
   );
   const { proof: _proof, test: _test, ...slotted } = state;
-  const missing = outcome.checks.find(
-    (check) => check.problem?.code === 'error_check_command_missing',
+  const stopped = outcome.checks.find(
+    (check) => check.problem !== undefined && stoppingProblems.has(check.problem.code),
   )?.problem;
-  const found = missing ?? problem(errors, 'error_verify_failed', { checks: named });
-  return ok(refused(slotted, found, outputs));
+  const found = stopped ?? problem(errors, 'error_verify_failed', { checks: named });
+  return ok({ ...refused(slotted, found, outputs), verify: { verdict, checks } });
 }
 
 /** What the reviewer answers: its findings, or what kept it from reading the change. */
