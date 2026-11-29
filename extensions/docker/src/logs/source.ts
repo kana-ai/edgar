@@ -114,6 +114,7 @@ function entryOf(
       severity: levelOf(text, raw.stream),
       text: untrusted(text),
       labels: { container: container.name, stream: raw.stream },
+      ...(container.commit === undefined ? {} : { commit: container.commit }),
     },
   };
 }
