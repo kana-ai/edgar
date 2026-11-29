@@ -1,4 +1,12 @@
-import { fromThrowing, ok, operationId, problem, type CallFailure, type Result } from '@edgar/core';
+import {
+  fromThrowing,
+  ok,
+  operationId,
+  problem,
+  type CallFailure,
+  type Problem,
+  type Result,
+} from '@edgar/core';
 import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
@@ -133,7 +141,7 @@ async function ask<S extends z.infer<typeof Slotted>>(
 }
 
 /**
- * Decides after verify: a verified change goes to review, unless no check ran at all, neither the project's nor a CI's, which parks on a person before any branch, as the CI stage would refuse it after; a refusal goes back to the implementer, unless it repeats the one before, which is no progress, or the run spent the attempts `max_attempts` allows; both park on a person.
+ * Decides after verify: a check whose program is missing tells the card and ends the run, since no code change can fix it; a verified change goes to review, unless no check ran at all, neither the project's nor a CI's, which parks on a person before any branch, as the CI stage would refuse it after; a refusal goes back to the implementer, unless it repeats the one before, which is no progress, or the run spent the attempts `max_attempts` allows; both park on a person.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The verified or refused state.
@@ -146,7 +154,10 @@ export async function checked(
 ): Promise<
   Result<
     | z.infer<typeof Slotted>
-    | Jump<'review' | 'implement', z.infer<typeof Reviewable> | z.infer<typeof Slotted>>,
+    | Jump<
+        'review' | 'implement' | 'ended',
+        z.infer<typeof Reviewable> | z.infer<typeof Slotted> | z.infer<typeof Halt>
+      >,
     CallFailure
   >
 > {
@@ -159,6 +170,17 @@ export async function checked(
     return ok(await ask(ports, context, slotted, { waitStep: 'blocked', prompt, options }));
   }
   const { refusal, outputs, ...slotted } = state;
+  if (refusal.code === 'error_check_command_missing') {
+    const { kind, fix } = errors.error_check_command_missing;
+    const found: Problem = {
+      code: 'error_check_command_missing',
+      kind,
+      message: refusal.message,
+      fix,
+    };
+    const said = { event: 'missing', text: `I stopped: ${refusal.message} ${fix}` };
+    return ok(await halted(ports, context, slotted, said, found));
+  }
   const last = slotted.failures.at(-1);
   const next = { ...slotted, failures: [...slotted.failures, refusal] };
   const repeated = last?.code === refusal.code && last.message === refusal.message;

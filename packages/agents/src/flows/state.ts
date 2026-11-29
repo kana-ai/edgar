@@ -157,7 +157,12 @@ const Verified = Proved.extend({
   verify: z.strictObject({
     verdict: z.enum(['passed', 'no_checks']),
     checks: z.array(
-      z.strictObject({ name: z.string(), verdict: checkVerdict, exitCode: z.int().nullable() }),
+      z.strictObject({
+        name: z.string(),
+        verdict: checkVerdict,
+        exitCode: z.int().nullable(),
+        failsOnBase: z.literal(true).optional(),
+      }),
     ),
   }),
 });

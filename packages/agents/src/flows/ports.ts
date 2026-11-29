@@ -85,6 +85,8 @@ export interface CardPorts {
   ) => Promise<Result<string, CallFailure>>;
   /** Runs project checks in session units on the slot. */
   readonly checks: (slot: SlotFacts) => RunCheck;
+  /** Runs project checks in session units on a copy of the base commit as it is, to tell a failure the change made from one already there. */
+  readonly baseline: (slot: SlotFacts) => RunCheck;
   /** Runs one test against the base commit's code with the new test files kept, in a session unit. */
   readonly onBase: (
     slot: SlotFacts,
