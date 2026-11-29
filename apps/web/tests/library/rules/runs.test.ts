@@ -79,6 +79,16 @@ describe('homeOf', () => {
         queued: page([
           listItem({ runId: '00000000-0000-4000-8000-00000000000d', state: 'pending' }),
         ]),
+        finished: page(
+          [
+            listItem({
+              runId: '00000000-0000-4000-8000-00000000000e',
+              state: 'succeeded',
+              finishedAt: '2026-11-28T09:00:00Z',
+            }),
+          ],
+          '9',
+        ),
       },
       '$12.50 spent today',
     );
@@ -86,23 +96,29 @@ describe('homeOf', () => {
     expect(home.running.map((item) => item.key.at(-1))).toEqual(['c']);
     expect(home.queued.items.map((item) => item.key.at(-1))).toEqual(['d']);
     expect(home.queued.note).toBe('1 queued');
-    expect(home.more).toEqual({ waiting: true, running: false, queued: false });
-    expect(home.finished).toEqual({ items: [], cost: '$12.50 spent today' });
+    expect(home.more).toEqual({ waiting: true, running: false, queued: false, finished: true });
+    expect([home.finished.items.map((item) => item.key.at(-1)), home.finished.cost]).toEqual([
+      ['e'],
+      '$12.50 spent today',
+    ]);
   });
 
   test('a queue with more runs than its page counts every queued run', () => {
     const queued = page([listItem({ state: 'pending' })], '5', 12);
-    expect(homeOf({ waiting: page([]), running: page([]), queued }, '').queued.note).toBe(
-      '12 queued',
-    );
+    expect(
+      homeOf({ waiting: page([]), running: page([]), queued, finished: page([]) }, '').queued.note,
+    ).toBe('12 queued');
   });
 
   test('no runs gives every group empty', () => {
-    const home = homeOf({ waiting: page([]), running: page([]), queued: page([]) }, '');
+    const home = homeOf(
+      { waiting: page([]), running: page([]), queued: page([]), finished: page([]) },
+      '',
+    );
     expect(home.waiting).toEqual([]);
     expect(home.running).toEqual([]);
     expect(home.queued).toEqual({ items: [], note: '' });
-    expect(home.more).toEqual({ waiting: false, running: false, queued: false });
+    expect(home.more).toEqual({ waiting: false, running: false, queued: false, finished: false });
   });
 });
 
@@ -338,7 +354,7 @@ describe('filters', () => {
       { value: 'lena@example.com', label: 'lena@example.com' },
     ]);
     expect(choices.repository.map((choice) => choice.value)).toEqual(['acme/web', 'acme/api']);
-    expect(choices.stage).toHaveLength(3);
+    expect(choices.stage).toHaveLength(4);
     expect(choices.when.map((choice) => choice.label)).toEqual([
       'Last 24 hours',
       'Last 7 days',
