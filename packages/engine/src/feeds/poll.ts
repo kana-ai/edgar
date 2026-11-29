@@ -28,6 +28,7 @@ import {
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { noAnswer } from '../delivery/drain';
+import { enqueueHealth } from '../delivery/notify';
 import { enqueueSilence } from '../delivery/silence';
 import { errors } from '../error';
 import type { Workflow } from '../steps/define';
@@ -214,8 +215,11 @@ async function claimFeed(
   return claimed.rows[0];
 }
 
+/** How many polls in a row fail before people hear the feed is unhealthy. */
+const unhealthyFailures = 3;
+
 /**
- * Records a failed poll on the cursor without moving it: one more failure, the failure itself, and a due time backed off from the interval.
+ * Records a failed poll on the cursor without moving it: one more failure, the failure itself, and a due time backed off from the interval; the third failure in a row queues one notice that the feed is unhealthy, naming the failure's code only.
  * @param database The typed database.
  * @param feed The claimed feed.
  * @param failure What failed.
@@ -231,7 +235,7 @@ async function recordFailure(
     feed.poll_seconds * 2 ** Math.min(feed.failures + 1, 16),
   );
   return transaction(database, async (open) => {
-    await open
+    const cursor = await open
       .updateTable('cursors')
       .set({
         failures: sql<number>`least(failures + 1, 32767)`,
@@ -240,7 +244,15 @@ async function recordFailure(
       })
       .where('feed_id', '=', feed.feed_id)
       .where('version', '=', feed.version)
-      .execute();
+      .returning(['failures', 'advanced_at'])
+      .executeTakeFirst();
+    if (cursor?.failures === unhealthyFailures)
+      await enqueueHealth(open, {
+        runId: null,
+        dedupeKey: `health:unhealthy:${feed.feed_id}:${cursor.advanced_at.toISOString()}`,
+        state: 'unhealthy',
+        summary: `The ${feed.extension} feed ${feed.name} of project ${feed.slug} failed ${unhealthyFailures} polls in a row. The last failure was ${failure.code ?? failure.kind}.`,
+      });
     return ok(undefined);
   });
 }

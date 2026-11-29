@@ -83,7 +83,7 @@ describe('runsList', () => {
     ]).toEqual([[asking], [ticketed, oldest], [], [hidden]]);
   });
 
-  test('groups open runs by phase: a person wait, work in progress, and the queue', async () => {
+  test('groups open runs by phase: a person wait or a pull request to merge, work in progress, and the queue', async () => {
     const gamma = await seedProject(database, 'gamma');
     const person = await seedRun(database, gamma, {
       created_at: at(10),
@@ -97,6 +97,14 @@ describe('runsList', () => {
       waiting_on: 'signal',
       wake_at: at(90),
       started_at: at(11),
+    });
+    const review = await seedRun(database, gamma, {
+      created_at: at(9),
+      status: 'waiting',
+      waiting_on: 'signal',
+      wait_signal: 'pull.closed',
+      wake_at: at(90),
+      started_at: at(9),
     });
     const claimed = await seedRun(database, gamma, { created_at: at(12), status: 'claimed' });
     const running = await seedRun(database, gamma, {
@@ -114,7 +122,7 @@ describe('runsList', () => {
       (await idsOf({ project: 'gamma', phase: 'waiting' }, admin)).ids,
       (await idsOf({ project: 'gamma', phase: 'running' }, admin)).ids,
       (await idsOf({ project: 'gamma', phase: 'queued' }, admin)).ids,
-    ]).toEqual([[person], [running, claimed, merge], [queued]]);
+    ]).toEqual([[person, review], [running, claimed, merge], [queued]]);
   });
 
   test('lists only the runs the signed-in member started', async () => {

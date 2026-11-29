@@ -1,7 +1,7 @@
 import type { QuestionUpdate, RunId, Slot } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { z } from 'zod';
-import { followThread } from './notify';
+import { enqueueHealth, followThread } from './notify';
 import { owe } from './owe';
 
 /** How a run's thread hears it ended. */
@@ -92,7 +92,29 @@ async function tellCard(open: DatabaseTransaction, run: RunId, text: string): Pr
 }
 
 /**
- * Tells a run's card, once, why the engine ended it, and its thread, once, that it stopped, in the transaction that ends it; a second pass owes nothing more.
+ * Queues one notice that a run spent its whole budget, naming the run's card title when it has one.
+ * @param open The transaction that ends the run.
+ * @param run The run.
+ * @returns Once the notice is queued.
+ */
+async function tellBudget(open: DatabaseTransaction, run: RunId): Promise<void> {
+  const row = await open
+    .selectFrom('runs')
+    .select('title')
+    .where('id', '=', run)
+    .executeTakeFirst();
+  const title = row?.title.trim() ?? '';
+  const named = title === '' ? 'A run' : `The run for "${title}"`;
+  await enqueueHealth(open, {
+    runId: run,
+    dedupeKey: `${run}:health-budget`,
+    state: 'budget',
+    summary: `${named} spent its whole budget and stopped. Retry it from its page to give it a fresh budget.`,
+  });
+}
+
+/**
+ * Tells a run's card, once, why the engine ended it, and its thread, once, that it stopped, in the transaction that ends it, and people, once, when it spent its budget; a second pass owes nothing more.
  * shortcut: only the run's own card is told, not the other cards its batch carries; tell those too once batched runs end this way often.
  * @param open The transaction that ends the run.
  * @param run The run.
@@ -107,4 +129,5 @@ export async function tellEnded(
   const said = endings[ending];
   await tellCard(open, run, endedText(ending));
   await followThread(open, run, `${run}:ended`, { kind: 'ended', outcome: said.outcome });
+  if (ending === 'budget') await tellBudget(open, run);
 }

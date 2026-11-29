@@ -1,8 +1,10 @@
 import {
   err,
+  healthStates,
   ok,
   problem,
   type CallFailure,
+  type HealthState,
   type Notice,
   type NoticeContext,
   type Notifier,
@@ -31,7 +33,10 @@ export function extraNotifierSubscriber(mountId: string): string {
 
 /** A notice as a run queues it; an update names its question by the question's dedupe key, since only the question's post learns the thread. */
 export type QueuedNotice =
-  | Extract<Notice, { readonly kind: 'pulls_ready' | 'review_done' | 'question' | 'declined' }>
+  | Extract<
+      Notice,
+      { readonly kind: 'pulls_ready' | 'review_done' | 'question' | 'declined' | 'health' }
+    >
   | {
       readonly kind: 'question_update';
       readonly question: string;
@@ -113,6 +118,12 @@ const queuedNotice: z.ZodType<QueuedNotice> = z.discriminatedUnion('kind', [
     update,
     context,
   }),
+  z.strictObject({
+    kind: z.literal('health'),
+    state: z.enum(healthStates),
+    summary: z.string(),
+    context,
+  }),
 ]);
 
 /**
@@ -136,6 +147,25 @@ export async function enqueueNotice(
     payload: outward(z.json().parse(JSON.parse(JSON.stringify(queued.notice)))),
     maxAttempts: deliveryRetryPolicy.attempts,
   });
+}
+
+/**
+ * Queues a notice about EDGAR's own health in the caller's transaction; its dedupe key makes it fire once.
+ * @param open The caller's transaction.
+ * @param health The run it is about, if any, its dedupe key, its state and the plain sentences people read.
+ * @returns Once the notice is stored.
+ */
+export async function enqueueHealth(
+  open: DatabaseTransaction,
+  health: {
+    readonly runId: RunId | null;
+    readonly dedupeKey: string;
+    readonly state: HealthState;
+    readonly summary: string;
+  },
+): Promise<void> {
+  const { runId, dedupeKey, state, summary } = health;
+  await enqueueNotice(open, { runId, dedupeKey, notice: { kind: 'health', state, summary } });
 }
 
 /**

@@ -86,12 +86,12 @@ async function page(
 }
 
 /**
- * Reads back the latest messages for a post Edgar's own bot made under this operation, a bounded number of pages.
+ * Reads back the latest messages for a post Edgar's own bot made under this operation, a bounded number of pages; a health notice, which Slack never posts, is found at once under its operation id.
  * @param context The token, the fetcher and the channels.
  * @param people The mount's accounts, for Edgar's own identity.
  * @param delivery The notice and its operation id.
  * @param signal Cancels the reads.
- * @returns The post's thread, `absent`, or `error_slack_readback_incomplete` past the last page.
+ * @returns The post's thread, the operation id for a health notice, `absent`, or `error_slack_readback_incomplete` past the last page.
  */
 export async function find(
   context: SlackContext,
@@ -99,6 +99,7 @@ export async function find(
   delivery: NoticeDelivery,
   signal: AbortSignal,
 ): Promise<Result<{ readonly thread: string } | 'absent', ProviderError>> {
+  if (delivery.notice.kind === 'health') return ok({ thread: delivery.operationId });
   const place = placeOf(delivery.notice, context.options, 'conversations.history');
   if (!place.ok) return place;
   const self = await people.own(signal);

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { ok } from '@edgar/core';
+import { ok, type RunId } from '@edgar/core';
 import { transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { tellEnded } from '../../src/delivery/endings';
@@ -25,7 +25,57 @@ afterAll(async () => {
   await fresh.current?.drop();
 });
 
+/**
+ * Reads the health notices queued for a run.
+ * @param run The run.
+ * @returns Their dedupe keys and payloads.
+ */
+async function healthOf(run: RunId) {
+  return database()
+    .selectFrom('outbox')
+    .select(['dedupe_key', 'payload'])
+    .where('run_id', '=', run)
+    .where('dedupe_key', 'like', '%:health-%')
+    .execute();
+}
+
 describe('tellEnded', () => {
+  test('queues one budget health notice naming the card title, and a second pass queues nothing more', async () => {
+    const fence = await runningRun(database());
+    await seedCardThread(database(), fence.runId);
+    const end = () =>
+      transaction(database(), async (open) => {
+        await tellEnded(open, fence.runId, 'budget');
+        return ok(undefined);
+      });
+    await end();
+    await end();
+    expect(await healthOf(fence.runId)).toEqual([
+      {
+        dedupe_key: `${fence.runId}:health-budget`,
+        payload: {
+          kind: 'health',
+          state: 'budget',
+          summary:
+            'The run for "Test run" spent its whole budget and stopped. Retry it from its page to give it a fresh budget.',
+        },
+      },
+    ]);
+    expect(await toldOf(database(), fence.runId)).toEqual({
+      comments: [1],
+      notices: [endedNotice(fence.runId, 'failed')],
+    });
+  });
+
+  test('queues no health notice for an ending that is not the budget', async () => {
+    const fence = await runningRun(database());
+    await transaction(database(), async (open) => {
+      await tellEnded(open, fence.runId, 'deadline');
+      return ok(undefined);
+    });
+    expect(await healthOf(fence.runId)).toEqual([]);
+  });
+
   test('owes one card comment and one thread update, and a second pass owes nothing more', async () => {
     const fence = await runningRun(database());
     await seedCardThread(database(), fence.runId);

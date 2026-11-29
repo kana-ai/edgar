@@ -131,6 +131,28 @@ describe('mailOf', () => {
     expect(mail.text).not.toContain('javascript:');
   });
 
+  test('writes a health notice under an EDGAR subject with its summary and the run page', () => {
+    const mail = mailOf({
+      kind: 'health',
+      state: 'budget',
+      summary: 'The run for "Fix the login" spent its whole budget and stopped.',
+      context: { run },
+    });
+    expect(mail.subject).toBe('EDGAR: Run out of budget');
+    expect(mail.text).toContain('The run for "Fix the login" spent its whole budget and stopped.');
+    expect(mail.text).toContain(`Run page: ${run}`);
+  });
+
+  test.each([
+    ['started', 'EDGAR: Worker started'],
+    ['stopped', 'EDGAR: Worker stopped'],
+    ['unhealthy', 'EDGAR: Feed unhealthy'],
+    ['paused', 'EDGAR: Feed paused'],
+    ['daily', 'EDGAR: Daily summary'],
+  ] as const)('names the %s health state in its subject', (state, subject) => {
+    expect(mailOf({ kind: 'health', state, summary: 'It happened.' }).subject).toBe(subject);
+  });
+
   test('folds the subject onto one short line', () => {
     const mail = mailOf({
       kind: 'question',

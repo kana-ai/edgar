@@ -50,6 +50,13 @@ const ready: Notice = {
 };
 
 describe('post', () => {
+  test('never posts a health notice, and answers with its operation id so a retry never posts it either', async () => {
+    const health: Notice = { kind: 'health', state: 'budget', summary: 'A run spent its budget.' };
+    const { result, sent } = await post(health, []);
+    expect(result).toEqual({ ok: true, value: { thread: 'op-1' } });
+    expect(sent).toEqual([]);
+  });
+
   test('posts an announcement to the requests channel with its operation, unfurling nothing', async () => {
     const { result, sent } = await post(ready, [await fixture('lookup'), await fixture('posted')]);
     expect(result).toEqual({ ok: true, value: { thread: 'C0123456789:1795794471.929239' } });

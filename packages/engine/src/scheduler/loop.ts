@@ -24,6 +24,7 @@ import { adoptRuns } from './adopt';
 import { holdRun, type EngineLog, type HolderContext } from './holder';
 import { reap } from './reaper';
 import { purgeExpired, type ReadRetention } from './retention';
+import { summarizeDay } from './summary';
 import { openWaker, pause, wakeDue, type Waker } from './wake';
 
 /** Everything the engine of one process needs; `agents` reaches the runtimes, and a workflow with an agent step needs it; `retention` rereads the workspace's retention setting on each pass. */
@@ -62,13 +63,14 @@ export const engineIntervals = {
   drain: 2_000,
   retentionStart: 60_000,
   retention: 86_400_000,
+  daily: 600_000,
 } as const;
 
 /** How many finished runs one retention transaction deletes, and how many transactions one pass runs at most. */
 const retentionBounds = { batch: 500, maxBatches: 20 } as const;
 
 /** One background pass of the engine. */
-export type Pass = 'claim' | 'reap' | 'adopt' | 'wake' | 'outbox' | 'owed' | 'retention';
+export type Pass = 'claim' | 'reap' | 'adopt' | 'wake' | 'outbox' | 'owed' | 'retention' | 'daily';
 
 /** How long after its last success a pass counts as lagging, in milliseconds; a drain pass sends at most one batch of 20 rows, each bounded to 20 seconds. */
 const healthWindows = {
@@ -79,6 +81,7 @@ const healthWindows = {
   outbox: 600_000,
   owed: 600_000,
   retention: engineIntervals.retentionStart + engineIntervals.retention * 2,
+  daily: engineIntervals.daily * 10,
 } as const satisfies Record<Pass, number>;
 
 /** When each pass last succeeded, by this process's clock; each pass writes only its own entry. */
@@ -91,7 +94,16 @@ type LastSuccess = Record<Pass, number>;
  * @returns The lagging passes, empty when the engine is healthy.
  */
 export function laggingPasses(lastSuccess: Readonly<LastSuccess>, now: number): readonly Pass[] {
-  const passes = ['claim', 'reap', 'adopt', 'wake', 'outbox', 'owed', 'retention'] as const;
+  const passes = [
+    'claim',
+    'reap',
+    'adopt',
+    'wake',
+    'outbox',
+    'owed',
+    'retention',
+    'daily',
+  ] as const satisfies readonly Pass[];
   return passes.filter((pass) => now - lastSuccess[pass] > healthWindows[pass]);
 }
 
@@ -237,7 +249,25 @@ async function adoptAgain(
 }
 
 /**
- * Starts the engine: opens the wake listener, registers the worker, adopts or fails the runs a deploy stranded, then runs the claim loop, the reaper, the waker, both delivery drains and, from shortly after start, the daily retention pass until the signal aborts.
+ * Counts every pass as having succeeded at one time, as the engine does when it starts.
+ * @param now The time.
+ * @returns The last successes.
+ */
+function succeededAt(now: number): LastSuccess {
+  return {
+    claim: now,
+    reap: now,
+    adopt: now,
+    wake: now,
+    outbox: now,
+    owed: now,
+    retention: now,
+    daily: now,
+  };
+}
+
+/**
+ * Starts the engine: opens the wake listener, registers the worker, adopts or fails the runs a deploy stranded, then runs the claim loop, the reaper, the waker, both delivery drains, the daily summary and, from shortly after start, the daily retention pass until the signal aborts.
  * @param options The engine options; aborting `signal` stops it, and `stopped` settles once every holder let go.
  * @returns The running engine, or the database failure that kept it from starting.
  */
@@ -252,16 +282,7 @@ export async function startEngine(
     return worker;
   }
   await adoptStranded(options);
-  const now = Date.now();
-  const lastSuccess: LastSuccess = {
-    claim: now,
-    reap: now,
-    adopt: now,
-    wake: now,
-    outbox: now,
-    owed: now,
-    retention: now,
-  };
+  const lastSuccess = succeededAt(Date.now());
   const retention = { ...retentionBounds, read: options.retention, signal: options.signal };
   const passes = { ...options, lastSuccess };
   const drains = { batch: 20, maxBatches: 1, signal: options.signal };
@@ -278,6 +299,7 @@ export async function startEngine(
     ),
     every('outbox', engineIntervals.drain, passes, () => drain(options.database, outbox, drains)),
     every('owed', engineIntervals.drain, passes, () => drain(options.database, owed, drains)),
+    every('daily', engineIntervals.daily, passes, () => summarizeDay(options.database, new Date())),
     pause(engineIntervals.retentionStart, options.signal).then(async () =>
       every('retention', engineIntervals.retention, passes, () =>
         purgeExpired(options.database, retention),

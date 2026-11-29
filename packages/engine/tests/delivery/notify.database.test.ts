@@ -3,6 +3,7 @@ import {
   ok,
   problem,
   type Notifier,
+  type Notice,
   type NoticeDelivery,
   type NoticePull,
   type ProviderError,
@@ -13,6 +14,7 @@ import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { drain } from '../../src/delivery/drain';
 import {
   deliverNotice,
+  enqueueHealth,
   enqueueNotice,
   extraNotifierSubscriber,
   notifierSubscriber,
@@ -354,6 +356,33 @@ async function readyNow(): Promise<void> {
 }
 
 describe('notifier mounts after the first', () => {
+  test('get a copy of a health notice, which is queued once however often it is enqueued', async () => {
+    const health = {
+      runId: null,
+      dedupeKey: 'health:started:test-release',
+      state: 'started',
+      summary: 'EDGAR test-release started.',
+    } as const;
+    for (let times = 0; times < 2; times += 1)
+      await transaction(database(), async (open) => {
+        await enqueueHealth(open, health);
+        return ok(undefined);
+      });
+    const [first, mail] = [fakeNotifier(), fakeNotifier()];
+    await drainBoth(first.notifier, mail.notifier);
+    const notice: Notice = {
+      kind: 'health',
+      state: 'started',
+      summary: 'EDGAR test-release started.',
+    };
+    expect(first.posts.map((post) => post.notice)).toEqual([notice]);
+    expect(mail.posts.map((post) => post.notice)).toEqual([notice]);
+    expect((await lanes()).map((row) => [row.subscriber, row.dedupe_key, row.status])).toEqual([
+      ['notifier', 'health:started:test-release', 'delivered'],
+      ['notifier:mail', 'health:started:test-release', 'delivered'],
+    ]);
+  });
+
   test('get each notice once, from their own row', async () => {
     await queue([['question-1', question]]);
     const [first, mail] = [fakeNotifier(), fakeNotifier()];

@@ -1,4 +1,11 @@
-import type { Notice, NoticeCard, NoticePerson, NoticePull, QuestionUpdate } from '@edgar/core';
+import type {
+  HealthState,
+  Notice,
+  NoticeCard,
+  NoticePerson,
+  NoticePull,
+  QuestionUpdate,
+} from '@edgar/core';
 import { rendered, webLink, type Mail, type MailLink } from './html';
 
 /** What a mail says before its links: its subject and its paragraphs. */
@@ -15,6 +22,15 @@ const endings = {
   failed: 'Stopped: the run hit a problem it could not get past.',
   timed_out: 'Stopped: the run ran out of time.',
 } as const satisfies Record<Extract<QuestionUpdate, { readonly kind: 'ended' }>['outcome'], string>;
+
+const healthWords = {
+  started: 'Worker started',
+  stopped: 'Worker stopped',
+  unhealthy: 'Feed unhealthy',
+  paused: 'Feed paused',
+  budget: 'Run out of budget',
+  daily: 'Daily summary',
+} as const satisfies Record<HealthState, string>;
 
 /**
  * Names a card by its short key and title, or its title alone.
@@ -86,6 +102,8 @@ function contentOf(notice: Notice): Content {
       };
     case 'question_update':
       return { subject: 'Update on a question', paragraphs: [updateLine(notice.update)] };
+    case 'health':
+      return { subject: `EDGAR: ${healthWords[notice.state]}`, paragraphs: [notice.summary] };
     default:
       notice satisfies never;
       throw new Error('unreachable');

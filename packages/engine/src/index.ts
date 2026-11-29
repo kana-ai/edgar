@@ -71,6 +71,7 @@ export {
 export { drain, type DeliveryLease, type DrainLane, type Settlement } from './delivery/drain';
 export {
   deliverNotice,
+  enqueueHealth,
   enqueueNotice,
   extraNotifierSubscriber,
   notifierSubscriber,

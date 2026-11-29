@@ -21,6 +21,12 @@ const beta = await seedProject(database, 'beta');
 await seedRun(database, alpha, { status: 'waiting', waiting_on: 'person', wake_at: wake });
 await seedRun(database, alpha, { status: 'waiting', waiting_on: 'person', wake_at: wake });
 await seedRun(database, alpha, { status: 'waiting', waiting_on: 'signal', wake_at: wake });
+await seedRun(database, alpha, {
+  status: 'waiting',
+  waiting_on: 'signal',
+  wait_signal: 'pull.closed',
+  wake_at: wake,
+});
 await seedRun(database, beta, { status: 'waiting', waiting_on: 'person', wake_at: wake });
 await database
   .insertInto('members')
@@ -83,8 +89,8 @@ describe('account', () => {
         grants: [{ email: 'viewer@example.com', role: 'operator', project: 'alpha' }],
       }),
     ]).toEqual([
-      { email: 'admin@example.com', role: 'admin', waitingOnYou: 3 },
-      { email: 'viewer@example.com', role: 'viewer', waitingOnYou: 2 },
+      { email: 'admin@example.com', role: 'admin', waitingOnYou: 4 },
+      { email: 'viewer@example.com', role: 'viewer', waitingOnYou: 3 },
     ]);
   });
 
@@ -99,7 +105,7 @@ describe('account', () => {
         grants: [{ email: 'lone@example.com', role: 'viewer', project: 'gamma' }],
       }),
     ]).toEqual([
-      { email: 'ops@example.com', role: 'operator', waitingOnYou: 3 },
+      { email: 'ops@example.com', role: 'operator', waitingOnYou: 4 },
       { email: 'lone@example.com', role: 'viewer', waitingOnYou: 0 },
     ]);
   });
