@@ -717,6 +717,50 @@ describe('[slot_environment] in a project file', () => {
   });
 });
 
+describe('[stack] in a project file', () => {
+  const path = 'projects/qa/edgar.toml';
+
+  test('defaults a pool of 1, a stride of 1000, five minutes to turn healthy and no needs, and keeps the template', () => {
+    const text = `${project}[stack]\n[stack.environment]\nAPI_URL = "http://127.0.0.1:{port:3000}"\nNAME = "acme-{slot}"\n`;
+    expect(parseTomlFile(path, text, ProjectFile)).toMatchObject({
+      ok: true,
+      value: {
+        stack: {
+          pool: 1,
+          stride: 1000,
+          health_timeout_seconds: 300,
+          environment: { API_URL: 'http://127.0.0.1:{port:3000}', NAME: 'acme-{slot}' },
+          needs: { disk_gb: 0, memory_gb: 0 },
+        },
+      },
+    });
+  });
+
+  test('refuses another placeholder, a single quote, a reserved or lowercase name, and a pool above 16', () => {
+    const refused = [
+      '[stack.environment]\nAPI = "{host}"\n',
+      '[stack.environment]\nAPI = "it\'s"\n',
+      '[stack.environment]\nCOMPOSE_FILE = "other.yaml"\n',
+      '[stack.environment]\nEDGAR_STACK_SLOT = "1"\n',
+      '[stack.environment]\napi = "1"\n',
+      'pool = 17\n',
+    ];
+    for (const body of refused)
+      expect(parseTomlFile(path, `${project}[stack]\n${body}`, ProjectFile)).toMatchObject({
+        ok: false,
+        error: [{ code: 'error_invalid_value' }],
+      });
+  });
+
+  test('refuses a project with both [stack] and [slot_environment]', () => {
+    const both = `${project}[stack]\n[slot_environment]\nmount = "acme-stack"\n`;
+    expect(parseTomlFile(path, both, ProjectFile)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_invalid_value' }],
+    });
+  });
+});
+
 describe('routing', () => {
   test('gives a project no aliases by default and keeps the ones it lists', () => {
     const listed = `${project}[routing]\naliases = ["backend", "svc:api"]\n`;

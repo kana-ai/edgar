@@ -14,7 +14,7 @@ Sessions need Linux with systemd. Without the six session variables (see [Enviro
 | **Guard**       | Checks every tool call before it runs, over a socket that only that session can reach.                                                         |
 | **Model proxy** | A server on loopback that forwards model calls to the provider with the real key, and meters the spend.                                        |
 
-The launcher, its systemd slice and its sudoers line are in `packages/runtime/host/`. The launcher also removes a finished run's slot (`edgar-session-run remove <run-id>`), since the files an agent user wrote there belong to that user and `edgard` cannot delete them itself.
+The launcher, its systemd slice and its sudoers lines are in `packages/runtime/host/`, with the stack helper `edgar-stack-run`, which runs a project's dev stack for a run with Docker Compose on rootless Docker, as a dedicated stack user and never as root (see [`[stack]`](../reference/configuration.md#stack)). Sessions and checks never reach Docker; only `edgard` calls the helper, and the stack's services reach them on loopback. The launcher also removes a finished run's slot (`edgar-session-run remove <run-id>`), since the files an agent user wrote there belong to that user and `edgard` cannot delete them itself.
 
 ## What the sandbox enforces
 
@@ -46,7 +46,7 @@ Git runs with no system or global config. Slots are cloned with no hooks, no fsm
 
 - A session calls the proxy with its session token. The proxy checks the token, then sends the call to the provider with the real key.
 - The proxy reads `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKENS`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` from the workspace environment, and members' stored credentials when `EDGAR_SECRET_KEY` is set. It sends subscriptions (Claude subscription tokens and members' ChatGPT logins) before API keys (see [Environment: model providers](../reference/environment.md#model-providers)), holds every credential in memory and never prints one.
-- It records each request's tokens and cost against the run. It refuses a call to a model with no price, and a call once the session has reached its spend cap.
+- It records each request's tokens and cost against the run. It refuses a call to a model with no price, which `edgar doctor` checks for each model an agent names, and a call once the session has reached its spend cap.
 - When the session ends, its token is revoked.
 
 ## The guard
@@ -59,7 +59,7 @@ Every tool call goes to the guard before it runs. Claude Code reaches it through
 - Shell commands are parsed before they are judged, so a command hidden inside another is seen. Leading variable assignments are skipped, so `A=1 git push` is read as `git push`.
 - A here-document (`<<EOF`, `<<'EOF'`, `<<-EOF`) is data, and only the command line around it is judged. An unquoted one whose body runs `$( )` or backticks is refused; quote its delimiter.
 - A redirect writes a file in the slot, unless its target is a plain path under `/tmp`, which is private to the session.
-- A project's own checks are allowed as they are, with no deny rule and no reviewer: a shell command equal to the `run` of one of the project's `[[checks]]`, or to `cd <the run's checkout> && ` and that `run`, from an agent whose shell tool is allowed. Any other command is judged as usual, even one that only adds to a check's command.
+- A project's own checks are allowed as they are, with no deny rule and no reviewer: a shell command equal to the `run` of one of the project's `[[checks]]`, or to `cd <folder> && ` and that `run`, from an agent whose shell tool is allowed. The folder is the run's checkout, or, for a check with a `cwd`, that `cwd` as written, in single quotes, or under the run's checkout, such as `cd web && npm test`. So a check's own `npm ci` is never refused as an install. Any other command is judged as usual, even one that only adds to a check's command.
 - An `ask` call goes to a reviewer: a read-only call to a different model than the agent's. A clear answer allows the call. Anything else asks a person, or denies when no person is there. No built-in rule asks today.
 - A refused call tells the agent why: the deny rule that matched and its reason, the call no rule allows, or the reviewer's caution. The `tool decided` log line carries the same reason, and each denial is also written to the session's transcript in the step's journal, as a `tool.decided` event with its reason.
 - Input the guard cannot read is denied.

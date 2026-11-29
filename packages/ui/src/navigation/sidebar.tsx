@@ -4,6 +4,7 @@ import {
   ComputerIcon,
   Icon,
   type IconSvgElement,
+  Logout01Icon,
   Moon02Icon,
   Search01Icon,
   Settings01Icon,
@@ -45,6 +46,8 @@ export type SidebarProps = {
   onTheme: (theme: Theme) => void;
   /** Opens Settings from the account menu. */
   onSettings: () => void;
+  /** Signs the person out from the account menu; without it the menu has no Sign out. */
+  onSignOut?: (() => void) | undefined;
   /** Folds or unfolds the sidebar, from its control or ⌘\; without it there is neither. */
   onCollapse?: (() => void) | undefined;
   /** Folded to an icon rail; every control keeps its name and gets a tooltip. */
@@ -148,13 +151,13 @@ const SearchButton = ({
 
 type AccountProps = Pick<
   SidebarProps,
-  'accountName' | 'accountDetail' | 'theme' | 'onTheme' | 'onSettings'
+  'accountName' | 'accountDetail' | 'theme' | 'onTheme' | 'onSettings' | 'onSignOut'
 > & {
   collapsed: boolean;
 };
 
 /**
- * The account menu: who is signed in, Settings, then the appearance as a radio choice with the current one ticked. Open from the full sidebar it is exactly as wide as its trigger; from the rail it opens beside it.
+ * The account menu: who is signed in, Settings, then the appearance as a radio choice with the current one ticked, then Sign out when the app can sign the person out. Open from the full sidebar it is exactly as wide as its trigger; from the rail it opens beside it.
  * @param props The account, the chosen appearance, its handlers and whether the sidebar is a rail.
  * @returns The menu's popup.
  */
@@ -164,6 +167,7 @@ const AccountMenu = ({
   theme,
   onTheme,
   onSettings,
+  onSignOut,
   collapsed,
 }: AccountProps) => (
   <Menu.Popup
@@ -198,6 +202,12 @@ const AccountMenu = ({
         ))}
       </Menu.RadioGroup>
     </Menu.Group>
+    {onSignOut === undefined ? null : (
+      <>
+        <Menu.Separator />
+        <Menu.Item lead={Logout01Icon} title="Sign out" onClick={onSignOut} />
+      </>
+    )}
   </Menu.Popup>
 );
 
@@ -250,6 +260,7 @@ export const Sidebar = ({
   onSearch,
   onTheme,
   onSettings,
+  onSignOut,
   onCollapse,
   collapsed = false,
   className,
@@ -277,6 +288,7 @@ export const Sidebar = ({
           theme={theme}
           onTheme={onTheme}
           onSettings={onSettings}
+          onSignOut={onSignOut}
           collapsed={collapsed}
         />
       </TooltipGroup>

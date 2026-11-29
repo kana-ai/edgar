@@ -13,7 +13,7 @@ import {
   type Tables,
 } from '@edgar/database';
 import { pullSignal } from '@edgar/engine';
-import type { Expression, ExpressionBuilder, SqlBool } from 'kysely';
+import { sql, type Expression, type ExpressionBuilder, type SqlBool } from 'kysely';
 import { z } from 'zod';
 import { errors } from '../error';
 import type { Handler } from '../http/pipeline';
@@ -33,12 +33,20 @@ export interface StepBrief {
   readonly status: StepStatus;
 }
 
-/** What one run row is built from; `steps` are in their run order. */
+/** The short key and page of a run's card, as the newest run of its ticket that kept a key stored them. */
+interface CardFacts {
+  readonly key: string;
+  readonly url?: string;
+}
+
+/** What one run row is built from; `steps` are in their run order, `card` is the card another run of the ticket named, and `revision` which revision of its ticket the run is. */
 export interface RunFacts {
   readonly run: RunRecord;
   readonly project: string;
   readonly requester: string | null;
   readonly steps: readonly StepBrief[];
+  readonly card?: CardFacts;
+  readonly revision?: number;
 }
 
 /** What the run handlers read from. */
@@ -56,6 +64,9 @@ const StoredKey = z.object({ item: z.object({ key: z.string().min(1) }) });
 
 /** The part of a draft step's output that holds the pull request it opened. */
 const StoredPull = z.object({ pull: z.object({ url: WebLink }) });
+
+/** The first word of a trigger key, such as `linear` in `linear:card-1`, which names what started the run. */
+const sourcePattern = /^([a-z][a-z0-9-]{0,39}):/;
 
 /** The start of the trigger key of every run a Chat message starts; such a run answers in Chat and is never listed among the work runs. */
 export const chatTriggerPrefix = 'answer:ui:';
@@ -100,7 +111,7 @@ export function currentStep<Step extends StepBrief>(steps: readonly Step[]): Ste
 }
 
 /**
- * Builds one run list row; the ticket links to the page the feeder stored for it, when that is an https address, and is named by the card's short key when the run kept one. Stages show one-based. `version` is the run's `event_count`, which every guarded write raises, so actions compare it. The total counts the stages that have steps, since steps are written as the run reaches them. A person wait needs a question; no table holds approvals yet, so none is ever needed.
+ * Builds one run list row; the ticket links to the page the feeder stored for it, when that is an https address, and is named by the card's short key when the run kept one. A run that kept neither, such as a retry or a revision, takes them from its card. Stages show one-based. `version` is the run's `event_count`, which every guarded write raises, so actions compare it. The total counts the stages that have steps, since steps are written as the run reaches them. A person wait needs a question; no table holds approvals yet, so none is ever needed.
  * @param facts The run and what it needs of its project, requester and steps.
  * @param now The time elapsed is counted to while the run is not finished.
  * @returns The row.
@@ -110,7 +121,9 @@ export function listItem(facts: RunFacts, now: Date): RunListItem {
   const current = currentStep(facts.steps);
   const detail = run.park_reason ?? failureText(run.failure) ?? current?.name ?? '';
   const stored = StoredItem.safeParse(run.input);
-  const key = StoredKey.safeParse(run.input);
+  const own = StoredKey.safeParse(run.input);
+  const key = own.success ? own.data.item.key : facts.card?.key;
+  const url = stored.success ? stored.data.item.url : facts.card?.url;
   return {
     runId: run.id,
     version: run.event_count,
@@ -131,8 +144,11 @@ export function listItem(facts: RunFacts, now: Date): RunListItem {
     elapsedSeconds: secondsBetween(run.started_at, run.finished_at ?? now),
     createdAt: run.created_at.toISOString(),
     startedAt: run.started_at?.toISOString() ?? null,
-    ...(stored.success ? { ticketUrl: stored.data.item.url } : {}),
-    ...(key.success ? { ticketKey: key.data.item.key.slice(0, 40) } : {}),
+    finishedAt: run.finished_at?.toISOString() ?? null,
+    ...(url === undefined ? {} : { ticketUrl: url }),
+    ...(key === undefined ? {} : { ticketKey: key.slice(0, 40) }),
+    source: sourcePattern.exec(run.trigger_key)?.[1] ?? '',
+    ...(facts.revision === undefined ? {} : { revision: facts.revision }),
   };
 }
 
@@ -154,7 +170,6 @@ export function runDetail(
   return {
     ...listItem(facts, now),
     workflow: run.workflow.slice(0, 120),
-    finishedAt: run.finished_at?.toISOString() ?? null,
     failure: failureText(run.failure)?.slice(0, 2000) ?? null,
     retryOf: run.retry_of,
     question,
@@ -212,6 +227,73 @@ function parseRuns(rows: readonly { readonly id: string }[]): Result<RunRecord[]
   return ok(runs);
 }
 
+/** What the runs of a page share with the other runs of their tickets: cards by project and ticket, and revision numbers by run id. */
+interface TicketFacts {
+  readonly cards: ReadonlyMap<string, CardFacts>;
+  readonly revisions: ReadonlyMap<string, number>;
+}
+
+/**
+ * Reads what the tickets of some runs share with their other runs: the newest card key and page one of them stored, and the place of each revision among its ticket's revisions.
+ * @param reader The typed database.
+ * @param runs The runs.
+ * @returns The cards by project and ticket, and the revision numbers by run id.
+ */
+async function ticketsOf(reader: Database, runs: readonly RunRecord[]): Promise<TicketFacts> {
+  const tickets = [...new Set(runs.flatMap((run) => run.ticket ?? []))];
+  if (tickets.length === 0) return { cards: new Map(), revisions: new Map() };
+  const projects = [...new Set(runs.map((run) => run.project_id))];
+  const cards = await reader
+    .selectFrom('runs')
+    .distinctOn(['project_id', 'ticket'])
+    .select(['project_id', 'ticket'])
+    .select(sql<string>`input #>> '{item,key}'`.as('key'))
+    .select(sql<string | null>`input #>> '{item,url}'`.as('url'))
+    .where('project_id', 'in', projects)
+    .where('ticket', 'in', tickets)
+    .where(sql<boolean>`input #>> '{item,key}' <> ''`)
+    .orderBy('project_id')
+    .orderBy('ticket')
+    .orderBy('created_at', 'desc')
+    .execute();
+  const revisions = await reader
+    .selectFrom((inner) =>
+      inner
+        .selectFrom('runs')
+        .select('id')
+        .select(
+          sql<number>`(row_number() over (partition by project_id, ticket order by created_at, id))::int`.as(
+            'revision',
+          ),
+        )
+        .where('project_id', 'in', projects)
+        .where('ticket', 'in', tickets)
+        .where('trigger_key', 'like', 'revise:%')
+        .as('ordered'),
+    )
+    .select(['id', 'revision'])
+    .where(
+      'id',
+      'in',
+      runs.map((run) => run.id),
+    )
+    .execute();
+  return {
+    cards: new Map(cards.map((card) => [`${card.project_id} ${card.ticket}`, cardOf(card)])),
+    revisions: new Map(revisions.map((row) => [row.id, row.revision])),
+  };
+}
+
+/**
+ * Builds a card from the key and page a run stored, keeping the page only when it is an https address.
+ * @param card The stored key and page.
+ * @returns The card.
+ */
+function cardOf(card: { readonly key: string; readonly url: string | null }): CardFacts {
+  const url = WebLink.safeParse(card.url);
+  return url.success ? { key: card.key, url: url.data } : { key: card.key };
+}
+
 /**
  * Reads the requesters and steps of some runs and builds their facts.
  * @param database The typed database.
@@ -244,17 +326,25 @@ async function factsOf(
             .where('run_id', 'in', runIds)
             .orderBy('seq')
             .execute(),
+    tickets: await ticketsOf(reader, runs),
   }));
   if (!loaded.ok) return loaded;
   const names = new Map(loaded.value.members.map((m) => [m.id, m.display_name || m.email]));
   const steps = Map.groupBy(loaded.value.steps, (step) => step.run_id);
+  const { cards, revisions } = loaded.value.tickets;
   return ok(
-    runs.map((run) => ({
-      run,
-      project: visible.get(run.project_id) ?? '',
-      requester: run.requested_by === null ? null : (names.get(run.requested_by) ?? null),
-      steps: steps.get(run.id) ?? [],
-    })),
+    runs.map((run) => {
+      const card = cards.get(`${run.project_id} ${run.ticket}`);
+      const revision = revisions.get(run.id);
+      return {
+        run,
+        project: visible.get(run.project_id) ?? '',
+        requester: run.requested_by === null ? null : (names.get(run.requested_by) ?? null),
+        steps: steps.get(run.id) ?? [],
+        ...(card === undefined ? {} : { card }),
+        ...(revision === undefined ? {} : { revision }),
+      };
+    }),
   );
 }
 
@@ -320,7 +410,7 @@ interface ListFilter {
  * Builds the condition of one Home group.
  * @param where The where-builder.
  * @param phase The group.
- * @returns A wait on a person or on the merge of the run's pull request; claimed, running or any other wait; or pending.
+ * @returns A wait on a person or on the merge of the run's pull request; claimed, running or any other wait; pending; or succeeded, failed or cancelled.
  */
 function phaseOf(
   where: RunsWhere,
@@ -336,6 +426,8 @@ function phaseOf(
       ]);
     case 'queued':
       return where('status', '=', 'pending');
+    case 'finished':
+      return where('status', 'in', ['succeeded', 'failed', 'cancelled']);
     default:
       phase satisfies never;
       throw new Error('unreachable');
@@ -376,6 +468,9 @@ function sharedConditionsOf(where: RunsWhere, filter: ListFilter): Expression<Sq
           ]),
         ]),
     ...(input.since === undefined ? [] : [where('created_at', '>=', new Date(input.since))]),
+    ...(input.finishedSince === undefined
+      ? []
+      : [where('finished_at', '>=', new Date(input.finishedSince))]),
   ];
 }
 

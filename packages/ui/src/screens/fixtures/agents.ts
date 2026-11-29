@@ -223,9 +223,9 @@ export const REVIEWER: StandingAgent = {
   description:
     'Reads each change, checks it against the plan and the house rules, then approves it or sends it back with notes.',
   metrics: [
-    { label: 'Rounds this week', value: '41' },
+    { label: 'Rounds, last 7 days', value: '41' },
     { label: 'Approved', value: '93%', suffix: '· 63% first time' },
-    { label: 'Cost this week', value: '$104.20' },
+    { label: 'Cost, last 7 days', value: '$104.20' },
     { label: 'Per round', value: '$2.54', suffix: 'average' },
   ],
   instructions: REVIEWER_MD,
@@ -408,9 +408,9 @@ export const IMPLEMENTER_FAILING: FailingAgent = {
     text: 'all at the same step since 09:10. Runs in acme/api are fine.',
   },
   metrics: [
-    { label: 'Runs this week', value: '28' },
+    { label: 'Runs, last 7 days', value: '28' },
     { label: 'Success', value: '71%', suffix: '· 82% last week', tone: 'bad' },
-    { label: 'Cost this week', value: '$250.96' },
+    { label: 'Cost, last 7 days', value: '$250.96' },
     { label: 'Per run', value: '$8.96', suffix: 'average' },
   ],
   cause: [

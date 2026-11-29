@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { binaryMissing, commandTooLarge, failedOutcome, sandboxRefused } from './failure';
 import type { RuntimeEvent, TurnOutcome } from './types';
 
-/** A running session process: its stdout lines, its stderr, its exit code, and a kill for its whole group. */
+/** A running session process: its stdout lines, the end of its stderr, its exit code, and a kill for its whole group. */
 export interface ProcessHandle {
   readonly lines: AsyncIterable<string>;
   readonly stderr: Promise<string>;
@@ -72,6 +72,30 @@ export async function* splitLines(stream: ReadableStream<Uint8Array>): AsyncGene
   if (pending !== '') yield pending;
 }
 
+/** The most bytes of a session process's stderr kept: its end, where a CLI says why it failed. */
+export const stderrLimit = 65_536;
+
+/** What starts a kept stderr whose start was cut. */
+export const cutMark = '[the start of stderr was cut]\n';
+
+/**
+ * Reads a stream keeping only its last bytes, so a chatty or looping process cannot grow the worker's memory without bound.
+ * @param stream The stream.
+ * @returns The text of its last `stderrLimit` bytes, after `cutMark` when more came before them.
+ */
+export async function keepEnd(stream: ReadableStream<Uint8Array>): Promise<string> {
+  let kept = Buffer.alloc(0);
+  let cut = false;
+  for await (const chunk of stream) {
+    kept = Buffer.concat([kept, chunk]);
+    if (kept.length > stderrLimit) {
+      kept = kept.subarray(kept.length - stderrLimit);
+      cut = true;
+    }
+  }
+  return cut ? cutMark + kept.toString('utf8') : kept.toString('utf8');
+}
+
 /**
  * Spawns a session process with exactly the given environment, in its own process group.
  * @param runtime The runtime, for the failure.
@@ -99,7 +123,7 @@ export function spawnProcess(
   const child = spawned.value;
   return ok({
     lines: splitLines(child.stdout),
-    stderr: new Response(child.stderr).text(),
+    stderr: keepEnd(child.stderr),
     exited: child.exited,
     kill: () => {
       fromThrowing(

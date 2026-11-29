@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { Secret, type ExtensionState, type Logger } from '@edgar/core';
+import { ok, Secret, type ExtensionState, type Logger } from '@edgar/core';
 import { remind } from '../../src/channel/remind';
-import { accounts } from '../../src/notifier/people';
+import { accounts, type Accounts } from '../../src/notifier/people';
 import { answer, fixture, replay } from '../fixtures/replay';
 import { memoryState } from '../fixtures/state';
 
@@ -81,6 +81,40 @@ describe('remind', () => {
     await remind(context, accounts(context), 9 * hour, new AbortController().signal);
     expect(fake.sent).toHaveLength(0);
     expect(memory.entries.get('asks')?.value).toEqual([{ ...ask, at: 9 * hour }]);
+  });
+
+  test('looks up at most four of the people to tag at once', async () => {
+    const running = { now: 0, most: 0 };
+    const counting: Accounts = {
+      mention: async () => {
+        running.now += 1;
+        running.most = Math.max(running.most, running.now);
+        await Bun.sleep(2);
+        running.now -= 1;
+        return 'U0ADA00001';
+      },
+      own: () => Promise.resolve(ok({ userId: 'U0EDGAR001', botId: 'B0EDGAR001' })),
+    };
+    const many = Array.from({ length: 20 }, (_, index) => ({
+      name: `Person ${index}`,
+      email: `p${index}@example.com`,
+    }));
+    const memory = memoryState();
+    memory.entries.set('asks', {
+      value: [{ thread, kind: 'question', id: 'q-2', people: many, at: 0 }],
+      version: 1,
+    });
+    const fake = replay([posted]);
+    const context = {
+      options: { reminderHours: 8 },
+      environment: { SLACK_BOT_TOKEN: new Secret('xoxb-1') },
+      fetch: fake.fetch,
+      state: memory.state,
+      log: silent,
+    };
+    await remind(context, counting, 8 * hour, new AbortController().signal);
+    expect(running.most).toBe(4);
+    expect(fake.sent).toHaveLength(1);
   });
 
   test('leaves an ask alone before its hours, and keeps the claimed time when the post fails', async () => {
