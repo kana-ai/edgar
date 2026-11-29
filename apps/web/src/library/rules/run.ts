@@ -14,7 +14,7 @@ import type { LogStage, Turn } from '@edgar/ui/data-display';
 import type { TimelineStage } from '@edgar/ui/timeline';
 import { clockOf } from './format';
 import { starterOf, ticketOf } from './runs';
-import { plainTimeline, stagesOf } from './summary';
+import { plainTimeline, shownStateOf, stagesOf } from './summary';
 import { waitBlocksOf } from './wait';
 
 /** What the run page is built from; a part that did not load is undefined, and its tab is named in `failed`. */
@@ -155,7 +155,7 @@ function retryOf(stages: readonly TimelineStage[]): readonly RetryChoice[] {
 }
 
 /**
- * Says why a failed run failed, in the panel of the stage that failed, else of the last stage when the run failed outside any step.
+ * Says why a failed run failed, or why Edgar declined its card, in the panel of the stage that failed, else of the last stage when the run ended outside any failed step.
  * @param detail The run.
  * @param stages The timeline's stages.
  * @returns The step panels the run page starts with.
@@ -166,13 +166,14 @@ function stepsOf(
 ): Readonly<Record<string, StepDetail>> {
   const stage = stages.find((row) => row.state === 'failed') ?? stages.at(-1);
   if (detail.failure === null || stage === undefined) return {};
+  const declined = shownStateOf(detail) === 'declined';
   const span = stage.span;
   return {
     [stage.id]: {
-      tile: { tone: 'bad', mark: stage.number },
+      tile: { tone: declined ? 'wait' : 'bad', mark: stage.number },
       title: stage.label,
       sub: `Stage ${stage.number}`,
-      status: { state: 'failed' },
+      status: { state: declined ? 'declined' : 'failed' },
       properties:
         span === undefined
           ? []
@@ -180,7 +181,13 @@ function stepsOf(
               { label: 'Started', value: `+${formatDuration(span.start)}` },
               { label: 'Took', value: formatDuration(span.end - span.start) },
             ],
-      blocks: [{ kind: 'text', lead: 'Why it failed:', text: detail.failure }],
+      blocks: [
+        {
+          kind: 'text',
+          lead: declined ? 'Why it was declined:' : 'Why it failed:',
+          text: detail.failure,
+        },
+      ],
     },
   };
 }
@@ -529,7 +536,7 @@ export function pageOf(parts: RunParts, zone: string): RunPage {
     ticket: ticketOf(detail).label,
     ticketHref: ticketOf(detail).href,
     title: detail.title,
-    status: { state: detail.state },
+    status: { state: shownStateOf(detail) },
     meta: metaOf(detail, zone),
     metrics: metricsOf(parts),
     actions: actionsOf[detail.state],

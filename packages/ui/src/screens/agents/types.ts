@@ -1,4 +1,4 @@
-import type { Metric, RunState } from '#ui/data-display/index';
+import type { Metric, ShownState } from '#ui/data-display/index';
 import type { CodeProblem } from '#ui/field/index';
 import type { CommandLine } from '#ui/screens/config-edit/index';
 
@@ -57,7 +57,7 @@ export type Skill = { readonly name: string; readonly description: string; reado
 
 export type Round = {
   readonly key: string;
-  readonly state: RunState;
+  readonly state: ShownState;
   readonly ticket: string;
   readonly title: string;
   readonly costCents: number;
