@@ -275,6 +275,29 @@ describe('the ask port', () => {
     ]);
   });
 
+  test('records the answer Edgar recommends beside the question', async () => {
+    const run = await runOf('advised');
+    const question = {
+      waitStep: 'hold',
+      prompt: 'I found a risk. Should I open the pull request anyway, or stop?',
+      options: [
+        { optionId: 'ship', label: 'Ship as it is' },
+        { optionId: 'stop', label: 'Stop' },
+      ],
+      recommendation: 'stop',
+    };
+    await transaction(fresh.database, async (open) => {
+      await askOf()({ runId: run, step: 'vetted', transaction: open }, question);
+      return ok(undefined);
+    });
+    const rows = await fresh.database
+      .selectFrom('questions')
+      .select(['wait_step', 'recommendation'])
+      .where('run_id', '=', run)
+      .execute();
+    expect(rows).toEqual([{ wait_step: 'hold', recommendation: 'stop' }]);
+  });
+
   test('records nothing when the step rolls back', async () => {
     const run = await runOf('rolled');
     const question = { waitStep: 'blocked', prompt: 'Try again?', options: [] };

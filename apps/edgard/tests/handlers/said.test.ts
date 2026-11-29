@@ -123,6 +123,26 @@ describe('summaryOf', () => {
     });
   });
 
+  test('bounce also shows the problems it found itself and its risk of the change as it ships', () => {
+    const verdicts = {
+      upheld: [],
+      dropped: [{ id: 'F1', reason: 'Go sets no idle limit here.' }],
+      own: [{ id: 'B1', path: 'sidecar/server.go', summary: 'The timeout is never reset.' }],
+      risk: 'medium',
+      riskReason: 'A slow client may now be cut off early.',
+    };
+    expect(summaryOf(agent('bounce', verdicts))).toEqual({
+      lines: [
+        'Upheld 0, dropped 1, found 1 itself.',
+        'Risk: medium. A slow client may now be cut off early.',
+      ],
+      items: [
+        { text: 'F1 dropped: Go sets no idle limit here.', tone: 'muted' },
+        { text: 'B1 found in sidecar/server.go: The timeout is never reset.', tone: 'bad' },
+      ],
+    });
+  });
+
   test('vet gives its verdict, its risk and what no check proved', () => {
     const vetting = {
       untested: [{ what: 'A real slow client', why: 'No network test.' }],
@@ -138,6 +158,24 @@ describe('summaryOf', () => {
       ],
       items: [{ text: 'A real slow client: No network test.' }],
     });
+  });
+
+  test('vet that holds gives the question it asks a person and the answer it recommends, beside what the diff does', () => {
+    const vetting = {
+      untested: [],
+      risk: 'high',
+      riskReason: 'The retry writes payments twice.',
+      verdict: 'hold',
+      changed: 'Retries the charge after a timeout.',
+      question: 'Is a second charge after a timeout acceptable?',
+      recommendation: 'stop',
+    };
+    expect(summaryOf(agent('vet', vetting))?.lines).toEqual([
+      'Held it for a person to release.',
+      'Risk: high. The retry writes payments twice.',
+      'Asks a person: Is a second charge after a timeout acceptable?',
+      'Recommends: stop.',
+    ]);
   });
 
   test('verify and checked list each check, or say the project lists none, or give the refusal', () => {
