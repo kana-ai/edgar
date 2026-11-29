@@ -381,6 +381,9 @@ describe('startDaemonEngine', () => {
     const check = started.value.check();
     await started.value.stop();
     rmSync(root, { recursive: true, force: true });
+    const warned = lines.find((line) => line.includes('"message":"feeders not polled"'));
+    expect(warned).toContain('"level":"warn"');
+    expect(warned).toContain('"feeders":["fed/cards: card.to-pr","unseeded/cards: card.to-pr"]');
     const feeds = await current()
       .database.selectFrom('feeds')
       .select(['name', 'extension'])

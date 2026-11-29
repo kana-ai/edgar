@@ -305,6 +305,24 @@ async function projectFeeders(
 }
 
 /**
+ * Lists the feeders a worker leaves unpolled because it does not run their workflow, such as card.to-pr on a worker without agent sessions; their items never start a run on it.
+ * @param projects The workspace's projects.
+ * @param workflows The names of the workflows this worker runs.
+ * @returns Each such feeder as `<project>/<feeder>: <workflow>`.
+ */
+export function unservedFeeders(
+  projects: readonly Project[],
+  workflows: readonly string[],
+): readonly string[] {
+  const served = new Set(workflows);
+  return projects.flatMap((project) =>
+    project.file.feeders
+      .filter((feeder) => !served.has(feeder.workflow))
+      .map((feeder) => `${project.file.project.name}/${feeder.name}: ${feeder.workflow}`),
+  );
+}
+
+/**
  * Makes the projects and then the feeds match the workspace at worker start; a project whose row could not be made is logged and skipped.
  * @param database The worker's database.
  * @param projects The workspace's projects.
