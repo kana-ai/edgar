@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
 import { ok, type CallFailure, type Result } from '@edgar/core';
 import { transaction } from '@edgar/database';
-import { defaultRetryPolicy } from '../../src/budget/budget';
+import { deliveryRetryPolicy } from '../../src/budget/budget';
 import { drain } from '../../src/delivery/drain';
 import {
   owe,
@@ -273,10 +273,10 @@ describe('owed writes', () => {
     const target = `issue-${crypto.randomUUID()}`;
     await oweSlot(target, 'done');
     const lost = recorder(target, { find: 'absent', write: lostAnswer });
-    for (let attempt = 0; attempt < defaultRetryPolicy.attempts; attempt += 1)
+    for (let attempt = 0; attempt < deliveryRetryPolicy.attempts; attempt += 1)
       await drainNow(target, lost.system);
     const writes = lost.calls.filter((call) => call.startsWith('write'));
-    expect(writes).toHaveLength(defaultRetryPolicy.attempts);
+    expect(writes).toHaveLength(deliveryRetryPolicy.attempts);
     expect(await slotOf(target)).toEqual({ status: 'failed', version: 1, delivered_version: 0 });
   });
 
@@ -362,14 +362,16 @@ describe('owed writes', () => {
     };
     const missing: Result<void, CallFailure> = { ok: false, error: notFound };
     const refusing = recorder(target, { find: 'absent', write: missing });
-    for (let attempt = 0; attempt < defaultRetryPolicy.attempts; attempt += 1)
+    for (let attempt = 0; attempt < deliveryRetryPolicy.attempts; attempt += 1)
       await drainNow(target, refusing.system);
     const row = await database()
       .selectFrom('owed_writes')
       .select(['status', 'last_failure'])
       .where('target', '=', target)
       .executeTakeFirstOrThrow();
-    expect(refusing.calls.filter((call) => call.startsWith('write'))).toHaveLength(3);
+    expect(refusing.calls.filter((call) => call.startsWith('write'))).toHaveLength(
+      deliveryRetryPolicy.attempts,
+    );
     expect(row).toEqual({
       status: 'failed',
       last_failure: {

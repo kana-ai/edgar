@@ -8,6 +8,7 @@ No release has been published yet. This is what exists in the code today.
 
 ### Fixed
 
+- Notices and card write-backs no longer give up after three tries over about half a minute, the same as a step's own retries. They now have their own retries: ten attempts, backing off from 5 seconds up to 10 minutes, so a short outage of Slack or the tracker no longer loses them. A notice queued before this change keeps the three attempts it was queued with.
 - The implementer now says what of the plan it left undone, and that work goes back to it instead of shipping half done; the same list twice parks on a person. Its commit message becomes the commit's message, and its notes go into the pull request.
 - A card closed upstream, such as a Linear card a person cancels, now cancels its unfinished runs and the retries of them, with the reason in the run's journal, instead of leaving them to work on. A run that already opened a pull request is left alone, so a card closed by the merge of that pull request does not stop the run waiting for its release.
 - Triage can no longer close a card as already done on a commit that is not on the project's default branch, or that is in another repository: Edgar compares each commit a decline cites with the default branch first, and works the card when one does not hold, saying why on the plan.
