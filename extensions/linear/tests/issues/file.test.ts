@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { Secret } from '@edgar/core';
+import { Secret, upstreamId } from '@edgar/core';
 import { recordId } from '../../src/issues/find';
 import { linearTracker } from '../../src/issues/write';
 import { answer, replay } from '../fixtures/replay';
@@ -14,13 +14,19 @@ const filedCard = { identifier: 'ENG-7', url: 'https://linear.app/example/issue/
  * Builds Linear's answer to the filing read.
  * @param teams The team ids the key names.
  * @param issues The cards already filed under the derived id.
+ * @param labels The team's labels of the card's names.
  * @returns The response.
  */
-function filing(teams: readonly string[], issues: readonly (typeof filedCard)[]): Response {
+function filing(
+  teams: readonly string[],
+  issues: readonly (typeof filedCard)[],
+  labels: readonly { readonly id: string; readonly name: string }[] = [],
+): Response {
   return answer(200, {
     data: {
       viewer: { id: 'user-edgar' },
-      teams: { nodes: teams.map((id) => ({ id })) },
+      teams: { nodes: teams.map((id) => ({ id, labels: { nodes: labels } })) },
+      issueLabels: { nodes: [] },
       issues: { nodes: issues },
     },
   });
@@ -79,5 +85,107 @@ describe('linearTracker.file', () => {
     const result = await none.tracker.file?.(ask, signal);
     expect(result?.ok === false ? result.error.code : undefined).toBe('error_linear_team_unknown');
     expect(none.sent).toHaveLength(1);
+  });
+
+  test('files a card unassigned when asked, with its labels, creating one the team lacks', async () => {
+    const label = answer(200, {
+      data: { issueLabelCreate: { success: true, issueLabel: { id: 'label-9' } } },
+    });
+    const created = answer(200, { data: { issueCreate: { success: true, issue: filedCard } } });
+    const known = [{ id: 'label-1', name: 'incident' }];
+    const { tracker, sent } = trackerWith([filing(['team-eng'], [], known), label, created]);
+    const incident = { ...ask, labels: ['incident', 'api'], assign: false };
+    expect(await tracker.file?.(incident, signal)).toEqual({
+      ok: true,
+      value: { key: 'ENG-7', url: filedCard.url },
+    });
+    expect(sent[0]?.body).toMatchObject({ variables: { names: ['incident', 'api'] } });
+    expect(sent[1]?.body).toMatchObject({
+      variables: { input: { teamId: 'team-eng', name: 'api' } },
+    });
+    const input = sent[2]?.body;
+    expect(input).toMatchObject({ variables: { input: { labelIds: ['label-1', 'label-9'] } } });
+    expect(JSON.stringify(input)).not.toContain('assigneeId');
+  });
+
+  test('never retries a create whose answer was lost, so the next send finds it first', async () => {
+    const { tracker } = trackerWith([filing(['team-eng'], []), answer(504, null)]);
+    expect(await tracker.file?.(ask, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_linear_unavailable', retry: 'permanent' },
+    });
+  });
+});
+
+const issue = {
+  id: '9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f',
+  url: 'https://linear.app/acme/issue/ENG-12/database-timeouts',
+};
+
+const listedCard = { id: upstreamId.parse(issue.id), url: issue.url };
+
+describe('linearTracker.incidents', () => {
+  test('lists one page of the open cards that wear the label, in the team asked for, with the next cursor', async () => {
+    const page = answer(200, {
+      data: {
+        issues: {
+          nodes: [
+            { ...issue, title: 'Database timeouts', description: 'Seen 3 times.' },
+            {
+              id: 'b2',
+              url: 'https://linear.app/acme/issue/ENG-13',
+              title: 'Disk full',
+              description: null,
+            },
+          ],
+          pageInfo: { hasNextPage: true, endCursor: 'cursor-2' },
+        },
+      },
+    });
+    const { tracker, sent } = trackerWith([page]);
+    if (tracker.incidents === undefined) throw new Error('the Linear tracker lists no cards');
+    const listed = await tracker.incidents(
+      { label: 'incident', team: 'ENG', cursor: null, limit: 500 },
+      signal,
+    );
+    expect(listed).toEqual({
+      ok: true,
+      value: {
+        cards: [
+          { ...listedCard, title: 'Database timeouts', body: 'Seen 3 times.' },
+          {
+            id: upstreamId.parse('b2'),
+            url: 'https://linear.app/acme/issue/ENG-13',
+            title: 'Disk full',
+            body: '',
+          },
+        ],
+        next: 'cursor-2',
+      },
+    });
+    expect(sent[0]?.body).toMatchObject({
+      variables: {
+        first: 50,
+        after: null,
+        filter: {
+          labels: { name: { eq: 'incident' } },
+          state: { type: { nin: ['completed', 'canceled'] } },
+          team: { key: { eq: 'ENG' } },
+        },
+      },
+    });
+  });
+
+  test('ends on the last page', async () => {
+    const page = answer(200, {
+      data: { issues: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } },
+    });
+    const { tracker } = trackerWith([page]);
+    if (tracker.incidents === undefined) throw new Error('the Linear tracker lists no cards');
+    const listed = await tracker.incidents(
+      { label: 'incident', cursor: 'cursor-2', limit: 10 },
+      signal,
+    );
+    expect(listed).toEqual({ ok: true, value: { cards: [], next: null } });
   });
 });

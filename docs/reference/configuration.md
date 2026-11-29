@@ -375,6 +375,29 @@ Optional. Gates a person must clear before EDGAR acts on this project. They only
 add = ["open_pr"]
 ```
 
+### [[investigate]]
+
+Each entry reads the last whole window of a log source and files what the `investigator` agent finds on a tracker. Log text is untrusted.
+
+```toml
+[[investigate]]
+source = "logs"
+tracker = "cards"
+every_minutes = 15
+```
+
+| Key             | Value                   | What it does                                                             |
+| --------------- | ----------------------- | ------------------------------------------------------------------------ |
+| `source`        | mount id                | The mount whose logs slot is read. Each entry needs its own source.      |
+| `tracker`       | mount id                | The tracker the findings go to.                                          |
+| `every_minutes` | whole number, 5 to 1440 | How long each window is. Every worker lines the windows up the same way. |
+
+A worker with agent sessions checks the entries every minute and starts one `window.investigate` run for each window that ended, once, whatever the number of workers. A window missed while no worker ran is skipped.
+
+Before it asks the agent, a run reads the open cards on the tracker that wear the `incident` label. A finding of an incident that is still open becomes a comment on that card. Any other finding becomes a new card, which wears the `incident` label and names the incident in a hidden marker, so the next window finds it. A card is filed once and assigned to nobody: a retry finds the card the first try filed. The log lines a finding rests on go on its card or comment only when the project's first repository sets `private = true`; otherwise the card shows the finding, how often it was seen and the window, and never a log line. On Linear the card goes to the mount's first team.
+
+The tracker must be able to file cards and list them by label, as the `linear` tracker can. An entry whose tracker cannot never starts a run: a worker says so once at start, with an `investigate entries not filed` warning that names the entry.
+
 ### [releases]
 
 Optional. Without it, a `card.to-pr` run ends when its pull request is merged. With it, the run waits after the merge until the fix runs where the project deploys, then tells the card.
