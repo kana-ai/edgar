@@ -663,6 +663,34 @@ describe('routing', () => {
   });
 });
 
+describe('stages in a project file', () => {
+  test('keep the timeout a stage names, 240 minutes for a stage that names none, and no stage unless named', () => {
+    const text = `${project}[stages.implement]\ntimeout_minutes = 90\n[stages.review]\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { stages: { implement: { timeout_minutes: 90 }, review: { timeout_minutes: 240 } } },
+    });
+    expect(parseTomlFile('projects/qa/edgar.toml', project, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { stages: {} },
+    });
+  });
+
+  test.each([
+    '[stages.implement]\ntimeout_minutes = 0\n',
+    '[stages.implement]\ntimeout_minutes = 241\n',
+    '[stages.implement]\ntimeout_minutes = 1.5\n',
+    '[stages.implement]\nminutes = 30\n',
+    '[stages.Implement]\ntimeout_minutes = 30\n',
+  ])('refuse the stage %p', (stage) => {
+    expect(
+      parseTomlFile('projects/qa/edgar.toml', `${project}${stage}`, ProjectFile),
+    ).toMatchObject({
+      ok: false,
+    });
+  });
+});
+
 describe('protected paths in a project file', () => {
   const path = 'projects/qa/edgar.toml';
 

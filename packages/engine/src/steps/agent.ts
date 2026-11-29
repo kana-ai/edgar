@@ -67,10 +67,11 @@ export const BudgetAnswer = z.discriminatedUnion('decision', [
   z.strictObject({ decision: z.literal('stop') }),
 ]);
 
-/** What an agent step asks the host to open: one runtime session of an agent, its run's remaining budget as the hard cap; `resume` continues the session a crash, a budget stop or a retry left open. */
+/** What an agent step asks the host to open: one runtime session of an agent, its run's remaining budget as the hard cap; `step` is the step's name, which the project's `[stages]` may give a timeout; `resume` continues the session a crash, a budget stop or a retry left open. */
 export interface AgentRequest {
   readonly runId: RunId;
   readonly stepId: StepId;
+  readonly step: string;
   readonly sessionId: SessionId;
   readonly agent: string;
   readonly capMicroUsd: MicroUsd;
@@ -602,6 +603,7 @@ function sessionRequest(
   return {
     runId: fence.runId,
     stepId: step.row.id,
+    step: step.definition.name,
     sessionId: id,
     agent: step.definition.agent,
     capMicroUsd: step.remaining,
