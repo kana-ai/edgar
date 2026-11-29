@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { Secret, type Fetcher } from '@edgar/core';
-import { githubReader } from '../../src/client/github';
+import { generateKeyPairSync } from 'node:crypto';
+import { githubCredential, githubReader } from '../../src/client/github';
 
 const signal = new AbortController().signal;
 const now = Date.parse('2026-11-28T10:00:00Z');
@@ -18,11 +19,12 @@ async function read(answer: Response | Error) {
     if (answer instanceof Error) throw answer;
     return answer;
   };
-  const reader = githubReader({
+  const credential = githubCredential(
+    { GITHUB_TOKEN: new Secret('test-token-never-logged') },
     fetch,
-    token: new Secret('test-token-never-logged'),
-    now: () => now,
-  });
+  );
+  if (credential === undefined) throw new Error('no credential');
+  const reader = githubReader({ fetch, credential, now: () => now });
   const query = new URLSearchParams({ q: 'is:pr', per_page: '100' });
   const result = await reader.get(call, '/search/issues', query, signal);
   return { result, sent };
@@ -80,5 +82,70 @@ describe('githubReader', () => {
     const { result } = await read(answer);
     expect(result).toMatchObject({ ok: false, error: { code, retry, provider: 'github' } });
     expect(JSON.stringify(result)).not.toContain('test-token-never-logged');
+  });
+});
+
+describe('githubCredential', () => {
+  const pair = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  });
+  const app = {
+    GITHUB_APP_ID: '123456',
+    GITHUB_APP_INSTALLATION_ID: '42',
+    GITHUB_APP_PRIVATE_KEY: new Secret(pair.privateKey),
+  };
+
+  /**
+   * Builds a fake GitHub that issues an installation token, or refuses it, and answers every read.
+   * @param issued The answer to the installation token request.
+   * @returns The fetcher and each call's method, path and authorization.
+   */
+  function forge(issued: () => Response) {
+    const sent: string[] = [];
+    const fetch: Fetcher = async (url, init) => {
+      const authorization = new Headers(init.headers).get('authorization') ?? '';
+      const scheme = authorization.startsWith('Bearer ey') ? 'jwt' : authorization;
+      sent.push(`${init.method ?? 'GET'} ${new URL(url).pathname} ${scheme}`);
+      return url.endsWith('/access_tokens')
+        ? issued()
+        : Response.json({ total_count: 0, items: [] });
+    };
+    return { fetch, sent };
+  }
+
+  test('signs in as the GitHub App with its three variables, and reads with its installation token', async () => {
+    const fake = forge(() =>
+      Response.json(
+        { token: 'ghs_installation', expires_at: '2099-01-01T00:00:00Z' },
+        { status: 201 },
+      ),
+    );
+    const credential = githubCredential(app, fake.fetch);
+    if (credential === undefined) throw new Error('no credential');
+    const reader = githubReader({ fetch: fake.fetch, credential, now: () => now });
+    const query = new URLSearchParams({ q: 'is:pr' });
+    expect((await reader.get(call, '/search/issues', query, signal)).ok).toBe(true);
+    expect((await reader.get(call, '/search/issues', query, signal)).ok).toBe(true);
+    expect(fake.sent).toEqual([
+      'POST /app/installations/42/access_tokens jwt',
+      'GET /search/issues Bearer ghs_installation',
+      'GET /search/issues Bearer ghs_installation',
+    ]);
+  });
+
+  test('reads nothing when GitHub refuses the installation token, and signs in no way without variables', async () => {
+    const fake = forge(() => Response.json({ message: 'Bad credentials' }, { status: 401 }));
+    const credential = githubCredential(app, fake.fetch);
+    if (credential === undefined) throw new Error('no credential');
+    const reader = githubReader({ fetch: fake.fetch, credential, now: () => now });
+    const result = await reader.get(call, '/search/issues', new URLSearchParams(), signal);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_app_refused', retry: 'permanent' },
+    });
+    expect(fake.sent).toEqual(['POST /app/installations/42/access_tokens jwt']);
+    expect(githubCredential({}, fake.fetch)).toBeUndefined();
   });
 });

@@ -9,6 +9,7 @@ import {
   type Retry,
   type Secret,
 } from '@edgar/core';
+import { appCredential, fixedCredential, type GithubCredential } from '@edgar/extension-github';
 import { errors } from '../error';
 import { type Call, type Failed, type Vendor } from './mapping';
 import { transport, type Answer } from './rest';
@@ -23,11 +24,37 @@ export interface GithubReader {
   ) => Promise<Result<Answer, ProviderError>>;
 }
 
-/** What a GitHub reader is built from: the guarded fetcher, a token and the clock. */
+/** What a GitHub reader is built from: the guarded fetcher, the credential it signs in with and the clock. */
 export interface GithubContext {
   readonly fetch: Fetcher;
-  readonly token: Secret;
+  readonly credential: GithubCredential;
   readonly now: () => number;
+}
+
+/** The GitHub sign-in variables of a vanta mount, as parsed: a token, or the GitHub App's three. */
+export interface GithubSignIn {
+  readonly GITHUB_TOKEN?: Secret | undefined;
+  readonly GITHUB_APP_ID?: string | undefined;
+  readonly GITHUB_APP_INSTALLATION_ID?: string | undefined;
+  readonly GITHUB_APP_PRIVATE_KEY?: Secret | undefined;
+}
+
+/**
+ * Builds the credential a vanta mount's GitHub variables name: the GitHub App, through the github extension's own installation tokens, when its three are set, otherwise the token.
+ * @param variables The parsed variables, which never set both.
+ * @param fetch The guarded fetcher the installation token is asked for through.
+ * @returns The credential, or undefined when the mount signs in to GitHub no way.
+ */
+export function githubCredential(
+  variables: GithubSignIn,
+  fetch: Fetcher,
+): GithubCredential | undefined {
+  const appId = variables.GITHUB_APP_ID;
+  const installationId = variables.GITHUB_APP_INSTALLATION_ID;
+  const privateKey = variables.GITHUB_APP_PRIVATE_KEY;
+  if (appId !== undefined && installationId !== undefined && privateKey !== undefined)
+    return appCredential({ appId, installationId, privateKey }, fetch, Date.now);
+  return variables.GITHUB_TOKEN === undefined ? undefined : fixedCredential(variables.GITHUB_TOKEN);
 }
 
 type GithubCode =
@@ -135,27 +162,30 @@ export const githubVendor: Vendor = {
 };
 
 /**
- * Builds the GitHub reader of one mount: one transport that holds calls while a rate limit lasts, and the token in each call's header only.
- * @param context The fetcher, the token and the clock.
+ * Builds the GitHub reader of one mount: one transport that holds calls while a rate limit lasts, and the credential's current token in each call's header only; a token the credential cannot give is returned as its failure, and nothing is read.
+ * @param context The fetcher, the credential and the clock.
  * @returns The reader.
  */
 export function githubReader(context: GithubContext): GithubReader {
   const http = transport(context.fetch, context.now, githubVendor);
   return {
-    get: (call, path, query, signal) =>
-      http.send(
+    get: async (call, path, query, signal) => {
+      const token = await context.credential.current();
+      if (!token.ok) return token;
+      return http.send(
         {
           ...call,
           url: `https://api.github.com${path}?${query.toString()}`,
           method: 'GET',
           headers: {
             accept: 'application/vnd.github+json',
-            authorization: `Bearer ${context.token.reveal()}`,
+            authorization: `Bearer ${token.value.reveal()}`,
             'x-github-api-version': '2022-11-28',
             'user-agent': 'edgar-vanta',
           },
         },
         signal,
-      ),
+      );
+    },
   };
 }

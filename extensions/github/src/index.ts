@@ -6,7 +6,14 @@ import { githubFeeder, maximumRepositories, repositoryPattern } from './feeder/p
 import { githubForge } from './forge/port';
 import { githubTracker } from './tracker/write';
 
-export { gitCredential } from './client/token';
+export { type GithubCredential } from './client/rest';
+export {
+  appCredential,
+  fixedCredential,
+  gitCredential,
+  githubAppVariables,
+  type GithubApp,
+} from './client/token';
 export { alertsFeeder } from './feeder/alerts';
 export { githubFeeder, type GithubFeedContext } from './feeder/poll';
 export { pullRequestState, type GithubPullContext } from './feeder/pulls';
