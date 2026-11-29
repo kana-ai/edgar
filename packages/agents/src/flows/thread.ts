@@ -3,7 +3,7 @@ import type { LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import type { CardPorts } from './ports';
 
-/** A comment Edgar was asked about, as the comment intake hands it (D117): its id, its author, its text already fenced as untrusted, the question or run it is about, where it was written, and the thread it sits in. A chat message from the web app comes as source ui, with the id ui:<message id> and its in-app thread as the item, and carries the facts Edgar's records held when it was sent, the thread so far, and whether it is a workspace question, about no run and naming no project; a comment and a run stored before these carry none. */
+/** A comment Edgar was asked about, as the comment intake hands it (D117): its id, its author, its text already fenced as untrusted, the question or run it is about, where it was written, and the thread it sits in. A chat message from the web app comes as source ui, with the id ui:<message id> and its in-app thread as the item, and carries the facts Edgar's records held when it was sent, the thread so far, and whether it is a workspace question, about no run and naming no project; a comment and a run stored before these carry none. A revise run's item also carries the revised card's short key, when its run kept one. */
 export const ThreadInput = z.strictObject({
   trust: z.enum(['team', 'outside']),
   commentId: z.string().min(1).max(290),
@@ -12,7 +12,12 @@ export const ThreadInput = z.strictObject({
   questionId: z.string().optional(),
   runId: z.string().optional(),
   source: z.enum(['card', 'pull', 'ui']),
-  item: z.strictObject({ mount: z.string().min(1), upstreamId, url: z.string() }),
+  item: z.strictObject({
+    mount: z.string().min(1),
+    upstreamId,
+    url: z.string(),
+    key: z.string().optional(),
+  }),
   parentId: z.string().optional(),
   facts: z.string().max(10_000).optional(),
   history: z.string().max(10_000).optional(),

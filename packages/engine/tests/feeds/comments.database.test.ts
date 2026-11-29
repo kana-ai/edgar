@@ -9,7 +9,7 @@ import {
   type ProjectId,
   type RunId,
 } from '@edgar/core';
-import { transaction } from '@edgar/database';
+import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { pollFeed, type PollOptions } from '../../src/feeds/poll';
@@ -222,6 +222,21 @@ describe('comments', () => {
     expect(keysOf(runs[0]?.input)).toEqual(threadKeys);
     expect(JSON.stringify(runs[0]?.input)).toContain('<<<data-');
     expect(signals).toEqual([]);
+  });
+
+  test("carries the revised run's card key into the revise run, so the run list names the card", async () => {
+    const project = await oneFeed();
+    const parent = await readyRun(project);
+    await database()
+      .updateTable('runs')
+      .set({ input: jsonb({ item: { key: 'CARD-1' } }) })
+      .where('id', '=', parent)
+      .execute();
+    expect(await poll(project, [comment('c40')])).toBe(1);
+    const { runs } = await startedFor(project);
+    expect(runs[0]?.input).toMatchObject({
+      item: { mount: 'cards', upstreamId: 'acme/app#7', url: pullUrl, key: 'CARD-1' },
+    });
   });
 
   test('starts one revise run for the review comments a poll sees on one pull request, keyed on the newest', async () => {

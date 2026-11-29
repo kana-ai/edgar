@@ -46,11 +46,12 @@ export interface CommentOptions {
 /** What an assignee write asks a tracker for: the card assigned to Edgar's own account. */
 const adoptDesired = 'self';
 
-/** A run a comment may revise: ready to merge or parked after its draft, with the pull request it opened. */
+/** A run a comment may revise: ready to merge or parked after its draft, with the pull request it opened, and its card's short key when its feeder gave one. */
 interface Revisable {
   readonly id: string;
   readonly title: string;
   readonly ticket: string | null;
+  readonly key: string | null;
 }
 
 const nul = String.fromCodePoint(0);
@@ -132,6 +133,7 @@ async function revisableRun(
     .selectFrom('runs')
     .innerJoin('steps', 'steps.run_id', 'runs.id')
     .select(['runs.id', 'runs.title', 'runs.ticket'])
+    .select(sql<string | null>`runs.input->'item'->>'key'`.as('key'))
     .where('runs.project_id', '=', feed.project_id)
     .$if(triggered.length > 0, (query) => query.where('runs.workflow', 'not in', triggered))
     .where(pull, 'is not', null)
@@ -358,7 +360,7 @@ interface Revision {
 }
 
 /**
- * The revise run a page's comments on one run start: one run keyed on the newest comment's id, whose text lists every comment of the page in order.
+ * The revise run a page's comments on one run start: one run keyed on the newest comment's id, whose text lists every comment of the page in order, and whose item keeps the revised run's card key, so the run list names the card.
  * @param workflow The revise workflow.
  * @param revision The run revised, its project's feed and its comments.
  * @param options The release, budget and deadline.
@@ -375,6 +377,8 @@ function reviseRun(
   );
   const newest = ordered.at(-1);
   if (newest === undefined) return undefined;
+  const thread = threadInput(feed, newest, 'team', { runId: revision.parent.id });
+  const { key } = revision.parent;
   return {
     ...baseRun(feed, options),
     workflow,
@@ -383,7 +387,8 @@ function reviseRun(
     ticket: revision.parent.ticket,
     settings: { mode: 'feeder_team', feed: feed.name, tracker: feed.settings.tracker },
     input: {
-      ...threadInput(feed, newest, 'team', { runId: revision.parent.id }),
+      ...thread,
+      item: key === null ? thread.item : { ...thread.item, key },
       body: ordered.map(fenced).join('\n\n'),
     },
   };
