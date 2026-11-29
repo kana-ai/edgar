@@ -7,6 +7,7 @@ import {
   type CallFailure,
   type Problem,
   type Result,
+  type Slot,
 } from '@edgar/core';
 import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import { z } from 'zod';
@@ -185,6 +186,16 @@ export async function seen(
 }
 
 /**
+ * Names the card comment a run owes for an event: one per run, as a question's is, so a later run on the same card writes comments of its own and never takes over an earlier run's.
+ * @param event The event, such as `opened`.
+ * @param run The run.
+ * @returns The comment's slot.
+ */
+export function commentSlot(event: string, run: string): Slot {
+  return `comment:${event}:${run}`;
+}
+
+/**
  * Owes one comment on the card for an event; the event names the slot and the write's operation, so a replay posts it once.
  * @param ports The ports.
  * @param context The step's context, whose transaction the write joins.
@@ -203,7 +214,7 @@ export async function comment(
   await ports.owe(context, {
     operationId: operationId(`${context.runId}:comment:${event}`, 0),
     target: state.input.item.upstreamId,
-    slot: `comment:${event}`,
+    slot: commentSlot(event, context.runId),
     desired: text,
     queuedAt: ports.now(),
   });
@@ -268,7 +279,7 @@ export async function planned(
     const write = {
       operationId: operation,
       target: state.input.item.upstreamId,
-      slot: 'comment:answer',
+      slot: commentSlot('answer', context.runId),
       desired: plan.summary,
       queuedAt: ports.now(),
     } as const;
