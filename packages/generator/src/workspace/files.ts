@@ -11,7 +11,7 @@ import type { Preset, PresetExtension, PresetProject } from '../presets/definiti
 type TomlTable = { readonly [key: string]: string | number | undefined };
 
 /** One TOML value `edgar init` writes: a number, a text, a list of texts, or an inline table of texts and numbers. */
-type TomlValue = string | number | readonly string[] | TomlTable;
+type TomlValue = string | number | boolean | readonly string[] | TomlTable;
 
 /** One file `edgar init` writes: its path under the workspace and its text; a private file holds secrets, so it is written with mode 0600 and never over an existing file, even with force. */
 export interface GeneratedFile {
@@ -104,7 +104,7 @@ function isList(value: readonly string[] | TomlTable): value is readonly string[
  * @returns The TOML text.
  */
 function valueOf(value: TomlValue): string {
-  if (typeof value === 'number') return String(value);
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   if (typeof value === 'string') return toml(value);
   if (isList(value)) return `[${value.map(toml).join(', ')}]`;
   const keys = Object.entries(value).flatMap(([key, field]) =>

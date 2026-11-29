@@ -8,6 +8,7 @@ No release has been published yet. This is what exists in the code today.
 
 ### Fixed
 
+- A project check can now say `required = false` to be advisory, so its failure is shown on the run and in the pull request without stopping the change; `timeout_seconds` (default 3600, at most 7200) for how long it may run; `paths`, globs that limit it to changes touching them; and `cwd`, the repository folder it runs in. Before, every check blocked, ran for up to an hour, ran on every change, and ran from the repository root, so a monorepo had to wrap each check in a script.
 - The run page's checks now show how long each check ran, instead of 0 seconds for every check. A failed check that fails the same way on the base commit is listed with a line saying so. Before, the checks of a run with such a check could not be read at all: the route refused the stored result and the page showed an error.
 - When a member answers one of Edgar's questions, from Slack, the web app or a comment on the card, the run's Slack thread now says "Answered by <name>. Picking it back up." once, as earlier versions did. Before, the thread showed nothing after the answer, so others in the channel could not tell the question was taken care of.
 - A check that calls a script from the workspace scripts folder no longer makes Edgar try to install a tool of that name before the run, which logged a "tool not installed" warning for every such check.

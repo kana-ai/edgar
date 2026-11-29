@@ -64,6 +64,23 @@ describe('checksOf', () => {
     ]);
   });
 
+  test('says a failed check is advisory when the project marks it not required', () => {
+    const output = VerifyOutput.parse({
+      verify: {
+        verdict: 'passed',
+        checks: [{ name: 'lint', verdict: 'failed', exitCode: 1, advisory: true, seconds: 2 }],
+      },
+    });
+    expect(checksOf(output).failed).toEqual([
+      {
+        id: '1',
+        name: 'lint',
+        durationSeconds: 2,
+        error: 'The project marks this check advisory, so it does not block this change.',
+      },
+    ]);
+  });
+
   test('shows a refused verify as one failed check with the refusal, key shapes redacted', () => {
     const key = `ghp_${'r'.repeat(36)}`;
     const output = VerifyOutput.parse({

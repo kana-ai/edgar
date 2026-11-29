@@ -327,12 +327,16 @@ Caching is the command's own job: key what it builds by what it is built from, s
 
 At most 20. The shell commands run in the checkout before a pull request opens. Without any, `edgar doctor` warns that pull requests open with no test run first.
 
-| Key    | Type | Default  | Meaning                                                                                                  |
-| ------ | ---- | -------- | -------------------------------------------------------------------------------------------------------- |
-| `name` | text | required | A lowercase name with dashes, such as `unit-tests`, at most 40 characters. Give each check its own name. |
-| `run`  | text | required | The shell command, 1 to 500 characters. Move a longer one into a script in the repository.               |
+| Key               | Type                    | Default             | Meaning                                                                                                                           |
+| ----------------- | ----------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `name`            | text                    | required            | A lowercase name with dashes, such as `unit-tests`, at most 40 characters. Give each check its own name.                          |
+| `run`             | text                    | required            | The shell command, 1 to 500 characters. Move a longer one into a script in the repository.                                        |
+| `required`        | true or false           | `true`              | `false` makes the check advisory: a failure is shown on the run and in the pull request, and does not stop the change.            |
+| `timeout_seconds` | whole number, 1 to 7200 | `3600`              | How long the check may run. Past it, EDGAR stops the check and counts it as not run.                                              |
+| `paths`           | list of globs           | `[]`                | The check runs only when the change touches a path one of these globs matches, such as `"web/**"`. Empty runs it on every change. |
+| `cwd`             | text                    | the repository root | The folder inside the repository the check runs in, such as `web`. No `..` and no leading `/`.                                    |
 
-The verify step runs every check. A run goes on only when all of them pass, or when there are none.
+The verify step runs every check that applies to the change. A run goes on only when all the required ones pass, or when there are none. A check whose `paths` the change does not touch is listed on the run page as not run.
 
 A check can call the scripts of the workspace folder that [`[checks] scripts`](#checks) names, such as `run = "qa-tests"`.
 

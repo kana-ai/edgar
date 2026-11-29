@@ -1,7 +1,7 @@
 import { err, ok, problem, type Problem, type Result } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
 import { errors } from '../../src/error';
-import { runChecks, type CheckExit, type ProjectCheck } from '../../src/flows/verify';
+import { dueChecks, runChecks, type CheckExit, type ProjectCheck } from '../../src/flows/verify';
 
 const checks: readonly ProjectCheck[] = [
   { name: 'lint', run: 'bun run lint' },
@@ -76,6 +76,27 @@ describe('runChecks', () => {
     expect(outcome.checks.map((check) => check.seconds)).toEqual([12, 40]);
   });
 
+  test('an advisory check that fails is kept as advisory and does not fail the whole', async () => {
+    const advisory: readonly ProjectCheck[] = [
+      { name: 'lint', run: 'bun run lint', required: false },
+      { name: 'test', run: 'bun test' },
+    ];
+    const port = fakePort({ lint: ok({ exitCode: 1, timedOut: false, output: 'style' }) });
+    const outcome = await runChecks(advisory, port.runCheck, new AbortController().signal);
+    expect(outcome.verdict).toBe('passed');
+    expect(outcome.checks[0]).toMatchObject({ name: 'lint', verdict: 'failed', advisory: true });
+    expect(outcome.checks[1]?.advisory).toBeUndefined();
+  });
+
+  test('a required check that fails still fails the whole', async () => {
+    const required: readonly ProjectCheck[] = [
+      { name: 'lint', run: 'bun run lint', required: true },
+    ];
+    const port = fakePort({ lint: ok({ exitCode: 1, timedOut: false }) });
+    const outcome = await runChecks(required, port.runCheck, new AbortController().signal);
+    expect(outcome.verdict).toBe('failed');
+  });
+
   test('a port error keeps its problem code', async () => {
     const port = fakePort({ test: err(broken) });
     const outcome = await runChecks(checks, port.runCheck, new AbortController().signal);
@@ -145,5 +166,24 @@ describe('runChecks', () => {
     const outcome = await runChecks([], port.runCheck, new AbortController().signal);
     expect(outcome).toEqual({ verdict: 'no_checks', checks: [] });
     expect(port.ran).toEqual([]);
+  });
+});
+
+describe('dueChecks', () => {
+  const scoped: readonly ProjectCheck[] = [
+    { name: 'always', run: 'true' },
+    { name: 'web', run: 'true', paths: ['web/**'] },
+    { name: 'docs', run: 'true', paths: ['docs/**', '*.md'] },
+  ];
+
+  test('keeps a check with no globs and those whose globs match a changed path', () => {
+    const due = dueChecks(scoped, '/srv/slots/a', ['web/src/app.ts', 'go.mod']);
+    expect(due.map((check) => check.name)).toEqual(['always', 'web']);
+  });
+
+  test('skips every path-scoped check the change does not touch', () => {
+    expect(dueChecks(scoped, '/srv/slots/a', ['go.mod']).map((check) => check.name)).toEqual([
+      'always',
+    ]);
   });
 });

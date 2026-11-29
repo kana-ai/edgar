@@ -273,7 +273,37 @@ function command(noun: string, example: string) {
   });
 }
 
-const check = command('check', 'unit-tests');
+/** The longest a check may run, in seconds: two hours. */
+const MAX_CHECK_SECONDS = 7200;
+
+/** `[[checks]]` of a project file: a named command, whether a failure blocks the change, how long it may run, the paths it watches and the folder it runs in; a key left out takes its default when a run reads the project. */
+const check = command('check', 'unit-tests').extend({
+  required: z.boolean('set required to true or false').optional(),
+  timeout_seconds: z
+    .int('set timeout_seconds to a whole number of seconds')
+    .min(1, 'give a check at least 1 second; set timeout_seconds to 1 or more')
+    .max(
+      MAX_CHECK_SECONDS,
+      `a check runs at most ${MAX_CHECK_SECONDS} seconds; lower timeout_seconds`,
+    )
+    .optional(),
+  paths: z
+    .array(
+      z
+        .string()
+        .min(1, 'remove the empty path glob')
+        .max(200, 'keep a path glob to 200 characters'),
+    )
+    .max(20, 'name at most 20 path globs')
+    .optional(),
+  cwd: z
+    .string()
+    .regex(
+      /^(?!\.{1,2}(?:\/|$))(?!.*\/\.{1,2}(?:\/|$))[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/,
+      'name a folder inside the repository, such as web or services/api, with no .. and no leading /',
+    )
+    .optional(),
+});
 
 const setupStep = command('setup step', 'native-libraries');
 

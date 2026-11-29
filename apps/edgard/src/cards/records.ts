@@ -184,7 +184,14 @@ function factsOf(project: Project, forges: readonly string[]): Result<ProjectFac
   const repository = PullWatch.shape.repository.safeParse(repositoryNameOf(first.url));
   if (!repository.success)
     return err(failure(problem(errors, 'error_repository_unnamed', { url: first.url })));
-  const checks = project.file.checks.map(({ name, run }) => ({ name, run }));
+  const checks = project.file.checks.map((check) => ({
+    name: check.name,
+    run: check.run,
+    ...(check.required === false ? { required: false } : {}),
+    ...(check.timeout_seconds === undefined ? {} : { timeoutSeconds: check.timeout_seconds }),
+    ...(check.paths === undefined || check.paths.length === 0 ? {} : { paths: check.paths }),
+    ...(check.cwd === undefined ? {} : { cwd: check.cwd }),
+  }));
   const releases = project.file.releases;
   return ok({
     mount: mount.value,

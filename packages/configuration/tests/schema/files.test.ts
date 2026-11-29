@@ -424,8 +424,34 @@ describe('checks in a project file', () => {
     });
   });
 
+  test('keep whether a check is required, its timeout, its path globs and its folder', () => {
+    const text = `${project}[[checks]]\nname = "web"\nrun = "bun test"\nrequired = false\ntimeout_seconds = 600\npaths = ["web/**"]\ncwd = "web"\n`;
+    expect(parseTomlFile(path, text, ProjectFile)).toMatchObject({
+      ok: true,
+      value: {
+        checks: [
+          {
+            name: 'web',
+            run: 'bun test',
+            required: false,
+            timeout_seconds: 600,
+            paths: ['web/**'],
+            cwd: 'web',
+          },
+        ],
+      },
+    });
+  });
+
   test.each([
     ['a name that is not a slug', 'name = "Unit Tests"\nrun = "bun test"\n'],
+    ['a timeout above two hours', 'name = "test"\nrun = "bun test"\ntimeout_seconds = 7201\n'],
+    ['a timeout of 0', 'name = "test"\nrun = "bun test"\ntimeout_seconds = 0\n'],
+    ['a folder above the repository', 'name = "test"\nrun = "bun test"\ncwd = "../other"\n'],
+    ['a folder that climbs out midway', 'name = "test"\nrun = "bun test"\ncwd = "web/../../x"\n'],
+    ['an absolute folder', 'name = "test"\nrun = "bun test"\ncwd = "/etc"\n'],
+    ['a folder with a quote', 'name = "test"\nrun = "bun test"\ncwd = "web\x27s"\n'],
+    ['an empty path glob', 'name = "test"\nrun = "bun test"\npaths = [""]\n'],
     ['a name above 40 characters', `name = "${'a'.repeat(41)}"\nrun = "bun test"\n`],
     ['an empty command', 'name = "test"\nrun = ""\n'],
     ['a command above 500 characters', `name = "test"\nrun = "${'a'.repeat(501)}"\n`],

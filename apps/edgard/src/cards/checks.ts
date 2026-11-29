@@ -49,16 +49,18 @@ export interface ChecksContext {
 /** What a project command's unit runs with: the checks context without the checkout. */
 export type UnitContext = Omit<ChecksContext, 'checkout'>;
 
-/** One project command for a unit: its name and shell line, the checkout it runs on, its project, and whether it is a setup step, which reads the checkout and writes the project's cache, where a check writes the checkout and reads the cache. */
+/** One project command for a unit: its name and shell line, the checkout it runs on, its project, whether it is a setup step, which reads the checkout and writes the project's cache, where a check writes the checkout and reads the cache, and, for a check, how many seconds it may run and the repository folder it runs in. */
 export interface UnitCommand {
   readonly name: string;
   readonly run: string;
   readonly folder: string;
   readonly project: string;
   readonly setup: boolean;
+  readonly timeoutSeconds?: number | undefined;
+  readonly cwd?: string | undefined;
 }
 
-/** What one check's unit may use: an hour, like a CI job, within the session caps. */
+/** What one check's unit may use by default: an hour, like a CI job, within the session caps; a check's `timeout_seconds` replaces the hour. */
 const checkLimits: UnitLimits = {
   memoryMaxBytes: 6 * 1024 ** 3,
   tasksMax: 1024,
@@ -161,9 +163,9 @@ export async function runInUnit(
       ...(command.setup && cache !== undefined ? { cache } : {}),
       sessionRoot: context.sessionRoot,
       access: command.setup ? 'read-only' : 'read-write',
-      limits: checkLimits,
+      limits: { ...checkLimits, runtimeMaxSeconds: limitOf(command) },
       environment,
-      command: ['/bin/sh', '-c', command.run],
+      command: ['/bin/sh', '-c', shellLineOf(command)],
     },
     enforceable(await context.facts()),
   );
@@ -181,13 +183,49 @@ export async function runInUnit(
     await stopUnit(context.effects.run, unit.value.name);
     return ok({ exitCode: null, timedOut: true, seconds });
   }
+  return exitOf(context, command, ran, seconds);
+}
+
+/**
+ * The seconds a command's unit may run: the check's own timeout, else the hour.
+ * @param command The command.
+ * @returns The seconds.
+ */
+function limitOf(command: UnitCommand): number {
+  return command.timeoutSeconds ?? checkLimits.runtimeMaxSeconds;
+}
+
+/**
+ * The shell line of a command, run from its repository folder when it names one; the folder's characters are limited by the project file, so quoting it is enough.
+ * @param command The command.
+ * @returns The shell line.
+ */
+function shellLineOf(command: UnitCommand): string {
+  return command.cwd === undefined ? command.run : `cd '${command.cwd}' && ${command.run}`;
+}
+
+/**
+ * Reads how a command's unit ended: a busy pool or a refused launch is a problem, a failure keeps the redacted end of its output, and a failure at its time limit is a timeout.
+ * @param context What the unit ran with.
+ * @param command The command.
+ * @param ran The unit's exit code and output.
+ * @param seconds How long it ran.
+ * @returns How the command ended, or why it did not run.
+ */
+function exitOf(
+  context: UnitContext,
+  command: UnitCommand,
+  ran: { readonly code: number; readonly output: string },
+  seconds: number,
+): Result<CheckExit, Problem> {
   const { code, output } = ran;
   if (code === busyExit) return err(problem(errors, 'error_check_busy', { check: command.name }));
   if (code === refusedExit)
     return err(problem(errors, 'error_check_refused', { check: command.name }));
   const tail =
     code === 0 ? '' : outputTail(output, context.secrets).replaceAll(command.folder, '.');
-  return ok({ exitCode: code, timedOut: false, ...(tail === '' ? {} : { output: tail }), seconds });
+  const timedOut = code !== 0 && seconds >= limitOf(command);
+  return ok({ exitCode: code, timedOut, ...(tail === '' ? {} : { output: tail }), seconds });
 }
 
 /**
