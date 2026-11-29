@@ -227,6 +227,8 @@ export async function seedCardThread(database: Database, run: RunId): Promise<vo
       dedupe_key: `${run}:question`,
       payload: jsonb({}),
       max_attempts: 5,
+      status: 'delivered',
+      delivered_at: new Date(),
       thread: 'C0123456789:1700000000.000100',
     })
     .execute();
