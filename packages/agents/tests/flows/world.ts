@@ -105,7 +105,11 @@ export interface World {
   onMain: Set<string>;
   open: PullRequest | undefined;
   drift:
-    | { readonly from: string; readonly configuration: ProjectFacts['configuration'] }
+    | {
+        readonly from: string;
+        readonly configuration: ProjectFacts['configuration'];
+        readonly protected?: readonly string[];
+      }
     | undefined;
   readonly stored: Map<string, unknown>;
   readonly effects: Record<string, ((state: World) => void)[]>;
@@ -345,7 +349,11 @@ export function ports(state: World): CardPorts {
     project: async () =>
       ok(
         state.drift !== undefined && state.stored.has(state.drift.from)
-          ? { ...state.project, configuration: state.drift.configuration }
+          ? {
+              ...state.project,
+              configuration: state.drift.configuration,
+              protected: [...(state.drift.protected ?? state.project.protected)],
+            }
           : state.project,
       ),
     owe: async (_context, write, to) => {

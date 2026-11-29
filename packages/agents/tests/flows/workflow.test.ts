@@ -901,20 +901,27 @@ describe('fails on base', () => {
 });
 
 describe('frozen inputs', () => {
-  test('a configuration that drifted after the plan refuses the next stage', async () => {
+  test('a configuration that changed after the plan leaves the run on what the plan froze', async () => {
     const state = world();
     state.drift = { from: 'slot', configuration: { checks: ['unit', 'lint'] } };
     const driven = await drive(flow(state), state, team);
-    expect(driven.reached.at(-1)).toBe('slot');
-    expect(driven.failure?.code).toBe('error_plan_drifted');
-    expect(state.log.some((entry) => entry.startsWith('slot:'))).toBe(false);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.some((entry) => entry.startsWith('slot:'))).toBe(true);
+    expect(state.log).toContain('forge:branch');
   });
 
-  test('a drift found at a later stage refuses it too', async () => {
+  test('a change found at a later stage leaves the run going too', async () => {
     const state = world();
     state.drift = { from: 'branch', configuration: { checks: [] } };
     const driven = await drive(flow(state), state, team);
-    expect(driven.reached.at(-1)).toBe('branch');
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).toContain('forge:branch');
+  });
+
+  test('a protected path added after the plan stops the run before anything is pushed', async () => {
+    const state = world();
+    state.drift = { from: 'slot', configuration: { checks: [] }, protected: ['src/**'] };
+    const driven = await drive(flow(state), state, team);
     expect(driven.failure?.code).toBe('error_plan_drifted');
     expect(state.log).not.toContain('forge:branch');
   });
