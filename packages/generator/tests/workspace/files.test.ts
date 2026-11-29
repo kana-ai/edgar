@@ -447,6 +447,7 @@ describe('the agents a fresh workspace holds', () => {
       ]),
     );
     expect(efforts).toEqual({
+      analyst: 'high',
       bouncer: 'high',
       fixer: 'high',
       implementer: 'max',

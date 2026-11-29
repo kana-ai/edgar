@@ -17,6 +17,17 @@ export const errors = {
     description: 'The notice in outbox row #{row} does not match the shape a notice must have.',
     fix: 'Queue notices with enqueueNotice so they are stored in the shape the notifier reads.',
   },
+  error_silence_invalid: {
+    kind: 'invalid',
+    description: 'The finding to close in outbox row #{row} does not match the shape it must have.',
+    fix: 'Queue a finding to close with enqueueSilence so it is stored in the shape the delivery reads.',
+  },
+  error_silence_unsupported: {
+    kind: 'invalid',
+    description:
+      'The #{mount} mount cannot close a finding in its scanner, so the finding was left open.',
+    fix: 'Set upstream = true on a mount whose feeder can close findings, such as a github mount with feed = "dependabot", or close the finding in the scanner by hand.',
+  },
   error_notice_thread_missing: {
     kind: 'not_found',
     description: 'The question #{question} has no thread, so its update has nowhere to go.',

@@ -40,6 +40,8 @@ export type RuntimeErrorCode =
   | 'error_runtime_read_only'
   | 'error_runtime_resume_unsupported'
   | 'error_runtime_budget_stopped'
+  | 'error_runtime_silent'
+  | 'error_runtime_timed_out'
   | 'error_runtime_unexpected';
 
 /** Where a runtime failure happened and what it carried. */
@@ -68,6 +70,45 @@ export function guardUnreachable(runtime: string, session: string, socket: strin
     operation: 'start',
     vendorCode: undefined,
     target: undefined,
+    cause: undefined,
+  };
+}
+
+/**
+ * Builds the failure of a turn whose session sent no event for the silence limit; the turn is tried again, resuming the session.
+ * @param runtime The runtime.
+ * @param minutes The silence limit.
+ * @returns The temporary failure of a sent turn with no answer.
+ */
+export function sessionSilent(runtime: string, minutes: number): ProviderError {
+  return {
+    ...problem(errors, 'error_runtime_silent', { runtime, minutes: String(minutes) }),
+    retry: 'temporary',
+    progress: 'sent_without_answer',
+    provider: runtime,
+    operation: 'turn',
+    vendorCode: undefined,
+    target: undefined,
+    cause: undefined,
+  };
+}
+
+/**
+ * Builds the failure of a turn that ran past its step's timeout; the step fails, as running it again would take as long.
+ * @param runtime The runtime.
+ * @param step The step.
+ * @param minutes The step's timeout.
+ * @returns The permanent failure of a sent turn with no answer.
+ */
+export function stepTimedOut(runtime: string, step: string, minutes: number): ProviderError {
+  return {
+    ...problem(errors, 'error_runtime_timed_out', { step, minutes: String(minutes) }),
+    retry: 'permanent',
+    progress: 'sent_without_answer',
+    provider: runtime,
+    operation: 'turn',
+    vendorCode: undefined,
+    target: step,
     cause: undefined,
   };
 }

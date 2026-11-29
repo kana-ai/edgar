@@ -48,6 +48,7 @@ describe('the sessions wiring', () => {
         base: 'trunk',
         project: 'web',
         checks: ['bun test'],
+        stages: {},
       },
     });
     expect(await find(lonely)).toMatchObject({

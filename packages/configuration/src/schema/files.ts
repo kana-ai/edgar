@@ -259,6 +259,27 @@ const check = command('check', 'unit-tests');
 
 const setupStep = command('setup step', 'native-libraries');
 
+/** How long one turn of an agent step may run when its stage names no `timeout_minutes`: four hours, the most a session unit lives. */
+export const DEFAULT_STAGE_TIMEOUT_MINUTES = 240;
+
+/** `[stages.<step>]` of a project file: how many minutes one turn of an agent step, such as implement, may take before Edgar stops its session; at most the 240 minutes a session unit lives. */
+const ProjectStages = z.record(
+  z
+    .string()
+    .max(40, 'keep a stage name to 40 characters')
+    .regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/, 'name a stage by its agent step, such as implement'),
+  z.strictObject({
+    timeout_minutes: z
+      .int('set timeout_minutes to a whole number of minutes')
+      .min(1, 'give a stage at least 1 minute; set timeout_minutes to 1 or more')
+      .max(
+        DEFAULT_STAGE_TIMEOUT_MINUTES,
+        'a session unit stops after 240 minutes; set timeout_minutes to 240 or less',
+      )
+      .default(DEFAULT_STAGE_TIMEOUT_MINUTES),
+  }),
+);
+
 /** One `protected` glob of a project file: a path glob relative to the repository root, such as `certs/**`, that never leaves it. */
 const protectedGlob = z
   .string()
@@ -287,7 +308,7 @@ const ProjectRouting = z.strictObject({
     .default([]),
 });
 
-/** `projects/<name>/edgar.toml`. `protected` under `[project]` lists the path globs agents never edit: the session guard refuses an edit there, and a change that touches one waits for a person before its pull request; a repository without a branch uses its default branch, and its `labels` go on every pull request Edgar opens there; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker; `[releases]` names the extension mount, service and environment a merged fix waits to run in, and how many days before the team is asked to check. */
+/** `projects/<name>/edgar.toml`. `protected` under `[project]` lists the path globs agents never edit: the session guard refuses an edit there, and a change that touches one waits for a person before its pull request; a repository without a branch uses its default branch, and its `labels` go on every pull request Edgar opens there; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; `[stages.<step>]` gives an agent step its own `timeout_minutes`; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker; `[releases]` names the extension mount, service and environment a merged fix waits to run in, and how many days before the team is asked to check. */
 export const ProjectFile = z.strictObject({
   project: z.strictObject({
     name: ProjectName,
@@ -296,6 +317,7 @@ export const ProjectFile = z.strictObject({
       .array(protectedGlob)
       .max(50, 'protect at most 50 globs; cover a folder with one glob such as certs/**')
       .default([]),
+    analyze: z.boolean().default(false),
   }),
   repositories: z
     .array(
@@ -356,6 +378,7 @@ export const ProjectFile = z.strictObject({
       'give each [[investigate]] entry its own source',
     ),
   routing: ProjectRouting.default({ aliases: [] }),
+  stages: ProjectStages.default({}),
   releases: z
     .strictObject({
       mount: MountId,

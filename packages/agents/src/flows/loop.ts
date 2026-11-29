@@ -51,6 +51,7 @@ import {
   type Proved,
   type Refused,
   type Triaged,
+  type ProjectFacts,
 } from './state';
 import { carried, halted, moved, replyJson, Reply, reread } from './steps';
 import { parseTriage, TriageAnswer } from './triage';
@@ -449,6 +450,15 @@ export async function confirmed(
 }
 
 /**
+ * Names the step after triage decides to work: the analyst when the project turns analysis on, else the planner.
+ * @param project The run's project.
+ * @returns The step.
+ */
+function afterTriage(project: ProjectFacts): 'analyze' | 'plan' {
+  return project.analyze ? 'analyze' : 'plan';
+}
+
+/**
  * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run, unless a commit it cites could not be confirmed on the default branch, when the card is worked instead; no person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "work".
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or question joins.
@@ -462,7 +472,7 @@ export async function triaged(
 ): Promise<
   Result<
     Jump<
-      'plan' | 'ended' | 'triage',
+      'analyze' | 'plan' | 'ended' | 'triage',
       z.infer<typeof Triaged> | z.infer<typeof Halt> | z.infer<typeof Seen>
     >,
     CallFailure
@@ -483,7 +493,7 @@ export async function triaged(
       const why = refuted
         ? `${reason}\n\nTriage declined the card as already done, but Edgar could not confirm it: ${reply.unconfirmed.join('; ')}. So the card is worked.`
         : reason;
-      return ok(new Jump('plan', { ...seen, reason: why, replan: null }));
+      return ok(new Jump(afterTriage(seen.project), { ...seen, reason: why, replan: null }));
     }
     case 'nothing':
     case 'person': {
@@ -511,7 +521,12 @@ export async function asked(
   ports: CardPorts,
   context: LocalContext,
   answer: z.infer<typeof AskAnswer>,
-): Promise<Result<z.infer<typeof Triaged> | Jump<'ended', z.infer<typeof Halt>>, CallFailure>> {
+): Promise<
+  Result<
+    Jump<'analyze' | 'plan' | 'ended', z.infer<typeof Triaged> | z.infer<typeof Halt>>,
+    CallFailure
+  >
+> {
   const state = await carried(ports, context, 'ask', Asking);
   if (!state.ok) return state;
   const { question, ...seen } = state.value;
@@ -519,7 +534,7 @@ export async function asked(
     await moved(ports, context, seen, 'working');
     const reason =
       answer.text === undefined ? question : `${question}\n\nA person answered: ${answer.text}`;
-    return ok({ ...seen, reason, replan: null });
+    return ok(new Jump(afterTriage(seen.project), { ...seen, reason, replan: null }));
   }
   const found = problem(errors, 'error_flow_stopped', { step: 'the question from triage' });
   return ok(await halted(ports, context, seen, stoppedText, found));

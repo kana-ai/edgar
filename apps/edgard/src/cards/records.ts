@@ -195,6 +195,7 @@ function factsOf(project: Project, forges: readonly string[]): Result<ProjectFac
     signOff: first.sign_off,
     labels: first.labels,
     protected: project.file.project.protected,
+    analyze: project.file.project.analyze,
     configuration: { repository: { url: first.url, branch: first.branch ?? null }, checks },
     ...(releases === undefined
       ? {}
