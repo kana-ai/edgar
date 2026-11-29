@@ -212,7 +212,7 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
     planned(state),
     fence(untrusted(findings.join('\n') || 'No findings.'), 'the reviewer'),
     ...history(state.rounds),
-    'Reply with one JSON object: {"upheld": [ids], "dropped": [{"id": string, "reason": string}]}.',
+    'Reply with one JSON object: {"upheld": [ids], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, "summary": string}]}. Name every finding above in upheld or dropped. Put in "own" each blocking problem you found yourself and reproduced, or leave it [].',
     card(state),
   ].join('\n\n');
 }
