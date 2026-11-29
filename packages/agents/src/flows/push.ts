@@ -69,15 +69,15 @@ function closesOf(url: string, repository: string): number | null {
 }
 
 /**
- * The title and body of the run's pull request; what changed is the verifier's account of the diff, or the plan's summary when it gave none; the body gives triage's reason as the cause, the verifier's risk, the CI as it stands, what the verifier found untested, and the card's link when the project's repository is private.
- * @param state A vetted state.
+ * The title and body of the run's pull request; what changed is the verifier's account of the diff, or the plan's summary when it gave none; the body gives the analyst's cause, or else triage's reason, the verifier's risk, the CI as it stands, what the verifier found untested, and the card's link when the project says its repository is private and the forge agreed when the pull request opened, so the body opened with has no link and the update after CI adds it.
+ * @param state A vetted state, with its pull request once one is open.
  * @param ports The run limits, with the diff lines past which the body calls the change large, and the address the body links kept images under.
  * @param ci The CI as the body reports it.
  * @param pulls The pull requests the other parts of a change across repositories opened so far, none before they are read.
  * @returns The title and body.
  */
 export function textOf(
-  state: z.infer<typeof Vetted>,
+  state: z.infer<typeof Vetted> & { readonly pull?: { readonly private: boolean } },
   ports: Pick<CardPorts, 'limits' | 'publicAddress'>,
   ci: CiState,
   pulls: readonly PartPull[] = [],
@@ -103,9 +103,9 @@ export function textOf(
     largeDiffLines: ports.limits.largeDiffLines,
     notes: state.work.notes,
     proofSkipped: state.work.proofSkipped,
-    cause: state.reason,
+    cause: state.analysis?.cause ?? state.reason,
     vetting: { risk: state.vetting.risk, riskReason: state.vetting.riskReason },
-    card: state.project.private ? state.input.item.url : null,
+    card: state.project.private && state.pull?.private === true ? state.input.item.url : null,
     parts: partsOf(state, pulls),
     evidence: state.evidence ?? [],
     publicAddress: ports.publicAddress,
@@ -505,7 +505,11 @@ export async function drafted(
         )
       : ok(found.value);
   if (!opened.ok) return opened;
-  const pull = { number: opened.value.number, url: opened.value.url };
+  const pull = {
+    number: opened.value.number,
+    url: opened.value.url,
+    private: opened.value.private === true,
+  };
   const tagged = await labeled(forge.value, state.project, pull.number, signal);
   if (!tagged.ok) return tagged;
   return ok({ ...state, pull, ci: fresh(ports), repairs: 0, catchUp: noCatchUp });
@@ -538,7 +542,11 @@ export async function draftFound(
   if (!tagged.ok) return tagged;
   return ok({
     ...state.value,
-    pull: { number: found.value.number, url: found.value.url },
+    pull: {
+      number: found.value.number,
+      url: found.value.url,
+      private: found.value.private === true,
+    },
     ci: fresh(ports),
     repairs: 0,
     catchUp: noCatchUp,

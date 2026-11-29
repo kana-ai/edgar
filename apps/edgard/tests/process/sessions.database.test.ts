@@ -23,7 +23,7 @@ const web = {
   file: ProjectFile.parse({
     project: { name: 'web' },
     repositories: [{ url: 'https://github.com/octo/web.git', branch: 'trunk' }],
-    checks: [{ name: 'unit-tests', run: 'bun test' }],
+    checks: [{ name: 'unit-tests', run: 'bun test', cwd: 'web' }],
   }),
 };
 
@@ -47,7 +47,7 @@ describe('the sessions wiring', () => {
         repository: { name: 'octo/web', url: 'https://github.com/octo/web.git' },
         base: 'trunk',
         project: 'web',
-        checks: ['bun test'],
+        checks: [{ run: 'bun test', cwd: 'web' }],
         stages: {},
       },
     });

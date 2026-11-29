@@ -1,7 +1,7 @@
 import { IntegrationsView } from '#web/components/screens/integrations';
 import { Refused } from '#web/components/shell/states';
 import { requestClient } from '#web/library/api/client';
-import { isDenied, sentenceOf } from '#web/library/rules/outcome';
+import { refusalStateOf, sentenceOf } from '#web/library/rules/outcome';
 import { loadIntegrations } from '#web/library/services/integrations';
 import { shellOf } from '#web/library/services/shell';
 
@@ -17,7 +17,7 @@ export default async function Page() {
       <Refused
         current="integrations"
         title="Integrations"
-        denied={isDenied(shell.error)}
+        state={refusalStateOf(shell.error)}
         sentence={sentenceOf(shell.error)}
       />
     );
@@ -29,7 +29,7 @@ export default async function Page() {
         current="integrations"
         title="Integrations"
         waitingCount={waitingCount}
-        denied={isDenied(integrations.refusal)}
+        state={refusalStateOf(integrations.refusal)}
         sentence={sentenceOf(integrations.refusal)}
       />
     );
