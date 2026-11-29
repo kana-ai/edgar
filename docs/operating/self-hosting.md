@@ -65,7 +65,8 @@ Skip this section if you only run workflows with no agent steps.
 2. **Make the agent pool users.** Each session runs as a free one, so two sessions never share a user. Make as many as `[workers]` slots in total, for example:
 
    ```bash
-   for n in 1 2 3 4; do sudo useradd --system --no-create-home --shell /usr/sbin/nologin "edgar-agent$n"; done
+   sudo groupadd --system edgar-agents
+   for n in 1 2 3 4; do sudo useradd --system --no-create-home --shell /usr/sbin/nologin --groups edgar-agents "edgar-agent$n"; done
    ```
 
 3. **Make the folders**, owned by `edgar`:
@@ -73,7 +74,10 @@ Skip this section if you only run workflows with no agent steps.
    ```bash
    sudo install -d -m 700 -o edgar -g edgar /var/lib/edgar/sessions /var/lib/edgar/mirrors /var/lib/edgar/runs /var/lib/edgar/guard
    sudo install -d -m 755 -o edgar -g edgar /var/lib/edgar/slots /var/lib/edgar/cache
+   sudo setfacl -m g:edgar-agents:x /var/lib/edgar/guard
    ```
+
+   The guard folder stays closed to listing, but the agent users must be able to pass through it to reach their session's guard socket. Without the `setfacl` line, every tool call of a session fails with "the guard is unreachable".
 
    `/var/lib/edgar/cache` is `EDGAR_CACHE_ROOT`. Leave it out if you do not set that variable.
 
