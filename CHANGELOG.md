@@ -1,10 +1,12 @@
 # Changelog
 
-This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions will follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once a first release is made.
+This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-No release has been published yet. This is what exists in the code today.
+## [0.1.0] - 2026-11-29
+
+The first release. This is what exists in the code today.
 
 ### Fixed
 
@@ -132,5 +134,5 @@ No release has been published yet. This is what exists in the code today.
 - `edgard` does not use the `channel`, `tools`, `skills`, `screens` or `routes` slots of extensions. Slack answers do not reach EDGAR yet.
 - `edgard` does not write back to a tracker on the same mount a feeder reads.
 - A run's money cap cannot be set from the workspace yet.
-- No installer, no upgrade command, no npm packages and no container image. No release has been published yet.
+- No installer, no upgrade command, no npm packages and no container image.
 - `aikido` and `vanta` do not close a finding once its fix merges: they close one only on a person's word.

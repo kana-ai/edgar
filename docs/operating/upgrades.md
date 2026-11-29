@@ -1,6 +1,6 @@
 # Upgrades
 
-There is no upgrade command yet, and no release has been published. Today you upgrade a running EDGAR by hand, from a Git checkout.
+There is no upgrade command yet. Today you upgrade a running EDGAR by hand, from a Git checkout or a release tarball.
 
 ## Steps
 
