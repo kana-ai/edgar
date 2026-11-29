@@ -2,6 +2,7 @@ export {
   backoffSeconds,
   canStart,
   defaultRetryPolicy,
+  deliveryRetryPolicy,
   internalRetryBudget,
   type Budget,
   type RetryPolicy,

@@ -317,6 +317,12 @@ export const errors = {
     description: 'Message id #{message} is already used by another message.',
     fix: 'Send the message again; the web app picks a new id for each message.',
   },
+  error_chat_ask_invalid: {
+    kind: 'invalid',
+    description:
+      'The answer of a chat ask in outbox row #{row} does not match the shape it must have.',
+    fix: 'Nothing to do: the answer was given up, and the ask can be made again.',
+  },
   error_slots_unreadable: {
     kind: 'unavailable',
     description: 'The slots folder #{folder} cannot be read: #{reason}.',
