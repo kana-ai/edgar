@@ -4,6 +4,7 @@ import {
   ok,
   operationId,
   type EvidenceRequest,
+  type Problem,
   type ProviderError,
 } from '@edgar/core';
 import {
@@ -1585,6 +1586,35 @@ describe('implementer retry', () => {
     expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(1);
     expect(state.asked).toEqual([]);
     expect(comments(state).map(([slot]) => slot)).toEqual([`comment:ended:${run}`]);
+  });
+
+  test('a run that gets no slot environment fails its verify with that problem, not with the checks it could not run', async () => {
+    const state = world();
+    const unavailable: Problem = {
+      code: 'error_slot_environment_failed',
+      kind: 'unavailable',
+      message: 'The stack did not come up.',
+      fix: 'Fix the stack.',
+    };
+    const built = cardToPr({ ...ports(state), checks: () => async () => err(unavailable) });
+    if (!built.ok) throw new Error(built.error.code);
+    const parked = await drive(built.value, state, team);
+    expect(parked.waiting).toBe('blocked');
+    const failed = { code: 'error_slot_environment_failed' };
+    expect(state.stored.get('blocked')).toMatchObject({ failures: [failed, failed] });
+  });
+
+  test("a check whose command is missing keeps each check's verdict, exit code and seconds in verify's output", async () => {
+    const state = world();
+    state.verifyExit = { exitCode: 127, timedOut: false, seconds: 0 };
+    await drive(flow(state), state, team);
+    expect(state.stored.get('checked')).toMatchObject({
+      refusal: { code: 'error_check_command_missing' },
+      verify: {
+        verdict: 'unavailable',
+        checks: [{ name: 'unit', verdict: 'unavailable', exitCode: 127, seconds: 0 }],
+      },
+    });
   });
 
   test('the same failure twice in a row parks on a person, and stop ends the run', async () => {

@@ -8,6 +8,7 @@ import {
   secretsOf,
   type CardContext,
 } from '../../src/cards/ports';
+import { runEnvironments } from '../../src/cards/environments';
 import { unreachableDatabase } from '../handlers/seed';
 
 const database = unreachableDatabase();
@@ -40,6 +41,7 @@ const context: CardContext = {
   git: {},
   registryProxyUrl: 'http://127.0.0.1:7002',
   logger: { log: () => undefined },
+  environments: runEnvironments(new Map(), { log: () => undefined }),
 };
 
 const signal = new AbortController().signal;

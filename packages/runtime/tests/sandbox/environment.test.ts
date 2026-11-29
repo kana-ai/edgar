@@ -25,11 +25,23 @@ describe('sessionEnvironment', () => {
       OPENAI_BASE_URL: 'http://127.0.0.1:7001/openai/v1',
       ANTHROPIC_API_KEY: 'session-token',
       OPENAI_API_KEY: 'session-token',
+      CODEX_HOME: '/var/tmp',
       GIT_CONFIG_COUNT: '1',
       GIT_CONFIG_KEY_0: 'safe.directory',
       GIT_CONFIG_VALUE_0: '/srv/slots/run-1',
     });
     expect(JSON.stringify(environment).includes('parent-secret-value')).toBe(false);
+  });
+
+  test("gives Codex the unit's private /var/tmp as its home, never the slot home other agent users wrote", () => {
+    const environment = sessionEnvironment({
+      slot: '/srv/slots/run-1',
+      anthropicBaseUrl: 'http://127.0.0.1:7001/anthropic',
+      openaiBaseUrl: 'http://127.0.0.1:7001/openai/v1',
+      sessionToken: 'session-token',
+    });
+    expect(environment['CODEX_HOME']).toBe('/var/tmp');
+    expect(environment['CODEX_HOME']?.startsWith(environment['HOME'] ?? '')).toBe(false);
   });
 
   test('sends HTTPS through the registry tunnel and Go modules through the Go proxy only', () => {

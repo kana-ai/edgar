@@ -235,6 +235,7 @@ function mountOf(runtime: object | undefined): ExtensionMount {
     logs: undefined,
     releases: undefined,
     evidence: undefined,
+    slotEnvironment: undefined,
     runtime,
   };
 }
@@ -395,6 +396,7 @@ function portWith(
       limits: { memoryMaxBytes: 1_000_000, tasksMax: 64, runtimeMaxSeconds: 3_600 },
       cli: ['/usr/local/bin/edgar'],
       effects: effectsOf(trace),
+      variables: () => ({}),
     },
     workspace: { repository: 'octo/example' },
     runsRoot: '/srv/runs',
