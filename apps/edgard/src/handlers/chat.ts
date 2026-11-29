@@ -30,7 +30,7 @@ import { errors } from '../error';
 import type { Handler, ParsedOf } from '../http/pipeline';
 import { decodeCursor, encodeCursor, type Position } from './cursor';
 import { runFacts, threadHistory, workspaceFacts } from './facts';
-import { visibleProjects, type Visible } from './projects';
+import { liveProjects, visibleProjects, type Visible } from './projects';
 import { cents, chatTriggerPrefix, failureText, findRun } from './runs';
 
 /**
@@ -601,7 +601,7 @@ async function latestProject(
 }
 
 /**
- * Picks the project a workspace question is charged to: the one the input names, else the one the text names as #slug, else the project of the sender's latest run they may ask in, else the first project they may ask in by name, else the only one they see. A sender who may ask in no project is refused.
+ * Picks the project a workspace question is charged to, among the projects that are not archived, since no worker takes a run of an archived one: the one the input names, else the one the text names as #slug, else the project of the sender's latest run they may ask in, else the first project they may ask in by name, else the only one they see. A sender who may ask in no project is refused.
  * @param database The typed database.
  * @param scope Who sends.
  * @param input The message.
@@ -612,7 +612,7 @@ async function projectOf(
   scope: Scope,
   input: ParsedOf<'chatSend'>,
 ): Promise<Result<Target, Problem>> {
-  const visible = await visibleProjects(database, scope);
+  const visible = await liveProjects(database, scope);
   if (!visible.ok) return visible;
   const slugs = [...visible.value.values()];
   const askable = slugs.filter((slug) => canSend(scope, slug)).toSorted();

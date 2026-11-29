@@ -57,7 +57,7 @@ import {
   type ProjectFacts,
 } from './state';
 import { carried, halted, moved, replyJson, Reply, reread } from './steps';
-import { parseTriage, TriageAnswer } from './triage';
+import { factName, parseTriage, TriageAnswer } from './triage';
 
 /** How each answer a person may give reads, keyed by the value its wait parses. */
 const answerLabels = {
@@ -412,7 +412,7 @@ export const Confirmed = Reply.extend({
 });
 
 /**
- * Checks the facts a "nothing" decline rests on before the run ends on it: each commit it cites must be in the project's repository and on its default branch, read through the forge. A decline that cites no commit, and every other decision, passes as it is. A temporary forge failure is returned, so the step is tried again; anything else that cannot be confirmed is listed.
+ * Checks the facts a "nothing" decline rests on before the run ends on it: each commit it cites must be in the project's repository and on its default branch, read through the forge, and any other fact it cites cannot be checked here, so it is listed. A decline that cites no fact, and every other decision, passes as it is. A temporary forge failure is returned, so the step is tried again; anything else that cannot be confirmed is listed.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply Triage's reply.
@@ -427,9 +427,12 @@ export async function confirmed(
 ): Promise<Result<z.infer<typeof Confirmed>, CallFailure>> {
   const json = replyJson(reply.text);
   const verdict = parseTriage(json.ok ? json.value : undefined);
+  if (verdict.decision !== 'nothing') return ok({ text: reply.text, unconfirmed: [] });
   const commits = verdict.facts.flatMap((fact) => (fact.kind === 'commit' ? [fact] : []));
-  if (verdict.decision !== 'nothing' || commits.length === 0)
-    return ok({ text: reply.text, unconfirmed: [] });
+  const unconfirmed = verdict.facts.flatMap((fact) =>
+    fact.kind === 'commit' ? [] : [`${factName(fact)} cannot be checked at triage`],
+  );
+  if (commits.length === 0) return ok({ text: reply.text, unconfirmed });
   const stored = await carried(ports, context, 'triage', Seen);
   if (!stored.ok) return stored;
   const { project } = stored.value;
@@ -438,7 +441,6 @@ export async function confirmed(
   const head = await forge.value.head(project.repository, project.defaultBranch, signal);
   if (!head.ok && head.error.retry === 'temporary') return head;
   const tip = head.ok ? head.value : undefined;
-  const unconfirmed: string[] = [];
   for (const fact of commits) {
     const short = fact.sha.slice(0, 12);
     const compare = forge.value.contains;
@@ -493,7 +495,7 @@ export async function triaged(
   if (read.ok && read.value instanceof Jump) return ok(read.value);
   const { reask: _reask, ...seen } = stored.value;
   const json = replyJson(reply.text);
-  const { decision, reason } = parseTriage(json.ok ? json.value : undefined);
+  const { decision, reason, facts } = parseTriage(json.ok ? json.value : undefined);
   const refuted = decision === 'nothing' && reply.unconfirmed.length > 0;
   const acted = refuted ? 'work' : decision;
   switch (acted) {
@@ -502,7 +504,7 @@ export async function triaged(
       const why = refuted
         ? `${reason}\n\nTriage declined the card as already done, but Edgar could not confirm it: ${reply.unconfirmed.join('; ')}. So the card is worked.`
         : reason;
-      return ok(new Jump(afterTriage(seen.project), { ...seen, reason: why, replan: null }));
+      return ok(new Jump(afterTriage(seen.project), { ...seen, reason: why, replan: null, facts }));
     }
     case 'nothing':
     case 'person': {
