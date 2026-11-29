@@ -220,7 +220,7 @@ async function forward(
   const { route, call, session, model } = admitted;
   const requestKey = crypto.randomUUID();
   const store = options.credentialsOf?.(session) ?? options.credentials;
-  const sent = await store.use(route.host, senderOf(options, admitted), requestKey);
+  const sent = await store.use(route.host, senderOf(options, admitted), requestKey, model);
   const response =
     sent.ok && (sent.value.status < 300 || sent.value.status >= 400) ? sent.value : undefined;
   if (response === undefined) {
