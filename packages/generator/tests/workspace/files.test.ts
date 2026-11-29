@@ -339,7 +339,10 @@ describe('a preset with access, workers, limits, routing and checks', () => {
             },
           },
           {
-            file: { project: { name: 'web', protected: [], analyze: false }, routing: { aliases: [] } },
+            file: {
+              project: { name: 'web', protected: [], analyze: false },
+              routing: { aliases: [] },
+            },
           },
         ],
       },
