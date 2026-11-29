@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Button } from '#ui/button/index';
-import { LoadMore, StatusIcon } from '#ui/data-display/index';
+import { StatusIcon } from '#ui/data-display/index';
+import { usePaged } from '#ui/navigation/index';
 import { CodeText } from '#ui/screens/integrations/code-text';
 import { CHECK_MARK, CHECK_RULE } from '#ui/screens/integrations/panels/doctor-checks';
 import type { CheckState, DoctorCheck } from '#ui/screens/integrations/types';
@@ -12,8 +13,6 @@ export type CheckGroup = {
   readonly state: CheckState;
   readonly lines: readonly DoctorCheck[];
 };
-
-const PAGE = 10;
 
 const WORST: readonly CheckState[] = ['bad', 'wait', 'run', 'queue', 'ok', 'stop', 'skip'];
 
@@ -77,7 +76,7 @@ const Line = ({ line, mark }: { line: DoctorCheck; mark: boolean }) => (
 
 const Group = ({ group, first }: { group: CheckGroup; first: boolean }) => {
   const [open, setOpen] = useState(false);
-  const [shown, setShown] = useState(PAGE);
+  const [shown, pager] = usePaged(group.lines, 'lines', 'ps-0 pe-0', `Pages of ${group.label}`);
   const only = group.lines.length === 1 ? group.lines[0] : undefined;
   const said = only !== undefined && only.name !== group.label;
   return (
@@ -102,18 +101,11 @@ const Group = ({ group, first }: { group: CheckGroup; first: boolean }) => {
         {open && only === undefined ? (
           <>
             <ul className="m-0 mt-1 list-none p-0">
-              {group.lines.slice(0, shown).map((line) => (
+              {shown.map((line) => (
                 <Line key={line.name} line={line} mark />
               ))}
             </ul>
-            {shown < group.lines.length ? (
-              <LoadMore
-                note={`${shown} of ${group.lines.length}`}
-                onLoad={() => {
-                  setShown(shown + PAGE);
-                }}
-              />
-            ) : null}
+            {pager}
           </>
         ) : null}
       </div>
@@ -133,7 +125,7 @@ const Group = ({ group, first }: { group: CheckGroup; first: boolean }) => {
   );
 };
 
-/** The doctor's checks, one row per check with its worst state; a check with several lines counts them and lists them on Show, ten at a time. */
+/** The doctor's checks, one row per check with its worst state; a check with several lines counts them and lists them on Show, a page at a time. */
 export const CheckGroups = ({ checks }: { checks: readonly DoctorCheck[] }) => (
   <section aria-label="Checks">
     <h3 className="m-0 mb-1 text-meta font-normal text-muted">

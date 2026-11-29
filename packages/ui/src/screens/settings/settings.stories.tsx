@@ -628,11 +628,8 @@ export const Checks: Story = {
     const checks = within(within(canvasElement).getByRole('region', { name: 'Checks' }));
     await expect(checks.getByText('12 to look at')).toBeVisible();
     await userEvent.click(checks.getByRole('button', { name: 'Show 12, Projects' }));
-    await expect(checks.getByText('10 of 12')).toBeVisible();
-    await expect(checks.queryByText(/projects\/admin/)).toBeNull();
-    await userEvent.click(checks.getByRole('button', { name: 'Load more' }));
+    await expect(checks.getByText('1–12 of 12 lines')).toBeVisible();
     await expect(checks.getByText(/projects\/admin/)).toBeVisible();
-    await expect(checks.queryByText('10 of 12')).toBeNull();
     await expect(checks.getByText('6 passed · 2 skipped')).toBeVisible();
     await expect(checks.queryByText(/EDGAR_URL not set/)).toBeNull();
     await userEvent.click(checks.getByRole('button', { name: 'Show 8, Environment' }));
