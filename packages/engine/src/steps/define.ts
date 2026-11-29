@@ -54,6 +54,28 @@ export class Jump<T extends string, O> {
   }
 }
 
+/** What a local step returns to end its run cancelled on purpose, such as a card that needs no work, with the problem that says why; the step's writes commit and no later step runs. */
+export class Cancel {
+  readonly reason: Problem;
+
+  /**
+   * Names why the run ends.
+   * @param reason The problem a person reads on the cancelled run.
+   */
+  constructor(reason: Problem) {
+    this.reason = reason;
+  }
+}
+
+/**
+ * Tells a local step's cancel from its plain output or jump.
+ * @param value What the step returned.
+ * @returns True for a Cancel.
+ */
+export function isCancel(value: unknown): value is Cancel {
+  return value instanceof Cancel;
+}
+
 /**
  * Tells a local step's jump from its plain output.
  * @param value What the step returned.
@@ -68,7 +90,7 @@ export interface LocalStep<I, O, T extends string = never> extends StepBase<I, O
   readonly kind: 'local';
   readonly show?: true;
   readonly jumps?: readonly T[];
-  run(context: LocalContext, input: I): Promise<Result<O | Jump<T, O>, CallFailure>>;
+  run(context: LocalContext, input: I): Promise<Result<O | Jump<T, O> | Cancel, CallFailure>>;
 }
 
 interface RemoteBase<I, O> extends StepBase<I, O> {

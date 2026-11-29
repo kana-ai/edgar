@@ -20,7 +20,7 @@ export const notifierSubscriber = 'notifier';
 
 /** A notice as a run queues it; an update names its question by the question's dedupe key, since only the question's post learns the thread. */
 export type QueuedNotice =
-  | Extract<Notice, { readonly kind: 'pulls_ready' | 'review_done' | 'question' }>
+  | Extract<Notice, { readonly kind: 'pulls_ready' | 'review_done' | 'question' | 'declined' }>
   | {
       readonly kind: 'question_update';
       readonly question: string;
@@ -87,6 +87,7 @@ const queuedNotice: z.ZodType<QueuedNotice> = z.discriminatedUnion('kind', [
   }),
   z.strictObject({ kind: z.literal('review_done'), ...announced }),
   z.strictObject({ kind: z.literal('question'), card, question: z.string() }),
+  z.strictObject({ kind: z.literal('declined'), card, reason: z.string() }),
   z.strictObject({ kind: z.literal('question_update'), question: z.string(), update }),
 ]);
 

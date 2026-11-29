@@ -4,7 +4,7 @@ Lets Edgar talk with people in Slack.
 
 ## What it does
 
-- Posts pull requests ready for review, reviews done and questions, each with a hidden operation id so a lost answer can be read back instead of posted twice.
+- Posts pull requests ready for review, reviews done, questions, and cards only a person can resolve, each with a hidden operation id so a lost answer can be read back instead of posted twice.
 - Asks questions with buttons, one per answer (at most five), the recommended answer marked. Any other answer goes in the thread.
 - Asks for approvals with Approve and Deny buttons tied to one version of what is approved.
 - Tags the people who can act on a question.
@@ -31,7 +31,7 @@ slack({ requests: 'C0123456789', questions: 'C0123456789', domains: ['example.co
 | Option          | Default | What it is                                                                       |
 | --------------- | ------- | -------------------------------------------------------------------------------- |
 | `requests`      | none    | Channel id for pull requests ready for review and reviews done.                  |
-| `questions`     | none    | Channel id for questions and approvals.                                          |
+| `questions`     | none    | Channel id for questions, approvals and cards only a person can resolve.         |
 | `domains`       | `[]`    | Email domains of the team. Everyone else is outside. With none, all are outside. |
 | `reminderHours` | `8`     | Hours an open question or approval waits before a reminder (1 to 168).           |
 

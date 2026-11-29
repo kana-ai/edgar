@@ -14,7 +14,14 @@ import {
   type Result,
 } from '@edgar/core';
 import type { Tables } from '@edgar/database';
-import { deploySignal, Jump, type QueuedNotice, type Step, type Workflow } from '@edgar/engine';
+import {
+  Cancel,
+  deploySignal,
+  Jump,
+  type QueuedNotice,
+  type Step,
+  type Workflow,
+} from '@edgar/engine';
 import {
   DummyDriver,
   Kysely,
@@ -330,6 +337,7 @@ export interface Driven {
   readonly failure:
     | (CallFailure & { readonly code?: string; readonly message?: string })
     | undefined;
+  readonly cancelled?: Cancel['reason'];
 }
 
 /**
@@ -373,7 +381,7 @@ async function runStep(
 }
 
 /**
- * Drives a run through a workflow's steps the way the engine does: each input stored as JSON, a jump followed to its target, and a person wait with no answer left parked.
+ * Drives a run through a workflow's steps the way the engine does: each input stored as JSON, a jump followed to its target, a cancel ending the run, and a person wait with no answer left parked.
  * @param workflow The workflow.
  * @param state The world.
  * @param input The run input.
@@ -395,6 +403,8 @@ export async function drive(workflow: Workflow, state: World, input: unknown): P
       return { reached, failure: undefined, waiting: step.name };
     const result = await runStep(state, step, parsed.data);
     if (!result.ok) return { reached, failure: result.error, waiting: undefined };
+    if (result.value instanceof Cancel)
+      return { reached, failure: undefined, waiting: undefined, cancelled: result.value.reason };
     const jump: Jump<string, unknown> | undefined =
       result.value instanceof Jump ? result.value : undefined;
     const output = step.output.safeParse(jump === undefined ? result.value : jump.output);
