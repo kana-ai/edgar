@@ -256,7 +256,7 @@ async function consumeKept(
 }
 
 /**
- * Starts a wait or resumes one: with the run locked first, a kept signal of the wait's name that its output schema reads finishes it on either entry, and one it cannot read is refused; otherwise the run waits until its limit, capped by the run's deadline, or with no limit for a person wait without one.
+ * Starts a wait or resumes one: with the run locked first, a kept signal of the wait's name that its output schema reads finishes it on either entry, and one it cannot read is refused; otherwise the run waits until its limit, capped by the run's deadline unless the wait outlives it, when the deadline moves to the wait's end, or with no limit for a person wait without one.
  * @param execution The execution.
  * @param definition The step definition.
  * @param row The step row, pending or waiting.
@@ -272,10 +272,13 @@ async function runWait(
     const consumed =
       name === null ? undefined : await consumeKept(open, execution, definition, { row, name });
     if (consumed !== undefined) return consumed;
-    const limit =
+    const ends =
       definition.timeoutSeconds === null
         ? null
-        : sql<Date>`least(now() + make_interval(secs => ${definition.timeoutSeconds}), deadline_at)`;
+        : sql<Date>`now() + make_interval(secs => ${definition.timeoutSeconds})`;
+    const outlives = definition.outlivesDeadline === true && ends !== null;
+    const limit = ends === null || outlives ? ends : sql<Date>`least(${ends}, deadline_at)`;
+    const wakeAt = row.status === 'waiting' ? sql<Date>`coalesce(wake_at, ${limit})` : limit;
     const left = await leave(open, execution, {
       ...commitBase(execution),
       run: {
@@ -284,7 +287,8 @@ async function runWait(
         set: {
           waiting_on: definition.on,
           wait_signal: name,
-          wake_at: row.status === 'waiting' ? sql<Date>`coalesce(wake_at, ${limit})` : limit,
+          wake_at: wakeAt,
+          ...(outlives ? { deadline_at: sql<Date>`greatest(deadline_at, ${wakeAt})` } : {}),
         },
       },
       ...(row.status === 'pending' ? { step: { id: row.id, from: 'pending', to: 'waiting' } } : {}),

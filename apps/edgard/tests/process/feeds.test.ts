@@ -16,7 +16,14 @@ import { mapDatabaseFailure } from '@edgar/database';
 import type { OwedWrite, PollTally, PullTally } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
-import { ownFailures, owedTarget, pollLoop, sourcesOf, watchLoop } from '../../src/process/feeds';
+import {
+  ownFailures,
+  owedTarget,
+  pollLoop,
+  sourcesOf,
+  unservedFeeders,
+  watchLoop,
+} from '../../src/process/feeds';
 import { createLogger } from '../../src/process/logger';
 
 const signal = new AbortController().signal;
@@ -106,6 +113,21 @@ function owed(extension: string, slot = 'status'): OwedWrite {
 }
 
 const mounts = [board({}, { id: 'cards' }), board({}, { id: 'notes' }), board({}, { id: 'spare' })];
+
+describe('unservedFeeders', () => {
+  test('names each feeder whose workflow this worker does not run, with its project and workflow, and none it runs', () => {
+    const qa = projectWith([
+      { mount: 'github', workflow: 'card.to-pr' },
+      { mount: 'linear', name: 'tickets', workflow: 'card.to-pr' },
+      { mount: 'uptime', workflow: 'edgar.demo' },
+    ]);
+    expect(unservedFeeders([qa], ['edgar.demo'])).toEqual([
+      'qa/github: card.to-pr',
+      'qa/tickets: card.to-pr',
+    ]);
+    expect(unservedFeeders([qa], ['edgar.demo', 'card.to-pr'])).toEqual([]);
+  });
+});
 
 describe('sourcesOf', () => {
   test('reads from the feeder mounts and writes back only to a private tracker mount', async () => {
@@ -381,6 +403,20 @@ describe('the forges of a worker', () => {
     const sources = sourcesOf([...mounts, forgeOnly({}, { id: 'code' })], context, []);
     if (!sources.ok) throw new Error('the sources did not build');
     expect([...sources.value.forges.keys()]).toEqual(['code']);
+  });
+
+  test('refuses two forges when a repository names neither, and takes the one it names', () => {
+    const two = [...mounts, forgeOnly({}, { id: 'code' }), forgeOnly({}, { id: 'public' })];
+    expect(sourcesOf(two, context, [projectWith([])])).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_repository_forge_unnamed' }],
+    });
+    const file = ProjectFile.parse({
+      project: { name: 'qa' },
+      repositories: [{ url: 'https://example.com/qa', forge: 'public' }],
+    });
+    const named = { folder: '/w/projects/qa', file };
+    expect(sourcesOf(two, context, [named]).ok).toBe(true);
   });
 });
 

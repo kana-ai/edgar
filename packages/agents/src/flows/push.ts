@@ -171,7 +171,7 @@ async function filesOf(
 }
 
 /**
- * Commits the recorded paths on a branch with the checkout's commit as the expected head, after the credential scan; a branch that moved is a conflict that ends the run.
+ * Commits the recorded paths on a branch with the checkout's commit as the expected head, after the credential scan, signed off when the project's repository asks for it; a branch that moved is a conflict that ends the run.
  * @param ports The ports.
  * @param target Who asked, the project, the checkout and the branch.
  * @param message The commit message.
@@ -197,6 +197,7 @@ export async function pushed(
       expectedHead: target.slot.base,
       message,
       files: files.value,
+      signOff: target.project.signOff,
     },
     signal,
   );

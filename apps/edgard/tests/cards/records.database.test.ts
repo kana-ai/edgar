@@ -131,6 +131,7 @@ describe('the project port', () => {
         defaultBranch: 'main',
         checks: [{ name: 'unit', run: 'bun test' }],
         ci: 'expected',
+        signOff: false,
         configuration: {
           repository: { url: 'https://github.com/octo/web.git', branch: null },
           checks: [{ name: 'unit', run: 'bun test' }],
@@ -155,15 +156,46 @@ describe('the project port', () => {
     });
   });
 
-  test('refuses a workspace with no forge or two', async () => {
+  test('refuses a workspace with no forge, and two forges when the repository names none', async () => {
     const run = await runOf('web');
-    for (const forges of [[], ['github', 'gitlab']])
-      expect(
-        await projectOf({ database: fresh.database, projects: [web], forges })({
-          runId: run,
-          step: 'seen',
-        }),
-      ).toMatchObject({ ok: false, error: { code: 'error_forge_unresolved', retry: 'permanent' } });
+    const read = (forges: readonly string[]) =>
+      projectOf({ database: fresh.database, projects: [web], forges })({
+        runId: run,
+        step: 'seen',
+      });
+    expect(await read([])).toMatchObject({
+      ok: false,
+      error: { code: 'error_forge_unresolved', retry: 'permanent' },
+    });
+    expect(await read(['github', 'gitlab'])).toMatchObject({
+      ok: false,
+      error: { code: 'error_repository_forge_unnamed', retry: 'permanent' },
+    });
+  });
+
+  test('pushes through the forge mount the repository names, signed off when it asks, and refuses a name that is no forge', async () => {
+    const run = await runOf('web');
+    const named = (forge: string) => ({
+      ...web,
+      file: ProjectFile.parse({
+        project: { name: 'web' },
+        repositories: [{ url: 'https://github.com/octo/web.git', forge, sign_off: true }],
+      }),
+    });
+    const forges = ['github', 'github-public'];
+    const read = (forge: string) =>
+      projectOf({ database: fresh.database, projects: [named(forge)], forges })({
+        runId: run,
+        step: 'seen',
+      });
+    expect(await read('github-public')).toMatchObject({
+      ok: true,
+      value: { mount: 'github-public', signOff: true },
+    });
+    expect(await read('gitlab')).toMatchObject({
+      ok: false,
+      error: { code: 'error_repository_forge_unknown', retry: 'permanent' },
+    });
   });
 
   test('refuses a run whose project the workspace no longer has', async () => {
@@ -371,16 +403,22 @@ describe('the owe port for a move', () => {
   };
 
   test.each([
-    ['working', { state: 'In Progress', ahead: ['In Review', 'In Testing'] }],
-    ['review', { state: 'In Review', ahead: ['In Testing'] }],
-    ['waiting', { state: 'Waiting', ahead: ['In Testing'] }],
-    ['testing', { state: 'In Testing', ahead: [] }],
-  ])("owes the feed's state for %s, with the states of the later stages", async (stage, move) => {
-    const owed = await movedFor({ workflow: 'card.to-pr', tracker: 'none', statuses }, stage);
-    expect(owed).toEqual([
-      { extension: 'linear', target: 'WEB-2', slot: 'status', desired: JSON.stringify(move) },
-    ]);
-  });
+    ['working', { state: 'In Progress', ahead: ['In Review', 'In Testing'], behind: ['Waiting'] }],
+    ['review', { state: 'In Review', ahead: ['In Testing'], behind: ['In Progress', 'Waiting'] }],
+    ['waiting', { state: 'Waiting', ahead: ['In Testing'], behind: ['In Progress', 'In Review'] }],
+    [
+      'testing',
+      { state: 'In Testing', ahead: [], behind: ['In Progress', 'In Review', 'Waiting'] },
+    ],
+  ])(
+    "owes the feed's state for %s, with the states of the later and earlier stages",
+    async (stage, move) => {
+      const owed = await movedFor({ workflow: 'card.to-pr', tracker: 'none', statuses }, stage);
+      expect(owed).toEqual([
+        { extension: 'linear', target: 'WEB-2', slot: 'status', desired: JSON.stringify(move) },
+      ]);
+    },
+  );
 
   test('owes nothing for a feed that sets no statuses, a stage it does not name, or a value that is not a stage', async () => {
     expect(await movedFor({ workflow: 'card.to-pr', tracker: 'none' }, 'working')).toEqual([]);

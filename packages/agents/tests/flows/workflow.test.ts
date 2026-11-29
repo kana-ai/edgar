@@ -328,6 +328,17 @@ describe('cardToPr', () => {
       timeoutSeconds: deployWaitSeconds,
     });
     expect(deployWaitSeconds).toBe(30 * 24 * 3600);
+    expect(deploy?.kind === 'wait' && deploy.outlivesDeadline === true).toBe(true);
+  });
+
+  test('asks the forge to sign off its commit only when the project asks for it', async () => {
+    const plain = world();
+    await drive(flow(plain), plain, team);
+    expect(plain.commits[0]?.signOff).toBe(false);
+    const signed = world();
+    signed.project = { ...signed.project, signOff: true };
+    await drive(flow(signed), signed, team);
+    expect(signed.commits[0]?.signOff).toBe(true);
   });
 
   test('starts from the base commit the run input names instead of the default branch head', async () => {
@@ -1549,6 +1560,13 @@ describe('verify', () => {
       checked: true,
       watch: true,
     });
+  });
+});
+
+describe('the merge wait', () => {
+  test("outlives the run's deadline, so a pull request open for days still takes a team member's revisions", () => {
+    const merge = flow(world()).steps.find((step) => step.name === 'merge');
+    expect(merge?.kind === 'wait' && merge.outlivesDeadline === true).toBe(true);
   });
 });
 

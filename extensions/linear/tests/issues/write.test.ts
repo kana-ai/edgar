@@ -127,6 +127,7 @@ describe('linearTracker.write', () => {
   test.each([
     ['a person completed', { name: 'Done', type: 'completed' }],
     ['a person canceled', { name: 'Canceled', type: 'canceled' }],
+    ['a person marked a duplicate', { name: 'Duplicate', type: 'duplicate' }],
     ['already in the desired state', { name: 'in review', type: 'started' }],
     ['in a state ahead of it', { name: 'In Testing', type: 'started' }],
   ])('leaves a card %s where it is, without updating', async (_case, now) => {
@@ -157,6 +158,21 @@ describe('linearTracker.write', () => {
       { variables: { name: 'In Progress' } },
       { variables: { input: { stateId: 's-1' } } },
     ]);
+  });
+
+  test('moves a card on to done from an earlier column the team counts as finished', async () => {
+    const done = JSON.stringify({
+      state: 'Done',
+      ahead: [],
+      behind: ['In Progress', 'In Testing'],
+    });
+    const updated = answer(200, { data: { issueUpdate: { success: true } } });
+    const { tracker, sent } = trackerWith([
+      statesAnswer({ name: 'In Testing', type: 'completed' }, [{ id: 's-9' }]),
+      updated,
+    ]);
+    expect(await tracker.write(owed('status', done), signal)).toMatchObject({ ok: true });
+    expect(sent[1]?.body).toMatchObject({ variables: { input: { stateId: 's-9' } } });
   });
 
   test('passes a failed read of the state through without updating the card', async () => {

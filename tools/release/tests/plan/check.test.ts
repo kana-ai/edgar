@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { forbiddenEntries } from '../../src/plan/check';
+import { forbiddenEntries, type Entry } from '../../src/plan/check';
 
 describe('forbiddenEntries', () => {
   test('passes the binaries, the web server with its modules, the host files and the skills', () => {
@@ -46,6 +46,22 @@ describe('forbiddenEntries', () => {
       'host/node_modules/x/index.js (node_modules outside the web server)',
       'web/node_modules/next (a link that leaves the release)',
       'web/node_modules/react (a link that leaves the release)',
+    ]);
+  });
+});
+
+describe('a package that ships its sources', () => {
+  test('keeps its source files, and still refuses tests, environment files and links that leave it', () => {
+    const entries: readonly Entry[] = [
+      { path: 'package/src/index.ts', kind: 'file' },
+      { path: 'package/src/client/mapping.test.ts', kind: 'file' },
+      { path: 'package/.env', kind: 'file' },
+      { path: 'package/src/out', kind: 'link', target: '../../../etc' },
+    ];
+    expect(forbiddenEntries(entries, 'sources')).toEqual([
+      'package/src/client/mapping.test.ts (a test file)',
+      'package/.env (an environment file)',
+      'package/src/out (a link that leaves the release)',
     ]);
   });
 });
