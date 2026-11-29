@@ -166,3 +166,23 @@ export const Usage = z.strictObject({
   totalCents: z.number().int().min(0),
   nextCursor: z.string().max(400).nullable(),
 });
+
+/** One pause of new work: who paused it, when and why, and who resumed it when, if anyone has. */
+export const PauseEntry = z.strictObject({
+  by: z.string(),
+  at: Instant,
+  reason: z.string(),
+  resumedBy: z.string().nullable(),
+  resumedAt: Instant.nullable(),
+});
+
+/** Whether new work is paused: the open pause, how many new runs wait and how many runs carry on, and the last pauses, newest first. */
+export const Pause = z.strictObject({
+  paused: PauseEntry.nullable(),
+  waiting: z.int().min(0),
+  running: z.int().min(0),
+  lately: z.array(PauseEntry).max(10),
+});
+
+/** Why an Admin pauses new work, in their words. */
+export const PauseInput = z.strictObject({ reason: z.string().trim().min(1).max(500) });

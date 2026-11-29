@@ -204,6 +204,9 @@ Every API command takes `--json` (print the answer as it came) and `--help` (pri
 | `edgar config show`                                                                                          | admin    | Shows the workspace settings.                                                                                                                                    |
 | `edgar config preview --file edgar.toml\|edgar.config.ts --base-sha256 <hash> --content <text>`              | admin    | Shows what a change to a settings file would do.                                                                                                                 |
 | `edgar config apply --file edgar.toml\|edgar.config.ts --base-sha256 <hash> --content <text>`                | admin    | Applies a change to a settings file.                                                                                                                             |
+| `edgar pause show`                                                                                           | viewer   | Shows whether new work is paused, by whom and why, how many new runs wait, and the last pauses.                                                                  |
+| `edgar pause --reason <text>`                                                                                | admin    | Pauses new work: runs that never started wait, runs under way carry on, nothing is dropped.                                                                      |
+| `edgar resume`                                                                                               | admin    | Resumes new work; the runs that waited start in order.                                                                                                           |
 
 `--expected-version` is the run's version as you last saw it. A stale version is refused, so two people cannot act on the same run at once.
 

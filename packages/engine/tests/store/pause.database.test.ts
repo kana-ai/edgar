@@ -1,0 +1,75 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { memberId, type MemberId } from '@edgar/core';
+import { transaction } from '@edgar/database';
+import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
+import { pauseState, pauseWork, resumeWork } from '../../src/store/pause';
+import { seedProject, seedRun } from '../seed';
+
+const fresh: { current?: FreshDatabase } = {};
+
+/**
+ * The test database, once beforeAll made it.
+ * @returns The fresh database.
+ */
+function database(): FreshDatabase['database'] {
+  if (fresh.current === undefined) throw new Error('beforeAll did not run');
+  return fresh.current.database;
+}
+
+beforeAll(async () => {
+  fresh.current = await freshDatabase();
+});
+
+afterAll(async () => {
+  await fresh.current?.drop();
+});
+
+/**
+ * Adds a member.
+ * @param name Their display name.
+ * @returns Their id.
+ */
+async function member(name: string): Promise<MemberId> {
+  const row = await database()
+    .insertInto('members')
+    .values({ identity: `id-${name}`, email: `${name}@example.com`, display_name: name })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return memberId.parse(row.id);
+}
+
+describe('pauses', () => {
+  test("names the server for a pause through the server's own command line", async () => {
+    await transaction(database(), (open) => pauseWork(open, null, 'Draining for a deploy'));
+    const state = await pauseState(database());
+    await transaction(database(), (open) => resumeWork(open, null));
+    expect(state.open).toMatchObject({ by: 'the server', reason: 'Draining for a deploy' });
+    expect((await pauseState(database())).lately[0]).toMatchObject({ resumedBy: 'the server' });
+  });
+
+  test('pause, a second pause, resume and a second resume, with who and why kept', async () => {
+    const [ada, lin] = await Promise.all([member('Ada'), member('Lin')]);
+    const project = await seedProject(database());
+    await seedRun(database(), project);
+    const first = await transaction(database(), (open) => pauseWork(open, ada, 'Deploying'));
+    const again = await transaction(database(), (open) => pauseWork(open, lin, 'Also me'));
+    const during = await pauseState(database());
+    const resumed = await transaction(database(), (open) => resumeWork(open, lin));
+    const twice = await transaction(database(), (open) => resumeWork(open, lin));
+    const after = await pauseState(database());
+    expect(first.ok).toBe(true);
+    expect(again).toMatchObject({
+      ok: false,
+      error: { code: 'error_work_paused', kind: 'conflict' },
+    });
+    expect(during).toMatchObject({
+      open: { by: 'Ada', reason: 'Deploying' },
+      waiting: 1,
+      running: 0,
+    });
+    expect(resumed.ok).toBe(true);
+    expect(twice).toMatchObject({ ok: false, error: { code: 'error_work_not_paused' } });
+    expect(after.open).toBeUndefined();
+    expect(after.lately).toMatchObject([{ by: 'Ada', reason: 'Deploying', resumedBy: 'Lin' }]);
+  });
+});

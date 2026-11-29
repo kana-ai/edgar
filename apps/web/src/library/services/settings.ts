@@ -8,13 +8,14 @@ import type {
   Limit,
   Member,
   ModelKey,
+  PauseData,
   Remote,
   Role,
   SaveMark,
   SettingsData,
   SettingsFile,
 } from '@edgar/ui/screens';
-import { startedOf } from '#web/library/rules/format';
+import { clockOf, dayOf, startedOf } from '#web/library/rules/format';
 import { isDenied, remoteOf, sentenceOf, valueOf } from '#web/library/rules/outcome';
 
 /** One page of a list as a route answers it: its rows, and the cursor of the page after it, null on the last page. */
@@ -30,13 +31,19 @@ export type MemberRow = OutputOf<'members'>['members'][number];
 type CheckRow = OutputOf<'doctor'>['checks'][number];
 
 /** The settings pages the API backs; the rest of the kit's pages have no route behind them yet. */
-export type ShownPage = 'general' | 'members' | 'keys' | 'files';
+export type ShownPage = 'general' | 'members' | 'keys' | 'pause' | 'files';
 
 /** The pages one person may open, in the nav's order; the first opens when the address names none of them. */
 export type ShownPages = readonly [ShownPage, ...ShownPage[]];
 
 /** An admin's pages; the kit hides the rest. */
-export const adminPages = ['general', 'members', 'keys', 'files'] as const satisfies ShownPages;
+export const adminPages = [
+  'general',
+  'members',
+  'keys',
+  'pause',
+  'files',
+] as const satisfies ShownPages;
 
 /** Anyone else's pages: their own model keys, since the settings route is for admins. */
 export const memberPages = ['keys'] as const satisfies ShownPages;
@@ -355,7 +362,7 @@ function filesOf(settings: OutputOf<'settings'>): readonly SettingsFile[] {
 
 /**
  * Maps the settings route and the members onto the Settings screen; model keys are added apart, by keysOf.
- * shortcut: budgets, reminders and pause have no route, so their data is empty and the kit does not list those pages; time zone, working hours and the server version are in no route, so General hides them.
+ * shortcut: budgets and reminders have no route, so their data is empty and the kit does not list those pages; time zone, working hours and the server version are in no route, so General hides them.
  * @param settings The settings route's answer.
  * @param members The first page of members, when it loaded.
  * @param email The signed-in email.
@@ -402,6 +409,35 @@ export function settingsOf(
     pause: { running: 0, lately: [] },
     files: filesOf(settings),
     filesWritten: file === undefined ? '' : `sha256 ${file.sha256.slice(0, 12)}`,
+  };
+}
+
+/**
+ * Maps the pause route onto the Pause page: the open pause with who, when, why and how many new runs wait, the runs that carry on, and the last pauses.
+ * @param pause The pause route's answer.
+ * @param zone The zone clocks are shown in.
+ * @returns What the Pause page shows.
+ */
+export function pauseOf(pause: OutputOf<'pause'>, zone: string): PauseData {
+  const when = (instant: string) => `${dayOf(new Date(instant), zone)} ${clockOf(instant, zone)}`;
+  return {
+    ...(pause.paused === null
+      ? {}
+      : {
+          paused: {
+            by: pause.paused.by,
+            at: when(pause.paused.at),
+            reason: pause.paused.reason,
+            waiting: pause.waiting,
+          },
+        }),
+    running: pause.running,
+    lately: pause.lately.map((entry) => ({
+      title: `Paused by ${entry.by}`,
+      note:
+        entry.resumedBy === null ? entry.reason : `${entry.reason} · resumed by ${entry.resumedBy}`,
+      when: when(entry.at),
+    })),
   };
 }
 
@@ -521,11 +557,12 @@ export async function loadSettings(
   now: Date,
   zone: string,
 ): Promise<SettingsLoad> {
-  const [settings, members, doctor, credentials] = await Promise.all([
+  const [settings, members, doctor, credentials, pause] = await Promise.all([
     client.call('settings', {}),
     client.call('members', { limit: 20 }),
     client.call('doctor', { limit: 20 }),
     client.call('credentialsList', {}),
+    client.call('pause', {}),
   ]);
   const keys = credentials.ok ? keysOf(credentials.value.credentials, email, now, zone) : undefined;
   if (!settings.ok && isDenied(settings.error)) {
@@ -545,6 +582,7 @@ export async function loadSettings(
             value: {
               ...settingsOf(settings.value, valueOf(members), email, valueOf(doctor)),
               keys,
+              ...(pause.ok ? { pause: pauseOf(pause.value, zone) } : {}),
             },
           }
         : settings,

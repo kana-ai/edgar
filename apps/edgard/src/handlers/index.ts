@@ -25,6 +25,7 @@ import {
   type CredentialsDependencies,
 } from './credentials';
 import { createDoctor } from './doctor';
+import { createPause, createPauseEnd, createPauseStart } from './pause';
 import { createEvents } from './events';
 import { createExtensions, type ExtensionsDependencies } from './extensions';
 import type { RunFiles } from './folder';
@@ -82,6 +83,9 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
     runsCancel: createRunsCancel(dependencies),
     writesResend: createWritesResend(dependencies),
     questionsAnswer: createQuestionsAnswer(dependencies),
+    pause: createPause(dependencies),
+    pauseStart: createPauseStart(dependencies),
+    pauseEnd: createPauseEnd(dependencies),
     settings: createSettings(dependencies),
     settingsPreview: createSettingsPreview(dependencies),
     settingsChange: createSettingsChange(dependencies),

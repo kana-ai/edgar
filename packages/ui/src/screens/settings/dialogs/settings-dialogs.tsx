@@ -117,7 +117,7 @@ export const PauseDialog = ({ open, onOpenChange, running, onPause }: PauseDialo
       open={open}
       onOpenChange={onOpenChange}
       title="Pause new work?"
-      description={`New tickets from Linear, GitHub and the feeders wait in the queue; nothing is dropped. The ${running} running runs carry on. Everyone sees one line on Home with Resume.`}
+      description={`New runs from every source wait in the queue; nothing is dropped. The ${running} running runs carry on until they finish.`}
       confirmLabel="Pause new work"
       onConfirm={() => onPause(reason.trim())}
     >
