@@ -15,6 +15,12 @@ import { errors } from '../error';
 import { notifyWake } from '../scheduler/wake';
 import { append, commit } from './guard';
 
+/** Who cancels: a member, by member id or local for the local principal, or a feeder, by its feed's name, when the card was closed upstream. */
+export interface Canceller {
+  readonly kind: 'member' | 'feeder';
+  readonly id: string;
+}
+
 /** What a cancel did: cancelled now, asked the running holder to stop, or found the run already finished. */
 export type CancelReceipt =
   | { readonly state: 'cancelled' }
@@ -25,7 +31,7 @@ export type CancelReceipt =
  * Cancels a run; idempotent, and a running run is asked to stop at its next check.
  * @param transaction The caller's transaction.
  * @param runId The run.
- * @param by The member id of who cancels, or local for the local principal; the role check is the caller's.
+ * @param by Who cancels; a member's role check is the caller's.
  * @param release The release writing.
  * @param reason Why, as the person said it, kept in the journal.
  * @returns The receipt, or error_run_not_found.
@@ -33,7 +39,7 @@ export type CancelReceipt =
 export async function cancelRun(
   transaction: DatabaseTransaction,
   runId: RunId,
-  by: string,
+  by: Canceller,
   release: string,
   reason?: string,
 ): Promise<Result<CancelReceipt, Problem>> {
@@ -57,7 +63,7 @@ export async function cancelRun(
       .execute();
     const asked = await append(transaction, {
       runId,
-      actor: { kind: 'member', id: by },
+      actor: by,
       release,
       event: { type: 'run_cancel_requested', data: said },
     });
@@ -68,11 +74,11 @@ export async function cancelRun(
   const step = await unfinishedStep(transaction, runId);
   const cancelled = await commit(transaction, {
     runId,
-    actor: { kind: 'member', id: by, epoch: epoch.parse(run.epoch) },
+    actor: { ...by, epoch: epoch.parse(run.epoch) },
     release,
     run: { from: status, to: 'cancelled', set: { waiting_on: null, wait_signal: null } },
     ...(step === undefined ? {} : { step: { ...step, to: 'cancelled' } }),
-    event: { type: 'run_cancelled', data: { by, ...said } },
+    event: { type: 'run_cancelled', data: { by: by.id, ...said } },
   });
   if (!cancelled.ok) return cancelled;
   await transaction
