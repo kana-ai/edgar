@@ -97,7 +97,7 @@ describe('questionText code blocks', () => {
   };
   const long = `label "ubuntu-99" is unknown. available labels are ${Array.from({ length: 60 }, (_, index) => `"runner-${index}"`).join(', ')}`;
   const question = [
-    'I hit the same problem twice in a row. These checks did not pass: workflows (failed). Should I try one more round, or stop?',
+    'My change failed the same way twice in a row. These checks did not pass: workflows (failed). Should I try one more round, or stop?',
     '',
     'The last lines of workflows:',
     '```',
@@ -119,7 +119,7 @@ describe('questionText code blocks', () => {
     expect(lines.at(-2)).toBe('288 |     runs-on: ubuntu-99');
     expect(lines.every((line) => line.length <= 121)).toBe(true);
     expect(lines.at(-1)?.endsWith('…')).toBe(true);
-    expect(text).toContain('*Requires a human:* I hit the same problem twice in a row.');
+    expect(text).toContain('*Requires a human:* My change failed the same way twice in a row.');
     expect(text).toContain('\nThe last lines of workflows:\n```');
   });
 
