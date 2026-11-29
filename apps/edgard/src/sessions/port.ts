@@ -101,6 +101,7 @@ export interface PortDependencies {
     >
   >;
   readonly wait: Wait;
+  readonly now: () => number;
   readonly listen: Listen;
   readonly reviewer: ReviewerFactory | undefined;
   readonly guardRoot: string;
@@ -549,7 +550,7 @@ interface Launches {
 }
 
 /**
- * Builds the watch over a session's turns: its runtime, its step and the timeout of the step's stage, on the port's clock.
+ * Builds the watch over a session's turns: its runtime, its step, the timeout of the step's stage and the run's deadline, on the port's clock.
  * @param dependencies The port's clock.
  * @param prepared The request, the runtime and the stage's timeout.
  * @returns The watch.
@@ -559,6 +560,8 @@ function watchOf(dependencies: PortDependencies, prepared: Prepared): TurnWatch 
     runtime: prepared.runtime.name,
     step: prepared.request.step,
     timeoutMinutes: prepared.timeoutMinutes,
+    deadline: prepared.request.deadline,
+    now: dependencies.now,
     wait: dependencies.wait,
   };
 }

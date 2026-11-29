@@ -235,6 +235,7 @@ function mountOf(runtime: object | undefined): ExtensionMount {
     logs: undefined,
     releases: undefined,
     evidence: undefined,
+    slotEnvironment: undefined,
     runtime,
   };
 }
@@ -364,6 +365,7 @@ function portWith(
         }),
       ),
     wait: () => new Promise<void>(() => undefined),
+    now: () => Date.parse('2026-11-30T00:00:00Z'),
     listen: (options) => {
       trace.guards.push(options);
       return ok({
@@ -395,6 +397,7 @@ function portWith(
       limits: { memoryMaxBytes: 1_000_000, tasksMax: 64, runtimeMaxSeconds: 3_600 },
       cli: ['/usr/local/bin/edgar'],
       effects: effectsOf(trace),
+      variables: () => ({}),
     },
     workspace: { repository: 'octo/example' },
     runsRoot: '/srv/runs',
@@ -603,6 +606,21 @@ describe('createAgentPort open', () => {
         await Array.fromAsync(opened.value.handle.turn({ message: 'go', context: '' }, signal));
     }
     expect(asked).toEqual([90 * 60_000, 30 * 60_000, 240 * 60_000, 30 * 60_000]);
+  });
+
+  test("watches a turn only until the run's deadline when it comes before the stage's timeout", async () => {
+    const asked: number[] = [];
+    const { sessions } = portWith(() => ({
+      wait: (milliseconds) => {
+        asked.push(milliseconds);
+        return new Promise<void>(() => undefined);
+      },
+    }));
+    const deadline = new Date('2026-11-30T00:20:00Z');
+    const opened = await sessions.port.open({ ...requestFor('coder'), deadline }, signal);
+    if (opened.ok)
+      await Array.fromAsync(opened.value.handle.turn({ message: 'go', context: '' }, signal));
+    expect(asked).toEqual([20 * 60_000, 30 * 60_000]);
   });
 
   test('copies no skill for an agent that names none', async () => {

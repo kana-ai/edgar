@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ok, type RunId } from '@edgar/core';
-import { transaction } from '@edgar/database';
+import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
-import { tellEnded } from '../../src/delivery/endings';
+import { endedText, tellEnded } from '../../src/delivery/endings';
 import { owe } from '../../src/delivery/owe';
 import { endedNotice, runningRun, seedCardThread, toldOf } from '../seed';
 
@@ -118,12 +118,41 @@ describe('tellEnded', () => {
     });
   });
 
-  test('tells no card a run without one, and opens no thread for a run that never posted', async () => {
+  test('tells no card a run without one, and posts one ended notice of its own for a run that never posted', async () => {
     const fence = await runningRun(database());
     await transaction(database(), async (open) => {
       await tellEnded(open, fence.runId, 'failed');
       return ok(undefined);
     });
-    expect(await toldOf(database(), fence.runId)).toEqual({ comments: [], notices: [] });
+    expect(await toldOf(database(), fence.runId)).toEqual({
+      comments: [],
+      notices: [{ kind: 'ended', card: { title: 'Test run' }, text: endedText('failed') }],
+    });
+  });
+
+  test("posts one ended notice with the card's key and the comment's sentence for a run on a card that never posted, and a second pass posts nothing more", async () => {
+    const fence = await runningRun(database());
+    await database()
+      .updateTable('runs')
+      .set({ ticket: 'ENG-412', settings: jsonb({ tracker: 'linear' }) })
+      .where('id', '=', fence.runId)
+      .execute();
+    const end = () =>
+      transaction(database(), async (open) => {
+        await tellEnded(open, fence.runId, { stage: 'plan' });
+        return ok(undefined);
+      });
+    await end();
+    await end();
+    expect(await toldOf(database(), fence.runId)).toEqual({
+      comments: [1],
+      notices: [
+        {
+          kind: 'ended',
+          card: { id: 'ENG-412', title: 'Test run' },
+          text: endedText({ stage: 'plan' }),
+        },
+      ],
+    });
   });
 });

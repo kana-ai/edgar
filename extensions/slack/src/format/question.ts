@@ -123,6 +123,16 @@ export function declinedText(card: NoticeCard, reason: string): string {
 }
 
 /**
+ * Writes how a run that never opened a thread ended: its card, then the sentence its card comment says.
+ * @param card The run's card.
+ * @param text What the card comment says.
+ * @returns The message text.
+ */
+export function endedText(card: NoticeCard, text: string): string {
+  return `${headline(card)}\n${prose(text)}`;
+}
+
+/**
  * Writes what became of a question, said in its thread.
  * @param update What became of it.
  * @param mention The Slack user id of whoever answered before, for a question asked again.
