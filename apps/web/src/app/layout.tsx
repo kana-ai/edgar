@@ -3,6 +3,7 @@ import '@fontsource/inter/500.css';
 import '@fontsource/inter/600.css';
 import '@fontsource/jetbrains-mono/400.css';
 import './styles.css';
+import type { Outcome } from '@edgar/contracts';
 import type { Metadata } from 'next';
 import { cookies, headers } from 'next/headers';
 import type { ReactNode } from 'react';
@@ -20,9 +21,9 @@ export const metadata: Metadata = { title: 'Edgar' };
 /**
  * Finds runs for the command menu, on the server, as the person asking.
  * @param query The typed text.
- * @returns The runs found.
+ * @returns The runs found, or why edgard refused.
  */
-async function searchRuns(query: string): Promise<readonly RunHit[]> {
+async function searchRuns(query: string): Promise<Outcome<readonly RunHit[]>> {
   'use server';
   return findRuns(await requestClient(), query);
 }
