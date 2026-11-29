@@ -355,6 +355,19 @@ Optional. One table per agent step, such as `[stages.implement]`, named after th
 
 Every agent step has this limit, 240 minutes when its stage names none, which is also the most a session unit lives. A session that sends no event for 30 minutes, such as one stuck on a tool call that never returns, is stopped too: its turn ends with `error_runtime_silent`, and the step is tried again on its next attempt, resuming the same session.
 
+### [approvals]
+
+Optional. Gates a person must clear before EDGAR acts on this project. They only add to the four gates a person always holds: merging to the default branch, a production deploy, secrets or access, and a destructive operation.
+
+| Key   | Type                                | Default | What it does                                                                                                                                                                                           |
+| ----- | ----------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `add` | list of `push_branch` and `open_pr` | `[]`    | Once the checks pass and the review is done, the run asks a person before it pushes a branch. An answer of ship goes on to the branch and the pull request, and stop ends the run with nothing pushed. |
+
+```toml
+[approvals]
+add = ["open_pr"]
+```
+
 ### [releases]
 
 Optional. Without it, a `card.to-pr` run ends when its pull request is merged. With it, the run waits after the merge until the fix runs where the project deploys, then tells the card.

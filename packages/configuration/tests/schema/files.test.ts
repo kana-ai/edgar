@@ -818,3 +818,31 @@ describe('bug labels in a project file', () => {
     });
   });
 });
+
+describe('[approvals] in a project file', () => {
+  const path = 'projects/qa/edgar.toml';
+
+  test('adds no gate unless the project lists one, and keeps the ones it lists', () => {
+    expect(parseTomlFile(path, project, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { approvals: { add: [] } },
+    });
+    expect(
+      parseTomlFile(
+        path,
+        `${project}\n[approvals]\nadd = ["open_pr", "push_branch"]\n`,
+        ProjectFile,
+      ),
+    ).toMatchObject({ ok: true, value: { approvals: { add: ['open_pr', 'push_branch'] } } });
+  });
+
+  test.each([
+    ['a gate only a person holds anyway', 'add = ["merge_default_branch"]'],
+    ['an unknown gate', 'add = ["deploy"]'],
+  ])('refuses %s', (_case, line) => {
+    expect(parseTomlFile(path, `${project}\n[approvals]\n${line}\n`, ProjectFile)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_invalid_value' }],
+    });
+  });
+});
