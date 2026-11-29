@@ -326,6 +326,24 @@ export function unservedFeeders(
 }
 
 /**
+ * Lists the `[[investigate]]` entries a worker leaves unrun because it does not run window.investigate; their windows are never read on it.
+ * @param projects The workspace's projects.
+ * @param workflows The names of the workflows this worker runs.
+ * @returns Each such entry as `<project>/investigate: <source>`.
+ */
+export function unservedWindows(
+  projects: readonly Project[],
+  workflows: readonly string[],
+): readonly string[] {
+  if (workflows.includes('window.investigate')) return [];
+  return projects.flatMap((project) =>
+    project.file.investigate.map(
+      (entry) => `${project.file.project.name}/investigate: ${entry.source}`,
+    ),
+  );
+}
+
+/**
  * Makes the projects and then the feeds match the workspace at worker start; a project whose row could not be made is logged and skipped.
  * @param database The worker's database.
  * @param projects The workspace's projects.

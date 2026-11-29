@@ -22,6 +22,7 @@ import {
   pollLoop,
   sourcesOf,
   unservedFeeders,
+  unservedWindows,
   watchLoop,
 } from '../../src/process/feeds';
 import { createLogger } from '../../src/process/logger';
@@ -126,6 +127,19 @@ describe('unservedFeeders', () => {
       'qa/tickets: card.to-pr',
     ]);
     expect(unservedFeeders([qa], ['edgar.demo', 'card.to-pr'])).toEqual([]);
+  });
+});
+
+describe('unservedWindows', () => {
+  test('names each [[investigate]] entry while this worker does not run window.investigate, and none once it does', () => {
+    const file = ProjectFile.parse({
+      project: { name: 'qa' },
+      repositories: [{ url: 'https://example.com/qa' }],
+      investigate: [{ source: 'cloud-logs', tracker: 'linear', every_minutes: 15 }],
+    });
+    const qa = { folder: '/w/projects/qa', file };
+    expect(unservedWindows([qa], ['card.to-pr'])).toEqual(['qa/investigate: cloud-logs']);
+    expect(unservedWindows([qa], ['window.investigate'])).toEqual([]);
   });
 });
 
