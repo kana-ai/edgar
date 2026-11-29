@@ -1,8 +1,16 @@
 import type { NoticeCard, QuestionUpdate } from '@edgar/core';
 import { escaped, link, shortened, shownName } from './markup';
 
-/** The longest question shown before it is cut at a word: well past the longest question a workflow builds, which already shortens the model's own text, so a question keeps its question mark and where to answer, and only a runaway one is cut. */
-const longestQuestion = 1000;
+/** The longest stretch of prose shown before it is cut at a word: well past the longest question a workflow builds, which already shortens the model's own text, so a question keeps its question mark and where to answer, and only a runaway one is cut. */
+const longestProse = 1000;
+
+/** A fenced block in a question, such as the end of a failed check's output. */
+const fence = /```[^\n]*\n([\s\S]*?)\n?```/g;
+
+/** How a log shows in Slack: at most two blocks, each its last lines, each line cut, so no block outgrows a glance and every fence stays closed. */
+const shownBlocks = 2;
+const shownLines = 8;
+const longestLine = 120;
 
 const endings = {
   closed: 'No longer needed. Now closed.',
@@ -12,12 +20,48 @@ const endings = {
 } as const satisfies Record<Extract<QuestionUpdate, { readonly kind: 'ended' }>['outcome'], string>;
 
 /**
- * A question as it is shown: trimmed, cut at a word past 1000 characters, escaped.
+ * Folds prose onto one line per paragraph, cut at a word past its limit and escaped; a stray fence mark is dropped so it never opens a block.
+ * @param text The prose.
+ * @returns The shown prose, empty when there is none.
+ */
+function prose(text: string): string {
+  const paragraphs = text
+    .replaceAll('```', '')
+    .split(/\n\s*\n/)
+    .map((paragraph) => paragraph.replace(/\s+/g, ' ').trim())
+    .filter((paragraph) => paragraph !== '');
+  return escaped(shortened(paragraphs.join('\n'), longestProse));
+}
+
+/**
+ * Shows a log as one closed code block: its last lines, each long line cut, with `…` first when earlier lines were dropped.
+ * @param text The log.
+ * @returns The block.
+ */
+function codeBlock(text: string): string {
+  const lines = text.replace(/\s+$/, '').split('\n');
+  const kept = lines.slice(-shownLines).map((line) => shortened(line, longestLine));
+  const shown = lines.length > shownLines ? ['…', ...kept] : kept;
+  return `\`\`\`\n${escaped(shown.join('\n'))}\n\`\`\``;
+}
+
+/**
+ * A question as it is shown: its prose cut at a word and escaped, and each log in it, at most two, as a closed code block of its last lines.
  * @param question The question.
  * @returns The shown question.
  */
 function asked(question: string): string {
-  return escaped(shortened(question.trim(), longestQuestion));
+  const parts: string[] = [];
+  let from = 0;
+  let blocks = 0;
+  for (const match of question.matchAll(fence)) {
+    parts.push(prose(question.slice(from, match.index)));
+    if (blocks < shownBlocks) parts.push(codeBlock(match[1] ?? ''));
+    blocks += 1;
+    from = match.index + match[0].length;
+  }
+  parts.push(prose(question.slice(from)));
+  return parts.filter((part) => part !== '').join('\n');
 }
 
 /**
