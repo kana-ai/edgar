@@ -16,7 +16,8 @@
     "test": "bun test --randomize"
   },
   "dependencies": {
-    "@edgar/core": "workspace:*"
+    "@edgar/core": "workspace:*",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@edgar/typescript-config": "workspace:*",

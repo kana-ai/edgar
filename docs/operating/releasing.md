@@ -4,17 +4,36 @@ A release is a Git tag such as `v0.1.0`. When a maintainer pushes the tag, the r
 
 ## What a release holds
 
-| File                              | What it is                                                                                                                      |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `edgar-<version>-linux-x64.tgz`   | EDGAR for Linux on x64. Built by `bun run release` on an x64 runner.                                                            |
-| `edgar-<version>-linux-arm64.tgz` | The same for Linux on arm64, built on an arm64 runner, since the web server ships native modules of the machine that builds it. |
-| `SHA256SUMS`                      | The SHA-256 checksum of each tarball.                                                                                           |
-| Build provenance                  | A signed attestation for each tarball that says which workflow run and commit built it. GitHub stores it with the repository.   |
-| Release notes                     | The section of [CHANGELOG.md](../../CHANGELOG.md) for that version.                                                             |
+| File                                   | What it is                                                                                                                      |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `edgar-<version>-linux-x64.tgz`        | EDGAR for Linux on x64. Built by `bun run release` on an x64 runner.                                                            |
+| `edgar-<version>-linux-arm64.tgz`      | The same for Linux on arm64, built on an arm64 runner, since the web server ships native modules of the machine that builds it. |
+| `edgar-core-<version>.tgz`             | The extension SDK, `@edgar/core`, as TypeScript sources for Bun. Packed by `bun run release packages`.                          |
+| `edgar-extension-<name>-<version>.tgz` | Each built-in extension that installs from the release alone, such as `@edgar/extension-linear`.                                |
+| `SHA256SUMS`                           | The SHA-256 checksum of each tarball.                                                                                           |
+| Build provenance                       | A signed attestation for each tarball that says which workflow run and commit built it. GitHub stores it with the repository.   |
+| Release notes                          | The section of [CHANGELOG.md](../../CHANGELOG.md) for that version.                                                             |
 
 Each tarball holds `bin/edgar` and `bin/edgard` (compiled with `bun build --compile`, so they need no Bun on the machine), `web/` (the standalone web server), `host/` (the sandbox launcher files), `skills/` (EDGAR's own skills) and `VERSION` (the commit it was built from).
 
-Every package in this repository is marked `private`, so a release publishes nothing to npm. There is no container image yet.
+Every package in this repository is marked `private`, so a release publishes nothing to npm. The package tarballs are installed from the release instead. There is no container image yet.
+
+## Use the SDK from a release
+
+A workspace that writes its own extensions installs the SDK and the extensions it builds on from the release that its EDGAR runs:
+
+```json
+{
+  "dependencies": {
+    "@edgar/core": "https://github.com/kana-ai/edgar/releases/download/v0.1.0/edgar-core-0.1.0.tgz",
+    "@edgar/extension-github": "https://github.com/kana-ai/edgar/releases/download/v0.1.0/edgar-extension-github-0.1.0.tgz"
+  }
+}
+```
+
+Bun records each tarball's checksum in `bun.lock`. Each packed `package.json` has the tag's version, pins its dependencies to the versions this release was tested with, and names its `@edgar/*` dependencies by their tarball in the same release. The tarballs hold TypeScript sources, for type checks and unit tests in Bun. When EDGAR loads the workspace, it resolves every `@edgar/*` import to its own copy, so an extension always runs against the EDGAR that loads it. Use the same version as the EDGAR you run.
+
+The packed set is `@edgar/core` and every built-in extension whose `@edgar/*` dependencies are packed too: the ones a workspace can import, as [Extensions](../concepts/extensions.md#extensions-that-ship-with-edgar) lists them. The agent adapters `claude-code`, `claude-sdk` and `codex` build on the server's runtime, so they are not packed.
 
 ## Cut a release
 
@@ -30,7 +49,7 @@ Every package in this repository is marked `private`, so a release publishes not
    git push origin v0.1.0
    ```
 
-5. **Watch the workflow.** It reads the notes, runs the CI checks and the audit job, and builds both tarballs.
+5. **Watch the workflow.** It reads the notes, runs the CI checks and the audit job, builds both tarballs, and packs the SDK and the extensions.
 6. **Approve the publish job.** The job that publishes runs in the `release` environment, which waits for a maintainer to approve it. Approve it once the build jobs passed for the tag you pushed. It then writes `SHA256SUMS`, attests the tarballs and publishes the release.
 
 When the workflow fails, fix the cause on `main` and cut the next patch version. Do not move a tag that was pushed. With immutable releases turned on in the repository settings, a published release, its assets and its tag cannot be changed.
