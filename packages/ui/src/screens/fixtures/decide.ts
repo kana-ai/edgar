@@ -47,7 +47,7 @@ export const STUCK_QUESTION: Question = {
   context: [
     {
       kind: 'prose',
-      text: 'I hit the same problem twice in a row. These checks did not pass: root-tests (failed).',
+      text: 'My change failed the same way twice in a row. These checks did not pass: root-tests (failed).',
     },
     {
       kind: 'code',
