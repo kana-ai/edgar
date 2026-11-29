@@ -51,6 +51,7 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 - The events feed, `GET /v1/events`, reads its pages from a new index on step events by time, run and number. Before, each page sorted every event of the workspace, which grows slower as events pile up and could pass the query time limit. The migration builds the index once; it blocks new events only while it builds.
 - A message, card write or other delivery that a tracker, forge or chat refused in a way EDGAR does not know is now given up at once, with the refusal on the run. Before, it was sent again up to 10 times, each time reading back first. A send whose answer was lost is still tried again, after reading back whether it landed.
 - A run waiting on a question now ends when a person takes its Linear card by assigning it to themselves, on a Linear mount with `assigned: 'me'`: the question's Slack thread says "This has been taken by @person." and EDGAR cancels the run. Before, the card dropped out of the feed and its run waited for good. A card assigned to EDGAR or to nobody keeps its run waiting. See [Slack](docs/guides/slack.md#what-it-does).
+- A project check now gets `EDGAR_CHANGED_PATHS`, the paths the run's change touched, one per line, as earlier versions gave it, so a check can build or test only what moved. It is unset for a setup step and for a check on a copy of the base commit. See [environment variables](docs/reference/environment.md).
 
 ## [0.1.0] - 2026-11-29
 
