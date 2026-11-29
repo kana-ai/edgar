@@ -410,6 +410,25 @@ A page whose sightings need more than 20 new questions to the extension and the 
 
 A project with `[releases]` also gets release notes: `edgar releases --project <slug>` and the `releases_list` tool. See [Release notes](../concepts/work-items-and-runs.md#release-notes).
 
+### [slot_environment]
+
+Optional. It names the extension that gives each run of the project a running environment, such as a dev stack, so checks and the agent can reach real services.
+
+```toml
+[slot_environment]
+mount = "acme-stack"
+```
+
+| Key     | Type     | Default  | Meaning                                                  |
+| ------- | -------- | -------- | -------------------------------------------------------- |
+| `mount` | mount id | required | A mounted extension with a `slotEnvironment` capability. |
+
+Once a run's checkout is made and its `[[setup]]` steps ran, EDGAR asks the extension for the run's environment. The extension answers with variables, such as `API_URL=http://127.0.0.1:3001`. Every check of the run, the checks on a copy of the base commit, and the run's agent sessions get them. They never replace a variable EDGAR sets itself, such as `PATH`, `HOME` or a session's model keys. Names are upper snake case, and values hold no line break. Each run asks once; a worker that restarts asks again, and the extension hands back the same environment. When the run's slot is removed, EDGAR gives the environment back, once, so a failed run keeps its environment for as long as it keeps its slot ([`slot_days`](#retention)).
+
+When the extension cannot give an environment, each check of that verify fails with `error_slot_environment_failed`, and the verify fails with that code, never with a silent skip. Like any failed verify, the run tries once more, then waits for a person. The next verify asks the extension again. A mount with no slot environment stops `edgard` from starting (`error_slot_environment_unmounted`).
+
+Checks and sessions reach only loopback, so the environment's services must listen there. Not yet built: an extension that starts a stack, and a way for a project to declare its stack's commands (up, health, down), port template and pool.
+
 ## edgar.config.ts
 
 ```ts
