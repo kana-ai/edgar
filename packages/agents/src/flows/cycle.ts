@@ -18,12 +18,12 @@ import {
 import type { z } from 'zod';
 import { errors } from '../error';
 import { pullTitle } from './body';
-import { decideCi } from './ci';
+import { decideCi, type CiInput } from './ci';
 import { deployWatchOf } from './deploy';
 import { ciStoppedText, closedText, openedText, pullLink, pullsReady } from './messages';
 import type { CardPorts } from './ports';
 import { forgeOf } from './push';
-import { carried, comment, current, halted, moved, teamOnly } from './steps';
+import { carried, comment, current, halted, moved, teamOnly, verified } from './steps';
 import { Drafted, later, stop, type Halt, type PullClosed } from './state';
 
 type DraftedState = z.infer<typeof Drafted>;
@@ -47,6 +47,69 @@ async function finished(
   return checks.value.some((check) => check.verdict === 'pending') ? ok('pending') : checks;
 }
 
+/** How long after a push the CI stage waits for a first check before it takes the repository as having no CI, as v1 did. */
+const noCiMinutes = 3;
+
+/**
+ * How long the CI stage has waited since the push.
+ * @param ports The ports, for the time.
+ * @param state The drafted state.
+ * @returns The milliseconds, NaN for a state drafted before the start was kept.
+ */
+function waitedOf(ports: CardPorts, state: DraftedState): number {
+  const started = state.ci.startedAt === null ? Number.NaN : Date.parse(state.ci.startedAt);
+  return ports.now().getTime() - started;
+}
+
+/**
+ * Whether the head's repository runs CI: as the project says, except that a head no check reported on within three minutes of the push has none.
+ * @param ports The ports, for the time.
+ * @param state The drafted state.
+ * @param head The head's finished checks.
+ * @returns Expected or none.
+ */
+function ciOf(
+  ports: CardPorts,
+  state: DraftedState,
+  head: readonly CheckRun[],
+): 'expected' | 'none' {
+  if (head.length === 0 && waitedOf(ports, state) >= noCiMinutes * 60_000) return 'none';
+  return state.project.ci;
+}
+
+/**
+ * Whether the CI stage decided this head: ready, stopped, or a real failure for the fixer.
+ * @param ci The CI progress.
+ * @returns True once decided.
+ */
+export function settled(ci: DraftedState['ci']): boolean {
+  return ci.ready !== null || ci.stopped !== null || ci.failing !== null;
+}
+
+/**
+ * Records a real failure for the fixer, with the end of the first failing check's log; a log the forge cannot serve is null.
+ * @param forge The forge.
+ * @param state The drafted state.
+ * @param failures The checks that failed for real.
+ * @param signal Stops the read.
+ * @returns The state with the failure.
+ */
+async function failed(
+  forge: Forge,
+  state: DraftedState,
+  failures: readonly CheckRun[],
+  signal: AbortSignal,
+): Promise<DraftedState> {
+  const first = failures[0];
+  const read =
+    first === undefined || forge.log === undefined
+      ? undefined
+      : await forge.log(state.project.repository, first.id, signal);
+  const tail = read?.ok === true ? read.value.slice(-4000) : null;
+  const check = failures.map((entry) => entry.name).join(', ');
+  return { ...state, ci: { ...state.ci, failing: { check, tail } } };
+}
+
 /**
  * Waits on checks still running: the engine looks again later, until the CI stage has waited the minutes `ci_wait_minutes` allows since the draft opened, when the pull request stays a draft and the run tells the card why; a state drafted before the start was kept waits with no limit.
  * @param ports The ports, for the time and the limit.
@@ -54,9 +117,7 @@ async function finished(
  * @returns The stopped state, or the later the engine requeues.
  */
 function pending(ports: CardPorts, state: DraftedState): Result<DraftedState, CallFailure> {
-  const started = state.ci.startedAt === null ? Number.NaN : Date.parse(state.ci.startedAt);
-  const waited = ports.now().getTime() - started;
-  if (waited >= ports.limits.ciWaitMinutes * 60_000)
+  if (waitedOf(ports, state) >= ports.limits.ciWaitMinutes * 60_000)
     return ok({ ...state, ci: { ...state.ci, stopped: { reason: 'timed_out', checks: [] } } });
   return err(later(problem(errors, 'error_ci_pending', { sha: state.head })));
 }
@@ -118,7 +179,31 @@ async function rerun(
 }
 
 /**
- * One CI cycle on the head commit: waits for its checks within `ci_wait_minutes`, re-runs base and flaky checks up to `max_repairs` times each, and records the ready or stop decision; a cycle after the decision passes the state on.
+ * What the CI decision reads for one head.
+ * @param ports The ports, for the limits and the time.
+ * @param state The drafted state.
+ * @param head The head's finished checks.
+ * @param ci The CI progress with the base.
+ * @returns The CI input.
+ */
+function inputOf(
+  ports: CardPorts,
+  state: DraftedState,
+  head: readonly CheckRun[],
+  ci: DraftedState['ci'],
+): CiInput {
+  return {
+    head,
+    base: ci.base ?? undefined,
+    reruns: new Map(Object.entries(ci.reruns)),
+    maxReruns: ports.limits.maxRepairs,
+    ci: ciOf(ports, state, head),
+    verify: state.verify.verdict,
+  };
+}
+
+/**
+ * One CI cycle on the head commit: waits for its checks within `ci_wait_minutes`, or three minutes for a first check before it takes the repository as having no CI, re-runs base and flaky checks up to `max_repairs` times each, and records the ready or stop decision, or a real failure for the fixer; a cycle after the decision passes the state on.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The drafted state.
@@ -131,7 +216,7 @@ export async function cycled(
   state: DraftedState,
   signal: AbortSignal,
 ): Promise<Result<DraftedState, CallFailure>> {
-  if (state.ci.ready !== null || state.ci.stopped !== null) return ok(state);
+  if (settled(state.ci)) return ok(state);
   const project = await current(ports, context, state);
   if (!project.ok) return project;
   const forge = forgeOf(ports, state.project.mount);
@@ -142,16 +227,7 @@ export async function cycled(
   const ci = await based(forge.value, state, head.value, signal);
   if (!ci.ok) return ci;
   if (ci.value === 'pending') return pending(ports, state);
-  const reruns = new Map(Object.entries(ci.value.reruns));
-  const input = {
-    head: head.value,
-    base: ci.value.base ?? undefined,
-    reruns,
-    maxReruns: ports.limits.maxRepairs,
-    ci: state.project.ci,
-    verify: state.verify.verdict,
-  };
-  const action = decideCi(input).action;
+  const action = decideCi(inputOf(ports, state, head.value, ci.value)).action;
   switch (action.kind) {
     case 'wait':
       return pending(ports, state);
@@ -168,6 +244,8 @@ export async function cycled(
         },
       });
     case 'stop': {
+      if (action.reason === 'real_failures')
+        return ok(await failed(forge.value, { ...state, ci: ci.value }, action.failures, signal));
       const stopped = { reason: action.reason, checks: action.failures.map((check) => check.name) };
       return ok({ ...state, ci: { ...ci.value, stopped } });
     }
@@ -178,15 +256,34 @@ export async function cycled(
 }
 
 /**
- * Sends a CI stage that reran checks and has not decided back to its last cycle, so a check gets every rerun `max_repairs` allows; a decided stage goes on.
- * @param state The drafted state after a cycle.
- * @returns The jump to the last cycle, or the same state.
+ * Runs the project's checks again on the CI fixer's change, as verify does: a pass keeps the verdict for the push, a refusal hands its first failed check's output back to the fixer.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The drafted state after the fix.
+ * @param signal Stops the checks.
+ * @returns The state with the verdict or the failure for the fixer, or the stop.
  */
-export function recycled(
+export async function rechecked(
+  ports: CardPorts,
+  context: StepContext,
   state: DraftedState,
-): Result<DraftedState | Jump<'ci-3', DraftedState>, CallFailure> {
-  const decided = state.ci.ready !== null || state.ci.stopped !== null;
-  return ok(decided ? state : new Jump('ci-3', state));
+  signal: AbortSignal,
+): Promise<Result<DraftedState, CallFailure>> {
+  const ran = await verified(ports, context, state, signal);
+  if (!ran.ok) return ran;
+  if (!('refusal' in ran.value)) return ok({ ...state, verify: ran.value.verify });
+  const output = ran.value.outputs[0];
+  const failing = output ?? { check: 'my checks', tail: ran.value.refusal.message };
+  return ok({ ...state, ci: { ...state.ci, failing } });
+}
+
+/**
+ * Sends a pushed CI fix back to the first cycle, which reads the new head's checks.
+ * @param state The drafted state after the push.
+ * @returns The jump to the first cycle.
+ */
+export function again(state: DraftedState): Result<Jump<'ci-1', DraftedState>, CallFailure> {
+  return ok(new Jump('ci-1', state));
 }
 
 /**

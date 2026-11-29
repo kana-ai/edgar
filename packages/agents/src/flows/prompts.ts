@@ -5,6 +5,7 @@ import { failsOnBaseText } from './verify';
 import {
   diffLimit,
   reaskReplyLimit,
+  type Drafted,
   type Findings,
   type Reask,
   type Reviewable,
@@ -232,6 +233,29 @@ export function fixPrompt(state: z.infer<typeof Reviewed>): string {
     ...instructed(state),
     voice,
     'Reply with one JSON object: {"changed": string} saying what you changed, or {"refusal": string} with the reason when a finding cannot or should not be fixed; a refusal goes to a person.',
+  ].join('\n\n');
+}
+
+/**
+ * The CI fix prompt, built from the checks that failed for real and the end of the first one's log, both fenced since the forge reports them.
+ * @param state The drafted state with the failure.
+ * @returns The prompt.
+ */
+export function repairPrompt(state: z.infer<typeof Drafted>): string {
+  const failing = state.ci.failing;
+  const check = failing?.check ?? 'unknown';
+  const log =
+    failing === null || failing.tail === null
+      ? `Failing: ${check}\n\nIts log could not be read.`
+      : `Failing: ${check}\n\n${failing.tail}`;
+  return [
+    'CI failed on your pull request. Fix what makes it fail in the checkout. Change only what the failure needs, inside the plan. Edit files only: do not commit or push.',
+    planned(state),
+    fence(untrusted(log), 'the failing CI checks'),
+    ...instructed(state),
+    voice,
+    'Reply with one JSON object: {"changed": string} saying what you changed, or {"refusal": string} with the reason when the failure cannot or should not be fixed in this change; a refusal goes to a person.',
+    card(state),
   ].join('\n\n');
 }
 
