@@ -144,6 +144,7 @@ export function listItem(facts: RunFacts, now: Date): RunListItem {
     elapsedSeconds: secondsBetween(run.started_at, run.finished_at ?? now),
     createdAt: run.created_at.toISOString(),
     startedAt: run.started_at?.toISOString() ?? null,
+    finishedAt: run.finished_at?.toISOString() ?? null,
     ...(url === undefined ? {} : { ticketUrl: url }),
     ...(key === undefined ? {} : { ticketKey: key.slice(0, 40) }),
     source: sourcePattern.exec(run.trigger_key)?.[1] ?? '',
@@ -169,7 +170,6 @@ export function runDetail(
   return {
     ...listItem(facts, now),
     workflow: run.workflow.slice(0, 120),
-    finishedAt: run.finished_at?.toISOString() ?? null,
     failure: failureText(run.failure)?.slice(0, 2000) ?? null,
     retryOf: run.retry_of,
     question,
@@ -410,7 +410,7 @@ interface ListFilter {
  * Builds the condition of one Home group.
  * @param where The where-builder.
  * @param phase The group.
- * @returns A wait on a person or on the merge of the run's pull request; claimed, running or any other wait; or pending.
+ * @returns A wait on a person or on the merge of the run's pull request; claimed, running or any other wait; pending; or succeeded, failed or cancelled.
  */
 function phaseOf(
   where: RunsWhere,
@@ -426,6 +426,8 @@ function phaseOf(
       ]);
     case 'queued':
       return where('status', '=', 'pending');
+    case 'finished':
+      return where('status', 'in', ['succeeded', 'failed', 'cancelled']);
     default:
       phase satisfies never;
       throw new Error('unreachable');
@@ -466,6 +468,9 @@ function sharedConditionsOf(where: RunsWhere, filter: ListFilter): Expression<Sq
           ]),
         ]),
     ...(input.since === undefined ? [] : [where('created_at', '>=', new Date(input.since))]),
+    ...(input.finishedSince === undefined
+      ? []
+      : [where('finished_at', '>=', new Date(input.finishedSince))]),
   ];
 }
 
