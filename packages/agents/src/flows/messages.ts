@@ -274,7 +274,7 @@ export function questionComment(prompt: string, options: readonly QuestionOption
 }
 
 /** The card a notice is about: its tracker id, web address and title. */
-export type NoticeItem = Pick<RunInput['item'], 'upstreamId' | 'url' | 'title'>;
+export type NoticeItem = Pick<RunInput['item'], 'upstreamId' | 'key' | 'url' | 'title'>;
 
 /**
  * The question a change the verifier held parks with, before any branch or pull request.
@@ -362,12 +362,12 @@ export function answerText(said: {
 }
 
 /**
- * The card as a notice names it; shortcut: the card's short id (such as ENG-412) and its source are not in the run input, so the tracker id stands in and the source is left out, add both when the feeder passes them.
+ * The card as a notice names it: by its short key, such as ENG-412, or by the tracker id when the feeder gave no key, as for a run stored before keys were kept; shortcut: the card's source is not in the run input, so it is left out, add it when the feeder passes it.
  * @param item The card.
  * @returns The notice's card.
  */
 function cardOf(item: NoticeItem): NoticeCard {
-  return { id: item.upstreamId, url: item.url, title: item.title, source: undefined };
+  return { id: item.key ?? item.upstreamId, url: item.url, title: item.title, source: undefined };
 }
 
 /**

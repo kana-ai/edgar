@@ -46,6 +46,7 @@ const feedQuery = `query Feed($filter: IssueFilter!, $first: Int!, $after: Strin
   issues(filter: $filter, orderBy: updatedAt, first: $first, after: $after) {
     nodes {
       id
+      identifier
       title
       description
       url
@@ -88,6 +89,7 @@ const start: Position = { updatedAfter: null, newest: null, after: null };
 
 const Issue = z.object({
   id: z.string().min(1).max(100),
+  identifier: z.string().min(1).max(100).optional(),
   title: z.string().max(4096),
   description: z.string().max(1_048_576).nullable(),
   url: z.url().max(2048),
@@ -276,7 +278,7 @@ function advance(
 }
 
 /**
- * Maps one Linear issue to a feed item, with its text untrusted and its link rebuilt on linear.app, flagged when it is assigned to the API key's own user.
+ * Maps one Linear issue to a feed item, with its text untrusted, its short key such as ENG-412, and its link rebuilt on linear.app, flagged when it is assigned to the API key's own user.
  * @param issue The issue.
  * @param viewer The id of the API key's user.
  * @returns The feed item.
@@ -285,6 +287,7 @@ function toItem(issue: Issue, viewer: string): FeedItem {
   return {
     ...(issue.assignee?.id === viewer ? { assignedToEdgar: true } : {}),
     upstreamId: upstreamId.parse(issue.id),
+    ...(issue.identifier === undefined ? {} : { key: issue.identifier }),
     version: issue.updatedAt,
     author: { id: issue.creator?.id ?? 'unknown', email: issue.creator?.email },
     title: untrusted(issue.title),

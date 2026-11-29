@@ -25,8 +25,8 @@ export function questionOf(
 ): Question {
   return {
     key: detail.runId,
-    ticket: detail.ticket,
-    ticketHref: ticketOf(detail.ticket, detail.ticketUrl).href,
+    ticket: detail.ticketKey ?? detail.ticket,
+    ticketHref: ticketOf(detail.ticket, detail.ticketUrl, detail.ticketKey).href,
     runTitle: detail.title,
     asked: `in stage ${detail.stage.current} of ${detail.stage.total}`,
     ...askedOf(question.prompt),
@@ -93,7 +93,9 @@ export function gateOf(
   changes: OutputOf<'runsChanges'> | undefined,
   checks: OutputOf<'runsChecks'> | undefined,
 ): Gate {
-  const facts: GateFact[] = [{ label: 'Run', value: detail.ticket, mono: true }];
+  const facts: GateFact[] = [
+    { label: 'Run', value: detail.ticketKey ?? detail.ticket, mono: true },
+  ];
   if (changes !== undefined) {
     const totals = totalsOf(changes);
     facts.push({ label: 'Changes', value: `${totals.files} files`, changes: totals });

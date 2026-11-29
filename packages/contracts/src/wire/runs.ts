@@ -22,12 +22,13 @@ export const RunState = z.enum([
 /** A parsed run state. */
 export type RunState = z.output<typeof RunState>;
 
-/** One row of a run list; `ticketUrl` is the ticket's page in its tracker, when the run stored one. */
+/** One row of a run list; `ticket` is the tracker's id that filters and the ticket's other runs go by, `ticketKey` the short name people know the card by, such as ENG-412, when the run kept one, and `ticketUrl` the ticket's page in its tracker, when the run stored one. */
 export const RunListItem = z.strictObject({
   runId: Identifier,
   version: Version,
   state: RunState,
   ticket: z.string().max(40),
+  ticketKey: z.string().min(1).max(40).optional(),
   ticketUrl: WebLink.optional(),
   title: z.string().max(200),
   detail: z.string().max(300),

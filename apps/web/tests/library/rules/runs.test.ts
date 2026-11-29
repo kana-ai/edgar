@@ -176,6 +176,20 @@ describe('ticketOf', () => {
     });
   });
 
+  test("Home and Runs rows show the card's short key, not the tracker's internal id", () => {
+    const card = 'https://linear.app/acme/issue/ENG-412';
+    const row = listItem({
+      ticket: '00000000-0000-4000-8000-000000000412',
+      ticketKey: 'ENG-412',
+      ticketUrl: card,
+    });
+    expect(ticketOf(row.ticket, row.ticketUrl, row.ticketKey)).toEqual({
+      label: 'ENG-412',
+      href: card,
+    });
+    expect(rowOf(row, now, zone).ticket).toEqual({ label: 'ENG-412', href: card });
+  });
+
   test('Home and Runs rows link the ticket to the address the tracker stored', () => {
     const card = 'https://linear.app/acme/issue/OCT-12';
     expect(listItemOf(listItem({ ticketUrl: card })).ticketHref).toBe(card);

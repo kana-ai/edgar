@@ -142,7 +142,7 @@ function runsOf(
   const table = rows.flatMap((entry) => {
     const run = runs.find((candidate) => candidate.runId === entry.key);
     if (run === undefined) return [];
-    const link = ticketOf(run.ticket, run.ticketUrl);
+    const link = ticketOf(run.ticket, run.ticketUrl, run.ticketKey);
     const shared = link.label === '' || link.label in named;
     const ticket = shared ? run.runId.slice(0, 8) : link.label;
     named[ticket] = run.runId;

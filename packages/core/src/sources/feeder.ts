@@ -37,9 +37,10 @@ export function savedPosition<T>(schema: z.ZodType<T>, position: FeedPosition | 
 /** Whether an author is a member of the team or someone outside it, decided from a stable author id. */
 export type Trust = 'team' | 'outside';
 
-/** One item a feeder read: a card or an issue, with its text kept untrusted; `assignedToEdgar` is set when the tracker assigned it to Edgar's own account, and `batch` names the kind of finding it is, such as `dependencies`, when one change may fix it together with others of the same kind. */
+/** One item a feeder read: a card or an issue, with its text kept untrusted; `key` is the short id people know it by, such as ENG-412, when the tracker's own id is not one; `assignedToEdgar` is set when the tracker assigned it to Edgar's own account, and `batch` names the kind of finding it is, such as `dependencies`, when one change may fix it together with others of the same kind. */
 export interface FeedItem {
   readonly upstreamId: UpstreamId;
+  readonly key?: string;
   readonly version: string;
   readonly author: { readonly id: string; readonly email: string | undefined };
   readonly title: UntrustedText;
