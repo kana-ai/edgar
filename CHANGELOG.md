@@ -8,6 +8,7 @@ No release has been published yet. This is what exists in the code today.
 
 ### Fixed
 
+- A project check that already fails on the base branch, such as a workflow linter that does not know a newer runner label, no longer blocks every card of that project. Verify runs each failed check again on a copy of the base commit; when it fails there with the same exit code and output, it does not count against the change, and the pull request lists it as failing the same way on the base commit.
 - A card that triage or the planner declines ends its run cancelled, with the reason on the card and on the run, instead of failed. When triage answers that only a person can resolve the card, such as a merged pull request that needs a written justification in a compliance tool, the reason is also posted where questions go, such as the Slack `questions` channel. Local steps of a workflow can end their run this way by returning `Cancel` from `@edgar/engine`.
 - A card that moves with its feeder's `statuses` now moves on to a later column from an earlier one the team counts as finished, such as In Testing, and a card a person marked a duplicate is never moved.
 - A feeder mount several projects share is read once per interval and each item is stored once, by the lead project's feed, then routed to one project, instead of being polled and stored by every project. A vendor that keeps one live token per application, such as Vanta, no longer refuses the extra sign-ins.

@@ -1135,6 +1135,35 @@ describe('review loop', () => {
 });
 
 describe('implementer retry', () => {
+  test('a check that fails the same way on the base commit does not block the change, and the pull request says so', async () => {
+    const state = world();
+    const red = { exitCode: 1, timedOut: false, output: 'label "ubuntu-26.04" is unknown' };
+    state.verifyExit = red;
+    state.baseline = red;
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).toContain('base:check');
+    expect(state.log.filter((line) => line === 'base:test')).toHaveLength(1);
+    expect(state.drafts[0]?.body).toContain('fails the same way on the base commit');
+  });
+
+  test('a check that fails differently on the base commit still sends the failure back', async () => {
+    const state = world();
+    state.verifyExit = { exitCode: 1, timedOut: false, output: 'new failure' };
+    state.baseline = { exitCode: 1, timedOut: false, output: 'old failure' };
+    state.effects.implement = [
+      () => undefined,
+      (next) => {
+        next.verifyExit = { exitCode: 0, timedOut: false };
+      },
+    ];
+    await drive(flow(state), state, team);
+    expect(state.stored.get('branch')).toMatchObject({
+      failures: [{ code: 'error_verify_failed' }],
+    });
+    expect(state.drafts[0]?.body).not.toContain('fails the same way on the base commit');
+  });
+
   test('failing checks send the failure back to the implementer, and the next attempt passes', async () => {
     const state = world();
     state.verifyExit = { exitCode: 1, timedOut: false };

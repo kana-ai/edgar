@@ -88,6 +88,7 @@ export interface World {
   };
   heard: unknown;
   onBase: CheckExit;
+  baseline: CheckExit;
   verifyExit: CheckExit;
   tree: TreeFacts;
   scan: Result<undefined, { readonly reason: string }>;
@@ -170,6 +171,7 @@ export function world(): World {
       ],
     },
     onBase: { exitCode: 1, timedOut: false },
+    baseline: { exitCode: 0, timedOut: false },
     verifyExit: { exitCode: 0, timedOut: false },
     tree: {
       recorded: ['src/button.ts', 'tests/button.test.ts'],
@@ -319,6 +321,10 @@ export function ports(state: World): CardPorts {
     onBase: async () => {
       state.log.push('base:test');
       return ok(state.onBase);
+    },
+    baseline: () => async () => {
+      state.log.push('base:check');
+      return ok(state.baseline);
     },
     tree: async () => ok(state.tree),
     read: async (_slot, path) => ok(new TextEncoder().encode(`contents of ${path}`)),
