@@ -41,7 +41,7 @@ export const RunInput = z.strictObject({
 /** The input a card.to-pr run starts with. */
 export type RunInput = z.infer<typeof RunInput>;
 
-/** What the workflow needs to know about the run's project: its forge, repository, checks, CI, whether its commits are signed off, the labels its pull requests get, the path globs a change to which waits for a person, whether its repository is private, so its pull requests may link the card, non-secret configuration, and where its releases are read when it waits for a merged fix to run; a state stored before sign-off, labels protected paths or privacy existed reads as not signed off, unlabeled, protecting nothing and public. */
+/** What the workflow needs to know about the run's project: its forge, repository, checks, CI, whether its commits are signed off, the labels its pull requests get, the path globs a change to which waits for a person, the labels that mark a card a bug, whether its repository is private, so its pull requests may link the card, non-secret configuration, and where its releases are read when it waits for a merged fix to run; a state stored before sign-off, labels protected paths or privacy existed reads as not signed off, unlabeled, protecting nothing and public. */
 export const ProjectFacts = z.strictObject({
   mount: z.string().min(1),
   repository: PullWatch.shape.repository,
@@ -60,6 +60,7 @@ export const ProjectFacts = z.strictObject({
   signOff: z.boolean().default(false),
   labels: z.array(z.string().min(1).max(50)).max(10).default([]),
   protected: z.array(z.string().min(1).max(200)).max(50).default([]),
+  bugLabels: z.array(z.string().min(1).max(50)).max(10).default(['bug']),
   private: z.boolean().default(false),
   configuration: json,
   analyze: z.boolean().default(false),
@@ -178,16 +179,17 @@ const RoundFacts = z.strictObject({
 /** A refusal the implementer can act on: the problem's code and its sentence. */
 const Failure = z.strictObject({ code: z.string().min(1), message: z.string() });
 
-/** The commit message and the notes for the pull request the implementer's last reply gave; a state stored before they existed reads as none. */
+/** The commit message, the notes for the pull request and why no test fails on the base commit, as the implementer's last reply gave them; a state stored before they existed reads as none. */
 const work = z
   .strictObject({
     commitMessage: z.string().min(1).max(72).nullable(),
     notes: z.string().min(1).max(2000).nullable(),
+    proofSkipped: z.string().min(1).max(300).nullable().default(null),
   })
-  .default({ commitMessage: null, notes: null });
+  .default({ commitMessage: null, notes: null, proofSkipped: null });
 
-/** No commit message and no notes yet. */
-export const noWork = { commitMessage: null, notes: null } as const;
+/** No commit message, notes or reason yet. */
+export const noWork = { commitMessage: null, notes: null, proofSkipped: null } as const;
 
 /** After the run's checkout was made at its base commit, with the loops' history: the implementer's refusals and the review rounds, and what its last reply said for the commit and the pull request. */
 export const Slotted = Planned.extend({

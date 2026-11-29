@@ -791,3 +791,30 @@ describe('protected paths in a project file', () => {
     });
   });
 });
+
+describe('bug labels in a project file', () => {
+  const path = 'projects/qa/edgar.toml';
+
+  test('treats a card labelled bug as a bug unless the project names its own labels', () => {
+    expect(parseTomlFile(path, project, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { project: { bug_labels: ['bug'] } },
+    });
+    const text = project.replace('[project]\n', '[project]\nbug_labels = ["bug", "regression"]\n');
+    expect(parseTomlFile(path, text, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { project: { bug_labels: ['bug', 'regression'] } },
+    });
+  });
+
+  test.each([
+    ['no label', 'bug_labels = []'],
+    ['an empty label', 'bug_labels = [""]'],
+  ])('refuses %s', (_case, line) => {
+    const text = project.replace('[project]\n', `[project]\n${line}\n`);
+    expect(parseTomlFile(path, text, ProjectFile)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_invalid_value' }],
+    });
+  });
+});
