@@ -78,6 +78,7 @@ export {
   type TextRow,
 } from './port/failure';
 export {
+  argumentLimit,
   inputSha256,
   launchTurn,
   processTurn,

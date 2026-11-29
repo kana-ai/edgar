@@ -29,7 +29,7 @@ export interface CodexOptions {
 const codexCapabilities = { resume: false, preToolHook: false, osSandboxOnly: true };
 
 /**
- * Builds the argv of one turn: no sandbox of Codex's own, since the session unit is the sandbox (the checkout read-only, no network but the model proxy) and Codex's sandbox cannot start inside it, as the unit hides the kernel settings it reads; no approvals, its hosted web search off (the proxy refuses hosted tools), the model egress proxy as its provider over HTTPS only, since the proxy refuses WebSocket upgrades, the agent's effort as `model_reasoning_effort` when it sets one (Codex takes the same five levels), and the prefix ahead of the message.
+ * Builds the argv of one turn: the prefix goes ahead of the message, never in Codex's `instructions`, so Codex keeps its own system prompt and reads the AGENTS.md of its working folder itself, which is why edgard adds only a repository's CLAUDE.md to a Codex session; no sandbox of Codex's own, since the session unit is the sandbox (the checkout read-only, no network but the model proxy) and Codex's sandbox cannot start inside it, as the unit hides the kernel settings it reads; no approvals, its hosted web search off (the proxy refuses hosted tools), the model egress proxy as its provider over HTTPS only, since the proxy refuses WebSocket upgrades, the agent's effort as `model_reasoning_effort` when it sets one (Codex takes the same five levels), and the prefix ahead of the message.
  * @param options The runtime options.
  * @param spec The session.
  * @param message The turn's message.

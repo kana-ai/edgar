@@ -1132,7 +1132,7 @@ describe('review loop', () => {
     expect(driven.waiting).toBe('park');
     expect(driven.reached.slice(-3)).toEqual(['fix', 'fixed', 'park']);
     expect(state.asked.map((entry) => entry.prompt)).toEqual([
-      `I could not fix the review findings: The finding asks for a change to the public API. Should I try one more round, ship it as it is, or stop? ${answerWhere}`,
+      `I couldn't fix what the review found. The finding asks for a change to the public API. Should I try one more round, ship it as it is, or stop? ${answerWhere}`,
     ]);
     expect(state.notified.map((entry) => entry.key)).toEqual(['question:park']);
   });
@@ -1199,7 +1199,7 @@ describe('review loop', () => {
     expect(state.log).not.toContain('agent:bounce');
     expect(state.log).not.toContain('agent:vet');
     expect(state.asked.map((entry) => entry.prompt)).toEqual([
-      `I could not review my change, so no one has checked it yet: The read-only shell failed to start. One more round reviews it again. Should I try one more round, ship it as it is, or stop? ${answerWhere}`,
+      `I couldn't review my change, so nobody has checked it yet. The read-only shell failed to start. Another round would review it again. Should I try one more round, ship it as it is, or stop? ${answerWhere}`,
     ]);
   });
 
@@ -1338,7 +1338,7 @@ describe('implementer retry', () => {
       `comment:question:${run}:blocked:1`,
       'status',
     ]);
-    const question = `I hit the same problem twice in a row. These checks did not pass: unit (failed). Should I try one more round, or stop?\n\n${answerWhere}`;
+    const question = `My change failed the same way twice in a row. These checks did not pass: unit (failed). Should I try one more round, or stop?\n\n${answerWhere}`;
     expect(state.asked).toEqual([
       {
         waitStep: 'blocked',
@@ -1418,7 +1418,7 @@ describe('a failed check keeps its output', () => {
       outputs: [{ check: 'unit', tail: 'FAIL tests/button.test.ts\nExpected 1 request, got 2' }],
     });
     expect(state.asked[0]?.prompt).toBe(
-      `I hit the same problem twice in a row. These checks did not pass: unit (failed). Should I try one more round, or stop?\n\nThe last lines of unit:\n\`\`\`\nFAIL tests/button.test.ts\nExpected 1 request, got 2\n\`\`\`\n\n${answerWhere}`,
+      `My change failed the same way twice in a row. These checks did not pass: unit (failed). Should I try one more round, or stop?\n\nThe last lines of unit:\n\`\`\`\nFAIL tests/button.test.ts\nExpected 1 request, got 2\n\`\`\`\n\n${answerWhere}`,
     );
   });
 
@@ -1506,7 +1506,7 @@ describe('CI', () => {
     expect(state.log).not.toContain('agent:review');
     expect(state.log).not.toContain('forge:branch');
     expect(state.asked.map((entry) => entry.prompt)).toEqual([
-      `No check ran on my change: the project lists no checks and the repository has no CI, so nothing shows that it works, and I don't open a pull request on that. Should I try one more round, or stop? ${answerWhere}`,
+      `No check ran on my change. This project lists no checks and the repository has no CI, so nothing proves the change works, and I won't open a pull request without that. Should I try one more round, or stop? ${answerWhere}`,
     ]);
     state.answers.push({ answer: 'stop' });
     const ended = await drive(flow(state), state, team);
@@ -1685,7 +1685,7 @@ describe('verify', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.waiting).toBe('hold');
     expect(state.log).not.toContain('forge:branch');
-    const prompt = `I checked my change before opening a pull request, and a person should decide first: The submit path also writes payments, and no check drove it. Should I open the pull request anyway, or stop? ${answerWhere}`;
+    const prompt = `Before opening a pull request, I found a risk a person should judge. The submit path also writes payments, and no check drove it. Should I open the pull request anyway, or stop? ${answerWhere}`;
     expect(state.asked).toEqual([
       {
         waitStep: 'hold',
@@ -1767,7 +1767,7 @@ describe('cardToPr limits', () => {
     expect(parked.waiting).toBe('blocked');
     expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(2);
     expect(state.asked[0]?.prompt).toStartWith(
-      'My change was refused 2 times, as many attempts as this workspace allows. These checks did not pass: unit (failed).',
+      'I tried 2 times, the most this workspace allows, and my change still fails. These checks did not pass: unit (failed).',
     );
   });
 

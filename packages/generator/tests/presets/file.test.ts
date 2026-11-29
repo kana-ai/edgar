@@ -36,7 +36,14 @@ describe('parsePresetFile', () => {
   });
 
   test.each([
-    ['an unknown key', 'labels = ["x"]', 'error_unknown_key', 'Remove it, or fix its spelling.'],
+    ['an unknown key', 'colour = "x"', 'error_unknown_key', 'Remove it, or fix its spelling.'],
+    [
+      'eleven labels',
+      `labels = ${JSON.stringify(Array.from({ length: 11 }, (_, index) => `label-${index}`))}`,
+      'error_invalid_value',
+      'name at most 10 labels',
+    ],
+    ['an empty label', 'labels = [""]', 'error_invalid_value', 'give each label a name'],
     [
       'a feeder that polls too often',
       'feeders = [{ mount = "linear", workflow = "card.to-pr", poll_seconds = 5 }]',
@@ -55,6 +62,34 @@ describe('parsePresetFile', () => {
     const parsed = parsePresetFile('team.toml', text);
     expect(parsed).toMatchObject({ ok: false, error: [{ code }] });
     expect(JSON.stringify(parsed)).toContain(words);
+  });
+
+  test('carries a project labels to each of its repositories, and none when unset', () => {
+    const text = [
+      '[workspace]\nname = "team"\nextensions = ["github"]',
+      '[[projects]]\nname = "api"',
+      'repositories = ["https://github.com/example/api", "https://github.com/example/web"]',
+      'labels = ["agent-authored", "needs-review"]',
+      '[[projects]]\nname = "docs"\nrepositories = ["https://github.com/example/docs"]\n',
+    ].join('\n');
+    const labels = ['agent-authored', 'needs-review'];
+    const parsed = parsePresetFile('team.toml', text);
+    expect(parsed).toMatchObject({
+      ok: true,
+      value: {
+        projects: [
+          {
+            repositories: [
+              { url: 'https://github.com/example/api', labels },
+              { url: 'https://github.com/example/web', labels },
+            ],
+          },
+          { repositories: [{ url: 'https://github.com/example/docs' }] },
+        ],
+      },
+    });
+    const docs = parsed.ok ? parsed.value.projects[1]?.repositories[0] : undefined;
+    expect(docs).toEqual({ url: 'https://github.com/example/docs' });
   });
 
   test('reads an optional default role', () => {

@@ -17,6 +17,8 @@ export default defineConfig({
 
 An agent uses it when its `AGENT.md` says `runtime: claude-code`. When the `AGENT.md` also sets `effort`, EDGAR passes it as `--effort`.
 
+EDGAR adds the agent's instructions to Claude Code's own system prompt with `--append-system-prompt`, so Claude Code keeps its default prompt. It loads no settings, hooks or `CLAUDE.md` from the repository. The repository's `CLAUDE.md` and `AGENTS.md` reach the session's first message instead, fenced. See [Sessions and sandbox](../concepts/sessions-and-sandbox.md#what-a-session-sees).
+
 ## Options
 
 None. Pass nothing, or `{}`.
