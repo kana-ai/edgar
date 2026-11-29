@@ -17,6 +17,7 @@ const item = {
   elapsedSeconds: 312,
   createdAt: '2026-01-01T10:00:00.000Z',
   startedAt: null,
+  finishedAt: null,
 };
 
 describe('run wire types', () => {
@@ -63,7 +64,6 @@ describe('run wire types', () => {
     const detail = {
       ...item,
       workflow: 'card.to-pr',
-      finishedAt: null,
       failure: null,
       retryOf: null,
       question: null,

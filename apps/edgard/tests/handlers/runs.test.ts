@@ -47,6 +47,7 @@ describe('listItem', () => {
       elapsedSeconds: 300,
       createdAt: '2026-01-01T10:00:00.000Z',
       startedAt: '2026-01-01T10:00:10.000Z',
+      finishedAt: null,
     });
   });
 

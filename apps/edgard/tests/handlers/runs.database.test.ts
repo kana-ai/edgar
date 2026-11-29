@@ -125,6 +125,35 @@ describe('runsList', () => {
     ]).toEqual([[person, review], [running, claimed, merge], [queued]]);
   });
 
+  test('lists the runs that finished since a moment, each with its finish time', async () => {
+    const finishing = await seedProject(database, 'finishing');
+    const today = await seedRun(database, finishing, {
+      created_at: at(20),
+      status: 'cancelled',
+      started_at: at(20),
+      finished_at: at(30),
+    });
+    await seedRun(database, finishing, {
+      created_at: at(21),
+      status: 'succeeded',
+      started_at: at(21),
+      finished_at: at(-60),
+    });
+    await seedRun(database, finishing, { created_at: at(22), status: 'running' });
+    const page = await list(
+      routes.runsList.input.parse({
+        project: 'finishing',
+        phase: 'finished',
+        finishedSince: at(0).toISOString(),
+      }),
+      admin,
+    );
+    if (!page.ok) throw new Error(`the list failed: ${page.error.code}`);
+    expect(
+      routes.runsList.output.parse(page.value).runs.map((run) => [run.runId, run.finishedAt]),
+    ).toEqual([[today, at(30).toISOString()]]);
+  });
+
   test('lists only the runs the signed-in member started', async () => {
     const delta = await seedProject(database, 'delta');
     const member = await database

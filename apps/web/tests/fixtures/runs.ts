@@ -82,6 +82,7 @@ export function listItem(overrides: Partial<z.input<typeof RunListItem>> = {}) {
     elapsedSeconds: 754,
     createdAt: '2026-11-28T09:40:00Z',
     startedAt: '2026-11-28T09:41:00Z',
+    finishedAt: null,
     ...overrides,
   });
 }
