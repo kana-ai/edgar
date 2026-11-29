@@ -62,6 +62,8 @@ export interface UnitCommand {
   readonly timeoutSeconds?: number | undefined;
   readonly cwd?: string | undefined;
   readonly variables?: RunVariables | undefined;
+  /** The paths the run's change touched, which a check reads as EDGAR_CHANGED_PATHS; unknown for a setup step or a copy of the base. */
+  readonly changed?: readonly string[] | undefined;
 }
 
 /** What one check's unit may use by default: an hour, like a CI job, within the session caps; a check's `timeout_seconds` replaces the hour. */
@@ -138,6 +140,7 @@ function unitEnvironment(
     ...slotTrust(folder),
     ...registryEnvironment(context.registryProxyUrl, context.goModCache),
     ...(cache === undefined ? {} : { EDGAR_PROJECT_CACHE: cache }),
+    ...(command.changed === undefined ? {} : { EDGAR_CHANGED_PATHS: command.changed.join('\n') }),
   };
 }
 
@@ -272,7 +275,7 @@ function variablesOf(
  */
 export function checksOf(context: ChecksContext): CardPorts['checks'] {
   return (slot) => {
-    let recording: Promise<Result<void, Problem>> | undefined;
+    let recording: Promise<Result<readonly string[], Problem>> | undefined;
     let target: ReturnType<typeof targetOf> | undefined;
     let variables: Promise<Result<RunVariables, Problem>> | undefined;
     return async (check, signal) => {
@@ -292,6 +295,7 @@ export function checksOf(context: ChecksContext): CardPorts['checks'] {
         project,
         setup: false,
         variables: acquired.value,
+        changed: recorded.value,
       };
       const exit = await runInUnit(context, command, signal);
       context.logger.log('info', 'check finished', {
