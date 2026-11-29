@@ -3,16 +3,12 @@ import { agentsSummary, inGroup, matchAgents } from '#ui/screens/agents/agents-l
 import { AGENTS, AGENTS_RETIRED } from '#ui/screens/fixtures/agents';
 
 describe('agentsSummary', () => {
-  test('counts every live agent and the week spend', () => {
-    expect(agentsSummary(AGENTS.agents)).toBe(
-      '6 agents · $412.80 this week, the same figure as Usage',
-    );
+  test('counts every live agent and the spend of the last 7 days', () => {
+    expect(agentsSummary(AGENTS.agents)).toBe('6 agents · $412.80 in the last 7 days');
   });
 
   test('a retired agent leaves the count but keeps its spend', () => {
-    expect(agentsSummary(AGENTS_RETIRED.agents)).toBe(
-      '5 agents · $412.80 this week, the same figure as Usage',
-    );
+    expect(agentsSummary(AGENTS_RETIRED.agents)).toBe('5 agents · $412.80 in the last 7 days');
   });
 
   test('one agent is singular', () => {
