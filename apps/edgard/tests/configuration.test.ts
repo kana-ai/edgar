@@ -74,7 +74,7 @@ describe('parseConfiguration', () => {
     });
   });
 
-  test('takes the toolchain cache and the host go together, or neither', () => {
+  test('takes the toolchain cache when it is set', () => {
     const folders = {
       EDGAR_SESSION_ROOT: '/srv/e/sessions',
       EDGAR_SLOTS_ROOT: '/srv/e/slots',
@@ -83,19 +83,12 @@ describe('parseConfiguration', () => {
       EDGAR_GUARD_ROOT: '/srv/e/guard',
       EDGAR_CLI: '/srv/e/bun',
     };
-    const both = { ...folders, EDGAR_CACHE_ROOT: '/srv/e/cache', EDGAR_GO: '/usr/local/go/bin/go' };
-    expect(parseConfiguration(both)).toMatchObject({
+    expect(parseConfiguration({ ...folders, EDGAR_CACHE_ROOT: '/srv/e/cache' })).toMatchObject({
       ok: true,
-      value: {
-        sessions: { toolchains: { cacheRoot: '/srv/e/cache', go: '/usr/local/go/bin/go' } },
-      },
+      value: { sessions: { toolchains: { cacheRoot: '/srv/e/cache' } } },
     });
     const without = parseConfiguration(folders);
     expect(without.ok && without.value.sessions?.toolchains).toBe(undefined);
-    const half = parseConfiguration({ ...folders, EDGAR_CACHE_ROOT: '/srv/e/cache' });
-    expect(half.ok ? [] : half.error.map((entry) => entry.message)).toEqual([
-      'EDGAR_GO: set EDGAR_CACHE_ROOT and EDGAR_GO together, or neither',
-    ]);
   });
 
   test('defaults the guard command to the edgar binary beside a compiled edgard', () => {

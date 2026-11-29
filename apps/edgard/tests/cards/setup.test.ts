@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { ProjectFile } from '@edgar/configuration';
+import { runId } from '@edgar/core';
 import type { HostFacts } from '@edgar/runtime';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -139,16 +140,17 @@ describe('prepareOf', () => {
   test('readies the toolchains before it runs the setup steps, and says what the setup said', async () => {
     const order: string[] = [];
     const prepare = prepareOf(
-      async (path) => {
+      async (path, project, run) => {
         await Bun.sleep(1);
-        order.push(`toolchains ${path}`);
+        order.push(`toolchains ${path} ${project} ${run ?? ''}`);
       },
       async (path, project) => {
         order.push(`setup ${path} ${project}`);
         return false;
       },
     );
-    expect(await prepare(slot, 'web', signal)).toBe(false);
-    expect(order).toEqual([`toolchains ${slot}`, `setup ${slot} web`]);
+    const run = runId.parse(crypto.randomUUID());
+    expect(await prepare(slot, 'web', signal, run)).toBe(false);
+    expect(order).toEqual([`toolchains ${slot} web ${run}`, `setup ${slot} web`]);
   });
 });

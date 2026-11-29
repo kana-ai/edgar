@@ -140,13 +140,18 @@ describe('the slot port', () => {
 
   test("readies the new slot of the run's project before answering it, keeps it when its setup did not finish, and readies nothing when git failed", async () => {
     const prepared: string[] = [];
-    const prepare = async (path: string, project: string, given: AbortSignal): Promise<boolean> => {
-      prepared.push(`${path} ${project} ${String(given === signal)}`);
+    const prepare = async (
+      path: string,
+      project: string,
+      given: AbortSignal,
+      named?: string,
+    ): Promise<boolean> => {
+      prepared.push(`${path} ${project} ${String(given === signal)} ${named ?? ''}`);
       return false;
     };
     const port = slotOf(contextWith({ prepare }));
     expect(await port(step, 'octo/web', base, signal)).toEqual({ ok: true, value: slot.path });
-    expect(prepared).toEqual([`${slot.path} web true`]);
+    expect(prepared).toEqual([`${slot.path} web true ${run}`]);
     const failed = problem(runtimeErrors, 'error_git_failed', { operation: 'fetch', target: 'x' });
     await slotOf(contextWith({ prepare, slots: slotsWith(err(failed)).slots }))(
       step,
@@ -154,7 +159,7 @@ describe('the slot port', () => {
       base,
       signal,
     );
-    expect(prepared).toEqual([`${slot.path} web true`]);
+    expect(prepared).toEqual([`${slot.path} web true ${run}`]);
   });
 
   test('refuses a run whose project now names another repository first', async () => {

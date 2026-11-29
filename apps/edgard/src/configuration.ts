@@ -37,7 +37,6 @@ const Variables = z.object({
     )
     .optional(),
   EDGAR_CACHE_ROOT: absolutePath.optional(),
-  EDGAR_GO: absolutePath.optional(),
   EDGAR_PROXY_PORT: z.coerce.number().int().min(0).max(65_535).default(0),
   EDGAR_SESSION_PATH: z
     .string()
@@ -52,10 +51,9 @@ const Variables = z.object({
     .default('development'),
 });
 
-/** Where Edgar keeps the toolchains and modules it fetches for projects, and the host's go, which fetches the version each project asks for. */
+/** Where Edgar keeps the tools and modules it installs for projects. */
 export interface Toolchains {
   readonly cacheRoot: string;
-  readonly go: string;
 }
 
 /** Where a worker's agent sessions live, the command its guard runs, the model proxy's port, the only PATH sessions see, where the runtime binaries are found, and the toolchain cache when there is one. */
@@ -103,13 +101,6 @@ function sessionsOf(
 ): Result<SessionSettings | undefined, Problems> {
   const given = sessionVariables.filter((name) => data[name] !== undefined);
   if (given.length === 0) return ok(undefined);
-  if ((data.EDGAR_CACHE_ROOT === undefined) !== (data.EDGAR_GO === undefined))
-    return err([
-      problem(errors, 'error_configuration_invalid', {
-        variable: data.EDGAR_GO === undefined ? 'EDGAR_GO' : 'EDGAR_CACHE_ROOT',
-        reason: 'set EDGAR_CACHE_ROOT and EDGAR_GO together, or neither',
-      }),
-    ]);
   const { EDGAR_SESSION_ROOT, EDGAR_SLOTS_ROOT, EDGAR_MIRRORS_ROOT } = data;
   const { EDGAR_RUNS_ROOT, EDGAR_GUARD_ROOT } = data;
   const cli = data.EDGAR_CLI === undefined ? defaultCli : data.EDGAR_CLI.split(' ');
@@ -141,9 +132,9 @@ function sessionsOf(
     cli,
     proxyPort: data.EDGAR_PROXY_PORT,
     searchPath: data.EDGAR_SESSION_PATH,
-    ...(data.EDGAR_CACHE_ROOT === undefined || data.EDGAR_GO === undefined
+    ...(data.EDGAR_CACHE_ROOT === undefined
       ? {}
-      : { toolchains: { cacheRoot: data.EDGAR_CACHE_ROOT, go: data.EDGAR_GO } }),
+      : { toolchains: { cacheRoot: data.EDGAR_CACHE_ROOT } }),
   });
 }
 

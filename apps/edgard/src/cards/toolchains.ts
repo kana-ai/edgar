@@ -1,10 +1,13 @@
-import { describeThrown, fromPromise } from '@edgar/core';
+import type { Project } from '@edgar/configuration';
+import { describeThrown, fromPromise, type Problem, type Result, type RunId } from '@edgar/core';
 import { toolchainFolder } from '@edgar/runtime';
-import { mkdir, readFile, rm, stat, symlink } from 'node:fs/promises';
-import { dirname, join, relative } from 'node:path';
+import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { dirname, join, relative, resolve } from 'node:path';
 import type { Toolchains } from '../configuration';
 import type { Logger } from '../process/logger';
 import type { HostEffects } from '../sessions/host';
+import { installTool, readyMise, type Download, type InstalledTool } from './mise';
+import { pinFiles, wantedTools, type ToolCommand, type WantedTool } from './pins';
 
 /** Folders a Go module found there is never prepared from: vendored copies, test data and installed packages. */
 const skipped = /(^|\/)(vendor|testdata|node_modules)\//;
@@ -12,8 +15,8 @@ const skipped = /(^|\/)(vendor|testdata|node_modules)\//;
 /** The most modules prepared in one slot. */
 const moduleLimit = 32;
 
-/** The toolchain binaries linked into a slot. */
-const goTools = ['go', 'gofmt'] as const;
+/** The file in a run's folder that records the tools its checkout was readied with. */
+const recordFile = 'toolchains.json';
 
 /**
  * The Go module cache under the toolchain cache, which sessions read and never write.
@@ -34,19 +37,19 @@ export function projectCaches(cacheRoot: string): string {
 }
 
 /**
- * The environment the host's go runs with: the cache folders, the Go proxy and checksum database with no direct fetch from a repository, and a switch to whatever version a module asks for.
- * @param toolchains The cache and the host's go.
+ * The environment the installed go fetches modules with: the cache folders, and the Go proxy and checksum database with no direct fetch from a repository.
+ * @param cacheRoot The toolchain cache.
+ * @param bin The folder of the installed go.
  * @returns The variables.
  */
-function hostGoEnvironment(toolchains: Toolchains): Readonly<Record<string, string>> {
-  const { cacheRoot } = toolchains;
+function hostGoEnvironment(cacheRoot: string, bin: string): Readonly<Record<string, string>> {
   return {
-    PATH: `${dirname(toolchains.go)}:/usr/bin:/bin`,
+    PATH: `${bin}:/usr/bin:/bin`,
     HOME: join(cacheRoot, 'home'),
     GOMODCACHE: goModCache(cacheRoot),
     GOCACHE: join(cacheRoot, 'go', 'build'),
     GOPATH: join(cacheRoot, 'go', 'path'),
-    GOTOOLCHAIN: 'auto',
+    GOTOOLCHAIN: 'local',
     GOPROXY: 'https://proxy.golang.org',
     GOSUMDB: 'sum.golang.org',
   };
@@ -164,20 +167,6 @@ async function readyModules(
 }
 
 /**
- * Reads the modules every Go module of a slot requires; a go.mod that cannot be read requires nothing.
- * @param folders The module folders.
- * @returns The module paths.
- */
-async function slotRequirements(folders: readonly string[]): Promise<readonly string[]> {
-  const texts = await Promise.all(
-    folders.map((folder) =>
-      fromPromise(() => readFile(join(folder, 'go.mod'), 'utf8'), describeThrown),
-    ),
-  );
-  return texts.flatMap((text) => (text.ok ? requiredModules(text.value) : []));
-}
-
-/**
  * Lists the folders of a slot's Go modules, outside vendored copies, test data and hidden folders.
  * shortcut: at most 32 modules; a larger repository prepares the first 32 found.
  * @param slot The slot.
@@ -195,84 +184,228 @@ async function goModules(slot: string): Promise<readonly string[]> {
 }
 
 /**
- * Reads a Go version's numbers, so go1.27.10 is newer than go1.27.3.
- * shortcut: a release candidate reads as its release; give it its own order when a project pins one.
- * @param version The version, as go env GOVERSION prints it.
- * @returns Its numbers.
+ * Reads the files a slot holds by path, skipping the ones it does not hold.
+ * @param paths The files, relative to the slot or absolute.
+ * @param slot The slot.
+ * @returns The texts by name.
  */
-function versionNumbers(version: string): readonly number[] {
-  const match = /^go(\d+)\.(\d+)(?:\.(\d+))?/.exec(version);
-  return match === null ? [] : match.slice(1).map((part) => Number(part ?? 0));
+async function textsOf(
+  paths: readonly string[],
+  slot: string,
+): Promise<ReadonlyMap<string, string>> {
+  const texts = await Promise.all(
+    paths.map(async (path) => {
+      const text = await fromPromise(() => readFile(resolve(slot, path), 'utf8'), describeThrown);
+      return text.ok ? [[path, text.value] as const] : [];
+    }),
+  );
+  return new Map(texts.flat());
 }
 
 /**
- * Tells whether one Go version is newer than another.
- * @param version The version.
- * @param than The version it is compared with.
- * @returns True when it is newer.
+ * Lists a project's checks and setup steps, whose programs the checkout needs.
+ * @param projects The workspace's projects.
+ * @param project The project's name.
+ * @returns The commands.
  */
-function newer(version: string, than: string): boolean {
-  const [left, right] = [versionNumbers(version), versionNumbers(than)];
-  const at = left.findIndex((part, index) => part !== (right[index] ?? 0));
-  return at !== -1 && (left[at] ?? 0) > (right[at] ?? 0);
+function commandsOf(projects: readonly Project[], project: string): readonly ToolCommand[] {
+  const file = projects.find((entry) => entry.file.project.name === project)?.file;
+  return [
+    ...(file?.checks ?? []).map(({ name, run }) => ({ kind: 'check' as const, name, run })),
+    ...(file?.setup ?? []).map(({ name, run }) => ({ kind: 'setup' as const, name, run })),
+  ];
+}
+
+/** What readies a slot's toolchains: the cache, the host commands and downloads, the logger, the workspace's projects, the PATH sessions see, the runs folder the record goes to, and the workspace mirrors Go modules can come from. */
+export interface ToolchainContext {
+  readonly toolchains: Toolchains | undefined;
+  readonly read: HostEffects['read'];
+  readonly download: Download;
+  readonly logger: Logger;
+  readonly projects: readonly Project[];
+  readonly searchPath: string;
+  readonly runsRoot: string;
+  readonly mirrors?: readonly Mirror[];
+  /** Fetches a mirror a module needs and tells whether it is ready; by default only a mirror already on the host is. */
+  readonly refresh?: (mirror: Mirror) => Promise<boolean>;
+}
+
+/** A tool that could not be installed, with why. */
+interface MissingTool {
+  readonly tool: WantedTool;
+  readonly problem: Problem;
+}
+
+/** Readies a slot's toolchains for a project, recording them on the run when one is given. */
+export type Toolchain = (slot: string, project: string, run?: RunId) => Promise<void>;
+
+/**
+ * Links every program of the installed tools, each executable file of their program folders, into the slot's toolchain folder; the first tool to provide a name keeps it, so a pinned tool wins over one a command asked for.
+ * @param slot The slot.
+ * @param tools The installed tools, pins first.
+ * @returns Nothing, or why a link could not be made.
+ */
+async function linkTools(
+  slot: string,
+  tools: readonly InstalledTool[],
+): Promise<Result<void, string>> {
+  return fromPromise(async () => {
+    const folder = toolchainFolder(slot);
+    await mkdir(folder, { recursive: true });
+    const linked = new Set<string>();
+    for (const bin of tools.flatMap((tool) => tool.folders))
+      for (const name of await readdir(bin)) {
+        const target = join(bin, name);
+        const found = await stat(target);
+        if (linked.has(name) || !found.isFile() || (found.mode & 0o111) === 0) continue;
+        linked.add(name);
+        await rm(join(folder, name), { force: true });
+        await symlink(target, join(folder, name));
+      }
+  }, describeThrown);
 }
 
 /**
- * Builds the step that readies a slot's toolchains on the host, before any session runs in it: every Go module's dependencies and the toolchain it asks for are fetched into the cache and checked against Go's checksum database, and the newest toolchain any module asks for is linked first on the slot's PATH, since a newer Go builds every module that asks for an older one. Sessions cannot fetch either themselves.
- * A required module whose repository the workspace mirrors is fetched from that mirror instead, see mirroredModules. A module that cannot be fetched, such as a private one no mirror stands in for, is logged and the run goes on: Go then names what is missing in the check that needs it.
- * @param toolchains The cache and the host's go; without them nothing is prepared.
- * @param read Runs a host command and reads its output.
- * @param logger The logger.
- * @param mirrors The repositories the workspace mirrors on the host.
- * @param refresh Fetches a mirror a module needs and tells whether it is ready; by default only a mirror already on the host is.
+ * Installs each tool in turn, after readying mise once; when mise cannot be readied, every tool is missing for that reason.
+ * @param context What the toolchains are readied with.
+ * @param cacheRoot The toolchain cache.
+ * @param mise Readies mise.
+ * @param tools The tools.
+ * @returns The installed tools and the missing ones.
+ */
+async function installAll(
+  context: ToolchainContext,
+  cacheRoot: string,
+  mise: () => Promise<Result<string, Problem>>,
+  tools: readonly WantedTool[],
+): Promise<{
+  readonly installed: readonly InstalledTool[];
+  readonly missing: readonly MissingTool[];
+}> {
+  const installed: InstalledTool[] = [];
+  const missing: MissingTool[] = [];
+  if (tools.length === 0) return { installed, missing };
+  const ready = await mise();
+  for (const tool of tools) {
+    const done = ready.ok ? await installTool(ready.value, cacheRoot, context.read, tool) : ready;
+    if (done.ok) installed.push(done.value);
+    else missing.push({ tool, problem: done.error });
+  }
+  return { installed, missing };
+}
+
+/**
+ * Logs what a slot was readied with and writes it to the run's folder, where the run's files are read: each installed tool with the version asked for, the version picked and what asked for it, and each missing tool with its problem.
+ * @param context What the toolchains are readied with.
+ * @param run The run, if the slot is a run's own.
+ * @param installed The installed tools.
+ * @param missing The missing tools.
+ * @returns Once logged and written.
+ */
+async function recordTools(
+  context: ToolchainContext,
+  run: RunId | undefined,
+  installed: readonly InstalledTool[],
+  missing: readonly MissingTool[],
+): Promise<void> {
+  const { logger } = context;
+  for (const { name, version, source } of installed)
+    logger.log('info', 'tool installed', { tool: name, version, source });
+  for (const { tool, problem } of missing)
+    logger.log('warn', 'tool not installed', {
+      tool: tool.name,
+      code: problem.code,
+      reason: problem.message,
+    });
+  if (run === undefined) return;
+  const record = {
+    tools: installed.map(({ name, asked, version, source }) => ({ name, asked, version, source })),
+    missing: missing.map(({ tool, problem }) => ({ ...tool, ...problem })),
+  };
+  const folder = join(context.runsRoot, run);
+  const written = await fromPromise(async () => {
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, recordFile), `${JSON.stringify(record, null, 2)}\n`);
+  }, describeThrown);
+  if (!written.ok) logger.log('warn', 'toolchains not recorded', { run, reason: written.error });
+}
+
+/**
+ * Fetches every Go module's dependencies into the cache with the installed go, checked against Go's checksum database; a required module whose repository the workspace mirrors comes from that mirror, see mirroredModules. A module that cannot be fetched, such as a private one no mirror stands in for, is logged and the run goes on: Go then names what is missing in the check that needs it.
+ * @param context What the toolchains are readied with.
+ * @param cacheRoot The toolchain cache.
+ * @param go The installed go.
+ * @param modules The module folders and their go.mod files.
+ * @returns Once every module was tried.
+ */
+async function fetchModules(
+  context: ToolchainContext,
+  cacheRoot: string,
+  go: InstalledTool,
+  modules: {
+    readonly slot: string;
+    readonly folders: readonly string[];
+    readonly texts: readonly string[];
+  },
+): Promise<void> {
+  const bin = go.folders.find((folder) => folder.endsWith('/bin')) ?? go.folders[0] ?? '';
+  const mirrors = context.mirrors ?? [];
+  const mirrored = await readyModules(
+    mirroredModules(modules.texts.flatMap(requiredModules), mirrors),
+    mirrors,
+    context.refresh ?? isPresent,
+    context.logger,
+  );
+  const environment = { ...hostGoEnvironment(cacheRoot, bin), ...mirrorEnvironment(mirrored) };
+  for (const folder of modules.folders) {
+    const fetched = await context.read(
+      [join(bin, 'go'), '-C', folder, 'mod', 'download'],
+      environment,
+    );
+    if (!fetched.ok)
+      context.logger.log('warn', 'go modules not fetched', {
+        module: relative(modules.slot, folder) || '.',
+        reason: fetched.error,
+      });
+  }
+}
+
+/**
+ * Builds the step that readies a slot's toolchains on the host, before any session runs in it, since sessions have no network to fetch them. Every tool the checkout pins, and the tool of every program a check or setup step runs that the session PATH does not hold, is installed with mise into the cache, once per host, and its programs are linked first on the slot's PATH; then every Go module's dependencies are fetched with the installed go. A tool that cannot be installed is recorded with its problem and the run goes on: the check that needs it then fails and says what is missing.
+ * @param context What the toolchains are readied with; without a toolchain cache nothing is prepared.
  * @returns The step, which never fails the run.
  */
-export function toolchainsOf(
-  toolchains: Toolchains | undefined,
-  read: HostEffects['read'],
-  logger: Logger,
-  mirrors: readonly Mirror[] = [],
-  refresh: (mirror: Mirror) => Promise<boolean> = isPresent,
-): (slot: string) => Promise<void> {
+export function toolchainsOf(context: ToolchainContext): Toolchain {
+  const { toolchains } = context;
   if (toolchains === undefined) return () => Promise.resolve();
-  const host = hostGoEnvironment(toolchains);
-  return async (slot) => {
-    let chosen: { readonly version: string; readonly root: string } | undefined;
+  const { cacheRoot } = toolchains;
+  let mise: Promise<Result<string, Problem>> | undefined;
+  const readied = async () => {
+    mise ??= readyMise(cacheRoot, context.download);
+    const ready = await mise;
+    if (!ready.ok) mise = undefined;
+    return ready;
+  };
+  return async (slot, project, run) => {
     const folders = await goModules(slot);
-    const mirrored = await readyModules(
-      mirroredModules(await slotRequirements(folders), mirrors),
-      mirrors,
-      refresh,
-      logger,
+    const goFiles = await textsOf(
+      folders.map((folder) => join(folder, 'go.mod')),
+      slot,
     );
-    const environment = { ...host, ...mirrorEnvironment(mirrored) };
-    for (const folder of folders) {
-      const module = relative(slot, folder) || '.';
-      const fetched = await read([toolchains.go, '-C', folder, 'mod', 'download'], environment);
-      if (!fetched.ok)
-        logger.log('warn', 'go modules not fetched', { module, reason: fetched.error });
-      const facts = await read(
-        [toolchains.go, '-C', folder, 'env', 'GOVERSION', 'GOROOT'],
-        environment,
-      );
-      if (!facts.ok) {
-        logger.log('warn', 'go toolchain not fetched', { module, reason: facts.error });
-        continue;
-      }
-      const [version = '', root = ''] = facts.value.trim().split('\n');
-      if (chosen === undefined || newer(version, chosen.version)) chosen = { version, root };
-    }
-    if (chosen === undefined) return;
-    const { version, root } = chosen;
-    const linked = await fromPromise(async () => {
-      const folder = toolchainFolder(slot);
-      await mkdir(folder, { recursive: true });
-      for (const tool of goTools) {
-        await rm(join(folder, tool), { force: true });
-        await symlink(join(root, 'bin', tool), join(folder, tool));
-      }
-    }, describeThrown);
-    if (linked.ok) logger.log('info', 'go toolchain ready', { version });
-    else logger.log('warn', 'go toolchain not linked', { version, reason: linked.error });
+    const texts = [...goFiles.values()];
+    const search = `${join(slot, 'node_modules', '.bin')}:${context.searchPath}`;
+    const tools = wantedTools(
+      await textsOf(pinFiles, slot),
+      texts,
+      commandsOf(context.projects, project),
+      (program) => Bun.which(program, { PATH: search }) !== null,
+    );
+    const { installed, missing } = await installAll(context, cacheRoot, readied, tools);
+    const linked = await linkTools(slot, installed);
+    if (!linked.ok) context.logger.log('warn', 'tools not linked', { reason: linked.error });
+    const go = installed.find((tool) => tool.name === 'go');
+    if (go !== undefined && folders.length > 0)
+      await fetchModules(context, cacheRoot, go, { slot, folders, texts });
+    await recordTools(context, run, installed, missing);
   };
 }
