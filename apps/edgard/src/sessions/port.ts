@@ -12,6 +12,7 @@ import {
   ok,
   problem,
   runId as runIdSchema,
+  sessionId as sessionIdSchema,
   type ExtensionMount,
   type Problem,
   type ProviderError,
@@ -37,6 +38,7 @@ import {
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { errors } from '../error';
+import { startWithFallback } from './fallback';
 import { readGuidance, withGuidance, type Guidance } from './guidance';
 import type { Logger } from '../process/logger';
 import { accessOf, askerOf, openGuard, pinnedTools, policyOf, type Listen } from './guard';
@@ -450,8 +452,60 @@ async function guardFor(
   );
 }
 
+/** What the runtime sessions of one step are started from: the step's request, its runtime and spec, and the proxy tokens issued so far, the first for the step's own session id. */
+interface Launches {
+  readonly request: AgentRequest;
+  readonly runtime: Runtime;
+  readonly spec: SessionSpec;
+  readonly tokens: string[];
+}
+
 /**
- * Opens the session's guard and proxy token and starts the runtime; a failure stops what was made, newest first.
+ * Starts one runtime session of a step on a model under a proxy token of its own: the first on the step's session id, a fallback on a new one, since a runtime keys its conversation by that id; a failed start revokes its token.
+ * @param proxy The model proxy.
+ * @param launches The request, the runtime, the spec and the tokens so far.
+ * @param model The model the session runs.
+ * @param signal Cancels the start.
+ * @returns The runtime session, or why it did not start.
+ */
+async function launch(
+  proxy: PortDependencies['proxy'],
+  launches: Launches,
+  model: string,
+  signal: AbortSignal,
+): Promise<Result<SessionHandle, ProviderError>> {
+  const { request, runtime, spec, tokens } = launches;
+  const sessionId =
+    tokens.length === 0 ? request.sessionId : sessionIdSchema.parse(crypto.randomUUID());
+  const { runId, capMicroUsd, record } = request;
+  const token = await proxy.register({ runId, sessionId, model, capMicroUsd, record });
+  if (!token.ok) return err(refused(token.error, 'proxy', sessionId));
+  tokens.push(token.value);
+  const started = await runtime.start(
+    { ...spec, sessionId, agent: { ...spec.agent, model } },
+    signal,
+  );
+  if (!started.ok) proxy.revoke(token.value);
+  return started;
+}
+
+/**
+ * Picks the models a session starts on: the agent's model, and its fallback model unless the session resumes, since the fallback does not hold the conversation.
+ * @param request The step's request.
+ * @param definition The agent.
+ * @returns The main model and the fallback model, or undefined.
+ */
+function modelsOf(
+  request: AgentRequest,
+  definition: AgentDefinition,
+): { readonly main: string; readonly fallback: string | undefined } {
+  const { model, fallback_model: fallback } = definition.frontmatter;
+  const usable = fallback === undefined || request.resume ? undefined : modelOf(fallback);
+  return { main: modelOf(model), fallback: usable };
+}
+
+/**
+ * Opens the session's guard and starts the runtime under a proxy token, on the agent's fallback model once when its model fails the start or first turn; a failure stops what was made, newest first.
  * @param dependencies The port's dependencies.
  * @param state The open sessions.
  * @param prepared The request, the agent, the runtime and the slot.
@@ -466,7 +520,6 @@ async function startSession(
 ): Promise<Result<OpenedSession, ProviderError>> {
   const { request, definition, runtime } = prepared;
   const { proxy } = dependencies;
-  const front = definition.frontmatter;
   const policy = policyOf(prepared.tools);
   const reviewer = dependencies.reviewer?.(request);
   const ask = askerOf(reviewer?.ask, dependencies.logger, request.sessionId);
@@ -480,33 +533,31 @@ async function startSession(
     await stopListening();
     await reviewer?.dispose();
   };
-  const { runId, sessionId, capMicroUsd, record } = request;
-  const model = modelOf(front.model);
-  const token = await proxy.register({ runId, sessionId, model, capMicroUsd, record });
-  if (!token.ok) {
-    await stopGuard();
-    return err(refused(token.error, 'proxy', sessionId));
-  }
   const spec = specOf(dependencies, prepared, { socket, policy });
-  const started = await runtime.start(spec, signal);
+  const launches: Launches = { request, runtime, spec, tokens: [] };
+  const started = await startWithFallback({
+    ...modelsOf(request, definition),
+    launch: (model) => launch(proxy, launches, model, signal),
+  });
   if (!started.ok) {
-    proxy.revoke(token.value);
     await stopGuard();
     return started;
   }
   const close = async (): Promise<void> => {
     await stopGuard();
-    proxy.revoke(token.value);
+    for (const token of launches.tokens) proxy.revoke(token);
   };
+  const { handle, answered } = started.value;
   return ok({
     runtime: runtime.name,
     resumes: runtime.capabilities.resume,
-    model,
+    model: answered().model,
     prefixSha256: spec.prefix.sha256,
     definitionSha256: definition.definitionSha256,
-    handle: closing(withGuidance(started.value, prepared.guidance, spec.prefix), close, state.live),
-    runFolder: join(dependencies.runsRoot, runId),
-    redact: (value) => redactor([...proxy.secrets(), token.value])(value),
+    handle: closing(withGuidance(handle, prepared.guidance, spec.prefix), close, state.live),
+    runFolder: join(dependencies.runsRoot, request.runId),
+    redact: (value) => redactor([...proxy.secrets(), ...launches.tokens])(value),
+    answered,
   });
 }
 

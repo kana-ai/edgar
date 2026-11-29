@@ -399,6 +399,7 @@ name: reviewer
 description: Reviews a change against the card and the checks.
 runtime: claude-code
 model: sonnet
+fallback_model: haiku
 effort: high
 tools:
   - fs.read
@@ -421,12 +422,15 @@ Read the diff and the card. List each finding with the file and the line.
 | `description`    | required | 1 to 300 characters.                                                                                                                                                                                                                                                                                            |
 | `runtime`        | required | `claude-code`, `claude-sdk`, `codex` or `edgar`.                                                                                                                                                                                                                                                                |
 | `model`          | required | A model alias.                                                                                                                                                                                                                                                                                                  |
+| `fallback_model` | none     | A second model alias on the same runtime, tried once when the model fails the start or first turn of a session. See below.                                                                                                                                                                                      |
 | `effort`         | none     | How hard the model reasons: `low`, `medium`, `high`, `xhigh` or `max`. Unset keeps the runtime's own default. `claude-code` passes it as `--effort`, `claude-sdk` as the SDK's `effort` option, and `codex` as `model_reasoning_effort`, which takes the same five levels. The `edgar` runtime does not use it. |
 | `tools`          | `[]`     | At most 32 tools the agent holds: `fs.read`, `fs.search`, `fs.edit`, `shell`, `shell.readonly`, `shell.scratch`, `memory.recall`, `memory.capture`. It holds none unless it names them.                                                                                                                         |
 | `skills`         | `[]`     | At most 32 skill names, counting the `[agents] skills` of `edgar.toml`. A name comes from the workspace's `skills/` or from EDGAR's own skills.                                                                                                                                                                 |
 | `memory`         | required | A map with the two keys below. Write `memory: {}` to take both defaults.                                                                                                                                                                                                                                        |
 | `memory.project` | `recall` | `none`, `recall` or `recall+capture`.                                                                                                                                                                                                                                                                           |
 | `memory.agent`   | `none`   | `none`, `recall` or `recall+capture`.                                                                                                                                                                                                                                                                           |
+
+When a session fails to start, or its first turn fails before the model wrote anything, because the model is overloaded, limits requests or refuses the sign-in (`error_runtime_overloaded`, `error_runtime_rate_limited` or `error_runtime_unauthenticated`), the step plays that turn once more on `fallback_model`, in a new session. Any other failure, and a resumed session, never falls back. When the fallback fails too, the step reports the first failure and names both models. Each agent step's output records the model that answered as `model`, and whether it was the fallback as `fallback`.
 
 The instructions after the front matter hold at most 32 KB. The front matter must be plain YAML: a fence such as `---js` is refused.
 

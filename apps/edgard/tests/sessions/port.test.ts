@@ -20,7 +20,9 @@ import {
   proxyHandler,
   type GuardOptions,
   type ProxyOptions,
+  runtimeFailure,
   type RuntimeAdapter,
+  type RuntimeEvent,
   type RuntimeHost,
   type RuntimeName,
   type SessionHandle,
@@ -90,6 +92,12 @@ const triage = agent('triage', [
 const planner = agent('planner', ['runtime: claude-code', 'model: opus', 'tools: [fs.read]']);
 const builtIn = agent('helper', ['runtime: edgar', 'model: sonnet', 'tools: [fs.read]']);
 const lonely = agent('lonely', ['runtime: codex', 'model: sonnet']);
+const critic = agent('critic', [
+  'runtime: claude-code',
+  'model: sonnet',
+  'fallback_model: haiku',
+  'tools: [fs.read]',
+]);
 
 /** Everything a test port did, in order. */
 interface Trace {
@@ -148,6 +156,51 @@ function fakeRuntime(
         },
       });
     },
+  });
+}
+
+/**
+ * Defines a fake claude-code runtime whose turns fail as overloaded on the sonnet model and answer on any other.
+ * @param trace Where it records each spec.
+ * @returns The adapter.
+ */
+function overloadedRuntime(trace: Trace): RuntimeAdapter {
+  const capabilities = { resume: true, preToolHook: true, osSandboxOnly: false };
+  const overloaded = runtimeFailure('error_runtime_overloaded', {
+    runtime: 'claude-code',
+    operation: 'turn',
+    retry: 'temporary',
+    progress: 'refused',
+    vendorCode: undefined,
+    cause: undefined,
+  });
+  return defineRuntime({
+    name: 'claude-code',
+    capabilities,
+    create: () =>
+      ok({
+        name: 'claude-code',
+        capabilities,
+        start: (spec) => {
+          trace.specs.push(spec);
+          const events: readonly RuntimeEvent[] =
+            spec.agent.model === 'claude-sonnet-5-5'
+              ? [{ type: 'turn.ended', outcome: 'failed', failure: overloaded }]
+              : [
+                  { type: 'model.text', text: 'Reviewed.' },
+                  { type: 'turn.ended', outcome: 'completed' },
+                ];
+          const handle: SessionHandle = {
+            id: spec.sessionId,
+            turn: () =>
+              (async function* () {
+                yield* events;
+              })(),
+            [Symbol.asyncDispose]: () => Promise.resolve(),
+          };
+          return Promise.resolve(ok(handle));
+        },
+      }),
   });
 }
 
@@ -264,7 +317,7 @@ function portWith(
   });
   const sessions = createAgentPort({
     registry: {
-      agents: [coder, reader, thinker, triage, planner, builtIn, lonely],
+      agents: [coder, reader, thinker, triage, planner, builtIn, lonely, critic],
       skills: [
         {
           name: skillName.parse('review'),
@@ -369,6 +422,41 @@ function requestFor(name: string, resume = false, recorded: string[] = []): Agen
 }
 
 describe('createAgentPort open', () => {
+  test("plays a first turn the main model is overloaded for on the agent's fallback model, in a session of its own", async () => {
+    const { sessions, trace, proxy } = portWith((seen) => ({
+      mounts: [mountOf(overloadedRuntime(seen))],
+    }));
+    const opened = await sessions.port.open(requestFor('critic'), signal);
+    if (!opened.ok) throw new Error(opened.error.code);
+    const events = [];
+    for await (const event of opened.value.handle.turn({ message: 'Review.', context: '' }, signal))
+      events.push(event.type);
+    const spare = trace.specs[1];
+    expect([events, opened.value.answered()]).toEqual([
+      ['model.text', 'turn.ended'],
+      { model: 'claude-haiku-5-5', fallback: true },
+    ]);
+    expect(trace.specs.map((spec) => [spec.agent.model, spec.resume])).toEqual([
+      ['claude-sonnet-5-5', false],
+      ['claude-haiku-5-5', false],
+    ]);
+    expect(spare?.sessionId === sessionId).toBe(false);
+    expect(spare?.guardSocket).toBe(trace.specs[0]?.guardSocket ?? '');
+    const token = proxy.tokenOf(spare?.sessionId ?? '') ?? 'no token';
+    expect(String(opened.value.redact(token))).not.toContain(token);
+  });
+
+  test('starts no fallback for a resumed session, whose conversation the fallback model does not hold', async () => {
+    const { sessions, trace } = portWith((seen) => ({
+      mounts: [mountOf(overloadedRuntime(seen))],
+    }));
+    const opened = await sessions.port.open(requestFor('critic', true), signal);
+    if (!opened.ok) throw new Error(opened.error.code);
+    for await (const event of opened.value.handle.turn({ message: 'Go on.', context: '' }, signal))
+      expect(event.type).toBe('turn.ended');
+    expect(trace.specs.map((spec) => spec.agent.model)).toEqual(['claude-sonnet-5-5']);
+  });
+
   test('starts the agent on its mounted runtime with the full session spec', async () => {
     const { sessions, trace } = portWith();
     const opened = await sessions.port.open(requestFor('coder'), signal);

@@ -45,6 +45,14 @@ describe('parseAgent', () => {
     expect(efforts).toEqual([undefined, 'max']);
   });
 
+  test('keeps a fallback model the agent sets, and leaves it unset otherwise', () => {
+    const models: readonly (string | undefined)[] = [[], ['fallback_model: haiku']].map((lines) => {
+      const parsed = parseAgent('a', 'assistant', agentText([...frontmatter, ...lines]));
+      return parsed.ok ? parsed.value.frontmatter.fallback_model : 'refused';
+    });
+    expect(models).toEqual([undefined, 'haiku']);
+  });
+
   test('a changed file gets a new definition hash', () => {
     const before = parseAgent('a', 'assistant', agentText(frontmatter));
     const after = parseAgent('a', 'assistant', agentText(frontmatter, 'Be thorough.\n'));
@@ -71,7 +79,12 @@ describe('parseAgent', () => {
         : result.error.map((entry) => [entry.code, entry.fix.split('Accepted keys: ')[1]]),
     );
     expect(accepted).toEqual([
-      [['error_unknown_key', 'name, description, runtime, model, effort, tools, skills, memory.']],
+      [
+        [
+          'error_unknown_key',
+          'name, description, runtime, model, fallback_model, effort, tools, skills, memory.',
+        ],
+      ],
       [['error_unknown_key', 'project, agent.']],
     ]);
   });
