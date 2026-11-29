@@ -11,6 +11,48 @@ export function dayOf(moment: Date, zone: string): string {
 }
 
 /**
+ * Measures how far a zone's wall clock is ahead of UTC at a moment.
+ * @param moment The moment, in milliseconds.
+ * @param zone The IANA zone.
+ * @returns The offset in milliseconds.
+ */
+function offsetOf(moment: number, zone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+    second: 'numeric',
+  }).formatToParts(moment);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((entry) => entry.type === type)?.value ?? 0);
+  const wall = Date.UTC(
+    part('year'),
+    part('month') - 1,
+    part('day'),
+    part('hour'),
+    part('minute'),
+    part('second'),
+  );
+  return wall - Math.floor(moment / 1000) * 1000;
+}
+
+/**
+ * Finds the moment the day of a moment began in a zone.
+ * @param moment The moment.
+ * @param zone The IANA zone.
+ * @returns The start of that day as an ISO time.
+ */
+export function midnightOf(moment: Date, zone: string): string {
+  const wall = Date.parse(`${dayOf(moment, zone)}T00:00:00Z`);
+  const first = wall - offsetOf(wall, zone);
+  return new Date(wall - offsetOf(first, zone)).toISOString();
+}
+
+/**
  * Writes a moment as a 24-hour clock in a zone.
  * @param instant An ISO time.
  * @param zone The IANA zone.
