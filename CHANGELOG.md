@@ -19,6 +19,7 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 
 ### Fixed
 
+- A question asked in Chat or in Slack without naming a project is no longer charged to an archived project, where it waited for good because no worker takes a run of an archived project. EDGAR now picks among the projects that are not archived.
 - An agent can no longer change a protected path that exists in the checkout by writing it through another program, such as a Python script. The session's sandbox now makes each protected file and folder read-only, so the write fails whatever program makes it. Before, only the commands EDGAR reads word by word were refused, and such a change was caught only by the question before the pull request. A new file a protected glob matches is still caught only by that question. Install the new `packages/runtime/host/edgar-session-run` on each host: an older launcher refuses every session of a project with protected paths. See [configuration](docs/reference/configuration.md#project).
 - A reply to a review on a pull request now goes to the pull request. When the card came from another tracker, such as Linear, the revise run sent its reply to that tracker, which refused it, so the reviewer never saw the answer.
 - The self-hosting guide now puts the agent pool users in an `edgar-agents` group and lets that group pass through the guard folder. Following the guide before, every tool call of a session failed with "the guard is unreachable". See [self-hosting](docs/operating/self-hosting.md).
