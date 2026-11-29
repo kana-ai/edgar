@@ -7,6 +7,7 @@ import {
   type DatabaseTransaction,
 } from '@edgar/database';
 import { sql } from 'kysely';
+import { tellEnded } from '../delivery/endings';
 import { errors } from '../error';
 import type { StepKind, StepStatus } from '../machine/step';
 import { waitSignal, type Workflow } from '../steps/define';
@@ -131,7 +132,9 @@ async function adoptOne(
     ...(step === undefined ? {} : { step: { ...step, to: 'cancelled' } }),
     event: { type: 'run_failed', data: failure },
   });
-  return failed.ok ? ok('failed') : failed;
+  if (!failed.ok) return failed;
+  await tellEnded(open, id, 'changed');
+  return ok('failed');
 }
 
 /**

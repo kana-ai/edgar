@@ -20,7 +20,7 @@ const stages: readonly TimelineStage[] = [
 const question = {
   questionId,
   prompt:
-    "I hit the same problem twice in a row. Should I try one more round, or stop? Answer in Edgar's web app.",
+    "My change failed the same way twice in a row. Should I try one more round, or stop? Answer in Edgar's web app.",
   options: [{ optionId: 'stop', label: 'Stop' }],
   recommendation: null,
 };

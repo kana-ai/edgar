@@ -11,6 +11,7 @@ import {
 import { Credential, CredentialInput, CredentialRef, Credentials } from '../wire/credentials';
 import { Cursor, Identifier } from '../wire/fields';
 import { AcceptInput, CaptureInput, Memories, MemoriesQuery, MemoryChange } from '../wire/memory';
+import { Releases, ReleasesQuery } from '../wire/releases';
 import { Events, EventsQuery } from '../wire/events';
 import {
   AnswerInput,
@@ -157,6 +158,20 @@ export const routes = {
       description: 'Read spend and tokens for a window, grouped by day, project, agent or runtime.',
     },
     cli: { command: ['usage'] },
+  },
+  releases: {
+    method: 'GET',
+    path: '/v1/releases',
+    role: 'viewer',
+    input: ReleasesQuery,
+    output: Releases,
+    refusals: findRefusals,
+    mcp: {
+      name: 'releases_list',
+      description:
+        "Read a project's release notes, newest release first: the cards each release shipped, breaking changes first.",
+    },
+    cli: { command: ['releases'] },
   },
   runsRetry: {
     method: 'POST',

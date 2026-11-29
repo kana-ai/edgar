@@ -17,6 +17,8 @@ export default defineConfig({
 
 An agent uses it when its `AGENT.md` says `runtime: codex`. When the `AGENT.md` also sets `effort`, EDGAR passes it as `model_reasoning_effort`, which takes the same five levels.
 
+EDGAR puts the agent's instructions ahead of the first message, so Codex keeps its own system prompt. Codex reads the repository's `AGENTS.md` from its working folder itself, so EDGAR adds only the repository's `CLAUDE.md`, fenced. See [Sessions and sandbox](../concepts/sessions-and-sandbox.md#what-a-session-sees).
+
 ## Options
 
 None. Pass nothing, or `{}`.

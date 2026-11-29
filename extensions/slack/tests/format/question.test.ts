@@ -97,7 +97,7 @@ describe('questionText code blocks', () => {
   };
   const long = `label "ubuntu-99" is unknown. available labels are ${Array.from({ length: 60 }, (_, index) => `"runner-${index}"`).join(', ')}`;
   const question = [
-    'I hit the same problem twice in a row. These checks did not pass: workflows (failed). Should I try one more round, or stop?',
+    'My change failed the same way twice in a row. These checks did not pass: workflows (failed). Should I try one more round, or stop?',
     '',
     'The last lines of workflows:',
     '```',
@@ -119,7 +119,7 @@ describe('questionText code blocks', () => {
     expect(lines.at(-2)).toBe('288 |     runs-on: ubuntu-99');
     expect(lines.every((line) => line.length <= 121)).toBe(true);
     expect(lines.at(-1)?.endsWith('…')).toBe(true);
-    expect(text).toContain('*Requires a human:* I hit the same problem twice in a row.');
+    expect(text).toContain('*Requires a human:* My change failed the same way twice in a row.');
     expect(text).toContain('\nThe last lines of workflows:\n```');
   });
 
@@ -180,6 +180,13 @@ describe('updateText (Q3-Q6)', () => {
     ['duplicate', 'No longer needed. Now closed as duplicate.'],
     ['deleted', 'No longer needed. The card was deleted.'],
   ] as const)('says a question whose card was %s is no longer needed (Q6)', (outcome, text) => {
+    expect(updateText({ kind: 'ended', outcome }, undefined)).toBe(text);
+  });
+
+  test.each([
+    ['failed', 'I stopped: the run hit a problem I could not get past.'],
+    ['timed_out', 'I stopped: the run ran out of time.'],
+  ] as const)('says in the thread that a run that %s stopped', (outcome, text) => {
     expect(updateText({ kind: 'ended', outcome }, undefined)).toBe(text);
   });
 });

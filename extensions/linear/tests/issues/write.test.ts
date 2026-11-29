@@ -175,6 +175,17 @@ describe('linearTracker.write', () => {
     expect(sent[1]?.body).toMatchObject({ variables: { input: { stateId: 's-9' } } });
   });
 
+  test('reads the state of a move that names its stage', async () => {
+    const staged = JSON.stringify({ state: 'In Review', ahead: [], behind: [], stage: 'review' });
+    const updated = answer(200, { data: { issueUpdate: { success: true } } });
+    const { tracker, sent } = trackerWith([
+      statesAnswer({ name: 'In Progress', type: 'started' }, [{ id: 's-2' }]),
+      updated,
+    ]);
+    expect(await tracker.write(owed('status', staged), signal)).toMatchObject({ ok: true });
+    expect(sent[0]?.body).toMatchObject({ variables: { name: 'In Review' } });
+  });
+
   test('passes a failed read of the state through without updating the card', async () => {
     const { tracker, sent } = trackerWith([answer(502, null)]);
     const result = await tracker.write(owed('status', review), signal);

@@ -71,7 +71,7 @@ const update = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('taken'), by: person }),
   z.strictObject({
     kind: z.literal('ended'),
-    outcome: z.enum(['closed', 'cancelled', 'duplicate', 'deleted']),
+    outcome: z.enum(['closed', 'cancelled', 'duplicate', 'deleted', 'failed', 'timed_out']),
   }),
   z.strictObject({ kind: z.literal('moved_on') }),
 ]);
