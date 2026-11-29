@@ -197,7 +197,11 @@ function runtimeFor(
 }
 
 /** The agents that analyse a card before any change is written; they read the code at the commit the problem was seen on, when the run names one. */
-const analysisAgents: ReadonlySet<string> = new Set([cardAgents.triage, cardAgents.plan]);
+const analysisAgents: ReadonlySet<string> = new Set([
+  cardAgents.triage,
+  cardAgents.analyze,
+  cardAgents.plan,
+]);
 
 /** A full commit id. */
 const fullCommit = /^[0-9a-f]{40}$/;
