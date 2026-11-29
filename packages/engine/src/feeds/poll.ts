@@ -254,13 +254,14 @@ function wakes(feed: ClaimedFeed, item: Pick<FeedItem, 'state' | 'version'>): bo
 }
 
 /**
- * The item as a run carries it, its text plain stored text.
+ * The item as a run carries it, its text plain stored text, with its short key when the feeder gave one.
  * @param item The item, its text clipped.
  * @returns The run's copy of the item.
  */
 function itemInput(item: StoredItem) {
   return {
     upstreamId: item.upstreamId,
+    ...(item.key === undefined ? {} : { key: clipBytes(clean(item.key), 100) }),
     version: item.version,
     authorId: item.author.id,
     title: item.title,

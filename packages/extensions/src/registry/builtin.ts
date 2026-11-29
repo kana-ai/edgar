@@ -3,8 +3,10 @@ import { aikido } from '@edgar/extension-aikido';
 import { claudeCode } from '@edgar/extension-claude-code';
 import { claudeSdk } from '@edgar/extension-claude-sdk';
 import { codex } from '@edgar/extension-codex';
+import { docker } from '@edgar/extension-docker';
 import { edgarSelf } from '@edgar/extension-edgar-self';
 import { github } from '@edgar/extension-github';
+import { googleCloudLogging } from '@edgar/extension-google-cloud-logging';
 import { googleIap } from '@edgar/extension-google-iap';
 import { linear } from '@edgar/extension-linear';
 import { slack } from '@edgar/extension-slack';
@@ -31,6 +33,8 @@ export const builtInNames = [
   'aikido',
   'vanta',
   'uptimerobot',
+  'google-cloud-logging',
+  'docker',
 ] as const;
 
 /** A name from `builtInNames`. */
@@ -92,5 +96,15 @@ export const builtInExtensions = {
     importFrom: '@edgar/extension-uptimerobot',
     exportName: 'uptimerobot',
     definition: uptimerobot.definition,
+  },
+  'google-cloud-logging': {
+    importFrom: '@edgar/extension-google-cloud-logging',
+    exportName: 'googleCloudLogging',
+    definition: googleCloudLogging.definition,
+  },
+  docker: {
+    importFrom: '@edgar/extension-docker',
+    exportName: 'docker',
+    definition: docker.definition,
   },
 } as const satisfies Record<BuiltInName, BuiltInExtension>;

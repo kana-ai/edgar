@@ -12,6 +12,7 @@
         "nodes": [
           {
             "id": "5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c01",
+            "identifier": "ENG-101",
             "title": "Export fails on an empty list",
             "description": "Steps: open an empty list and press export.\n\nExpected a file, got an error.",
             "url": "https://linear.app/example/issue/ENG-101/export-fails-on-an-empty-list",
@@ -40,6 +41,7 @@
           },
           {
             "id": "5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c02",
+            "identifier": "ENG-102",
             "title": "Add a dark theme to settings",
             "description": null,
             "url": "https://linear.app/example/issue/ENG-102/add-a-dark-theme-to-settings",

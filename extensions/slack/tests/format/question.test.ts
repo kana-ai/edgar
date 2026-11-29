@@ -10,9 +10,31 @@ const card: NoticeCard = {
 };
 
 describe('declinedText', () => {
-  test('heads with the card as a question does, then says what the person must do, escaped', () => {
+  test('heads with the card, says in bold that a person must act, and quotes the reason, escaped', () => {
     expect(declinedText(card, ' Add a justification for <the> merge & close it ')).toBe(
-      '<https://tracker.example.com/issue/ENG-123|ENG-123> - Improvement: tidy the export (audit)\nNeeds a person, not code: Add a justification for &lt;the&gt; merge &amp; close it',
+      '<https://tracker.example.com/issue/ENG-123|ENG-123> - Improvement: tidy the export (audit)\n*Needs a person, not code.*\n>Add a justification for &lt;the&gt; merge &amp; close it',
+    );
+  });
+
+  test('quotes every paragraph of a long reason', () => {
+    const text = declinedText(card, 'The merge already happened.\n\nSomeone must write down why.');
+    expect(text.split('\n').slice(-2)).toEqual([
+      '>The merge already happened.',
+      '>Someone must write down why.',
+    ]);
+  });
+});
+
+describe('a card with no short key', () => {
+  test('links its title, never a tracker id', () => {
+    const vanta = {
+      id: undefined,
+      url: 'https://app.example.com/tests/code-review',
+      title: 'Vanta test failing: code changes approved',
+      source: undefined,
+    };
+    expect(questionText(vanta, 'Ok?')).toBe(
+      '<https://app.example.com/tests/code-review|Vanta test failing: code changes approved>\n*Requires a human:* Ok?',
     );
   });
 });
@@ -20,7 +42,7 @@ describe('declinedText', () => {
 describe('questionText (Q1)', () => {
   test('links the card, names its title once with its source, and asks the question', () => {
     expect(questionText(card, 'May this be marked a false positive?')).toBe(
-      '<https://tracker.example.com/issue/ENG-123|ENG-123> - Improvement: tidy the export (audit)\nRequires a human: May this be marked a false positive?',
+      '<https://tracker.example.com/issue/ENG-123|ENG-123> - Improvement: tidy the export (audit)\n*Requires a human:* May this be marked a false positive?',
     );
   });
 
@@ -42,14 +64,14 @@ describe('questionText (Q1)', () => {
       'Is <@U1> & <!channel> right?',
     );
     expect(text).toBe(
-      '<https://tracker.example.com/issue/ENG-123|ENG-123> - Fix &lt;a&gt; &amp; b (&lt;!here&gt;)\nRequires a human: Is &lt;@U1&gt; &amp; &lt;!channel&gt; right?',
+      '<https://tracker.example.com/issue/ENG-123|ENG-123> - Fix &lt;a&gt; &amp; b (&lt;!here&gt;)\n*Requires a human:* Is &lt;@U1&gt; &amp; &lt;!channel&gt; right?',
     );
   });
 
   test('shows a long question whole, with its question mark and where to answer', () => {
     const question = `I tried 3 times and my change still fails the same checks: ${'the build cannot find the module it needs, '.repeat(3).trim()} Should I try one more round, or stop? Reply on the card, or answer in Edgar's web app.`;
     const asked = (questionText(card, question).split('\n')[1] ?? '').slice(
-      'Requires a human: '.length,
+      '*Requires a human:* '.length,
     );
     expect(question.length).toBeGreaterThan(240);
     expect(asked).toBe(question);
@@ -58,11 +80,54 @@ describe('questionText (Q1)', () => {
   test('cuts a question over 1000 characters at a word, with an ellipsis', () => {
     const long = Array.from({ length: 300 }, (_, index) => `word${index}`).join(' ');
     const asked = (questionText(card, long).split('\n')[1] ?? '').slice(
-      'Requires a human: '.length,
+      '*Requires a human:* '.length,
     );
     expect(asked.endsWith('…')).toBe(true);
     expect(asked.length).toBeLessThanOrEqual(1001);
     expect(long.startsWith(asked.slice(0, -1))).toBe(true);
+  });
+});
+
+describe('questionText code blocks', () => {
+  const card = {
+    id: 'ENG-7',
+    url: 'https://tracker.example.com/issue/ENG-7',
+    title: 'Export fails',
+    source: undefined,
+  };
+  const long = `label "ubuntu-99" is unknown. available labels are ${Array.from({ length: 60 }, (_, index) => `"runner-${index}"`).join(', ')}`;
+  const question = [
+    'I hit the same problem twice in a row. These checks did not pass: workflows (failed). Should I try one more round, or stop?',
+    '',
+    'The last lines of workflows:',
+    '```',
+    ...Array.from({ length: 12 }, (_, index) => `line ${index + 1}`),
+    '    |',
+    '288 |     runs-on: ubuntu-99',
+    long,
+    '```',
+  ].join('\n');
+
+  test('keeps a log as one closed code block: its last lines, each long line cut, the dropped lines marked', () => {
+    const text = questionText(card, question);
+    const blocks = [...text.matchAll(/```\n([\s\S]*?)\n```/g)].map((match) => match[1] ?? '');
+    expect(text.split('```').length).toBe(3);
+    expect(blocks).toHaveLength(1);
+    const lines = (blocks[0] ?? '').split('\n');
+    expect(lines[0]).toBe('…');
+    expect(lines.slice(1)).toHaveLength(8);
+    expect(lines.at(-2)).toBe('288 |     runs-on: ubuntu-99');
+    expect(lines.every((line) => line.length <= 121)).toBe(true);
+    expect(lines.at(-1)?.endsWith('…')).toBe(true);
+    expect(text).toContain('*Requires a human:* I hit the same problem twice in a row.');
+    expect(text).toContain('\nThe last lines of workflows:\n```');
+  });
+
+  test('keeps a short log whole and a question with no log as it is', () => {
+    const short = 'Should I stop?\n\nThe last lines of lint:\n```\nsrc/a.ts: 1 problem\n```';
+    expect(questionText(card, short)).toBe(
+      '<https://tracker.example.com/issue/ENG-7|ENG-7> - Export fails\n*Requires a human:* Should I stop?\nThe last lines of lint:\n```\nsrc/a.ts: 1 problem\n```',
+    );
   });
 });
 
@@ -76,7 +141,7 @@ describe('updateText (Q3-Q6)', () => {
       by: ada,
     };
     expect(updateText(update, 'U0123ABCD')).toBe(
-      'Requires a human again (<@U0123ABCD>): Does that still hold?',
+      '*Requires a human again* (<@U0123ABCD>): Does that still hold?',
     );
   });
 

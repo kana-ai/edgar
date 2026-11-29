@@ -41,7 +41,7 @@ export interface AskedQuestion {
   readonly options: readonly QuestionOption[];
 }
 
-/** The limits card.to-pr keeps, as the workspace's `[limits]` sets them: implement attempts after a refused verify, CI reruns of one failing check, minutes the CI stage waits on the forge, pull requests opened across the workspace in an hour and in a day, and review rounds before the loop parks on a person. */
+/** The limits card.to-pr keeps, as the workspace's `[limits]` sets them: implement attempts after a refused verify, CI reruns of one failing check, minutes the CI stage waits on the forge, pull requests opened across the workspace in an hour and in a day, review rounds before the loop parks on a person, and the diff lines past which the pull request body calls the change large, off at 0. */
 export interface RunLimits {
   readonly maxAttempts: number;
   readonly maxRepairs: number;
@@ -49,6 +49,7 @@ export interface RunLimits {
   readonly prsPerHour: number;
   readonly prsPerDay: number;
   readonly reviewPasses: number;
+  readonly largeDiffLines: number;
 }
 
 /** How many pull requests Edgar opened across the workspace in the last hour and the last day, and when this run's deadline passes. */
@@ -85,6 +86,8 @@ export interface CardPorts {
   ) => Promise<Result<string, CallFailure>>;
   /** Runs project checks in session units on the slot. */
   readonly checks: (slot: SlotFacts) => RunCheck;
+  /** Runs project checks in session units on a copy of the base commit as it is, to tell a failure the change made from one already there. */
+  readonly baseline: (slot: SlotFacts) => RunCheck;
   /** Runs one test against the base commit's code with the new test files kept, in a session unit. */
   readonly onBase: (
     slot: SlotFacts,

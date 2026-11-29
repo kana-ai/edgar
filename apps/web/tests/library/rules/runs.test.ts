@@ -170,10 +170,28 @@ describe('ticketOf', () => {
     const issue = 'https://github.com/acme/web/issues/13';
     expect(ticketOf('OCT-12', card)).toEqual({ label: 'OCT-12', href: card });
     expect(ticketOf('acme/web#13')).toEqual({ label: 'web#13', href: issue });
+    expect(ticketOf('acme/web#13', undefined, 'acme/web#13')).toEqual({
+      label: 'web#13',
+      href: issue,
+    });
     expect(ticketOf('acme/web#13', issue.replace('issues', 'pull'))).toEqual({
       label: 'web#13',
       href: 'https://github.com/acme/web/pull/13',
     });
+  });
+
+  test("Home and Runs rows show the card's short key, not the tracker's internal id", () => {
+    const card = 'https://linear.app/acme/issue/ENG-412';
+    const row = listItem({
+      ticket: '00000000-0000-4000-8000-000000000412',
+      ticketKey: 'ENG-412',
+      ticketUrl: card,
+    });
+    expect(ticketOf(row.ticket, row.ticketUrl, row.ticketKey)).toEqual({
+      label: 'ENG-412',
+      href: card,
+    });
+    expect(rowOf(row, now, zone).ticket).toEqual({ label: 'ENG-412', href: card });
   });
 
   test('Home and Runs rows link the ticket to the address the tracker stored', () => {

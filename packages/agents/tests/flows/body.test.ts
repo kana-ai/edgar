@@ -54,6 +54,7 @@ const input: BodyInput = {
   untested: [],
   closes: null,
   alsoFixes: [],
+  largeDiffLines: 200,
 };
 
 const rendered = [
@@ -88,6 +89,32 @@ const rendered = [
   '## What a reviewer should look at',
   '- The new test: the button submits once',
 ].join('\n');
+
+describe('the large-change notice', () => {
+  test('sits right before what changed when the last diff is over the limit', () => {
+    const { body } = pullText({ ...input, rounds: [round(1), round(2, { diffLines: 201 })] });
+    expect(body).toContain(
+      '## Large change\n201 lines across 2 files. Read it in parts.\n\n## What changed',
+    );
+  });
+
+  test('counts one changed file as one file', () => {
+    const rounds = [round(1, { diffLines: 900, changedPaths: ['src/button.ts'] })];
+    expect(pullText({ ...input, rounds }).body).toContain('900 lines across 1 file. Read');
+  });
+
+  test('is absent at or below the limit', () => {
+    for (const diffLines of [20, 200])
+      expect(pullText({ ...input, rounds: [round(1, { diffLines })] }).body).not.toContain(
+        'Large change',
+      );
+  });
+
+  test('is absent when the limit is 0', () => {
+    const rounds = [round(1, { diffLines: 5000 })];
+    expect(pullText({ ...input, rounds, largeDiffLines: 0 }).body).not.toContain('Large change');
+  });
+});
 
 describe('pullText', () => {
   test('renders why, the files changed once, the checks, the review, the risk and the tests', () => {

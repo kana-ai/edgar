@@ -34,7 +34,7 @@ import type { Logger } from '../process/logger';
 import { repositoryNameOf, repositoryOf } from '../process/sessions';
 import { hostEffects, releaseSlot } from '../sessions/host';
 import { readOf, scanOf, slotOf, treeOf, type CheckoutContext } from './checkout';
-import { checksOf, onBaseOf } from './checks';
+import { baselineOf, checksOf, onBaseOf } from './checks';
 import { prepareOf, setupOf } from './setup';
 import { download } from './mise';
 import { goModCache, projectCaches, toolchainsOf, type Mirror, type Toolchain } from './toolchains';
@@ -90,6 +90,7 @@ function limitsOf(workspace: Workspace): RunLimits {
     prsPerHour: limits.prs_per_hour,
     prsPerDay: limits.prs_per_day,
     reviewPasses: limits.review_passes,
+    largeDiffLines: limits.large_diff_lines,
   };
 }
 
@@ -180,6 +181,7 @@ export function cardPorts(context: CardContext): CardPorts {
     slot: slotOf(checkout),
     checks: checksOf(checks),
     onBase: onBaseOf(checks),
+    baseline: baselineOf(checks),
     tree: treeOf(checkout),
     read: readOf(),
     scan: scanOf(checkout, secretsOf(context.environment)),

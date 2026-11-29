@@ -1,7 +1,5 @@
 # Docker logs
 
-> **Not mountable yet.** This package exists in `extensions/`, but it is not in EDGAR's built-in list (`packages/extensions/src/registry/builtin.ts`). A workspace's `edgar.config.ts` cannot import `@edgar/extension-docker` today. This page describes the extension as the code is written.
-
 The `docker` extension reads the logs of containers on the EDGAR host. It gives two capabilities:
 
 - **logs**, to read log lines as evidence;

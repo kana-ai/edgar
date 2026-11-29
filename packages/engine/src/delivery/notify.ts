@@ -37,7 +37,7 @@ function same<T>(value: T): T {
 }
 
 const card = z.strictObject({
-  id: z.string(),
+  id: z.string().optional().transform(same),
   url: z.string().optional().transform(same),
   title: z.string(),
   source: z.string().optional().transform(same),

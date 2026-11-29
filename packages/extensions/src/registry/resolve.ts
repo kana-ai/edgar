@@ -4,8 +4,10 @@ import * as aikido from '@edgar/extension-aikido';
 import * as claudeCode from '@edgar/extension-claude-code';
 import * as claudeSdk from '@edgar/extension-claude-sdk';
 import * as codex from '@edgar/extension-codex';
+import * as docker from '@edgar/extension-docker';
 import * as edgarSelf from '@edgar/extension-edgar-self';
 import * as github from '@edgar/extension-github';
+import * as googleCloudLogging from '@edgar/extension-google-cloud-logging';
 import * as googleIap from '@edgar/extension-google-iap';
 import * as linear from '@edgar/extension-linear';
 import * as slack from '@edgar/extension-slack';
@@ -19,8 +21,10 @@ export const resolveHostModule = hostResolver({
   '@edgar/extension-claude-code': claudeCode,
   '@edgar/extension-claude-sdk': claudeSdk,
   '@edgar/extension-codex': codex,
+  '@edgar/extension-docker': docker,
   '@edgar/extension-edgar-self': edgarSelf,
   '@edgar/extension-github': github,
+  '@edgar/extension-google-cloud-logging': googleCloudLogging,
   '@edgar/extension-google-iap': googleIap,
   '@edgar/extension-linear': linear,
   '@edgar/extension-slack': slack,

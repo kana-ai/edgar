@@ -1,8 +1,16 @@
 import type { NoticeCard, QuestionUpdate } from '@edgar/core';
 import { escaped, link, shortened, shownName } from './markup';
 
-/** The longest question shown before it is cut at a word: well past the longest question a workflow builds, which already shortens the model's own text, so a question keeps its question mark and where to answer, and only a runaway one is cut. */
-const longestQuestion = 1000;
+/** The longest stretch of prose shown before it is cut at a word: well past the longest question a workflow builds, which already shortens the model's own text, so a question keeps its question mark and where to answer, and only a runaway one is cut. */
+const longestProse = 1000;
+
+/** A fenced block in a question, such as the end of a failed check's output. */
+const fence = /```[^\n]*\n([\s\S]*?)\n?```/g;
+
+/** How a log shows in Slack: at most two blocks, each its last lines, each line cut, so no block outgrows a glance and every fence stays closed. */
+const shownBlocks = 2;
+const shownLines = 8;
+const longestLine = 120;
 
 const endings = {
   closed: 'No longer needed. Now closed.',
@@ -12,38 +20,89 @@ const endings = {
 } as const satisfies Record<Extract<QuestionUpdate, { readonly kind: 'ended' }>['outcome'], string>;
 
 /**
- * A question as it is shown: trimmed, cut at a word past 1000 characters, escaped.
+ * Folds prose onto one line per paragraph, cut at a word past its limit and escaped; a stray fence mark is dropped so it never opens a block.
+ * @param text The prose.
+ * @returns The shown prose, empty when there is none.
+ */
+function prose(text: string): string {
+  const paragraphs = text
+    .replaceAll('```', '')
+    .split(/\n\s*\n/)
+    .map((paragraph) => paragraph.replace(/\s+/g, ' ').trim())
+    .filter((paragraph) => paragraph !== '');
+  return escaped(shortened(paragraphs.join('\n'), longestProse));
+}
+
+/**
+ * Shows a log as one closed code block: its last lines, each long line cut, with `…` first when earlier lines were dropped.
+ * @param text The log.
+ * @returns The block.
+ */
+function codeBlock(text: string): string {
+  const lines = text.replace(/\s+$/, '').split('\n');
+  const kept = lines.slice(-shownLines).map((line) => shortened(line, longestLine));
+  const shown = lines.length > shownLines ? ['…', ...kept] : kept;
+  return `\`\`\`\n${escaped(shown.join('\n'))}\n\`\`\``;
+}
+
+/**
+ * A question as it is shown: its prose cut at a word and escaped, and each log in it, at most two, as a closed code block of its last lines.
  * @param question The question.
  * @returns The shown question.
  */
 function asked(question: string): string {
-  return escaped(shortened(question.trim(), longestQuestion));
+  const parts: string[] = [];
+  let from = 0;
+  let blocks = 0;
+  for (const match of question.matchAll(fence)) {
+    parts.push(prose(question.slice(from, match.index)));
+    if (blocks < shownBlocks) parts.push(codeBlock(match[1] ?? ''));
+    blocks += 1;
+    from = match.index + match[0].length;
+  }
+  parts.push(prose(question.slice(from)));
+  return parts.filter((part) => part !== '').join('\n');
 }
 
 /**
- * Writes the question put to the channel: the card linked with its title and source, then what a person must answer.
+ * Writes a card's headline: its short key linked, then its title and source; a card with no short key links its title instead, so no tracker id such as a UUID is ever shown.
+ * @param card The card.
+ * @returns The headline.
+ */
+function headline(card: NoticeCard): string {
+  const name = card.title.trim();
+  const source = card.source?.trim().toLowerCase() ?? '';
+  const named = source === '' || name.toLowerCase().endsWith(`(${source})`);
+  const from = named ? '' : ` (${escaped(source)})`;
+  const head =
+    card.id === undefined
+      ? link(card.url, escaped(name))
+      : `${link(card.url, escaped(card.id))} - ${escaped(name)}`;
+  return `${head}${from}`;
+}
+
+/**
+ * Writes the question put to the channel: the card's headline, then what a person must answer.
  * @param card The card the question is about.
  * @param question The question, in one sentence.
  * @returns The message text.
  */
 export function questionText(card: NoticeCard, question: string): string {
-  const name = card.title.trim();
-  const source = card.source?.trim().toLowerCase() ?? '';
-  const named = source === '' || name.toLowerCase().endsWith(`(${source})`);
-  const from = named ? '' : ` (${escaped(source)})`;
-  const id = link(card.url, escaped(card.id));
-  return `${id} - ${escaped(name)}${from}\nRequires a human: ${asked(question)}`;
+  return `${headline(card)}\n*Requires a human:* ${asked(question)}`;
 }
 
 /**
- * Writes the note for a card only a person can resolve: the card as a question shows it, then what the person must do.
+ * Writes the note for a card only a person can resolve: the card's headline, a bold line saying a person must act, then the reason as a quote, so a long reason reads apart from the card.
  * @param card The card.
  * @param reason What the person must do.
  * @returns The message text.
  */
 export function declinedText(card: NoticeCard, reason: string): string {
-  const [head = ''] = questionText(card, '').split('\n');
-  return `${head}\nNeeds a person, not code: ${escaped(reason.trim())}`;
+  const quoted = prose(reason)
+    .split('\n')
+    .map((line) => `>${line}`)
+    .join('\n');
+  return `${headline(card)}\n*Needs a person, not code.*\n${quoted}`;
 }
 
 /**
@@ -60,7 +119,7 @@ export function updateText(
     case 'asked_again':
       return mention === undefined
         ? undefined
-        : `Requires a human again (<@${mention}>): ${asked(update.question)}`;
+        : `*Requires a human again* (<@${mention}>): ${asked(update.question)}`;
     case 'answered':
       return `Answered by ${shownName(update.by)}. Picking it back up.`;
     case 'taken':

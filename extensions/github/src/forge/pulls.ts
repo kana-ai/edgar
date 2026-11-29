@@ -154,6 +154,38 @@ export async function openDraft(
 }
 
 /**
+ * Adds labels to a pull request through its issue; GitHub creates a label the repository does not have yet, and adding one it already has changes nothing.
+ * @param context The token and the fetcher.
+ * @param repository The repository as owner/name.
+ * @param number The pull request's number.
+ * @param labels The label names.
+ * @param signal Cancels the call.
+ * @returns Nothing, or the failure.
+ */
+export async function label(
+  context: GithubForgeContext,
+  repository: string,
+  number: number,
+  labels: readonly string[],
+  signal: AbortSignal,
+): Promise<Result<void, ProviderError>> {
+  const operation = 'labels.add';
+  const named = validNames(operation, [
+    ['repository', repository],
+    ['pull request', String(number)],
+  ]);
+  if (!named.ok) return named;
+  const path = `/repos/${repository}/issues/${number}/labels`;
+  const added = await send(
+    context,
+    { method: 'POST', path, body: { labels }, operation, repository },
+    z.unknown(),
+    signal,
+  );
+  return added.ok ? ok(undefined) : added;
+}
+
+/**
  * Marks a draft ready for review by its node id; a pull request already ready is success, with no mutation.
  * @param context The token and the fetcher.
  * @param repository The repository as owner/name.

@@ -8,6 +8,8 @@ No release has been published yet. This is what exists in the code today.
 
 ### Fixed
 
+- A check whose program is not installed, or whose command is wrong, now ends the run at once with `error_check_command_missing` and a comment on the card, instead of sending the implementer through repair rounds that cannot fix it.
+- A project check that already fails on the base branch, such as a workflow linter that does not know a newer runner label, no longer blocks every card of that project. Verify runs each failed check again on a copy of the base commit; when it fails there with the same exit code and output, it does not count against the change, and the pull request lists it as failing the same way on the base commit.
 - A card that triage or the planner declines ends its run cancelled, with the reason on the card and on the run, instead of failed. When triage answers that only a person can resolve the card, such as a merged pull request that needs a written justification in a compliance tool, the reason is also posted where questions go, such as the Slack `questions` channel. Local steps of a workflow can end their run this way by returning `Cancel` from `@edgar/engine`.
 - A card that moves with its feeder's `statuses` now moves on to a later column from an earlier one the team counts as finished, such as In Testing, and a card a person marked a duplicate is never moved.
 - A feeder mount several projects share is read once per interval and each item is stored once, by the lead project's feed, then routed to one project, instead of being polled and stored by every project. A vendor that keeps one live token per application, such as Vanta, no longer refuses the extra sign-ins.
@@ -17,6 +19,8 @@ No release has been published yet. This is what exists in the code today.
 ### Added
 
 - A project's checks and setup steps find their tools without anyone installing them. On each new checkout EDGAR reads what the repository pins (`mise.toml`, `.tool-versions`, `go.mod`, `.nvmrc`, `package.json`, `rust-toolchain`, `.python-version`) and the programs its `[[checks]]` and `[[setup]]` commands start, and installs each tool the session `PATH` lacks with a pinned, checksum-checked mise, from the aqua registry or mise's core tools, once per host. The run's `toolchains.json` lists what was installed and what could not be, with a fix. `EDGAR_GO` is gone: Go is installed the same way, at the version `go.mod` asks for.
+- A `[[repositories]]` entry can set `labels`, such as `["agent-authored", "needs-review"]`: up to 10 labels EDGAR adds to every draft pull request it opens there. The github forge creates a label the repository does not have yet. Forges gain an optional `label` call for this.
+- A pull request EDGAR opens for a large change starts what changed with a "Large change" section that gives its lines and files and asks the reviewer to read it in parts. It never blocks the pull request. `large_diff_lines` in `[limits]` sets the size, 200 lines unless set, and `0` turns it off.
 - A `[[feeders]]` entry can set `batch = { max = 8, wait_minutes = 15 }`, so the team findings one change can fix together share one run: the github extension's Dependabot alerts and Aikido's dependency findings for one project, gathered for `wait_minutes`, up to `max` cards. Every agent reads all the cards, every card is moved and told, and the pull request lists the others under "Also fixes". Feeders gain an optional `batch` kind on each item.
 - A release also holds the extension SDK, `@edgar/core`, and each built-in extension that installs alone, as tarballs a workspace installs by their release URL. `bun run release packages` packs them.
 - A project file can name its `[releases]`: the extension mount, service and environment its merged fixes run in. A merged card then waits until every fleet of that environment runs a build that holds the merge commit, comments that the fix is live and moves the card to `done`. After `wait_days` without that, it asks the team to check the deploy. Extensions gain a `releases` capability for this, and a forge can answer whether a build holds a commit.
@@ -38,7 +42,7 @@ No release has been published yet. This is what exists in the code today.
 - The model proxy refuses a request over 32 MiB.
 - A `github` mount can sign in as a GitHub App with `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_PRIVATE_KEY`, instead of `GITHUB_TOKEN`. Installation tokens are renewed before they expire, and Git fetches get a valid one each time.
 - `defineExtension` and `defineConfig` in `@edgar/core`, with a guarded fetcher limited to declared hosts, and secrets that never print.
-- Built-in extensions: `github` (feeder, tracker, forge), `linear` (feeder, tracker), `slack` (notifier), `claude-code`, `claude-sdk` and `codex` (runtimes), `google-iap` (sign-in), `aikido` and `vanta` (feeders), `uptimerobot` (feeder, logs), and `edgar-self` (Edgar's own failures as incidents). A `github` mount with `feed = "dependabot"` feeds Dependabot alerts.
+- Built-in extensions: `github` (feeder, tracker, forge), `linear` (feeder, tracker), `slack` (notifier), `claude-code`, `claude-sdk` and `codex` (runtimes), `google-iap` (sign-in), `aikido` and `vanta` (feeders), `uptimerobot`, `docker` and `google-cloud-logging` (feeder, logs), and `edgar-self` (Edgar's own failures as incidents). A `github` mount with `feed = "dependabot"` feeds Dependabot alerts.
 - A web console for runs, questions and approvals.
 - An error catalog per package, with a code, a kind and a fix for every failure.
 - Releases: a pushed `v<major>.<minor>.<patch>` tag runs the CI checks, builds Linux x64 and arm64 tarballs, and publishes a GitHub Release with that version's changelog notes, SHA-256 checksums and build provenance. [Releasing](docs/operating/releasing.md) says how to cut one.
@@ -47,7 +51,7 @@ No release has been published yet. This is what exists in the code today.
 - A `linear` mount with `assigned: 'me'` takes only the cards assigned to the Linear user of its key, in any team. A team member who mentions that user asking for work makes EDGAR assign the card to itself, through an owed write sent once.
 - `[routing]` in `edgar.toml`, with `default_project`, and `[routing] aliases` in a project file let several projects read one feeder mount. Each item starts one run in one project: a label naming a project wins, then one project name in the text, then a `default:<project>` label the feeder set, then the default project. An item nothing routes starts no run and is logged. EDGAR refuses a shared mount without `[routing]`, an unknown default project and a name two projects answer to.
 
-- A preset file for `edgar init --preset` can carry `[access]` with grants, `[workers]`, `[limits]`, `[routing]` and per-project `[projects.routing] aliases`. `edgar init` writes them into `edgar.toml` and the project files, and checks them, routing across projects included, as it checks a hand-written workspace.
+- A preset file for `edgar init --preset` can carry `[access]` with grants, `[workers]`, `[limits]`, `[routing]`, and per project `[projects.routing] aliases`, `[[projects.investigate]]` log investigations and `[projects.releases]`. `edgar init` writes them into `edgar.toml` and the project files, and checks them, routing across projects included, as it checks a hand-written workspace.
 - `aikido` options `locations`, `defaultProject`, `minSeverity` and `maxPerPoll`: each finding is labelled with the project of each place it names, so one mount can feed several projects; findings below the floor are left out; new groups are raised worst first up to the cap.
 - `vanta` options `assets`, `defaultProject` and `internalRepositories`: each test is labelled with the project of each failing resource, and resources of internal repositories are left out.
 - `uptimerobot` options `skip` (monitor ids or name parts never raised) and `downAfterSeconds` (how long a monitor must be down before it is raised).
@@ -70,9 +74,8 @@ No release has been published yet. This is what exists in the code today.
 ### Not yet built
 
 - A worker without the session variables loads only `edgar.demo`, so it does not poll feeders that name `card.to-pr`.
-- `edgard` does not use the `channel`, `logs`, `tools`, `skills`, `screens` or `routes` slots of extensions. Slack answers do not reach EDGAR yet.
+- `edgard` does not use the `channel`, `tools`, `skills`, `screens` or `routes` slots of extensions. Slack answers do not reach EDGAR yet.
 - `edgard` does not write back to a tracker on the same mount a feeder reads.
-- The `docker` and `google-cloud-logging` extensions are not in the built-in list, so a workspace cannot import them.
 - A run's money cap cannot be set from the workspace yet.
 - No installer, no upgrade command, no npm packages and no container image. No release has been published yet.
 - `aikido` and `vanta` do not close a finding upstream once its fix merges: EDGAR has no write path to either vendor.

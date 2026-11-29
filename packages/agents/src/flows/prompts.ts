@@ -1,6 +1,7 @@
 import { fence, untrusted } from '@edgar/core';
 import type { z } from 'zod';
 import type { RoundFacts } from './review';
+import { failsOnBaseText } from './verify';
 import {
   diffLimit,
   reaskReplyLimit,
@@ -241,7 +242,7 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
   const commands = new Map(state.project.checks.map((check) => [check.name, check.run]));
   const checks = state.verify.checks.map(
     (check) =>
-      `- ${check.name} (\`${commands.get(check.name) ?? 'command unknown'}\`): ${check.verdict}`,
+      `- ${check.name} (\`${commands.get(check.name) ?? 'command unknown'}\`): ${check.verdict}${check.failsOnBase === true ? `, and ${failsOnBaseText}` : ''}`,
   );
   return [
     'Read the change in the checkout against its base commit and list what no check proved. Do not edit anything.',

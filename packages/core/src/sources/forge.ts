@@ -109,6 +109,13 @@ export interface Forge {
     commit: string,
     signal: AbortSignal,
   ) => Promise<Result<boolean, ProviderError>>;
+  /** Adds labels to a pull request, creating any the repository lacks; adding one it already has is success. Optional, since not every forge labels pull requests. */
+  readonly label?: (
+    repository: RepositoryName,
+    pull: number,
+    labels: readonly string[],
+    signal: AbortSignal,
+  ) => Promise<Result<void, ProviderError>>;
   /** Marks a draft ready for review; a pull request already ready is success. */
   readonly ready: (
     repository: RepositoryName,

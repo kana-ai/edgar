@@ -14,6 +14,7 @@ export const checkVerdict = z.enum(['passed', 'failed', 'pending', 'unavailable'
 /** The card a feeder run carries, as the engine's poll builds it. */
 const CardItem = z.strictObject({
   upstreamId,
+  key: z.string().min(1).max(100).exactOptional(),
   version: z.string(),
   authorId: z.string(),
   title: z.string(),
@@ -33,7 +34,7 @@ export const RunInput = z.strictObject({
 /** The input a card.to-pr run starts with. */
 export type RunInput = z.infer<typeof RunInput>;
 
-/** What the workflow needs to know about the run's project: its forge, repository, checks, CI, whether its commits are signed off, non-secret configuration, and where its releases are read when it waits for a merged fix to run; a state stored before sign-off existed reads as not signed off. */
+/** What the workflow needs to know about the run's project: its forge, repository, checks, CI, whether its commits are signed off, the labels its pull requests get, non-secret configuration, and where its releases are read when it waits for a merged fix to run; a state stored before sign-off or labels existed reads as not signed off and unlabeled. */
 export const ProjectFacts = z.strictObject({
   mount: z.string().min(1),
   repository: PullWatch.shape.repository,
@@ -41,6 +42,7 @@ export const ProjectFacts = z.strictObject({
   checks: z.array(z.strictObject({ name: z.string().min(1), run: z.string().min(1) })),
   ci: z.enum(['expected', 'none']),
   signOff: z.boolean().default(false),
+  labels: z.array(z.string().min(1).max(50)).max(10).default([]),
   configuration: json,
   releases: z
     .strictObject({
@@ -156,7 +158,12 @@ const Verified = Proved.extend({
   verify: z.strictObject({
     verdict: z.enum(['passed', 'no_checks']),
     checks: z.array(
-      z.strictObject({ name: z.string(), verdict: checkVerdict, exitCode: z.int().nullable() }),
+      z.strictObject({
+        name: z.string(),
+        verdict: checkVerdict,
+        exitCode: z.int().nullable(),
+        failsOnBase: z.literal(true).optional(),
+      }),
     ),
   }),
 });

@@ -17,6 +17,7 @@ const team = {
   trust: 'team',
   item: {
     upstreamId: 'octo/example#12',
+    key: 'octo/example#12',
     version: '1',
     authorId: 'member-1',
     title: 'The button submits twice',
@@ -339,6 +340,75 @@ describe('cardToPr', () => {
     signed.project = { ...signed.project, signOff: true };
     await drive(flow(signed), signed, team);
     expect(signed.commits[0]?.signOff).toBe(true);
+  });
+
+  test('labels the pull request it opens when the repository names labels, and none when unset', async () => {
+    const plain = world();
+    await drive(flow(plain), plain, team);
+    expect(plain.log).not.toContain('forge:label');
+    const labeled = world();
+    labeled.project = { ...labeled.project, labels: ['agent-authored', 'needs-review'] };
+    await drive(flow(labeled), labeled, team);
+    expect(labeled.labeled).toEqual([{ number: 7, labels: ['agent-authored', 'needs-review'] }]);
+    const draft = labeled.log.indexOf('forge:openDraft');
+    expect(labeled.log.slice(draft + 1, draft + 2)).toEqual(['forge:label']);
+  });
+
+  test('labels the open pull request it finds after a crash', async () => {
+    const state = world();
+    state.project = { ...state.project, labels: ['agent-authored'] };
+    state.open = {
+      number: 9,
+      url: 'https://example.com/octo/example/pull/9',
+      head: `edgar/${run}`,
+      headSha: made,
+      draft: true,
+      state: 'open',
+    };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).not.toContain('forge:openDraft');
+    expect(state.labeled).toEqual([{ number: 9, labels: ['agent-authored'] }]);
+  });
+
+  test('labels the pull request a lost draft answer left', async () => {
+    const state = world();
+    state.project = { ...state.project, labels: ['agent-authored'] };
+    const workflow = flow(state);
+    await drive(workflow, state, team);
+    const step = workflow.steps.find((entry) => entry.name === 'draft');
+    if (step?.kind !== 'remote' || step.delivery !== 'lookup')
+      throw new Error('draft has no lookup');
+    const key = callKey.parse('d'.repeat(64));
+    const signal = new AbortController().signal;
+    const found = await step.lookup({ runId: run, step: 'draft' }, key, signal);
+    expect(found.ok && found.value !== 'absent').toBe(true);
+    expect(state.labeled).toEqual([
+      { number: 7, labels: ['agent-authored'] },
+      { number: 7, labels: ['agent-authored'] },
+    ]);
+  });
+
+  test('a label the forge refuses fails the draft step', async () => {
+    const state = world();
+    state.project = { ...state.project, labels: ['agent-authored'] };
+    const refused: ProviderError = {
+      code: 'error_forge_denied',
+      kind: 'denied',
+      message: 'The token may not write labels.',
+      fix: 'none',
+      retry: 'permanent',
+      progress: 'refused',
+      provider: 'fake',
+      operation: 'labels.add',
+      vendorCode: '403',
+      target: 'octo/example',
+      cause: undefined,
+    };
+    state.label = { ok: false, error: refused };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.reached.at(-1)).toBe('draft');
+    expect(driven.failure?.code).toBe('error_forge_denied');
   });
 
   test('starts from the base commit the run input names instead of the default branch head', async () => {
@@ -1135,6 +1205,35 @@ describe('review loop', () => {
 });
 
 describe('implementer retry', () => {
+  test('a check that fails the same way on the base commit does not block the change, and the pull request says so', async () => {
+    const state = world();
+    const red = { exitCode: 1, timedOut: false, output: 'label "ubuntu-26.04" is unknown' };
+    state.verifyExit = red;
+    state.baseline = red;
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).toContain('base:check');
+    expect(state.log.filter((line) => line === 'base:test')).toHaveLength(1);
+    expect(state.drafts[0]?.body).toContain('fails the same way on the base commit');
+  });
+
+  test('a check that fails differently on the base commit still sends the failure back', async () => {
+    const state = world();
+    state.verifyExit = { exitCode: 1, timedOut: false, output: 'new failure' };
+    state.baseline = { exitCode: 1, timedOut: false, output: 'old failure' };
+    state.effects.implement = [
+      () => undefined,
+      (next) => {
+        next.verifyExit = { exitCode: 0, timedOut: false };
+      },
+    ];
+    await drive(flow(state), state, team);
+    expect(state.stored.get('branch')).toMatchObject({
+      failures: [{ code: 'error_verify_failed' }],
+    });
+    expect(state.drafts[0]?.body).not.toContain('fails the same way on the base commit');
+  });
+
   test('failing checks send the failure back to the implementer, and the next attempt passes', async () => {
     const state = world();
     state.verifyExit = { exitCode: 1, timedOut: false };
@@ -1162,6 +1261,21 @@ describe('implementer retry', () => {
     });
   });
 
+  test('a check whose command is missing ends the run at once with no repair round', async () => {
+    const state = world();
+    state.verifyExit = {
+      exitCode: 127,
+      timedOut: false,
+      output: 'bash: line 1: bun: command not found',
+    };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure?.code).toBe('error_check_command_missing');
+    expect(driven.reached.slice(-3)).toEqual(['verify', 'checked', 'ended']);
+    expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(1);
+    expect(state.asked).toEqual([]);
+    expect(comments(state).map(([slot]) => slot)).toEqual([`comment:missing:${run}`]);
+  });
+
   test('the same failure twice in a row parks on a person, and stop ends the run', async () => {
     const state = world();
     state.verifyExit = { exitCode: 1, timedOut: false };
@@ -1175,7 +1289,7 @@ describe('implementer retry', () => {
       `comment:question:${run}:blocked:1`,
       'status',
     ]);
-    const question = `I hit the same problem twice in a row. These checks did not pass: unit (failed). Should I try one more round, or stop? ${answerWhere}`;
+    const question = `I hit the same problem twice in a row. These checks did not pass: unit (failed). Should I try one more round, or stop?\n\n${answerWhere}`;
     expect(state.asked).toEqual([
       {
         waitStep: 'blocked',
@@ -1255,7 +1369,7 @@ describe('a failed check keeps its output', () => {
       outputs: [{ check: 'unit', tail: 'FAIL tests/button.test.ts\nExpected 1 request, got 2' }],
     });
     expect(state.asked[0]?.prompt).toBe(
-      `I hit the same problem twice in a row. These checks did not pass: unit (failed). Should I try one more round, or stop? ${answerWhere}\n\nThe last lines of unit:\n\`\`\`\nFAIL tests/button.test.ts\nExpected 1 request, got 2\n\`\`\``,
+      `I hit the same problem twice in a row. These checks did not pass: unit (failed). Should I try one more round, or stop?\n\nThe last lines of unit:\n\`\`\`\nFAIL tests/button.test.ts\nExpected 1 request, got 2\n\`\`\`\n\n${answerWhere}`,
     );
   });
 
@@ -1269,7 +1383,7 @@ describe('a failed check keeps its output', () => {
     await drive(flow(state), state, team);
     const prompt = state.asked[0]?.prompt ?? '';
     expect(prompt.length).toBeLessThanOrEqual(2000);
-    expect(prompt.endsWith(`${lines.at(-1) ?? ''}\n\`\`\``)).toBe(true);
+    expect(prompt.endsWith(`${lines.at(-1) ?? ''}\n\`\`\`\n\n${answerWhere}`)).toBe(true);
     expect(prompt).not.toContain(lines[0] ?? '');
   });
 });

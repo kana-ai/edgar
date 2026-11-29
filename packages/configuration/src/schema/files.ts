@@ -71,7 +71,7 @@ export const RetentionSection = z.strictObject({
 /** `[retention]`, parsed. */
 export type RetentionSection = z.infer<typeof RetentionSection>;
 
-/** The run limits when edgar.toml names none: three implement attempts, three CI reruns of a failing check, thirty minutes of CI, ten pull requests an hour and forty a day, three runs in triage at once, three review rounds. */
+/** The run limits when edgar.toml names none: three implement attempts, three CI reruns of a failing check, thirty minutes of CI, ten pull requests an hour and forty a day, three runs in triage at once, three review rounds, and a large-change notice past 200 diff lines. */
 export const DEFAULT_LIMITS = {
   max_attempts: 3,
   max_repairs: 3,
@@ -80,6 +80,7 @@ export const DEFAULT_LIMITS = {
   prs_per_day: 40,
   triage_concurrency: 3,
   review_passes: 3,
+  large_diff_lines: 200,
 } as const;
 
 /**
@@ -97,7 +98,7 @@ function limit(name: string, max: number, fallback: number) {
     .default(fallback);
 }
 
-/** `[limits]`: how far a run goes before it parks on a person or waits: implement attempts after a refused verify, CI reruns of a failing check, minutes the CI stage waits on the forge, pull requests opened across the workspace in an hour and in a day, card runs in triage at once, and review rounds; and the dollars one Chat answer may spend, uncapped when absent. */
+/** `[limits]`: how far a run goes before it parks on a person or waits: implement attempts after a refused verify, CI reruns of a failing check, minutes the CI stage waits on the forge, pull requests opened across the workspace in an hour and in a day, card runs in triage at once, and review rounds; the diff lines past which a pull request body says it is a large change, off at 0; and the dollars one Chat answer may spend, uncapped when absent. */
 export const LimitsSection = z.strictObject({
   max_attempts: limit('max_attempts', 20, DEFAULT_LIMITS.max_attempts),
   max_repairs: limit('max_repairs', 10, DEFAULT_LIMITS.max_repairs),
@@ -106,6 +107,11 @@ export const LimitsSection = z.strictObject({
   prs_per_day: limit('prs_per_day', 10_000, DEFAULT_LIMITS.prs_per_day),
   triage_concurrency: limit('triage_concurrency', 64, DEFAULT_LIMITS.triage_concurrency),
   review_passes: limit('review_passes', 20, DEFAULT_LIMITS.review_passes),
+  large_diff_lines: z
+    .int('set large_diff_lines to a whole number of lines')
+    .min(0, 'set large_diff_lines to 0 or more; 0 turns the notice off')
+    .max(100_000, 'set large_diff_lines to 100000 or less')
+    .default(DEFAULT_LIMITS.large_diff_lines),
   chat_answer_usd: z
     .number('set chat_answer_usd to a number of dollars')
     .positive('set chat_answer_usd above 0')
@@ -267,7 +273,7 @@ const ProjectRouting = z.strictObject({
     .default([]),
 });
 
-/** `projects/<name>/edgar.toml`. A repository without a branch uses its default branch; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker; `[releases]` names the extension mount, service and environment a merged fix waits to run in, and how many days before the team is asked to check. */
+/** `projects/<name>/edgar.toml`. A repository without a branch uses its default branch, and its `labels` go on every pull request Edgar opens there; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker; `[releases]` names the extension mount, service and environment a merged fix waits to run in, and how many days before the team is asked to check. */
 export const ProjectFile = z.strictObject({
   project: z.strictObject({
     name: ProjectName,
@@ -281,6 +287,12 @@ export const ProjectFile = z.strictObject({
         ci: z.boolean().default(true),
         forge: MountId.optional(),
         sign_off: z.boolean().default(false),
+        labels: z
+          .array(
+            z.string().min(1, 'give each label a name').max(50, 'keep each label to 50 characters'),
+          )
+          .max(10, 'name at most 10 labels')
+          .default([]),
       }),
     )
     .min(1, 'a project needs at least one repository'),
