@@ -8,6 +8,7 @@ No release has been published yet. This is what exists in the code today.
 
 ### Fixed
 
+- A person's note with an answer now reaches every later prompt that acts on it, fenced as data: the planner sees the notes given before a replan, and the reviewer and the verifier see them beside the implementer and the fixer. Triage's reason, which holds the answer to its question, is now fenced in the plan prompt instead of shown as plain text, and the implement, review, fix and verify prompts carry triage's reason, the plan and the implementer's last refusal, short and fenced.
 - The implementer now says what of the plan it left undone, and that work goes back to it instead of shipping half done; the same list twice parks on a person. Its commit message becomes the commit's message, and its notes go into the pull request.
 - A card closed upstream, such as a Linear card a person cancels, now cancels its unfinished runs and the retries of them, with the reason in the run's journal, instead of leaving them to work on. A run that already opened a pull request is left alone, so a card closed by the merge of that pull request does not stop the run waiting for its release.
 - Triage can no longer close a card as already done on a commit that is not on the project's default branch, or that is in another repository: Edgar compares each commit a decline cites with the default branch first, and works the card when one does not hold, saying why on the plan.
