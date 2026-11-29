@@ -1,4 +1,4 @@
-import type { RunState } from '#ui/data-display/index';
+import type { ShownState } from '#ui/data-display/index';
 import type { Question } from '#ui/screens/decide/index';
 
 /**
@@ -11,7 +11,7 @@ export type RichText = string;
 export type ThreadRow = {
   readonly ticket: string;
   readonly run: string;
-  readonly state: RunState;
+  readonly state: ShownState;
   /** Overrides the chip label in the thread header, e.g. "Merged". */
   readonly label?: string | undefined;
   readonly title: string;
@@ -50,7 +50,7 @@ export type ToolGroup = {
 
 /** A cost table row: one run and what it cost. */
 export type CostRow = {
-  readonly state: RunState;
+  readonly state: ShownState;
   readonly run: string;
   readonly ticket: string;
   readonly text: string;
@@ -178,7 +178,7 @@ export type ThreadFooter =
 export type Mention = {
   readonly group: 'Tickets' | 'Runs';
   readonly id: string;
-  readonly state: RunState;
+  readonly state: ShownState;
   readonly title: string;
   readonly meta: string;
 };

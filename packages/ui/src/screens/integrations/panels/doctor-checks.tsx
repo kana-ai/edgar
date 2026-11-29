@@ -1,4 +1,4 @@
-import { CodeWell, type RunState, StatusIcon } from '#ui/data-display/index';
+import { CodeWell, type ShownState, StatusIcon } from '#ui/data-display/index';
 import { cn } from '#ui/styling/index';
 import { CodeText } from '#ui/screens/integrations/code-text';
 import type { CheckState, DoctorCheck } from '#ui/screens/integrations/types';
@@ -12,7 +12,7 @@ export const CHECK_MARK = {
   queue: 'pending',
   stop: 'cancelled',
   skip: 'cancelled',
-} as const satisfies Record<CheckState, RunState>;
+} as const satisfies Record<CheckState, ShownState>;
 
 /** The dashed rule between two check rows. */
 export const CHECK_RULE =

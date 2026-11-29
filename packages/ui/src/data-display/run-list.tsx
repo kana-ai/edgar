@@ -1,14 +1,14 @@
 import { cn } from '#ui/styling/index';
 import { formatCents, formatDuration } from './format';
 import { DASHED_RULE, ruledAt } from './rules';
-import { type RunState, StatusChip, StatusIcon } from './status';
+import { type ShownState, StatusChip, StatusIcon } from './status';
 import { ROW_TARGET } from './table';
 import { Ticket } from './ticket';
 
 export type RunListItem = {
   /** The run's key; the ticket id may repeat across runs. */
   key: string;
-  state: RunState;
+  state: ShownState;
   ticket: string;
   /** Where the ticket opens in its tracker, in a new tab, above the row's own click. */
   ticketHref?: string | undefined;
@@ -16,7 +16,7 @@ export type RunListItem = {
   /** The second column: the question, the stage, or why it stopped. */
   detail: string;
   /** Shown only on rows that need a person, e.g. { state: 'waiting', label: 'Question' }. */
-  chip?: { state: RunState; label?: string | undefined } | undefined;
+  chip?: { state: ShownState; label?: string | undefined } | undefined;
   who: string;
   stage: { current: number; total: number };
   costCents: number;
