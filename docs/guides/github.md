@@ -4,7 +4,7 @@ The `github` extension connects EDGAR to GitHub with a token, or as a GitHub App
 
 - a **feeder** that reads the issues of up to 25 repositories, as work items;
 - a **tracker** that writes comments, labels, status and the "seen" reaction back to an issue;
-- a **forge** that makes branches, commits and draft pull requests, reads check runs, reruns them and marks a pull request ready.
+- a **forge** that makes branches, commits and draft pull requests, reads check runs, reruns them and marks a pull request ready. It also says which commit a merged pull request merged as, and whether one commit holds another.
 
 ## The smallest example
 
