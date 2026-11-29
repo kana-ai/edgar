@@ -32,7 +32,7 @@ export const RunInput = z.strictObject({
 /** The input a card.to-pr run starts with. */
 export type RunInput = z.infer<typeof RunInput>;
 
-/** What the workflow needs to know about the run's project: its forge, repository, checks, CI and non-secret configuration. */
+/** What the workflow needs to know about the run's project: its forge, repository, checks, CI, non-secret configuration, and where its releases are read when it waits for a merged fix to run. */
 export const ProjectFacts = z.strictObject({
   mount: z.string().min(1),
   repository: PullWatch.shape.repository,
@@ -40,6 +40,14 @@ export const ProjectFacts = z.strictObject({
   checks: z.array(z.strictObject({ name: z.string().min(1), run: z.string().min(1) })),
   ci: z.enum(['expected', 'none']),
   configuration: json,
+  releases: z
+    .strictObject({
+      mount: z.string().min(1),
+      service: z.string().min(1),
+      environment: z.string().min(1),
+      waitDays: z.int().min(1),
+    })
+    .optional(),
 });
 /** What the workflow needs to know about the run's project. */
 export type ProjectFacts = z.infer<typeof ProjectFacts>;
@@ -270,11 +278,15 @@ export const AskOption = z.enum(['work', 'stop']);
 /** What a person answers triage's question: work or stop with an optional instruction, or an instruction alone, which means work with it. */
 export const AskAnswer = z.union([picked(AskOption), instructed(AskOption.enum.work)]);
 
-/** What the merge wait ends with: the forge's word on the pull request. */
+/** What the merge wait ends with: the forge's word on the pull request, and the commit a merge put on the base branch when the forge names it. */
 export const PullClosed = z.object({
   number: z.int(),
   state: z.enum(['merged', 'closed']),
   url: z.string(),
+  mergeCommit: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/)
+    .optional(),
 });
 
 const errorKinds = [

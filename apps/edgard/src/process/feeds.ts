@@ -15,6 +15,7 @@ import {
   type Notifier,
   type Problem,
   type Problems,
+  type Releases,
   type Result,
   type Tracker,
   type CallFailure,
@@ -30,17 +31,17 @@ import {
   type PollOptions,
   type PollTally,
   type ProjectFeeders,
-  type PullTally,
 } from '@edgar/engine';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { errors } from '../error';
 import type { Logger } from './logger';
 import { syncProjects } from './projects';
 
-/** What the feeds of a worker read from and write back to: the feeders by mount, the owed-write target with the private trackers, the forges whose pull requests it watches, the notifier that posts notices for people, and the channel that hears their replies. */
+/** What the feeds of a worker read from and write back to: the feeders by mount, the owed-write target with the private trackers, the forges whose pull requests it watches, the releases its projects' merged fixes wait on, the notifier that posts notices for people, and the channel that hears their replies. */
 export interface Sources {
   readonly feeders: PollOptions['feeders'];
   readonly forges: ReadonlyMap<string, Forge>;
+  readonly releases: ReadonlyMap<string, Releases>;
   readonly owed: OwedTarget;
   readonly refused: readonly string[];
   readonly notifier: Notifier | undefined;
@@ -156,6 +157,59 @@ function misplacedTrust(
 }
 
 /**
+ * Builds the releases of each mount a project's `[releases]` names, so a merged fix can wait to run; a named mount with no releases capability is refused.
+ * @param mounts The mounted extensions.
+ * @param context The host context the capabilities are built with.
+ * @param projects The workspace's projects.
+ * @returns The releases by mount id, or one problem per mount that cannot give them.
+ */
+function releasesOf(
+  mounts: readonly ExtensionMount[],
+  context: MountContext,
+  projects: readonly Project[],
+): Result<ReadonlyMap<string, Releases>, Problem[]> {
+  const releases = new Map<string, Releases>();
+  const problems: Problem[] = [];
+  for (const project of projects) {
+    const named = project.file.releases?.mount;
+    if (named === undefined || releases.has(named)) continue;
+    const built = mounts.find((mount) => mount.mountId === named)?.releases?.(context);
+    if (built?.ok === true) releases.set(named, built.value);
+    else
+      problems.push(
+        built?.ok === false
+          ? built.error
+          : problem(errors, 'error_releases_unmounted', {
+              project: project.file.project.name,
+              mount: named,
+            }),
+      );
+  }
+  return problems.length > 0 ? err(problems) : ok(releases);
+}
+
+/**
+ * Sorts the mounts the projects' feeders name: the mounts they read, the trackers they name, the mounts whose cards a feeder moves, and the named trackers refused as team trackers, read by a feeder that moves no card there.
+ * @param projects The workspace's projects.
+ * @returns The four sets of mount ids.
+ */
+function feederMounts(projects: readonly Project[]): {
+  readonly read: ReadonlySet<string>;
+  readonly named: ReadonlySet<string>;
+  readonly moves: ReadonlySet<string>;
+  readonly refused: readonly string[];
+} {
+  const entries = projects.flatMap((project) => project.file.feeders);
+  const read = new Set(entries.map((entry) => entry.mount));
+  const named = new Set(entries.map((entry) => entry.tracker).filter((mount) => mount !== 'none'));
+  const moves = new Set(
+    entries.filter((entry) => entry.statuses !== undefined).map((entry) => entry.mount),
+  );
+  const refused = [...named].filter((mount) => read.has(mount) && !moves.has(mount));
+  return { read, named, moves, refused };
+}
+
+/**
  * Builds the feeders the projects read from and the trackers they write back to; every mount a feeder reads gets its tracker for comments and the seen reaction on the run's own item, so a question or a reply lands where the person can answer, and the card's status when its feeder sets `statuses`; a tracker that is also some feeder's mount, and that no feeder lets Edgar move, is a team tracker, listed as refused, whose status and labels Edgar never writes; "none" writes nowhere.
  * shortcut: the first mount with a notifier posts every notice; route notices by project when a workspace mounts two.
  * shortcut: one channel per workspace, the first mount that offers one, heard only when SLACK_APP_TOKEN is set, like the notifier; route replies by mount when a workspace mounts two.
@@ -169,13 +223,7 @@ export function sourcesOf(
   context: MountContext,
   projects: readonly Project[],
 ): Result<Sources, Problems> {
-  const entries = projects.flatMap((project) => project.file.feeders);
-  const read = new Set(entries.map((entry) => entry.mount));
-  const named = new Set(entries.map((entry) => entry.tracker).filter((mount) => mount !== 'none'));
-  const moves = new Set(
-    entries.filter((entry) => entry.statuses !== undefined).map((entry) => entry.mount),
-  );
-  const refused = [...named].filter((mount) => read.has(mount) && !moves.has(mount));
+  const { read, named, moves, refused } = feederMounts(projects);
   const problems: Problem[] = [];
   const feeders = new Map<string, { readonly feeder: Feeder; readonly kind: string }>();
   const trackers = new Map<string, Tracker>();
@@ -205,10 +253,13 @@ export function sourcesOf(
     if (tracker?.ok === false) problems.push(tracker.error);
   }
   problems.push(...misplacedTrust(mounts, projects, feeders));
-  if (problems.length > 0) return err(problems);
+  const releases = releasesOf(mounts, context, projects);
+  if (!releases.ok) problems.push(...releases.error);
+  if (problems.length > 0 || !releases.ok) return err(problems);
   return ok({
     feeders,
     forges,
+    releases: releases.value,
     owed: owedTarget(trackers, conversations, moves),
     refused,
     notifier,
@@ -311,24 +362,26 @@ export async function pollLoop(
 }
 
 /**
- * Watches pull requests until the signal aborts: one pass, a log line when it read any, then a pause.
+ * Watches waiting runs until the signal aborts: one pass, a log line when it read any, then a pause.
+ * @param name What it watches, such as pull or deploy, for its log lines.
  * @param tick One watch pass.
  * @param signal Stops the loop.
  * @param logger Where passes and failures are logged.
  * @param every How long to pause between passes, in milliseconds.
  * @returns Once the signal aborted.
  */
-export async function watchLoop(
-  tick: () => Promise<Result<PullTally, DatabaseFailure>>,
+export async function watchLoop<Tally extends { readonly checked: number }>(
+  name: string,
+  tick: () => Promise<Result<Tally, DatabaseFailure>>,
   signal: AbortSignal,
   logger: Logger,
   every: number = watchMilliseconds,
 ): Promise<void> {
   while (!signal.aborted) {
     const watched = await tick();
-    if (!watched.ok) logger.log('warn', 'pull watch failed', { code: watched.error.code });
+    if (!watched.ok) logger.log('warn', `${name} watch failed`, { code: watched.error.code });
     if (watched.ok && watched.value.checked > 0)
-      logger.log('info', 'pulls watched', { ...watched.value });
+      logger.log('info', `${name}s watched`, { ...watched.value });
     await fromPromise(
       () => sleep(every, undefined, { signal }),
       () => undefined,
