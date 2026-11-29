@@ -182,6 +182,17 @@ function recorder(
 }
 
 describe('owed writes', () => {
+  test('stores a write with every key shape redacted, so neither the target nor the database keeps one', async () => {
+    const target = `ENG-${crypto.randomUUID()}`;
+    await oweSlot(target, `I stopped: the log shows ghp_${'a'.repeat(36)}.`, 'comment:ended');
+    const row = await database()
+      .selectFrom('owed_writes')
+      .select('desired')
+      .where('target', '=', target)
+      .executeTakeFirstOrThrow();
+    expect(row.desired).toBe('I stopped: the log shows [redacted].');
+  });
+
   test('hands the sender the upstream comment a reply answers, and none for a write that answers nothing', async () => {
     const parents: string[] = [];
     const system: OwedTarget = {

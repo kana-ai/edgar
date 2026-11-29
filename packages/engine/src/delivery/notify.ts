@@ -15,6 +15,7 @@ import { z } from 'zod';
 import { deliveryRetryPolicy } from '../budget/budget';
 import { errors } from '../error';
 import { enqueue, type OutboxMessage, type OutboxSent } from './outbox';
+import { outward } from './owed';
 
 /** The outbox subscriber that posts notices for people through the notifier extension. */
 export const notifierSubscriber = 'notifier';
@@ -106,7 +107,7 @@ const queuedNotice: z.ZodType<QueuedNotice> = z.discriminatedUnion('kind', [
 ]);
 
 /**
- * Queues a notice in the transaction of the fact behind it; a repeat of the same dedupe key is kept once.
+ * Queues a notice in the transaction of the fact behind it, with every key shape redacted; a repeat of the same dedupe key is kept once.
  * @param open The caller's transaction.
  * @param queued The run it belongs to, its dedupe key and the notice.
  * @returns Once the notice is stored.
@@ -123,7 +124,7 @@ export async function enqueueNotice(
     subscriber: notifierSubscriber,
     runId: queued.runId,
     dedupeKey: queued.dedupeKey,
-    payload: z.json().parse(JSON.parse(JSON.stringify(queued.notice))),
+    payload: outward(z.json().parse(JSON.parse(JSON.stringify(queued.notice)))),
     maxAttempts: deliveryRetryPolicy.attempts,
   });
 }

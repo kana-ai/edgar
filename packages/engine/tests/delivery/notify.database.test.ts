@@ -166,6 +166,19 @@ describe('the notifier subscriber', () => {
     ]);
   });
 
+  test('posts a question with every key shape in its text redacted', async () => {
+    const leaked: QueuedNotice = {
+      ...question,
+      question: `Should I rotate xoxb-${'1'.repeat(12)}-abcdef before the deploy?`,
+    };
+    await queue([['question-1', leaked]]);
+    const fake = fakeNotifier();
+    await drainNotices(fake.notifier);
+    expect(fake.posts.map((post) => post.notice)).toEqual([
+      { ...question, question: 'Should I rotate [redacted] before the deploy?' },
+    ]);
+  });
+
   test('posts a notice stored before notices had a context as it was', async () => {
     await queue([['question-1', question]]);
     const fake = fakeNotifier();

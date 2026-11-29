@@ -9,7 +9,9 @@ import {
   type RunId,
 } from '@edgar/core';
 import { jsonb, type DatabaseTransaction, type JsonValue } from '@edgar/database';
+import { redactor } from '@edgar/runtime';
 import { sql } from 'kysely';
+import { z } from 'zod';
 import { backoffSeconds, deliveryRetryPolicy } from '../budget/budget';
 import { errors } from '../error';
 import { failureJson } from '../store/guard';
@@ -24,6 +26,19 @@ import {
   type DrainLane,
   type Settlement,
 } from './drain';
+
+/** Redacts every key shape, such as a GitHub token or a Slack token, from what Edgar writes outward. */
+const keyShapesOnly = redactor([]);
+
+/**
+ * Copies what Edgar is about to write outward with every key shape redacted, so neither the outside system nor the database keeps one.
+ * shortcut: key shapes only, not the worker's own credential values, which the lanes do not hold; pass those values once delivery knows them.
+ * @param value The text or JSON to write.
+ * @returns The redacted copy.
+ */
+export function outward(value: JsonValue): JsonValue {
+  return z.json().parse(keyShapesOnly(value));
+}
 
 /** The state one slot of an outside object should converge to, and for a reply, the upstream comment it answers. */
 export interface OwedInput {
@@ -90,7 +105,7 @@ export async function owe(open: DatabaseTransaction, write: OwedInput): Promise<
       extension: write.extension,
       target: write.target,
       slot: write.slot,
-      desired: jsonb(write.desired),
+      desired: jsonb(outward(write.desired)),
       run_id: write.runId,
       parent_id: write.parentId ?? null,
     })
