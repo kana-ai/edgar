@@ -26,6 +26,7 @@ import * as fallbackReviewerPrice from '../../migrations/0024_fallback_reviewer_
 import * as decisions from '../../migrations/0025_decisions';
 import * as pauses from '../../migrations/0026_pauses';
 import * as publicImages from '../../migrations/0027_public_images';
+import * as eventOrder from '../../migrations/0028_event_order';
 
 /** Every migration by name, imported statically so a bundled release carries them. */
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -56,4 +57,5 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0025_decisions': decisions,
   '0026_pauses': pauses,
   '0027_public_images': publicImages,
+  '0028_event_order': eventOrder,
 };
