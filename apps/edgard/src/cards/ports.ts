@@ -37,7 +37,7 @@ import { repositoryNameOf, repositoryOf } from '../process/sessions';
 import { hostEffects, releaseSlot } from '../sessions/host';
 import { mergeOf, readOf, scanOf, slotOf, treeOf, type CheckoutContext } from './checkout';
 import { baselineOf, checksOf, onBaseOf } from './checks';
-import { keepOf } from './evidence';
+import { keepOf, recordOf } from './evidence';
 import type { RunEnvironments } from './environments';
 import { prepareOf, setupOf } from './setup';
 import { silenceOf } from './silence';
@@ -57,7 +57,7 @@ import {
 } from './records';
 import { partsOf, startPartOf } from './parts';
 
-/** What the card.to-pr ports are built from, all of which the worker already holds: the database, the loaded workspace and its variables, the session settings, the forges and the evidence providers by mount, the mounts whose feeder can close findings in their scanner, the git options, the logger, the registry tunnel's URL and the runs' slot environments. */
+/** What the card.to-pr ports are built from, all of which the worker already holds: the database, the loaded workspace and its variables, the session settings, the forges and the evidence providers by mount, the mounts whose feeder can close findings in their scanner, the git options, the logger, the registry tunnel's URL, the runs' slot environments, and the address pull requests link kept images under, when it is set. */
 export interface CardContext {
   readonly database: Database;
   readonly workspace: Workspace;
@@ -70,6 +70,7 @@ export interface CardContext {
   readonly logger: Logger;
   readonly registryProxyUrl: string;
   readonly environments: RunEnvironments;
+  readonly publicAddress?: string | undefined;
 }
 
 /** Variable names whose values are credentials the push scan looks for. */
@@ -224,7 +225,8 @@ export function cardPorts(context: CardContext): CardPorts {
     read: readOf(),
     scan: scanOf(checkout, secretsOf(context.environment)),
     evidence: context.evidence,
-    keep: keepOf(settings.runsRoot),
+    keep: keepOf(settings.runsRoot, recordOf(database)),
+    publicAddress: context.publicAddress ?? null,
     now: () => new Date(),
   };
 }

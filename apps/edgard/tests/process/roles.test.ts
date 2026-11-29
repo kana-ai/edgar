@@ -18,6 +18,7 @@ function bareContext(): RoleContext {
       socket: undefined,
       sessions: undefined,
       web: undefined,
+      publicAddress: undefined,
     },
     environment: {},
     workspace: {
