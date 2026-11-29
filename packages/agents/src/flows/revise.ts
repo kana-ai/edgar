@@ -69,7 +69,7 @@ const Parent = z.object({
   input: RunInput,
   plan: Plan,
   branch: z.string().min(1),
-  pull: z.strictObject({ number: z.int().min(1), url: z.string() }),
+  pull: z.object({ number: z.int().min(1), url: z.string() }),
 });
 
 /** After the comment was taken: the revised run's card, plan, branch and pull request, and the project now. */
