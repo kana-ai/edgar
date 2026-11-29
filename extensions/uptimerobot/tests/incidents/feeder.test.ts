@@ -116,6 +116,13 @@ function followed(next: string) {
 const opened = seconds('2026-11-28T09:40:00.000Z');
 
 describe('uptimeFeeder', () => {
+  test('reads a last page with no nextLink at all, as UptimeRobot sends when nothing is open', async () => {
+    const { result } = await poll([{ data: [] }, { data: [incident(7)] }]);
+    expect(result).toMatchObject({ ok: true, value: { items: [], complete: true } });
+    const down = await poll([{ data: [incident(7)] }]);
+    expect(down.result.ok && down.result.value.items.map((item) => item.state)).toEqual(['open']);
+  });
+
   test('never raises a monitor the mount skips, by id or by a part of its name, case aside', async () => {
     const named = {
       ...incident(800123458),
