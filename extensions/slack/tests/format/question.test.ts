@@ -66,6 +66,49 @@ describe('questionText (Q1)', () => {
   });
 });
 
+describe('questionText code blocks', () => {
+  const card = {
+    id: 'ENG-7',
+    url: 'https://tracker.example.com/issue/ENG-7',
+    title: 'Export fails',
+    source: undefined,
+  };
+  const long = `label "ubuntu-99" is unknown. available labels are ${Array.from({ length: 60 }, (_, index) => `"runner-${index}"`).join(', ')}`;
+  const question = [
+    'I hit the same problem twice in a row. These checks did not pass: workflows (failed). Should I try one more round, or stop?',
+    '',
+    'The last lines of workflows:',
+    '```',
+    ...Array.from({ length: 12 }, (_, index) => `line ${index + 1}`),
+    '    |',
+    '288 |     runs-on: ubuntu-99',
+    long,
+    '```',
+  ].join('\n');
+
+  test('keeps a log as one closed code block: its last lines, each long line cut, the dropped lines marked', () => {
+    const text = questionText(card, question);
+    const blocks = [...text.matchAll(/```\n([\s\S]*?)\n```/g)].map((match) => match[1] ?? '');
+    expect(text.split('```').length).toBe(3);
+    expect(blocks).toHaveLength(1);
+    const lines = (blocks[0] ?? '').split('\n');
+    expect(lines[0]).toBe('…');
+    expect(lines.slice(1)).toHaveLength(8);
+    expect(lines.at(-2)).toBe('288 |     runs-on: ubuntu-99');
+    expect(lines.every((line) => line.length <= 121)).toBe(true);
+    expect(lines.at(-1)?.endsWith('…')).toBe(true);
+    expect(text).toContain('Requires a human: I hit the same problem twice in a row.');
+    expect(text).toContain('\nThe last lines of workflows:\n```');
+  });
+
+  test('keeps a short log whole and a question with no log as it is', () => {
+    const short = 'Should I stop?\n\nThe last lines of lint:\n```\nsrc/a.ts: 1 problem\n```';
+    expect(questionText(card, short)).toBe(
+      '<https://tracker.example.com/issue/ENG-7|ENG-7> - Export fails\nRequires a human: Should I stop?\nThe last lines of lint:\n```\nsrc/a.ts: 1 problem\n```',
+    );
+  });
+});
+
 describe('updateText (Q3-Q6)', () => {
   const ada = { name: 'Ada Lovelace', email: 'ada@example.com' };
 

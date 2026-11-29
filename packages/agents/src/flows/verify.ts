@@ -20,14 +20,18 @@ export type RunCheck = (
   signal: AbortSignal,
 ) => Promise<Result<CheckExit, Problem>>;
 
-/** One check's verdict, its exit code, the end of its output when it failed, and the port's problem when it could not run. */
+/** One check's verdict, its exit code, the end of its output when it failed, the port's problem when it could not run, and whether it fails the same way on the base commit. */
 export interface CheckOutcome {
   readonly name: string;
   readonly verdict: CheckVerdict;
   readonly exitCode: number | null;
   readonly problem: Problem | undefined;
   readonly output?: string;
+  readonly failsOnBase?: true | undefined;
 }
+
+/** How a pull request and the verifier's prompt name a check that was already failing on the base commit. */
+export const failsOnBaseText = 'fails the same way on the base commit';
 
 /** The verdict of every check together; `no_checks` is not `passed`, and the caller decides what it means. */
 export interface VerifyOutcome {
@@ -113,9 +117,64 @@ export async function runChecks(
   if (checks.length === 0) return { verdict: 'no_checks', checks: [] };
   const outcomes: CheckOutcome[] = [];
   for (const check of checks) outcomes.push(await runOne(check, runCheck, signal));
-  const verdict = outcomes.reduce<CheckVerdict>(
-    (worst, outcome) => (rank[outcome.verdict] > rank[worst] ? outcome.verdict : worst),
-    'passed',
-  );
-  return { verdict, checks: outcomes };
+  return { verdict: worstOf(outcomes), checks: outcomes };
+}
+
+/**
+ * The worst verdict of the outcomes; a check already failing on the base commit counts as passed.
+ * @param outcomes The checks' outcomes.
+ * @returns The verdict.
+ */
+function worstOf(outcomes: readonly CheckOutcome[]): CheckVerdict {
+  return outcomes.reduce<CheckVerdict>((worst, outcome) => {
+    const verdict = outcome.failsOnBase === true ? 'passed' : outcome.verdict;
+    return rank[verdict] > rank[worst] ? verdict : worst;
+  }, 'passed');
+}
+
+/**
+ * Runs one failed check on the base commit and marks it when it fails there with the same exit code and output.
+ * shortcut: the redacted end of each output is compared whole, with the checkout's folder written as `.` by the port; a check whose output holds times or random values never matches and stays a failure, and a new failure above the kept end of a long output goes unseen.
+ * @param outcome The check's outcome on the change.
+ * @param check The check.
+ * @param runOnBase Runs a check on the base commit.
+ * @param signal Aborts the run.
+ * @returns The outcome, marked when the failure was already there.
+ */
+async function againstBaseOne(
+  outcome: CheckOutcome,
+  check: ProjectCheck | undefined,
+  runOnBase: RunCheck,
+  signal: AbortSignal,
+): Promise<CheckOutcome> {
+  if (outcome.verdict !== 'failed' || check === undefined || signal.aborted) return outcome;
+  const exit = await runOnBase(check, signal);
+  const same =
+    exit.ok &&
+    !exit.value.timedOut &&
+    exit.value.exitCode === outcome.exitCode &&
+    (exit.value.output ?? '') === (outcome.output ?? '');
+  return same ? { ...outcome, failsOnBase: true } : outcome;
+}
+
+/**
+ * Re-runs each failed check on the base commit, so a check that was already failing there the same way no longer counts against the change.
+ * @param outcome The checks' outcome on the change.
+ * @param checks The project's checks.
+ * @param runOnBase Runs a check on the base commit as it is.
+ * @param signal Aborts the runs.
+ * @returns The outcome with those checks marked and the verdict read again.
+ */
+export async function againstBase(
+  outcome: VerifyOutcome,
+  checks: readonly ProjectCheck[],
+  runOnBase: RunCheck,
+  signal: AbortSignal,
+): Promise<VerifyOutcome> {
+  const marked: CheckOutcome[] = [];
+  for (const each of outcome.checks) {
+    const check = checks.find((candidate) => candidate.name === each.name);
+    marked.push(await againstBaseOne(each, check, runOnBase, signal));
+  }
+  return { verdict: worstOf(marked), checks: marked };
 }
