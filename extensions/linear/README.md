@@ -4,7 +4,7 @@ Connects EDGAR to Linear with an API key.
 
 ## What it gives
 
-- **Feeder:** reads Linear issues as work items, newest changes first, one page per poll, and resumes where it stopped.
+- **Feeder:** reads Linear issues as work items, newest changes first, one page per poll, and resumes where it stopped. With `assigned: 'me'`, it also reads who has each issue whose run waits on a person, so an issue a person assigned to themselves ends that run.
 - **Tracker:** writes comments, the status, labels, the "seen" reaction and EDGAR as the assignee back to an issue. A status write moves the issue to the team's state with that name. Each comment carries a hidden marker, so a lost answer is read back, not posted twice.
 
 ## Options
