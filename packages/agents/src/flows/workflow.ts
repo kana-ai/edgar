@@ -23,7 +23,7 @@ import {
   type Workflow,
 } from '@edgar/engine';
 import { z } from 'zod';
-import { cycled, ended, merged, opened, readied, recycled, watched } from './cycle';
+import { again, cycled, ended, merged, opened, readied, rechecked, watched } from './cycle';
 import { deployed } from './deploy';
 import {
   answered,
@@ -33,9 +33,12 @@ import {
   Confirmed,
   decided,
   fixed,
+  recycled,
   released,
+  repaired,
   triaged,
   unblocked,
+  unparked,
   vetted,
 } from './loop';
 import type { CardPorts } from './ports';
@@ -45,6 +48,7 @@ import {
   implementPrompt,
   planPrompt,
   reasked,
+  repairPrompt,
   reviewPrompt,
   triagePrompt,
   vetPrompt,
@@ -59,6 +63,8 @@ import {
   paced,
   paceSeconds,
   repaced,
+  repushed,
+  repushFound,
 } from './push';
 import {
   AskAnswer,
@@ -128,6 +134,7 @@ export const cardAnswers = {
   blocked: RetryAnswer,
   park: ParkAnswer,
   hold: HoldAnswer,
+  'ci-park': RetryAnswer,
 };
 
 /** How long a run waits for a person to merge or close its pull request, past the run's deadline, so a team member's comments revise it all that time. */
@@ -573,11 +580,11 @@ function draftSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The CI cycles (each rerun is counted; the third cycle repeats until the reruns `max_repairs` allows are spent or CI decides), ready, and the wait for a person to merge.
+ * The CI cycles: each rerun is counted, and the third cycle repeats until the reruns `max_repairs` allows are spent or CI decides; a real failure goes on to the fixer, and a decided stage to ready.
  * @param ports The ports.
  * @returns The steps.
  */
-function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+function ciSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   const cycle = (name: string) =>
     idempotent(
       name,
@@ -594,11 +601,94 @@ function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       name: 'ci-next',
       stage: 7,
       kind: 'local',
-      jumps: ['ci-3'],
+      jumps: ['ci-3', 'ready', 'ci-park'],
       input: Drafted,
       output: Drafted,
-      run: async (_context, state) => recycled(state),
+      run: (context, state) => recycled(ports, context, state),
     }),
+  ];
+}
+
+/**
+ * The CI repair: the fixer gets the failing check's log, its change runs the project's checks and is pushed, and CI starts over on the new head; past `max_repairs` fixes, or on the fixer's refusal, the run parks on a person with no limit.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function repairSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    agentStep('ci-fix', 7, cardAgents.fix, Drafted, repairPrompt),
+    defineLocalStep({
+      name: 'ci-fixed',
+      stage: 7,
+      kind: 'local',
+      show: true,
+      jumps: ['ci-fix', 'ci-park'],
+      input: Reply,
+      output: Drafted,
+      run: (context, reply) => repaired(ports, context, reply),
+    }),
+    idempotent(
+      'ci-verify',
+      7,
+      { input: Drafted, output: Drafted },
+      (state) => state.slot.path,
+      (context, state, signal) => rechecked(ports, context, state, signal),
+      checksSeconds,
+    ),
+    defineRemoteStep({
+      kind: 'remote',
+      delivery: 'lookup',
+      retry: defaultRetryPolicy,
+      name: 'ci-push',
+      stage: 7,
+      display: 'commit',
+      input: Drafted,
+      output: Drafted,
+      target: (state) => state.branch,
+      call: (_context, state, _key, signal) => repushed(ports, state, signal),
+      lookup: (context, _key, signal) => repushFound(ports, context, signal),
+    }),
+    defineLocalStep({
+      name: 'ci-again',
+      stage: 7,
+      kind: 'local',
+      jumps: ['ci-1'],
+      input: Drafted,
+      output: Drafted,
+      run: async (_context, state) => again(state),
+    }),
+    ...parkSteps(ports),
+  ];
+}
+
+/**
+ * The park a CI repair waits on with no limit, and the person's answer.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function parkSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    personWait('ci-park', 7, Drafted, cardAnswers['ci-park']),
+    defineLocalStep({
+      name: 'ci-answered',
+      stage: 7,
+      kind: 'local',
+      show: true,
+      jumps: ['ci-fix', 'ended'],
+      input: cardAnswers['ci-park'],
+      output: z.union([Drafted, Halt]),
+      run: (context, answer) => unparked(ports, context, answer),
+    }),
+  ];
+}
+
+/**
+ * Ready, and the wait for a person to merge.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
     idempotent(
       'ready',
       7,
@@ -680,7 +770,7 @@ function endSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The card.to-pr workflow: from a card to a ready pull request a person merges. Every outside effect comes through the ports; the forge, and so the push credentials, is called only from remote steps on the host, never from an agent. Each loop stops when stuck or when its limit (`max_attempts`, `review_passes`) is spent, and parks on a person. Every run ends at the last step, after the card was told how it ended.
+ * The card.to-pr workflow: from a card to a ready pull request a person merges. Every outside effect comes through the ports; the forge, and so the push credentials, is called only from remote steps on the host, never from an agent. Each loop stops when stuck or when its limit (`max_attempts`, `review_passes`, `max_repairs`) is spent, and parks on a person. Every run ends at the last step, after the card was told how it ended.
  * @param ports Every outside effect.
  * @returns The checked workflow, or the first problem with its definition.
  */
@@ -694,6 +784,8 @@ export function cardToPr(ports: CardPorts): Result<Workflow, Problem> {
       ...fixSteps(ports),
       ...vetSteps(ports),
       ...draftSteps(ports),
+      ...ciSteps(ports),
+      ...repairSteps(ports),
       ...mergeSteps(ports),
       ...endSteps(ports),
     ],

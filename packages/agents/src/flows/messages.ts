@@ -422,3 +422,28 @@ export function questionNotice(
     notice: { kind: 'question', card: cardOf(item), question },
   };
 }
+
+/**
+ * The question a parked CI repair asks: after as many fixes as `max_repairs` allows CI still fails, or the fixer would not fix it.
+ * @param check The checks that failed for real.
+ * @param fixes The fixes pushed so far.
+ * @param refusal The fixer's reason, when it would not fix the failure.
+ * @returns The question, with where to answer last.
+ */
+export function ciFailingQuestion(check: string, fixes: number, refusal?: string): string {
+  const named = clip(check, 120);
+  const opening =
+    refusal === undefined
+      ? `CI still fails after ${fixes} ${fixes === 1 ? 'fix' : 'fixes'}: ${named}.`
+      : `I couldn't fix the failing CI check ${named}. ${sentence(clip(refusal, 120))}`;
+  return `${opening} Should I try once more, or stop? ${answerWhere}`;
+}
+
+/**
+ * What a card says when a person answered stop to a parked CI repair: the pull request is open and stays a draft.
+ * @param link The pull request's link.
+ * @returns The comment.
+ */
+export function ciStoppedAskedText(link: string): string {
+  return `Stopped as asked. My pull request ${link} stays a draft.`;
+}
