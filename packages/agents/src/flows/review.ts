@@ -1,4 +1,5 @@
-import { answerWhere, parkChoice, unreviewedQuestion } from './messages';
+import { answerWhere } from '@edgar/core';
+import { parkChoice, unreviewedQuestion } from './messages';
 
 /** The review loop's limits: scope and growth fixed by design, and the rounds before it parks on a person, which `review_passes` sets. */
 export type ReviewLimits = {

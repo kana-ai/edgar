@@ -7,17 +7,15 @@ const fence = /```[^\n]*\n([\s\S]*?)\n?```/g;
 
 const sentenceBreak = /(?<=[.?!])\s+(?=\S)/;
 
-/** The sentences a flow question ends with to say where to answer, today's and the one stored questions still carry; on the answer screen they say nothing. */
-const answerHere = new Set([
-  "Reply on the card, or answer in Edgar's web app.",
-  "Answer in Edgar's web app.",
-]);
+/** The sentences a flow question ends with to say where to answer, today's, the one stored questions still carry, and today's as Slack links it to the run's page; on the answer screen they say nothing. */
+const answerHere =
+  /^(?:Reply on the card, or answer in Edgar's web app\.|Answer in Edgar's web app\.|Reply on the card, or <[^|>]+\|answer in EDGAR's web app>\.)$/;
 
 const paragraphsOf = (text: string) =>
   text
     .split(/\n\s*\n/)
     .map((paragraph) => paragraph.replace(/\s+/g, ' ').trim())
-    .filter((paragraph) => paragraph !== '' && !answerHere.has(paragraph));
+    .filter((paragraph) => paragraph !== '' && !answerHere.test(paragraph));
 
 /**
  * Cuts a prompt into paragraphs and fenced logs; the paragraph ending in a colon right above a log names it.
@@ -50,7 +48,9 @@ export function askedOf(prompt: string): AskedParts {
   const parts = partsOf(prompt);
   const first = parts[0];
   if (first?.kind !== 'prose') return { text: 'How should this run go on?', context: parts };
-  const sentences = first.text.split(sentenceBreak).filter((sentence) => !answerHere.has(sentence));
+  const sentences = first.text
+    .split(sentenceBreak)
+    .filter((sentence) => !answerHere.test(sentence));
   const asked = sentences.findLastIndex((sentence) => sentence.endsWith('?'));
   const at = asked === -1 ? 0 : asked;
   const rest = sentences.filter((_, i) => i !== at).join(' ');

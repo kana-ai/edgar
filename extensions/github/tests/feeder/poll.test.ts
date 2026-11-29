@@ -16,6 +16,13 @@ const signal = new AbortController().signal;
 /** GitHub's answer when no comment changed. */
 const noComments = (): Response => answer(200, []);
 
+/**
+ * Tells the list of open pull requests the review read asks for, which these tests answer empty.
+ * @param url The request's URL.
+ * @returns True for that list.
+ */
+const listsPulls = (url: string): boolean => new URL(url).pathname.endsWith('/pulls');
+
 const repo = 'octocat/Hello-World';
 
 /**
@@ -29,7 +36,7 @@ function feederWith(answers: readonly (Response | Error)[], repos: readonly stri
   const feeder = githubFeeder({
     options: { repos, label: 'edgar' },
     environment: { GITHUB_TOKEN: new Secret('ghp_token') },
-    fetch: fake.fetch,
+    fetch: async (url, init) => (listsPulls(url) ? answer(200, []) : fake.fetch(url, init)),
   });
   return { feeder, sent: fake.sent };
 }
@@ -79,7 +86,7 @@ function stamp(seconds: number): string {
  */
 function listing(issues: ReturnType<typeof issueAt>[]): Fetcher {
   return async (url) => {
-    if (new URL(url).pathname.endsWith('/issues/comments')) return noComments();
+    if (new URL(url).pathname.endsWith('/issues/comments') || listsPulls(url)) return noComments();
     const query = new URL(url).searchParams;
     const since = Date.parse(query.get('since') ?? '1970-01-01T00:00:00Z');
     const page = Number(query.get('page'));
@@ -127,7 +134,7 @@ describe('githubFeeder', () => {
     );
     const etag = `W/"${'e'.repeat(maximumEtag - 4)}"`;
     const fetch: Fetcher = async (url) =>
-      new URL(url).pathname.endsWith('/issues/comments')
+      new URL(url).pathname.endsWith('/issues/comments') || listsPulls(url)
         ? noComments()
         : answer(200, [issueAt(1, stamp(0))], { 'content-type': 'application/json', etag });
     const feeder = githubFeeder({
@@ -366,6 +373,7 @@ describe('githubFeeder', () => {
       answer(200, { id: 123456, slug: 'edgar-app' }),
       answer(200, { id: 77, login: 'edgar-app[bot]' }),
       noComments(),
+      answer(200, []),
     ]);
     const environment = {
       GITHUB_APP_ID: '123456',
@@ -430,6 +438,37 @@ describe('githubFeeder', () => {
         },
       ],
     });
+  });
+
+  test('adds the reviews asking for changes on its pull requests after the comments of a swept repository', async () => {
+    const routed: Fetcher = async (url) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith('/pulls'))
+        return answer(200, [
+          { number: 3, updated_at: '2026-11-20T10:05:00Z', head: { ref: 'edgar/run-1' } },
+        ]);
+      if (path.endsWith('/pulls/3/reviews'))
+        return answer(200, [
+          {
+            id: 12,
+            user: { id: 583231 },
+            body: 'Please split this.',
+            state: 'CHANGES_REQUESTED',
+            html_url: `https://github.com/${repo}/pull/3#pullrequestreview-12`,
+            submitted_at: '2026-11-20T10:04:00Z',
+          },
+        ]);
+      return answer(200, []);
+    };
+    const feeder = githubFeeder({
+      options: { repos: [repo] },
+      environment: { GITHUB_TOKEN: new Secret('ghp_token') },
+      fetch: routed,
+    });
+    const result = await feeder.poll(null, signal);
+    expect(result.ok && result.value.comments).toEqual([
+      expect.objectContaining({ commentId: 'review:12', on: `${repo}#3`, source: 'pull' }),
+    ]);
   });
 
   test('stays on a repository while its comments fill a page', async () => {

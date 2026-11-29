@@ -4,6 +4,7 @@ import {
   problem,
   type Notifier,
   type NoticeDelivery,
+  type NoticePull,
   type ProviderError,
   type RunId,
 } from '@edgar/core';
@@ -11,7 +12,7 @@ import { transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { drain } from '../../src/delivery/drain';
 import { deliverNotice, enqueueNotice, type QueuedNotice } from '../../src/delivery/notify';
-import { outboxLane } from '../../src/delivery/outbox';
+import { enqueue, outboxLane } from '../../src/delivery/outbox';
 import { errors } from '../../src/error';
 import { tokenHash, newLeaseToken } from '../../src/store/leases';
 import { release, seedProject, seedRun } from '../seed';
@@ -40,6 +41,25 @@ const question: QueuedNotice = {
   card: { id: 'card-1', url: undefined, title: 'Fix the login', source: undefined },
   question: 'Should the old sessions stay valid?',
 };
+
+/**
+ * A failure of the notifier's post.
+ * @param retry Whether a later attempt may succeed.
+ * @returns The failure.
+ */
+function failure(retry: ProviderError['retry']): ProviderError {
+  return {
+    ...problem(errors, 'error_notice_invalid', { row: 'fake' }),
+    kind: 'unavailable',
+    retry,
+    progress: 'refused',
+    provider: 'fake',
+    operation: 'post',
+    vendorCode: undefined,
+    target: undefined,
+    cause: undefined,
+  };
+}
 
 /** A fake notifier: what it posted, by operation id, and the thread each post opened. */
 function fakeNotifier(failure?: ProviderError) {
@@ -82,11 +102,15 @@ async function queue(notices: readonly (readonly [string, QueuedNotice])[]): Pro
 /**
  * Drains the outbox through the notifier subscriber.
  * @param notifier The notifier, or undefined for none mounted.
+ * @param runPage Links a run to its page, when the web console's address is known.
  * @returns The drain's tally.
  */
-async function drainNotices(notifier: Notifier | undefined) {
+async function drainNotices(
+  notifier: Notifier | undefined,
+  runPage?: (run: RunId) => string | undefined,
+) {
   const lane = outboxLane(
-    (message, signal) => deliverNotice(database(), notifier, message, signal),
+    (message, signal) => deliverNotice(database(), notifier, message, signal, runPage),
     release,
   );
   return drain(database(), lane, {
@@ -109,6 +133,48 @@ async function rows() {
 }
 
 describe('the notifier subscriber', () => {
+  test("posts each notice with its stored context and its run's page, and an update keeps its own", async () => {
+    const pull: NoticePull = {
+      repository: 'acme/web',
+      number: 13,
+      url: 'https://github.com/acme/web/pull/13',
+      title: 'Stop the crash',
+    };
+    const update: QueuedNotice = {
+      kind: 'question_update',
+      question: 'question-1',
+      update: { kind: 'moved_on' },
+      context: { pulls: [pull] },
+    };
+    const run = await queue([
+      ['question-1', question],
+      ['update-1', update],
+    ]);
+    const fake = fakeNotifier();
+    const page = `https://edgar.example.com/runs/${run}`;
+    expect(
+      await drainNotices(fake.notifier, (id) => `https://edgar.example.com/runs/${id}`),
+    ).toEqual(ok({ sent: 2, dead: 0 }));
+    expect(fake.posts.map((post) => post.notice)).toEqual([
+      { ...question, context: { run: page } },
+      {
+        kind: 'question_update',
+        thread: 'thread-1',
+        update: { kind: 'moved_on' },
+        context: { pulls: [pull], run: page },
+      },
+    ]);
+  });
+
+  test('posts a notice stored before notices had a context as it was', async () => {
+    await queue([['question-1', question]]);
+    const fake = fakeNotifier();
+    await drainNotices(fake.notifier);
+    expect(fake.posts.map((post) => Object.keys(post.notice))).toEqual([
+      ['kind', 'card', 'question'],
+    ]);
+  });
+
   test('posts a notice once when the process died between the post and its settle', async () => {
     await queue([['question-1', question]]);
     const fake = fakeNotifier();
@@ -189,17 +255,6 @@ describe('the notifier subscriber', () => {
   });
 
   test('retries a temporary failure and gives up on a permanent one at once', async () => {
-    const failure = (retry: ProviderError['retry']): ProviderError => ({
-      ...problem(errors, 'error_notice_invalid', { row: 'fake' }),
-      kind: 'unavailable',
-      retry,
-      progress: 'refused',
-      provider: 'fake',
-      operation: 'post',
-      vendorCode: undefined,
-      target: undefined,
-      cause: undefined,
-    });
     await queue([['question-1', question]]);
     await drainNotices(fakeNotifier(failure('temporary')).notifier);
     const retried = await rows();
@@ -207,5 +262,33 @@ describe('the notifier subscriber', () => {
     await drainNotices(fakeNotifier(failure('permanent')).notifier);
     expect(retried.map((row) => [row.status, row.attempts])).toEqual([['pending', 1]]);
     expect((await rows()).map((row) => [row.status, row.attempts])).toEqual([['dead', 2]]);
+  });
+
+  test('keeps retrying a notice past three temporary failures, while a row queued with three attempts still stops at three', async () => {
+    const run = await queue([['question-1', question]]);
+    await transaction(database(), async (open) => {
+      await enqueue(open, {
+        subscriber: 'notifier',
+        runId: null,
+        dedupeKey: 'queued-before',
+        payload: { kind: 'question', card: { title: 'Fix the login' }, question: 'Queued before?' },
+        maxAttempts: 3,
+      });
+      return ok(undefined);
+    });
+    const failing = fakeNotifier(failure('temporary')).notifier;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await database().updateTable('outbox').set({ ready_at: new Date() }).execute();
+      await drainNotices(failing);
+    }
+    const kept = await database()
+      .selectFrom('outbox')
+      .select(['run_id', 'status', 'attempts', 'max_attempts'])
+      .orderBy('id')
+      .execute();
+    expect(kept).toEqual([
+      { run_id: run, status: 'pending', attempts: 3, max_attempts: 10 },
+      { run_id: null, status: 'dead', attempts: 3, max_attempts: 3 },
+    ]);
   });
 });
