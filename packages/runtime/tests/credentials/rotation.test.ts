@@ -229,6 +229,24 @@ describe('rotatingStore', () => {
     ]);
   });
 
+  test('on a host whose limits hold per model, a 429 rests the credential on that model only', async () => {
+    const world = fake([own()], []);
+    const ports = { ...world.ports, perModel: (name: string) => name === host };
+    const store = rotatingStore(ports);
+    const limited = upstream({ 'own-token': 429 });
+    const first = await store.use(host, limited.send, 'r1', 'model-main');
+    expect(first).toMatchObject({ ok: true, value: { status: 429 } });
+    const main = await store.use(host, upstream().send, 'r2', 'model-main');
+    expect(main.ok ? undefined : main.error.code).toBe('error_credential_missing');
+    const other = upstream();
+    const fallback = await store.use(host, other.send, 'r3', 'model-fallback');
+    expect(fallback).toMatchObject({ ok: true, value: { status: 200 } });
+    expect(other.seen).toEqual(['own-token/subscription']);
+    expect(world.rows[0]?.state).toBe('active');
+    world.clock.now = now + 30_000;
+    expect(await store.use(host, upstream().send, 'r4', 'model-main')).toMatchObject({ ok: true });
+  });
+
   test('a workspace API key never rests, so it still answers when it is the last one', async () => {
     const world = fake([]);
     const store = rotatingStore(world.ports);

@@ -121,6 +121,29 @@ describe('checksOf', () => {
     });
   });
 
+  test('shows each check of a refused verify that kept their results, with the end of its output or the refusal', () => {
+    const message = 'The check unit could not start.';
+    const output = VerifyOutput.parse({
+      refusal: { code: 'error_check_command_missing', message },
+      outputs: [{ check: 'build', tail: 'error: cannot find module ./fix', seconds: 9 }],
+      verify: {
+        verdict: 'unavailable',
+        checks: [
+          { name: 'lint', verdict: 'passed', exitCode: 0, seconds: 4 },
+          { name: 'build', verdict: 'failed', exitCode: 1, seconds: 9 },
+          { name: 'unit', verdict: 'unavailable', exitCode: 127, seconds: 0 },
+        ],
+      },
+    });
+    expect(checksOf(output, ['lint', 'build', 'unit'])).toEqual({
+      failed: [
+        { id: '2', name: 'build', durationSeconds: 9, error: 'error: cannot find module ./fix' },
+        { id: '3', name: 'unit', durationSeconds: 0, error: message },
+      ],
+      passed: [{ id: '1', name: 'lint', durationSeconds: 4 }],
+    });
+  });
+
   test("lists the project's checks with no result as not run", () => {
     const output = VerifyOutput.parse({
       verify: { verdict: 'passed', checks: [{ name: 'lint', verdict: 'passed', exitCode: 0 }] },
