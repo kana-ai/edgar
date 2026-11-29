@@ -75,6 +75,12 @@ export const errors = {
       'The step #{step} ran for #{minutes} minutes, its limit, so Edgar stopped its session.',
     fix: 'Give the step more time with timeout_minutes under [stages.#{step}] in the project edgar.toml, or split the work into smaller cards.',
   },
+  error_runtime_setup_failed: {
+    kind: 'unavailable',
+    description:
+      '#{runtime} could not set itself up in its session sandbox, so it asked the model nothing.',
+    fix: 'Check that each session unit has a private /tmp and /var/tmp and that its agent user can write its home; report it if it persists.',
+  },
   error_runtime_unexpected: {
     kind: 'internal',
     description: '#{runtime} failed in a way Edgar does not classify.',

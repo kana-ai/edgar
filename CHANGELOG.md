@@ -14,6 +14,7 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 
 ### Fixed
 
+- A second Codex session in the same run, such as the review after a fix, now starts. Each Codex session keeps its state in its own private `/var/tmp`, not in the run's shared session home, where an earlier session, running as another agent user, left files Codex could not take over. A Codex that cannot set itself up in its sandbox now fails with `error_runtime_setup_failed` instead of `error_runtime_unexpected`. Before, it stopped a second after it started. See [error codes](docs/reference/errors.md#edgarruntime).
 - A notice queued during an update, such as a health notice, is no longer lost when a worker still on the older release picks it up first. A notice of a kind or shape that release does not know is now tried again later, with the usual backoff, so a worker on the newer release posts it; it is given up only once its attempts run out, like any other notice that keeps failing. Before, the older worker gave it up at once. See [error codes](docs/reference/errors.md#edgarengine).
 - A review asking for changes, or a comment, on one of EDGAR's pull requests is now read for a project whose cards come from another tracker, such as Linear, so it starts a revision. Before, only a project that also had a feed from that forge read them.
 
