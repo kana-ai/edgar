@@ -164,6 +164,14 @@ describe('summaryOf', () => {
     expect(summaryOf(local('verify', { refusal }))?.lines).toEqual([
       'These checks did not pass: build (failed).',
     ]);
+    const ended = {
+      refusal: { code: 'error_check_command_missing', message: 'The check unit could not start.' },
+      verify: { verdict: 'unavailable', checks: [{ name: 'unit', verdict: 'unavailable' }] },
+    };
+    expect(summaryOf(local('verify', ended))).toEqual({
+      lines: ['The check unit could not start.'],
+      items: [{ text: 'unit: unavailable', tone: 'bad' }],
+    });
     expect(summaryOf(local('checked', { failures: [refusal] }))?.lines).toEqual([
       'The checks refused the change.',
       'These checks did not pass: build (failed).',
@@ -214,6 +222,11 @@ describe('noteOf', () => {
     expect(noteOf(local('verify', none))).toEqual({ text: 'No checks set', tone: 'bad' });
     const passed = { verify: { verdict: 'passed', checks: [] } };
     expect(noteOf(local('verify', passed))).toBeUndefined();
+    const ended = {
+      refusal: { code: 'error_check_command_missing', message: 'The check unit could not start.' },
+      verify: { verdict: 'unavailable', checks: [{ name: 'unit', verdict: 'unavailable' }] },
+    };
+    expect(noteOf(local('verify', ended))).toEqual({ text: 'Checks failed', tone: 'bad' });
   });
 
   test('a CI cycle after CI decided says it was skipped, and ready leaves a stopped draft', () => {

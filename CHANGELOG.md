@@ -14,7 +14,11 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 
 ### Fixed
 
+- A rate limit on one OpenAI model no longer rests the whole credential. OpenAI limits each model on its own, so a stored subscription or key that hit a limit on an agent's model is still used by its fallback model. Before, an agent whose only OpenAI credential was limited could not fall back at all. A credential limited on one model rests for that model until its reset; Anthropic credentials still rest as a whole.
+- A change to a project's configuration while a run is in flight, such as a check removed from the pack, no longer ends that run with `error_plan_drifted`. The run keeps working to the configuration its plan froze, as earlier versions did. Only a change that adds a protected path or an approval still stops it, before anything is pushed.
+
 - A notice queued during an update, such as a health notice, is no longer lost when a worker still on the older release picks it up first. A notice of a kind or shape that release does not know is now tried again later, with the usual backoff, so a worker on the newer release posts it; it is given up only once its attempts run out, like any other notice that keeps failing. Before, the older worker gave it up at once. See [error codes](docs/reference/errors.md#edgarengine).
+- Other work queued during an update is no longer lost either when a worker still on the older release picks it up first: a card write to a slot that release does not know (such as a new label group), a write for a tracker mount its settings lack, a message for a subscriber it does not serve, or a finding to close on a mount that cannot close it there. Each is now tried again later, with the usual backoff, so a worker on the newer release or settings sends it; it is given up only once its attempts run out. A card write whose card or value does not fit is still given up at once. Before, the older worker gave each up at once. See [error codes](docs/reference/errors.md#edgarengine).
 - A review asking for changes, or a comment, on one of EDGAR's pull requests is now read for a project whose cards come from another tracker, such as Linear, so it starts a revision. Before, only a project that also had a feed from that forge read them.
 
 ## [0.1.0] - 2026-11-29

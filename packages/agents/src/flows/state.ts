@@ -240,26 +240,28 @@ const CheckOutput = z.strictObject({
   seconds: z.int().nonnegative().optional(),
 });
 
-/** After the base proof or Edgar's checks refused the change, with the refusal for the implementer and the end of each failed check's output; a refusal stored before outputs were kept has none. */
+/** One check's verdict, exit code and seconds, and whether it fails the same way on the base commit or is advisory. */
+const CheckResult = z.strictObject({
+  name: z.string(),
+  verdict: checkVerdict,
+  exitCode: z.int().nullable(),
+  failsOnBase: z.literal(true).optional(),
+  advisory: z.literal(true).optional(),
+  seconds: z.int().nonnegative().optional(),
+});
+
+/** After the base proof or Edgar's checks refused the change, with the refusal for the implementer, the end of each failed check's output, and each check's result when the checks refused it; a refusal stored before outputs or results were kept has none. */
 export const Refused = Slotted.extend({
   refusal: Failure,
   outputs: z.array(CheckOutput).max(20).default([]),
+  verify: z.strictObject({ verdict: checkVerdict, checks: z.array(CheckResult) }).optional(),
 });
 
 /** After Edgar's own checks passed, or the project lists none. */
 const Verified = Proved.extend({
   verify: z.strictObject({
     verdict: z.enum(['passed', 'no_checks']),
-    checks: z.array(
-      z.strictObject({
-        name: z.string(),
-        verdict: checkVerdict,
-        exitCode: z.int().nullable(),
-        failsOnBase: z.literal(true).optional(),
-        advisory: z.literal(true).optional(),
-        seconds: z.int().nonnegative().optional(),
-      }),
-    ),
+    checks: z.array(CheckResult),
   }),
 });
 
