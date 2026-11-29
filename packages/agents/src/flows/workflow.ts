@@ -124,7 +124,7 @@ export const cardAnswers = {
   hold: HoldAnswer,
 };
 
-/** How long a run waits for a person to merge or close its pull request. */
+/** How long a run waits for a person to merge or close its pull request, past the run's deadline, so a team member's comments revise it all that time. */
 export const mergeWaitSeconds = 14 * 24 * 60 * 60;
 
 /**
@@ -594,6 +594,7 @@ function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       on: 'signal',
       signal: pullSignal,
       timeoutSeconds: mergeWaitSeconds,
+      outlivesDeadline: true,
       input: PullWatch,
       output: PullClosed,
     }),
