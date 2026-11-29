@@ -58,9 +58,10 @@ describe('loadRuns', () => {
       'me',
       'lena@example.com',
     ]);
+    expect(load.notes).toEqual({});
   });
 
-  test('a tab and a stage that cannot both match ask for no runs; refused members leave only Me', async () => {
+  test('a tab and a stage that cannot both match ask for no runs; refused members leave only Me, and Started by says so', async () => {
     const { client, asked } = routedClient(() => refused);
     const load = await loadRuns(
       client,
@@ -71,6 +72,9 @@ describe('loadRuns', () => {
     expect(asked.filter((path) => path.startsWith('/v1/runs'))).toEqual([]);
     expect(load.runs).toMatchObject({ state: 'loaded', result: { ok: true, value: { rows: [] } } });
     expect(load.choices.startedBy).toEqual([{ value: 'me', label: 'Me' }]);
+    expect(load.notes).toEqual({
+      startedBy: 'Other people didn’t load. Reload the page to try again.',
+    });
   });
 
   test('a refused run list leaves Runs unavailable', async () => {
