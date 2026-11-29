@@ -2,7 +2,7 @@ import {
   type Column,
   formatCents,
   formatDuration,
-  type RunState,
+  type ShownState,
   StatusChip,
   Table,
   Ticket,
@@ -22,7 +22,7 @@ export type RunRow = {
   };
   readonly title: string;
   readonly stage: string;
-  readonly status: { readonly state: RunState; readonly label?: string | undefined };
+  readonly status: { readonly state: ShownState; readonly label?: string | undefined };
   /** A person's name or email, or the source of a run no person started, e.g. "GitHub issue". */
   readonly startedBy: string;
   /** Left out for a run that has not started. */

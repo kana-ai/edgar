@@ -108,11 +108,16 @@ export const OpenApproval = z.strictObject({
   reason: z.string().max(2000),
 });
 
-/** One run with what the run page header needs; `pullUrl` is the pull request the run opened, once it opened one. */
+/** One run with what the run page header needs; `failureCode` is the code of the problem that ended it, such as `error_flow_declined` when Edgar declined the card, and `pullUrl` is the pull request the run opened, once it opened one. */
 export const RunDetail = z.strictObject({
   ...RunListItem.shape,
   workflow: z.string().max(120),
   failure: z.string().max(2000).nullable(),
+  failureCode: z
+    .string()
+    .max(80)
+    .regex(/^error_[a-z0-9_]+$/)
+    .optional(),
   retryOf: Identifier.nullable(),
   question: OpenQuestion.nullable(),
   approval: OpenApproval.nullable(),

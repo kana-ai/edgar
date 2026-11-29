@@ -80,6 +80,7 @@ export function RunsView(props: RunsViewProps) {
       }}
       filters={labelsOf(address)}
       choices={props.choices}
+      notes={props.notes}
       onClearAll={() => {
         setQuery('');
         router.push(runsHref({ tab: address.tab, ticket: '', ...firstPage, size: address.size }));

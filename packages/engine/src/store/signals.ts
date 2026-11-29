@@ -18,6 +18,9 @@ import { append, commit, type JournalActor } from './guard';
 /** The signal a run waits on until a person merges or closes its pull request, or the pull request conflicts with its base. */
 export const pullSignal = 'pull.closed';
 
+/** The signal kept on a run that opened a pull request when its card closes upstream; no wait takes it, so the run goes on, and the pull watch reads it while the pull request stays open. */
+export const cardClosedSignal = 'card.closed';
+
 /** A signal for a run; repeats with the same name and dedupe key are kept once. */
 export interface SignalInput {
   readonly runId: RunId;
