@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { tokenSource } from './auth/token';
 import { cloudSource } from './logs/source';
 
-export { signAssertion, tokenSource, type TokenSource } from './auth/token';
+export { loggingScope, signAssertion, tokenSource, type TokenSource } from './auth/token';
 export { cloudSource, type CloudContext, type CloudOptions } from './logs/source';
 
 /** How long a kind of error stays one incident after it was last seen. */

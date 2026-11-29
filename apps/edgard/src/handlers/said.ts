@@ -64,7 +64,11 @@ const Pull = z.object({ pull: z.object({ url: z.string() }) });
 
 /** The CI stage's state: the ready or stop decision, once made. */
 const Ci = z.object({
-  ci: z.object({ ready: z.object({}).nullable(), stopped: z.object({}).nullable() }),
+  ci: z.object({
+    ready: z.object({ basis: z.string() }).nullable(),
+    stopped: z.object({}).nullable(),
+    failing: z.object({}).nullable().default(null),
+  }),
 });
 
 /**
@@ -291,26 +295,31 @@ function verifyNote(step: Step): Note | undefined {
 }
 
 /**
- * Tags a CI cycle that only passed the state on, since an earlier cycle had decided.
+ * Tags a CI cycle that only passed the state on, since an earlier cycle had decided or a real failure waits for the fixer.
  * @param step The CI cycle.
  * @returns The tag, or undefined for a cycle that looked at CI.
  */
 function cycleNote(step: Step): Note | undefined {
   const parsed = Ci.safeParse(step.input);
   if (!parsed.success) return undefined;
-  const { ready, stopped } = parsed.data.ci;
-  return ready !== null || stopped !== null ? { text: 'Skipped', tone: 'muted' } : undefined;
+  const { ready, stopped, failing } = parsed.data.ci;
+  return ready !== null || stopped !== null || failing !== null
+    ? { text: 'Skipped', tone: 'muted' }
+    : undefined;
 }
 
 /**
- * Tags a ready step that left the pull request a draft, since CI stopped it.
+ * Tags a ready step that left the pull request a draft, since CI stopped it, or that rested on Edgar's checks, since the repository has no CI or reported no check within three minutes of the push.
  * @param step The ready step.
- * @returns The tag, or undefined when it marked the pull request ready.
+ * @returns The tag, or undefined when it marked the pull request ready on the forge's CI.
  */
 function readyNote(step: Step): Note | undefined {
   const parsed = Ci.safeParse(step.output);
-  if (!parsed.success || parsed.data.ci.stopped === null) return undefined;
-  return { text: 'Left as a draft', tone: 'bad' };
+  if (!parsed.success) return undefined;
+  if (parsed.data.ci.stopped !== null) return { text: 'Left as a draft', tone: 'bad' };
+  return parsed.data.ci.ready?.basis === 'edgar_verify'
+    ? { text: 'No CI', tone: 'muted' }
+    : undefined;
 }
 
 /** The steps whose success can hide that they did nothing or refused, by step name. */

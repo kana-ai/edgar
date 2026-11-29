@@ -229,6 +229,23 @@ describe('noteOf', () => {
     expect(noteOf(local('ready', drafted(false, true), drafted(false, true)))).toBeUndefined();
   });
 
+  test('a CI cycle a real failure passed on says it was skipped, and ready on no CI says so', () => {
+    const failing = {
+      ...drafted(false),
+      ci: { ...drafted(false).ci, failing: { check: 'build', tail: null } },
+    };
+    expect(noteOf(local('ci-2', failing, failing))).toEqual({ text: 'Skipped', tone: 'muted' });
+    const ready = drafted(false, true);
+    const none = {
+      ...ready,
+      ci: {
+        ...ready.ci,
+        ready: { kind: 'ready', basis: 'edgar_verify', flaky: [], baseFailing: [] },
+      },
+    };
+    expect(noteOf(local('ready', none, none))).toEqual({ text: 'No CI', tone: 'muted' });
+  });
+
   test('a step with nothing to correct has no note', () => {
     expect(noteOf(agent('plan', { decline: 'No.' }))).toBeUndefined();
     expect(noteOf(local('base', null))).toBeUndefined();
