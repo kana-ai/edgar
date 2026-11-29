@@ -6,8 +6,6 @@ import { errors } from '../error';
 import type { Workflow } from '../steps/define';
 import { demoSubscriber, demoWorkflow } from './demo';
 
-const unroutable: CallFailure = { kind: 'not_found', retry: 'permanent', progress: 'not_sent' };
-
 /**
  * The workflows every release loads.
  * @param database The typed database their steps use.
@@ -20,23 +18,28 @@ export function builtInWorkflows(database: Database): readonly Workflow[] {
 /**
  * Delivers an outbox message to a built-in subscriber; shortcut: only the demo marker has one, extensions register theirs later.
  * @param message The claimed message.
- * @returns Nothing once delivered, or a permanent failure for a subscriber nobody serves.
+ * @returns Nothing once delivered, or error_outbox_unroutable, temporary, for a subscriber this release does not serve, as one a newer release queued during an update.
  */
 export async function builtInDelivery(message: OutboxMessage): Promise<Result<void, CallFailure>> {
-  return message.subscriber === demoSubscriber ? ok(undefined) : err(unroutable);
+  if (message.subscriber === demoSubscriber) return ok(undefined);
+  const found = problem(errors, 'error_outbox_unroutable', {
+    row: message.id,
+    subscriber: message.subscriber,
+  });
+  return err({ ...found, retry: 'temporary', progress: 'not_sent' });
 }
 
 /**
- * The failure of an owed write no mounted tracker serves, naming its mount and slot.
+ * The failure of an owed write no mounted tracker serves, naming its mount and slot; it is tried again, as a worker with newer settings may serve the mount during an update.
  * @param write The owed write.
- * @returns A permanent, unsent failure with its code and message.
+ * @returns A temporary, unsent failure with its code and message.
  */
 export function unroutableWrite(write: Pick<OwedWrite, 'extension' | 'slot'>): CallFailure {
   const found = problem(errors, 'error_owed_unroutable', {
     mount: write.extension,
     slot: write.slot,
   });
-  return { ...found, retry: 'permanent', progress: 'not_sent' };
+  return { ...found, retry: 'temporary', progress: 'not_sent' };
 }
 
 /** The owed-write target for a mount no extension serves: every write fails as unroutable, with its mount named. */
