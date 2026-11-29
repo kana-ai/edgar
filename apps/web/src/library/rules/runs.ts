@@ -156,8 +156,8 @@ export function listItemOf(item: RunListItem): ListRow {
   return {
     key: item.runId,
     state: item.state,
-    ticket: item.ticket,
-    ticketHref: ticketOf(item.ticket, item.ticketUrl).href,
+    ticket: item.ticketKey ?? item.ticket,
+    ticketHref: ticketOf(item.ticket, item.ticketUrl, item.ticketKey).href,
     title: item.title,
     detail: item.detail,
     chip:
@@ -234,9 +234,11 @@ export type TicketLink = { readonly label: string; readonly href?: string | unde
  * Shortens a ticket for a list and links it to the page its tracker stored, else a GitHub issue to the page its repository and number name; the owner is dropped, as Chat's # menu names runs.
  * @param ticket The ticket as edgard sends it.
  * @param url The ticket's page as the run stored it, when it did.
- * @returns "web#13" with its address, or the ticket as it is with its stored address.
+ * @param key The card's short key, such as ENG-412, when the run kept one; it names the ticket instead of the tracker's id.
+ * @returns "web#13" with its address, the key or the ticket as it is with its stored address.
  */
-export function ticketOf(ticket: string, url?: string): TicketLink {
+export function ticketOf(ticket: string, url?: string, key?: string): TicketLink {
+  if (key !== undefined) return url === undefined ? { label: key } : { label: key, href: url };
   const issue = /^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100})#(\d+)$/.exec(ticket);
   const [, owner, name, number] = issue ?? [];
   if (owner === undefined || name === undefined || number === undefined)
@@ -272,7 +274,7 @@ export function rowOf(item: RunListItem, now: Date, zone: string): RunRow {
   return {
     id: item.runId,
     started: whenOf(item.createdAt, now, zone),
-    ticket: ticketOf(item.ticket, item.ticketUrl),
+    ticket: ticketOf(item.ticket, item.ticketUrl, item.ticketKey),
     title: item.title,
     stage: stageWords(item.stage),
     status: { state: item.state },

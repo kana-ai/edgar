@@ -14,6 +14,7 @@ export const checkVerdict = z.enum(['passed', 'failed', 'pending', 'unavailable'
 /** The card a feeder run carries, as the engine's poll builds it. */
 const CardItem = z.strictObject({
   upstreamId,
+  key: z.string().min(1).max(100).exactOptional(),
   version: z.string(),
   authorId: z.string(),
   title: z.string(),

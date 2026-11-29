@@ -514,8 +514,8 @@ export function pageOf(parts: RunParts, zone: string): RunPage {
   const stages = timeline?.stages ?? [];
   return {
     id: detail.runId,
-    ticket: detail.ticket,
-    ticketHref: ticketOf(detail.ticket, detail.ticketUrl).href,
+    ticket: detail.ticketKey ?? detail.ticket,
+    ticketHref: ticketOf(detail.ticket, detail.ticketUrl, detail.ticketKey).href,
     title: detail.title,
     status: { state: detail.state },
     meta: metaOf(detail, zone),
