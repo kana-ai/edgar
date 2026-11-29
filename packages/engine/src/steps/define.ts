@@ -118,6 +118,8 @@ export interface WaitStep<I, O> extends StepBase<I, O> {
   readonly on: 'person' | 'signal' | 'time';
   readonly signal?: string;
   readonly timeoutSeconds: number | null;
+  /** The wait keeps its own limit past the run's deadline, which moves to the wait's end: for a wait on an outside party, such as a person merging a pull request, while the run spends nothing. A wait with no limit is unchanged. */
+  readonly outlivesDeadline?: boolean;
 }
 
 /** Any step kind. */
