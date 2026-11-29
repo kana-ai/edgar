@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ok, runId, type OwedWrite as TrackerWrite, type Tracker } from '@edgar/core';
 import type { OwedWrite } from '../../src/delivery/owed';
+import { settlementOf } from '../../src/delivery/drain';
 import { trackerMounts, trackerTarget } from '../../src/feeds/lanes';
 
 const signal = new AbortController().signal;
@@ -42,14 +43,14 @@ const tracker: Tracker = {
 const target = trackerTarget(new Map([['cards', tracker]]));
 
 describe('trackerTarget', () => {
-  test('refuses a write no tracker serves as permanent and never sent, naming its mount and slot', async () => {
+  test('retries a write no tracker serves, never sent, naming its mount and slot, as a worker with newer settings may serve it', async () => {
     const refused = await target.write(owed({ extension: 'team-cards' }), signal);
     expect(refused).toMatchObject({
       ok: false,
       error: {
         code: 'error_owed_unroutable',
         kind: 'not_found',
-        retry: 'permanent',
+        retry: 'temporary',
         progress: 'not_sent',
       },
     });
@@ -63,8 +64,39 @@ describe('trackerTarget', () => {
   });
 
   test.each([
-    ['a slot no tracker writes', { slot: 'title' }],
+    ['a slot this release does not know', { slot: 'title' }],
     ['a comment slot without an id', { slot: 'comment:' }],
+  ] as const)(
+    'retries %s before any call, as a worker on a newer release may know it',
+    async (_case, overrides) => {
+      calls.length = 0;
+      const retried = {
+        ok: false,
+        error: {
+          code: 'error_owed_slot_unknown',
+          kind: 'conflict',
+          retry: 'temporary',
+          progress: 'not_sent',
+        },
+      };
+      expect([
+        await target.write(owed(overrides), signal),
+        await target.find(owed(overrides), signal),
+      ]).toMatchObject([retried, retried]);
+      expect(calls).toEqual([]);
+    },
+  );
+
+  test('keeps a row with an unknown slot until its attempts run out, and writes it once a worker knows the slot', async () => {
+    calls.length = 0;
+    const older = await target.write(owed({ slot: 'pin:top' }), signal);
+    expect([settlementOf(older, 1, 10), settlementOf(older, 10, 10)]).toEqual(['retrying', 'dead']);
+    const newer = await target.write(owed({ slot: 'labels:stage' }), signal);
+    expect(settlementOf(newer, 2, 10)).toBe('delivered');
+    expect(calls).toEqual(['write labels:stage']);
+  });
+
+  test.each([
     ['a value that is not text', { desired: { state: 'done' } }],
     ['an empty card id', { target: '' }],
   ] as const)('refuses %s as invalid before any call', async (_case, overrides) => {
