@@ -228,7 +228,7 @@ export function createRunsRetry(dependencies: ActionDependencies): Handler<'runs
         projectId: projectId.parse(run.project_id),
         workflow: { name: run.workflow, fingerprint: run.workflow_fingerprint },
         release: dependencies.release,
-        triggerKey: `${retryPrefixOf(run)}retry:${run.id}:${input.expectedVersion}`,
+        triggerKey: `${retryPrefixOf(run)}retry:${run.id}:${input.expectedVersion}:${stage}`,
         title: run.title,
         ticket: run.ticket,
         requestedBy: member.kind === 'member' ? member.member : null,

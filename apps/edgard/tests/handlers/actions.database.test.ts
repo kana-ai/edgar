@@ -142,8 +142,13 @@ describe('runsRetry', () => {
     const input = routes.runsRetry.input.parse({ runId: run, expectedVersion: 0, fromStage: 2 });
     const first = await retry(input, operator);
     const again = await retry(input, operator);
+    const fromStart = await retry(
+      routes.runsRetry.input.parse({ runId: run, expectedVersion: 0 }),
+      operator,
+    );
     const created = first.ok ? first.value.runId : '';
     expect(again).toEqual(first);
+    expect(fromStart.ok ? fromStart.value.runId : created).not.toBe(created);
     expect(created).not.toBe(run);
     expect(await runOf(created)).toMatchObject({
       status: 'pending',
@@ -201,7 +206,7 @@ describe('runsRetry', () => {
       .select('trigger_key')
       .where('id', '=', created)
       .executeTakeFirstOrThrow();
-    expect(row.trigger_key).toBe(`answer:ui:retry:${answer}:0`);
+    expect(row.trigger_key).toBe(`answer:ui:retry:${answer}:0:0`);
   });
 
   test('leaves a parked run alone, and refuses a stage the run never reached', async () => {
