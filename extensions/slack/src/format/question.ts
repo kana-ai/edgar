@@ -1,8 +1,8 @@
 import type { NoticeCard, QuestionUpdate } from '@edgar/core';
 import { escaped, link, shortened, shownName } from './markup';
 
-/** The longest question shown before it is cut at a word. */
-const longestQuestion = 240;
+/** The longest question shown before it is cut at a word: well past the longest question a workflow builds, which already shortens the model's own text, so a question keeps its question mark and where to answer, and only a runaway one is cut. */
+const longestQuestion = 1000;
 
 const endings = {
   closed: 'No longer needed. Now closed.',
@@ -12,7 +12,7 @@ const endings = {
 } as const satisfies Record<Extract<QuestionUpdate, { readonly kind: 'ended' }>['outcome'], string>;
 
 /**
- * A model-written question as it is shown: trimmed, cut at a word past 240 characters, escaped.
+ * A question as it is shown: trimmed, cut at a word past 1000 characters, escaped.
  * @param question The question.
  * @returns The shown question.
  */
