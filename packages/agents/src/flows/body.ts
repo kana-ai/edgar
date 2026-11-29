@@ -17,7 +17,7 @@ export type CiState =
       readonly checks: readonly string[];
     };
 
-/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, the implementer's notes, or null, why no test fails on the base commit, or null, triage's reason as the cause, the verifier's risk, the card's address to link when the repository is private, or null, the other parts of a change across repositories, and what the evidence providers gave. */
+/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, the implementer's notes, or null, why no test fails on the base commit, or null, triage's reason as the cause, the verifier's risk, the card's address to link when the repository is private, or null, the other parts of a change across repositories, what the evidence providers gave, and the address their kept images are linked under, or null. */
 export interface BodyInput {
   readonly plan: Plan;
   readonly cardTitle: UntrustedText;
@@ -36,6 +36,7 @@ export interface BodyInput {
   readonly card: string | null;
   readonly parts: readonly { readonly repository: string; readonly url: string | null }[];
   readonly evidence: readonly EvidenceEntry[];
+  readonly publicAddress: string | null;
 }
 
 const denied = [
@@ -273,17 +274,54 @@ function largeLines(input: BodyInput, files: number): string[] {
   return ['## Large change', `${lines} lines across ${across}. Read it in parts.`, ''];
 }
 
+/** A provider's reference to one of its files: `evidence:<file name>`, the name ending in no dot so a full stop after it is not taken. */
+const fileReference = /evidence:([A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9_-])?)/g;
+
+/** A markdown image whose address is such a reference. */
+const imageReference =
+  /!\[[^\]\n]*\]\(evidence:([A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9_-])?)\)/g;
+
+const keptWithRun = '(image kept with the run)';
+
 /**
- * The evidence the providers gave: each section with what must never reach a pull request dropped and mentions put in code spans, its lines, links and images kept, then a one-line note for each provider that gave none.
+ * Turns each `evidence:<file name>` in a section into the public address of that image, or, when there is none to link, into a plain note; a markdown image with no address becomes the note alone.
+ * @param section The cleaned section.
+ * @param images The public names of the provider's images by file name.
+ * @param publicAddress The address the images are linked under, or null.
+ * @returns The section with every reference rewritten.
+ */
+function linked(
+  section: string,
+  images: Readonly<Record<string, string>>,
+  publicAddress: string | null,
+): string {
+  const addressOf = (file: string) => {
+    const name = Object.hasOwn(images, file) ? images[file] : undefined;
+    return publicAddress === null || name === undefined
+      ? undefined
+      : `${publicAddress}/pub/${name}`;
+  };
+  return section
+    .replace(imageReference, (whole, file: string) =>
+      addressOf(file) === undefined ? keptWithRun : whole,
+    )
+    .replace(fileReference, (_whole, file: string) => addressOf(file) ?? keptWithRun);
+}
+
+/**
+ * The evidence the providers gave: each section with what must never reach a pull request dropped, mentions put in code spans and each file reference linked, its lines, links and images kept, then a one-line note for each provider that gave none.
  * @param evidence What the providers gave.
+ * @param publicAddress The address kept images are linked under, or null.
  * @returns The section's lines, or none when no provider gave anything.
  */
-function evidenceLines(evidence: BodyInput['evidence']): string[] {
+function evidenceLines(evidence: BodyInput['evidence'], publicAddress: string | null): string[] {
   const sections = evidence.flatMap((entry) => {
     if (!('section' in entry)) return [];
-    const section = stripped(entry.section)
-      .replace(/(?<![\w/`])@[\w-]+/g, (mention) => `\`${mention}\``)
-      .trim();
+    const quiet = stripped(entry.section).replace(
+      /(?<![\w/`])@[\w-]+/g,
+      (mention) => `\`${mention}\``,
+    );
+    const section = linked(quiet, entry.images ?? {}, publicAddress).trim();
     return section === '' ? [] : [section, ''];
   });
   const notes = evidence.flatMap((entry) =>
@@ -383,7 +421,7 @@ export function pullText(input: BodyInput): { readonly title: string; readonly b
     '## How it was checked',
     ...checkedLines(input),
     '',
-    ...evidenceLines(input.evidence),
+    ...evidenceLines(input.evidence, input.publicAddress),
     '## Code review',
     ...reviewLines(input.rounds),
     '',

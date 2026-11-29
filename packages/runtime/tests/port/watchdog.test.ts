@@ -5,9 +5,12 @@ import { watchTurn, type TurnWatch, type Wait } from '../../src/port/watchdog';
 
 const minute = 60_000;
 
+const never = new Date(8_640_000_000_000_000);
+
 /** A clock the test moves by hand: each wait resolves once the clock passes its end or its signal aborts, and never on its own. */
 interface FakeClock {
   readonly wait: Wait;
+  readonly now: () => number;
   readonly advance: (milliseconds: number) => Promise<void>;
 }
 
@@ -29,6 +32,7 @@ function fakeClock(): FakeClock {
   const timers: { readonly at: number; readonly resolve: () => void }[] = [];
   const state = { now: 0 };
   return {
+    now: () => state.now,
     wait: (milliseconds, signal) => {
       const { promise, resolve } = Promise.withResolvers<void>();
       timers.push({ at: state.now + milliseconds, resolve });
@@ -96,6 +100,8 @@ describe('watchTurn', () => {
       runtime: 'claude-code',
       step: 'implement',
       timeoutMinutes: 240,
+      deadline: never,
+      now: clock.now,
       wait: clock.wait,
     };
     const turn = play(silent, watch);
@@ -123,6 +129,8 @@ describe('watchTurn', () => {
       runtime: 'claude-code',
       step: 'implement',
       timeoutMinutes: 240,
+      deadline: never,
+      now: clock.now,
       wait: clock.wait,
     };
     const turn = play(steady(clock, 3), watch);
@@ -137,6 +145,8 @@ describe('watchTurn', () => {
       runtime: 'claude-code',
       step: 'implement',
       timeoutMinutes: 50,
+      deadline: never,
+      now: clock.now,
       wait: clock.wait,
     };
     const turn = play(steady(clock, Infinity), watch);
@@ -148,5 +158,42 @@ describe('watchTurn', () => {
     expect(
       last?.type === 'turn.ended' ? [last.outcome, last.failure?.code, last.failure?.retry] : [],
     ).toEqual(['deadline', 'error_runtime_timed_out', 'permanent']);
+  });
+
+  test("stops a turn at the run's deadline when it comes before its step's timeout", async () => {
+    const clock = fakeClock();
+    const watch = {
+      runtime: 'claude-code',
+      step: 'implement',
+      timeoutMinutes: 240,
+      deadline: new Date(45 * minute),
+      now: clock.now,
+      wait: clock.wait,
+    };
+    const turn = play(steady(clock, Infinity), watch);
+    for (let tick = 0; tick < 2; tick += 1) await clock.advance(20 * minute);
+    expect(turn.events.map((event) => event.type)).toEqual(['model.text', 'model.text']);
+    await clock.advance(5 * minute);
+    await turn.ended;
+    const last = turn.events.at(-1);
+    expect(last?.type === 'turn.ended' ? last.outcome : undefined).toBe('deadline');
+  });
+
+  test('stops a turn at once when the run is already past its deadline', async () => {
+    const clock = fakeClock();
+    await clock.advance(10 * minute);
+    const watch = {
+      runtime: 'claude-code',
+      step: 'implement',
+      timeoutMinutes: 240,
+      deadline: new Date(5 * minute),
+      now: clock.now,
+      wait: clock.wait,
+    };
+    const turn = play(silent, watch);
+    await clock.advance(0);
+    await turn.ended;
+    const last = turn.events.at(-1);
+    expect(last?.type === 'turn.ended' ? last.outcome : undefined).toBe('deadline');
   });
 });

@@ -44,6 +44,28 @@ describe('loadHome', () => {
     expect(home.mine?.running.map((item) => item.key)).toEqual([runId]);
     expect(home.mineCount).toBe(63);
     expect(home.spend).toEqual({ today: '—' });
+    expect(home.home).toMatchObject({
+      result: { value: { finished: { cost: 'Spend didn’t load' } } },
+    });
+  });
+
+  test('reads today’s spend of the project shown, in the display zone, and shows none under the person’s own runs', async () => {
+    const { client, asked } = routedClient((path) =>
+      path.startsWith('/v1/usage')
+        ? accepted({ rows: [], count: 0, totalCents: 1250, nextCursor: null })
+        : page([]),
+    );
+    const home = await loadHome(client, { project: 'web' }, now, 'Europe/Paris');
+    expect(asked.filter((path) => path.startsWith('/v1/usage'))).toEqual([
+      '/v1/usage?from=2026-11-28&to=2026-11-28&project=web&zone=Europe%2FParis&by=day&limit=50',
+    ]);
+    expect([
+      home.spend,
+      home.home.state === 'loaded' && home.home.result.ok
+        ? home.home.result.value.finished.cost
+        : undefined,
+      home.mine?.finished.cost,
+    ]).toEqual([{ today: '$12.50' }, '$12.50 spent today', '']);
   });
 
   test('a refused group leaves Home unavailable, and a person with no open runs has no count', async () => {

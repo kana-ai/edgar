@@ -136,6 +136,7 @@ async function work(
     processes,
     sessions: configuration.sessions,
     web: configuration.web,
+    publicAddress: configuration.publicAddress,
   });
   if (!engine.ok) return err({ part: 'engine', details: engine.error.map((entry) => entry.code) });
   const check = engine.value.check();
