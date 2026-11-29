@@ -223,15 +223,15 @@ timeout_minutes = 120
 
 ### [project]
 
-| Key           | Type                           | Default   | Meaning                                                                                                                                                                                                           |
-| ------------- | ------------------------------ | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`        | text                           | required  | Must equal the folder name. Same rules as the workspace name.                                                                                                                                                     |
-| `description` | text, at most 500 characters   | none      | A short description.                                                                                                                                                                                              |
-| `protected`   | list of path globs, at most 50 | `[]`      | Paths agents never edit, such as `certs/**` or `include/generated.h`. See the note below.                                                                                                                         |
-| `bug_labels`  | list of labels                 | `["bug"]` | A card with one of these labels, in any case, is a bug: its fix must name a test that fails on the base commit. A plan of type bug-fix, security-fix or performance-fix that names a test is proven the same way. |
-| `analyze`     | boolean                        | `false`   | `true` runs the analyst after triage decides to work: it finds the root cause, read-only, and the plan, the implementer and the reviewer see what it found.                                                       |
+| Key           | Type                           | Default   | Meaning                                                                                                                                                                                                                                   |
+| ------------- | ------------------------------ | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`        | text                           | required  | Must equal the folder name. Same rules as the workspace name.                                                                                                                                                                             |
+| `description` | text, at most 500 characters   | none      | A short description.                                                                                                                                                                                                                      |
+| `protected`   | list of path globs, at most 50 | `[]`      | Paths agents never edit, such as `certs/**` or `include/generated.h`. See the note below.                                                                                                                                                 |
+| `bug_labels`  | list of labels                 | `["bug"]` | A card with one of these labels, in any case, is a bug: its fix must name a test that fails on the base commit. A plan of type bug-fix, security-fix or performance-fix that names a test is proven the same way.                         |
+| `analyze`     | boolean                        | `false`   | `true` runs the analyst after triage decides to work: it finds the root cause, read-only, and the plan, the implementer and the reviewer see what it found. The pull request gives that cause under "Cause", in place of triage's reason. |
 
-Each `protected` glob is a path relative to the repository root, 1 to 200 characters, matched as `Bun.Glob` reads it: `certs/**` covers the folder, `*.pem` covers only files at the root. An absolute path or a `..` segment is refused. An agent session refuses an edit of a protected path, a shell redirect into one, and a `cp`, `mv`, `rm`, `tee`, `touch`, `sed` or other file-writing command that names one; the agent is told the path is protected. Before a `card.to-pr` run opens its pull request, a change that still touches a protected path waits for a person with a question that names the paths (`error_protected_path`): `ship` opens the pull request as it is, `stop` ends the run. A protected path the question did not show, such as one changed after it, is refused at the push with `error_protected_path`, which names only those paths. A `card.revise` push that touches a protected path is refused with `error_protected_path` and pushes nothing. A project without `protected` works as before.
+Each `protected` glob is a path relative to the repository root, 1 to 200 characters, matched as `Bun.Glob` reads it: `certs/**` covers the folder, `*.pem` covers only files at the root. An absolute path or a `..` segment is refused. An agent session refuses an edit of a protected path, a shell redirect into one, and a `cp`, `mv`, `rm`, `tee`, `touch`, `sed` or other file-writing command that names one; the agent is told the path is protected. Those refusals read the command's words, so they do not see a write through another program (such as `python3`, `node -e`, `awk -i`, `ex` or `dd of=`), `git apply` or `git restore`, a path written as `$PWD/...` or `$(pwd)/...`, a glob, or a relative path after a `cd`. So the session's sandbox also makes each protected path that exists in the checkout read-only, and it refuses a write to it from any program. A new file a glob matches does not exist yet, so the sandbox cannot make it read-only; a change that adds one is still caught by the question below. A symbolic link and a name with a space or a quote are left to the same question. Before a `card.to-pr` run opens its pull request, a change that still touches a protected path waits for a person with a question that names the paths (`error_protected_path`): `ship` opens the pull request as it is, `stop` ends the run. A protected path the question did not show, such as one changed after it, is refused at the push with `error_protected_path`, which names only those paths. A `card.revise` push that touches a protected path is refused with `error_protected_path` and pushes nothing. A project without `protected` works as before.
 
 ### [[repositories]]
 
@@ -245,7 +245,7 @@ At least one.
 | `forge`    | mount id     | the only forge mounted | The forge mount the repository is pushed through, such as `github-public`. Needed when the workspace mounts two forges, for example the github extension twice with two installations. `edgard` and `edgar doctor` refuse a name that is no mounted forge, and a repository with none named while two forges are mounted.                |
 | `sign_off` | boolean      | `false`                | `true` ends every commit EDGAR makes in the repository with a `Signed-off-by:` line for the account it commits as, for a repository that requires a sign-off. On github that is the token's user or the App's bot, with its no-reply email.                                                                                              |
 | `labels`   | list of text | none                   | Up to 10 labels, each at most 50 characters, that EDGAR adds to every draft pull request it opens in the repository, such as `["agent-authored", "needs-review"]`. The forge creates a label the repository does not have yet. A forge that cannot label pull requests skips them. On github the token or the App needs to write issues. |
-| `private`  | boolean      | `false`                | `true` says the repository is private, so the pull requests EDGAR opens there link the card they answer. A public repository's pull requests never link the card.                                                                                                                                                                        |
+| `private`  | boolean      | `false`                | `true` says the repository is private, so the pull requests EDGAR opens there link the card they answer, when the forge also says the repository is private. The link is added when the body is updated after CI. A public repository's pull requests never link the card.                                                               |
 
 Agent sessions work on the first repository of the project.
 
@@ -450,7 +450,49 @@ Once a run's checkout is made and its `[[setup]]` steps ran, EDGAR asks the exte
 
 When the extension cannot give an environment, each check of that verify fails with `error_slot_environment_failed`, and the verify fails with that code, never with a silent skip. Like any failed verify, the run tries once more, then waits for a person. The next verify asks the extension again. A mount with no slot environment stops `edgard` from starting (`error_slot_environment_unmounted`).
 
-Checks and sessions reach only loopback, so the environment's services must listen there. Not yet built: an extension that starts a stack, and a way for a project to declare its stack's commands (up, health, down), port template and pool.
+Checks and sessions reach only loopback, so the environment's services must listen there. To run a Docker Compose stack for each run without an extension, use [`[stack]`](#stack) instead. A project has one or the other, not both.
+
+### [stack]
+
+Optional. It runs a dev stack for each run of the project, with Docker Compose, from `compose.yaml` in the project folder (`projects/<name>/compose.yaml`). The run's checks and agent sessions get the stack's variables, such as the loopback URL of its API.
+
+```toml
+[stack]
+pool = 4
+stride = 1000
+health_timeout_seconds = 600
+
+[stack.environment]
+API_URL = "http://127.0.0.1:{port:3000}"
+DATABASE_URL = "postgres://acme@127.0.0.1:{port:5432}/acme"
+WORKER_PORTS = "{port:9000}-{port:9009}"
+
+[stack.needs]
+disk_gb = 40
+memory_gb = 6
+```
+
+| Key                      | Type             | Default | Meaning                                                                              |
+| ------------------------ | ---------------- | ------- | ------------------------------------------------------------------------------------ |
+| `pool`                   | 1 to 16          | 1       | How many stacks of the project can run at once, one per slot. A run leases one slot. |
+| `stride`                 | 1 to 10000       | 1000    | How far apart two slots' ports are.                                                  |
+| `health_timeout_seconds` | 1 to 3600        | 300     | How long a new stack may take to turn healthy.                                       |
+| `environment`            | table of strings | none    | The variables the run's checks and sessions get, as templates.                       |
+| `needs.disk_gb`          | whole number     | 0       | The free disk, under `/var/lib`, one more stack needs. 0 checks nothing.             |
+| `needs.memory_gb`        | whole number     | 0       | The available memory one more stack needs. 0 checks nothing.                         |
+
+In a template, `{slot}` is the slot's number, from 1, and `{port:N}` is port N moved to the slot: slot 1 uses N, slot 2 uses N plus `stride`, and so on. `{port:A}-{port:B}` is a range. No other placeholder is allowed. Names are upper snake case and cannot start with `COMPOSE_`, `DOCKER_` or `EDGAR_STACK_`. Values hold no line break and no single quote. `edgard` does not start when two slots of the pool would share a port, or a slot would use a port above 65535 (`error_stack_ports_clash`).
+
+Only a run the team started gets a stack: one from a card a team member wrote, or from a feeder with `trust = "team"`. A run an outside author started fails its verify with `error_stack_untrusted`, since a stack runs the run's code with network access. Once a run's checkout is set up, EDGAR leases the lowest free slot of the pool to the run, starts the stack (`up`), and asks for its health every five seconds until it is healthy. A stack is healthy when every service of `compose.yaml` runs, and is `healthy` when it has a health check, or has exited with 0. The lease is kept in the database, so a worker that restarts finds the run's slot again, and no slot is leased twice. When the run's slot is removed, EDGAR takes the stack down with its volumes (`down`) and frees the slot. These cases fail the verify with `error_slot_environment_failed`, naming the reason:
+
+- every slot is leased (`error_stack_pool_full`);
+- the host has less free disk or memory than `needs` (`error_stack_room_short`), checked before a new lease;
+- `up` or `health` failed (`error_stack_helper_failed`), with the last line of its output;
+- the stack did not turn healthy in time (`error_stack_unhealthy`).
+
+The compose file sees two more variables: `EDGAR_STACK_SLOT`, the slot's number, and `EDGAR_STACK_CHECKOUT`, the run's checkout, so a service can build or mount the run's code. The compose project is `edgar-<project>-<slot>`, so its containers, networks and volumes are the slot's own. Publish every port as `"127.0.0.1:${PORT}:<container port>"`, and use no host network: checks and sessions reach only loopback, and the helper takes down a stack that publishes a port anywhere else (`error_stack_ports_public`). Units and sessions never get Docker: the stack runs on rootless Docker under a dedicated stack user, never as root, through the root-owned stack helper, which only `edgard` calls. See [Self-hosting](../operating/self-hosting.md#dev-stacks).
+
+Not yet built: a repair or refresh of a running stack, a check that a slot's ports are free before `up`, and screenshots of a stack's pages.
 
 ## edgar.config.ts
 

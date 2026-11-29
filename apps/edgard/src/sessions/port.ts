@@ -27,6 +27,7 @@ import {
   runtimeOf,
   watchTurn,
   type Asker,
+  type DeclaredCheck,
   type GitPort,
   type PermissionPolicy,
   type Repository,
@@ -92,7 +93,7 @@ export interface PortDependencies {
         readonly repository: Repository;
         readonly base?: string;
         readonly project: string;
-        readonly checks: readonly string[];
+        readonly checks: readonly DeclaredCheck[];
         readonly stages: Stages;
         readonly seenCommit?: string;
         readonly protected?: readonly string[];
@@ -142,7 +143,7 @@ interface Prepared {
   readonly runtime: Runtime;
   readonly slot: string;
   readonly project: string;
-  readonly checks: readonly string[];
+  readonly checks: readonly DeclaredCheck[];
   readonly timeoutMinutes: number;
   readonly protected: readonly string[];
   readonly tools: readonly ToolName[];
@@ -287,7 +288,7 @@ async function slotFor(
       readonly project: string;
       readonly pinned: string | undefined;
       readonly protected: readonly string[];
-      readonly checks: readonly string[];
+      readonly checks: readonly DeclaredCheck[];
       readonly stages: Stages;
     },
     ProviderError
@@ -441,6 +442,7 @@ function specOf(
     policy: guard.policy,
     slot: prepared.slot,
     project: prepared.project,
+    ...(prepared.protected.length === 0 ? {} : { protected: prepared.protected }),
     guardSocket: guard.socket,
     budget: { sessionCapMicroUsd: request.capMicroUsd, runCapMicroUsd: null },
     deadline: request.deadline,

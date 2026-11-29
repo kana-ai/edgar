@@ -104,7 +104,10 @@ export function HomeView(props: HomeViewProps) {
         router.push('/runs');
       }}
       onSeeAll={(group) => {
-        router.push(runsHref({ tab: group, ticket: '', ...firstPage, project }));
+        const finished = group === 'finished';
+        const tab = finished ? 'all' : group;
+        const stage = finished ? group : undefined;
+        router.push(runsHref({ tab, stage, ticket: '', ...firstPage, project }));
       }}
     />
   );

@@ -18,7 +18,7 @@ import type {
 } from '@edgar/ui/screens';
 import { diffLines } from '@edgar/ui/screens';
 import { clockOf, dayOf, startedOf } from '#web/library/rules/format';
-import { isDenied, remoteOf, sentenceOf, valueOf } from '#web/library/rules/outcome';
+import { refusalStateOf, remoteOf, sentenceOf, valueOf } from '#web/library/rules/outcome';
 
 /** One page of a list as a route answers it: its rows, and the cursor of the page after it, null on the last page. */
 export type ListPage<Row> = { readonly rows: readonly Row[]; readonly nextCursor: string | null };
@@ -567,7 +567,7 @@ export async function loadSettings(
     client.call('pause', {}),
   ]);
   const keys = credentials.ok ? keysOf(credentials.value.credentials, email, now, zone) : undefined;
-  if (!settings.ok && isDenied(settings.error)) {
+  if (!settings.ok && refusalStateOf(settings.error) === 'denied') {
     return keys === undefined
       ? { kind: 'refused', refusal: settings.error }
       : keysOnly(keys, email);

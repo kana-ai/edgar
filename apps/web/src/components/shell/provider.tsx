@@ -21,6 +21,8 @@ type Shell = {
   readonly accountName: string;
   /** The account's workspace role, under its name in the account menu. */
   readonly accountDetail?: string | undefined;
+  /** Where Sign out goes, when the person can sign out. */
+  readonly signOut?: string | undefined;
   readonly collapsed: boolean;
   readonly theme: Theme;
   readonly onCollapse: () => void;
@@ -99,6 +101,7 @@ function useTheme(initial: Theme): readonly [Theme, (theme: Theme) => void] {
 export function ShellProvider(props: {
   readonly accountName: string;
   readonly accountDetail?: string | undefined;
+  readonly signOut?: string | undefined;
   readonly collapsed: boolean;
   readonly theme: Theme;
   readonly searchRuns: SearchRuns;
@@ -114,6 +117,7 @@ export function ShellProvider(props: {
     () => ({
       accountName: props.accountName,
       accountDetail: props.accountDetail,
+      signOut: props.signOut,
       collapsed,
       theme,
       onTheme,
@@ -125,7 +129,7 @@ export function ShellProvider(props: {
         setOpen(true);
       },
     }),
-    [props.accountName, props.accountDetail, collapsed, theme, onTheme],
+    [props.accountName, props.accountDetail, props.signOut, collapsed, theme, onTheme],
   );
   return (
     <ShellContext value={shell}>

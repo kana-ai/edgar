@@ -37,6 +37,7 @@ describe('commandGroupsOf', () => {
         runId,
         ticket: '00000000-0000-4000-8000-000000000412',
         ticketKey: 'ENG-412',
+        source: 'linear',
         title: 'Export',
       },
     ]);
@@ -47,14 +48,22 @@ describe('commandGroupsOf', () => {
   });
 
   test('puts the runs found first, each opening its run page and matching its ticket and id', () => {
-    const groups = commandGroupsOf([{ runId, ticket: 'OCT-12', title: 'Add the export button' }]);
+    const groups = commandGroupsOf([
+      {
+        runId,
+        ticket: 'OCT-12',
+        ticketKey: 'OCT-12',
+        source: 'linear',
+        title: 'Add the export button',
+      },
+    ]);
     expect(groups.map((group) => group.label)).toEqual(['Runs', 'Go to']);
     expect(groups[0]?.items).toEqual([
       {
         id: `/runs/${runId}`,
         label: 'Add the export button',
         detail: 'OCT-12',
-        keywords: `OCT-12 ${runId}`,
+        keywords: `OCT-12 OCT-12 ${runId}`,
         icon: PlayListIcon,
       },
     ]);
