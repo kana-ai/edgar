@@ -22,7 +22,7 @@ const projectName = z
   .min(1)
   .max(80, 'keep a project name or alias to 80 characters');
 
-/** Aikido: open security issues, one work item per issue group that names a place or is of a placeless type, archived when the group is fixed, ignored or snoozed; each group's places name the project it routes to. */
+/** Aikido: open security issues, one work item per issue group that names a place or is of a placeless type, or one per project when its places name several, archived when the group or the project's part of it is fixed, ignored or snoozed; each item's places name the project it routes to. */
 export const aikido = defineExtension({
   name: 'aikido',
   version: '0.1.0',
