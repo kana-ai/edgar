@@ -53,7 +53,7 @@ describe('reapLease', () => {
     await race(
       database(),
       async (open, meet) => {
-        const asked = await cancelRun(open, fence.runId, by, release);
+        const asked = await cancelRun(open, fence.runId, { kind: 'member', id: by }, release);
         await meet();
         await pause(300, new AbortController().signal);
         return asked;
