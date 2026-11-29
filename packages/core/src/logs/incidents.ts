@@ -74,12 +74,14 @@ interface Window {
   count: number;
 }
 
-/** The lines of one incident read in this poll. */
+/** The lines of one incident read in this poll, and the newest of them, which says where and on which build it was last seen. */
 interface Touched {
+  readonly kind: string;
   readonly key: string;
   readonly window: Window;
   readonly samples: LogEntry[];
   top: Severity;
+  newest: LogEntry;
 }
 
 /** What one poll tallied: the day and incidents raised on it, the open windows, what it touched and what the cap dropped. */
@@ -161,14 +163,22 @@ function place(tally: Tally, entry: LogEntry, options: IncidentOptions): void {
   }
   if (window === undefined) return;
   const key = `${kind}-${window.opened}`;
-  const touched = tally.touched.get(key) ?? { key, window, samples: [], top: entry.severity };
+  const touched = tally.touched.get(key) ?? {
+    kind,
+    key,
+    window,
+    samples: [],
+    top: entry.severity,
+    newest: entry,
+  };
   if (touched.samples.length < sampleLimit) touched.samples.push(entry);
   if (!atLeast(touched.top, entry.severity)) touched.top = entry.severity;
+  if (Date.parse(entry.timestamp) >= Date.parse(touched.newest.timestamp)) touched.newest = entry;
   tally.touched.set(key, touched);
 }
 
 /**
- * Builds the feed item of one incident: its kind and opening time as id, its last sighting as version, and every log text untrusted and fenced.
+ * Builds the feed item of one incident: its kind and opening time as id, its kind as fingerprint, its last sighting as version and as when it was seen, the environment and build commit of its newest line when that line names them, and every log text untrusted and fenced.
  * @param touched The incident.
  * @param gaps What the sweep skipped, named in the body.
  * @param options The feeder options.
@@ -179,6 +189,7 @@ function itemOf(touched: Touched, gaps: readonly Gap[], options: IncidentOptions
   const service = first?.service ?? 'unknown';
   const iso = (seconds: number): string => new Date(seconds * 1000).toISOString();
   const { opened, last, count } = touched.window;
+  const { environment, commit } = touched.newest;
   const lines = [
     `Log incident from ${options.source}, service ${service}, severity ${touched.top}.`,
     `Seen ${count} times from ${iso(opened)} to ${iso(last)}.`,
@@ -197,6 +208,10 @@ function itemOf(touched: Touched, gaps: readonly Gap[], options: IncidentOptions
     labels: ['incident', touched.top],
     url: options.link ?? '',
     state: 'open',
+    fingerprint: touched.kind,
+    seenAt: iso(last),
+    ...(environment === undefined ? {} : { environment }),
+    ...(commit === undefined ? {} : { seenCommit: commit }),
   };
 }
 

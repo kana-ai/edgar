@@ -32,6 +32,7 @@ aikido({
 - `defaultProject`: the project a finding falls back to when no label or text routes it. Defaults to none.
 - `minSeverity`: the least severity raised, `low`, `medium`, `high` or `critical`. Defaults to `low`, every finding.
 - `maxPerPoll`: the most new groups raised in one poll, 1 to 500, worst first. Defaults to no cap.
+- `placelessTypes`: the issue types raised when a group names no repository, image or cloud, at most 20. Defaults to `ai_pentest`, since a pentest names the application it tested. Any other group without a place, such as an account setting, has no code to change and is left out.
 
 ## Variables
 
@@ -61,6 +62,7 @@ From the public API reference at apidocs.aikido.dev:
 - Every place is vendor text. It is fenced as untrusted data before an agent sees it.
 - Each item is labelled `svc:<project>` for every place, mapped through `locations` or else by its last path segment, and `default:<project>` when `defaultProject` is set. The engine routes a shared mount's items by these labels.
 - Issues below `minSeverity` are left out before grouping, so a group that falls below the floor is archived like a closed one.
+- A group none of whose issues names a repository, image or cloud is left out unless its type is in `placelessTypes`, so it starts no run and is archived if an earlier poll raised it.
 - With `maxPerPoll`, every group the last poll raised is kept up to date, and new groups are raised worst first up to the cap. The rest are raised by later polls.
 
 ## Limits

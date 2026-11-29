@@ -182,6 +182,7 @@ A card stays with the project that first ran it, even when a later edit names an
 [project]
 name = "api"
 description = "The public API."
+protected = ["certs/**", "include/generated.h"]
 
 [[repositories]]
 url = "https://github.com/acme/api"
@@ -206,10 +207,13 @@ run = "bun test"
 
 ### [project]
 
-| Key           | Type                         | Default  | Meaning                                                       |
-| ------------- | ---------------------------- | -------- | ------------------------------------------------------------- |
-| `name`        | text                         | required | Must equal the folder name. Same rules as the workspace name. |
-| `description` | text, at most 500 characters | none     | A short description.                                          |
+| Key           | Type                           | Default  | Meaning                                                                                   |
+| ------------- | ------------------------------ | -------- | ----------------------------------------------------------------------------------------- |
+| `name`        | text                           | required | Must equal the folder name. Same rules as the workspace name.                             |
+| `description` | text, at most 500 characters   | none     | A short description.                                                                      |
+| `protected`   | list of path globs, at most 50 | `[]`     | Paths agents never edit, such as `certs/**` or `include/generated.h`. See the note below. |
+
+Each `protected` glob is a path relative to the repository root, 1 to 200 characters, matched as `Bun.Glob` reads it: `certs/**` covers the folder, `*.pem` covers only files at the root. An absolute path or a `..` segment is refused. An agent session refuses an edit of a protected path, a shell redirect into one, and a `cp`, `mv`, `rm`, `tee`, `touch`, `sed` or other file-writing command that names one; the agent is told the path is protected. Before a `card.to-pr` run opens its pull request, a change that still touches a protected path waits for a person with a question that names the paths (`error_protected_path`): `ship` opens the pull request as it is, `stop` ends the run. A protected path the question did not show, such as one changed after it, is refused at the push with `error_protected_path`, which names only those paths. A `card.revise` push that touches a protected path is refused with `error_protected_path` and pushes nothing. A project without `protected` works as before.
 
 ### [[repositories]]
 
@@ -335,11 +339,13 @@ wait_days = 14
 
 The fix counts as running once every fleet of the environment runs a build that holds the commit the merge put on the base branch. The forge compares the two commits. Each answer is asked once and kept, since it never changes. A service the extension does not know, or one with nothing deployed, is not running. When the extension cannot tell, EDGAR asks again on the next pass, every minute. Once the fix runs, the card gets one comment: the fix runs in that environment, and since when. A feeder that sets `statuses` also moves the card to `done` then. After `wait_days` without that, the card gets a comment that asks the team to check the deploy. Either way the run ends succeeded, since the merge happened. A mount with no releases capability stops `edgard` from starting (`error_releases_unmounted`). A merge whose forge names no merge commit ends the run at once, as before.
 
-A feeder item can be a sighting: an incident or report seen again, with when it was seen (`seenAt`), on which build (`seenCommit`) and in which environment. When the card's last run succeeded after this wait, EDGAR first asks whether the fix held. It takes the build from `seenCommit`, or else asks the releases extension what runs in that environment, which counts only when every fleet was deployed before `seenAt`, and the forge compares that build with the fix:
+A feeder item can be a sighting: an incident or report seen again, with when it was seen (`seenAt`), on which build (`seenCommit`), in which environment, and what stays the same across its sightings (`fingerprint`, 1 to 200 bytes). When the card's last run succeeded after this wait, EDGAR first asks whether the fix held. It takes the build from `seenCommit`, or else asks the releases extension what runs in that environment, which counts only when every fleet was deployed before `seenAt`, and the forge compares that build with the fix:
 
-- The build does not hold the fix yet: the fixed card gets a comment, at most one a day, and no run starts.
+- The build does not hold the fix yet: the fixed card gets a comment, at most one a day, and no run starts. When the fixed run's card writes back nowhere, as with `tracker = "none"`, `edgard` logs the warning `sightings told to no card` with the item, the fixed run and the reason instead.
 - EDGAR cannot tell which build it was, for example because the extension did not answer or the environment was deployed again since: the fixed card gets a comment that says why, at most one a day, and no run starts.
 - The build holds the fix: the fix did not hold. A new run starts with the trigger key `<mount>:<upstream id>:recurrence:<n>`, its input names the earlier run in `recurrenceOf`, and triage is told the earlier fix did not hold.
+
+An item with a `fingerprint` is matched by it instead of by its upstream id: the card's last run is the newest run of the project, or of the mount when several projects share it, whose item had the same fingerprint and came from the same mount. A log incident that comes back after its quiet window gets a new upstream id, so this is how its fix is found. The log feeders (`docker`, `google-cloud-logging` and `edgar-self`) set `fingerprint` to the incident's kind and `seenAt` to when that kind was last seen, and leave `seenCommit` and `environment` unset, so EDGAR asks the releases extension what ran then. The recurrence's `<n>` is counted over the runs of that fingerprint. Runs started before fingerprints existed carry none, so they are not matched this way. With or without a fingerprint, the retries of those runs count too, so a fix that a retry made is found.
 
 A page whose sightings need more than 20 new questions to the extension and the forge waits: its cursor does not move, and the next poll asks again with the answers it already has. A project without `[releases]` treats a sighting as any new version of its card.
 
@@ -396,6 +402,7 @@ name: reviewer
 description: Reviews a change against the card and the checks.
 runtime: claude-code
 model: sonnet
+fallback_model: haiku
 effort: high
 tools:
   - fs.read
@@ -418,12 +425,15 @@ Read the diff and the card. List each finding with the file and the line.
 | `description`    | required | 1 to 300 characters.                                                                                                                                                                                                                                                                                            |
 | `runtime`        | required | `claude-code`, `claude-sdk`, `codex` or `edgar`.                                                                                                                                                                                                                                                                |
 | `model`          | required | A model alias.                                                                                                                                                                                                                                                                                                  |
+| `fallback_model` | none     | A second model alias on the same runtime, tried once when the model fails the start or first turn of a session. See below.                                                                                                                                                                                      |
 | `effort`         | none     | How hard the model reasons: `low`, `medium`, `high`, `xhigh` or `max`. Unset keeps the runtime's own default. `claude-code` passes it as `--effort`, `claude-sdk` as the SDK's `effort` option, and `codex` as `model_reasoning_effort`, which takes the same five levels. The `edgar` runtime does not use it. |
 | `tools`          | `[]`     | At most 32 tools the agent holds: `fs.read`, `fs.search`, `fs.edit`, `shell`, `shell.readonly`, `shell.scratch`, `memory.recall`, `memory.capture`. It holds none unless it names them.                                                                                                                         |
 | `skills`         | `[]`     | At most 32 skill names, counting the `[agents] skills` of `edgar.toml`. A name comes from the workspace's `skills/` or from EDGAR's own skills.                                                                                                                                                                 |
 | `memory`         | required | A map with the two keys below. Write `memory: {}` to take both defaults.                                                                                                                                                                                                                                        |
 | `memory.project` | `recall` | `none`, `recall` or `recall+capture`.                                                                                                                                                                                                                                                                           |
 | `memory.agent`   | `none`   | `none`, `recall` or `recall+capture`.                                                                                                                                                                                                                                                                           |
+
+When a session fails to start, or its first turn fails before the model wrote anything, because the model is overloaded, limits requests or refuses the sign-in (`error_runtime_overloaded`, `error_runtime_rate_limited` or `error_runtime_unauthenticated`), the step plays that turn once more on `fallback_model`, in a new session. Any other failure, and a resumed session, never falls back. When the fallback fails too, the step reports the first failure and names both models. Each agent step's output records the model that answered as `model`, and whether it was the fallback as `fallback`.
 
 The instructions after the front matter hold at most 32 KB. The front matter must be plain YAML: a fence such as `---js` is refused.
 

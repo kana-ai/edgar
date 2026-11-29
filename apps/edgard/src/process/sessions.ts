@@ -95,7 +95,7 @@ const SeenInput = z.object({ item: z.object({ seenCommit: z.string().regex(/^[0-
  * Finds the repository a run works on: the first repository of its project in the workspace, with the project's name, and the commit the run's item was seen on when it names one.
  * @param database The worker's database.
  * @param projects The workspace's projects.
- * @returns A lookup by run, refusing a run whose project the workspace no longer has.
+ * @returns A lookup by run, with the project's protected globs when it lists some, refusing a run whose project the workspace no longer has.
  */
 export function repositoryOf(
   database: Database,
@@ -107,6 +107,7 @@ export function repositoryOf(
       readonly base?: string;
       readonly project: string;
       readonly seenCommit?: string;
+      readonly protected?: readonly string[];
     },
     Problem
   >
@@ -129,9 +130,11 @@ export function repositoryOf(
       return err(problem(errors, 'error_run_not_found', { run: runId }));
     const repository = { name: repositoryNameOf(first.url), url: first.url };
     const seen = SeenInput.safeParse(found.value?.input).data?.item.seenCommit;
+    const globs = project.file.project.protected;
     return ok({
       repository,
       project: project.file.project.name,
+      ...(globs.length === 0 ? {} : { protected: globs }),
       ...(first.branch === undefined ? {} : { base: first.branch }),
       ...(seen === undefined ? {} : { seenCommit: seen }),
     });

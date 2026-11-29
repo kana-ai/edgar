@@ -44,6 +44,44 @@ const earlierRefusal =
 const earlierLimit = 600;
 
 /**
+ * Fences what people wrote on the card besides its body, for triage and the plan: each of its newest comments, and its attachment and linked-card links.
+ * @param state Any state with the card's run input.
+ * @returns The note and the fenced comments and links, or nothing when the card has neither.
+ */
+function discussion(state: Pick<z.infer<typeof Seen>, 'input'>): string[] {
+  const { comments = [], links = [] } = state.input.item;
+  return [
+    ...(comments.length === 0
+      ? []
+      : [
+          `The card's ${comments.length} newest comments, newest first:`,
+          ...comments.map((text) => fence(untrusted(text), 'a comment on the card')),
+        ]),
+    ...(links.length === 0
+      ? []
+      : [
+          "The card's attachments and linked cards, as links; nothing was downloaded:",
+          fence(untrusted(links.join('\n')), "the card's links"),
+        ]),
+  ];
+}
+
+/**
+ * Fences the project's other open cards Edgar has runs for, so a duplicate of one is spotted.
+ * @param state Any state with the other cards.
+ * @param ask What the step does with a card that duplicates one of them.
+ * @returns The note and the fenced cards, or nothing when there are none.
+ */
+function otherCards(state: Pick<z.infer<typeof Seen>, 'others'>, ask: string): string[] {
+  if (state.others.length === 0) return [];
+  const lines = state.others.map((other) => `- ${other.title} (${other.url})`);
+  return [
+    `Other open cards of this project that Edgar already has runs for (${state.others.length}). ${ask}`,
+    fence(untrusted(lines.join('\n')), 'the other open cards', { maxBytes: 32_768 }),
+  ];
+}
+
+/**
  * Fences triage's reason, cut short, and the plan for a prompt, since both are model text read from the card.
  * @param state A planned state.
  * @returns The fenced reason and plan.
@@ -151,6 +189,11 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
     voice,
     'Reply with one JSON object: {"decision": "work" | "nothing" | "person", "reason": string, "facts": []}. A reply that cannot be read counts as "work".',
     card(state),
+    ...discussion(state),
+    ...otherCards(
+      state,
+      'When this card asks for the same change as one of them, decide "nothing" and name that card and its link in the reason.',
+    ),
   ].join('\n\n');
 }
 
@@ -178,6 +221,11 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
     voice,
     'Reply with one JSON object: {"title": string, "type": "bug-fix" | "improvement" | "security-fix" | "performance-fix", "paths": [repository paths], "tests": [tests to add], "risk": "low" | "medium" | "high", "riskReason": string, "summary": string, "breaking": boolean, "migration"?: string}. If the card should get no code change after all, reply {"decline": string} with the reason instead.',
     card(state),
+    ...discussion(state),
+    ...otherCards(
+      state,
+      'Plan only what this card needs beyond them, and decline when one of them already makes the change.',
+    ),
   ].join('\n\n');
 }
 
@@ -232,7 +280,7 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
     planned(state),
     fence(untrusted(findings.join('\n') || 'No findings.'), 'the reviewer'),
     ...history(state.rounds),
-    'Reply with one JSON object: {"upheld": [ids], "dropped": [{"id": string, "reason": string}]}.',
+    'Reply with one JSON object: {"upheld": [ids], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, "summary": string}]}. Name every finding above in upheld or dropped. Put in "own" each blocking problem you found yourself and reproduced, or leave it [].',
     card(state),
   ].join('\n\n');
 }

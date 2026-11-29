@@ -34,6 +34,7 @@ The extension talks HTTP to the Docker Engine API over a Unix socket. It only li
 
 - One read covers at most 20 containers. It splits its byte and line budget evenly, so one loud container cannot hide the others. A container that went away is recorded as a gap, not a failure.
 - The feeder groups lines by their message template, per service. Lines of one kind stay one incident while they keep coming within 60 minutes. Each incident is one work item, and its log text is untrusted and fenced.
+- Each log line also carries the commit of its container's image, from the standard image label `org.opencontainers.image.revision`, when that label is a full 40-character commit id in lowercase hex. Docker names no environment, so lines carry none. Anything else is left out, never guessed. Each incident item carries the commit of its newest line as `seenCommit`, so EDGAR can tell whether a fix reached the build that wrote it.
 
 ## Let incidents open pull requests
 

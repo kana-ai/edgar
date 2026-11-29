@@ -20,6 +20,7 @@ import {
   outcomeUnknownText,
   type AgentPort,
   type AgentRequest,
+  type Answered,
 } from '../../src/steps/agent';
 import { shutdownReason } from '../../src/machine/decide';
 import { defineAgentStep } from '../../src/steps/define';
@@ -53,7 +54,7 @@ const agentStep = defineAgentStep({
   agent: 'builder',
   retry: defaultRetryPolicy,
   input: z.unknown(),
-  output: z.strictObject({ text: z.string() }),
+  output: z.strictObject({ text: z.string(), model: z.string(), fallback: z.boolean() }),
   task: () => ({ prompt: 'Fix the bug.' }),
 });
 
@@ -83,9 +84,13 @@ interface Seen {
 /**
  * Builds the fake runtime port: each open plays the script and records the request, the message and the disposal.
  * @param script The turn.
+ * @param answered The model the session says answered.
  * @returns The port and what it saw.
  */
-function fakePort(script: Script): { readonly port: AgentPort; readonly seen: Seen } {
+function fakePort(
+  script: Script,
+  answered: Answered = { model: usage.model, fallback: false },
+): { readonly port: AgentPort; readonly seen: Seen } {
   const seen: Seen = { requests: [], messages: [], disposed: 0 };
   const port: AgentPort = {
     open: (request) => {
@@ -99,6 +104,7 @@ function fakePort(script: Script): { readonly port: AgentPort; readonly seen: Se
           definitionSha256: '1'.repeat(64),
           runFolder,
           redact: redactor([]),
+          answered: () => answered,
           handle: {
             id: request.sessionId,
             turn: (input, signal) => {
@@ -269,6 +275,21 @@ async function answer(
 }
 
 describe('the agent step', () => {
+  test("records the model that answered, and that it was the agent's fallback", async () => {
+    const fence = await runningRun(database);
+    const step = await stepOf(fence);
+    const { port } = fakePort(scripted([{ type: 'model.text', text: 'Reviewed.' }]), {
+      model: 'claude-haiku-5-5',
+      fallback: true,
+    });
+    expect(await execute(fence, step, port)).toEqual({ step: 'succeeded', run: 'running' });
+    expect((await state(fence, step)).step.output).toEqual({
+      text: 'Reviewed.',
+      model: 'claude-haiku-5-5',
+      fallback: true,
+    });
+  });
+
   test('checks the budget first, caps the session at what remains, records usage as it arrives, and succeeds with the reply', async () => {
     const fence = await runningRun(database);
     const step = await stepOf(fence);
@@ -295,7 +316,7 @@ describe('the agent step', () => {
     ]).toEqual([600_000, [404_750], 404_750, 1]);
     expect(after.step).toMatchObject({
       status: 'succeeded',
-      output: { text: 'Looking.Done.' },
+      output: { text: 'Looking.Done.', model: 'claude-sonnet-5-5', fallback: false },
       attempt: 1,
     });
     expect(after.sessions).toMatchObject([

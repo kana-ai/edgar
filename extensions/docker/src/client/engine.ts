@@ -27,16 +27,21 @@ export interface EngineAnswer {
   readonly cut: boolean;
 }
 
-/** A running container as Docker lists it, by id, name and compose service. */
+/** A running container as Docker lists it, by id, name and compose service, and the full commit id its image names, if any. */
 export interface Container {
   readonly id: string;
   readonly name: string;
   readonly service: string;
+  readonly commit?: string;
 }
 
 const timeoutMilliseconds = 15_000;
 
 const listBytes = 4_194_304;
+
+const revisionLabel = 'org.opencontainers.image.revision';
+
+const fullCommit = /^[0-9a-f]{40}$/;
 
 const Listed = z
   .array(
@@ -130,7 +135,13 @@ export async function listContainers(
       .map((listed) => {
         const name = (listed.Names[0] ?? listed.Id).replace(/^\//, '');
         const service = listed.Labels?.['com.docker.compose.service'] ?? name;
-        return { id: listed.Id.slice(0, 12), name, service };
+        const commit = listed.Labels?.[revisionLabel];
+        return {
+          id: listed.Id.slice(0, 12),
+          name,
+          service,
+          ...(commit !== undefined && fullCommit.test(commit) ? { commit } : {}),
+        };
       })
       .filter((container) => wanted === undefined || wanted.has(container.name))
       .toSorted((left, right) => left.name.localeCompare(right.name)),

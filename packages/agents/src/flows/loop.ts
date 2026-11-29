@@ -1,5 +1,4 @@
 import {
-  fromThrowing,
   ok,
   operationId,
   problem,
@@ -22,14 +21,15 @@ import {
   pullLink,
   questionComment,
   questionNotice,
+  recommended,
   refusedQuestion,
   stoppedText,
   uncheckedQuestion,
   type NoticeItem,
 } from './messages';
 import type { AskedQuestion, CardPorts, QuestionOption } from './ports';
-import { forgeOf } from './push';
-import { nextRound, parkQuestion, reviewLimits } from './review';
+import { forgeOf, touchedProtected } from './push';
+import { nextRound, parkQuestion, parkRecommendation, reviewLimits } from './review';
 import {
   AskOption,
   Asking,
@@ -196,6 +196,7 @@ export async function checked(
     refusal.message,
     outputs,
     repeated ? undefined : next.failures.length,
+    answerLabels[repeated ? 'stop' : 'one_more_round'],
   );
   const options = optionsOf(RetryOption.options);
   return ok(await ask(ports, context, next, { waitStep: 'blocked', prompt, options }));
@@ -219,7 +220,11 @@ export async function decided(
   const next = nextRound(state.rounds, limits, state.plan.paths);
   if (next.continue) return ok(state);
   if (next.stop.kind === 'clean') return ok(new Jump('vet', state));
-  const prompt = parkQuestion(next.stop, state.rounds.at(-1)?.upheld ?? []).question;
+  const advice = answerLabels[parkRecommendation(next.stop, state.rounds)];
+  const prompt = recommended(
+    parkQuestion(next.stop, state.rounds.at(-1)?.upheld ?? []).question,
+    advice,
+  );
   const options = optionsOf(ParkOption.options);
   return ok(
     new Jump('park', await ask(ports, context, state, { waitStep: 'park', prompt, options })),
@@ -332,7 +337,7 @@ export async function unblocked(
 }
 
 /**
- * Reads the verifier's reply: ship goes on to the branch with what no check proved; hold owes one plain question and parks on a person before any branch.
+ * Reads the verifier's reply: ship goes on to the branch with what no check proved; hold, or a change to a protected path, owes one plain question and parks on a person before any branch.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
  * @param reply The verifier's reply.
@@ -356,8 +361,13 @@ export async function vetted(
   if (read.value instanceof Jump) return ok(read.value);
   const { value: vetting, state } = read.value;
   const next = { ...state, vetting };
-  if (vetting.verdict === 'ship') return ok(new Jump('branch', next));
-  const prompt = holdQuestion(vetting.riskReason);
+  const touched = touchedProtected(next);
+  if (vetting.verdict === 'ship' && touched.length === 0) return ok(new Jump('branch', next));
+  const reason =
+    touched.length === 0
+      ? vetting.riskReason
+      : problem(errors, 'error_protected_path', { paths: touched.join(', ') }).message;
+  const prompt = holdQuestion(reason);
   const options = optionsOf(HoldOption.options);
   return ok(await ask(ports, context, next, { waitStep: 'hold', prompt, options }));
 }
@@ -405,10 +415,7 @@ export async function confirmed(
   reply: Reply,
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Confirmed>, CallFailure>> {
-  const json = fromThrowing(
-    (): unknown => JSON.parse(reply.text),
-    () => undefined,
-  );
+  const json = replyJson(reply.text);
   const verdict = parseTriage(json.ok ? json.value : undefined);
   const commits = verdict.facts.flatMap((fact) => (fact.kind === 'commit' ? [fact] : []));
   if (verdict.decision !== 'nothing' || commits.length === 0)

@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import { err, ok, type Result } from '../result/value';
 import { normalised } from './inside';
 
@@ -25,4 +26,27 @@ export function recordedPaths(
   });
   if (refused.length > 0) return err(refused);
   return ok(kept.filter((path) => path !== undefined));
+}
+
+/**
+ * Lists the paths a project's protected globs match, so a change to one waits for a person.
+ * @param root The checkout's folder.
+ * @param globs The protected globs, relative to the checkout, as `Bun.Glob` reads them.
+ * @param paths The paths, relative to the checkout or absolute inside it.
+ * @returns Each matched path relative to the checkout, in order; a path outside the checkout matches nothing.
+ */
+export function protectedPaths(
+  root: string,
+  globs: readonly string[],
+  paths: readonly string[],
+): readonly string[] {
+  if (globs.length === 0) return [];
+  const matchers = globs.map((glob) => new Bun.Glob(glob));
+  const base = posix.resolve('/', root);
+  return paths.flatMap((path) => {
+    const relative = normalised(base, posix.isAbsolute(path) ? posix.relative(base, path) : path);
+    return relative !== undefined && matchers.some((matcher) => matcher.match(relative))
+      ? [relative]
+      : [];
+  });
 }

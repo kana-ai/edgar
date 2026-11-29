@@ -370,7 +370,7 @@ export async function syncProjectFeeds(
 }
 
 /**
- * Polls feeds until the signal aborts: a tick that read a feed is followed at once by the next, and the loop sleeps when no feed was due or a tick failed; items of a shared mount that routed nowhere or by a label conflict get their own warning.
+ * Polls feeds until the signal aborts: a tick that read a feed is followed at once by the next, and the loop sleeps when no feed was due or a tick failed; items of a shared mount that routed nowhere or by a label conflict, and sightings that started no run while their fixed run writes back nowhere, get their own warnings.
  * @param tick One poll tick.
  * @param signal Stops the loop.
  * @param logger Where ticks and failures are logged.
@@ -387,10 +387,12 @@ export async function pollLoop(
     const polled = await tick();
     if (!polled.ok) logger.log('warn', 'feed poll failed', { code: polled.error.code });
     if (polled.ok && polled.value !== undefined) {
-      const { routing, ...tally } = polled.value;
+      const { routing, untold, ...tally } = polled.value;
       logger.log('info', 'feed polled', { ...tally });
       if (routing !== undefined)
         logger.log('warn', 'items not routed by name', { feed: tally.feed, items: routing });
+      if (untold !== undefined)
+        logger.log('warn', 'sightings told to no card', { feed: tally.feed, sightings: untold });
     }
     if (!polled.ok || polled.value === undefined)
       await fromPromise(
