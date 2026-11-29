@@ -122,13 +122,18 @@ async function listen(
 /**
  * Starts the engine of this process.
  * @param context The role context.
+ * @param processes The worker processes the deployment runs, which its started notice names.
  * @returns The engine, or its start failure.
  */
-async function work(context: RoleContext): Promise<Result<DaemonEngine, StartFailure>> {
+async function work(
+  context: RoleContext,
+  processes: number,
+): Promise<Result<DaemonEngine, StartFailure>> {
   const { workspace, environment, configuration, logger, fatal } = context;
   const engine = await startDaemonEngine(workspace.workspace, environment, configuration.release, {
     logger,
     fatal,
+    processes,
     sessions: configuration.sessions,
     web: configuration.web,
   });
@@ -151,11 +156,11 @@ export async function startRole(
     case 'serve':
       return listen(context, undefined, workerCount(context));
     case 'work': {
-      const engine = await work(context);
+      const engine = await work(context, workerCount(context));
       return engine.ok ? ok({ url: undefined, stop: engine.value.stop }) : engine;
     }
     case 'all': {
-      const engine = await work(context);
+      const engine = await work(context, 1);
       return engine.ok ? listen(context, engine.value, 1) : engine;
     }
     default:

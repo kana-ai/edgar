@@ -19,6 +19,10 @@ describe('email extension', () => {
       options.safeParse({ to: Array.from({ length: 21 }, () => 'a@example.com') }).success,
     ).toBe(false);
     expect(options.safeParse({ to: ['team@example.com'], on: ['shouted'] }).success).toBe(false);
+    expect(options.safeParse({ to: ['team@example.com'], on: ['health'] })).toMatchObject({
+      success: true,
+      data: { on: ['health'] },
+    });
     expect(options.safeParse({ to: ['team@example.com'], channel: 'x' }).success).toBe(false);
   });
 

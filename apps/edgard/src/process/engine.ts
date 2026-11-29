@@ -15,6 +15,7 @@ import {
   type ExtensionMount,
   type CallFailure,
   type Feeder,
+  type HealthState,
   type Notifier,
   type Problem,
   type Problems,
@@ -38,6 +39,7 @@ import {
   builtInWorkflows,
   deliverNotice,
   deliverSilence,
+  enqueueHealth,
   extraNotifierSubscriber,
   keepDecision,
   failureLog,
@@ -89,10 +91,11 @@ type LoadMounts = (
   environment: Environment,
 ) => Promise<Result<readonly ExtensionMount[], Problems>>;
 
-/** Where the engine logs, where a bug in a timer goes, how mounts load (tests replace it), and where agent sessions live, when this worker runs them. */
+/** Where the engine logs, where a bug in a timer goes, how mounts load (tests replace it), where agent sessions live, when this worker runs them, and how many worker processes the deployment runs. */
 export interface EngineContext {
   readonly logger: Logger;
   readonly fatal: (thrown: unknown) => void;
+  readonly processes?: number;
   readonly load?: LoadMounts;
   readonly sessions?: SessionSettings | undefined;
   readonly web?: string | undefined;
@@ -228,6 +231,38 @@ export async function beat(
       worker: engine.workerId,
       code: stamped.error.code,
     });
+}
+
+/**
+ * Queues one notice about a worker of this release starting or stopping; the release in its dedupe key keeps it once however many workers do the same, and a failure is only logged, since the worker goes on either way.
+ * @param database The worker's database.
+ * @param health The state, the release and the plain sentences people read.
+ * @param logger Where a failure is logged.
+ * @returns Once queued or logged.
+ */
+async function announce(
+  database: Database,
+  health: { readonly state: HealthState; readonly release: string; readonly summary: string },
+  logger: Logger,
+): Promise<void> {
+  const { state, release, summary } = health;
+  const dedupeKey = `health:${state}:${release}`;
+  const queued = await transaction(database, async (open) =>
+    ok(await enqueueHealth(open, { runId: null, dedupeKey, state, summary })),
+  );
+  if (!queued.ok)
+    logger.log('warn', 'health notice not queued', { state, code: queued.error.code });
+}
+
+/**
+ * Says how many worker processes a release runs on.
+ * @param release The release.
+ * @param processes The worker processes of the deployment.
+ * @returns The sentences of the started notice.
+ */
+function startedText(release: string, processes: number): string {
+  const counted = processes === 1 ? '1 worker process' : `${processes} worker processes`;
+  return `EDGAR ${release} started. This deployment runs ${counted}.`;
 }
 
 /**
@@ -389,6 +424,8 @@ async function run(
   });
   if (!engine.ok) return err([engine.error]);
   logger.log('info', 'engine started', { worker: engine.value.workerId, release, slots });
+  const summary = startedText(release, context.processes ?? 1);
+  await announce(database, { state: 'started', release, summary }, logger);
   const feeds = { ...pollBounds, feeders: sources.feeders, workflows, release, signal };
   const held = new Map<string, boolean>();
   const fixes = { releases: sources.releases, forges: sources.forges, held };
@@ -407,6 +444,8 @@ async function run(
     check: () => engineCheck(engine.value),
     stop: async () => {
       clearInterval(heartbeat);
+      const stopping = `A worker of EDGAR ${release} is stopping, as it does for a deploy or a restart.`;
+      await announce(database, { state: 'stopped', release, summary: stopping }, logger);
       controller.abort();
       await Promise.all([engine.value.stopped, polling, watching, deploying, hearing, sweeping]);
     },

@@ -10,6 +10,7 @@ const fresh = {
   outbox: now,
   owed: now,
   retention: now,
+  daily: now,
 };
 
 describe('laggingPasses', () => {

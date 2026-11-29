@@ -17,7 +17,7 @@ import { askBlocks, askText } from '../format/ask';
 import { footer } from '../format/markup';
 import { declinedText, questionText, updateText } from '../format/question';
 import type { Accounts, SlackAccess } from './people';
-import { channelPattern, placeOf, threadOf, type Channels } from './thread';
+import { channelPattern, placeOf, threadOf, type Channels, type SlackNotice } from './thread';
 
 /** What posting needs: the token, the fetcher and the mount's channels. */
 export interface SlackContext extends SlackAccess {
@@ -44,7 +44,7 @@ const Posted = z.object({
  * @returns The text, or `error_slack_nobody_to_ask`.
  */
 async function textOf(
-  notice: Notice,
+  notice: SlackNotice,
   people: Accounts,
   signal: AbortSignal,
 ): Promise<Result<string, ProviderError>> {
@@ -90,12 +90,12 @@ function shownPulls(notice: Notice): readonly NoticePull[] {
 }
 
 /**
- * Posts a notice once, unfurling nothing and carrying its operation id in the message metadata.
+ * Posts a notice once, unfurling nothing and carrying its operation id in the message metadata; a notice about EDGAR's own health is never posted and answers as if it were, so a retry never posts it either.
  * @param context The token, the fetcher and the channels.
  * @param people The mount's accounts.
  * @param delivery The notice and its operation id.
  * @param signal Cancels the post.
- * @returns The thread its updates go under: the new message's, or the question's for an update.
+ * @returns The thread its updates go under: the new message's, the question's for an update, or the operation id for a health notice.
  */
 export async function post(
   context: SlackContext,
@@ -103,6 +103,7 @@ export async function post(
   delivery: NoticeDelivery,
   signal: AbortSignal,
 ): Promise<Result<{ readonly thread: string }, ProviderError>> {
+  if (delivery.notice.kind === 'health') return ok({ thread: delivery.operationId });
   const place = placeOf(delivery.notice, context.options, operation);
   if (!place.ok) return place;
   const written = await textOf(delivery.notice, people, signal);

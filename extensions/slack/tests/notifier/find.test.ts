@@ -76,6 +76,13 @@ const own = { user: 'U0BOT00001', bot: 'B0BOT00001' };
 const other = { user: 'U0OTHER001', bot: 'B0OTHER001' };
 
 describe('find', () => {
+  test('finds a health notice at once under its operation id, reading nothing from Slack', async () => {
+    const health: Notice = { kind: 'health', state: 'daily', summary: 'In the last 24 hours.' };
+    const { result, sent } = await find(health, []);
+    expect(result).toEqual({ ok: true, value: { thread: 'op-1' } });
+    expect(sent).toEqual([]);
+  });
+
   test('finds its own post carrying the operation, reading history with all metadata', async () => {
     const messages = [
       message('1795794472.000001', { ...other, op: 'op-1' }),

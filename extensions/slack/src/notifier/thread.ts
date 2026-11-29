@@ -13,6 +13,9 @@ export interface Channels {
   readonly questions?: string | undefined;
 }
 
+/** A notice Slack posts: every notice but EDGAR's own health, which goes by email only. */
+export type SlackNotice = Exclude<Notice, { readonly kind: 'health' }>;
+
 /** Where a notice goes: a channel, and the timestamp of the message it replies under for an update. */
 export interface Place {
   readonly channel: string;
@@ -26,7 +29,7 @@ const optionOf = {
   declined: 'questions',
   question_update: 'questions',
   ask: 'questions',
-} as const satisfies Record<Notice['kind'], keyof Channels>;
+} as const satisfies Record<SlackNotice['kind'], keyof Channels>;
 
 /**
  * Writes the thread a post returns: its channel and its timestamp.
@@ -46,7 +49,7 @@ export function threadOf(channel: string, ts: string): string {
  * @returns The place, or why nothing can be sent.
  */
 export function placeOf(
-  notice: Notice,
+  notice: SlackNotice,
   channels: Channels,
   operation: string,
 ): Result<Place, ProviderError> {
