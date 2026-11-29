@@ -319,6 +319,7 @@ describe('[limits] in a workspace file', () => {
           triage_concurrency: 3,
           review_passes: 3,
           large_diff_lines: 200,
+          min_free_disk_gb: 2,
         },
       },
     });
@@ -346,6 +347,7 @@ describe('[limits] in a workspace file', () => {
       triage_concurrency: 3,
       review_passes: 3,
       large_diff_lines: 200,
+      min_free_disk_gb: 2,
     });
   });
 
@@ -364,6 +366,8 @@ describe('[limits] in a workspace file', () => {
     ['a chat answer cap over the ceiling', 'chat_answer_usd = 1001', 'error_invalid_value'],
     ['a negative large_diff_lines', 'large_diff_lines = -1', 'error_invalid_value'],
     ['a large_diff_lines over the ceiling', 'large_diff_lines = 100001', 'error_invalid_value'],
+    ['a negative disk floor', 'min_free_disk_gb = -1', 'error_invalid_value'],
+    ['a disk floor over the ceiling', 'min_free_disk_gb = 10001', 'error_invalid_value'],
   ])('refuse %s with a fix', (_case, line, code) => {
     const parsed = parseTomlFile('edgar.toml', `${workspace}[limits]\n${line}\n`, WorkspaceFile);
     expect(parsed).toMatchObject({ ok: false, error: [{ code }] });
