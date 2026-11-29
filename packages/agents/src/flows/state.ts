@@ -25,6 +25,9 @@ const CardItem = z.strictObject({
   key: z.string().min(1).max(100).exactOptional(),
   version: z.string(),
   authorId: z.string(),
+  requestedBy: z
+    .strictObject({ name: z.string().min(1).max(200), email: z.string().max(320).exactOptional() })
+    .exactOptional(),
   title: z.string(),
   body: z.string(),
   labels: z.array(z.string()),

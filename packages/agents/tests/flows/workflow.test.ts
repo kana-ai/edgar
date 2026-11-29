@@ -242,6 +242,15 @@ describe('cardToPr', () => {
     expect(state.drafts[0]?.base).toBe('main');
   });
 
+  test('names whose request the card is on the ready notice', async () => {
+    const state = world();
+    const requestedBy = { name: 'Ada Lovelace', email: 'ada@example.com' };
+    await drive(flow(state), state, { ...team, item: { ...team.item, requestedBy } });
+    expect(state.notified).toMatchObject([
+      { key: 'pulls_ready', notice: { kind: 'pulls_ready', behalf: requestedBy } },
+    ]);
+  });
+
   test('tells the card when the pull request opens and when it is merged, and queues the ready notice', async () => {
     const state = world();
     await drive(flow(state), state, team);
