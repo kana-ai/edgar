@@ -2,8 +2,8 @@
 
 The `slack` extension lets EDGAR talk with people in Slack. It gives two capabilities:
 
-- a **notifier** that posts pull requests ready for review, reviews done, questions and approvals;
-- a **channel** that hears answers (a button, a reply in the thread, or a direct message) and asks for work (a mention or a direct message).
+- a **notifier** that posts pull requests ready for review, reviews done, questions, approvals and how a run ended;
+- a **channel** that hears answers (a button, a reply in the thread, or a direct message) and asks (a mention or a direct message), which EDGAR answers in the thread or files as work.
 
 It listens with Socket Mode, so EDGAR needs no public URL.
 
@@ -59,7 +59,7 @@ The extension may reach `slack.com` and any single name under it, such as `wss-p
 - An approval has **Approve** and **Deny** buttons, tied to one version of what is approved.
 - It tags the people who can act on a question.
 - Every message and thread reply ends with one line: `EDGAR`, each open pull request of the run that the message does not already list, and a link to the run's page. A question also lists the run's open pull requests under it, and links "answer in EDGAR's web app" to the run's page. The run's page is linked only when `edgard` has `EDGAR_WEB_URL` set ([Environment variables](../reference/environment.md#edgard)).
-- When a run that already posted fails, runs out of time or is parked by EDGAR, it says so once in that run's latest thread. A run that never posted opens no new thread.
+- When EDGAR ends a run because it failed, ran out of time, waited too long or was parked, it says so once: in that run's latest thread when the run posted before, or else in one new message in the `questions` channel with the card's key and title and the same sentence as the card comment.
 - When a member answers a question, from Slack, the web app or a comment on the card, the run's latest thread says "Answered by <name>. Picking it back up." once. An answer from someone who is not a member names nobody.
 - Text from someone outside `domains` is passed on as untrusted, and never starts a code change.
 - When Slack drops the connection, EDGAR connects again, waiting longer after each failure, from one second up to five minutes.
@@ -68,21 +68,24 @@ The extension may reach `slack.com` and any single name under it, such as `wss-p
 
 ## Ask EDGAR for work
 
-Mention EDGAR in a channel it is in, or send it a direct message, with what you want done:
+Mention EDGAR in a channel it is in, or send it a direct message, with a question or with what you want done:
 
 ```text
+@EDGAR Which runs failed today?
 @EDGAR In the playground, the health check should also report the uptime in seconds.
 ```
 
-EDGAR answers in the thread with "On it.", files a card with your words, assigned to itself, in the first team of the first tracker it reads cards from that can file cards (today Linear, in the first team of its `teams` option), and then answers "Filed ENG-12 and assigned it to myself - follow it there:" with the card's link. The card says who asked. That tracker's feeder takes the card on its next poll and starts its run, as for any card assigned to EDGAR. The card is keyed by the message, so a message Slack delivers twice files one card.
+EDGAR answers "On it." in the thread, then asks your message in its web app's Chat as you, in your Chat thread. A question is answered in the Slack thread from what EDGAR's records hold, as Chat answers it. When `edgard` has `EDGAR_WEB_URL` set, the answer ends with "Continue in EDGAR:" and a link to that Chat thread, where the question and its answer also show ([Environment variables](../reference/environment.md#edgard)). Reading your message is part of that answer, so its cost counts toward the answer's run, which `[limits] chat_answer_usd` caps when the workspace sets it.
 
-A mention inside a thread works the same way, in any thread, and EDGAR answers in that thread. Each mention files its own card, so two asks in one thread file two cards. EDGAR reads only the mention's words, not the thread's earlier messages, so write the whole ask in the mention. A mention under an open question is its answer instead.
+When your message asks for work rather than a question, EDGAR files a card with your words, assigned to itself, in the first team of the first tracker it reads cards from that can file cards (today Linear, in the first team of its `teams` option), and then answers "Filed ENG-12 and assigned it to myself - follow it there:" with the card's link. The card says who asked. That tracker's feeder takes the card on its next poll and starts its run, as for any card assigned to EDGAR. With no tracker that files cards, EDGAR says so instead.
 
-Only a colleague may ask: someone whose Slack address is at one of `domains`. Anyone else gets "Sorry - I only answer colleagues in this workspace." and nothing is filed.
+The message keys its answer and its card, so a message Slack delivers twice is answered once and files one card. The answer is posted from EDGAR's outbox in the same step that stores it, so a worker that restarts still posts it, and a post Slack refuses is tried again later. A filing the tracker cannot take for now, such as a dropped connection, is tried again the same way and files the same card; only a filing that is given up answers "I could not file that as a card". Every reply is posted as plain text, so words in EDGAR's records can never make it mention someone, notify a channel or show a link under other words. EDGAR reads the first 4,000 characters of a message.
 
-Every ask is filed as work today. A run's triage declines a card that asks for nothing to change, and says why on the card. Answering a question in the thread instead is not built yet.
+A mention inside a thread works the same way, in any thread, and EDGAR answers in that thread. Each mention is its own ask, so two asks in one thread get two answers. EDGAR reads only the mention's words, not the thread's earlier messages, so write the whole ask in the mention. A mention under an open question is its answer instead.
 
-Not done yet: answering a question in the thread, reading a thread's earlier messages with a mention in it, and editing an answered question in place.
+Only a colleague may ask: someone whose Slack address is at one of `domains`. Anyone else gets "Sorry - I only answer colleagues in this workspace." and nothing is asked. A colleague must also be an operator or admin of EDGAR, and must have signed in to the web app once; otherwise EDGAR says so in the thread.
+
+Not done yet: saying in the thread that an answer failed (the failure shows in Chat), reading a thread's earlier messages with a mention in it, and editing an answered question in place.
 
 ## When something fails
 

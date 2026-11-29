@@ -100,6 +100,11 @@ describe('mailOf', () => {
       'Update on a question',
       'Stopped: the run ran out of time.',
     ],
+    [
+      { kind: 'ended', card, text: 'I stopped: the run ran out of time.' },
+      'Stopped: ENG-1 - Fix the login',
+      'I stopped: the run ran out of time.',
+    ],
   ] satisfies readonly (readonly [Notice, string, string])[])(
     'writes %#: %p',
     (notice, subject, line) => {
