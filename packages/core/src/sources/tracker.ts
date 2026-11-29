@@ -70,9 +70,22 @@ export interface OwedWrite {
   readonly parentId?: string;
 }
 
-/** A card to file for a person: a key the same ask always gives, so filing it twice files one card, its title, and its text. */
-export interface CardRequest {
-  readonly key: string;
+/** A card to file: a key the same ask always gives, so filing it twice files one card, its title, its text, the labels it wears, and whether it goes to Edgar's own account, which it does unless `assign` is false. */
+export const CardRequest = z.strictObject({
+  key: z.string().min(1).max(500),
+  title: z.string().min(1).max(200),
+  body: z.string().min(1).max(60_000),
+  labels: z.array(labelName).max(10).optional(),
+  assign: z.boolean().optional(),
+});
+
+/** A card to file. */
+export type CardRequest = Readonly<z.output<typeof CardRequest>>;
+
+/** An open card a tracker listed: its upstream id, which its writes name, its address, and its title and body, which stay text from outside. */
+export interface ListedCard {
+  readonly id: UpstreamId;
+  readonly url: string;
   readonly title: string;
   readonly body: string;
 }
@@ -81,6 +94,20 @@ export interface CardRequest {
 export interface FiledCard {
   readonly key: string;
   readonly url: string;
+}
+
+/** Which open cards to list: those that wear a label, in a team or project or the tracker's own pick, from a cursor, at most so many. */
+export interface CardQuery {
+  readonly label: string;
+  readonly team?: string;
+  readonly cursor: string | null;
+  readonly limit: number;
+}
+
+/** One page of open cards, and the cursor of the next page, null on the last. */
+export interface CardPage {
+  readonly cards: readonly ListedCard[];
+  readonly next: string | null;
 }
 
 /** Writes back to a tracker once, and reads back a write whose answer was lost. */
@@ -94,11 +121,50 @@ export interface Tracker {
     write: OwedWrite,
     signal: AbortSignal,
   ) => Promise<Result<'present' | 'absent', ProviderError>>;
-  /** Files a card assigned to Edgar's own account, once per request key; a tracker that files no cards leaves it out. */
+  /** Files a card once per request key, with its labels, assigned to Edgar's own account unless the request says not to; a tracker that files no cards leaves it out. */
   readonly file?: (
     card: CardRequest,
     signal: AbortSignal,
   ) => Promise<Result<FiledCard, ProviderError>>;
+  /** Lists the open cards that wear a label, one capped page at a time. Optional, since not every tracker lists cards. */
+  readonly incidents?: (
+    query: CardQuery,
+    signal: AbortSignal,
+  ) => Promise<Result<CardPage, ProviderError>>;
+}
+
+/**
+ * Reads the card a `file` write files from its desired value, a JSON object, under the key every try of the write repeats.
+ * @param desired The owed write's desired value.
+ * @param key The key the card is filed under.
+ * @returns The card, or undefined when the value is not one.
+ */
+export function cardRequestOf(desired: string, key: string): CardRequest | undefined {
+  const json = fromThrowing(
+    (): unknown => JSON.parse(desired),
+    () => undefined,
+  );
+  const value = json.ok && typeof json.value === 'object' && json.value !== null ? json.value : {};
+  const parsed = CardRequest.safeParse({ ...value, key });
+  return parsed.success ? parsed.data : undefined;
+}
+
+/**
+ * The hidden marker a card's body carries to name the incident it tracks.
+ * @param fingerprint The incident's fingerprint, 16 hex characters.
+ * @returns The marker text.
+ */
+export function incidentMarker(fingerprint: string): string {
+  return `<!-- edgar:incident=${fingerprint} -->`;
+}
+
+/**
+ * Reads the incident a card's body names by its marker.
+ * @param body The card's body.
+ * @returns The fingerprint, or undefined when the body carries no marker.
+ */
+export function markedIncident(body: string): string | undefined {
+  return /<!-- edgar:incident=([0-9a-f]{16}) -->/.exec(body)?.[1];
 }
 
 /**

@@ -11,7 +11,7 @@ import {
 import { z } from 'zod';
 import { badAnswer, notSent } from '../client/mapping';
 import { errors } from '../error';
-import { fileCard } from './file';
+import { fileCard, listIncidents } from './file';
 import { findGroup, setGroup } from './group';
 import {
   ask,
@@ -315,7 +315,7 @@ function deliver(
 }
 
 /**
- * Builds the Linear tracker: comments, status, labels, groups of Edgar's own labels, the "seen" reaction and Edgar as the assignee, each read back on a lost answer.
+ * Builds the Linear tracker: comments, status, labels, groups of Edgar's own labels, the "seen" reaction and Edgar as the assignee, each read back on a lost answer, cards filed once per key, and the open cards of a label listed.
  * @param context The API key and the host's fetcher.
  * @returns The tracker.
  */
@@ -327,5 +327,6 @@ export function linearTracker(context: LinearTrackerContext): Tracker {
       write.slot.startsWith('labels:')
         ? findGroup(context, write, signal)
         : readBack(context, write, signal),
+    incidents: (query, signal) => listIncidents(context, query, signal),
   };
 }
