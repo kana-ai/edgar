@@ -86,6 +86,7 @@ export {
   inputSha256,
   launchTurn,
   processTurn,
+  readCommand,
   removeSlot,
   spawnProcess,
   splitLines,
@@ -200,6 +201,8 @@ export {
 } from './sandbox/environment';
 export {
   agentUser,
+  defaultSessionPath,
+  launcher,
   readOnlyPaths,
   sessionSlice,
   sessionUnit,

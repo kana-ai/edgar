@@ -21,10 +21,12 @@ export interface RuntimeHost {
   readonly proxyBaseUrl: (vendor: Vendor) => string;
 }
 
-/** A runtime an extension provides: its name and capabilities, and how it is built on a host. */
+/** A runtime an extension provides: its name, capabilities and program, and how it is built on a host. */
 export interface RuntimeAdapter {
   readonly name: RuntimeName;
   readonly capabilities: RuntimeCapabilities;
+  /** The program the runtime runs from the session PATH, which `edgar doctor` probes, when it runs one. */
+  readonly binary?: string;
   readonly create: (host: RuntimeHost) => Result<Runtime, Problem>;
 }
 
@@ -39,6 +41,7 @@ export function defineRuntime(adapter: RuntimeAdapter): RuntimeAdapter {
   const copy: RuntimeAdapter = Object.freeze({
     name: adapter.name,
     capabilities: Object.freeze({ ...adapter.capabilities }),
+    ...(adapter.binary === undefined ? {} : { binary: adapter.binary }),
     create: adapter.create,
   });
   defined.set(copy, copy);

@@ -80,6 +80,16 @@ export const errors = {
       'Project #{project} has CI turned off and no [[checks]], so its runs open draft pull requests that are never marked ready.',
     fix: 'Add a [[checks]] entry to projects/#{project}/edgar.toml, or turn its repository CI back on.',
   },
+  error_runtime_binary_unrunnable: {
+    kind: 'unavailable',
+    description: '#{command} did not run with PATH=#{path}: #{reason}',
+    fix: 'Install #{binary} in a folder of EDGAR_SESSION_PATH, or add the folder that holds it to EDGAR_SESSION_PATH.',
+  },
+  error_session_launcher_missing: {
+    kind: 'unavailable',
+    description: 'The session launcher #{path} cannot be run: #{reason}',
+    fix: 'Install it as the self-hosting guide shows: sudo install -m 755 -o root -g root packages/runtime/host/edgar-session-run #{path}.',
+  },
   error_model_price_missing: {
     kind: 'invalid',
     description:
