@@ -70,6 +70,35 @@ export type NextRound =
 /** What a person may answer to a parked review loop. */
 export type ParkOption = 'ship' | 'one_more_round' | 'stop';
 
+/**
+ * The answer Edgar recommends to a parked review loop, never ship (D67): one more round while the findings shrink or the review could not read the change, stop when the loop makes no progress, outgrows its plan or keeps as many findings as before.
+ * @param stop Why the loop parked.
+ * @param rounds The rounds so far, oldest first.
+ * @returns The recommended answer.
+ */
+export function parkRecommendation(
+  stop: ParkedStop,
+  rounds: readonly { readonly upheld: readonly unknown[] }[],
+): Exclude<ParkOption, 'ship'> {
+  switch (stop.kind) {
+    case 'unreviewed':
+      return 'one_more_round';
+    case 'passes': {
+      const [before, last] = rounds.slice(-2);
+      const shrinking =
+        before !== undefined && last !== undefined && last.upheld.length < before.upheld.length;
+      return shrinking ? 'one_more_round' : 'stop';
+    }
+    case 'scope':
+    case 'growth':
+    case 'no_progress':
+      return 'stop';
+    default:
+      stop satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
 /** The question a parked review loop asks a person; it has no default answer. */
 export interface ParkQuestion {
   readonly question: string;

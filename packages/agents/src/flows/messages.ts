@@ -7,6 +7,18 @@ import type { RunInput } from './state';
 /** Where every question tells a person to answer; shortcut: the flow knows no link to the question, so it names the place, link the question once the web app's URL reaches the flow. */
 export const answerWhere = "Reply on the card, or answer in Edgar's web app.";
 
+/**
+ * Adds Edgar's recommended answer to a question, just before where to answer.
+ * @param prompt The question.
+ * @param label The recommended answer's label.
+ * @returns The question with the recommendation.
+ */
+export function recommended(prompt: string, label: string): string {
+  const said = `I recommend: ${label}.`;
+  const at = prompt.lastIndexOf(answerWhere);
+  return at === -1 ? `${prompt} ${said}` : `${prompt.slice(0, at)}${said} ${prompt.slice(at)}`;
+}
+
 /** The choice a parked review loop offers, in the order of its answers. */
 export const parkChoice = 'Should I try one more round, ship it as it is, or stop?';
 
@@ -212,19 +224,21 @@ function lastLines(text: string, room: number): string {
  * @param refusal The refusal's sentence, from the error catalog.
  * @param outputs The end of each failed check's output, when checks refused the change.
  * @param attempts The attempts spent when the limit parked it, or undefined for a repeat.
+ * @param advice The label of the answer Edgar recommends, said just before where to answer.
  * @returns The question, then the logs, then where to answer, so the answer line is the last thing read.
  */
 export function blockedQuestion(
   refusal: string,
   outputs: readonly { readonly check: string; readonly tail: string }[] = [],
   attempts?: number,
+  advice?: string,
 ): string {
   const opening =
     attempts === undefined
       ? 'My change failed the same way twice in a row.'
       : `I tried ${attempts} times, the most this workspace allows, and my change still fails.`;
   let text = `${opening} ${sentence(clip(refusal, 140))} Should I try one more round, or stop?`;
-  const answer = `\n\n${answerWhere}`;
+  const answer = `\n\n${advice === undefined ? '' : `I recommend: ${advice}. `}${answerWhere}`;
   for (const output of outputs) {
     const head = `\n\nThe last lines of ${output.check}:\n\`\`\`\n`;
     const room = longestQuestion - text.length - answer.length - head.length - 4;

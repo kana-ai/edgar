@@ -8,6 +8,7 @@ No release has been published yet. This is what exists in the code today.
 
 ### Fixed
 
+- A question Edgar asks after the same failure twice, after its attempts run out, or after a review loop stops now ends with the answer Edgar recommends, just before where to answer. A parked review loop never recommends shipping: it recommends one more round while the findings shrink or the review could not read the change, and otherwise stop.
 - A card closed upstream, such as a Linear card a person cancels, now cancels its unfinished runs and the retries of them, with the reason in the run's journal, instead of leaving them to work on. A run that already opened a pull request is left alone, so a card closed by the merge of that pull request does not stop the run waiting for its release.
 - Triage can no longer close a card as already done on a commit that is not on the project's default branch, or that is in another repository: Edgar compares each commit a decline cites with the default branch first, and works the card when one does not hold, saying why on the plan.
 - A retry of a run from one stage no longer answers with the run an earlier retry of the same version made from another stage: each stage a run is retried from makes its own run, and only a repeat of the same retry finds the first.
