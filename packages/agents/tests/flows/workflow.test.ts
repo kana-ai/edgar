@@ -1366,6 +1366,15 @@ describe('implementer accounting', () => {
     expect(state.prompts.find((prompt) => prompt.includes('guard the Enter key'))).toContain(
       'Your last attempt was refused',
     );
+    const later = state.prompts.filter(
+      (prompt) =>
+        prompt.startsWith('Review the change') || prompt.includes('list what no check proved'),
+    );
+    expect(later.length).toBeGreaterThan(1);
+    for (const prompt of later)
+      expect(prompt).toMatch(
+        /<<<data-([0-9a-f]+)\n[^\n]*\n[^\n]*guard the Enter key[^\n]*\ndata-\1>>>/,
+      );
     expect(state.commits[0]?.message).toBe('Submit the form once per click');
     expect(state.drafts[0]?.body).toContain(
       '## Notes from the implementer\nThe Enter key now goes through the same guard.',
@@ -1520,7 +1529,7 @@ describe('implementer retry', () => {
     });
   });
 
-  test("an instruction beside one more round on a parked review reaches the fixer's prompt", async () => {
+  test("a park answer's note reaches the next fix prompt fenced, beside the triage reason and the plan, and the review and vet prompts after it", async () => {
     const state = world();
     state.replies.bounce = upheld;
     state.effects.fix = [fixTo('tree-2', upheld), fixTo('tree-1', upheld)];
@@ -1530,7 +1539,20 @@ describe('implementer retry', () => {
     const fixes = state.prompts.filter((prompt) => prompt.startsWith('Fix each upheld'));
     expect(fixes).toHaveLength(3);
     expect(fixes.slice(0, 2).some((prompt) => prompt.includes('Keep the public API'))).toBe(false);
-    expect(fixes[2]).toContain('Keep the public API as it is');
+    const note = /<<<data-([0-9a-f]+)\n[^\n]*\nKeep the public API as it is\ndata-\1>>>/;
+    expect(fixes[2]).toMatch(note);
+    expect(fixes[2]).toMatch(
+      /<<<data-([0-9a-f]+)\n[^\n]*\nWhy triage chose to work: The button submits twice\.\nPlan: Submit the form once per click\.\n[\s\S]*?data-\1>>>/,
+    );
+    const reviews = state.prompts.filter((prompt) => prompt.startsWith('Review the change'));
+    expect(reviews.at(-1)).toMatch(note);
+    const shipped = world();
+    shipped.replies.bounce = upheld;
+    shipped.effects.fix = [fixTo('tree-2', upheld), fixTo('tree-1', upheld)];
+    shipped.answers.push({ answer: 'ship', text: 'Keep the public API as it is' });
+    await drive(flow(shipped), shipped, team);
+    const vet = shipped.prompts.find((prompt) => prompt.includes('list what no check proved'));
+    expect(vet).toMatch(note);
   });
 });
 
