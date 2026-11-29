@@ -3,16 +3,17 @@ import {
   type LoadedExtension,
   type ResolveHostModule,
 } from '@edgar/configuration';
-import type { Environment } from '@edgar/core';
+import type { Environment, ExtensionMount } from '@edgar/core';
 import { failures, pass, skip, type Check } from '../report/check';
 
 /** Loads a workspace's code configuration; replaced in tests. */
 export type LoadConfiguration = typeof loadConfiguration;
 
-/** The extension checks, the mounted extensions, and the ids of the mounts that are forges, known only when the configuration loaded. */
+/** The extension checks, the mounted extensions, and the mounts and the ids of the forge mounts, known only when the configuration loaded. */
 export interface ExtensionsCheck {
   readonly checks: readonly Check[];
   readonly extensions: readonly LoadedExtension[];
+  readonly mounts?: readonly ExtensionMount[];
   readonly forges?: readonly string[];
 }
 
@@ -22,7 +23,7 @@ export interface ExtensionsCheck {
  * @param environment The workspace's variables.
  * @param resolveHost Resolves an `@edgar/*` import to the host's own module.
  * @param load Loads the configuration.
- * @returns The extension checks, the mounted extensions and the forge mounts.
+ * @returns The extension checks, the mounted extensions, the mounts and the forge mounts.
  */
 export async function checkExtensions(
   root: string,
@@ -34,7 +35,7 @@ export async function checkExtensions(
   if (!loaded.ok) return { checks: failures('extensions', loaded.error), extensions: [] };
   if (!loaded.value.found) {
     const checks = [skip('extensions', 'no edgar.config.ts, so no extensions')];
-    return { checks, extensions: [], forges: [] };
+    return { checks, extensions: [], mounts: [], forges: [] };
   }
   const list = loaded.value.extensions.map(
     (extension) => `${extension.mountId} ${extension.version}`,
@@ -43,5 +44,6 @@ export async function checkExtensions(
   const forges = loaded.value.mounts.flatMap((mount) =>
     mount.forge === undefined ? [] : [mount.mountId],
   );
-  return { checks: [pass('extensions', detail)], extensions: loaded.value.extensions, forges };
+  const { extensions, mounts } = loaded.value;
+  return { checks: [pass('extensions', detail)], extensions, mounts, forges };
 }

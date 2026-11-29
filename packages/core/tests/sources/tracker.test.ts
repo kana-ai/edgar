@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { groupChange, labelGroupOf } from '../../src/sources/tracker';
+import {
+  cardRequestOf,
+  groupChange,
+  incidentMarker,
+  labelGroupOf,
+  markedIncident,
+} from '../../src/sources/tracker';
 
 describe('groupChange', () => {
   test('puts the one stage label on and takes every other stage label off, leaving labels outside the group', () => {
@@ -30,5 +36,26 @@ describe('labelGroupOf', () => {
     expect(labelGroupOf('["a"]')).toBeUndefined();
     expect(labelGroupOf('{"on":["a"],"off":[],"extra":1}')).toBeUndefined();
     expect(labelGroupOf('not json')).toBeUndefined();
+  });
+});
+
+describe('cardRequestOf', () => {
+  test('reads a card under the key it is given, and nothing from a value that is no card', () => {
+    const card = { title: 'Timeouts', body: 'Seen.', labels: ['incident'], assign: false };
+    expect(cardRequestOf(JSON.stringify(card), 'op-1')).toEqual({ ...card, key: 'op-1' });
+    expect(cardRequestOf(JSON.stringify({ ...card, key: 'other' }), 'op-1')?.key).toBe('op-1');
+    expect(cardRequestOf(JSON.stringify({ ...card, title: '' }), 'op-1')).toBeUndefined();
+    expect(cardRequestOf(JSON.stringify({ ...card, extra: 1 }), 'op-1')).toBeUndefined();
+    expect(cardRequestOf('not json', 'op-1')).toBeUndefined();
+  });
+});
+
+describe('markedIncident', () => {
+  test('reads the fingerprint a body names by its marker, and none from a body without one', () => {
+    expect(markedIncident(`Seen again.\n\n${incidentMarker('0123456789abcdef')}`)).toBe(
+      '0123456789abcdef',
+    );
+    expect(markedIncident('<!-- edgar:incident=not-hex -->')).toBeUndefined();
+    expect(markedIncident('No marker.')).toBeUndefined();
   });
 });

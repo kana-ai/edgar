@@ -5,6 +5,7 @@ import { accepted, refused, routedClient } from '#tests/fixtures/runs';
 import {
   adminPages,
   changeStateOf,
+  conflictOf,
   firstChangedLine,
   keysOf,
   loadSettings,
@@ -12,6 +13,7 @@ import {
   pageOf,
   pauseOf,
   problemOf,
+  savedOf,
   settingProblemOf,
   settingsOf,
   testNoteOf,
@@ -299,6 +301,38 @@ describe('withGrant', () => {
     expect(withGrant('', 'a"b@example.com', 'viewer')).toBe(
       '[[access.grants]]\nemail = "a\\"b@example.com"\nrole = "viewer"\n',
     );
+  });
+});
+
+describe('conflictOf', () => {
+  test('shows what the other writer saved and what you changed, each against the file you opened', () => {
+    const opened = 'name = "acme"\nchannel = "#ops"\n';
+    const conflict = conflictOf(
+      opened,
+      opened.replace('#ops', '#alerts'),
+      opened.replace('acme', 'acme-web'),
+    );
+    expect([
+      conflict.file,
+      conflict.theirs.diff.lines.filter((line) => line.kind === 'add').map((line) => line.text),
+      conflict.yours.diff.lines.filter((line) => line.kind === 'add').map((line) => line.text),
+    ]).toEqual(['edgar.toml', ['channel = "#alerts"'], ['name = "acme-web"']]);
+  });
+});
+
+describe('savedOf', () => {
+  test('reads edgar.toml as the server has it now, with its hash', async () => {
+    const { client } = routedClient(() => accepted(settings));
+    const saved = await savedOf(client);
+    const file = settings.files.find((entry) => entry.file === 'edgar.toml');
+    expect(saved.ok ? `${saved.value.sha256} ${saved.value.content}` : '').toBe(
+      `${file?.sha256 ?? ''} ${file?.content ?? ''}`,
+    );
+  });
+
+  test('passes on the refusal', async () => {
+    const { client } = routedClient(() => refused);
+    expect(await savedOf(client)).toMatchObject({ ok: false, error: { code: 'not_permitted' } });
   });
 });
 

@@ -55,11 +55,16 @@ export function remoteOf<T>(outcome: Outcome<T>): Remote<T, 'unavailable'> {
   };
 }
 
+/** How a refused page reads: the person may not see it, it does not exist, or it did not load. */
+export type RefusalState = 'denied' | 'missing' | 'failed';
+
 /**
- * Tells a refusal that denies the person the page from one that means edgard is not answering.
+ * Tells a refusal that denies the person the page from one that finds nothing and one that means edgard is not answering.
  * @param refusal The refusal.
- * @returns True for not signed in or not permitted.
+ * @returns Denied for not signed in or not permitted, missing for not found or an address that names nothing, failed for the rest.
  */
-export function isDenied(refusal: Refusal): boolean {
-  return refusal.code === 'not_authenticated' || refusal.code === 'not_permitted';
+export function refusalStateOf(refusal: Refusal): RefusalState {
+  if (refusal.code === 'not_authenticated' || refusal.code === 'not_permitted') return 'denied';
+  if (refusal.code === 'not_found' || refusal.code === 'invalid_input') return 'missing';
+  return 'failed';
 }

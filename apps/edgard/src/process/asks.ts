@@ -1,5 +1,6 @@
 import type { ThreadChannel, ThreadReply } from '@edgar/agents';
 import {
+  askedLine,
   err,
   ok,
   problem,
@@ -128,7 +129,7 @@ export async function takeAsk(
   }
   await reply(event.thread, askLines.working);
   const text = event.text.replace(mentions, '').trim().slice(0, askLength);
-  const card = { key: `chat:${event.id}`, title, body: `${text}\n\nAsked in chat by ${email}.` };
+  const card = { key: `chat:${event.id}`, title, body: `${text}\n\n${askedLine(email)}` };
   const channel = { thread: event.thread, card };
   const ask = { messageId: messageIdOf(event.id), text, channel };
   const started = await start(email, ask);

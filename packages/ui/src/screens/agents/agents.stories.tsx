@@ -220,9 +220,7 @@ export const Light: Story = {
   render: light.render,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(
-      canvas.getByText('6 agents · $412.80 this week, the same figure as Usage'),
-    ).toBeVisible();
+    await expect(canvas.getByText('6 agents · $412.80 in the last 7 days')).toBeVisible();
     await userEvent.click(canvas.getByRole('button', { name: /^Reviewer/ }));
     await expect(light.props.onOpenAgent).toHaveBeenCalledWith('reviewer');
     await userEvent.type(canvas.getByRole('textbox', { name: 'Search agents' }), 'queue');

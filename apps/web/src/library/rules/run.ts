@@ -30,15 +30,24 @@ export type RunParts = {
 
 /** What the header offers in each state. */
 const actionsOf = {
-  pending: ['cancel'],
-  claimed: ['stop'],
-  running: ['stop'],
-  waiting: ['stop'],
-  succeeded: ['rerun'],
-  failed: ['retry'],
-  cancelled: ['retry'],
-  parked: ['retry'],
+  pending: ['cancel', 'share'],
+  claimed: ['stop', 'share'],
+  running: ['stop', 'share'],
+  waiting: ['stop', 'share'],
+  succeeded: ['rerun', 'share'],
+  failed: ['retry', 'share'],
+  cancelled: ['retry', 'share'],
+  parked: ['retry', 'share'],
 } as const satisfies Record<RunState, readonly RunAction[]>;
+
+/**
+ * Leaves a viewer the run page without the actions the server would refuse them: only Share stays.
+ * @param page The run page.
+ * @returns The page with Share as its one action and no retry choices.
+ */
+export function readOnly(page: RunPage): RunPage {
+  return { ...page, actions: ['share'], retry: [] };
+}
 
 /** The states whose timeline draws the now line. */
 const live: readonly RunState[] = ['claimed', 'running', 'waiting'];
@@ -514,8 +523,8 @@ export function pageOf(parts: RunParts, zone: string): RunPage {
   const stages = timeline?.stages ?? [];
   return {
     id: detail.runId,
-    ticket: detail.ticketKey ?? detail.ticket,
-    ticketHref: ticketOf(detail.ticket, detail.ticketUrl, detail.ticketKey).href,
+    ticket: ticketOf(detail).label,
+    ticketHref: ticketOf(detail).href,
     title: detail.title,
     status: { state: detail.state },
     meta: metaOf(detail, zone),

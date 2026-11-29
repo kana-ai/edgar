@@ -8,6 +8,7 @@ import {
   type Remote,
   type NewModelKey,
   type Role,
+  type SettingsConflict,
   type SettingsData,
   type SettingsScreenProps,
 } from '@edgar/ui/screens';
@@ -18,9 +19,11 @@ import { applySettings } from '#web/library/actions/settings/apply';
 import { pauseNewWork, resumeNewWork } from '#web/library/actions/settings/pause';
 import { addKey, removeKey, testKey } from '#web/library/actions/settings/keys';
 import { previewSettings } from '#web/library/actions/settings/preview';
+import { readSaved } from '#web/library/actions/settings/saved';
 import { confirmationOf, sentenceOf } from '#web/library/rules/outcome';
 import {
   changeStateOf,
+  conflictOf,
   pageOf,
   problemOf,
   settingProblemOf,
@@ -59,12 +62,56 @@ const whereOf = {
 
 const restartNote = 'Saved to edgar.toml. edgard uses it after a restart.';
 
-/** The kit's actions of the pages Settings does not list: their controls are never shown. */
-const unbacked: Pick<SettingsScreenProps, 'onKeepEditing' | 'onOverwrite' | 'onReloadTheirs'> = {
-  onKeepEditing: () => undefined,
-  onOverwrite: () => undefined,
-  onReloadTheirs: () => undefined,
+/** A save refused because edgar.toml changed first: the dialog, the text to write over theirs, and what to do with your change after. */
+type Pending = {
+  readonly view: SettingsConflict;
+  readonly sha256: string;
+  readonly content: string;
+  readonly settle: () => void;
 };
+
+/** Opens the conflict dialog for a save refused as stale. */
+type Raise = (saved: SavedSettings, content: string, settle: () => void) => void;
+
+/**
+ * Holds a save refused because edgar.toml changed first: reads the file as it is now, shows both sides, then writes yours over theirs or drops yours.
+ * @returns The conflict, the dialog's handlers, and the way to open it.
+ */
+function useConflict() {
+  const router = useRouter();
+  const [pending, setPending] = useState<Pending | undefined>(undefined);
+  const raise: Raise = (saved, content, settle) => {
+    readSaved().then((theirs) => {
+      if (!theirs.ok) {
+        say(sentenceOf(theirs.error), true);
+        return;
+      }
+      const view = conflictOf(saved.content, theirs.value.content, content);
+      setPending({ view, sha256: theirs.value.sha256, content, settle });
+    }, reportError);
+  };
+  const handlers: Pick<SettingsScreenProps, 'onKeepEditing' | 'onOverwrite' | 'onReloadTheirs'> = {
+    onKeepEditing: () => {
+      setPending(undefined);
+    },
+    onOverwrite: () => {
+      if (pending === undefined) return;
+      setPending(undefined);
+      applySettings(pending.sha256, pending.content).then((outcome) => {
+        say(outcome.ok ? restartNote : sentenceOf(outcome.error), !outcome.ok);
+        if (!outcome.ok) return;
+        pending.settle();
+        router.refresh();
+      }, reportError);
+    },
+    onReloadTheirs: () => {
+      pending?.settle();
+      setPending(undefined);
+      router.refresh();
+    },
+  };
+  return { conflict: pending?.view, raise, handlers };
+}
 
 /**
  * Pauses and resumes new work through their actions, then refreshes Settings; a refusal is said on screen.
@@ -169,9 +216,15 @@ function useKeys(zone: string) {
  * @param saved The saved file.
  * @param where The page the change came from.
  * @param onOpenFiles Opens the Files page, the refusal's fix.
+ * @param raise Opens the conflict dialog when edgar.toml changed first.
  * @returns The change and the change panel's handlers.
  */
-function useRowChange(saved: SavedSettings | undefined, where: string, onOpenFiles: () => void) {
+function useRowChange(
+  saved: SavedSettings | undefined,
+  where: string,
+  onOpenFiles: () => void,
+  raise: Raise,
+) {
   const router = useRouter();
   const [change, setChange] = useState<ConfigChange | undefined>(undefined);
   return {
@@ -191,6 +244,13 @@ function useRowChange(saved: SavedSettings | undefined, where: string, onOpenFil
       const content = editConfig(saved.content, change.key, change.value).after;
       setChange({ ...change, state: changeStateOf(undefined) });
       applySettings(saved.sha256, content).then((outcome) => {
+        if (!outcome.ok && outcome.error.code === 'stale') {
+          setChange({ ...change, state: { kind: 'editing' } });
+          raise(saved, content, () => {
+            setChange(undefined);
+          });
+          return;
+        }
         setChange({ ...change, state: changeStateOf(outcome) });
         if (outcome.ok) router.refresh();
       }, reportError);
@@ -211,9 +271,10 @@ function useRowChange(saved: SavedSettings | undefined, where: string, onOpenFil
 /**
  * Holds edgar.toml edited as text, checks it through the preview action once typing pauses, and saves it through the apply action.
  * @param saved The saved file.
+ * @param raise Opens the conflict dialog when edgar.toml changed first.
  * @returns The draft and the Files page's handlers.
  */
-function useFileDraft(saved: SavedSettings | undefined) {
+function useFileDraft(saved: SavedSettings | undefined, raise: Raise) {
   const router = useRouter();
   const [draft, setDraft] = useState<Draft | undefined>(undefined);
   const text = draft?.text;
@@ -237,6 +298,12 @@ function useFileDraft(saved: SavedSettings | undefined) {
     onFileSave: () => {
       if (draft === undefined || saved === undefined) return;
       applySettings(saved.sha256, draft.text).then((outcome) => {
+        if (!outcome.ok && outcome.error.code === 'stale') {
+          raise(saved, draft.text, () => {
+            setDraft(undefined);
+          });
+          return;
+        }
         if (!outcome.ok) {
           say(sentenceOf(outcome.error), true);
           return;
@@ -283,16 +350,23 @@ export function SettingsView(props: SettingsViewProps) {
   const open = (page: ShownPage) => {
     router.push(`/settings?page=${page}`);
   };
-  const row = useRowChange(props.saved, whereOf[props.page], () => {
-    open('files');
-  });
-  const files = useFileDraft(props.saved);
+  const stale = useConflict();
+  const row = useRowChange(
+    props.saved,
+    whereOf[props.page],
+    () => {
+      open('files');
+    },
+    stale.raise,
+  );
+  const files = useFileDraft(props.saved, stale.raise);
   const grants = useGrants(props.saved);
   const pause = usePause();
   const keys = useKeys(props.zone);
   return (
     <SettingsScreen
-      {...unbacked}
+      {...stale.handlers}
+      conflict={stale.conflict}
       {...pause}
       {...row}
       {...files}

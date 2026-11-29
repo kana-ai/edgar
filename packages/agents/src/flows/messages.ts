@@ -292,10 +292,13 @@ export type NoticeItem = Pick<RunInput['item'], 'upstreamId' | 'key' | 'url' | '
 /**
  * The question a change the verifier held parks with, before any branch or pull request.
  * @param riskReason The verifier's reason for the risk.
+ * @param question The question the verifier wrote for a person, when it held the change itself.
  * @returns The question, with where to answer.
  */
-export function holdQuestion(riskReason: string): string {
-  return `Before opening a pull request, I found a risk a person should judge. ${sentence(clip(riskReason, 160))} Should I open the pull request anyway, or stop? ${answerWhere}`;
+export function holdQuestion(riskReason: string, question?: string): string {
+  const asked =
+    question === undefined ? '' : ` ${sentence(clip(question, 240)).replace(/[.!]$/, '?')}`;
+  return `Before opening a pull request, I found a risk a person should judge. ${sentence(clip(riskReason, 160))}${asked} Should I open the pull request anyway, or stop? ${answerWhere}`;
 }
 
 /** The question a change waits on when its project asks a person to approve before Edgar pushes a branch or opens a pull request. */
@@ -387,7 +390,7 @@ function cardOf(item: NoticeItem): NoticeCard {
 }
 
 /**
- * The Slack notice that a pull request is ready for review; shortcut: the run does not know who asked, so it names nobody on whose behalf, add the requester once the feeder passes a name or email.
+ * The Slack notice that a pull request is ready for review, on behalf of whoever the card is a request of, when the feeder named one.
  * @param input The run input.
  * @param plan The plan, for the kind of change, the title and the risk.
  * @param pull The ready pull request.
@@ -400,7 +403,10 @@ export function pullsReady(input: RunInput, plan: Plan, pull: NoticePull): Queue
     change: changes[plan.type],
     summary: pull.title,
     source: undefined,
-    behalf: undefined,
+    behalf:
+      input.item.requestedBy === undefined
+        ? undefined
+        : { name: input.item.requestedBy.name, email: input.item.requestedBy.email },
     pulls: [pull],
     risk: { level: levels[plan.risk], reasons: [plan.riskReason], notices: [] },
   };

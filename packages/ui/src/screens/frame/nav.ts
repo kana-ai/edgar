@@ -26,6 +26,8 @@ export type ScreenNav = {
   readonly onSearch: () => void;
   /** Opens Settings from the account menu. */
   readonly onSettings: () => void;
+  /** Signs the person out from the account menu; left out when the app cannot. */
+  readonly onSignOut?: (() => void) | undefined;
   /** Picks an appearance from the account menu. */
   readonly onTheme: (theme: Theme) => void;
   /** The appearance the account menu shows as chosen. */

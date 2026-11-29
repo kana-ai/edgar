@@ -162,8 +162,6 @@ export type UsageData = {
   readonly days: readonly DayCost[];
   readonly held?: readonly CostLine[] | undefined;
   readonly overrun?: Overrun | undefined;
-  /** Each drilled day's runs, by day key. */
-  readonly dayRuns: Readonly<Record<string, readonly CostLine[]>>;
   readonly export: ExportFacts;
 };
 

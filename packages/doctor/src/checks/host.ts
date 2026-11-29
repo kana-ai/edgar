@@ -1,0 +1,109 @@
+import {
+  describeThrown,
+  fromPromise,
+  problem,
+  type Environment,
+  type ExtensionMount,
+  type Result,
+} from '@edgar/core';
+import { defaultSessionPath, launcher, readCommand, redactor, runtimeOf } from '@edgar/runtime';
+import { constants } from 'node:fs';
+import { access } from 'node:fs/promises';
+import { errors } from '../error';
+import { failures, pass, skip, type Check } from '../report/check';
+
+/** What the host probes run: a command with a PATH, and whether a file is executable; tests pass fakes. */
+export interface HostProbes {
+  readonly read: (
+    argv: readonly string[],
+    environment: Readonly<Record<string, string>>,
+  ) => Promise<Result<string, string>>;
+  readonly executable: (path: string) => Promise<Result<void, string>>;
+}
+
+/** The real probes: the host's command reader and an execute-permission check. */
+const hostProbes: HostProbes = {
+  read: readCommand,
+  executable: (path) => fromPromise(() => access(path, constants.X_OK), describeThrown),
+};
+
+/** The most characters of a command's output a check shows, from its end. */
+const evidenceLength = 500;
+
+const redact = redactor([]);
+
+/**
+ * Makes a command's output safe and short for a report: every key-shaped value is redacted, then only its end is kept.
+ * @param text The output.
+ * @returns The redacted end of it.
+ */
+function evidence(text: string): string {
+  const redacted = redact(text);
+  const safe = typeof redacted === 'string' ? redacted : '';
+  return safe.length > evidenceLength ? `...${safe.slice(-evidenceLength)}` : safe;
+}
+
+/**
+ * Checks that the session launcher exists and is executable.
+ * @param probes The probes.
+ * @returns The check.
+ */
+async function checkLauncher(probes: HostProbes): Promise<readonly Check[]> {
+  const found = await probes.executable(launcher);
+  if (found.ok) return [pass('session launcher', launcher)];
+  const reason = evidence(found.error);
+  return failures('session launcher', [
+    problem(errors, 'error_session_launcher_missing', { path: launcher, reason }),
+  ]);
+}
+
+/**
+ * Runs a runtime's program with `--version` on the session PATH.
+ * @param mount The mount that provides the runtime.
+ * @param binary The program.
+ * @param path The session PATH.
+ * @param probes The probes.
+ * @returns The check, with the version or the command and the end of its stderr.
+ */
+async function checkBinary(
+  mount: string,
+  binary: string,
+  path: string,
+  probes: HostProbes,
+): Promise<readonly Check[]> {
+  const read = await probes.read([binary, '--version'], { PATH: path });
+  if (read.ok) {
+    const version = evidence(read.value.trim().split('\n')[0] ?? '');
+    return [{ ...pass('runtime binary', `${binary}: ${version}`), mount }];
+  }
+  const details = { command: `${binary} --version`, path, binary, reason: evidence(read.error) };
+  return failures('runtime binary', [
+    problem(errors, 'error_runtime_binary_unrunnable', details),
+  ]).map((check) => ({ ...check, mount }));
+}
+
+/**
+ * Probes what agent sessions need on this host at run time: the session launcher, and the program of each mounted runtime on the session PATH. A host runs agent sessions when EDGAR_SESSION_ROOT is set.
+ * @param mounts The mounted extensions, unknown when the configuration did not load.
+ * @param environment The workspace's variables.
+ * @param probes Runs the commands and reads the files.
+ * @returns One check for the launcher and one per runtime program, or one skip.
+ */
+export async function checkHost(
+  mounts: readonly Pick<ExtensionMount, 'mountId' | 'runtime'>[] | undefined,
+  environment: Environment,
+  probes: HostProbes = hostProbes,
+): Promise<readonly Check[]> {
+  if (environment['EDGAR_SESSION_ROOT'] === undefined)
+    return [skip('agent sessions', 'EDGAR_SESSION_ROOT is not set, so this host runs none')];
+  const checks = [...(await checkLauncher(probes))];
+  if (mounts === undefined)
+    return [...checks, skip('runtime binary', 'the extensions did not load')];
+  const path = environment['EDGAR_SESSION_PATH'] ?? defaultSessionPath;
+  for (const mount of mounts) {
+    const adapter = runtimeOf(mount.runtime);
+    if (adapter.ok && adapter.value.binary !== undefined)
+      checks.push(...(await checkBinary(mount.mountId, adapter.value.binary, path, probes)));
+  }
+  return checks;
+}

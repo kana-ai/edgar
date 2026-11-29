@@ -1,4 +1,5 @@
 import { EdgarAddress } from '@edgar/configuration';
+import { defaultSessionPath } from '@edgar/runtime';
 import {
   err,
   ok,
@@ -53,7 +54,7 @@ const Variables = z.object({
       /^\/[A-Za-z0-9._/-]+(:\/[A-Za-z0-9._/-]+)*$/,
       'use absolute folders separated by a colon',
     )
-    .default('/usr/local/bin:/usr/bin:/bin'),
+    .default(defaultSessionPath),
   EDGAR_RELEASE: z
     .string()
     .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/)

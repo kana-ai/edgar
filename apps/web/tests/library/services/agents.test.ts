@@ -295,9 +295,9 @@ describe('agentPageOf', () => {
       ],
       description: 'Reviews each change.',
       metrics: [
-        { label: 'Sessions this week', value: '4' },
+        { label: 'Sessions, last 7 days', value: '4' },
         { label: 'Completed', value: '67%', suffix: '· of 3 ended' },
-        { label: 'Cost this week', value: '$10.00' },
+        { label: 'Cost, last 7 days', value: '$10.00' },
         { label: 'Per session', value: '$2.50', suffix: 'average' },
       ],
       instructions: '# Reviewer\n\nRead the change.',

@@ -229,6 +229,65 @@ describe('adoptRuns', () => {
     });
   });
 
+  test('adopts only runs this release, an older one or a gone newer one set, and leaves runs a running newer or unknown release set alone', async () => {
+    const current = flow([prepare, merge, pace]);
+    const suffix = crypto.randomUUID().slice(0, 8);
+    const [older, newer, unknown] = [`older-${suffix}`, `newer-${suffix}`, `unknown-${suffix}`];
+    const gone = `gone-${suffix}`;
+    await database()
+      .insertInto('workers')
+      .values([
+        { release: older, pid: 1, slots: 1, started_at: sql<Date>`now() - interval '2 hours'` },
+        { release, pid: 1, slots: 1, started_at: sql<Date>`now() - interval '1 hour'` },
+        { release: newer, pid: 1, slots: 1, started_at: sql<Date>`now()` },
+        {
+          release: gone,
+          pid: 1,
+          slots: 1,
+          started_at: sql<Date>`now()`,
+          stopped_at: sql<Date>`now()`,
+        },
+      ])
+      .execute();
+    const [fromOlder, fromGone, fromNewer, fromUnknown, takenByNewer] = [
+      await waitingRun(current),
+      await waitingRun(current),
+      await waitingRun(current),
+      await waitingRun(current),
+      await waitingRun(current),
+    ];
+    const setter = new Map([
+      [fromOlder, older],
+      [fromGone, gone],
+      [fromNewer, newer],
+      [fromUnknown, unknown],
+      [takenByNewer, older],
+    ]);
+    for (const [run, by] of setter)
+      await database().updateTable('runs').set({ release: by }).where('id', '=', run).execute();
+    await database()
+      .insertInto('step_events')
+      .values({
+        run_id: takenByNewer,
+        n: 1000,
+        epoch: 0,
+        type: 'run_resumed',
+        actor_kind: 'engine',
+        actor_id: 'adopter',
+        release: newer,
+        data: JSON.stringify({ adopted: { from: 'first', to: 'older' } }),
+      })
+      .execute();
+    const before = await states([fromNewer, fromUnknown, takenByNewer]);
+    const tally = await adoptRuns(database(), { release, workflows: [current] });
+    expect(tally).toEqual({ ok: true, value: { adopted: 2, failed: 0 } });
+    expect(await states([fromOlder, fromGone])).toMatchObject([
+      { workflow_fingerprint: current.fingerprint },
+      { workflow_fingerprint: current.fingerprint },
+    ]);
+    expect(await states([fromNewer, fromUnknown, takenByNewer])).toEqual(before);
+  });
+
   test('leaves runs of the current fingerprint, finished runs and claimed runs alone', async () => {
     const current = flow([prepare, pace]);
     const project = await seedProject(database());
