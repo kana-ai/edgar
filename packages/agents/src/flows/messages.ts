@@ -5,7 +5,7 @@ import type { QuestionOption } from './ports';
 import type { RunInput } from './state';
 
 /** Where every question tells a person to answer; shortcut: the flow knows no link to the question, so it names the place, link the question once the web app's URL reaches the flow. */
-export const answerWhere = "Answer in Edgar's web app.";
+export const answerWhere = "Reply on the card, or answer in Edgar's web app.";
 
 /** The choice a parked review loop offers, in the order of its answers. */
 export const parkChoice = 'Should I try one more round, ship it as it is, or stop?';

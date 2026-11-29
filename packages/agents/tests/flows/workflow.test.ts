@@ -57,7 +57,7 @@ function planReply(change: { readonly type: string; readonly tests?: readonly st
 }
 
 /** Where every question tells a person to answer. */
-const answerWhere = "Answer in Edgar's web app.";
+const answerWhere = "Reply on the card, or answer in Edgar's web app.";
 
 /**
  * Lists the comments a run owed on the card, by slot and text.

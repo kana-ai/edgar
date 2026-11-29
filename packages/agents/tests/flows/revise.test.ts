@@ -233,7 +233,8 @@ describe('cardRevise', () => {
     expect(state.asked).toEqual([
       {
         waitStep: 'question',
-        prompt: "Should the constant live in the button or in the form? Answer in Edgar's web app.",
+        prompt:
+          "Should the constant live in the button or in the form? Reply on the card, or answer in Edgar's web app.",
         options: [],
       },
     ]);
