@@ -129,6 +129,38 @@ export async function enqueueNotice(
 }
 
 /**
+ * Queues one update to the run's latest thread; a run that never posted a notice gets none, so no new thread is opened.
+ * shortcut: a notice still waiting to post has no thread yet and is not followed up; follow it once updates come before their first post lands.
+ * @param open The caller's transaction.
+ * @param run The run.
+ * @param dedupeKey The update's own dedupe key, so a repeat is kept once.
+ * @param update What the thread hears.
+ * @returns Once the update is queued or skipped.
+ */
+export async function followThread(
+  open: DatabaseTransaction,
+  run: RunId,
+  dedupeKey: string,
+  update: QuestionUpdate,
+): Promise<void> {
+  const posted = await open
+    .selectFrom('outbox')
+    .select('dedupe_key')
+    .where('subscriber', '=', notifierSubscriber)
+    .where('run_id', '=', run)
+    .where('thread', 'is not', null)
+    .orderBy('created_at', 'desc')
+    .orderBy('id', 'desc')
+    .executeTakeFirst();
+  if (posted === undefined) return;
+  await enqueueNotice(open, {
+    runId: run,
+    dedupeKey,
+    notice: { kind: 'question_update', question: posted.dedupe_key, update },
+  });
+}
+
+/**
  * A permanent failure of a notice nothing can be sent for.
  * @param failure Why, as an engine problem.
  * @returns The call failure.

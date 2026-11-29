@@ -6,7 +6,7 @@ import { sql } from 'kysely';
 import { memberId } from '@edgar/core';
 import { cancelRun } from '../../src/store/cancel';
 import { consumeSignal, sendSignal, type SignalInput } from '../../src/store/signals';
-import { release, runningRun, seedProject, seedRun, seedStep } from '../seed';
+import { release, runningRun, seedCardThread, seedProject, seedRun, seedStep } from '../seed';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 
 const fresh: { current?: FreshDatabase } = {};
@@ -165,6 +165,47 @@ describe('sendSignal', () => {
       deadline_at: before.deadline_at,
       deadline_seconds: null,
     });
+  });
+
+  test("tells the question's thread once which member answered, and names nobody else", async () => {
+    const answered = await seedRun(database(), await seedProject(database()));
+    const stranger = await seedRun(database(), await seedProject(database()));
+    for (const run of [answered, stranger]) {
+      await seedCardThread(database(), run);
+      await database()
+        .updateTable('runs')
+        .set({ status: 'waiting', waiting_on: 'person', wait_signal: 'answer' })
+        .where('id', '=', run)
+        .execute();
+    }
+    const email = `${crypto.randomUUID()}@example.com`;
+    await database()
+      .insertInto('members')
+      .values({ identity: `test:${email}`, email, display_name: 'Jane Doe' })
+      .execute();
+    const signal = { ...answer(answered, 'question:1'), answeredBy: email };
+    await transaction(database(), (open) => sendSignal(open, signal));
+    await transaction(database(), (open) => sendSignal(open, signal));
+    await transaction(database(), (open) =>
+      sendSignal(open, { ...answer(stranger, 'question:1'), answeredBy: 'nobody@example.com' }),
+    );
+    const updates = await database()
+      .selectFrom('outbox')
+      .select(['run_id', 'dedupe_key', 'payload'])
+      .where('run_id', 'in', [answered, stranger])
+      .where('dedupe_key', 'like', '%:answered:%')
+      .execute();
+    expect(updates).toEqual([
+      {
+        run_id: answered,
+        dedupe_key: `${answered}:answered:question:1`,
+        payload: {
+          kind: 'question_update',
+          question: `${answered}:question`,
+          update: { kind: 'answered', by: { name: 'Jane Doe', email } },
+        },
+      },
+    ]);
   });
 
   test('refuses a signal for a missing run with error_run_not_found', async () => {

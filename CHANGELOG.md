@@ -8,6 +8,7 @@ No release has been published yet. This is what exists in the code today.
 
 ### Fixed
 
+- When a member answers one of Edgar's questions, from Slack, the web app or a comment on the card, the run's Slack thread now says "Answered by <name>. Picking it back up." once, as earlier versions did. Before, the thread showed nothing after the answer, so others in the channel could not tell the question was taken care of.
 - A check that calls a script from the workspace scripts folder no longer makes Edgar try to install a tool of that name before the run, which logged a "tool not installed" warning for every such check.
 - A preset can now set a project's `protected` paths and `analyze`, as a project's own edgar.toml can, and `edgar init` writes them under `[project]`. Before, a preset refused both keys, so a workspace made from a preset had to protect its paths by hand after every init.
 - A Vanta or Aikido finding on a container image with a tag or digest, such as `registry.example.com/acme/api:1.2`, or on a pull request named with its number, such as `acme/api#12`, now routes to the project of that image or repository. The `assets` and `locations` maps, and a resource's last path segment, are matched without the tag, digest or number, after the whole name. Before, such a finding named no project and fell back to the default project.
