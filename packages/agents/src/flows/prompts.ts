@@ -369,6 +369,24 @@ export function repairPrompt(state: z.infer<typeof Drafted>): string {
 }
 
 /**
+ * The catch-up prompt: the base branch moved on and the pull request no longer merges into it, so git merged the base into the checkout and left conflict markers in the files it names, fenced since they come from the repository.
+ * @param state The drafted state with the catch-up under way.
+ * @returns The prompt.
+ */
+export function catchUpPrompt(state: z.infer<typeof Drafted>): string {
+  const files = state.catchUp.conflicts.map((path) => `- ${path}`).join('\n');
+  return [
+    `The base branch ${state.project.defaultBranch} moved on, and your pull request no longer merges into it. Git merged ${state.project.defaultBranch} into the checkout and left conflict markers in the files below. Resolve each conflict so the result keeps what both sides meant: the base branch's change and yours. Remove every conflict marker, and change nothing else. Edit files only: do not commit, push, merge or rebase.`,
+    planned(state),
+    fence(untrusted(files), 'the files with conflicts'),
+    ...instructed(state.instructions),
+    voice,
+    'Reply with one JSON object: {"resolved": string} saying how you resolved the conflicts, or {"refusal": string} with the reason when they cannot be resolved without a person; a refusal goes to a person.',
+    card(state),
+  ].join('\n\n');
+}
+
+/**
  * Says what the implementer's test showed on the base commit, as the base proof recorded it.
  * @param state The reviewed state, with the test and the proof.
  * @returns The line.

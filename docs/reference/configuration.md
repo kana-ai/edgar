@@ -476,7 +476,7 @@ When a session fails to start, or its first turn fails before the model wrote an
 
 The instructions after the front matter hold at most 32 KB. The front matter must be plain YAML: a fence such as `---js` is refused.
 
-The `card.to-pr` workflow runs seven agents by role: `triage`, `planner`, `implementer`, `reviewer`, `bouncer`, `fixer` and `verifier`. `card.revise` runs `reviser`, `card.answer` runs `answerer`, and `window.investigate` runs `investigator`. A workspace needs an `AGENT.md` for each agent its workflows run, and `edgar init` writes them all.
+The `card.to-pr` workflow runs eight agents by role: `triage`, `planner`, `implementer`, `reviewer`, `bouncer`, `fixer`, `verifier`, and `merger`, which resolves the conflicts of a ready pull request that no longer merges into its base. `card.revise` runs `reviser`, `card.answer` runs `answerer`, and `window.investigate` runs `investigator`. A workspace needs an `AGENT.md` for each agent its workflows run, and `edgar init` writes them all.
 
 ### skills/<name>/SKILL.md
 

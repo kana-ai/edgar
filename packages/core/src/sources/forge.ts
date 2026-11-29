@@ -10,7 +10,7 @@ export interface CommitFile {
   readonly contents: Uint8Array | null;
 }
 
-/** A commit Edgar asks the forge to make on a branch, refused when the branch moved since `expectedHead`; with `signOff`, the forge ends the message with a Signed-off-by trailer of the account it commits as. */
+/** A commit Edgar asks the forge to make on a branch, refused when the branch moved since `expectedHead`; with `signOff`, the forge ends the message with a Signed-off-by trailer of the account it commits as; with `merge`, it is a merge commit whose parents are `expectedHead` and `merge`, and whose files are the change against `merge`. */
 export interface CommitRequest {
   readonly repository: RepositoryName;
   readonly branch: string;
@@ -18,9 +18,10 @@ export interface CommitRequest {
   readonly message: string;
   readonly files: readonly CommitFile[];
   readonly signOff?: boolean;
+  readonly merge?: string;
 }
 
-/** A pull request as the forge reports it; `mergeCommit` is the commit a merge put on the base branch, set only once the forge says it was merged. */
+/** A pull request as the forge reports it; `mergeCommit` is the commit a merge put on the base branch, set only once the forge says it was merged; `mergeable` is whether it merges into its base, unknown while the forge works it out, and absent from a forge that does not say. */
 export interface PullRequest {
   readonly number: number;
   readonly url: string;
@@ -29,6 +30,7 @@ export interface PullRequest {
   readonly draft: boolean;
   readonly state: 'open' | 'closed' | 'merged';
   readonly mergeCommit?: string;
+  readonly mergeable?: 'mergeable' | 'conflicting' | 'unknown';
 }
 
 /** What Edgar asks the forge to open: always a draft, from a branch Edgar pushed, into the base branch. */

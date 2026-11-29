@@ -25,7 +25,7 @@ import { ciStoppedText, closedText, openedText, pullLink, pullsReady } from './m
 import type { CardPorts } from './ports';
 import { forgeOf, textOf } from './push';
 import { carried, comment, current, halted, moved, teamOnly, verified } from './steps';
-import { Drafted, later, stop, type Halt, type PullClosed } from './state';
+import { Drafted, later, stop, type Halt, type PullClosed, type PullConflict } from './state';
 
 type DraftedState = z.infer<typeof Drafted>;
 
@@ -256,13 +256,36 @@ export async function cycled(
   }
 }
 
+/** A line git starts a conflict's sides with: seven < or > signs, then a space or nothing. */
+const conflictMarker = /^(?:<{7}|>{7})(?: |$)/m;
+
 /**
- * Runs the project's checks again on the CI fixer's change, as verify does: a pass keeps the verdict for the push, a refusal hands its first failed check's output back to the fixer.
+ * Lists the files of the catch-up under way that still hold a conflict marker; none outside a catch-up.
+ * @param ports The ports, for the reads.
+ * @param state The drafted state.
+ * @returns The paths, or the failure of a read.
+ */
+async function marked(
+  ports: CardPorts,
+  state: DraftedState,
+): Promise<Result<readonly string[], CallFailure>> {
+  const found: string[] = [];
+  for (const path of state.catchUp.merging === null ? [] : state.catchUp.conflicts) {
+    const read = await ports.read(state.slot, path);
+    if (!read.ok) return read;
+    const text = read.value === null ? '' : new TextDecoder().decode(read.value);
+    if (conflictMarker.test(text)) found.push(path);
+  }
+  return ok(found);
+}
+
+/**
+ * Runs the project's checks again on the CI fixer's change, or on a catch-up's merge, as verify does: a pass keeps the verdict for the push, a refusal hands its first failed check's output back to the fixer; a catch-up whose files still hold conflict markers fails before any check runs.
  * @param ports The ports.
  * @param context The step's context.
- * @param state The drafted state after the fix.
+ * @param state The drafted state after the fix or the merge.
  * @param signal Stops the checks.
- * @returns The state with the verdict or the failure for the fixer, or the stop.
+ * @returns The state with the verdict, the failure for the fixer or the catch-up's failure, or the stop.
  */
 export async function rechecked(
   ports: CardPorts,
@@ -270,21 +293,18 @@ export async function rechecked(
   state: DraftedState,
   signal: AbortSignal,
 ): Promise<Result<DraftedState, CallFailure>> {
+  const left = await marked(ports, state);
+  if (!left.ok) return left;
+  if (left.value.length > 0) {
+    const failure = `Conflict markers remain in ${left.value.join(', ')}.`;
+    return ok({ ...state, catchUp: { ...state.catchUp, failure } });
+  }
   const ran = await verified(ports, context, state, signal);
   if (!ran.ok) return ran;
   if (!('refusal' in ran.value)) return ok({ ...state, verify: ran.value.verify });
   const output = ran.value.outputs[0];
   const failing = output ?? { check: 'my checks', tail: ran.value.refusal.message };
   return ok({ ...state, ci: { ...state.ci, failing } });
-}
-
-/**
- * Sends a pushed CI fix back to the first cycle, which reads the new head's checks.
- * @param state The drafted state after the push.
- * @returns The jump to the first cycle.
- */
-export function again(state: DraftedState): Result<Jump<'ci-1', DraftedState>, CallFailure> {
-  return ok(new Jump('ci-1', state));
 }
 
 /**
@@ -411,24 +431,31 @@ export async function watched(
 }
 
 /**
- * Tells the card the forge's word: merged, which moves the card to testing and waits for the fix to run when the project names its releases and the forge named the merge commit, or else goes to the last step; or closed without a merge, which hands the problem to the last step.
+ * Tells the card the forge's word: merged, which moves the card to testing and waits for the fix to run when the project names its releases and the forge named the merge commit, or else goes to the last step; or closed without a merge, which hands the problem to the last step. A pull request that conflicts with its base goes to the catch-up instead, counted in the state.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param closed What the merge wait received.
- * @returns The deploy watch, the jump to the last step with the merge or the halt, or the failure.
+ * @returns The deploy watch, the jump to the last step with the merge or the halt, the jump to the catch-up, or the failure.
  */
 export async function merged(
   ports: CardPorts,
   context: LocalContext,
-  closed: z.infer<typeof PullClosed>,
+  closed: z.infer<typeof PullClosed> | z.infer<typeof PullConflict>,
 ): Promise<
   Result<
-    z.infer<typeof DeployWatch> | Jump<'ended', z.infer<typeof PullClosed> | z.infer<typeof Halt>>,
+    | z.infer<typeof DeployWatch>
+    | Jump<'ended', z.infer<typeof PullClosed> | z.infer<typeof Halt>>
+    | Jump<'catch-up-merge', DraftedState>,
     CallFailure
   >
 > {
   const state = await carried(ports, context, 'watch', Drafted);
   if (!state.ok) return state;
+  if (closed.state === 'conflicting') {
+    const { catchUp } = state.value;
+    const counted = { ...catchUp, count: catchUp.count + 1 };
+    return ok(new Jump('catch-up-merge', { ...state.value, catchUp: counted }));
+  }
   const link = pullLink(state.value.project.repository, closed);
   await comment(ports, context, state.value, closed.state, closedText(link, closed.state));
   if (closed.state !== 'merged')
@@ -437,6 +464,46 @@ export async function merged(
     );
   await moved(ports, context, state.value, 'testing');
   return ok(deployWatchOf(ports, state.value, closed) ?? new Jump('ended', closed));
+}
+
+/**
+ * Merges the base branch's head into a checkout of the pull request's head as the forge has them now, never a rebase, for a pull request that conflicts with its base; the checkout's commit becomes that base, so the change and its push read against it. A branch that is gone ends the run.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The drafted state of the ready pull request.
+ * @param signal Stops the calls.
+ * @returns The state with the head, the checkout and the catch-up under way, or the failure.
+ */
+export async function behind(
+  ports: CardPorts,
+  context: StepContext,
+  state: DraftedState,
+  signal: AbortSignal,
+): Promise<Result<DraftedState, CallFailure>> {
+  const team = teamOnly(state);
+  if (!team.ok) return team;
+  const forge = forgeOf(ports, state.project.mount);
+  if (!forge.ok) return forge;
+  const { repository, defaultBranch } = state.project;
+  const head = await forge.value.head(repository, state.branch, signal);
+  if (!head.ok) return head;
+  const base = await forge.value.head(repository, defaultBranch, signal);
+  if (!base.ok) return base;
+  if (head.value === undefined || base.value === undefined) {
+    const branch = head.value === undefined ? state.branch : defaultBranch;
+    return err(stop(problem(errors, 'error_base_missing', { repository, branch })));
+  }
+  const commits = { head: head.value, base: base.value };
+  const made = await ports.merge(context, repository, commits, signal);
+  if (!made.ok) return made;
+  const { path, conflicts } = made.value;
+  const catchUp = {
+    ...state.catchUp,
+    merging: base.value,
+    conflicts: [...conflicts],
+    failure: null,
+  };
+  return ok({ ...state, head: head.value, slot: { path, base: base.value }, catchUp });
 }
 
 /**

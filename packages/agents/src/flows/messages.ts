@@ -462,3 +462,23 @@ export function ciFailingQuestion(check: string, fixes: number, refusal?: string
 export function ciStoppedAskedText(link: string): string {
   return `Stopped as asked. My pull request ${link} stays a draft.`;
 }
+
+/**
+ * The question a parked catch-up asks: the pull request conflicts with its base and a second attempt to merge the base into it failed.
+ * @param link The pull request's link.
+ * @param branch The base branch.
+ * @param reason Why the last attempt failed.
+ * @returns The question, with where to answer last.
+ */
+export function catchUpQuestion(link: string, branch: string, reason: string): string {
+  return `My pull request ${link} conflicts with ${branch}, and I could not merge ${branch} into it twice. ${sentence(clip(reason, 200))} Should I try once more, or stop? ${answerWhere}`;
+}
+
+/**
+ * What a card says when a person answered stop to a parked catch-up: the pull request stays open as it is.
+ * @param link The pull request's link.
+ * @returns The comment.
+ */
+export function catchUpStoppedText(link: string): string {
+  return `Stopped as asked. My pull request ${link} stays open, and still conflicts with its base.`;
+}
