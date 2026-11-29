@@ -94,7 +94,7 @@ type LoadMounts = (
   environment: Environment,
 ) => Promise<Result<readonly ExtensionMount[], Problems>>;
 
-/** Where the engine logs, where a bug in a timer goes, how mounts load (tests replace it), where agent sessions live, when this worker runs them, and how many worker processes the deployment runs. */
+/** Where the engine logs, where a bug in a timer goes, how mounts load (tests replace it), where agent sessions live, when this worker runs them, how many worker processes the deployment runs, the web console's address, and the address pull requests link kept images under. */
 export interface EngineContext {
   readonly logger: Logger;
   readonly fatal: (thrown: unknown) => void;
@@ -102,6 +102,7 @@ export interface EngineContext {
   readonly load?: LoadMounts;
   readonly sessions?: SessionSettings | undefined;
   readonly web?: string | undefined;
+  readonly publicAddress?: string | undefined;
 }
 
 /** How often a worker logs its heartbeat and, while every pass is healthy, stamps its row in `workers`. */
@@ -545,6 +546,7 @@ function workflowsOf(
     logger: context.logger,
     registryProxyUrl: sessions.registryProxyUrl,
     environments: prepared.environments,
+    publicAddress: context.publicAddress,
   });
   if (!cards.ok) return cards;
   const workflows = [...builtIn, ...cards.value];

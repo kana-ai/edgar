@@ -2816,6 +2816,24 @@ describe('evidence', () => {
     expect(state.log.filter((entry) => order.includes(entry))).toEqual(order);
   });
 
+  test("an image the provider refers to is linked at the server's public address, and its public name stays with the run", async () => {
+    const state = world();
+    const name = `${'b'.repeat(32)}.png`;
+    state.keep = ok({ 'desktop-light.png': name });
+    state.publicAddress = 'https://edgar.example.com';
+    state.evidence.set('screens', {
+      collect: async () => ok({ section: '![desktop](evidence:desktop-light.png)', files: [shot] }),
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.drafts[0]?.body).toContain(`![desktop](https://edgar.example.com/pub/${name})`);
+    expect(state.stored.get('branch')).toMatchObject({
+      evidence: [
+        { mount: 'screens', files: ['desktop-light.png'], images: { 'desktop-light.png': name } },
+      ],
+    });
+  });
+
   test('a failing provider leaves a one-line note, and the pull request still opens', async () => {
     const state = world();
     state.evidence.set('screens', { collect: async () => err(unreadable) });

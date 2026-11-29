@@ -62,6 +62,7 @@ const input: BodyInput = {
   card: null,
   parts: [],
   evidence: [],
+  publicAddress: null,
 };
 
 const rendered = [
@@ -476,5 +477,40 @@ describe('evidence', () => {
     expect(
       pullText({ ...input, evidence: [{ mount: 'empty', section: '', files: [] }] }).body,
     ).not.toContain('## Evidence');
+  });
+
+  const name = `${'a'.repeat(32)}.png`;
+  const shots = {
+    mount: 'screens',
+    section:
+      'Before: ![desktop](evidence:desktop.png). Raw: evidence:desktop.png. Log: evidence:run.log.',
+    files: ['desktop.png', 'run.log'],
+    images: { 'desktop.png': name },
+  };
+
+  test("links each image a provider refers to at the server's public address, and notes a file with no public name", () => {
+    const { body } = pullText({
+      ...input,
+      evidence: [shots],
+      publicAddress: 'https://edgar.example.com',
+    });
+    const address = `https://edgar.example.com/pub/${name}`;
+    expect(body).toContain(
+      `Before: ![desktop](${address}). Raw: ${address}. Log: (image kept with the run).`,
+    );
+  });
+
+  test('says an image is kept with the run when no public address is set, or the entry has no public names', () => {
+    const kept = 'Before: (image kept with the run). Raw: (image kept with the run).';
+    expect(pullText({ ...input, evidence: [shots] }).body).toContain(kept);
+    const stored = { mount: shots.mount, section: shots.section, files: shots.files };
+    const { body } = pullText({
+      ...input,
+      evidence: [stored],
+      publicAddress: 'https://edgar.example.com',
+    });
+    expect(body).toContain(kept);
+    expect(body).not.toContain('evidence:');
+    expect(body).not.toContain('/pub/');
   });
 });

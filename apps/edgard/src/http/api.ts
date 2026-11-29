@@ -12,12 +12,13 @@ import {
   type Problems,
   type Result,
 } from '@edgar/core';
-import { createDatabase, defaultSessionLimits } from '@edgar/database';
+import { createDatabase, defaultSessionLimits, type Database } from '@edgar/database';
 import { databaseURLs, runDoctor } from '@edgar/doctor';
 import { resolveHostModule } from '@edgar/extensions';
 import { parseConfiguration } from '../configuration';
 import { createHandlers, type HandlerDependencies } from '../handlers';
 import type { Logger } from '../process/logger';
+import { findOf, publicImages } from './evidence';
 import { createMcp } from './mcp';
 import { createPipeline } from './pipeline';
 import { createLimiter } from './rate';
@@ -28,9 +29,9 @@ interface Endpoints {
   readonly mcp: (request: Request, address: string) => Promise<Response>;
 }
 
-/** The API of a running edgard: the endpoints behind sign-in, the same endpoints for the local socket, and how to close what they hold. */
+/** The API of a running edgard: the endpoints behind sign-in with the public images, the same endpoints for the local socket, and how to close what they hold. */
 export interface Api {
-  readonly endpoints: Endpoints;
+  readonly endpoints: Endpoints & { readonly pub: Endpoints['api'] };
   readonly local: Endpoints;
   readonly stop: () => Promise<void>;
 }
@@ -108,7 +109,30 @@ function workspaceDependencies(
 }
 
 /**
- * Starts the API on a workspace: its database, the sign-in of its mounted extensions, the read handlers, `/v1` and `/mcp`.
+ * Builds the API and tool endpoints of one listener.
+ * @param options The pipeline's options.
+ * @returns The endpoints.
+ */
+function endpointsOf(options: Parameters<typeof createPipeline>[0]): Endpoints {
+  return { api: createPipeline(options), mcp: createMcp({ ...options, version: '2' }) };
+}
+
+/**
+ * Builds the public images route, over the runs folder when this server has one, with its own limit per client address.
+ * @param database The server's database.
+ * @param runsRoot The runs folder, when the sessions are configured.
+ * @returns The endpoint.
+ */
+function publicOf(database: Database, runsRoot: string | undefined): Endpoints['api'] {
+  return publicImages({
+    files: runsRoot === undefined ? {} : { runsRoot },
+    find: findOf(database),
+    limiter: createLimiter({ limit: 600, windowMs: 60_000 }),
+  });
+}
+
+/**
+ * Starts the API on a workspace: its database, the sign-in of its mounted extensions, the read handlers, `/v1`, `/mcp` and the public images.
  * @param workspace The loaded workspace, or undefined when it did not load.
  * @param environment The workspace's variables.
  * @param logger Where refusals and internal errors are logged.
@@ -161,10 +185,9 @@ export async function startApi(
     log: logger,
     maxBodyBytes: 64 * 1024,
   };
-  const local = { ...options, local: true };
   return ok({
-    endpoints: { api: createPipeline(options), mcp: createMcp({ ...options, version: '2' }) },
-    local: { api: createPipeline(local), mcp: createMcp({ ...local, version: '2' }) },
+    endpoints: { ...endpointsOf(options), pub: publicOf(database, runsRoot) },
+    local: endpointsOf({ ...options, local: true }),
     stop: () => database.destroy(),
   });
 }
