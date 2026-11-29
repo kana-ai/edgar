@@ -22,6 +22,7 @@ import {
 } from '@edgar/database';
 import { sql } from 'kysely';
 import pg from 'pg';
+import { tellEnded } from '../delivery/endings';
 import { errors } from '../error';
 import { commit, failureJson } from '../store/guard';
 
@@ -293,7 +294,9 @@ async function wakeOne(
       : { step: { id: stepIdOf, from: 'waiting', to: 'failed', set: { failure } } }),
     event: { type: 'run_failed', data: failure },
   });
-  return failed.ok ? ok('timed_out') : failed;
+  if (!failed.ok) return failed;
+  await tellEnded(open, id, 'unanswered');
+  return ok('timed_out');
 }
 
 /**

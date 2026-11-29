@@ -368,6 +368,68 @@ describe('pollFeed', () => {
     });
   });
 
+  test('cancels the unfinished run of a card closed upstream, with the reason, and leaves the other cards alone', async () => {
+    const project = await oneFeed();
+    await pollFeed(
+      database(),
+      options(feeder([ok(page([card('c-1'), card('c-2')], 'p-1'))]).feeder),
+    );
+    await due(project);
+    const closed = card('c-1', { state: 'closed', version: '2099-01-02T00:00:00.000Z' });
+    await pollFeed(database(), options(feeder([ok(page([closed], 'p-2'))]).feeder));
+    const runs = await database()
+      .selectFrom('runs')
+      .select(['id', 'trigger_key', 'status'])
+      .where('project_id', '=', project)
+      .orderBy('trigger_key')
+      .execute();
+    const journal = await database()
+      .selectFrom('step_events')
+      .select(['actor_kind', 'actor_id', 'data'])
+      .where('run_id', '=', runs[0]?.id ?? '')
+      .where('type', '=', 'run_cancelled')
+      .execute();
+    expect(runs.map((run) => [run.trigger_key, run.status])).toEqual([
+      ['cards:c-1', 'cancelled'],
+      ['cards:c-2', 'pending'],
+    ]);
+    expect(journal).toEqual([
+      {
+        actor_kind: 'feeder',
+        actor_id: 'cards',
+        data: { by: 'cards', reason: 'The card was closed upstream.' },
+      },
+    ]);
+  });
+
+  test('leaves the run of a closed card alone once it opened a pull request, since its own merge may have closed the card', async () => {
+    const project = await oneFeed();
+    await pollFeed(database(), options(feeder([ok(page([card('c-1')], 'p-1'))]).feeder));
+    const run = await database()
+      .selectFrom('runs')
+      .select('id')
+      .where('project_id', '=', project)
+      .executeTakeFirstOrThrow();
+    await seedStep(database(), {
+      run_id: run.id,
+      name: 'draft',
+      kind: 'local',
+      status: 'succeeded',
+      started_at: new Date(),
+      finished_at: new Date(),
+      output: { pull: { url: 'https://forge.example.com/acme/app/pull/1' } },
+    });
+    await due(project);
+    const closed = card('c-1', { state: 'closed', version: '2099-01-02T00:00:00.000Z' });
+    await pollFeed(database(), options(feeder([ok(page([closed], 'p-2'))]).feeder));
+    const after = await database()
+      .selectFrom('runs')
+      .select('status')
+      .where('id', '=', run.id)
+      .executeTakeFirstOrThrow();
+    expect(after.status).toBe('pending');
+  });
+
   test('starts no second run for an item after its feeder is renamed', async () => {
     const project = await oneFeed();
     await pollFeed(database(), options(feeder([ok(page([card('c-1')], 'p-1'))]).feeder));
@@ -881,6 +943,14 @@ describe('pollFeed on a sighting of a fixed card', () => {
     expect(asked).toEqual([1]);
     expect(await keysOf(project)).toEqual([`cards:${id}`]);
     expect(await owedTo(id)).toEqual([['tracker', true, fixed]]);
+    const told = await database()
+      .selectFrom('owed_writes')
+      .select('desired')
+      .where('target', '=', id)
+      .executeTakeFirstOrThrow();
+    const text = JSON.stringify(told.desired);
+    expect(text).toContain(rateLimited.code);
+    expect(text).not.toContain(rateLimited.message);
   });
 
   test('starts a recurrence of the fixed run when the build seen holds the fix, carrying the sighting', async () => {

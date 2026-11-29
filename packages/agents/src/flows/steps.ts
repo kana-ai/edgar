@@ -98,6 +98,23 @@ function reasonOf(issue: z.core.$ZodIssue): string {
   return `${bound} ${unit}${had}`;
 }
 
+/** A reply wrapped whole in one code fence, with an optional json tag. */
+const fencedReply = /^```(?:json)?[ \t]*\n([\s\S]*?)\n?```$/i;
+
+/**
+ * Parses an agent's reply as JSON, reading inside one code fence when the fence wraps the whole reply, as models often send it.
+ * @param text The reply.
+ * @returns The parsed value, or not JSON.
+ */
+export function replyJson(text: string): Result<unknown, string> {
+  const trimmed = text.trim();
+  const inner = fencedReply.exec(trimmed)?.[1] ?? trimmed;
+  return fromThrowing(
+    (): unknown => JSON.parse(inner),
+    () => 'not JSON',
+  );
+}
+
 /**
  * Parses an agent's reply as one JSON object of a shape. The first reply that does not match goes back to its agent step once, with each problem named in the state, which the step's prompt shows; a second stops the run with the first issue.
  * @param step The agent step the reply came from, which the jump goes back to.
@@ -113,10 +130,7 @@ export function reread<N extends string, S extends { readonly reask?: Reask | un
   state: S,
 ): Result<Read<T, S> | Jump<N, S>, Stop> {
   const { reask: last, ...rest } = state;
-  const json = fromThrowing(
-    (): unknown => JSON.parse(reply.text),
-    () => 'not JSON',
-  );
+  const json = replyJson(reply.text);
   const parsed = schema.safeParse(json.ok ? json.value : undefined, { reportInput: true });
   if (parsed.success) return ok({ value: parsed.data, state: rest });
   const issues = parsed.error.issues;
@@ -270,11 +284,11 @@ export async function moved(
 }
 
 /**
- * Owes the comment that says why the run ends, and hands the problem to the last step, which stops the run with it; a failing step would roll the comment back.
+ * Owes the comment that says why the run ends, under the `ended` slot the engine's own ending uses, so the card is told once; then hands the problem to the last step, which stops the run with it; a failing step would roll the comment back.
  * @param ports The ports.
  * @param context The step's context.
  * @param state Any state with the run input.
- * @param said The comment's event and text.
+ * @param text What the comment says.
  * @param found The problem the run ends with.
  * @returns The jump to the last step.
  */
@@ -282,10 +296,10 @@ export async function halted(
   ports: CardPorts,
   context: LocalContext,
   state: { readonly input: RunInput },
-  said: { readonly event: string; readonly text: string },
+  text: string,
   found: Problem,
 ): Promise<Jump<'ended', z.infer<typeof Halt>>> {
-  await comment(ports, context, state, said.event, said.text);
+  await comment(ports, context, state, 'ended', text);
   return new Jump('ended', { halt: found });
 }
 
@@ -319,8 +333,7 @@ export async function planned(
   if ('decline' in plan) {
     const reason = plan.decline;
     const found = problem(errors, 'error_flow_declined', { step: 'plan', reason });
-    const said = { event: 'declined', text: declinedText('plan', reason) };
-    return ok(await halted(ports, context, state, said, found));
+    return ok(await halted(ports, context, state, declinedText('plan', reason), found));
   }
   const frozen = freeze(state.input, state.project.configuration);
   if (state.input.trust !== 'team') {
@@ -419,8 +432,7 @@ export async function implemented(
     return ok(new Jump('plan', { input, project, reason: state.reason, replan }));
   }
   const found = problem(errors, 'error_plan_rejected', { reason });
-  const said = { event: 'plan_rejected', text: planRejectedText(reason) };
-  return ok(await halted(ports, context, state, said, found));
+  return ok(await halted(ports, context, state, planRejectedText(reason), found));
 }
 
 /**

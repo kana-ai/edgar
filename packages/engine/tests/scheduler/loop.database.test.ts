@@ -138,7 +138,12 @@ async function startRun(
  */
 async function askCancel(run: RunId): Promise<Result<unknown, Problem>> {
   return transaction(current().database, (open) =>
-    cancelRun(open, run, memberId.parse(crypto.randomUUID()), 'test-release'),
+    cancelRun(
+      open,
+      run,
+      { kind: 'member', id: memberId.parse(crypto.randomUUID()) },
+      'test-release',
+    ),
   );
 }
 

@@ -27,7 +27,15 @@ import { executeStep, insertStep } from '../../src/steps/execute';
 import type { StepOutcome, StepRow } from '../../src/steps/settle';
 import type { Fence } from '../../src/store/leases';
 import { sendSignal } from '../../src/store/signals';
-import { claimRun, release, runningRun, startRun } from '../seed';
+import {
+  claimRun,
+  endedNotice,
+  release,
+  runningRun,
+  seedCardThread,
+  startRun,
+  toldOf,
+} from '../seed';
 
 const fresh = await freshDatabase();
 const database = fresh.database;
@@ -521,6 +529,22 @@ describe('the agent step', () => {
     });
     expect((await state(fence, step)).run.failure).toMatchObject({
       code: 'error_run_deadline_passed',
+    });
+  });
+
+  test('a passed deadline tells the card and the thread once that the run ran out of time', async () => {
+    const fence = await runningRun(database);
+    await seedCardThread(database, fence.runId);
+    const step = await stepOf(fence);
+    await database
+      .updateTable('runs')
+      .set({ deadline_at: new Date(Date.now() - 1_000) })
+      .where('id', '=', fence.runId)
+      .execute();
+    await execute(fence, step, fakePort(scripted([])).port);
+    expect(await toldOf(database, fence.runId)).toEqual({
+      comments: [1],
+      notices: [endedNotice(fence.runId, 'timed_out')],
     });
   });
 

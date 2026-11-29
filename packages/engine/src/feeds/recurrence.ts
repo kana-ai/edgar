@@ -1,6 +1,7 @@
 import {
   ok,
   runId,
+  type ErrorKind,
   type FeedItem,
   type FleetRelease,
   type Forge,
@@ -68,6 +69,19 @@ const questionLimit = 20;
 const fullCommit = /^[0-9a-f]{40}$/;
 const seenTime = z.iso.datetime({ offset: true });
 const RunTracker = z.object({ tracker: z.string().min(1) });
+
+/** What a release provider's failure says on a card, by its kind, so no vendor text reaches the card. */
+const providerSays = {
+  invalid: 'refused the question as malformed',
+  rejected: 'refused the question',
+  unauthenticated: 'did not accept its sign-in',
+  denied: 'does not allow EDGAR to read it',
+  not_found: 'does not know the service',
+  conflict: 'reported a conflict',
+  rate_limited: 'asked EDGAR to slow down',
+  unavailable: 'did not answer',
+  internal: 'failed on its side',
+} as const satisfies Record<ErrorKind, string>;
 
 /**
  * The sighting an item carries, its environment cleaned and clipped, and a time or commit that is not well formed left out.
@@ -169,7 +183,10 @@ async function buildsOf(
   const asked = known ?? releases.running({ service: watch.service, environment }, asking.signal);
   asking.placements.set(key, asked);
   const placement = await asked;
-  if (!placement.ok) return { kind: 'unplaced', reason: placement.error.message };
+  if (!placement.ok) {
+    const { kind, code } = placement.error;
+    return { kind: 'unplaced', reason: `the release provider ${providerSays[kind]} (${code})` };
+  }
   const fleets: readonly FleetRelease[] =
     placement.value.kind === 'placed' ? placement.value.fleets : [];
   if (fleets.length === 0)

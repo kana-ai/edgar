@@ -195,6 +195,27 @@ describe('githubTracker.find', () => {
     });
   });
 
+  test.each([
+    ['carries the label alone', [{ name: 'edgar: review' }], 'open', 'present'],
+    ['lacks the label', [{ name: 'edgar: working' }], 'open', 'absent'],
+    [
+      'still carries an earlier label',
+      [{ name: 'edgar: review' }, { name: 'edgar: working' }],
+      'open',
+      'absent',
+    ],
+    ['is closed', [], 'closed', 'present'],
+  ] as const)('reads back a move on an issue that %s', async (_case, labels, state, expected) => {
+    const move = JSON.stringify({
+      state: 'edgar: review',
+      ahead: [],
+      behind: ['edgar: working'],
+      stage: 'review',
+    });
+    const { tracker } = trackerWith([answer(200, { state, labels })]);
+    expect(await tracker.find(owed('status', move), signal)).toEqual({ ok: true, value: expected });
+  });
+
   test('maps an issue of the wrong shape to a bad answer', async () => {
     const { tracker } = trackerWith([answer(200, { state: 'open' })]);
     expect(await tracker.find(owed('status', 'open'), signal)).toMatchObject({

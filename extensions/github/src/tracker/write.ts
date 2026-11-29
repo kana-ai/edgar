@@ -12,7 +12,16 @@ import { z } from 'zod';
 import { notSent } from '../client/mapping';
 import { issueAddress, type IssueAddress } from '../client/rest';
 import { errors } from '../error';
-import { labelNames, readBack, send, type GithubTrackerContext } from './find';
+import {
+  Issue,
+  issueMove,
+  labelNames,
+  readBack,
+  send,
+  statusMove,
+  type GithubTrackerContext,
+  type StatusMove,
+} from './find';
 
 type Written = Result<{ readonly remoteId: string }, ProviderError>;
 
@@ -92,9 +101,71 @@ async function react(
 }
 
 /**
- * Closes or reopens the issue.
+ * Updates the issue's fields once.
  * @param context The token and the fetcher.
- * @param write The owed write; `desired` is open or closed.
+ * @param write The owed write.
+ * @param address The issue.
+ * @param body The fields to set.
+ * @param signal Cancels the call.
+ * @returns The issue, or the failure.
+ */
+async function update(
+  context: GithubTrackerContext,
+  write: OwedWrite,
+  address: IssueAddress,
+  body: Readonly<Record<string, string>>,
+  signal: AbortSignal,
+): Promise<Written> {
+  const updated = await send(
+    context,
+    write,
+    { method: 'PATCH', path: address.path, body, operation: 'issues.update' },
+    Updated,
+    signal,
+  );
+  return updated.ok ? ok({ remoteId: write.target }) : updated;
+}
+
+/**
+ * Moves the issue to the label of a stage after reading it, as `issueMove` plans: adds the label, which GitHub creates when the repository does not have it yet, takes off the labels of earlier stages, and closes the issue on done. Each call changes nothing when sent again, so a move cut short is sent again whole.
+ * @param context The token and the fetcher.
+ * @param write The owed write.
+ * @param address The issue.
+ * @param move The move.
+ * @param signal Cancels the calls.
+ * @returns The issue, or the first failure.
+ */
+async function moveIssue(
+  context: GithubTrackerContext,
+  write: OwedWrite,
+  address: IssueAddress,
+  move: StatusMove,
+  signal: AbortSignal,
+): Promise<Written> {
+  const read = { path: address.path, operation: 'issues.get' };
+  const issue = await send(context, write, { method: 'GET', ...read }, Issue, signal);
+  if (!issue.ok) return issue;
+  const planned = issueMove(issue.value, move);
+  const path = `${address.path}/labels`;
+  if (planned.add.length > 0) {
+    const add = { path, body: { labels: planned.add }, operation: 'labels.add' };
+    const added = await send(context, write, { method: 'POST', ...add }, Labelled, signal);
+    if (!added.ok) return added;
+  }
+  for (const name of planned.remove) {
+    const label = `${path}/${encodeURIComponent(name)}`;
+    const remove = { path: label, operation: 'labels.remove' };
+    const removed = await send(context, write, { method: 'DELETE', ...remove }, Labelled, signal);
+    if (!removed.ok) return removed;
+  }
+  if (!planned.close) return ok({ remoteId: write.target });
+  return update(context, write, address, { state: 'closed', state_reason: 'completed' }, signal);
+}
+
+/**
+ * Moves the issue through its feeder's `statuses`, or closes or reopens it.
+ * @param context The token and the fetcher.
+ * @param write The owed write; `desired` is a move, open or closed.
  * @param address The issue.
  * @param signal Cancels the call.
  * @returns The issue, or the failure; another value is `error_github_desired_invalid`.
@@ -105,6 +176,8 @@ async function setStatus(
   address: IssueAddress,
   signal: AbortSignal,
 ): Promise<Written> {
+  const move = statusMove(write);
+  if (move !== undefined) return moveIssue(context, write, address, move, signal);
   const state = DesiredState.safeParse(write.desired);
   if (!state.success) {
     const found = problem(errors, 'error_github_desired_invalid', {
@@ -113,15 +186,7 @@ async function setStatus(
     });
     return err(notSent(found, { operation: 'issues.update', target: write.target, read: false }));
   }
-  const body = { state: state.data };
-  const updated = await send(
-    context,
-    write,
-    { method: 'PATCH', path: address.path, body, operation: 'issues.update' },
-    Updated,
-    signal,
-  );
-  return updated.ok ? ok({ remoteId: write.target }) : updated;
+  return update(context, write, address, { state: state.data }, signal);
 }
 
 /**
@@ -172,7 +237,7 @@ async function deliver(
 }
 
 /**
- * Builds the GitHub tracker: comments, open or closed, labels and the "seen" reaction, each read back on a lost answer.
+ * Builds the GitHub tracker: comments, the status label of a stage, open or closed, labels and the "seen" reaction, each read back on a lost answer.
  * @param context The token and the host's fetcher.
  * @returns The tracker.
  */
