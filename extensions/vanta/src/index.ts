@@ -1,5 +1,6 @@
 import { defineExtension, secret } from '@edgar/core';
 import { z } from 'zod';
+import { githubReader } from './client/github';
 import { session } from './client/token';
 import { vantaFeeder } from './feeder/poll';
 
@@ -19,7 +20,13 @@ const repository = z
   .max(140)
   .regex(/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/, 'use owner/name, such as acme/tools');
 
-/** Vanta: failing compliance tests as work items, with their failing resources, archived when they pass again; each failing resource names the project the test routes to; with upstream set, a person's word deactivates them. */
+/** The tests whose pull requests merged in an internal repository without an approval are deactivated in Vanta, and the reason Vanta records. */
+const internalPulls = z.strictObject({
+  tests: z.array(z.string().trim().min(1).max(200)).min(1).max(50),
+  reason: z.string().trim().min(1).max(300),
+});
+
+/** Vanta: failing compliance tests as work items, with their failing resources, archived when they pass again; each failing resource names the project the test routes to; with upstream set, a person's word deactivates them, and so do internal merges of the listed tests. */
 export const vanta = defineExtension({
   name: 'vanta',
   version: '0.1.0',
@@ -32,14 +39,32 @@ export const vanta = defineExtension({
       defaultProject: projectName.optional(),
       internalRepositories: z.array(repository).max(50).default([]),
       upstream: z.boolean().default(false),
+      internalPulls: internalPulls.optional(),
     })
+    .refine((options) => options.internalPulls === undefined || options.upstream, {
+      message: 'internalPulls deactivates in Vanta; set upstream = true with it',
+      path: ['internalPulls'],
+    })
+    .refine(
+      (options) => options.internalPulls === undefined || options.internalRepositories.length > 0,
+      { message: 'internalPulls needs the internalRepositories it names', path: ['internalPulls'] },
+    )
     .prefault({}),
   environment: z.object({
     VANTA_CLIENT_ID: z.string().min(1).max(200),
     VANTA_CLIENT_SECRET: z.string().max(500).pipe(secret),
+    GITHUB_TOKEN: z.string().max(500).pipe(secret).optional(),
   }),
-  hosts: ['api.vanta.com'],
-  feeder: ({ options, environment, fetch }) => {
+  hosts: ['api.vanta.com', 'api.github.com'],
+  feeder: ({ options, environment, fetch, log }) => {
+    const token = environment.GITHUB_TOKEN;
+    const pulls = options.internalPulls;
+    if (pulls !== undefined && token === undefined)
+      log.warn('vanta: internalPulls needs GITHUB_TOKEN; their pull requests are filed as before');
+    const github =
+      pulls === undefined || token === undefined
+        ? {}
+        : { internalPulls: pulls, github: githubReader({ fetch, token, now: Date.now }) };
     const reader = session({
       fetch,
       clientId: environment.VANTA_CLIENT_ID,
@@ -54,6 +79,8 @@ export const vanta = defineExtension({
       placement: { places: options.assets, defaultProject: options.defaultProject },
       internalRepositories: options.internalRepositories,
       upstream: options.upstream,
+      log,
+      ...github,
     });
   },
 });

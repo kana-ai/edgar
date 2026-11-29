@@ -22,6 +22,14 @@ export interface Failed {
   readonly cause: unknown;
 }
 
+/** How one vendor's failures are built: a refused answer, a call held back, one with no answer and one whose body cannot be read. */
+export interface Vendor {
+  readonly failure: (call: Call, failed: Failed) => ProviderError;
+  readonly held: (call: Call, reset: number) => ProviderError;
+  readonly unanswered: (call: Call, cause: unknown) => ProviderError;
+  readonly badAnswer: (call: Call, cause: unknown) => ProviderError;
+}
+
 /** The longest Retry-After Edgar honours; a longer one is cut to this. */
 const longestWaitMilliseconds = 3_600_000;
 
@@ -86,13 +94,17 @@ function provider(
 }
 
 /**
- * Reads when a refused call may be sent again from its Retry-After header: seconds or an HTTP date, at most an hour away.
+ * Reads when a refused call may be sent again from its Retry-After header, seconds or an HTTP date, or else from a spent rate limit's reset time in epoch seconds, as GitHub sends it; at most an hour away.
  * @param headers The answer's headers.
  * @param now The time the answer came, in milliseconds.
- * @returns The time in milliseconds, or undefined when the header is missing or unreadable.
+ * @returns The time in milliseconds, or undefined when the headers say nothing readable.
  */
 export function resetOf(headers: Headers, now: number): number | undefined {
   const text = headers.get('retry-after')?.trim() ?? '';
+  const spent = headers.get('x-ratelimit-remaining')?.trim() === '0';
+  const epoch = headers.get('x-ratelimit-reset')?.trim() ?? '';
+  if (text === '' && spent && /^[0-9]{1,12}$/.test(epoch))
+    return Math.min(Math.max(Number(epoch) * 1000, now), now + longestWaitMilliseconds);
   if (text === '') return undefined;
   const at = /^[0-9]+$/.test(text) ? now + Number(text) * 1000 : Date.parse(text);
   if (!Number.isFinite(at)) return undefined;
@@ -149,7 +161,7 @@ export function vantaFailure(call: Call, failed: Failed): ProviderError {
  * @param reset When calls may be sent again, in milliseconds.
  * @returns A temporary rate limit, never sent.
  */
-export function held(call: Call, reset: number): ProviderError {
+function held(call: Call, reset: number): ProviderError {
   const found = problem(errors, 'error_vanta_rate_limited', {
     operation: call.operation,
     reset: resetText(reset),
@@ -168,7 +180,7 @@ export function held(call: Call, reset: number): ProviderError {
  * @param cause What the fetcher threw.
  * @returns The refusal when the host refused the fetch, otherwise unavailable and temporary.
  */
-export function unanswered(call: Call, cause: unknown): ProviderError {
+function unanswered(call: Call, cause: unknown): ProviderError {
   if (cause instanceof Error && '_tag' in cause && cause._tag === 'fetch_refused') {
     const refused = problem(errors, 'error_vanta_fetch_refused', { operation: call.operation });
     return provider(refused, call, {
@@ -233,3 +245,6 @@ export function notSent(found: Problem, call: Call): ProviderError {
     cause: undefined,
   });
 }
+
+/** How Vanta's failures are built. */
+export const vantaVendor: Vendor = { failure: vantaFailure, held, unanswered, badAnswer };

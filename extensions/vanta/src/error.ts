@@ -58,6 +58,47 @@ export const errors = {
     description: 'Vanta answered #{operation} with a body Edgar cannot read.',
     fix: 'Report it with the logged cause; the Vanta API may have changed.',
   },
+  error_vanta_github_unauthenticated: {
+    kind: 'unauthenticated',
+    description: 'GitHub refused the token for #{operation}.',
+    fix: "Set the vanta mount's GITHUB_TOKEN to a token that is not expired or revoked.",
+  },
+  error_vanta_github_denied: {
+    kind: 'denied',
+    description: 'GitHub will not let the token run #{operation}.',
+    fix: 'Give the token read access to the pull requests of every repository of the owners of internalRepositories, and to their organization.',
+  },
+  error_vanta_github_not_found: {
+    kind: 'not_found',
+    description: 'GitHub found nothing for #{operation}.',
+    fix: 'Check that each repository in internalRepositories exists and that the token can read it.',
+  },
+  error_vanta_github_invalid: {
+    kind: 'invalid',
+    description: 'GitHub refused #{operation} as invalid.',
+    fix: 'Report it with the logged cause; the request Edgar sent no longer matches the GitHub API.',
+  },
+  error_vanta_github_rate_limited: {
+    kind: 'rate_limited',
+    description: 'GitHub rate limited #{operation}.',
+    fix: 'Let the feed ask again on its next poll; the token shares its GitHub rate limit with anything else that uses it.',
+  },
+  error_vanta_github_unavailable: {
+    kind: 'unavailable',
+    description: 'GitHub did not answer #{operation}.',
+    fix: 'Wait and let the feed ask again; check the GitHub status page if it lasts.',
+  },
+  error_vanta_github_bad_answer: {
+    kind: 'internal',
+    description: 'GitHub answered #{operation} with a body Edgar cannot read.',
+    fix: 'Report it with the logged cause; the GitHub API may have changed.',
+  },
+  error_vanta_github_unexpected: {
+    kind: 'internal',
+    description:
+      'GitHub answered #{operation} with status #{status}, which Edgar does not classify.',
+    fix: 'Report it with the logged cause so the mapping table can learn it.',
+  },
   error_vanta_unexpected: {
     kind: 'internal',
     description:
