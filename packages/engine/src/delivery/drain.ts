@@ -89,7 +89,7 @@ export function deliveryLeaseEnd(): RawBuilder<Date> {
 }
 
 /**
- * How a send settles: delivered, retried while attempts are left after a temporary failure or a lost answer (which may have landed, so the next send can read it back), or dead.
+ * How a send settles: delivered, retried while attempts are left after a temporary failure or a lost answer (which may have landed, so the next send reads it back first), or dead. An unreadable answer is retried only when the call did not call it permanent, since every vendor's fallback for a refusal no mapping row knows is a permanent unreadable answer.
  * @param outcome What the send returned.
  * @param attempts The attempts spent, this one included.
  * @param maxAttempts The attempts the row may spend.
@@ -101,11 +101,10 @@ export function settlementOf(
   maxAttempts: number,
 ): Settlement {
   if (outcome.ok) return 'delivered';
+  const { progress, retry } = outcome.error;
   const lost =
-    outcome.error.progress === 'sent_without_answer' || outcome.error.progress === 'bad_answer';
-  return attempts < maxAttempts && (outcome.error.retry === 'temporary' || lost)
-    ? 'retrying'
-    : 'dead';
+    progress === 'sent_without_answer' || (progress === 'bad_answer' && retry !== 'permanent');
+  return attempts < maxAttempts && (retry === 'temporary' || lost) ? 'retrying' : 'dead';
 }
 
 /**

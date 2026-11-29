@@ -20,6 +20,7 @@ import {
 import { z } from 'zod';
 import { graphql } from '../client/graphql';
 import { badAnswer, type Call } from '../client/mapping';
+import { assigneesOf } from './assignees';
 
 /** What the Linear feeder is built from: the mount's options, its API key and the host's fetcher. */
 export interface LinearFeedContext {
@@ -574,10 +575,12 @@ async function pollPage(
 }
 
 /**
- * Builds the Linear feeder: issues of the configured teams carrying the label, or assigned to the API key's user, each open one with its newest comments, attachment links and linked issues, and the comments on them, oldest changes first, one page per poll.
+ * Builds the Linear feeder: issues of the configured teams carrying the label, or assigned to the API key's user, each open one with its newest comments, attachment links and linked issues, and the comments on them, oldest changes first, one page per poll. On a mount that takes only the cards assigned to that user, it also reads who cards are assigned to now, so a card a person took from it is known; on any other mount a card may be a person's from the start, so it reads none.
  * @param context The options, the API key and the host's fetcher.
  * @returns The feeder.
  */
 export function linearFeeder(context: LinearFeedContext): Feeder {
-  return { poll: (position, signal) => pollPage(context, position, signal) };
+  const poll: Feeder['poll'] = (position, signal) => pollPage(context, position, signal);
+  if (context.options.assigned !== 'me') return { poll };
+  return { poll, assignees: (ids, signal) => assigneesOf(context, ids, signal) };
 }

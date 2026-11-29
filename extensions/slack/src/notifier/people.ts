@@ -1,4 +1,12 @@
-import { err, ok, type Fetcher, type ProviderError, type Result, type Secret } from '@edgar/core';
+import {
+  err,
+  fanOut,
+  ok,
+  type Fetcher,
+  type ProviderError,
+  type Result,
+  type Secret,
+} from '@edgar/core';
 import { z } from 'zod';
 import { badAnswer } from '../client/mapping';
 import { slack } from '../client/api';
@@ -26,6 +34,12 @@ const maximumPeople = 1000;
 
 /** How long a miss is kept before Slack is asked again: somebody may have joined since. */
 const missMilliseconds = 6 * 60 * 60 * 1000;
+
+/** How many people are looked up at once. */
+const lookupsAtOnce = 4;
+
+/** How long the lookups for one message may take together. */
+const lookupsMilliseconds = 60_000;
 
 const Found = z.object({ user: z.object({ id: z.string().regex(/^[UW][A-Z0-9]{2,20}$/) }) });
 const Identity = z.object({
@@ -81,4 +95,23 @@ export function accounts(access: SlackAccess): Accounts {
       return ok(self);
     },
   };
+}
+
+/**
+ * Looks up several people, at most four at once; once the lookups are cancelled or run out of time, nobody is named, as a failed lookup names nobody.
+ * @param people The mount's accounts.
+ * @param emails The addresses, in order.
+ * @param signal Cancels the lookups.
+ * @returns The Slack user ids in the same order, `undefined` for a person not found.
+ */
+export async function mentions(
+  people: Accounts,
+  emails: readonly (string | undefined)[],
+  signal: AbortSignal,
+): Promise<readonly (string | undefined)[]> {
+  const bounds = { limit: lookupsAtOnce, signal, timeoutMilliseconds: lookupsMilliseconds };
+  const found = await fanOut(emails, bounds, async (email, _index, joined) =>
+    ok(await people.mention(email, joined)),
+  );
+  return found.ok ? found.value : [];
 }

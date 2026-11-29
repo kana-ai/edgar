@@ -42,9 +42,8 @@ export const Spend: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(canvas.getByRole('figure')).toBeVisible();
-    await expect(
-      canvas.getByRole('table', { name: 'Spend per day, US dollars' }),
-    ).toBeInTheDocument();
+    const table = canvas.getByRole('table', { name: 'Spend per day, US dollars' });
+    await expect(table.closest('.sr-only')?.getBoundingClientRect().height).toBeLessThanOrEqual(1);
     await expect(canvas.getByText('$41.20, $3.25 of it estimated')).toBeInTheDocument();
     await expect(canvas.queryByRole('button')).toBeNull();
   },
