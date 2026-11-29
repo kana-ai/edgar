@@ -10,7 +10,7 @@ import {
 import { jsonb, type Database, type DatabaseTransaction, type JsonValue } from '@edgar/database';
 import { sql } from 'kysely';
 import { z } from 'zod';
-import { tellEnded } from '../delivery/endings';
+import { tellEnded, type Ending } from '../delivery/endings';
 import { errors } from '../error';
 import type { RunStatus } from '../machine/run';
 import type { StepStatus } from '../machine/step';
@@ -117,7 +117,8 @@ export async function failStep(
   failure: FailureFacts,
 ): Promise<Result<StepOutcome, Problem>> {
   const base = commitBase(execution);
-  const json = failureJson(failure);
+  const facts = await overdue(open, execution, failure);
+  const json = failureJson(facts);
   if (step.from === 'pending') {
     const started = await commit(open, {
       ...base,
@@ -141,14 +142,53 @@ export async function failStep(
     event: { type: 'run_failed', data: json },
   });
   if (!left.ok) return left;
-  const ending =
-    failure.code === 'error_run_deadline_passed'
-      ? 'deadline'
-      : failure.code === 'error_run_budget_spent'
-        ? 'budget'
-        : 'failed';
-  await tellEnded(open, execution.fence.runId, ending);
+  await tellEnded(open, execution.fence.runId, await endingOf(open, step.id, facts));
   return ok({ step: 'failed', run: 'failed' });
+}
+
+/**
+ * Reads a turn the watchdog stopped at its limit as the run's deadline when that deadline has passed, since a turn is stopped at the earlier of its stage's limit and the run's deadline.
+ * @param open The transaction.
+ * @param execution The execution.
+ * @param failure What went wrong.
+ * @returns error_run_deadline_passed for a stopped turn past the run's deadline, or the failure as it is.
+ */
+async function overdue(
+  open: DatabaseTransaction,
+  execution: Execution,
+  failure: FailureFacts,
+): Promise<FailureFacts> {
+  if (failure.code !== 'error_runtime_timed_out') return failure;
+  const run = await open
+    .selectFrom('runs')
+    .select('deadline_at')
+    .where('id', '=', execution.fence.runId)
+    .executeTakeFirstOrThrow();
+  if (run.deadline_at.getTime() > Date.now()) return failure;
+  return problem(errors, 'error_run_deadline_passed', { deadline: run.deadline_at.toISOString() });
+}
+
+/**
+ * Picks how the card hears a failed run ended: out of time, out of budget, a step that reached its stage's limit, or failed.
+ * @param open The transaction.
+ * @param step The failed step.
+ * @param failure What went wrong.
+ * @returns The ending.
+ */
+async function endingOf(
+  open: DatabaseTransaction,
+  step: StepId,
+  failure: FailureFacts,
+): Promise<Ending> {
+  if (failure.code === 'error_run_deadline_passed') return 'deadline';
+  if (failure.code === 'error_run_budget_spent') return 'budget';
+  if (failure.code !== 'error_runtime_timed_out') return 'failed';
+  const row = await open
+    .selectFrom('steps')
+    .select('name')
+    .where('id', '=', step)
+    .executeTakeFirstOrThrow();
+  return { stage: row.name };
 }
 
 /**
