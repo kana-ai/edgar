@@ -174,6 +174,7 @@ function factsOf(project: Project, forges: readonly string[]): Result<ProjectFac
   if (!repository.success)
     return err(failure(problem(errors, 'error_repository_unnamed', { url: first.url })));
   const checks = project.file.checks.map(({ name, run }) => ({ name, run }));
+  const releases = project.file.releases;
   return ok({
     mount,
     repository: repository.data,
@@ -181,6 +182,16 @@ function factsOf(project: Project, forges: readonly string[]): Result<ProjectFac
     checks,
     ci: first.ci ? 'expected' : 'none',
     configuration: { repository: { url: first.url, branch: first.branch ?? null }, checks },
+    ...(releases === undefined
+      ? {}
+      : {
+          releases: {
+            mount: releases.mount,
+            service: releases.service,
+            environment: releases.environment,
+            waitDays: releases.wait_days,
+          },
+        }),
   });
 }
 

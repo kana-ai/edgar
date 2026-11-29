@@ -1,0 +1,222 @@
+import {
+  ok,
+  runId,
+  type FleetRelease,
+  type Forge,
+  type ProviderError,
+  type ReleasePlacement,
+  type Releases,
+  type Result,
+} from '@edgar/core';
+import { transaction, type Database, type DatabaseFailure } from '@edgar/database';
+import { z } from 'zod';
+import { sendSignal } from '../store/signals';
+import { PullWatch, waitingRuns } from './pulls';
+
+/** The signal a run waits on until its merged fix runs in an environment, or the wait is overdue. */
+export const deploySignal = 'deploy.live';
+
+const sha = z.string().regex(/^[0-9a-f]{40}$/);
+
+/** The input of a step that waits on `deploy.live`: the releases mount and the service and environment it asks about, the forge mount and repository that compare commits, the merged commit, and when the wait is overdue. */
+export const DeployWatch = z.strictObject({
+  releases: z.string().min(1).max(63),
+  service: z.string().min(1).max(100),
+  environment: z.string().min(1).max(40),
+  forge: z.string().min(1).max(63),
+  repository: PullWatch.shape.repository,
+  commit: sha,
+  deadline: z.iso.datetime(),
+});
+/** What a deploy wait watches. */
+export type DeployWatch = z.infer<typeof DeployWatch>;
+
+/** What a deploy wait hears: live, with the fleets running a build that holds the fix, or overdue once the deadline passed without it. */
+export const DeployHeard = z.discriminatedUnion('outcome', [
+  z.strictObject({
+    outcome: z.literal('live'),
+    environment: z.string().min(1).max(40),
+    fleets: z
+      .array(
+        z.strictObject({
+          fleet: z.string().min(1),
+          commit: sha,
+          deployedAt: z.iso.datetime({ offset: true }),
+        }),
+      )
+      .min(1),
+  }),
+  z.strictObject({ outcome: z.literal('overdue'), environment: z.string().min(1).max(40) }),
+]);
+
+/** What one deploy watch pass did: waits read, runs told their fix is live or overdue, and reads or sends that failed. */
+export interface DeployTally {
+  readonly checked: number;
+  readonly live: number;
+  readonly overdue: number;
+  readonly failed: number;
+}
+
+/** The releases and forges by mount id, the release that sends, the stop signal, the pass size, the clock, and the compare answers already known, kept across passes since whether one commit holds another never changes. */
+export interface DeployOptions {
+  readonly releases: ReadonlyMap<string, Releases>;
+  readonly forges: ReadonlyMap<string, Forge>;
+  readonly release: string;
+  readonly signal: AbortSignal;
+  readonly limit: number;
+  readonly now: () => Date;
+  readonly held: Map<string, boolean>;
+}
+
+/** Where a watched fix stands: running on every fleet, past its deadline without that, or still to wait for. */
+type Verdict =
+  | { readonly kind: 'live'; readonly fleets: readonly FleetRelease[] }
+  | { readonly kind: 'overdue' }
+  | { readonly kind: 'waiting' };
+
+/** The placements asked in one pass, by releases mount, service and environment. */
+type Placements = Map<string, Promise<Result<ReleasePlacement, ProviderError>>>;
+
+const heldLimit = 10_000;
+
+/**
+ * Asks the forge whether a build holds the fix, once per build, since the answer never changes.
+ * @param forge The forge.
+ * @param watch The watch.
+ * @param build The commit a fleet runs.
+ * @param options The known answers and the stop signal.
+ * @returns Whether it holds the fix, or undefined when the forge cannot tell.
+ */
+async function holds(
+  forge: Forge,
+  watch: DeployWatch,
+  build: string,
+  options: DeployOptions,
+): Promise<boolean | undefined> {
+  const key = `${watch.repository}:${watch.commit}:${build}`;
+  const known = options.held.get(key);
+  if (known !== undefined || forge.contains === undefined) return known;
+  const answer = await forge.contains(watch.repository, watch.commit, build, options.signal);
+  if (!answer.ok) return undefined;
+  if (options.held.size >= heldLimit) options.held.clear();
+  options.held.set(key, answer.value);
+  return answer.value;
+}
+
+/**
+ * Reads whether every fleet runs a build that holds the fix; a fleet the forge cannot judge is a failure, and a placement on no fleet is not live.
+ * @param watch The watch.
+ * @param options The releases, forges and known answers.
+ * @param placements The placements already asked in this pass.
+ * @returns Live with the fleets, not live, or failed.
+ */
+async function live(
+  watch: DeployWatch,
+  options: DeployOptions,
+  placements: Placements,
+): Promise<readonly FleetRelease[] | 'not_live' | 'failed'> {
+  const releases = options.releases.get(watch.releases);
+  const forge = options.forges.get(watch.forge);
+  if (releases === undefined || forge === undefined) return 'failed';
+  const key = `${watch.releases}:${watch.service}:${watch.environment}`;
+  const target = { service: watch.service, environment: watch.environment };
+  const asked = placements.get(key) ?? releases.running(target, options.signal);
+  placements.set(key, asked);
+  const placement = await asked;
+  if (!placement.ok) return 'failed';
+  if (placement.value.kind !== 'placed' || placement.value.fleets.length === 0) return 'not_live';
+  for (const fleet of placement.value.fleets) {
+    const held = await holds(forge, watch, fleet.commit, options);
+    if (held === undefined) return 'failed';
+    if (!held) return 'not_live';
+  }
+  return placement.value.fleets;
+}
+
+/**
+ * Judges one watched fix: live once every fleet runs a build that holds it, overdue once its deadline passed without that, even when the provider cannot tell, and failed before the deadline when it cannot.
+ * @param watch The watch.
+ * @param options The releases, forges, clock and known answers.
+ * @param placements The placements already asked in this pass, so each target is asked once.
+ * @returns The verdict, or failed.
+ */
+export async function judged(
+  watch: DeployWatch,
+  options: DeployOptions,
+  placements: Placements,
+): Promise<Verdict | 'failed'> {
+  const fleets = await live(watch, options, placements);
+  if (typeof fleets !== 'string') return { kind: 'live', fleets };
+  if (options.now().getTime() >= Date.parse(watch.deadline)) return { kind: 'overdue' };
+  return fleets === 'failed' ? 'failed' : { kind: 'waiting' };
+}
+
+/**
+ * Judges one waiting run and tells it, once per commit and environment, that its fix is live or overdue.
+ * @param database The typed database.
+ * @param row The waiting run and its step input.
+ * @param options The releases, forges, release and clock.
+ * @param placements The placements already asked in this pass.
+ * @returns The verdict's kind once sent, waiting, or failed when the input, a read or the send failed.
+ */
+async function watchOne(
+  database: Database,
+  row: { readonly runId: string; readonly input: unknown },
+  options: DeployOptions,
+  placements: Placements,
+): Promise<'live' | 'overdue' | 'waiting' | 'failed'> {
+  const watch = DeployWatch.safeParse(row.input);
+  if (!watch.success) return 'failed';
+  const verdict = await judged(watch.data, options, placements);
+  if (verdict === 'failed' || verdict.kind === 'waiting')
+    return verdict === 'failed' ? 'failed' : 'waiting';
+  const { commit, environment } = watch.data;
+  const payload =
+    verdict.kind === 'live'
+      ? {
+          outcome: verdict.kind,
+          environment,
+          fleets: verdict.fleets.map(({ fleet, commit, deployedAt }) => ({
+            fleet,
+            commit,
+            deployedAt,
+          })),
+        }
+      : { outcome: verdict.kind, environment };
+  if (!DeployHeard.safeParse(payload).success) return 'failed';
+  const sent = await transaction(database, (open) =>
+    sendSignal(open, {
+      runId: runId.parse(row.runId),
+      name: deploySignal,
+      dedupeKey: `${commit}:${environment}:${verdict.kind}`,
+      payload,
+      sender: { kind: 'engine', id: 'deploys' },
+      release: options.release,
+    }),
+  );
+  return sent.ok ? verdict.kind : 'failed';
+}
+
+/**
+ * One deploy watch pass: each run waiting on `deploy.live` is told once when its merged fix runs on every fleet of its environment, or when its wait is overdue; the provider is asked once per service and environment in a pass.
+ * shortcut: every worker runs this pass, as it does the pull watch, so a workspace of N workers asks a provider N times a pass; elect one watcher when a provider's rate limit needs it.
+ * @param database The typed database.
+ * @param options The releases, forges, release, stop signal, pass size, clock and known answers.
+ * @returns The tally, or the database failure of the read.
+ */
+export async function watchDeploys(
+  database: Database,
+  options: DeployOptions,
+): Promise<Result<DeployTally, DatabaseFailure>> {
+  const rows = await waitingRuns(database, deploySignal, options.limit);
+  if (!rows.ok) return rows;
+  const tally = { checked: 0, live: 0, overdue: 0, failed: 0 };
+  const placements: Placements = new Map();
+  for (const row of rows.value) {
+    if (options.signal.aborted) break;
+    const outcome = await watchOne(database, row, options, placements);
+    tally.checked += 1;
+    if (outcome !== 'waiting') tally[outcome] += 1;
+  }
+  return ok(tally);
+}

@@ -33,12 +33,13 @@ export interface WatchOptions {
 }
 
 /**
- * Reads the runs waiting on `pull.closed` with the input of their waiting step, least recently changed first.
+ * Reads the runs waiting on a signal with the input of their waiting step, least recently changed first.
  * @param database The typed database.
+ * @param signal The signal they wait on.
  * @param limit The most runs to read.
  * @returns The runs and step inputs, or the database failure.
  */
-function waitingRuns(database: Database, limit: number) {
+export function waitingRuns(database: Database, signal: string, limit: number) {
   return transaction(database, async (open) =>
     ok(
       await open
@@ -51,7 +52,7 @@ function waitingRuns(database: Database, limit: number) {
         )
         .select(['runs.id as runId', 'steps.input as input'])
         .where('runs.status', '=', 'waiting')
-        .where('runs.wait_signal', '=', pullSignal)
+        .where('runs.wait_signal', '=', signal)
         .orderBy('runs.updated_at')
         .limit(limit)
         .execute(),
@@ -83,7 +84,12 @@ async function watchOne(
       runId: runId.parse(row.runId),
       name: pullSignal,
       dedupeKey: `${number}:${state}`,
-      payload: { number, state, url: pull.value.url },
+      payload: {
+        number,
+        state,
+        url: pull.value.url,
+        ...(pull.value.mergeCommit === undefined ? {} : { mergeCommit: pull.value.mergeCommit }),
+      },
       sender: { kind: 'engine', id: 'pulls' },
       release: options.release,
     }),
@@ -101,7 +107,7 @@ export async function watchPulls(
   database: Database,
   options: WatchOptions,
 ): Promise<Result<PullTally, DatabaseFailure>> {
-  const rows = await waitingRuns(database, options.limit);
+  const rows = await waitingRuns(database, pullSignal, options.limit);
   if (!rows.ok) return rows;
   const tally = { checked: 0, closed: 0, failed: 0 };
   for (const row of rows.value) {

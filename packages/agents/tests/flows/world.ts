@@ -14,7 +14,7 @@ import {
   type Result,
 } from '@edgar/core';
 import type { Tables } from '@edgar/database';
-import { Jump, type QueuedNotice, type Step, type Workflow } from '@edgar/engine';
+import { deploySignal, Jump, type QueuedNotice, type Step, type Workflow } from '@edgar/engine';
 import {
   DummyDriver,
   Kysely,
@@ -73,7 +73,13 @@ const database = new Kysely<Tables>({
 export interface World {
   project: ProjectFacts;
   replies: Record<string, string>;
-  closed: { readonly number: number; readonly state: 'merged' | 'closed'; readonly url: string };
+  closed: {
+    readonly number: number;
+    readonly state: 'merged' | 'closed';
+    readonly url: string;
+    readonly mergeCommit?: string;
+  };
+  heard: unknown;
   onBase: CheckExit;
   verifyExit: CheckExit;
   tree: TreeFacts;
@@ -147,6 +153,14 @@ export function world(): World {
       }),
     },
     closed: { number: 7, state: 'merged', url: pullUrl },
+    heard: {
+      outcome: 'live',
+      environment: 'production',
+      fleets: [
+        { fleet: 'east', commit: 'a'.repeat(40), deployedAt: '2026-01-05T08:00:00Z' },
+        { fleet: 'west', commit: 'a'.repeat(40), deployedAt: '2026-01-05T09:30:00Z' },
+      ],
+    },
     onBase: { exitCode: 1, timedOut: false },
     verifyExit: { exitCode: 0, timedOut: false },
     tree: {
@@ -349,7 +363,8 @@ async function runStep(
       state.prompts.push(step.task(input).prompt);
       return ok({ text: state.replies[step.name] ?? '' });
     case 'wait':
-      return ok(step.on === 'person' ? state.answers.shift() : state.closed);
+      if (step.on === 'person') return ok(state.answers.shift());
+      return ok(step.signal === deploySignal ? state.heard : state.closed);
     default:
       step satisfies never;
       throw new Error('unreachable');

@@ -406,7 +406,70 @@ describe('the notifier of a worker', () => {
   });
 });
 
+describe('releases', () => {
+  const ledger = defineExtension({
+    name: 'ledger',
+    version: '1.0.0',
+    options: z.strictObject({}).default({}),
+    environment: z.object({}),
+    releases: () => ({ running: async () => ok({ kind: 'empty' as const }) }),
+  });
+
+  /**
+   * Builds a project whose merged fixes wait on a releases mount.
+   * @param mount The `[releases]` mount.
+   * @returns The loaded project.
+   */
+  function releasing(mount: string): Project {
+    const file = ProjectFile.parse({
+      project: { name: 'qa' },
+      repositories: [{ url: 'https://example.com/qa' }],
+      releases: { mount, service: 'web' },
+    });
+    return { folder: '/w/projects/qa', file };
+  }
+
+  test('builds the releases of each mount a project names, and no other', () => {
+    const sources = sourcesOf(
+      [...mounts, ledger({}, { id: 'ledger' }), ledger({}, { id: 'spare-ledger' })],
+      context,
+      [releasing('ledger')],
+    );
+    expect(sources.ok && [...sources.value.releases.keys()]).toEqual(['ledger']);
+  });
+
+  test('refuses a project whose releases mount has no releases capability', () => {
+    expect(sourcesOf(mounts, context, [releasing('cards')])).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_releases_unmounted' }],
+    });
+    expect(sourcesOf(mounts, context, [releasing('nowhere')])).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_releases_unmounted' }],
+    });
+  });
+});
+
 describe('watchLoop', () => {
+  test('logs a pass under the name of what it watches', async () => {
+    const controller = new AbortController();
+    const lines: string[] = [];
+    const logger = createLogger((line) => {
+      lines.push(line);
+    });
+    await watchLoop(
+      'deploy',
+      async () => {
+        controller.abort();
+        return ok({ checked: 1, live: 1, overdue: 0, failed: 0 });
+      },
+      controller.signal,
+      logger,
+      1,
+    );
+    expect(lines.filter((line) => line.includes('deploys watched'))).toHaveLength(1);
+  });
+
   test('runs a watch pass, logs what it signalled or failed, sleeps, and stops when the signal aborts', async () => {
     const controller = new AbortController();
     const lines: string[] = [];
@@ -419,6 +482,7 @@ describe('watchLoop', () => {
     ];
     let passes = 0;
     await watchLoop(
+      'pull',
       async () => {
         const tally = tallies[passes] ?? { checked: 0, closed: 0, failed: 0 };
         passes += 1;

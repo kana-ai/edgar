@@ -6,6 +6,9 @@ import {
   defineRemoteStep,
   defineWaitStep,
   defineWorkflow,
+  DeployHeard,
+  deploySignal,
+  DeployWatch,
   PullWatch,
   pullSignal,
   type AgentStep,
@@ -21,6 +24,7 @@ import {
 } from '@edgar/engine';
 import { z } from 'zod';
 import { cycled, ended, merged, opened, readied, recycled, watched } from './cycle';
+import { deployed } from './deploy';
 import {
   answered,
   asked,
@@ -126,6 +130,9 @@ export const cardAnswers = {
 
 /** How long a run waits for a person to merge or close its pull request, past the run's deadline, so a team member's comments revise it all that time. */
 export const mergeWaitSeconds = 14 * 24 * 60 * 60;
+
+/** How long a run waits for its merged fix to run before the engine gives up; past the longest `wait_days` a project can name, so the deploy watch says it is overdue first. */
+export const deployWaitSeconds = 30 * 24 * 60 * 60;
 
 /**
  * Builds an agent step whose output is the model's last reply; a reply sent back to it gets its problems after the prompt.
@@ -613,9 +620,29 @@ function endSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 8,
       kind: 'local',
       show: true,
+      jumps: ['ended'],
       input: PullClosed,
-      output: z.union([PullClosed, Halt]),
+      output: z.union([DeployWatch, PullClosed, Halt]),
       run: (context, closed) => merged(ports, context, closed),
+    }),
+    defineWaitStep({
+      name: 'deploy',
+      stage: 8,
+      kind: 'wait',
+      on: 'signal',
+      signal: deploySignal,
+      timeoutSeconds: deployWaitSeconds,
+      input: DeployWatch,
+      output: DeployHeard,
+    }),
+    defineLocalStep({
+      name: 'deployed',
+      stage: 8,
+      kind: 'local',
+      show: true,
+      input: DeployHeard,
+      output: PullClosed,
+      run: (context, heard) => deployed(ports, context, heard),
     }),
     defineLocalStep({
       name: 'ended',

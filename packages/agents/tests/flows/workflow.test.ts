@@ -1,9 +1,15 @@
 import { callKey, ok, type ProviderError } from '@edgar/core';
-import { PullWatch, pullSignal, type Workflow } from '@edgar/engine';
+import { DeployWatch, deploySignal, PullWatch, pullSignal, type Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { questionComment } from '../../src/flows/messages';
 import { Seen } from '../../src/flows/state';
-import { cardAgents, cardToPr, checksSeconds, mergeWaitSeconds } from '../../src/flows/workflow';
+import {
+  cardAgents,
+  cardToPr,
+  checksSeconds,
+  deployWaitSeconds,
+  mergeWaitSeconds,
+} from '../../src/flows/workflow';
 import type { TreeFacts } from '../../src/flows/ports';
 import { base, drive, made, ports, run, world, type World } from './world';
 
@@ -80,6 +86,13 @@ const loopOnly = new Set([
   'pace-again',
 ]);
 
+/** The steps only a project that names its releases reaches. */
+const deployOnly = new Set(['deploy', 'deployed']);
+
+/** A project's `[releases]` as its facts carry it, and the commit a merge put on main. */
+const releases = { mount: 'ledger', service: 'web', environment: 'production', waitDays: 14 };
+const mergedAs = '7638417db6d59f3c431d3e1f261cc637155684cd';
+
 /** The reviewer's finding the bouncer upholds, and the bouncer's verdicts. */
 const upheld = JSON.stringify({ upheld: ['f1'], dropped: [] });
 const clean = JSON.stringify({ upheld: [], dropped: [] });
@@ -128,7 +141,9 @@ describe('cardToPr', () => {
     const driven = await drive(workflow, state, team);
     expect(driven.failure).toBeUndefined();
     expect(driven.reached).toEqual(
-      workflow.steps.map((step) => step.name).filter((name) => !loopOnly.has(name)),
+      workflow.steps
+        .map((step) => step.name)
+        .filter((name) => !loopOnly.has(name) && !deployOnly.has(name)),
     );
     expect(
       state.log.filter(
@@ -258,6 +273,61 @@ describe('cardToPr', () => {
       repository: 'octo/example',
       number: 7,
     });
+  });
+
+  test('a project that names its releases waits for the merged fix to run, then tells the card it is live', async () => {
+    const state = world();
+    state.project = { ...state.project, releases };
+    state.closed = { ...state.closed, mergeCommit: mergedAs };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.slice(-4)).toEqual(['merged', 'deploy', 'deployed', 'ended']);
+    expect(DeployWatch.parse(state.stored.get('deploy'))).toEqual({
+      releases: 'ledger',
+      service: 'web',
+      environment: 'production',
+      forge: 'github',
+      repository: 'octo/example',
+      commit: mergedAs,
+      deadline: '2026-01-16T03:04:05.000Z',
+    });
+    expect(comments(state).at(-1)).toEqual([
+      `comment:live:${run}`,
+      'This fix now runs in production: every fleet runs a build with it, the last since 2026-01-05 09:30 UTC.',
+    ]);
+  });
+
+  test('an overdue deploy wait asks the team to check the deploy, and the run still succeeds', async () => {
+    const state = world();
+    state.project = { ...state.project, releases };
+    state.closed = { ...state.closed, mergeCommit: mergedAs };
+    state.heard = { outcome: 'overdue', environment: 'production' };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.slice(-2)).toEqual(['deployed', 'ended']);
+    expect(comments(state).at(-1)).toEqual([
+      `comment:overdue:${run}`,
+      'This was merged 14 days ago, but production still does not run a build with it. Please check the deploy.',
+    ]);
+  });
+
+  test('a merge with no merge commit ends the run at once, even in a project that names its releases', async () => {
+    const state = world();
+    state.project = { ...state.project, releases };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.slice(-2)).toEqual(['merged', 'ended']);
+  });
+
+  test('the deploy wait waits on deploy.live past the longest wait a project can name', () => {
+    const deploy = flow(world()).steps.find((step) => step.name === 'deploy');
+    expect(deploy).toMatchObject({
+      kind: 'wait',
+      on: 'signal',
+      signal: deploySignal,
+      timeoutSeconds: deployWaitSeconds,
+    });
+    expect(deployWaitSeconds).toBe(30 * 24 * 3600);
   });
 
   test('starts from the base commit the run input names instead of the default branch head', async () => {
@@ -656,6 +726,20 @@ describe('card status', () => {
       'review',
       'testing',
     ]);
+  });
+
+  test('moves the card to done once its merged fix runs, and leaves it in testing when the deploy is overdue', async () => {
+    const live = world();
+    live.project = { ...live.project, releases };
+    live.closed = { ...live.closed, mergeCommit: mergedAs };
+    await drive(flow(live), live, team);
+    expect(moves(live)).toEqual(['working', 'review', 'testing', 'done']);
+    const overdue = world();
+    overdue.project = { ...overdue.project, releases };
+    overdue.closed = { ...overdue.closed, mergeCommit: mergedAs };
+    overdue.heard = { outcome: 'overdue', environment: 'production' };
+    await drive(flow(overdue), overdue, team);
+    expect(moves(overdue)).toEqual(['working', 'review', 'testing']);
   });
 
   test('moves no card for a pull request closed without a merge, nor after stop', async () => {
