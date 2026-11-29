@@ -307,8 +307,7 @@ export async function paced(
   if (ports.now().getTime() + paceSeconds * 1000 < pace.deadline.getTime()) return ok(state);
   const counts = { hour: pace.lastHour, day: pace.lastDay };
   const found = problem(errors, 'error_pulls_limited', counts);
-  const said = { event: 'pulls_limited', text: pullsLimitedText(counts) };
-  return ok(await halted(ports, context, state, said, found));
+  return ok(await halted(ports, context, state, pullsLimitedText(counts), found));
 }
 
 /**
