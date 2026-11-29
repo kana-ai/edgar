@@ -36,6 +36,33 @@ describe('checksOf', () => {
     });
   });
 
+  test('shows each failed check of a refused verify with the end of its output, key shapes redacted, so the run page says why', () => {
+    const key = `ghp_${'r'.repeat(36)}`;
+    const output = VerifyOutput.parse({
+      refusal: {
+        code: 'error_verify_failed',
+        message: 'These checks did not pass: build (failed), lint (failed).',
+      },
+      outputs: [
+        { check: 'build', tail: `error: cannot find module ./fix near ${key}` },
+        { check: 'lint', tail: 'src/fix.ts:3 unused variable' },
+      ],
+    });
+    expect(checksOf(output, ['build', 'lint', 'test'])).toEqual({
+      failed: [
+        {
+          id: 'failed-1',
+          name: 'build',
+          durationSeconds: 0,
+          error: 'error: cannot find module ./fix near [redacted]',
+        },
+        { id: 'failed-2', name: 'lint', durationSeconds: 0, error: 'src/fix.ts:3 unused variable' },
+      ],
+      passed: [],
+      notRun: [{ id: 'listed-3', name: 'test' }],
+    });
+  });
+
   test("lists the project's checks with no result as not run", () => {
     const output = VerifyOutput.parse({
       verify: { verdict: 'passed', checks: [{ name: 'lint', verdict: 'passed', exitCode: 0 }] },
