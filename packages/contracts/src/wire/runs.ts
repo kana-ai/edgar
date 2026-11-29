@@ -43,13 +43,14 @@ export const RunListItem = z.strictObject({
   elapsedSeconds: z.number().min(0),
   createdAt: Instant,
   startedAt: Instant.nullable(),
+  finishedAt: Instant.nullable(),
 });
 
 /** A parsed run list row. */
 export type RunListItem = z.output<typeof RunListItem>;
 
 /** Home's open groups: `waiting` waits on a person, `running` is claimed, running or waiting on a signal or a time, and `queued` waits for a worker. */
-const RunPhase = z.enum(['waiting', 'running', 'queued']);
+const RunPhase = z.enum(['waiting', 'running', 'queued', 'finished']);
 
 /** Up to 100 run ids joined by commas, as a query string can carry them. */
 const RunIds = z
@@ -67,6 +68,7 @@ export const RunsQuery = z.strictObject({
   ticket: z.string().max(40).optional(),
   repository: Repository.optional(),
   since: Instant.optional(),
+  finishedSince: Instant.optional(),
   cursor: Cursor.optional(),
   offset: z.coerce.number<string | number>().int().min(0).max(100_000).optional(),
   limit: Limit,
@@ -117,7 +119,6 @@ export const OpenApproval = z.strictObject({
 export const RunDetail = z.strictObject({
   ...RunListItem.shape,
   workflow: z.string().max(120),
-  finishedAt: Instant.nullable(),
   failure: z.string().max(2000).nullable(),
   retryOf: Identifier.nullable(),
   question: OpenQuestion.nullable(),

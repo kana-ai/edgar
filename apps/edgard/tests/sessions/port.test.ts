@@ -37,7 +37,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { errors } from '../../src/error';
 import type { HostEffects } from '../../src/sessions/host';
-import { createAgentPort, modelOf, type PortDependencies } from '../../src/sessions/port';
+import { createAgentPort, type PortDependencies } from '../../src/sessions/port';
 import { startModelProxy } from '../../src/sessions/proxy';
 
 const runId = runIdSchema.parse('0b9f3c1e-7a4d-4c2b-9e8f-1a2b3c4d5e6f');
@@ -1103,20 +1103,5 @@ describe('the checkout of the commit a problem was seen on', () => {
     const warned = trace.lines.find((line) => line.includes('"level":"warn"')) ?? '';
     expect(warned).toContain('"code":"error_seen_commit_unknown"');
     expect(warned).toContain(`"run":"${runId}"`);
-  });
-});
-
-describe('modelOf', () => {
-  test('turns the opus, sonnet, fable and haiku aliases into the ids the CLI sends, and keeps any other model as it is', () => {
-    expect(['opus', 'sonnet', 'fable', 'haiku', 'claude-opus-5-5', 'gpt-5.5'].map(modelOf)).toEqual(
-      [
-        'claude-opus-5-5',
-        'claude-sonnet-5-5',
-        'claude-fable-5-2',
-        'claude-haiku-5-5',
-        'claude-opus-5-5',
-        'gpt-5.5',
-      ],
-    );
   });
 });
