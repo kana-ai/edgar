@@ -346,7 +346,7 @@ async function described(
   if (forge.editBody === undefined) return ok(undefined);
   const pulls = await ports.parts(context);
   if (!pulls.ok) return pulls;
-  const { body } = textOf(state, ports.limits.largeDiffLines, ci, pulls.value);
+  const { body } = textOf(state, ports, ci, pulls.value);
   return forge.editBody(
     {
       repository: state.project.repository,

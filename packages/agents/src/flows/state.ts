@@ -1,4 +1,5 @@
 import {
+  EvidenceImageName,
   evidenceSectionLimit,
   runId,
   upstreamId,
@@ -297,12 +298,13 @@ export const Vetting = z.strictObject({
   changed: z.string().trim().min(1).max(2000).optional(),
 });
 
-/** What one evidence provider gave the run, by its mount: the markdown section for the pull request body with the names of its files kept in the run's folder, or the code of the failure that leaves only a note. */
+/** What one evidence provider gave the run, by its mount: the markdown section for the pull request body with the names of its files kept in the run's folder and the public name of each image among them, or the code of the failure that leaves only a note; an entry from before public names has none. */
 export const EvidenceEntry = z.union([
   z.strictObject({
     mount: z.string().min(1).max(64),
     section: z.string().max(evidenceSectionLimit),
     files: z.array(z.string().min(1).max(100)).max(20),
+    images: z.record(z.string().min(1).max(100), EvidenceImageName).exactOptional(),
   }),
   z.strictObject({ mount: z.string().min(1).max(64), failure: z.string().min(1).max(100) }),
 ]);

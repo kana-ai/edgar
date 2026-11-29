@@ -71,14 +71,14 @@ function closesOf(url: string, repository: string): number | null {
 /**
  * The title and body of the run's pull request; what changed is the verifier's account of the diff, or the plan's summary when it gave none; the body gives triage's reason as the cause, the verifier's risk, the CI as it stands, what the verifier found untested, and the card's link when the project's repository is private.
  * @param state A vetted state.
- * @param largeDiffLines The diff lines past which the body calls the change large, off at 0.
+ * @param ports The run limits, with the diff lines past which the body calls the change large, and the address the body links kept images under.
  * @param ci The CI as the body reports it.
  * @param pulls The pull requests the other parts of a change across repositories opened so far, none before they are read.
  * @returns The title and body.
  */
 export function textOf(
   state: z.infer<typeof Vetted>,
-  largeDiffLines: number,
+  ports: Pick<CardPorts, 'limits' | 'publicAddress'>,
   ci: CiState,
   pulls: readonly PartPull[] = [],
 ): {
@@ -100,7 +100,7 @@ export function textOf(
       title: untrusted(rider.title),
       url: rider.url,
     })),
-    largeDiffLines,
+    largeDiffLines: ports.limits.largeDiffLines,
     notes: state.work.notes,
     proofSkipped: state.work.proofSkipped,
     cause: state.reason,
@@ -108,6 +108,7 @@ export function textOf(
     card: state.project.private ? state.input.item.url : null,
     parts: partsOf(state, pulls),
     evidence: state.evidence ?? [],
+    publicAddress: ports.publicAddress,
   });
 }
 
@@ -496,7 +497,7 @@ export async function drafted(
             base: defaultBranch,
             ...textOf(
               state,
-              ports.limits.largeDiffLines,
+              ports,
               state.project.ci === 'none' ? { kind: 'none' } : { kind: 'running' },
             ),
           },
