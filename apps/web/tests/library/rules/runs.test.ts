@@ -5,6 +5,7 @@ import {
   historyOf,
   starterOf,
   ticketOf,
+  type TicketFacts,
   whenOf,
   homeOf,
   labelsOf,
@@ -175,25 +176,55 @@ describe('starterOf', () => {
 });
 
 describe('ticketOf', () => {
-  test('a card id stays as it is with no link; an empty ticket stays empty', () => {
-    expect(ticketOf('OCT-12')).toEqual({ label: 'OCT-12' });
-    expect(ticketOf('')).toEqual({ label: '' });
-    expect(ticketOf('not/a ticket#x')).toEqual({ label: 'not/a ticket#x' });
+  const facts = (overrides: Partial<TicketFacts> = {}): TicketFacts => ({
+    ticket: '00000000-0000-4000-8000-000000000412',
+    source: 'linear',
+    ...overrides,
+  });
+
+  test("names a run with no card by what started it, never by the tracker's id", () => {
+    expect(ticketOf(facts())).toEqual({ label: 'Linear issue' });
+    expect(ticketOf(facts({ ticket: 'finding-9', source: 'aikido' }))).toEqual({ label: 'Aikido' });
+    expect(ticketOf(facts({ ticket: 'x', source: 'unknown-feed' }))).toEqual({ label: 'Feed' });
+    expect(ticketOf(facts({ ticket: '', source: '' }))).toEqual({ label: '' });
+    expect(ticketOf(facts({ ticket: '', source: 'investigate' }))).toEqual({
+      label: 'Scheduled check',
+    });
   });
 
   test('opens the address the tracker stored, else the GitHub issue the ticket names', () => {
     const card = 'https://linear.app/acme/issue/OCT-12';
     const issue = 'https://github.com/acme/web/issues/13';
-    expect(ticketOf('OCT-12', card)).toEqual({ label: 'OCT-12', href: card });
-    expect(ticketOf('acme/web#13')).toEqual({ label: 'web#13', href: issue });
-    expect(ticketOf('acme/web#13', undefined, 'acme/web#13')).toEqual({
+    expect(ticketOf(facts({ ticketKey: 'OCT-12', ticketUrl: card }))).toEqual({
+      label: 'OCT-12',
+      href: card,
+    });
+    expect(ticketOf(facts({ ticket: 'acme/web#13', source: 'github' }))).toEqual({
       label: 'web#13',
       href: issue,
     });
-    expect(ticketOf('acme/web#13', issue.replace('issues', 'pull'))).toEqual({
+    expect(ticketOf(facts({ ticket: 'acme/web#13', ticketKey: 'acme/web#13' }))).toEqual({
+      label: 'web#13',
+      href: issue,
+    });
+    expect(
+      ticketOf(facts({ ticket: 'acme/web#13', ticketUrl: issue.replace('issues', 'pull') })),
+    ).toEqual({
       label: 'web#13',
       href: 'https://github.com/acme/web/pull/13',
     });
+  });
+
+  test('notes a revision by its number and a retry, beside the card', () => {
+    expect(ticketOf(facts({ ticketKey: 'ENG-7', source: 'revise', revision: 2 }))).toEqual({
+      label: 'ENG-7',
+      meta: 'revision 2',
+    });
+    expect(ticketOf(facts({ ticketKey: 'ENG-7', source: 'retry' }))).toEqual({
+      label: 'ENG-7',
+      meta: 'retry',
+    });
+    expect(ticketOf(facts({ source: 'retry' }))).toEqual({ label: 'Retry' });
   });
 
   test("Home and Runs rows show the card's short key, not the tracker's internal id", () => {
@@ -203,10 +234,7 @@ describe('ticketOf', () => {
       ticketKey: 'ENG-412',
       ticketUrl: card,
     });
-    expect(ticketOf(row.ticket, row.ticketUrl, row.ticketKey)).toEqual({
-      label: 'ENG-412',
-      href: card,
-    });
+    expect(listItemOf(row).ticket).toBe('ENG-412');
     expect(rowOf(row, now, zone).ticket).toEqual({ label: 'ENG-412', href: card });
   });
 

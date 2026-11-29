@@ -71,6 +71,8 @@ export function listItem(overrides: Partial<z.input<typeof RunListItem>> = {}) {
     version: 3,
     state: 'running',
     ticket: 'OCT-12',
+    ...(overrides.ticket === undefined ? { ticketKey: 'OCT-12' } : {}),
+    source: 'linear',
     title: 'Add the export button',
     detail: 'Working in Implement',
     needs: null,
@@ -107,7 +109,7 @@ export function runPage(runs: readonly unknown[], nextCursor: string | null = nu
  */
 export function detail(overrides: Partial<z.input<typeof RunDetail>> = {}) {
   return RunDetail.parse({
-    ...listItem(),
+    ...listItem(overrides.ticket === undefined ? {} : { ticket: overrides.ticket }),
     workflow: 'feature',
     createdAt: '2026-11-28T09:40:00Z',
     startedAt: '2026-11-28T09:41:00Z',

@@ -6,6 +6,7 @@ const item = {
   version: 3,
   state: 'waiting',
   ticket: 'ENG-12',
+  source: 'linear',
   title: 'Fix the retry loop',
   detail: 'Asked which branch to use',
   needs: 'question',
@@ -23,6 +24,11 @@ const item = {
 describe('run wire types', () => {
   it('accepts a run list item with no budget', () => {
     expect(RunListItem.safeParse(item).success).toBe(true);
+  });
+
+  it('counts revisions from one', () => {
+    const revision = (value: number) => RunListItem.safeParse({ ...item, revision: value }).success;
+    expect([revision(1), revision(0), revision(1.5)]).toEqual([true, false, false]);
   });
 
   it('refuses a run list item with an extra key', () => {
