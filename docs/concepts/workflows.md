@@ -45,6 +45,8 @@ When a workspace has more than one project, the `planner` agent sees the others,
 
 The loops are limited by `[limits]` in `edgar.toml`: `max_attempts` for verify, `review_passes` for review and `max_repairs` for CI. A loop that reaches its limit, or stops making progress, waits for a person.
 
+A question after verify, after the review or before the pull request says which of its answers EDGAR recommends. The card and Slack show it in the question, and the web app marks it. After the review, EDGAR recommends one more round or stop, never shipping as it is. When the `verifier` holds a change, it writes the question a person must answer and the answer it would give. A hold without them goes back to the verifier once.
+
 ## Being built
 
 Three more agent roles are being built. Each will have its own step, and a workspace defines the agent in `agents/<name>/AGENT.md`. This section will say how each one starts when its step is in the engine.

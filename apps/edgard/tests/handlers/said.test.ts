@@ -140,6 +140,24 @@ describe('summaryOf', () => {
     });
   });
 
+  test('vet that holds gives the question it asks a person and the answer it recommends, beside what the diff does', () => {
+    const vetting = {
+      untested: [],
+      risk: 'high',
+      riskReason: 'The retry writes payments twice.',
+      verdict: 'hold',
+      changed: 'Retries the charge after a timeout.',
+      question: 'Is a second charge after a timeout acceptable?',
+      recommendation: 'stop',
+    };
+    expect(summaryOf(agent('vet', vetting))?.lines).toEqual([
+      'Held it for a person to release.',
+      'Risk: high. The retry writes payments twice.',
+      'Asks a person: Is a second charge after a timeout acceptable?',
+      'Recommends: stop.',
+    ]);
+  });
+
   test('verify and checked list each check, or say the project lists none, or give the refusal', () => {
     const verify = {
       verdict: 'passed',

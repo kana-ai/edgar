@@ -452,7 +452,7 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),
     "A changed path whose tests no check's command runs is untested: read each command to see which directories and modules it reaches, and list every changed path outside them.",
-    'Choose "hold" only when a person should decide before a pull request opens: a high risk no check covered, or an untested path that could lose or expose data. Otherwise choose "ship"; what is untested still goes into the pull request.',
+    'Choose "hold" only when a person should decide before a pull request opens: a high risk no check covered, or an untested path that could lose or expose data. Otherwise choose "ship"; what is untested still goes into the pull request. With "hold", also write "question": the one question a person must answer to decide, in plain words, and "recommendation": "ship" or "stop", the answer you would give.',
     ...(state.project.ci === 'none'
       ? [
           'This repository has no CI, so these checks are all that runs before a merge: choose "hold" when a changed file holds code that no check\'s command reaches.',
@@ -460,7 +460,7 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
       : []),
     'Write "changed" for the pull request: what the diff does, in plain sentences, from the diff you read and never from the plan; leave out anything the plan meant to do that the diff does not.',
     voice,
-    'Reply with one JSON object: {"untested": [{"what": string, "why": string}], "risk": "low" | "medium" | "high", "riskReason": string, "verdict": "ship" | "hold", "changed": string of at most 2000 characters}.',
+    'Reply with one JSON object: {"untested": [{"what": string, "why": string}], "risk": "low" | "medium" | "high", "riskReason": string, "verdict": "ship" | "hold", "changed": string of at most 2000 characters, "question"?: string of at most 300 characters, "recommendation"?: "ship" | "stop"}.',
     card(state),
   ].join('\n\n');
 }

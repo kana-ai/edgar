@@ -40,6 +40,9 @@ const VetAnswer = z.strictObject({
   risk: z.enum(['low', 'medium', 'high']),
   riskReason: z.string(),
   verdict: z.enum(['ship', 'hold']),
+  changed: z.string().optional(),
+  question: z.string().optional(),
+  recommendation: z.enum(['ship', 'stop']).optional(),
 });
 
 /** The base proof's state: the proof, or the refusal it handed on. */
@@ -178,15 +181,17 @@ function bounceSaid(answer: unknown): Summary | undefined {
 /**
  * Reads the verifier's answer.
  * @param answer The decoded reply.
- * @returns The verdict, the risk and what no check proved, or undefined for another shape.
+ * @returns The verdict, the risk, the question a hold asks a person with the answer it recommends, and what no check proved, or undefined for another shape.
  */
 function vetSaid(answer: unknown): Summary | undefined {
   const parsed = VetAnswer.safeParse(answer);
   if (!parsed.success) return undefined;
-  const { verdict, risk, riskReason, untested } = parsed.data;
+  const { verdict, risk, riskReason, untested, question, recommendation } = parsed.data;
   const lines = [
     verdict === 'ship' ? 'Cleared it for a pull request.' : 'Held it for a person to release.',
     `Risk: ${risk}. ${riskReason}`,
+    ...(question === undefined ? [] : [`Asks a person: ${question}`]),
+    ...(recommendation === undefined ? [] : [`Recommends: ${recommendation}.`]),
   ];
   if (untested.length > 0) lines.push('Not proved by any check:');
   return said(
