@@ -333,7 +333,7 @@ describe('the declared checks and the journal of denials', () => {
   test("passes the project's checks and their folder to the guard, and journals each denial with its reason", () => {
     const seen: GuardOptions[] = [];
     const journaled: ToolDecided[] = [];
-    const checks = { folder: '/srv/slots/run-1', commands: ['bun test'] };
+    const checks = { folder: '/srv/slots/run-1', commands: [{ run: 'bun test' }] };
     openGuard(
       (options) => {
         seen.push(options);
