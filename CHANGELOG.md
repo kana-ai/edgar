@@ -37,7 +37,7 @@ No release has been published yet. This is what exists in the code today.
 - The model proxy refuses a request over 32 MiB.
 - A `github` mount can sign in as a GitHub App with `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_PRIVATE_KEY`, instead of `GITHUB_TOKEN`. Installation tokens are renewed before they expire, and Git fetches get a valid one each time.
 - `defineExtension` and `defineConfig` in `@edgar/core`, with a guarded fetcher limited to declared hosts, and secrets that never print.
-- Built-in extensions: `github` (feeder, tracker, forge), `linear` (feeder, tracker), `slack` (notifier), `claude-code`, `claude-sdk` and `codex` (runtimes), `google-iap` (sign-in), `aikido` and `vanta` (feeders), `uptimerobot` (feeder, logs), and `edgar-self` (Edgar's own failures as incidents). A `github` mount with `feed = "dependabot"` feeds Dependabot alerts.
+- Built-in extensions: `github` (feeder, tracker, forge), `linear` (feeder, tracker), `slack` (notifier), `claude-code`, `claude-sdk` and `codex` (runtimes), `google-iap` (sign-in), `aikido` and `vanta` (feeders), `uptimerobot`, `docker` and `google-cloud-logging` (feeder, logs), and `edgar-self` (Edgar's own failures as incidents). A `github` mount with `feed = "dependabot"` feeds Dependabot alerts.
 - A web console for runs, questions and approvals.
 - An error catalog per package, with a code, a kind and a fix for every failure.
 - Releases: a pushed `v<major>.<minor>.<patch>` tag runs the CI checks, builds Linux x64 and arm64 tarballs, and publishes a GitHub Release with that version's changelog notes, SHA-256 checksums and build provenance. [Releasing](docs/operating/releasing.md) says how to cut one.
@@ -69,9 +69,8 @@ No release has been published yet. This is what exists in the code today.
 ### Not yet built
 
 - A worker without the session variables loads only `edgar.demo`, so it does not poll feeders that name `card.to-pr`.
-- `edgard` does not use the `channel`, `logs`, `tools`, `skills`, `screens` or `routes` slots of extensions. Slack answers do not reach EDGAR yet.
+- `edgard` does not use the `channel`, `tools`, `skills`, `screens` or `routes` slots of extensions. Slack answers do not reach EDGAR yet.
 - `edgard` does not write back to a tracker on the same mount a feeder reads.
-- The `docker` and `google-cloud-logging` extensions are not in the built-in list, so a workspace cannot import them.
 - A run's money cap cannot be set from the workspace yet.
 - No installer, no upgrade command, no npm packages and no container image. No release has been published yet.
 - `aikido` and `vanta` do not close a finding upstream once its fix merges: EDGAR has no write path to either vendor.
