@@ -290,6 +290,22 @@ describe('the agent step', () => {
     });
   });
 
+  test('records the fallback model that answered on the session row', async () => {
+    const fence = await runningRun(database);
+    const step = await stepOf(fence);
+    const { port } = fakePort(scripted([{ type: 'model.text', text: 'Reviewed.' }]), {
+      model: 'claude-haiku-5-5',
+      fallback: true,
+    });
+    expect(await execute(fence, step, port)).toEqual({ step: 'succeeded', run: 'running' });
+    const sessions = await database
+      .selectFrom('sessions')
+      .select(['model', 'status'])
+      .where('step_id', '=', step)
+      .execute();
+    expect(sessions).toEqual([{ model: 'claude-haiku-5-5', status: 'closed' }]);
+  });
+
   test('checks the budget first, caps the session at what remains, records usage as it arrives, and succeeds with the reply', async () => {
     const fence = await runningRun(database);
     const step = await stepOf(fence);

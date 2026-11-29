@@ -180,7 +180,7 @@ export async function checked(
     const prompt = uncheckedQuestion;
     return ok(await ask(ports, context, slotted, { waitStep: 'blocked', prompt, options }));
   }
-  const { refusal, outputs, ...slotted } = state;
+  const { refusal, outputs, verify: _verify, ...slotted } = state;
   if (refusal.code === 'error_check_command_missing') {
     const { kind, fix } = errors.error_check_command_missing;
     const found: Problem = {

@@ -35,10 +35,16 @@ export const errors = {
     fix: 'Let the outbox try again: it closes the finding again, which changes nothing in the scanner, and then keeps the decision.',
   },
   error_silence_unsupported: {
-    kind: 'invalid',
+    kind: 'conflict',
     description:
-      'The #{mount} mount cannot close a finding in its scanner, so the finding was left open.',
-    fix: 'Set upstream = true on a mount whose feeder can close findings, such as a github mount with feed = "dependabot", or close the finding in the scanner by hand.',
+      'The #{mount} mount of this worker cannot close a finding in its scanner, so the finding is still open.',
+    fix: 'During an update, nothing to do: the outbox tries again, and a worker whose mount can close findings closes it. Otherwise set upstream = true on a mount whose feeder can close findings, such as a github mount with feed = "dependabot", or close the finding in the scanner by hand.',
+  },
+  error_outbox_unroutable: {
+    kind: 'conflict',
+    description:
+      'No subscriber in this release delivers outbox row #{row} for #{subscriber}, as one from a newer release.',
+    fix: 'Nothing to do during an update: the outbox tries it again later, and a worker on the newer release delivers it.',
   },
   error_notice_thread_missing: {
     kind: 'not_found',
@@ -111,7 +117,13 @@ export const errors = {
     kind: 'not_found',
     description:
       'No mounted tracker takes writes for #{mount}, so the #{slot} write had nowhere to go.',
-    fix: 'Mount an extension with a tracker under #{mount}, or have a feeder read from it, then resend the write.',
+    fix: 'During an update, nothing to do: the write is tried again, and a worker with the newer settings sends it. Otherwise mount an extension with a tracker under #{mount}, or have a feeder read from it, then resend the write.',
+  },
+  error_owed_slot_unknown: {
+    kind: 'conflict',
+    description:
+      'The #{slot} write for #{target} uses a slot this release does not know, as one from a newer release.',
+    fix: 'Nothing to do during an update: the write is tried again later, and a worker on the newer release sends it.',
   },
   error_owed_unwritable: {
     kind: 'invalid',
