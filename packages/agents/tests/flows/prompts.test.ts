@@ -61,11 +61,10 @@ describe('planPrompt', () => {
       }),
     );
     expect(prompt.startsWith('Triage chose')).toBe(true);
-    expect(prompt).toMatch(
-      new RegExp(
-        `<<<data-([0-9a-f]+)\\n[^\\n]*\\n${reason.replace(/[.?]/g, '\\$&')}\\ndata-\\1>>>`,
-      ),
+    const fenced = [...prompt.matchAll(/<<<data-([0-9a-f]+)\n[^\n]*\n([\s\S]*?)\ndata-\1>>>/g)].map(
+      (match) => match[2],
     );
-    expect(prompt).toMatch(/<<<data-([0-9a-f]+)\n[^\n]*\nUse Go 1\.27\.2 instead\ndata-\1>>>/);
+    expect(fenced).toContain(reason);
+    expect(fenced).toContain('Use Go 1.27.2 instead');
   });
 });
