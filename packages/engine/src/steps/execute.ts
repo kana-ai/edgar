@@ -7,6 +7,7 @@ import { commit, type FailureFacts } from '../store/guard';
 import { consumeSignal, refuseSignal } from '../store/signals';
 import {
   deriveCallKey,
+  isCancel,
   isJump,
   waitSignal,
   type LocalStep,
@@ -16,6 +17,7 @@ import {
 import { runAgent } from './agent';
 import { runRemote } from './remote';
 import {
+  cancelOn,
   commitBase,
   type CommitBase,
   failStep,
@@ -163,6 +165,7 @@ async function runLocal(
         input.data,
       );
       if (!result.ok) return err({ failure: result.error });
+      if (isCancel(result.value)) return cancelOn(open, execution, row.id, result.value.reason);
       const jump = isJump(result.value) ? result.value : undefined;
       const value = jump === undefined ? result.value : jump.output;
       const output = outputJson(definition.output, definition.name, value);

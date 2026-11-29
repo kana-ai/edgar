@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { errors } from '../error';
 import {
   blockedQuestion,
+  declinedNotice,
   declinedText,
   holdQuestion,
   questionComment,
@@ -394,9 +395,12 @@ export async function triaged(
     case 'work':
       await moved(ports, context, seen, 'working');
       return ok(new Jump('plan', { ...seen, reason, replan: null }));
-    case 'nothing': {
+    case 'nothing':
+    case 'person': {
       const found = problem(errors, 'error_flow_declined', { step: 'triage', reason });
       const said = { event: 'declined', text: declinedText('triage', reason) };
+      if (decision === 'person')
+        await ports.notify(context, declinedNotice(seen.input, reason), 'declined');
       return ok(await halted(ports, context, seen, said, found));
     }
     default:

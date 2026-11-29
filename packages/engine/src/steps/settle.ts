@@ -143,6 +143,30 @@ export async function failStep(
 }
 
 /**
+ * Ends a held run cancelled because its pending local step chose to, keeping the problem that says why on the run; the step's writes commit with it and the lease is released.
+ * @param open The step's transaction.
+ * @param execution The execution.
+ * @param step The pending step that cancels.
+ * @param reason Why the run ends.
+ * @returns The cancelled outcome, or the refusal that rolls back.
+ */
+export async function cancelOn(
+  open: DatabaseTransaction,
+  execution: Execution,
+  step: StepId,
+  reason: FailureFacts,
+): Promise<Result<StepOutcome, Problem>> {
+  const json = failureJson(reason);
+  const left = await leave(open, execution, {
+    ...commitBase(execution),
+    run: { from: 'running', to: 'cancelled', set: { failure: jsonb(json) } },
+    step: { id: step, from: 'pending', to: 'cancelled' },
+    event: { type: 'run_cancelled', data: json },
+  });
+  return left.ok ? ok({ step: 'cancelled', run: 'cancelled' }) : left;
+}
+
+/**
  * Cancels a held run after a member's cancel, with its unfinished step, and releases the lease; `possibly_sent` stays, so the UI says an effect may have landed.
  * @param open The transaction.
  * @param execution The execution.

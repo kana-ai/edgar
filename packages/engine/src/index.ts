@@ -50,6 +50,7 @@ export {
   defineWaitStep,
   defineWorkflow,
   deriveCallKey,
+  Cancel,
   Jump,
   workflowFingerprint,
   type AgentStep,

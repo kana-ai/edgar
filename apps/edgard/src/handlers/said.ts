@@ -84,6 +84,7 @@ function said(lines: readonly string[], items: readonly Item[] = []): Summary {
 const decided = {
   work: 'Decided to work on it.',
   nothing: 'Decided to change nothing.',
+  person: 'Decided a person must act, not code.',
 } as const satisfies Record<z.output<typeof TriageAnswer>['decision'], string>;
 
 /**

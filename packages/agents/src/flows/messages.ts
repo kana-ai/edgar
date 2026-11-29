@@ -391,6 +391,16 @@ export function pullsReady(input: RunInput, plan: Plan, pull: NoticePull): Queue
 }
 
 /**
+ * The notice for a card triage declined because only a person can resolve it, posted where questions go.
+ * @param input The run's input, whose item is the card.
+ * @param reason What the person must do, in triage's words.
+ * @returns The notice.
+ */
+export function declinedNotice(input: RunInput, reason: string): QueuedNotice {
+  return { kind: 'declined', card: cardOf(input.item), reason };
+}
+
+/**
  * The Slack notice for a question: every question for a wait is posted to the channel, since a reply in the first one's thread that names nobody reaches nobody.
  * shortcut: the flow does not know who answered the last question, so a repeat is never a thread reply naming them; upgrade when answers carry their author (plan W6.5).
  * @param item The card the question is about.

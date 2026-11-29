@@ -23,6 +23,7 @@ const optionOf = {
   pulls_ready: 'requests',
   review_done: 'requests',
   question: 'questions',
+  declined: 'questions',
   question_update: 'questions',
   ask: 'questions',
 } as const satisfies Record<Notice['kind'], keyof Channels>;

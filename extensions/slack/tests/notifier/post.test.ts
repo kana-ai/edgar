@@ -69,6 +69,21 @@ describe('post', () => {
     }
   });
 
+  test('posts a card only a person can resolve to the questions channel', async () => {
+    const declined: Notice = {
+      kind: 'declined',
+      card: { id: 'ENG-2', url: undefined, title: 'Justify the merge', source: undefined },
+      reason: 'Add a justification for the merged pull request.',
+    };
+    const posted = answer(200, { ok: true, channel: 'C0QUESTION1', ts: '1795701157.992089' });
+    const { result, sent } = await post(declined, [posted]);
+    expect(result).toEqual({ ok: true, value: { thread } });
+    expect(sent[0]?.body).toMatchObject({
+      channel: 'C0QUESTION1',
+      text: 'ENG-2 - Justify the merge\nNeeds a person, not code: Add a justification for the merged pull request.',
+    });
+  });
+
   test('puts a question to the questions channel', async () => {
     const question: Notice = {
       kind: 'question',

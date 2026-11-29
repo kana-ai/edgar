@@ -47,7 +47,7 @@ export type QuestionUpdate =
   | { readonly kind: 'ended'; readonly outcome: 'closed' | 'cancelled' | 'duplicate' | 'deleted' }
   | { readonly kind: 'moved_on' };
 
-/** A message for people: pull requests ready for review, a review done, a question on a card, or what became of a question. */
+/** A message for people: pull requests ready for review, a review done, a question on a card, a card only a person can resolve, or what became of a question. */
 export type Notice =
   | {
       readonly kind: 'pulls_ready';
@@ -68,6 +68,7 @@ export type Notice =
       readonly risk: MergeRisk | undefined;
     }
   | { readonly kind: 'question'; readonly card: NoticeCard; readonly question: string }
+  | { readonly kind: 'declined'; readonly card: NoticeCard; readonly reason: string }
   | {
       readonly kind: 'ask';
       readonly card: NoticeCard;
