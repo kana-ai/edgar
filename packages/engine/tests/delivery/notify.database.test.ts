@@ -4,6 +4,7 @@ import {
   problem,
   type Notifier,
   type NoticeDelivery,
+  type NoticePull,
   type ProviderError,
   type RunId,
 } from '@edgar/core';
@@ -82,11 +83,15 @@ async function queue(notices: readonly (readonly [string, QueuedNotice])[]): Pro
 /**
  * Drains the outbox through the notifier subscriber.
  * @param notifier The notifier, or undefined for none mounted.
+ * @param runPage Links a run to its page, when the web console's address is known.
  * @returns The drain's tally.
  */
-async function drainNotices(notifier: Notifier | undefined) {
+async function drainNotices(
+  notifier: Notifier | undefined,
+  runPage?: (run: RunId) => string | undefined,
+) {
   const lane = outboxLane(
-    (message, signal) => deliverNotice(database(), notifier, message, signal),
+    (message, signal) => deliverNotice(database(), notifier, message, signal, runPage),
     release,
   );
   return drain(database(), lane, {
@@ -109,6 +114,48 @@ async function rows() {
 }
 
 describe('the notifier subscriber', () => {
+  test("posts each notice with its stored context and its run's page, and an update keeps its own", async () => {
+    const pull: NoticePull = {
+      repository: 'acme/web',
+      number: 13,
+      url: 'https://github.com/acme/web/pull/13',
+      title: 'Stop the crash',
+    };
+    const update: QueuedNotice = {
+      kind: 'question_update',
+      question: 'question-1',
+      update: { kind: 'moved_on' },
+      context: { pulls: [pull] },
+    };
+    const run = await queue([
+      ['question-1', question],
+      ['update-1', update],
+    ]);
+    const fake = fakeNotifier();
+    const page = `https://edgar.example.com/runs/${run}`;
+    expect(
+      await drainNotices(fake.notifier, (id) => `https://edgar.example.com/runs/${id}`),
+    ).toEqual(ok({ sent: 2, dead: 0 }));
+    expect(fake.posts.map((post) => post.notice)).toEqual([
+      { ...question, context: { run: page } },
+      {
+        kind: 'question_update',
+        thread: 'thread-1',
+        update: { kind: 'moved_on' },
+        context: { pulls: [pull], run: page },
+      },
+    ]);
+  });
+
+  test('posts a notice stored before notices had a context as it was', async () => {
+    await queue([['question-1', question]]);
+    const fake = fakeNotifier();
+    await drainNotices(fake.notifier);
+    expect(fake.posts.map((post) => Object.keys(post.notice))).toEqual([
+      ['kind', 'card', 'question'],
+    ]);
+  });
+
   test('posts a notice once when the process died between the post and its settle', async () => {
     await queue([['question-1', question]]);
     const fake = fakeNotifier();
