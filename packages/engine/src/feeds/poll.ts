@@ -5,6 +5,7 @@ import {
   problem,
   projectId,
   runId,
+  silenceReason,
   type CallFailure,
   type FeedComment,
   type FeedItem,
@@ -27,6 +28,7 @@ import {
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { noAnswer } from '../delivery/drain';
+import { enqueueSilence } from '../delivery/silence';
 import { errors } from '../error';
 import type { Workflow } from '../steps/define';
 import { cancelRun } from '../store/cancel';
@@ -82,7 +84,7 @@ interface UntoldNote {
   readonly reason: string;
 }
 
-/** What one tick did to one feed: pages committed, items stored, runs started, how it ended, the items of a shared mount that routed nowhere or whose labels named two projects, and the sightings told to no card, when there were any. */
+/** What one tick did to one feed: pages committed, items stored, runs started, how it ended, the items of a shared mount that routed nowhere or whose labels named two projects, the sightings told to no card, and the items closed upstream again on a person's earlier word, when there were any. */
 export interface PollTally {
   readonly feed: string;
   readonly pages: number;
@@ -91,14 +93,16 @@ export interface PollTally {
   readonly outcome: 'caught_up' | 'more' | 'lost' | 'failed';
   readonly routing?: readonly RouteNote[];
   readonly untold?: readonly UntoldNote[];
+  readonly renewed?: readonly string[];
 }
 
-/** What the items of one page are routed with: each project's feed on the polled mount, by slug, the routes worth logging, the sightings of fixed cards decided before the page's transaction, and those told to no card. */
+/** What the items of one page are routed with: each project's feed on the polled mount, by slug, the routes worth logging, the sightings of fixed cards decided before the page's transaction, those told to no card, and the items closed upstream again. */
 interface PageRoutes {
   readonly feeds: ReadonlyMap<string, ProjectFeed>;
   readonly notes: RouteNote[];
   readonly sightings: ReadonlyMap<string, Sighting>;
   readonly untold: UntoldNote[];
+  readonly renewed: string[];
 }
 
 /** Where an item goes: the feed of the project that runs it, none when it routes nowhere, and the route worth logging, if any. */
@@ -113,6 +117,7 @@ interface PageTally {
   readonly started: number;
   readonly notes: readonly RouteNote[];
   readonly untold: readonly UntoldNote[];
+  readonly renewed: readonly string[];
 }
 
 interface ClaimRow {
@@ -158,6 +163,8 @@ const titleBytes = 4096;
 const bodyBytes = 65_536;
 const commentBytes = 8192;
 const linkBytes = 2048;
+const findingBytes = 500;
+const findingLimit = 100;
 const contextItems = 50;
 const columnCharacters = 300;
 const backoffCapSeconds = 3600;
@@ -352,6 +359,60 @@ function contextOf(raw: FeedItem): Pick<StoredItem, 'comments' | 'links'> {
 }
 
 /**
+ * Cleans and bounds the stable keys of the findings a feeder gave an item, each once.
+ * @param raw The item as the feeder read it.
+ * @returns The keys, none when the feeder gave none.
+ */
+function findingsOf(raw: FeedItem): readonly string[] {
+  const keys = (raw.findings ?? []).map((key) => clipBytes(clean(key), findingBytes));
+  return [...new Set(keys)].filter((key) => key !== '').slice(0, findingLimit);
+}
+
+/**
+ * Owes closing a newer record of findings a person closed upstream again, with the same words, when the polled mount can close findings and a delivered decision covers every finding the item holds; the newest of those decisions gives the words, and the close is decided now, so the scanner takes the newer record.
+ * @param open The page's transaction.
+ * @param feed The polled feed, whose mount the decisions are kept on.
+ * @param item The item, its findings cleaned.
+ * @param options The feeders by mount.
+ * @param page The page's routes, whose renewed items it adds to.
+ * @returns Whether the close was owed instead of a run.
+ */
+async function renewed(
+  open: DatabaseTransaction,
+  feed: PolledFeed,
+  item: StoredItem,
+  options: PollOptions,
+  page: PageRoutes,
+): Promise<boolean> {
+  const findings = item.findings ?? [];
+  if (findings.length === 0 || options.feeders.get(feed.extension)?.feeder.silence === undefined)
+    return false;
+  const decisions = await open
+    .selectFrom('decisions')
+    .select(['note', 'reason', 'run_id'])
+    .where('extension', '=', feed.extension)
+    .where('finding', 'in', [...findings])
+    .orderBy('decided_at', 'desc')
+    .execute();
+  const newest = decisions[0];
+  const reason = silenceReason.safeParse(newest?.reason);
+  if (decisions.length < findings.length || newest === undefined || !reason.success) return false;
+  await enqueueSilence(open, {
+    runId: newest.run_id === null ? null : runId.parse(newest.run_id),
+    dedupeKey: `renew:${feed.extension}:${item.upstreamId}:${item.version}`,
+    mount: feed.extension,
+    silence: {
+      upstreamId: item.upstreamId,
+      note: newest.note,
+      reason: reason.data,
+      decidedAt: new Date().toISOString(),
+    },
+  });
+  page.renewed.push(item.upstreamId);
+  return true;
+}
+
+/**
  * The item as a run carries it, its text plain stored text, with its short key, comments and links when the feeder gave them, so a run of an item with none carries the shape it had before they existed.
  * @param item The item, its text clipped.
  * @returns The run's copy of the item.
@@ -368,6 +429,9 @@ function itemInput(item: StoredItem) {
     url: item.url,
     state: item.state,
     ...seenOf(item),
+    ...(item.findings === undefined || item.findings.length === 0
+      ? {}
+      : { findings: [...item.findings] }),
     ...(item.comments.length === 0 ? {} : { comments: [...item.comments] }),
     ...(item.links.length === 0 ? {} : { links: [...item.links] }),
   };
@@ -490,6 +554,7 @@ async function storeItem(
     title: clipBytes(clean(raw.title), titleBytes),
     body: clipBytes(clean(raw.body), bodyBytes),
     labels: raw.labels.map(clean),
+    findings: findingsOf(raw),
     ...contextOf(raw),
   };
   const inserted = await open
@@ -511,6 +576,7 @@ async function storeItem(
   if (inserted === undefined) return 'skipped';
   if (closes(feed, item)) await cancelClosed(open, feed, item, options, page);
   if (!wakes(feed, item)) return 'stored';
+  if (await renewed(open, feed, item, options, page)) return 'stored';
   const target = await targetOf(open, feed, item, options, page);
   if (target.note !== undefined) page.notes.push(target.note);
   if (target.feed === undefined || !wakes(target.feed, item)) return 'stored';
@@ -591,10 +657,12 @@ async function storeAll(
 ): Promise<PageTally> {
   const notes: RouteNote[] = [];
   const untold: UntoldNote[] = [];
-  const tally = { stored: 0, started: 0, notes, untold };
+  const renewed: string[] = [];
+  const tally = { stored: 0, started: 0, notes, untold, renewed };
   const routing = options.routes?.get(feed.extension);
   const names = options.workflows.map((workflow) => workflow.name);
-  const page = { feeds: await feedsOf(open, feed, routing, names), notes, sightings, untold };
+  const feeds = await feedsOf(open, feed, routing, names);
+  const page = { feeds, notes, sightings, untold, renewed };
   const outcomes = [];
   for (const item of items) outcomes.push(await storeItem(open, feed, item, options, page));
   outcomes.push(...(await storeComments(open, feed, comments, options, page.feeds)));
@@ -714,10 +782,12 @@ async function pages(
   const tally = { feed: feed.name, pages: 0, stored: 0, started: 0 };
   const notes: RouteNote[] = [];
   const untold: UntoldNote[] = [];
+  const renewed: string[] = [];
   const summary = () => ({
     ...tally,
     ...(notes.length === 0 ? {} : { routing: notes }),
     ...(untold.length === 0 ? {} : { untold }),
+    ...(renewed.length === 0 ? {} : { renewed }),
   });
   let current: PolledFeed = { ...feed, kind: mounted.kind };
   while (tally.pages < options.maxPages && !options.signal.aborted) {
@@ -740,6 +810,7 @@ async function pages(
     tally.started += committed.value.started;
     notes.push(...committed.value.notes);
     untold.push(...committed.value.untold);
+    renewed.push(...committed.value.renewed);
     current = { ...current, position: page.value.next, version: current.version + 1, failures: 0 };
     if (!more) return ok({ ...summary(), outcome: 'caught_up' });
   }

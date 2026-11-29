@@ -45,9 +45,21 @@ export interface FeedItemsTable {
   readonly received_at: Generated<Date>;
 }
 
-/** The tables of migration 0008. */
+/** The `decisions` table: a person's delivered word that closed a finding upstream, per mount and stable key. */
+export interface DecisionsTable {
+  readonly extension: string;
+  readonly finding: string;
+  readonly note: string;
+  readonly reason: string;
+  readonly decided_at: Date;
+  readonly run_id: string | null;
+  readonly updated_at: Generated<Date>;
+}
+
+/** The tables of migration 0008, with decisions from 0025. */
 export interface FeedTables {
   readonly feeds: FeedsTable;
   readonly cursors: CursorsTable;
   readonly feed_items: FeedItemsTable;
+  readonly decisions: DecisionsTable;
 }

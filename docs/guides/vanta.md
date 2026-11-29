@@ -63,6 +63,7 @@ vanta({ upstream: true });
 - Vanta may show the change only after the test runs again.
 - The application must be allowed the `vanta-api.all:write` scope. With `upstream: true`, EDGAR asks for it with each token; when Vanta refuses it, EDGAR keeps reading with `vanta-api.all:read` alone, and the close fails with `error_vanta_write_refused`. EDGAR asks for write again with its next token, within the hour.
 - The close is owed through the outbox, so it is retried after an outage. When it fails for good, the resources stay failing and the run's page shows why.
+- Once a close is delivered, EDGAR keeps the decision for this mount, by what the finding is: the test and each failing resource's name without its tag or digest, so the next push of an image is deactivated again. A test whose failing resources were not all read in that poll names no findings, and starts a run. When a later sweep opens a newer record whose findings all have a kept decision, EDGAR owes the same close again, with the same words and reason, instead of starting a run. The poll's log lists such items as `renewed`. A record with any finding nobody decided starts a run as before.
 
 ## When something fails
 

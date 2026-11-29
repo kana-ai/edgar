@@ -1,4 +1,5 @@
 import {
+  bareName,
   fence,
   findingAuthor,
   placeLabels,
@@ -102,7 +103,18 @@ export function internal(entity: Entity, repositories: readonly string[]): boole
 }
 
 /**
- * Builds the work item of a Vanta test: its id names it, its last flip versions it, every text Vanta wrote is fenced as data, and its failing resources become routing labels.
+ * Names the findings of a failing test: the test with each failing resource's name without its tag or digest, which a newer record of the resource, such as an image's next push, shares; none unless every failing resource was read.
+ * @param test The test.
+ * @param failing The resources failing it, when they were read.
+ * @returns The finding keys, or undefined.
+ */
+function findingsOf(test: Test, failing: Failing | undefined): readonly string[] | undefined {
+  if (failing === undefined || failing.more || failing.entities.length === 0) return undefined;
+  return failing.entities.map((entity) => `${test.id}|${bareName(entity.displayName)}`);
+}
+
+/**
+ * Builds the work item of a Vanta test: its id names it, its last flip versions it, every text Vanta wrote is fenced as data, its failing resources become routing labels, and, when every one was read, its findings.
  * @param test The test.
  * @param state open while it fails, closed once it passes.
  * @param failing The resources failing it, when they were read.
@@ -117,6 +129,7 @@ export function testItem(
 ): FeedItem {
   const remediation = test.remediationStatusInfo;
   const due = remediation?.soonestRemediateByDate ?? 'none';
+  const findings = findingsOf(test, failing);
   const body = [
     state === 'open'
       ? 'A Vanta test is failing.'
@@ -143,5 +156,6 @@ export function testItem(
     ],
     url: `https://app.vanta.com/tests/${encodeURIComponent(test.id)}`,
     state,
+    ...(findings === undefined ? {} : { findings }),
   };
 }
