@@ -155,7 +155,7 @@ describe('sourcesOf', () => {
     expect(await sources.value.owed.write(owed('notes'), signal)).toEqual(ok(undefined));
     expect(await sources.value.owed.write(owed('spare'), signal)).toMatchObject({
       ok: false,
-      error: { code: 'error_owed_unroutable', kind: 'not_found', retry: 'permanent' },
+      error: { code: 'error_owed_unroutable', kind: 'not_found', retry: 'temporary' },
     });
     expect(calls).toEqual(['write notes']);
   });
@@ -549,6 +549,32 @@ describe('releases', () => {
     expect(sourcesOf(mounts, context, [releasing('nowhere')])).toMatchObject({
       ok: false,
       error: [{ code: 'error_releases_unmounted' }],
+    });
+  });
+});
+
+describe('evidence', () => {
+  const screens = defineExtension({
+    name: 'screens',
+    version: '1.0.0',
+    options: z.strictObject({}).default({}),
+    environment: z.object({ SCREENS_TOKEN: z.string().min(1) }),
+    evidence: () => ({ collect: async () => ok({ section: '', files: [] }) }),
+  });
+
+  test('builds every mounted evidence provider in mount order, needing no project to name it', () => {
+    const sources = sourcesOf(
+      [screens({}, { id: 'phone' }), ...mounts, screens({}, { id: 'desktop' })],
+      { ...context, environment: { ...context.environment, SCREENS_TOKEN: 'token' } },
+      [],
+    );
+    expect(sources.ok && [...sources.value.evidence.keys()]).toEqual(['phone', 'desktop']);
+  });
+
+  test('refuses an evidence provider that cannot be built', () => {
+    expect(sourcesOf([screens()], context, [])).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_extension_setup_invalid' }],
     });
   });
 });

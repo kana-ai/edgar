@@ -221,6 +221,11 @@ export const errors = {
     description: 'The changes of run #{run} could not be recorded: #{reason}',
     fix: 'Check that the service user can write the runs folder.',
   },
+  error_evidence_unwritable: {
+    kind: 'unavailable',
+    description: 'The evidence files of #{mount} for run #{run} could not be kept: #{reason}',
+    fix: 'Check that the service user can write the runs folder.',
+  },
   error_changes_unreadable: {
     kind: 'unavailable',
     description: 'The recorded changes of run #{run} could not be read back: #{reason}',

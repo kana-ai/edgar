@@ -1,4 +1,11 @@
-import { runId, upstreamId, type CallFailure, type ErrorKind, type Problem } from '@edgar/core';
+import {
+  evidenceSectionLimit,
+  runId,
+  upstreamId,
+  type CallFailure,
+  type ErrorKind,
+  type Problem,
+} from '@edgar/core';
 import { PullWatch } from '@edgar/engine';
 import { z } from 'zod';
 import { Plan, type Json } from './plan';
@@ -233,26 +240,28 @@ const CheckOutput = z.strictObject({
   seconds: z.int().nonnegative().optional(),
 });
 
-/** After the base proof or Edgar's checks refused the change, with the refusal for the implementer and the end of each failed check's output; a refusal stored before outputs were kept has none. */
+/** One check's verdict, exit code and seconds, and whether it fails the same way on the base commit or is advisory. */
+const CheckResult = z.strictObject({
+  name: z.string(),
+  verdict: checkVerdict,
+  exitCode: z.int().nullable(),
+  failsOnBase: z.literal(true).optional(),
+  advisory: z.literal(true).optional(),
+  seconds: z.int().nonnegative().optional(),
+});
+
+/** After the base proof or Edgar's checks refused the change, with the refusal for the implementer, the end of each failed check's output, and each check's result when the checks refused it; a refusal stored before outputs or results were kept has none. */
 export const Refused = Slotted.extend({
   refusal: Failure,
   outputs: z.array(CheckOutput).max(20).default([]),
+  verify: z.strictObject({ verdict: checkVerdict, checks: z.array(CheckResult) }).optional(),
 });
 
 /** After Edgar's own checks passed, or the project lists none. */
 const Verified = Proved.extend({
   verify: z.strictObject({
     verdict: z.enum(['passed', 'no_checks']),
-    checks: z.array(
-      z.strictObject({
-        name: z.string(),
-        verdict: checkVerdict,
-        exitCode: z.int().nullable(),
-        failsOnBase: z.literal(true).optional(),
-        advisory: z.literal(true).optional(),
-        seconds: z.int().nonnegative().optional(),
-      }),
-    ),
+    checks: z.array(CheckResult),
   }),
 });
 
@@ -288,8 +297,23 @@ export const Vetting = z.strictObject({
   changed: z.string().trim().min(1).max(2000).optional(),
 });
 
-/** After the verifier read the change. */
-export const Vetted = Reviewed.extend({ vetting: Vetting });
+/** What one evidence provider gave the run, by its mount: the markdown section for the pull request body with the names of its files kept in the run's folder, or the code of the failure that leaves only a note. */
+export const EvidenceEntry = z.union([
+  z.strictObject({
+    mount: z.string().min(1).max(64),
+    section: z.string().max(evidenceSectionLimit),
+    files: z.array(z.string().min(1).max(100)).max(20),
+  }),
+  z.strictObject({ mount: z.string().min(1).max(64), failure: z.string().min(1).max(100) }),
+]);
+/** What one evidence provider gave the run. */
+export type EvidenceEntry = z.infer<typeof EvidenceEntry>;
+
+/** After the verifier read the change, with what the evidence providers gave once it was collected; a state from before evidence, or a workspace that mounts no provider, has none. */
+export const Vetted = Reviewed.extend({
+  vetting: Vetting,
+  evidence: z.array(EvidenceEntry).max(32).exactOptional(),
+});
 
 /** After the run's branch was created at the base commit. */
 export const Branched = Vetted.extend({ branch: z.string().min(1) });

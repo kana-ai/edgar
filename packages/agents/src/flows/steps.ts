@@ -155,11 +155,12 @@ export function reread<N extends string, S extends { readonly reask?: Reask | un
 }
 
 /**
- * Reads the project as it is now and checks it against what the plan froze, so a later stage refuses on drift.
+ * Reads the project as it is now; when its configuration changed since the plan froze it, the run goes on with the project as it was then, as a run stays on the release it started on, so a change to the workspace never ends a run in flight. A change that adds a protected path or an approval stops the run instead, since a run never goes on without a gate its project now asks for.
+ * shortcut: the run keeps the frozen checks and settings and says nothing of the change; tell the card once a person needs to know a run used an older configuration.
  * @param ports The ports.
  * @param context The step's context.
  * @param state A state the plan froze.
- * @returns The project, or the failure.
+ * @returns The project as the plan froze it, or the stop for an added gate, or the failure to read it.
  */
 export async function current(
   ports: CardPorts,
@@ -172,7 +173,12 @@ export async function current(
     input: state.input,
     configuration: project.value.configuration,
   });
-  return checked.ok ? ok(project.value) : err(stop(checked.error));
+  if (checked.ok) return ok(project.value);
+  const frozen = state.project;
+  const added =
+    project.value.protected.some((path) => !frozen.protected.includes(path)) ||
+    project.value.approvals.some((gate) => !frozen.approvals.includes(gate));
+  return added ? err(stop(checked.error)) : ok(frozen);
 }
 
 /**
@@ -654,7 +660,7 @@ export async function verified(
     (check) => check.problem?.code === 'error_check_command_missing',
   )?.problem;
   const found = missing ?? problem(errors, 'error_verify_failed', { checks: named });
-  return ok(refused(slotted, found, outputs));
+  return ok({ ...refused(slotted, found, outputs), verify: { verdict, checks } });
 }
 
 /** What the reviewer answers: its findings, or what kept it from reading the change. */

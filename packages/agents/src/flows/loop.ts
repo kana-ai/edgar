@@ -180,7 +180,7 @@ export async function checked(
     const prompt = uncheckedQuestion;
     return ok(await ask(ports, context, slotted, { waitStep: 'blocked', prompt, options }));
   }
-  const { refusal, outputs, ...slotted } = state;
+  const { refusal, outputs, verify: _verify, ...slotted } = state;
   if (refusal.code === 'error_check_command_missing') {
     const { kind, fix } = errors.error_check_command_missing;
     const found: Problem = {
@@ -341,12 +341,12 @@ export async function unblocked(
 }
 
 /**
- * Reads the verifier's reply: ship goes on to the branch with what no check proved; hold, a change to a protected path, or a project whose approvals ask a person before the branch or the pull request, owes one plain question and parks on a person before any branch.
+ * Reads the verifier's reply: ship goes on to the evidence and the branch with what no check proved; hold, a change to a protected path, or a project whose approvals ask a person before the branch or the pull request, owes one plain question and parks on a person before any branch.
  * shortcut: `push_branch` and `open_pr` share this one wait before the branch, so nothing reaches the forge unapproved; split them once a project needs the branch pushed before a person approves the pull request.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
  * @param reply The verifier's reply.
- * @returns The state for the hold wait, a jump to the branch, the jump back to the verifier for a reply that does not match, or the failure.
+ * @returns The state for the hold wait, a jump to the evidence, the jump back to the verifier for a reply that does not match, or the failure.
  */
 export async function vetted(
   ports: CardPorts,
@@ -355,7 +355,7 @@ export async function vetted(
 ): Promise<
   Result<
     | z.infer<typeof Vetted>
-    | Jump<'branch' | 'vet', z.infer<typeof Vetted> | z.infer<typeof Reviewed>>,
+    | Jump<'evidence' | 'vet', z.infer<typeof Vetted> | z.infer<typeof Reviewed>>,
     CallFailure
   >
 > {
@@ -369,7 +369,7 @@ export async function vetted(
   const touched = touchedProtected(next);
   const approval = next.project.approvals.length > 0;
   if (vetting.verdict === 'ship' && touched.length === 0 && !approval)
-    return ok(new Jump('branch', next));
+    return ok(new Jump('evidence', next));
   const prompt =
     vetting.verdict === 'ship' && touched.length === 0
       ? approvalQuestion
@@ -383,7 +383,7 @@ export async function vetted(
 }
 
 /**
- * Follows a person's answer to a held change: ship goes on to the branch, stop tells the card and ends the run.
+ * Follows a person's answer to a held change: ship goes on to the evidence and the branch, stop tells the card and ends the run.
  * @param ports The ports.
  * @param context The step's context.
  * @param answer The person's answer.

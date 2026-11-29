@@ -107,6 +107,7 @@ export function textOf(
     vetting: { risk: state.vetting.risk, riskReason: state.vetting.riskReason },
     card: state.project.private ? state.input.item.url : null,
     parts: partsOf(state, pulls),
+    evidence: state.evidence ?? [],
   });
 }
 

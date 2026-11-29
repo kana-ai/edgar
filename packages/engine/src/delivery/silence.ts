@@ -64,7 +64,7 @@ export async function enqueueSilence(
  * @param feeders The feeders by mount id.
  * @param message The claimed outbox message.
  * @param signal Cancels the call.
- * @returns Nothing once closed; error_silence_invalid for a row of the wrong shape, error_silence_unsupported for a mount whose feeder cannot close findings, both for good, or what the feeder refused.
+ * @returns Nothing once closed; error_silence_invalid for a row of the wrong shape, for good; error_silence_unsupported for a mount whose feeder on this worker cannot close findings, tried again, as a worker with a newer release or settings may close it; or what the feeder refused.
  */
 export async function deliverSilence(
   feeders: ReadonlyMap<string, Feeder>,
@@ -76,8 +76,10 @@ export async function deliverSilence(
     return err(never(problem(errors, 'error_silence_invalid', { row: message.id })));
   const { mount, upstreamId: id, note, reason, decidedAt } = owed.data;
   const close = feeders.get(mount)?.silence;
-  if (close === undefined)
-    return err(never(problem(errors, 'error_silence_unsupported', { mount })));
+  if (close === undefined) {
+    const found = problem(errors, 'error_silence_unsupported', { mount });
+    return err({ ...found, retry: 'temporary', progress: 'not_sent' });
+  }
   return close({ upstreamId: id, note, reason, decidedAt }, signal);
 }
 

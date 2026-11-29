@@ -1,4 +1,11 @@
-import { callKey, err, ok, operationId, type ProviderError } from '@edgar/core';
+import {
+  callKey,
+  err,
+  ok,
+  operationId,
+  type EvidenceRequest,
+  type ProviderError,
+} from '@edgar/core';
 import {
   adoptable,
   DeployWatch,
@@ -894,20 +901,27 @@ describe('fails on base', () => {
 });
 
 describe('frozen inputs', () => {
-  test('a configuration that drifted after the plan refuses the next stage', async () => {
+  test('a configuration that changed after the plan leaves the run on what the plan froze', async () => {
     const state = world();
     state.drift = { from: 'slot', configuration: { checks: ['unit', 'lint'] } };
     const driven = await drive(flow(state), state, team);
-    expect(driven.reached.at(-1)).toBe('slot');
-    expect(driven.failure?.code).toBe('error_plan_drifted');
-    expect(state.log.some((entry) => entry.startsWith('slot:'))).toBe(false);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.some((entry) => entry.startsWith('slot:'))).toBe(true);
+    expect(state.log).toContain('forge:branch');
   });
 
-  test('a drift found at a later stage refuses it too', async () => {
+  test('a change found at a later stage leaves the run going too', async () => {
     const state = world();
     state.drift = { from: 'branch', configuration: { checks: [] } };
     const driven = await drive(flow(state), state, team);
-    expect(driven.reached.at(-1)).toBe('branch');
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).toContain('forge:branch');
+  });
+
+  test('a protected path added after the plan stops the run before anything is pushed', async () => {
+    const state = world();
+    state.drift = { from: 'slot', configuration: { checks: [] }, protected: ['src/**'] };
+    const driven = await drive(flow(state), state, team);
     expect(driven.failure?.code).toBe('error_plan_drifted');
     expect(state.log).not.toContain('forge:branch');
   });
@@ -1115,6 +1129,7 @@ describe('who may push', () => {
       'idempotent',
       'idempotent',
       'idempotent',
+      'idempotent',
       'lookup',
       'lookup',
       'lookup',
@@ -1155,7 +1170,7 @@ describe('review loop', () => {
     const state = world();
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(fromReview(driven.reached).slice(0, 9)).toEqual([
+    expect(fromReview(driven.reached).slice(0, 10)).toEqual([
       'review',
       'reviewed',
       'bounce',
@@ -1164,6 +1179,7 @@ describe('review loop', () => {
       'decided',
       'vet',
       'vetted',
+      'evidence',
       'branch',
     ]);
   });
@@ -1569,6 +1585,19 @@ describe('implementer retry', () => {
     expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(1);
     expect(state.asked).toEqual([]);
     expect(comments(state).map(([slot]) => slot)).toEqual([`comment:ended:${run}`]);
+  });
+
+  test("a check whose command is missing keeps each check's verdict, exit code and seconds in verify's output", async () => {
+    const state = world();
+    state.verifyExit = { exitCode: 127, timedOut: false, seconds: 0 };
+    await drive(flow(state), state, team);
+    expect(state.stored.get('checked')).toMatchObject({
+      refusal: { code: 'error_check_command_missing' },
+      verify: {
+        verdict: 'unavailable',
+        checks: [{ name: 'unit', verdict: 'unavailable', exitCode: 127, seconds: 0 }],
+      },
+    });
   });
 
   test('the same failure twice in a row parks on a person, and stop ends the run', async () => {
@@ -2737,5 +2766,132 @@ describe('card context', () => {
     expect(read.others).toEqual([]);
     expect(read.input.item).not.toHaveProperty('comments');
     expect(read.input.item).not.toHaveProperty('links');
+  });
+});
+
+describe('evidence', () => {
+  const section = '### Screens\n\n![desktop, light](desktop-light.png)';
+  const shot = { name: 'desktop-light.png', contents: new Uint8Array([137, 80, 78, 71]) };
+
+  test('an evidence section reaches the pull request body and its files the run folder, before the branch', async () => {
+    const state = world();
+    const asked: EvidenceRequest[] = [];
+    state.evidence.set('screens', {
+      collect: async (request) => {
+        asked.push(request);
+        state.log.push('evidence:screens');
+        return ok({ section, files: [shot] });
+      },
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.drafts[0]?.body).toContain(`## Evidence\n${section}\n\n## Code review`);
+    expect(state.kept).toEqual([{ mount: 'screens', names: ['desktop-light.png'] }]);
+    expect(asked).toMatchObject([
+      {
+        repository: 'octo/example',
+        checkout: `/slots/${run}`,
+        changedPaths: ['src/button.ts', 'tests/button.test.ts'],
+        variables: {},
+      },
+    ]);
+    const order = ['agent:vet', 'evidence:screens', 'keep:screens', 'forge:branch'];
+    expect(state.log.filter((entry) => order.includes(entry))).toEqual(order);
+  });
+
+  test('a failing provider leaves a one-line note, and the pull request still opens', async () => {
+    const state = world();
+    state.evidence.set('screens', { collect: async () => err(unreadable) });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.drafts).toHaveLength(1);
+    expect(state.drafts[0]?.body).toContain(
+      '## Evidence\n- The evidence from `screens` could not be collected: `error_unexpected`.\n',
+    );
+    expect(state.kept).toEqual([]);
+  });
+
+  test('an answer outside the contract and files that cannot be kept each leave their code, and other providers still show', async () => {
+    const state = world();
+    state.evidence.set('broken', {
+      collect: async () => ok({ section, files: [{ ...shot, name: '../escape.png' }] }),
+    });
+    state.evidence.set('screens', { collect: async () => ok({ section, files: [shot] }) });
+    state.evidence.set('plain', {
+      collect: async () => ok({ section: 'Checked by hand.', files: [] }),
+    });
+    state.keep = err({
+      code: 'error_evidence_unwritable',
+      kind: 'unavailable',
+      message: 'no disk',
+      fix: 'none',
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.stored.get('branch')).toMatchObject({
+      evidence: [
+        { mount: 'broken', failure: 'error_evidence_invalid' },
+        { mount: 'screens', failure: 'error_evidence_unwritable' },
+        { mount: 'plain', failure: 'error_evidence_unwritable' },
+      ],
+    });
+    expect(state.kept.map((entry) => entry.mount)).toEqual(['screens', 'plain']);
+    expect(state.drafts[0]?.body).not.toContain('desktop-light.png');
+  });
+
+  test('a held change a person ships collects its evidence too', async () => {
+    const state = world();
+    state.replies.vet = JSON.stringify({
+      untested: [],
+      risk: 'high',
+      riskReason: 'No check drove the payment path',
+      verdict: 'hold',
+    });
+    state.answers.push({ answer: 'ship' });
+    state.evidence.set('screens', { collect: async () => ok({ section, files: [shot] }) });
+    const driven = await drive(flow(state), state, team);
+    const released = driven.reached.indexOf('released');
+    expect(driven.reached.slice(released, released + 3)).toEqual([
+      'released',
+      'evidence',
+      'branch',
+    ]);
+    expect(state.drafts[0]?.body).toContain(section);
+  });
+
+  test('no mounted provider changes nothing', async () => {
+    const state = world();
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.stored.get('branch')).not.toHaveProperty('evidence');
+    expect(state.drafts[0]?.body).not.toContain('## Evidence');
+    expect(state.log.some((entry) => entry.startsWith('keep:'))).toBe(false);
+  });
+
+  test('a run recorded before the evidence step adopts the new step list, waiting on hold or gone on to the branch', () => {
+    const workflow = flow(world());
+    const before = workflow.steps.filter((step) => step.name !== 'evidence');
+    const recorded = (last: string, jumpTo: string | null): RecordedStep[] =>
+      before.slice(0, before.findIndex((step) => step.name === last) + 1).map((step) => ({
+        name: step.name,
+        stage: step.stage,
+        kind: step.kind,
+        status: step.name === 'hold' ? 'waiting' : 'succeeded',
+        jumpTo: step.name === 'vetted' ? jumpTo : null,
+      }));
+    expect(
+      adoptable(workflow, {
+        steps: recorded('hold', null),
+        waitingOn: 'person',
+        waitSignal: 'hold',
+      }),
+    ).toBe(true);
+    expect(
+      adoptable(workflow, {
+        steps: recorded('vetted', 'branch'),
+        waitingOn: null,
+        waitSignal: null,
+      }),
+    ).toBe(true);
   });
 });
