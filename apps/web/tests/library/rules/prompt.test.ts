@@ -36,6 +36,23 @@ describe('askedOf', () => {
     });
   });
 
+  test("drops today's answer line and the one stored questions still carry", () => {
+    const asked = 'I hit the same problem twice in a row. Should I try one more round, or stop?';
+    expect([
+      askedOf(`${asked} Reply on the card, or answer in Edgar's web app.`),
+      askedOf(`${asked} Answer in Edgar's web app.`),
+    ]).toEqual([
+      {
+        text: 'Should I try one more round, or stop?',
+        context: [{ kind: 'prose', text: 'I hit the same problem twice in a row.' }],
+      },
+      {
+        text: 'Should I try one more round, or stop?',
+        context: [{ kind: 'prose', text: 'I hit the same problem twice in a row.' }],
+      },
+    ]);
+  });
+
   test('a question of one sentence has nothing more to explain', () => {
     expect(askedOf('Which export format?')).toEqual({ text: 'Which export format?', context: [] });
   });

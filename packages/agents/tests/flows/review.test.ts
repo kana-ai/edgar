@@ -223,7 +223,7 @@ describe('parkQuestion', () => {
   ])('says what stopped %o in one plain sentence, then the choice', (stop, left, situation) => {
     const question = parkQuestion(stop, left).question;
     expect(question).toBe(
-      `${situation} Should I try one more round, ship it as it is, or stop? Answer in Edgar's web app.`,
+      `${situation} Should I try one more round, ship it as it is, or stop? Reply on the card, or answer in Edgar's web app.`,
     );
     expect(question.length).toBeLessThanOrEqual(240);
   });
@@ -231,7 +231,7 @@ describe('parkQuestion', () => {
   test('a review that could not read the change says so, and that one more round reviews it again', () => {
     const question = parkQuestion({ kind: 'unreviewed', reason: 'The shell failed' }, []);
     expect(question.question).toBe(
-      "I could not review my change, so no one has checked it yet: The shell failed. One more round reviews it again. Should I try one more round, ship it as it is, or stop? Answer in Edgar's web app.",
+      "I could not review my change, so no one has checked it yet: The shell failed. One more round reviews it again. Should I try one more round, ship it as it is, or stop? Reply on the card, or answer in Edgar's web app.",
     );
     expect(question.options.map((option) => option.id)).toEqual(['one_more_round', 'ship', 'stop']);
   });
