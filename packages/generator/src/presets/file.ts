@@ -1,24 +1,140 @@
 import {
   AccessSection,
   LimitsSection,
+  MountId,
   ProjectFile,
   ProjectName,
   Role,
+  VariableName,
   WorkspaceFile,
   WorkspaceName,
   parseTomlFile,
   routingProblems,
 } from '@edgar/configuration';
-import { err, ok, skillName, type Problems, type Result } from '@edgar/core';
+import {
+  err,
+  ok,
+  skillName,
+  variableMapReasons,
+  type Problems,
+  type Result,
+  type VariableMap,
+} from '@edgar/core';
 import { builtInExtensions, builtInNames, type BuiltInName } from '@edgar/extensions';
 import { z } from 'zod';
-import type { Preset, PresetProject } from './definition';
+import type { Preset, PresetExtension, PresetProject } from './definition';
+
+const segment = '[A-Za-z0-9_-][A-Za-z0-9._-]*';
+
+const WorkspacePath = z
+  .string()
+  .max(256)
+  .regex(
+    new RegExp(`^\\./(${segment}/)*${segment}\\.(ts|js)$`),
+    'use a ./ path to a .ts or .js file inside the workspace, such as ./extensions/sym/index.ts, with no . or .. segment',
+  );
+
+const PresetMount = z
+  .strictObject({
+    id: MountId,
+    extension: z.enum(builtInNames).optional(),
+    from: WorkspacePath.optional(),
+    export: z
+      .string()
+      .regex(/^[A-Za-z_$][A-Za-z0-9_$]*$/, 'use the name the module exports, such as sym')
+      .optional(),
+    options: z.record(z.string(), z.unknown()).optional(),
+    environment: z.record(VariableName, VariableName).default({}),
+  })
+  .refine((mount) => (mount.extension === undefined) !== (mount.from === undefined), {
+    message: 'set either extension, a built-in name, or from, a file of the workspace',
+    path: ['from'],
+  })
+  .refine((mount) => (mount.from === undefined) === (mount.export === undefined), {
+    message: 'set export together with from, and only with from',
+    path: ['export'],
+  });
+
+type PresetMount = z.output<typeof PresetMount>;
+
+/**
+ * Adds an issue for each option a built-in extension's schema refuses.
+ * @param name The extension.
+ * @param options The options the preset gives it.
+ * @param path Where the options are in the preset.
+ * @param context The refinement context.
+ * @returns Nothing; issues are added to the context.
+ */
+function optionIssues(
+  name: BuiltInName,
+  options: unknown,
+  path: readonly (string | number)[],
+  context: z.RefinementCtx,
+): void {
+  const parsed = builtInExtensions[name].definition.options.safeParse(options);
+  for (const issue of parsed.error?.issues ?? []) {
+    context.addIssue({ code: 'custom', path: [...path, ...issue.path], message: issue.message });
+  }
+}
+
+/**
+ * Tells where an import name comes from, so two modules never give edgar.config.ts one name.
+ * @param mount The mount.
+ * @returns The import name and its module.
+ */
+function importOf(mount: PresetMount): readonly [name: string, from: string] {
+  if (mount.extension === undefined) return [mount.export ?? '', mount.from ?? ''];
+  const { exportName, importFrom } = builtInExtensions[mount.extension];
+  return [exportName, importFrom];
+}
+
+/**
+ * Adds an issue for each mount whose id is taken, whose import name another module gives, or whose options or variable map its built-in extension refuses.
+ * @param workspace The preset's workspace section.
+ * @param context The refinement context.
+ * @returns Nothing; issues are added to the context.
+ */
+function mountIssues(
+  workspace: {
+    readonly extensions: readonly BuiltInName[];
+    readonly mounts: readonly PresetMount[];
+  },
+  context: z.RefinementCtx,
+): void {
+  const ids = new Set<string>(workspace.extensions);
+  const imports = new Map<string, string>([['defineConfig', '@edgar/core']]);
+  for (const name of workspace.extensions) {
+    imports.set(builtInExtensions[name].exportName, builtInExtensions[name].importFrom);
+  }
+  for (const [index, mount] of workspace.mounts.entries()) {
+    const path = ['workspace', 'mounts', index];
+    const add = (key: string, message: string) =>
+      context.addIssue({ code: 'custom', path: [...path, key], message });
+    if (ids.has(mount.id)) add('id', `mount id "${mount.id}" is taken; give each mount its own id`);
+    ids.add(mount.id);
+    const [name, from] = importOf(mount);
+    const known = imports.get(name);
+    if (known !== undefined && known !== from) {
+      add('export', `${name} is already imported from ${known}; export it under another name`);
+    }
+    imports.set(name, from);
+    if (mount.extension === undefined) continue;
+    if (mount.options !== undefined) {
+      optionIssues(mount.extension, mount.options, [...path, 'options'], context);
+    }
+    const definition = builtInExtensions[mount.extension].definition;
+    for (const reason of variableMapReasons(definition, mount.environment)) {
+      add('environment', reason);
+    }
+  }
+}
 
 const PresetFile = z
   .strictObject({
     workspace: z.strictObject({
       name: WorkspaceName,
       extensions: z.array(z.enum(builtInNames)).min(1),
+      mounts: z.array(PresetMount).max(32).default([]),
       default_role: Role.optional(),
     }),
     access: AccessSection.optional(),
@@ -60,28 +176,74 @@ const PresetFile = z
           message: `list "${name}" in workspace.extensions, or remove its options`,
         });
       }
-      const parsed = builtInExtensions[name].definition.options.safeParse(options);
-      for (const issue of parsed.error?.issues ?? []) {
-        context.addIssue({
-          code: 'custom',
-          path: ['options', name, ...issue.path],
-          message: issue.message,
-        });
-      }
+      optionIssues(name, options, ['options', name], context);
     }
+    mountIssues(file.workspace, context);
   });
 
 type PresetFile = z.output<typeof PresetFile>;
 
 /**
- * Writes the call that mounts an extension, with the preset's options as a literal.
- * @param name The extension.
+ * Writes the call that mounts an extension, with the preset's options and the mount's id and variable map as JSON literals.
+ * @param exportName The name the extension is imported as.
  * @param options The options the preset gives it, if any.
+ * @param mount The mount's id and variable map, when it is not mounted under its own name.
  * @returns The call, such as `googleIap({"domains":["example.com"]})`.
  */
-function callOf(name: BuiltInName, options: Readonly<Record<string, unknown>> | undefined): string {
-  const argument = options === undefined ? '' : JSON.stringify(options);
-  return `${builtInExtensions[name].exportName}(${argument})`;
+function callOf(
+  exportName: string,
+  options: Readonly<Record<string, unknown>> | undefined,
+  mount?: { readonly id: string; readonly environment: VariableMap },
+): string {
+  const given = options === undefined ? undefined : JSON.stringify(options);
+  if (mount === undefined) return `${exportName}(${given ?? ''})`;
+  const { id, environment } = mount;
+  const placement = Object.keys(environment).length === 0 ? { id } : { id, environment };
+  return `${exportName}(${given ?? 'undefined'}, ${JSON.stringify(placement)})`;
+}
+
+/**
+ * Makes the entry of a built-in extension, mounted under its own name or, with a mount, under an id and a variable map.
+ * @param name The extension.
+ * @param options The options the preset gives it, if any.
+ * @param mount The mount's id and variable map, if any.
+ * @returns The entry `edgar init` writes.
+ */
+export function builtInEntry(
+  name: BuiltInName,
+  options?: Readonly<Record<string, unknown>>,
+  mount?: { readonly id: string; readonly environment: VariableMap },
+): PresetExtension {
+  const { exportName, importFrom, definition } = builtInExtensions[name];
+  const map = mount?.environment ?? {};
+  return {
+    id: mount?.id ?? name,
+    importFrom,
+    exportName,
+    call: callOf(exportName, options, mount),
+    variables: Object.keys(definition.environment.shape).map(
+      (variable) => map[variable] ?? variable,
+    ),
+    source: 'built-in',
+  };
+}
+
+/**
+ * Makes the entry of one `[[workspace.mounts]]` entry: a built-in extension again, or an extension of the workspace's own.
+ * @param mount The parsed mount.
+ * @returns The entry `edgar init` writes; a workspace extension lists only the variables its map renames.
+ */
+function mountEntry(mount: PresetMount): PresetExtension {
+  if (mount.extension !== undefined) return builtInEntry(mount.extension, mount.options, mount);
+  const [exportName, importFrom] = importOf(mount);
+  return {
+    id: mount.id,
+    importFrom,
+    exportName,
+    call: callOf(exportName, mount.options, mount),
+    variables: Object.values(mount.environment),
+    source: 'workspace',
+  };
 }
 
 /**
@@ -133,7 +295,7 @@ function accessOf(file: PresetFile): Preset['access'] {
 }
 
 /**
- * Parses a preset file: a workspace name, the extensions to mount with their options, the projects with their repositories and aliases, and the access rules, workers, run limits, routing and skills of the root edgar.toml; routing is checked across the projects as a hand-written workspace is.
+ * Parses a preset file: a workspace name, the extensions to mount with their options, the extra mounts with their ids and variable maps, the projects with their repositories and aliases, and the access rules, workers, run limits, routing and skills of the root edgar.toml; routing is checked across the projects as a hand-written workspace is.
  * @param file The file's path, for messages.
  * @param text The file's TOML text.
  * @returns The preset, or every problem found.
@@ -159,9 +321,9 @@ export function parsePresetFile(file: string, text: string): Result<Preset, Prob
     ...(limits === undefined ? {} : { limits }),
     ...(routing === undefined ? {} : { routing }),
     projects,
-    extensions: workspace.extensions.map((name) => ({
-      extension: builtInExtensions[name],
-      call: callOf(name, options[name]),
-    })),
+    extensions: [
+      ...workspace.extensions.map((name) => builtInEntry(name, options[name])),
+      ...workspace.mounts.map(mountEntry),
+    ],
   });
 }
