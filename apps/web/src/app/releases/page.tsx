@@ -3,7 +3,7 @@ import { Refused } from '#web/components/shell/states';
 import { requestClient } from '#web/library/api/client';
 import { zoneOf } from '#web/library/api/configuration';
 import { releasesAddressOf } from '#web/library/rules/address';
-import { isDenied, sentenceOf } from '#web/library/rules/outcome';
+import { refusalStateOf, sentenceOf } from '#web/library/rules/outcome';
 import { loadReleases } from '#web/library/services/releases';
 import { shellOf } from '#web/library/services/shell';
 
@@ -25,7 +25,7 @@ export default async function Page(props: {
       <Refused
         current="releases"
         title="Releases"
-        denied={isDenied(shell.error)}
+        state={refusalStateOf(shell.error)}
         sentence={sentenceOf(shell.error)}
       />
     );
