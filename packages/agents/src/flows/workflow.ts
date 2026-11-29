@@ -631,6 +631,7 @@ function endSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       kind: 'wait',
       on: 'signal',
       signal: deploySignal,
+      outlivesDeadline: true,
       timeoutSeconds: deployWaitSeconds,
       input: DeployWatch,
       output: DeployHeard,
