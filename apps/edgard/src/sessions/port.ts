@@ -1,4 +1,5 @@
 import {
+  cardAgents,
   effectiveTools,
   type AgentDefinition,
   type Registry,
@@ -10,6 +11,7 @@ import {
   err,
   ok,
   problem,
+  runId as runIdSchema,
   type ExtensionMount,
   type Problem,
   type ProviderError,
@@ -22,6 +24,7 @@ import {
   redactor,
   runtimeOf,
   type Asker,
+  type GitPort,
   type PermissionPolicy,
   type Repository,
   type Runtime,
@@ -31,11 +34,12 @@ import {
   type SessionSpec,
   type Slots,
 } from '@edgar/runtime';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { errors } from '../error';
 import { readGuidance, withGuidance, type Guidance } from './guidance';
 import type { Logger } from '../process/logger';
-import { accessOf, askerOf, openGuard, policyOf, type Listen } from './guard';
+import { accessOf, askerOf, openGuard, pinnedTools, policyOf, type Listen } from './guard';
 import { runtimeHost, type HostDependencies } from './host';
 import type { ModelProxy } from './proxy';
 
@@ -61,12 +65,16 @@ export interface PortDependencies {
   readonly registry: Registry;
   readonly mounts: readonly ExtensionMount[];
   readonly edgar: RuntimeAdapter;
-  readonly slots: Pick<Slots, 'create'>;
-  readonly repositoryOf: (
-    runId: RunId,
-  ) => Promise<
+  readonly slots: Pick<Slots, 'create' | 'remove'>;
+  readonly git: Pick<GitPort, 'run'>;
+  readonly repositoryOf: (runId: RunId) => Promise<
     Result<
-      { readonly repository: Repository; readonly base?: string; readonly project: string },
+      {
+        readonly repository: Repository;
+        readonly base?: string;
+        readonly project: string;
+        readonly seenCommit?: string;
+      },
       Problem
     >
   >;
@@ -103,7 +111,7 @@ interface PortState {
   readonly live: Set<SessionHandle>;
 }
 
-/** What a session is opened from once its agent, runtime, slot and project are known. */
+/** What a session is opened from once its agent, runtime, slot and project are known; `pinned` is the commit of a pinned checkout, undefined on the run checkout. */
 interface Prepared {
   readonly request: AgentRequest;
   readonly definition: AgentDefinition;
@@ -112,6 +120,7 @@ interface Prepared {
   readonly project: string;
   readonly tools: readonly ToolName[];
   readonly guidance: readonly Guidance[];
+  readonly pinned: string | undefined;
 }
 
 /**
@@ -173,22 +182,94 @@ function runtimeFor(
   return ok(created.value);
 }
 
+/** The agents that analyse a card before any change is written; they read the code at the commit the problem was seen on, when the run names one. */
+const analysisAgents: ReadonlySet<string> = new Set([cardAgents.triage, cardAgents.plan]);
+
+/** A full commit id. */
+const fullCommit = /^[0-9a-f]{40}$/;
+
 /**
- * Borrows the run's slot, at the repository and base commit the workflow chose; the run owns the slot, so a failed open leaves it.
- * @param dependencies The repository resolver and the slots.
- * @param runId The run.
- * @returns The slot path and the run's project, or why the slot could not be made.
+ * Names the slot of a run's pinned checkout with a UUID made from the run id, so every analysis session of the run, a resumed one too, finds the same folder.
+ * @param run The run.
+ * @returns The slot's id.
+ */
+function pinnedId(run: RunId): RunId {
+  const hex = createHash('sha256').update(`seen:${run}`).digest('hex');
+  const parts = [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    `4${hex.slice(13, 16)}`,
+    `8${hex.slice(17, 20)}`,
+  ];
+  return runIdSchema.parse([...parts, hex.slice(20, 32)].join('-'));
+}
+
+/**
+ * Makes the read-only checkout a run's analysis reads: a slot of its own, cloned from the mirror and detached at the commit the problem was seen on, so every line read is a line that ran; idempotent per run. A commit the repository does not hold removes the slot again.
+ * shortcut: the run never removes the slot; the slot sweep does once it is a day untouched, since no run row names its folder.
+ * @param dependencies The slots and git.
+ * @param run The run.
+ * @param repository The run's repository.
+ * @param seen The full id of the commit the problem was seen on.
+ * @returns The slot's path and the full commit it is at, `error_seen_commit_unknown`, or why the slot could not be made.
+ */
+async function pinnedSlot(
+  dependencies: PortDependencies,
+  run: RunId,
+  repository: Repository,
+  seen: string,
+): Promise<Result<{ readonly path: string; readonly commit: string }, Problem>> {
+  const id = pinnedId(run);
+  const made = await dependencies.slots.create(id, repository);
+  if (!made.ok) return made;
+  const at = ['-C', made.value.path];
+  const read = await dependencies.git.run([
+    ...at,
+    'rev-parse',
+    '--verify',
+    '--quiet',
+    `${seen}^{commit}`,
+  ]);
+  const commit = read.ok ? read.value.trim() : '';
+  if (!fullCommit.test(commit)) {
+    await dependencies.slots.remove(id);
+    const facts = { commit: seen, repository: repository.name };
+    return err(problem(errors, 'error_seen_commit_unknown', facts));
+  }
+  const moved = await dependencies.git.run([...at, 'checkout', '--quiet', '--detach', commit]);
+  return moved.ok ? ok({ path: made.value.path, commit }) : moved;
+}
+
+/**
+ * Borrows the slot a session reads: for an analysis agent of a run whose item names the commit it was seen on, the run's pinned checkout at that commit; otherwise, or when the pinned checkout cannot be made, which is logged with its code, the run's slot at the repository and base commit the workflow chose. The run owns the slot, so a failed open leaves it.
+ * @param dependencies The repository resolver, the slots, git and the logger.
+ * @param request The step's request.
+ * @returns The slot path, the commit of the pinned checkout or undefined for the run's slot, and the run's project, or why the slot could not be made.
  */
 async function slotFor(
   dependencies: PortDependencies,
-  runId: RunId,
-): Promise<Result<{ readonly path: string; readonly project: string }, ProviderError>> {
+  request: AgentRequest,
+): Promise<
+  Result<
+    { readonly path: string; readonly project: string; readonly pinned: string | undefined },
+    ProviderError
+  >
+> {
+  const { runId } = request;
   const target = await dependencies.repositoryOf(runId);
   if (!target.ok) return err(refused(target.error, 'slot', runId));
-  const { repository, base, project } = target.value;
+  const { repository, base, project, seenCommit } = target.value;
+  if (seenCommit !== undefined && analysisAgents.has(request.agent)) {
+    const pinned = await pinnedSlot(dependencies, runId, repository, seenCommit);
+    if (pinned.ok) return ok({ path: pinned.value.path, project, pinned: pinned.value.commit });
+    dependencies.logger.log('warn', 'analysis reads the run checkout, not the seen commit', {
+      run: runId,
+      code: pinned.error.code,
+    });
+  }
   const slot = await dependencies.slots.create(runId, repository, base);
   return slot.ok
-    ? ok({ path: slot.value.path, project })
+    ? ok({ path: slot.value.path, project, pinned: undefined })
     : err(refused(slot.error, 'slot', repository.name));
 }
 
@@ -246,6 +327,17 @@ async function placeSkills(
 }
 
 /**
+ * Adds to an agent's instructions the commit its pinned checkout holds, so an agent is told of the commit only when its checkout really is at it, and never after a fallback to the run checkout.
+ * @param instructions The agent's instructions.
+ * @param commit The commit of the pinned checkout, or undefined on the run checkout.
+ * @returns The instructions, with one sentence more on a pinned checkout.
+ */
+function pinnedInstructions(instructions: string, commit: string | undefined): string {
+  if (commit === undefined) return instructions;
+  return `${instructions.trimEnd()}\n\nThe code you read is commit ${commit.slice(0, 7)}, which was running when the problem was seen; the change itself will be made on the project's current branch, so a plan must name paths that still exist there.`;
+}
+
+/**
  * Builds what a runtime needs to start a session; each skill is listed with the path of its copy in the slot.
  * @param dependencies The registry and workspace facts.
  * @param prepared The request, the agent and the slot.
@@ -278,7 +370,7 @@ function specOf(
     },
     access: accessOf(prepared.tools),
     prefix: buildPrefix({
-      instructions: definition.instructions,
+      instructions: pinnedInstructions(definition.instructions, prepared.pinned),
       skills,
       tools: prepared.tools,
       facts: dependencies.workspace,
@@ -447,7 +539,7 @@ async function open(
   if (!tools.ok) return tools;
   const runtime = runtimeFor(dependencies, state.runtimes, definition);
   if (!runtime.ok) return runtime;
-  const slot = await slotFor(dependencies, request.runId);
+  const slot = await slotFor(dependencies, request);
   if (!slot.ok) return slot;
   const placed = await placeSkills(dependencies.registry, definition, slot.value.path);
   if (!placed.ok) return placed;
@@ -461,8 +553,9 @@ async function open(
       runtime: runtime.value,
       slot: slot.value.path,
       project: slot.value.project,
-      tools: tools.value,
+      tools: slot.value.pinned === undefined ? tools.value : pinnedTools(tools.value),
       guidance,
+      pinned: slot.value.pinned,
     },
     signal,
   );

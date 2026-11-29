@@ -242,6 +242,9 @@ describe('cardRevise', () => {
       `octo/example#12 comment:question:${run}:question:1`,
     ]);
     expect(state.notified.map((entry) => entry.key)).toEqual(['question:question']);
+    expect(state.notified[0]?.notice).toMatchObject({
+      context: { pulls: [{ repository: 'octo/example', number: 7 }] },
+    });
     const again = await revisable();
     again.replies.revise = state.replies.revise;
     again.effects.revise = [

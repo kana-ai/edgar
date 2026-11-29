@@ -17,6 +17,7 @@ function bareContext(): RoleContext {
       release: 'test',
       socket: undefined,
       sessions: undefined,
+      web: undefined,
     },
     environment: {},
     workspace: {

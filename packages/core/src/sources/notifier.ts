@@ -50,8 +50,17 @@ export type QuestionUpdate =
     }
   | { readonly kind: 'moved_on' };
 
-/** A message for people: pull requests ready for review, a review done, a question on a card, a card only a person can resolve, or what became of a question. */
-export type Notice =
+/** The sentence a question ends with to say where to answer; a notifier that knows the run's page may link it there. */
+export const answerWhere = "Reply on the card, or answer in Edgar's web app.";
+
+/** What a notice may add about its run: the run's page in the web console, and its open pull requests in order; a notice stored before this existed has none. */
+export interface NoticeContext {
+  readonly run?: string;
+  readonly pulls?: readonly NoticePull[];
+}
+
+/** A message for people: pull requests ready for review, a review done, a question on a card, a card only a person can resolve, or what became of a question, each with what is known of its run. */
+export type Notice = { readonly context?: NoticeContext } & (
   | {
       readonly kind: 'pulls_ready';
       readonly card: NoticeCard | undefined;
@@ -80,7 +89,8 @@ export type Notice =
       readonly people: readonly NoticePerson[];
       readonly thread: string | undefined;
     }
-  | { readonly kind: 'question_update'; readonly thread: string; readonly update: QuestionUpdate };
+  | { readonly kind: 'question_update'; readonly thread: string; readonly update: QuestionUpdate }
+);
 
 /** One notice to deliver once, under the operation id derived from its outbox row. */
 export interface NoticeDelivery {
