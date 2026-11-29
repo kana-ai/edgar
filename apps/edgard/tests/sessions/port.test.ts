@@ -519,6 +519,32 @@ describe('createAgentPort open', () => {
     );
   });
 
+  test("copies and lists its project's own skills for every agent of the run, and no other project's", async () => {
+    const handle = (trace: Trace, name: string) => ({
+      name: skillName.parse(name),
+      description: `Facts of ${name}.`,
+      read: () => Promise.resolve(ok('')),
+      copy: (folder: string) => {
+        trace.copied.push(`${name} into ${folder}`);
+        return Promise.resolve(ok(undefined));
+      },
+    });
+    const { sessions, trace } = portWith((traced) => ({
+      projectSkills: new Map([
+        ['example', [handle(traced, 'example-services')]],
+        ['other', [handle(traced, 'other-services')]],
+      ]),
+    }));
+    await sessions.port.open(requestFor('coder'), signal);
+    const skills = `/srv/slots/${runId}/.git/edgar-home/skills`;
+    expect(trace.copied).toEqual([`${skills} before 0 starts`, `example-services into ${skills}`]);
+    const prefix = new TextDecoder().decode(trace.specs[0]?.prefix.bytes);
+    expect(prefix).toContain(
+      `- example-services: Facts of example-services. (read ${skills}/example-services/SKILL.md)`,
+    );
+    expect(prefix).not.toContain('other-services');
+  });
+
   test("passes the agent's effort to the runtime, and none for an agent that sets none", async () => {
     const { sessions, trace } = portWith();
     await sessions.port.open(requestFor('thinker'), signal);

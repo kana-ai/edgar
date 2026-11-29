@@ -1,4 +1,11 @@
-import { loadRegistry, runModes, type RunMode } from '@edgar/agents';
+import {
+  loadProjectSkills,
+  loadRegistry,
+  runModes,
+  type Registry,
+  type RunMode,
+  type SkillCatalog,
+} from '@edgar/agents';
 import type { Project, Workspace } from '@edgar/configuration';
 import {
   describeThrown,
@@ -307,6 +314,30 @@ async function hostOf(
 }
 
 /**
+ * Loads the agents and the shared skills, then each project's own skills, which may not take a shared skill's name.
+ * @param workspace The workspace.
+ * @returns The registry and the skills by project, or every problem found.
+ */
+async function catalogsOf(
+  workspace: Workspace,
+): Promise<
+  Result<
+    { readonly registry: Registry; readonly projectSkills: ReadonlyMap<string, SkillCatalog> },
+    Problems
+  >
+> {
+  const registry = await loadRegistry(workspace.root, { forced: workspace.file.agents.skills });
+  if (!registry.ok) return registry;
+  const projects = workspace.projects.map((project) => ({
+    name: project.file.project.name,
+    folder: project.folder,
+  }));
+  const projectSkills = await loadProjectSkills(projects, registry.value.skills);
+  if (!projectSkills.ok) return projectSkills;
+  return ok({ registry: registry.value, projectSkills: projectSkills.value });
+}
+
+/**
  * Starts a worker's agent sessions: the registry, the model proxy, git with the forge token, the slots, the guard and its judge.
  * @param settings Where sessions live and the guard command.
  * @param context The workspace, its variables, the database, the mounts and the logger.
@@ -317,8 +348,8 @@ export async function startSessions(
   context: SessionContext,
 ): Promise<Result<RunningSessions, Problems>> {
   const { workspace, environment, database, mounts, logger } = context;
-  const registry = await loadRegistry(workspace.root, { forced: workspace.file.agents.skills });
-  if (!registry.ok) return registry;
+  const catalogs = await catalogsOf(workspace);
+  if (!catalogs.ok) return catalogs;
   const send = (url: string, init: RequestInit) => fetch(url, init);
   const started = await modelProxyOf(settings, context, send);
   if (!started.ok) return err([started.error]);
@@ -328,7 +359,8 @@ export async function startSessions(
   const folders = { slots: settings.slotsRoot, mirrors: settings.mirrorsRoot };
   const git = gitPortFor(gitOptions(environment, send));
   const port = createAgentPort({
-    registry: registry.value,
+    registry: catalogs.value.registry,
+    projectSkills: catalogs.value.projectSkills,
     mounts,
     edgar: unconfiguredEdgar,
     slots: slots(folders, git, releaseSlot),

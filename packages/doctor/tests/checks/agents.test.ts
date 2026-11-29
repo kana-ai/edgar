@@ -1,6 +1,9 @@
-import { WorkspaceFile, type Workspace } from '@edgar/configuration';
-import { err, ok } from '@edgar/core';
-import { describe, expect, test } from 'bun:test';
+import { ProjectFile, WorkspaceFile, type Workspace } from '@edgar/configuration';
+import { err, ok, skillName } from '@edgar/core';
+import { afterAll, describe, expect, test } from 'bun:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { checkAgents } from '../../src/checks/agents';
 
 const workspace: Workspace = {
@@ -9,7 +12,63 @@ const workspace: Workspace = {
   projects: [],
 };
 
+const folders: string[] = [];
+
+afterAll(async () => {
+  for (const folder of folders) await rm(folder, { recursive: true, force: true });
+});
+
+/**
+ * Makes a workspace whose project api holds one skill of its own.
+ * @param skill The project skill's name.
+ * @returns The workspace.
+ */
+async function withProjectSkill(skill: string): Promise<Workspace> {
+  const root = await mkdtemp(join(tmpdir(), 'edgar-doctor-'));
+  folders.push(root);
+  const folder = join(root, 'projects', 'api');
+  await Bun.write(
+    join(folder, 'skills', skill, 'SKILL.md'),
+    `---\nname: ${skill}\ndescription: Facts.\n---\nRead them.\n`,
+  );
+  const file = ProjectFile.parse({
+    project: { name: 'api' },
+    repositories: [{ url: 'https://example.com/acme/api' }],
+  });
+  return { ...workspace, root, projects: [{ folder, file }] };
+}
+
+/** A shared catalog holding one skill, team-rules. */
+const shared = () =>
+  Promise.resolve(
+    ok({
+      agents: [],
+      skills: [
+        {
+          name: skillName.parse('team-rules'),
+          description: 'Rules.',
+          read: () => Promise.resolve(ok('')),
+          copy: () => Promise.resolve(ok(undefined)),
+        },
+      ],
+    }),
+  );
+
 describe('checkAgents', () => {
+  test("lists each project's own skills", async () => {
+    expect(await checkAgents(await withProjectSkill('api-services'), shared)).toContainEqual({
+      name: 'project skills',
+      status: 'pass',
+      detail: 'api: api-services',
+    });
+  });
+
+  test('fails a project skill that takes a shared skill name', async () => {
+    expect(await checkAgents(await withProjectSkill('team-rules'), shared)).toMatchObject([
+      { name: 'skills', status: 'fail', code: 'error_skill_project_shadowed' },
+    ]);
+  });
+
   test('lists no agents and no skills for a workspace without them', async () => {
     const empty = () => Promise.resolve(ok({ agents: [], skills: [] }));
     expect(await checkAgents(workspace, empty)).toEqual([

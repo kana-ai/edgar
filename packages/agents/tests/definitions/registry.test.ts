@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { skillName } from '@edgar/core';
-import { edgarRootOf, loadRegistry } from '../../src/definitions/registry';
+import { edgarRootOf, loadProjectSkills, loadRegistry } from '../../src/definitions/registry';
 
 const folders: string[] = [];
 
@@ -186,5 +186,47 @@ describe('edgarRootOf', () => {
     expect(
       edgarRootOf('file:///work/edgar/packages/agents/src/definitions/registry.ts', '/usr/bin/bun'),
     ).toBe('/work/edgar/');
+  });
+});
+
+describe('loadProjectSkills', () => {
+  test("keeps each project's own skills apart, and leaves out a project with none", async () => {
+    const root = await workspace({
+      'skills/workspace-rules/SKILL.md': rules,
+      'projects/api/skills/api-services/SKILL.md': skillText('api-services'),
+      'projects/web/edgar.toml': '',
+    });
+    const shared = await loadRegistry(root, { builtIn: await empty() });
+    if (!shared.ok) throw new Error('the shared skills did not load');
+    const loaded = await loadProjectSkills(
+      [
+        { name: 'api', folder: join(root, 'projects/api') },
+        { name: 'web', folder: join(root, 'projects/web') },
+      ],
+      shared.value.skills,
+    );
+    if (!loaded.ok) throw new Error('the project skills did not load');
+    expect([...loaded.value.keys()]).toEqual(['api']);
+    expect(loaded.value.get('api')?.map((skill) => skill.name)).toEqual([
+      skillName.parse('api-services'),
+    ]);
+  });
+
+  test.each([
+    ['error_skill_project_shadowed', 'workspace-rules'],
+    ['error_skill_reserved', 'edgar-facts'],
+  ])('refuses %s for a project skill named %s', async (code, name) => {
+    const root = await workspace({
+      'skills/workspace-rules/SKILL.md': rules,
+      [`projects/api/skills/${name}/SKILL.md`]: skillText(name),
+    });
+    const shared = await loadRegistry(root, { builtIn: await empty() });
+    if (!shared.ok) throw new Error('the shared skills did not load');
+    expect(
+      await loadProjectSkills(
+        [{ name: 'api', folder: join(root, 'projects/api') }],
+        shared.value.skills,
+      ),
+    ).toMatchObject({ ok: false, error: [{ code }] });
   });
 });

@@ -178,3 +178,57 @@ export async function loadRegistry(
   if (problems.length > 0 || !skills.ok) return err(problems);
   return ok({ agents, skills: skills.value });
 }
+
+/** A project of the workspace by name, with its folder, `projects/<name>`. */
+export interface ProjectFolder {
+  readonly name: string;
+  readonly folder: string;
+}
+
+/**
+ * Checks one project's skills against the shared catalog: none may take a reserved name or a name the workspace or Edgar already holds.
+ * @param project The project.
+ * @param own The project's skills.
+ * @param shared The shared catalog.
+ * @returns Every problem found.
+ */
+function projectProblems(
+  project: ProjectFolder,
+  own: SkillCatalog,
+  shared: SkillCatalog,
+): Problems {
+  const held = new Set(shared.map((skill) => skill.name));
+  return own.flatMap((skill) => {
+    const file = `projects/${project.name}/skills/${skill.name}/SKILL.md`;
+    if (reserved(skill.name))
+      return [problem(errors, 'error_skill_reserved', { file, skill: skill.name })];
+    if (held.has(skill.name))
+      return [problem(errors, 'error_skill_project_shadowed', { file, skill: skill.name })];
+    return [];
+  });
+}
+
+/**
+ * Loads each project's own skills from `projects/<name>/skills/<skill>/SKILL.md`, which every agent reads in that project's runs and no other project's.
+ * @param projects The workspace's projects.
+ * @param shared The shared catalog, whose names a project skill may not take.
+ * @returns The skills by project name, sorted, or every problem found across the projects.
+ */
+export async function loadProjectSkills(
+  projects: readonly ProjectFolder[],
+  shared: SkillCatalog,
+): Promise<Result<ReadonlyMap<string, SkillCatalog>, Problems>> {
+  const loaded = await Promise.all(projects.map((project) => loadSkills(project.folder)));
+  const problems = loaded.flatMap((result, index) => {
+    const project = projects[index];
+    if (project === undefined) return [];
+    return result.ok ? projectProblems(project, result.value, shared) : result.error;
+  });
+  if (problems.length > 0) return err(problems);
+  const byProject = new Map<string, SkillCatalog>();
+  projects.forEach((project, index) => {
+    const result = loaded[index];
+    if (result?.ok === true && result.value.length > 0) byProject.set(project.name, result.value);
+  });
+  return ok(byProject);
+}
