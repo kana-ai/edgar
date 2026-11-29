@@ -3,6 +3,7 @@ import {
   isTestFile,
   nextRound,
   parkQuestion,
+  parkRecommendation,
   reviewLimits,
   type Finding,
   type RoundFacts,
@@ -238,5 +239,20 @@ describe('parkQuestion', () => {
 
   test('a review loop stops after three rounds unless review_passes says otherwise', () => {
     expect(reviewLimits.passes).toBe(3);
+  });
+});
+
+describe('parkRecommendation', () => {
+  const rounds = (...counts: number[]) =>
+    counts.map((count) => ({ upheld: Array.from({ length: count }) }));
+  test.each([
+    [{ kind: 'passes', rounds: 3 } as const, rounds(2, 2, 1), 'one_more_round' as const],
+    [{ kind: 'passes', rounds: 3 } as const, rounds(1, 1, 1), 'stop' as const],
+    [{ kind: 'unreviewed', reason: 'r' } as const, rounds(1), 'one_more_round' as const],
+    [{ kind: 'no_progress', fingerprint: 'f' } as const, rounds(2, 1), 'stop' as const],
+    [{ kind: 'scope', paths: ['a.ts'] } as const, rounds(2, 1), 'stop' as const],
+    [{ kind: 'growth', lines: 90, files: 3 } as const, rounds(2, 1), 'stop' as const],
+  ])('recommends %o after rounds %o: %s, never ship', (stop, done, expected) => {
+    expect(parkRecommendation(stop, done)).toBe(expected);
   });
 });

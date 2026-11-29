@@ -5,11 +5,20 @@ import {
   Home01Icon,
   PlayListIcon,
   PlugSocketIcon,
+  Rocket01Icon,
   Settings01Icon,
   UserMultiple02Icon,
 } from '#ui/icon/index';
 
-export type ScreenId = 'home' | 'runs' | 'chat' | 'agents' | 'integrations' | 'usage' | 'settings';
+export type ScreenId =
+  | 'home'
+  | 'runs'
+  | 'releases'
+  | 'chat'
+  | 'agents'
+  | 'integrations'
+  | 'usage'
+  | 'settings';
 
 /** Where the sidebar and links go; the app routes them, stories move between screens. */
 export type ScreenNav = {
@@ -31,6 +40,7 @@ export type ScreenNav = {
 export const HREF = {
   home: '/',
   runs: '/runs',
+  releases: '/releases',
   chat: '/chat',
   agents: '/agents',
   integrations: '/integrations',
@@ -58,6 +68,7 @@ export const navGroups = ({ waiting, attention = 0 }: NavCounts): readonly NavGr
         count: waiting > 0 ? { value: waiting, meaning: 'waiting on you' } : undefined,
       },
       { id: 'runs', label: 'Runs', href: HREF.runs, icon: PlayListIcon },
+      { id: 'releases', label: 'Releases', href: HREF.releases, icon: Rocket01Icon },
       { id: 'chat', label: 'Chat', href: HREF.chat, icon: BubbleChatIcon },
     ],
   },

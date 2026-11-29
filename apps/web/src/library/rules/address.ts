@@ -1,4 +1,4 @@
-import { RunsQuery } from '@edgar/contracts';
+import { ReleasesQuery, RunsQuery } from '@edgar/contracts';
 import type { FilterKey, RunsTab } from '@edgar/ui/screens';
 import type { z } from 'zod';
 import { stageKeys, tabOf, windowKeys, type RunStage, type RunWindow } from './runs';
@@ -182,6 +182,31 @@ export function homeHref(address: HomeAddress): string {
   if (address.run !== undefined) query.set('run', address.run);
   const text = query.toString();
   return text === '' ? '/' : `/?${text}`;
+}
+
+/** What the Releases address holds: the project shown. */
+export type ReleasesAddress = { readonly project?: string | undefined };
+
+/**
+ * Reads the Releases address from the page's query; a project the releases route would refuse is dropped.
+ * @param query The query as Next hands it over.
+ * @returns The project.
+ */
+export function releasesAddressOf(
+  query: Readonly<Record<string, string | readonly string[] | undefined>>,
+): ReleasesAddress {
+  return { project: checked(ReleasesQuery.shape.project, firstOf(query['project'])) };
+}
+
+/**
+ * Builds the Releases address; an unset project stays out of it.
+ * @param address The project.
+ * @returns The path with its query.
+ */
+export function releasesHref(address: ReleasesAddress): string {
+  return address.project === undefined
+    ? '/releases'
+    : `/releases?${new URLSearchParams({ project: address.project }).toString()}`;
 }
 
 /**
