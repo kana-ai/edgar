@@ -33,6 +33,11 @@ const ReviewAnswer = z.strictObject({
 const BounceAnswer = z.strictObject({
   upheld: z.array(z.string()),
   dropped: z.array(z.strictObject({ id: z.string(), reason: z.string() })),
+  own: z
+    .array(z.strictObject({ id: z.string(), path: z.string(), summary: z.string() }))
+    .default([]),
+  risk: z.enum(['low', 'medium', 'high']).optional(),
+  riskReason: z.string().optional(),
 });
 
 const VetAnswer = z.strictObject({
@@ -160,19 +165,27 @@ function reviewSaid(answer: unknown): Summary | undefined {
 /**
  * Reads the bouncer's answer.
  * @param answer The decoded reply.
- * @returns The upheld findings in the bad tone and the dropped ones muted with their reasons, or undefined for another shape.
+ * @returns The upheld findings and the ones it found itself in the bad tone, the dropped ones muted with their reasons, and its risk, or undefined for another shape.
  */
 function bounceSaid(answer: unknown): Summary | undefined {
   const parsed = BounceAnswer.safeParse(answer);
   if (!parsed.success) return undefined;
-  const { upheld, dropped } = parsed.data;
+  const { upheld, dropped, own, risk, riskReason } = parsed.data;
+  const found = own.length === 0 ? '' : `, found ${own.length} itself`;
   return said(
-    [`Upheld ${upheld.length}, dropped ${dropped.length}.`],
+    [
+      `Upheld ${upheld.length}, dropped ${dropped.length}${found}.`,
+      ...(risk === undefined ? [] : [`Risk: ${risk}. ${riskReason ?? ''}`.trim()]),
+    ],
     [
       ...upheld.map((id): Item => ({ text: `${id} upheld`, tone: 'bad' })),
       ...dropped.map((entry): Item => ({
         text: `${entry.id} dropped: ${entry.reason}`,
         tone: 'muted',
+      })),
+      ...own.map((entry): Item => ({
+        text: `${entry.id} found in ${entry.path}: ${entry.summary}`,
+        tone: 'bad',
       })),
     ],
   );

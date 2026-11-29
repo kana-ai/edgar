@@ -352,7 +352,8 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
     planned(state),
     fence(untrusted(findings.join('\n') || 'No findings.'), 'the reviewer'),
     ...history(state.rounds),
-    'Reply with one JSON object: {"upheld": [ids], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, "summary": string}]}. Name every finding above in upheld or dropped. Put in "own" each blocking problem you found yourself and reproduced, or leave it [].',
+    'Rate the risk of the change as it will ship once the upheld findings are fixed: how likely merging it gives the people who own the code something they do not want, or breaks something. Say why in riskReason, in one sentence.',
+    'Reply with one JSON object: {"upheld": [ids], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, "summary": string}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding above in upheld or dropped. Put in "own" each blocking problem you found yourself and reproduced, or leave it [].',
     card(state),
   ].join('\n\n');
 }
@@ -432,7 +433,21 @@ function baseLine(state: z.infer<typeof Reviewed>): string {
 }
 
 /**
- * The verify prompt, with the card, the plan, the diff stat, each check with its command and verdict, the implementer's test with its base result, and, with no CI, the rule to hold code no check reaches.
+ * Fences the risk the bouncer gave the change as it will ship, in the last review round, so the verifier weighs it.
+ * @param state The reviewed state.
+ * @returns The note and the fenced risk, or nothing when no bouncer rated the last round.
+ */
+function bouncerRisk(state: z.infer<typeof Reviewed>): string[] {
+  const risk = state.rounds.at(-1)?.risk;
+  if (risk === undefined) return [];
+  return [
+    'The bouncer rated the risk of the change as it will ship, after the last review round:',
+    fence(untrusted(`${risk.level}: ${risk.reason}`), 'the bouncer'),
+  ];
+}
+
+/**
+ * The verify prompt, with the card, the plan, the diff stat, each check with its command and verdict, the implementer's test with its base result, the bouncer's risk, and, with no CI, the rule to hold code no check reaches.
  * @param state The reviewed state.
  * @returns The prompt.
  */
@@ -449,6 +464,7 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
     `Diff: ${round?.diffLines ?? 0} lines across ${round?.changedPaths.join(', ') || 'no paths'}.`,
     ['Checks:', ...(checks.length === 0 ? ['The project lists no checks.'] : checks)].join('\n'),
     baseLine(state),
+    ...bouncerRisk(state),
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),
     "A changed path whose tests no check's command runs is untested: read each command to see which directories and modules it reaches, and list every changed path outside them.",

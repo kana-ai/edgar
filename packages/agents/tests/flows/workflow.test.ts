@@ -151,10 +151,12 @@ const releases = { mount: 'ledger', service: 'web', environment: 'production', w
 const mergedAs = '7638417db6d59f3c431d3e1f261cc637155684cd';
 
 /** The reviewer's finding the bouncer upholds, and the bouncer's verdicts. */
-const upheld = JSON.stringify({ upheld: ['f1'], dropped: [] });
+const rated = { risk: 'low', riskReason: 'Only the click handler changes' };
+const upheld = JSON.stringify({ upheld: ['f1'], dropped: [], ...rated });
 const clean = JSON.stringify({
   upheld: [],
   dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
+  ...rated,
 });
 
 /**
@@ -1339,6 +1341,7 @@ describe('review loop', () => {
     state.replies.bounce = JSON.stringify({
       upheld: ['f1'],
       dropped: [{ id: 'f2', reason: 'The colour matches the design.' }],
+      ...rated,
     });
     state.effects.fix = [fixTo('tree-2', clean)];
     await drive(flow(state), state, team);
@@ -1478,7 +1481,7 @@ describe('the bouncer', () => {
   test('a verdict that leaves a finding out goes back to the bouncer once, naming it, instead of dropping it', async () => {
     const state = world();
     const good = state.replies.bounce ?? '';
-    state.replies.bounce = JSON.stringify({ upheld: [], dropped: [] });
+    state.replies.bounce = JSON.stringify({ upheld: [], dropped: [], ...rated });
     state.effects.bounce = [
       () => undefined,
       (next) => {
@@ -1499,10 +1502,51 @@ describe('the bouncer', () => {
       upheld: [],
       dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
       own: [{ id: 'f1', path: 'src/form.ts', summary: 'The form resets before the submit ends.' }],
+      ...rated,
     });
     await drive(flow(state), state, team);
     const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each upheld review finding'));
     expect(fix).toContain('bouncer-f1 src/form.ts: The form resets before the submit ends.');
+  });
+
+  test('a verdict that leaves out its risk goes back to the bouncer once, naming it', async () => {
+    const state = world();
+    const good = state.replies.bounce ?? '';
+    state.replies.bounce = JSON.stringify({
+      upheld: [],
+      dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
+    });
+    state.effects.bounce = [
+      () => undefined,
+      (next) => {
+        next.replies.bounce = good;
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.filter((step) => step === 'bounce')).toHaveLength(2);
+    const reasked = state.prompts.filter((prompt) => prompt.includes('did not match the format'));
+    expect(reasked).toHaveLength(1);
+    expect(reasked[0]).toContain('- risk:');
+    expect(reasked[0]).toContain('- riskReason:');
+  });
+
+  test("the bouncer's risk of the change as it ships reaches the verifier's prompt", async () => {
+    const state = world();
+    state.replies.bounce = JSON.stringify({
+      upheld: [],
+      dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
+      risk: 'medium',
+      riskReason: 'Enter now submits from every field, which forms with a textarea may not want',
+    });
+    await drive(flow(state), state, team);
+    const vet = state.prompts.find((prompt) => prompt.includes('list what no check proved')) ?? '';
+    expect(vet).toContain(
+      'medium: Enter now submits from every field, which forms with a textarea may not want',
+    );
+    const bounce =
+      state.prompts.find((prompt) => prompt.startsWith('Reproduce each finding')) ?? '';
+    expect(bounce).toContain('"risk": "low" | "medium" | "high"');
   });
 });
 

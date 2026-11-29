@@ -123,6 +123,26 @@ describe('summaryOf', () => {
     });
   });
 
+  test('bounce also shows the problems it found itself and its risk of the change as it ships', () => {
+    const verdicts = {
+      upheld: [],
+      dropped: [{ id: 'F1', reason: 'Go sets no idle limit here.' }],
+      own: [{ id: 'B1', path: 'sidecar/server.go', summary: 'The timeout is never reset.' }],
+      risk: 'medium',
+      riskReason: 'A slow client may now be cut off early.',
+    };
+    expect(summaryOf(agent('bounce', verdicts))).toEqual({
+      lines: [
+        'Upheld 0, dropped 1, found 1 itself.',
+        'Risk: medium. A slow client may now be cut off early.',
+      ],
+      items: [
+        { text: 'F1 dropped: Go sets no idle limit here.', tone: 'muted' },
+        { text: 'B1 found in sidecar/server.go: The timeout is never reset.', tone: 'bad' },
+      ],
+    });
+  });
+
   test('vet gives its verdict, its risk and what no check proved', () => {
     const vetting = {
       untested: [{ what: 'A real slow client', why: 'No network test.' }],

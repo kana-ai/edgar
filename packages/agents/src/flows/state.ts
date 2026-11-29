@@ -187,6 +187,12 @@ export const Finding = z.strictObject({
   summary: z.string().min(1).max(1000),
 });
 
+/** The bouncer's risk of the change as it will ship once the upheld findings are fixed, with its reason. */
+export const BouncerRisk = z.strictObject({
+  level: z.enum(['low', 'medium', 'high']),
+  reason: z.string().min(1).max(1000),
+});
+
 const RoundFacts = z.strictObject({
   round: z.int().min(1),
   changedPaths: z.array(z.string()),
@@ -199,6 +205,7 @@ const RoundFacts = z.strictObject({
   dropped: z.array(z.strictObject({ finding: Finding, reason: z.string() })),
   reReviewed: z.boolean(),
   unreviewed: z.string().nullable().default(null),
+  risk: BouncerRisk.exactOptional(),
 });
 
 /** A refusal the implementer can act on: the problem's code and its sentence. */
@@ -277,11 +284,12 @@ export const Reviewable = Verified.extend({
 /** After the reviewer listed its findings. */
 export const Findings = Verified.extend({ findings: z.array(Finding).max(50) });
 
-/** After the bouncer upheld the findings it reproduced and dropped the rest, with a reason each; `unreviewed` is why the reviewer could not read the change, which no bouncer sees or drops. */
+/** After the bouncer upheld the findings it reproduced and dropped the rest, with a reason each, and rated the risk of the change as it will ship; `unreviewed` is why the reviewer could not read the change, which no bouncer sees, drops or rates, and a round stored before the risk has none. */
 export const Bounced = Findings.extend({
   upheld: z.array(Finding),
   dropped: z.array(z.strictObject({ finding: Finding, reason: z.string().min(1) })),
   unreviewed: z.string().nullable(),
+  risk: BouncerRisk.exactOptional(),
 });
 
 /** After a review round was recorded. */
