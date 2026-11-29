@@ -198,8 +198,12 @@ export const Implemented = Slotted.extend({
 /** After the bug's test was shown to fail on the base commit, or the card is not a bug; the implementer's test stays for the verifier. */
 export const Proved = Implemented.extend({ proof: z.enum(['fails_on_base', 'not_a_bug']) });
 
-/** The redacted end of a failed check's output: at most 60 lines and 8 KiB. */
-const CheckOutput = z.strictObject({ check: z.string(), tail: z.string().max(8192) });
+/** The redacted end of a failed check's output, at most 60 lines and 8 KiB, and how many seconds the check ran, which outputs stored before durations were kept lack. */
+const CheckOutput = z.strictObject({
+  check: z.string(),
+  tail: z.string().max(8192),
+  seconds: z.int().nonnegative().optional(),
+});
 
 /** After the base proof or Edgar's checks refused the change, with the refusal for the implementer and the end of each failed check's output; a refusal stored before outputs were kept has none. */
 export const Refused = Slotted.extend({
@@ -217,6 +221,7 @@ const Verified = Proved.extend({
         verdict: checkVerdict,
         exitCode: z.int().nullable(),
         failsOnBase: z.literal(true).optional(),
+        seconds: z.int().nonnegative().optional(),
       }),
     ),
   }),

@@ -23,6 +23,47 @@ describe('checksOf', () => {
     });
   });
 
+  test('shows how long each check ran, and says when a failed check fails the same way on the base commit', () => {
+    const output = VerifyOutput.parse({
+      verify: {
+        verdict: 'passed',
+        checks: [
+          { name: 'lint', verdict: 'passed', exitCode: 0, seconds: 14 },
+          { name: 'workflows', verdict: 'failed', exitCode: 1, failsOnBase: true, seconds: 3 },
+        ],
+      },
+    });
+    expect(checksOf(output)).toEqual({
+      failed: [
+        {
+          id: '2',
+          name: 'workflows',
+          durationSeconds: 3,
+          error: 'It fails the same way on the base commit, so it does not block this change.',
+        },
+      ],
+      passed: [{ id: '1', name: 'lint', durationSeconds: 14 }],
+    });
+  });
+
+  test('shows how long a failed check of a refused verify ran', () => {
+    const output = VerifyOutput.parse({
+      refusal: {
+        code: 'error_verify_failed',
+        message: 'These checks did not pass: build (failed).',
+      },
+      outputs: [{ check: 'build', tail: 'error: cannot find module ./fix', seconds: 96 }],
+    });
+    expect(checksOf(output).failed).toEqual([
+      {
+        id: 'failed-1',
+        name: 'build',
+        durationSeconds: 96,
+        error: 'error: cannot find module ./fix',
+      },
+    ]);
+  });
+
   test('shows a refused verify as one failed check with the refusal, key shapes redacted', () => {
     const key = `ghp_${'r'.repeat(36)}`;
     const output = VerifyOutput.parse({

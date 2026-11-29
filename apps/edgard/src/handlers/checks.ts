@@ -18,13 +18,23 @@ export const VerifyOutput = z.union([
           name: z.string(),
           verdict: z.enum(['passed', 'failed', 'pending', 'unavailable']),
           exitCode: z.int().nullable(),
+          failsOnBase: z.literal(true).optional(),
+          seconds: z.int().nonnegative().optional(),
         }),
       ),
     }),
   }),
   z.object({
     refusal: z.strictObject({ code: z.string().min(1), message: z.string() }),
-    outputs: z.array(z.strictObject({ check: z.string(), tail: z.string() })).default([]),
+    outputs: z
+      .array(
+        z.strictObject({
+          check: z.string(),
+          tail: z.string(),
+          seconds: z.int().nonnegative().optional(),
+        }),
+      )
+      .default([]),
   }),
 ]);
 
@@ -32,13 +42,16 @@ const listLimit = 200;
 
 const errorLimit = 20_000;
 
+/** What the run page says of a failed check that fails the same way on the base commit, so it does not block the change. */
+const baseNote = 'It fails the same way on the base commit, so it does not block this change.';
+
 /** The part of a step's input that holds the checks its project lists, as the workflow froze them. */
 const ListedChecks = z.object({
   project: z.object({ checks: z.array(z.object({ name: z.string() })) }),
 });
 
 /**
- * Maps the stored verify output to the route: a check that did not pass is failed. No duration is stored, so durations are 0; a refused verify shows each failed check with the end of its output, or, when it kept none, one failed check carrying the refusal's message.
+ * Maps the stored verify output to the route: a check that did not pass is failed, one that fails the same way on the base commit says so, and a check stored before durations were kept shows 0 seconds; a refused verify shows each failed check with the end of its output, or, when it kept none, one failed check carrying the refusal's message.
  * @param output The parsed output of the verify step.
  * @returns The checks, failed first.
  */
@@ -47,7 +60,7 @@ function verdictsOf(output: z.output<typeof VerifyOutput>): OutputOf<'runsChecks
     const failed = output.outputs.slice(0, listLimit).map((kept, index) => ({
       id: `failed-${index + 1}`,
       name: kept.check.slice(0, 200),
-      durationSeconds: 0,
+      durationSeconds: kept.seconds ?? 0,
       error: shown(kept.tail, errorLimit).text,
     }));
     return { failed, passed: [] };
@@ -58,7 +71,12 @@ function verdictsOf(output: z.output<typeof VerifyOutput>): OutputOf<'runsChecks
   }
   const rows = output.verify.checks.map((check, index) => ({
     passed: check.verdict === 'passed',
-    row: { id: String(index + 1), name: check.name.slice(0, 200), durationSeconds: 0 },
+    row: {
+      id: String(index + 1),
+      name: check.name.slice(0, 200),
+      durationSeconds: check.seconds ?? 0,
+      ...(check.failsOnBase === true ? { error: baseNote } : {}),
+    },
   }));
   return {
     failed: rows

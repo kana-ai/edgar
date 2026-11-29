@@ -134,7 +134,7 @@ function unitEnvironment(
 }
 
 /**
- * Runs one project command in a session unit on a checkout, through the launcher, with no model token and network only through the registry tunnel, the project's cache folder as EDGAR_PROJECT_CACHE when there is one, and fresh read-only copies of the workspace scripts first on PATH when the workspace names a scripts folder; an aborted step stops the unit, and a command that fails keeps the redacted end of its output.
+ * Runs one project command in a session unit on a checkout, through the launcher, with no model token and network only through the registry tunnel, the project's cache folder as EDGAR_PROJECT_CACHE when there is one, and fresh read-only copies of the workspace scripts first on PATH when the workspace names a scripts folder; an aborted step stops the unit, a command that fails keeps the redacted end of its output, and each answer says how many whole seconds the command ran.
  * shortcut: a command that exits 64 or 75 itself reads as a refused launch or a busy pool.
  * @param context The session root, the effects and the host's facts.
  * @param command The command, its checkout and its project.
@@ -174,10 +174,12 @@ export async function runInUnit(
     return err(
       problem(errors, 'error_session_environment_unwritable', { path, reason: written.error }),
     );
+  const started = performance.now();
   const ran = await Promise.race([context.effects.capture(unit.value.argv), fired(signal)]);
+  const seconds = Math.round((performance.now() - started) / 1000);
   if (ran === 'aborted') {
     await stopUnit(context.effects.run, unit.value.name);
-    return ok({ exitCode: null, timedOut: true });
+    return ok({ exitCode: null, timedOut: true, seconds });
   }
   const { code, output } = ran;
   if (code === busyExit) return err(problem(errors, 'error_check_busy', { check: command.name }));
@@ -185,7 +187,7 @@ export async function runInUnit(
     return err(problem(errors, 'error_check_refused', { check: command.name }));
   const tail =
     code === 0 ? '' : outputTail(output, context.secrets).replaceAll(command.folder, '.');
-  return ok({ exitCode: code, timedOut: false, ...(tail === '' ? {} : { output: tail }) });
+  return ok({ exitCode: code, timedOut: false, ...(tail === '' ? {} : { output: tail }), seconds });
 }
 
 /**

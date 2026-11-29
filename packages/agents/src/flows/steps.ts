@@ -566,11 +566,12 @@ export async function verified(
     ran.verdict === 'failed'
       ? await againstBase(ran, state.project.checks, ports.baseline(state.slot), signal)
       : ran;
-  const checks = outcome.checks.map(({ name, verdict, exitCode, failsOnBase }) => ({
+  const checks = outcome.checks.map(({ name, verdict, exitCode, failsOnBase, seconds }) => ({
     name,
     verdict,
     exitCode,
     ...(failsOnBase === true ? { failsOnBase } : {}),
+    ...(seconds === undefined ? {} : { seconds }),
   }));
   const verdict = outcome.verdict;
   if (verdict === 'passed' || verdict === 'no_checks') {
@@ -582,10 +583,10 @@ export async function verified(
     .filter((check) => check.verdict !== 'passed' && check.failsOnBase !== true)
     .map((check) => `${check.name} (${check.verdict})`)
     .join(', ');
-  const outputs = outcome.checks.flatMap(({ name, output, failsOnBase }) =>
+  const outputs = outcome.checks.flatMap(({ name, output, failsOnBase, seconds }) =>
     output === undefined || output === '' || failsOnBase === true
       ? []
-      : [{ check: name, tail: output }],
+      : [{ check: name, tail: output, ...(seconds === undefined ? {} : { seconds }) }],
   );
   const { proof: _proof, test: _test, ...slotted } = state;
   const missing = outcome.checks.find(
