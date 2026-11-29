@@ -37,7 +37,7 @@ extensions/<name>/
     index.ts          defineExtension and the public exports
     error.ts          the error catalog, codes error_<name>_*
     client/           mapping.ts and the transport (rest.ts or graphql.ts)
-    <slot folders>    such as feeder/, tracker/, forge/, notifier/, channel/, logs/
+    <slot folders>    such as feeder/, tracker/, forge/, notifier/, channel/, logs/, releases/
   tests/              mirrors src/, with fixtures/
 ```
 
@@ -101,6 +101,8 @@ Every port method takes an `AbortSignal` and returns a `Result` whose error is a
 **channel** (`sources/chat.ts`): `listen(handler, signal)` hears answers, approvals and messages until the signal aborts, reconnects by itself, and ends early only on a failure a retry cannot fix. The handler must not reject. Free text is `UntrustedText`, and each `ChatActor` carries `trust`.
 
 **logs** (`packages/core/src/logs/entry.ts`): `read(query)` returns a `LogPage`: `entries`, a `cursor` (opaque, at most 1024 characters), `gaps`, `bytes` and `complete`. Honour `limit`, `maxBytes` and the signal; never take more than `readBytes` in one read; report every skipped part as a `Gap` with a `GapReason`. Entry text is `UntrustedText`.
+
+**releases** (`sources/releases.ts`): `running(target, signal)` answers what a service runs in one environment: `placed` with each fleet's `commit` and `deployedAt`, `empty` when the provider knows the service but nothing runs there, or `absent` when it does not know it. A provider that cannot tell returns a failure, never `empty`, so EDGAR never takes "cannot tell" for "not deployed".
 
 **authentication**: a function from request headers to `Result<VerifiedIdentity, Problem>`. Declare its `hosts`; with none it keeps the host's unguarded fetcher.
 

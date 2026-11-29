@@ -6,6 +6,7 @@ import type { LogSource } from '../logs/entry';
 import type { Feeder } from '../sources/feeder';
 import type { Forge } from '../sources/forge';
 import type { Notifier } from '../sources/notifier';
+import type { Releases } from '../sources/releases';
 import type { Tracker } from '../sources/tracker';
 import type {
   ExtensionRoute,
@@ -108,6 +109,9 @@ export interface ExtensionCapabilities<
     context: CapabilityContext<z.output<Options>, z.output<Variables>>,
   ) => Channel;
   readonly logs?: (context: CapabilityContext<z.output<Options>, z.output<Variables>>) => LogSource;
+  readonly releases?: (
+    context: CapabilityContext<z.output<Options>, z.output<Variables>>,
+  ) => Releases;
   readonly tools?: readonly ToolDefinition<
     CapabilityContext<z.output<Options>, z.output<Variables>>
   >[];
@@ -148,6 +152,7 @@ export interface ExtensionMount<Name extends string = string> {
   readonly notifier: MountCapability<Notifier>;
   readonly channel: MountCapability<Channel>;
   readonly logs: MountCapability<LogSource>;
+  readonly releases: MountCapability<Releases>;
   readonly tools: MountCapability<readonly MountedTool[]>;
   readonly routes: MountCapability<readonly MountedRoute[]>;
   readonly skills: readonly SkillEntry[] | undefined;

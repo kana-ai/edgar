@@ -160,6 +160,7 @@ function mountOf(runtime: object | undefined): ExtensionMount {
     notifier: undefined,
     channel: undefined,
     logs: undefined,
+    releases: undefined,
     runtime,
   };
 }
