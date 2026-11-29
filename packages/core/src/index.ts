@@ -125,6 +125,8 @@ export {
   labelGroupOf,
   marker,
   operationId,
+  type CardRequest,
+  type FiledCard,
   type OwedWrite,
   type Slot,
   type Tracker,

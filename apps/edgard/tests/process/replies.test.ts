@@ -6,6 +6,7 @@ import {
   problem,
   runId,
   untrusted,
+  type CardRequest,
   type Channel,
   type ChannelEvent,
   type ChatActor,
@@ -16,7 +17,7 @@ import { describe, expect, test } from 'bun:test';
 import { errors } from '../../src/error';
 import type { Handler } from '../../src/http/pipeline';
 import { createLogger } from '../../src/process/logger';
-import { hearReplies, openSocket, replyHandler } from '../../src/process/replies';
+import { hearReplies, mayAsk, openSocket, replyHandler } from '../../src/process/replies';
 
 const member = memberId.parse('019ac8a0-0000-7000-8000-00000000000a');
 
@@ -46,6 +47,22 @@ function harness(
 ) {
   const calls: { readonly input: unknown; readonly email: string; readonly key: string }[] = [];
   const lines: string[] = [];
+  const said: string[] = [];
+  const filed: CardRequest[] = [];
+  const logger = createLogger((line) => {
+    lines.push(line);
+  });
+  const asks = {
+    file: async (card: CardRequest) => {
+      filed.push(card);
+      return ok({ key: 'ENG-7', url: 'https://linear.app/example/issue/ENG-7' });
+    },
+    mayAsk: () => true,
+    reply: async (thread: string, text: string) => {
+      said.push(`${thread} ${text}`);
+    },
+    logger,
+  };
   const handler = replyHandler(
     {
       access,
@@ -54,13 +71,12 @@ function harness(
         calls.push({ input, email: context.scope.email, key: context.scope.key });
         return answered;
       },
-      logger: createLogger((line) => {
-        lines.push(line);
-      }),
+      asks,
+      logger,
     },
     new AbortController().signal,
   );
-  return { handler, calls, lines };
+  return { handler, calls, lines, said, filed };
 }
 
 /**
@@ -141,7 +157,21 @@ describe('replyHandler', () => {
     expect(lines.join('\n')).toContain('error_question_closed');
   });
 
-  test('refuses approvals and other messages, and never rejects when the route throws', async () => {
+  test("files a colleague's mention as a card and says so in its thread", async () => {
+    const { handler, filed, said } = harness();
+    const mention: ChannelEvent = {
+      kind: 'message',
+      text: untrusted('<@U0BOT00001> Add the uptime to the health check.'),
+      actor: actor('ana@example.com'),
+      thread: 'C0ASKS00001:1795701157.992089',
+      opens: true,
+    };
+    expect(await handler(mention)).toBe('accepted');
+    expect(filed.map((card) => card.key)).toEqual(['chat:C0ASKS00001:1795701157.992089']);
+    expect(said).toHaveLength(2);
+  });
+
+  test('refuses approvals and replies under its own posts, and never rejects when the route throws', async () => {
     const { handler, calls } = harness();
     const thrower = replyHandler(
       {
@@ -150,6 +180,12 @@ describe('replyHandler', () => {
           throw new Error('a bug');
         },
         answer: async () => ok({ runId: run, version: 1 }),
+        asks: {
+          mayAsk: () => true,
+          file: undefined,
+          reply: async () => undefined,
+          logger: createLogger(() => undefined),
+        },
         logger: createLogger(() => undefined),
       },
       new AbortController().signal,
@@ -169,6 +205,7 @@ describe('replyHandler', () => {
         text: untrusted('hi'),
         actor: who,
         thread: 't',
+        opens: false,
       }),
       await thrower(answer(who)),
     ];
@@ -187,6 +224,22 @@ const stopped: ProviderError = {
   target: undefined,
   cause: undefined,
 };
+
+describe('mayAsk', () => {
+  test('lets an operator or admin of the workspace or of a project ask, and nobody else', () => {
+    const grants = AccessSection.parse({
+      default_role: 'viewer',
+      grants: [
+        { email: 'ana@example.com', role: 'operator' },
+        { email: 'pat@example.com', role: 'viewer' },
+        { email: 'pat@example.com', role: 'admin', project: 'web' },
+        { email: 'vic@example.com', role: 'viewer' },
+      ],
+    });
+    const who = ['ana@example.com', 'pat@example.com', 'vic@example.com', 'new@example.com'];
+    expect(who.map((email) => mayAsk(grants, email))).toEqual([true, true, false, false]);
+  });
+});
 
 describe('hearReplies', () => {
   test('does nothing without a channel', async () => {
@@ -211,6 +264,7 @@ describe('hearReplies', () => {
         seen.push(await handler(answer(actor('ana@example.com'))));
         return ended;
       },
+      reply: async () => ok(undefined),
     };
     const hearing = hearReplies(
       channel,
@@ -229,12 +283,19 @@ describe('hearReplies', () => {
       lines.push(line);
     });
     const signal = new AbortController().signal;
-    await hearReplies({ listen: async () => err(stopped) }, async () => 'refused', signal, logger);
+    const reply = async () => ok(undefined);
+    await hearReplies(
+      { listen: async () => err(stopped), reply },
+      async () => 'refused',
+      signal,
+      logger,
+    );
     await hearReplies(
       {
         listen: async () => {
           throw new Error('xapp-secret');
         },
+        reply,
       },
       async () => 'refused',
       signal,

@@ -49,6 +49,8 @@ export type ChannelEvent =
       readonly text: UntrustedText;
       readonly actor: ChatActor;
       readonly thread: string;
+      /** True when the message starts its thread, as a mention or a direct message does; false for a reply under Edgar's own post. */
+      readonly opens: boolean;
     };
 
 /** What the handler did with an event: took it, or refused it, as for an outside actor, a stale version or a person not allowed; the channel closes an ask only for an accepted event. */
@@ -59,6 +61,12 @@ export interface Channel {
   /** Hears events until the signal aborts, reconnecting on its own; it ends early only on a failure retrying cannot fix. A handler must not reject. */
   readonly listen: (
     handler: (event: ChannelEvent) => Promise<ChannelOutcome>,
+    signal: AbortSignal,
+  ) => Promise<Result<void, ProviderError>>;
+  /** Posts plain text under a thread an event named. */
+  readonly reply: (
+    thread: string,
+    text: string,
     signal: AbortSignal,
   ) => Promise<Result<void, ProviderError>>;
 }

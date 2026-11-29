@@ -11,6 +11,7 @@ import {
 import { z } from 'zod';
 import { badAnswer, notSent } from '../client/mapping';
 import { errors } from '../error';
+import { fileCard } from './file';
 import { findGroup, setGroup } from './group';
 import {
   ask,
@@ -321,6 +322,7 @@ function deliver(
 export function linearTracker(context: LinearTrackerContext): Tracker {
   return {
     write: (write, signal) => deliver(context, write, signal),
+    file: (card, signal) => fileCard(context, card, signal),
     find: (write, signal) =>
       write.slot.startsWith('labels:')
         ? findGroup(context, write, signal)

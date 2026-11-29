@@ -49,8 +49,8 @@ A notice for a channel left unset fails with `error_slack_channel_unset`.
 
 ## Not done yet
 
-- Replying into a direct message: Edgar hears it but posts only in the two channels and their threads.
 - A mention of Edgar inside a thread Edgar did not start is not heard.
 - Editing a question in place once it is answered: Edgar says so in its thread instead.
 - Answers by thread reply and reminders need a store for the extension's state, which Edgar does not give extensions yet; button answers are heard.
-- Approvals and other messages are heard but refused: Edgar does not record approvals or start a chat from Slack yet.
+- Approvals are heard but refused: Edgar does not record approvals yet.
+- A mention or direct message is filed as a card for work (see the Slack guide); answering a question in the thread is not built yet.

@@ -5,7 +5,7 @@ import { errors } from '../error';
 /** A Slack channel id: a public (C) or private (G) channel. */
 export const channelPattern = /^[CG][A-Z0-9]{8,12}$/;
 
-const threadPattern = /^([CG][A-Z0-9]{8,12}):([0-9]{10}\.[0-9]{6})$/;
+const threadPattern = /^([CDG][A-Z0-9]{8,12}):([0-9]{10}\.[0-9]{6})$/;
 
 /** The channels a mount posts in: announcements to requests, questions to questions. */
 export interface Channels {
@@ -42,6 +42,17 @@ export function threadOf(channel: string, ts: string): string {
 }
 
 /**
+ * Reads a thread back into its channel and the timestamp of the message it is under.
+ * @param thread The thread, as channel:timestamp.
+ * @returns The place, or undefined for any other text.
+ */
+export function partsOf(thread: string): Place | undefined {
+  const match = threadPattern.exec(thread);
+  const [channel, parent] = [match?.[1], match?.[2]];
+  return channel === undefined || parent === undefined ? undefined : { channel, parent };
+}
+
+/**
  * Finds where a notice goes: the mount's channel for its kind, or the thread an update names, checked strictly.
  * @param notice The notice.
  * @param channels The mount's channels.
@@ -56,9 +67,8 @@ export function placeOf(
   const thread =
     notice.kind === 'question_update' || notice.kind === 'ask' ? notice.thread : undefined;
   if (thread !== undefined) {
-    const match = threadPattern.exec(thread);
-    const [channel, parent] = [match?.[1], match?.[2]];
-    if (channel !== undefined && parent !== undefined) return ok({ channel, parent });
+    const place = partsOf(thread);
+    if (place !== undefined) return ok(place);
     const found = problem(errors, 'error_slack_thread_invalid', {
       thread: JSON.stringify(thread.slice(0, 80)),
     });

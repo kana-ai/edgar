@@ -16,10 +16,11 @@ import { graphql } from '../client/graphql';
 import { badAnswer, notSent, type Call } from '../client/mapping';
 import { errors } from '../error';
 
-/** What the Linear tracker is built from: the API key and the host's fetcher. */
+/** What the Linear tracker is built from: the API key, the host's fetcher, and the mount's teams, whose first one a filed card goes to. */
 export interface LinearTrackerContext {
   readonly environment: { readonly LINEAR_API_KEY: Secret };
   readonly fetch: Fetcher;
+  readonly options?: { readonly teams?: readonly string[] | undefined };
 }
 
 /** How far before `queuedAt` a read-back looks, to cover a clock that runs ahead of Linear's. */

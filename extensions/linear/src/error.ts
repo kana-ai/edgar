@@ -48,6 +48,11 @@ export const errors = {
       'Linear answered #{operation} with status #{status} and code #{code}, which Edgar does not classify.',
     fix: 'Report it with the logged cause so the mapping table can learn it.',
   },
+  error_linear_team_unknown: {
+    kind: 'invalid',
+    description: 'Linear has no team #{team} to file a card in.',
+    fix: 'Set the mount option teams to a Linear team key, such as ENG; a card is filed in the first one.',
+  },
   error_linear_state_unknown: {
     kind: 'invalid',
     description: 'The Linear team of #{target} has no state named #{state}.',
