@@ -26,6 +26,9 @@ export interface Answer {
 /** The operation that lists a repository's Dependabot alerts; a refusal of it has its own row. */
 export const alertsOperation = 'dependabot.alerts';
 
+/** The operation that reads one Dependabot alert and dismisses it on a person's word. */
+export const dismissOperation = 'dependabot.dismiss';
+
 /** The operation that trades the GitHub App's signed request for an installation token; its refusals have their own rows. */
 export const appTokenOperation = 'app.installation_token';
 

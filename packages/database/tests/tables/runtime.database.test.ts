@@ -233,6 +233,7 @@ describe('the runtime tables', () => {
       'gpt-5.3-codex',
       'gpt-5.5',
       'gpt-6.2-astra',
+      'gpt-6.2-sol',
     ]);
   });
 

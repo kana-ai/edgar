@@ -203,6 +203,9 @@ run = "make -C native build"
 [[checks]]
 name = "unit-tests"
 run = "bun test"
+
+[stages.implement]
+timeout_minutes = 120
 ```
 
 ### [project]
@@ -318,6 +321,16 @@ At most 20. The shell commands run in the checkout before a pull request opens. 
 The verify step runs every check. A run goes on only when all of them pass, or when there are none.
 
 A check needs no tool installed by hand. Each program a check or setup step starts that the session `PATH` does not hold, such as `actionlint`, is installed on the checkout at its latest version, and every tool the repository pins, such as Go from `go.mod` or a tool in `mise.toml`, at its pinned version. See [Self-hosting](../operating/self-hosting.md#tools-go-modules-and-native-libraries).
+
+### [stages]
+
+Optional. One table per agent step, such as `[stages.implement]`, named after the step: `triage`, `plan`, `implement`, `review`, `bounce`, `fix` and `vet` in `card.to-pr`.
+
+| Key               | Type                   | Default | Meaning                                                                                                                                    |
+| ----------------- | ---------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `timeout_minutes` | whole number, 1 to 240 | `240`   | How long one turn of the step's agent session may run. Past it, EDGAR stops the session and the step fails with `error_runtime_timed_out`. |
+
+Every agent step has this limit, 240 minutes when its stage names none, which is also the most a session unit lives. A session that sends no event for 30 minutes, such as one stuck on a tool call that never returns, is stopped too: its turn ends with `error_runtime_silent`, and the step is tried again on its next attempt, resuming the same session.
 
 ### [releases]
 

@@ -27,6 +27,15 @@ describe('github', () => {
     ]).toEqual([true, false]);
   });
 
+  test('takes upstream = true only on a mount that feeds Dependabot alerts, and leaves it off by default', () => {
+    const parse = (options: unknown) => github.definition.options.safeParse(options);
+    expect([
+      parse({ feed: 'dependabot', upstream: true }).success,
+      parse({ feed: 'issues', upstream: true }).success,
+      parse({ feed: 'dependabot' }).data,
+    ]).toEqual([true, false, { feed: 'dependabot', upstream: false }]);
+  });
+
   test('refuses a label on a mount that feeds Dependabot alerts', () => {
     const parsed = github.definition.options.safeParse({ feed: 'dependabot', label: 'edgar' });
     expect(parsed.success).toBe(false);

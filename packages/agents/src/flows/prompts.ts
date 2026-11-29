@@ -1,5 +1,6 @@
 import { fence, untrusted } from '@edgar/core';
 import type { z } from 'zod';
+import { cutAtWord } from './messages';
 import type { RoundFacts } from './review';
 import { failsOnBaseText } from './verify';
 import {
@@ -34,6 +35,13 @@ export function card(state: Pick<z.infer<typeof Seen>, 'input'>): string {
     ...riders.map((rider) => fence(untrusted(`${rider.title}\n\n${rider.body}`), 'another card')),
   ].join('\n\n');
 }
+
+/** What the last refusal means to a prompt after the change got past it. */
+const earlierRefusal =
+  'An earlier attempt was refused before the change passed its checks, for this reason:';
+
+/** How much of an earlier stage's own words a later prompt carries, in characters. */
+const earlierLimit = 600;
 
 /**
  * Fences what people wrote on the card besides its body, for triage and the plan: each of its newest comments, and its attachment and linked-card links.
@@ -111,28 +119,42 @@ export function analyzePrompt(state: z.infer<typeof Triaged>): string {
 }
 
 /**
- * Lists the plan for a prompt.
+ * Fences triage's reason, cut short, and the plan for a prompt, since both are model text read from the card.
  * @param state A planned state.
- * @returns The plan as lines.
+ * @returns The fenced reason and plan.
  */
 function planned(state: z.infer<typeof Slotted>): string {
-  return [
+  const lines = [
+    `Why triage chose to work: ${cutAtWord(state.reason, earlierLimit)}`,
     `Plan: ${state.plan.summary}`,
     `Expected paths: ${state.plan.paths.join(', ')}`,
     `Tests to add: ${state.plan.tests.join('; ') || 'none'}`,
-  ].join('\n');
+  ];
+  return fence(untrusted(lines.join('\n')), 'the triage and the plan');
 }
 
 /**
- * Fences the instructions people gave with their answers, for the agents that change the code.
+ * Fences the implementer's last refusal, cut short, when there was one.
  * @param state A slotted state.
+ * @param lead The sentence that says what the refusal means to this prompt.
+ * @returns The sentence and the fenced refusal, or nothing before any refusal.
+ */
+function refused(state: z.infer<typeof Slotted>, lead: string): string[] {
+  const refusal = state.failures.at(-1);
+  if (refusal === undefined) return [];
+  return [lead, fence(untrusted(cutAtWord(refusal.message, earlierLimit)), 'the last refusal')];
+}
+
+/**
+ * Fences the instructions people gave with their answers.
+ * @param instructions The instructions, oldest first.
  * @returns The note and the fenced instructions, or nothing when no one gave any.
  */
-function instructed(state: z.infer<typeof Slotted>): string[] {
-  if (state.instructions.length === 0) return [];
+function instructed(instructions: readonly string[]): string[] {
+  if (instructions.length === 0) return [];
   return [
-    'A person answered your question with these instructions, oldest first; follow them within the card.',
-    fence(untrusted(state.instructions.join('\n\n')), 'the person'),
+    'A person answered a question about this card with these instructions, oldest first; follow them within the card.',
+    fence(untrusted(instructions.join('\n\n')), 'the person'),
   ];
 }
 
@@ -220,7 +242,8 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
 export function planPrompt(state: z.infer<typeof Triaged>): string {
   const { replan } = state;
   return [
-    `Triage chose to work on this card: ${state.reason}`,
+    'Triage chose to work on this card, for this reason:',
+    fence(untrusted(state.reason), 'triage'),
     ...analysed(state),
     ...(replan === null
       ? []
@@ -230,6 +253,7 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
             untrusted(`Plan: ${replan.previous}\nWhy it was wrong: ${replan.reason}`),
             'the last plan',
           ),
+          ...instructed(replan.instructions),
         ]),
     'Plan the change. The title is imperative, at most 72 characters, with no type prefix. riskReason says in one sentence why the risk is what it is. Set breaking to true only when people who use the project must change what they do, and then say in migration what they change.',
     voice,
@@ -249,18 +273,12 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
  * @returns The prompt.
  */
 export function implementPrompt(state: z.infer<typeof Slotted>): string {
-  const refusal = state.failures.at(-1);
   return [
     'Implement the plan in the checkout. A bug fix adds a test that fails before the fix.',
     planned(state),
     ...analysed(state),
-    ...(refusal === undefined
-      ? []
-      : [
-          'Your last attempt was refused; fix that first.',
-          fence(untrusted(refusal.message), 'the refusal'),
-        ]),
-    ...instructed(state),
+    ...refused(state, 'Your last attempt was refused; fix that first.'),
+    ...instructed(state.instructions),
     voice,
     'Reply with one JSON object: {"test": {"name": string, "run": shell command} | null, "notDone": [string], "commitMessage": string, "notes": string}, naming the new test. "notDone" lists each part of the plan you did not finish, or is []; anything listed sends the work back to you. "commitMessage" is one line of at most 72 characters for the commit, and "notes" what a reviewer of the pull request should know; leave either out when you have nothing to say. If the plan is wrong and cannot be implemented as it stands, change nothing and reply {"replan": string} with the reason instead.',
     card(state),
@@ -281,6 +299,8 @@ export function reviewPrompt(state: z.infer<typeof Reviewable>): string {
     ...(cut ? ['The diff is cut at a line; read the rest in the checkout.'] : []),
     fence(untrusted(text || 'The diff is empty.'), 'the diff', { maxBytes: diffLimit * 3 }),
     ...history(state.rounds),
+    ...refused(state, earlierRefusal),
+    ...instructed(state.instructions),
     'Reply with one JSON object: {"findings": [{"id": string, "path": string, "summary": string}]}. If you could not read the change, reply {"unreviewed": string} saying what stopped you instead; never report that as a finding.',
     card(state),
   ].join('\n\n');
@@ -318,7 +338,8 @@ export function fixPrompt(state: z.infer<typeof Reviewed>): string {
     'Fix each upheld review finding in the checkout. Change only what the findings need, inside the plan.',
     planned(state),
     fence(untrusted(findings.join('\n')), 'the reviewer'),
-    ...instructed(state),
+    ...refused(state, earlierRefusal),
+    ...instructed(state.instructions),
     voice,
     'Reply with one JSON object: {"changed": string} saying what you changed, or {"refusal": string} with the reason when a finding cannot or should not be fixed; a refusal goes to a person.',
   ].join('\n\n');
@@ -340,7 +361,7 @@ export function repairPrompt(state: z.infer<typeof Drafted>): string {
     'CI failed on your pull request. Fix what makes it fail in the checkout. Change only what the failure needs, inside the plan. Edit files only: do not commit or push.',
     planned(state),
     fence(untrusted(log), 'the failing CI checks'),
-    ...instructed(state),
+    ...instructed(state.instructions),
     voice,
     'Reply with one JSON object: {"changed": string} saying what you changed, or {"refusal": string} with the reason when the failure cannot or should not be fixed in this change; a refusal goes to a person.',
     card(state),
@@ -378,6 +399,8 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
     `Diff: ${round?.diffLines ?? 0} lines across ${round?.changedPaths.join(', ') || 'no paths'}.`,
     ['Checks:', ...(checks.length === 0 ? ['The project lists no checks.'] : checks)].join('\n'),
     baseLine(state),
+    ...refused(state, earlierRefusal),
+    ...instructed(state.instructions),
     "A changed path whose tests no check's command runs is untested: read each command to see which directories and modules it reaches, and list every changed path outside them.",
     'Choose "hold" only when a person should decide before a pull request opens: a high risk no check covered, or an untested path that could lose or expose data. Otherwise choose "ship"; what is untested still goes into the pull request.',
     ...(state.project.ci === 'none'

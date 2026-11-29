@@ -1,9 +1,11 @@
 import { SQL } from 'bun';
 import { WorkspaceFile, ProjectFile, type Workspace } from '@edgar/configuration';
 import {
+  err,
   microUsd,
   ok,
   projectId,
+  type Silence,
   workerId,
   type ProjectId,
   type RunId,
@@ -16,6 +18,7 @@ import {
   builtInOwedTarget,
   claimRuns,
   notifierSubscriber,
+  silenceSubscriber,
   type OutboxMessage,
   commit,
   createRun,
@@ -434,4 +437,48 @@ describe('deliveryOf', () => {
     expect(await deliver(messageTo(notifierSubscriber), signal)).toEqual(ok('skipped'));
     expect(await deliver(messageTo('nobody'), signal)).toMatchObject({ ok: false });
   });
+
+  test('hands a finding to close to the feeder of the mount it came from', async () => {
+    const asked: Silence[] = [];
+    const feeder = {
+      poll: async () => err(unpolled),
+      silence: async (silence: Silence) => {
+        asked.push(silence);
+        return ok(undefined);
+      },
+    };
+    const deliver = deliveryOf(
+      current().database,
+      undefined,
+      undefined,
+      new Map([['alerts', feeder]]),
+    );
+    const payload = {
+      mount: 'alerts',
+      upstreamId: 'acme/api/dependabot/7',
+      note: 'We accept this.',
+      reason: 'accepted',
+      decidedAt: '2026-11-20T10:00:00.000Z',
+    };
+    const sent = await deliver(
+      { ...messageTo(silenceSubscriber), payload },
+      new AbortController().signal,
+    );
+    expect(sent).toEqual(ok(undefined));
+    expect(asked).toMatchObject([{ upstreamId: 'acme/api/dependabot/7', reason: 'accepted' }]);
+  });
 });
+
+const unpolled = {
+  code: 'error_test_unpolled',
+  kind: 'internal',
+  message: 'not polled',
+  fix: 'none',
+  retry: 'permanent',
+  progress: 'not_sent',
+  provider: 'test',
+  operation: 'poll',
+  target: undefined,
+  vendorCode: undefined,
+  cause: undefined,
+} as const;
