@@ -139,6 +139,7 @@ function projectToml(project: PresetProject): string {
     `url = ${toml(repository.url)}`,
     ...(repository.branch === undefined ? [] : [`branch = ${toml(repository.branch)}`]),
     ...(repository.ci === false ? ['ci = false'] : []),
+    ...(repository.labels === undefined ? [] : [`labels = ${valueOf(repository.labels)}`]),
   ]);
   const feeders = (project.feeders ?? []).flatMap((feeder) => tableOf('feeders', feeder));
   const setup = (project.setup ?? []).flatMap((step) => tableOf('setup', step));

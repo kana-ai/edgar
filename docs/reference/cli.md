@@ -113,6 +113,7 @@ repos = ["acme/api", "acme/web"]
 [[projects]]
 name = "api"
 repositories = ["https://github.com/acme/api"]
+labels = ["agent-authored", "needs-review"] # optional
 feeders = [{ mount = "linear", workflow = "card.to-pr" }]
 
 [projects.routing] # optional
@@ -128,7 +129,7 @@ feeders = [{ mount = "linear", workflow = "card.to-pr" }]
 
 `[access]`, `[workers]`, `[limits]` and `[routing]` have the same keys and checks as in the [root edgar.toml](configuration.md#edgartoml), and `edgar init` writes them there. `workspace.default_role` is a short form of `[access] default_role`; set it in one place only.
 
-A project can also carry `branch`, `ci`, `feeders`, `setup`, `checks` and `[projects.routing] aliases`, in the same shape as a [project edgar.toml](configuration.md). `edgar init` writes them into `projects/<name>/edgar.toml`. Routing is checked across the projects as a hand-written workspace is: two projects on one mount need `[routing]` (`error_routing_missing`), the default project must be a project of the preset (`error_routing_project_unknown`), and no name may belong to two projects (`error_routing_alias_duplicate`).
+A project can also carry `branch`, `ci`, `labels`, `feeders`, `setup`, `checks`, `[projects.routing] aliases`, `[[projects.investigate]]` and `[projects.releases]`, in the same shape as a [project edgar.toml](configuration.md). `edgar init` writes them into `projects/<name>/edgar.toml`. `branch`, `ci` and `labels` go on each of the project's repositories: `labels` is the list of up to 10 labels EDGAR adds to every pull request it opens there, written into each `[[repositories]]` entry. Routing is checked across the projects as a hand-written workspace is: two projects on one mount need `[routing]` (`error_routing_missing`), the default project must be a project of the preset (`error_routing_project_unknown`), and no name may belong to two projects (`error_routing_alias_duplicate`).
 
 ## API commands
 
