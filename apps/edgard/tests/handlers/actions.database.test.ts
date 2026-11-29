@@ -153,6 +153,35 @@ describe('runsRetry', () => {
     });
   });
 
+  test('starts a retry from the start with the input of the run that began there, when the run retried is itself a retry from a later stage', async () => {
+    const first = await seedRun(database, alpha, {
+      status: 'cancelled',
+      input: jsonb({ item: 'card' }),
+      ...finished,
+    });
+    const later = await seedRun(database, alpha, {
+      status: 'cancelled',
+      input: jsonb({ plan: 'frozen' }),
+      retry_of: first,
+      retry_from_stage: 3,
+      ...finished,
+    });
+    const started = await retry(
+      routes.runsRetry.input.parse({ runId: later, expectedVersion: 0 }),
+      operator,
+    );
+    const unreached = await retry(
+      routes.runsRetry.input.parse({ runId: later, expectedVersion: 0, fromStage: 2 }),
+      operator,
+    );
+    expect(await runOf(started.ok ? started.value.runId : '')).toMatchObject({
+      retry_of: later,
+      retry_from_stage: 0,
+      input: { item: 'card' },
+    });
+    expect(unreached.ok ? 'ok' : unreached.error.code).toBe('error_run_stage_unreached');
+  });
+
   test('keeps a retried Chat answer out of the run list, as its first run was', async () => {
     const answer = await seedRun(database, alpha, {
       status: 'cancelled',
