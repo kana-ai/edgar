@@ -25,7 +25,8 @@ describe('reply', () => {
   test('escapes what it posts, so no broadcast, mention or disguised link reaches Slack, and a bare link still reads', async () => {
     const fake = replay([Response.json({ ok: true })]);
     const access = { environment: { SLACK_BOT_TOKEN: new Secret('xoxb-test') }, fetch: fake.fetch };
-    const link = 'Continue in EDGAR: https://edgar.example.com/chat?thread=0195f0a0-0000-7000-8000-0000000000d1';
+    const link =
+      'Continue in EDGAR: https://edgar.example.com/chat?thread=0195f0a0-0000-7000-8000-0000000000d1';
     const text = `<!channel> <!here> <@U0ATTACK01> read <https://x|Docs> & more\n\n${link}`;
     await reply(access, 'C0ASKS00001:1795701157.992089', text, signal);
     expect(fake.sent[0]?.body).toMatchObject({
