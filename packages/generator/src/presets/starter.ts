@@ -1,5 +1,6 @@
-import { builtInExtensions, builtInNames, type BuiltInName } from '@edgar/extensions';
+import { builtInNames, type BuiltInName } from '@edgar/extensions';
 import type { Preset } from './definition';
+import { builtInEntry } from './file';
 
 const optIn: ReadonlySet<BuiltInName> = new Set([
   'google-iap',
@@ -17,10 +18,5 @@ const optIn: ReadonlySet<BuiltInName> = new Set([
 export const starterPreset: Preset = {
   workspace: 'starter',
   projects: [{ name: 'example', repositories: [{ url: 'https://github.com/example/example' }] }],
-  extensions: builtInNames
-    .filter((name) => !optIn.has(name))
-    .map((name) => ({
-      extension: builtInExtensions[name],
-      call: `${builtInExtensions[name].exportName}()`,
-    })),
+  extensions: builtInNames.filter((name) => !optIn.has(name)).map((name) => builtInEntry(name)),
 };
