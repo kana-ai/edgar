@@ -15,7 +15,8 @@ import type { z } from 'zod';
 import { errors } from '../error';
 import { pullText, pullTitle, type CiState } from './body';
 import { pullsLimitedText } from './messages';
-import type { CardPorts, SlotFacts } from './ports';
+import { partsOf } from './parts';
+import type { CardPorts, PartPull, SlotFacts } from './ports';
 import { carried, current, halted, teamOnly } from './steps';
 import {
   Branched,
@@ -72,12 +73,14 @@ function closesOf(url: string, repository: string): number | null {
  * @param state A vetted state.
  * @param largeDiffLines The diff lines past which the body calls the change large, off at 0.
  * @param ci The CI as the body reports it.
+ * @param pulls The pull requests the other parts of a change across repositories opened so far, none before they are read.
  * @returns The title and body.
  */
 export function textOf(
   state: z.infer<typeof Vetted>,
   largeDiffLines: number,
   ci: CiState,
+  pulls: readonly PartPull[] = [],
 ): {
   readonly title: string;
   readonly body: string;
@@ -103,6 +106,7 @@ export function textOf(
     cause: state.reason,
     vetting: { risk: state.vetting.risk, riskReason: state.vetting.riskReason },
     card: state.project.private ? state.input.item.url : null,
+    parts: partsOf(state, pulls),
   });
 }
 

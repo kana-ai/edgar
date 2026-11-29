@@ -10,7 +10,7 @@ import type {
 import type { LocalContext, QueuedNotice, StepContext } from '@edgar/engine';
 import type { OpenIncident, WindowFinding } from './evidence';
 import type { Fingerprint } from './review';
-import type { OtherCard, ProjectFacts } from './state';
+import type { OtherCard, ProjectFacts, RunInput } from './state';
 import type { CheckExit, ProjectCheck, RunCheck } from './verify';
 
 /** A run's checkout: its folder and the base commit it was made at. */
@@ -65,6 +65,12 @@ export interface PullPace {
   readonly deadline: Date;
 }
 
+/** The pull request another part of the same change opened: its repository and address. */
+export interface PartPull {
+  readonly repository: RepositoryName;
+  readonly url: string;
+}
+
 /** Every outside effect of card.to-pr; edgard provides them, tests fake them. Push credentials stay behind `forges`, which only remote steps on the host call. */
 export interface CardPorts {
   /** Reads the input an earlier step of this run was stored with, which is how state crosses agent and wait steps. */
@@ -83,6 +89,13 @@ export interface CardPorts {
   readonly limits: RunLimits;
   /** Lists the project's other open cards Edgar has runs for, newest first, at most 50, in the step's own transaction. */
   readonly others: (context: LocalContext) => Promise<readonly OtherCard[]>;
+  /** Starts the run of one part of a change across repositories, on the same card in another project of the workspace, in the step's own transaction; a repeat for the same part finds the run the first made. */
+  readonly startPart: (
+    context: LocalContext,
+    part: { readonly project: string; readonly input: RunInput },
+  ) => Promise<Result<undefined, CallFailure>>;
+  /** Lists the pull requests the other runs of this run's change opened so far, for a change across repositories. */
+  readonly parts: (context: StepContext) => Promise<Result<readonly PartPull[], CallFailure>>;
   /** Counts the pull requests opened lately, in the step's own transaction. */
   readonly pace: (context: LocalContext) => Promise<PullPace>;
   /** Makes the run's checkout at a full commit id and readies it, which the signal stops; idempotent per run. */

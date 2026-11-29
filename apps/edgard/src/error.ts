@@ -29,6 +29,12 @@ export const errors = {
     description: 'No run #{run} is visible to you.',
     fix: 'Check the run id, or ask an admin for a role in its project.',
   },
+  error_part_project_unknown: {
+    kind: 'not_found',
+    description:
+      'Run #{run} planned a part of its change in project #{project}, which this worker has not loaded.',
+    fix: 'Restart the workers so they load every project of the workspace, then retry the run.',
+  },
   error_run_stale: {
     kind: 'conflict',
     description: 'Run #{run} is at version #{version} now, not the version you acted on.',

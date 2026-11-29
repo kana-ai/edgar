@@ -13,7 +13,8 @@ import { Jump, type CardStage, type LocalContext, type StepContext } from '@edga
 import { z } from 'zod';
 import { errors } from '../error';
 import { declinedText, planRejectedText } from './messages';
-import { freeze, Plan, PlanDecline, verifyFrozen } from './plan';
+import { freeze, verifyFrozen } from './plan';
+import { partPlanned, planReply, startParts } from './parts';
 import type { CardPorts } from './ports';
 import {
   Analysis,
@@ -188,19 +189,23 @@ export function teamOnly(state: {
 }
 
 /**
- * The first step: owes the "seen" reaction before any model runs, and reads the project and its other open cards Edgar has runs for.
+ * The first step: owes the "seen" reaction before any model runs, and reads the project and its other open cards Edgar has runs for; a run that is one part of a change another run planned goes straight to its checkout with the plan it was given, since that run saw the card, triaged and planned it.
  * @param ports The ports.
  * @param context The step's context, whose transaction the owed write joins.
  * @param input The run input.
- * @returns The run input, the project and the other cards.
+ * @returns The run input, the project and the other cards, or a part's jump to its checkout.
  */
 export async function seen(
   ports: CardPorts,
   context: LocalContext,
   input: RunInput,
-): Promise<Result<z.infer<typeof Seen>, CallFailure>> {
+): Promise<Result<z.infer<typeof Seen> | Jump<'slot', z.infer<typeof Planned>>, CallFailure>> {
   const project = await ports.project(context);
   if (!project.ok) return project;
+  if (input.part !== undefined)
+    return ok(
+      new Jump('slot', partPlanned({ input, project: project.value, others: [] }, input.part)),
+    );
   for (const card of cardsOf(input)) {
     const operation =
       card.suffix === ''
@@ -333,7 +338,7 @@ export async function planned(
 > {
   const stored = await carried(ports, context, 'plan', Triaged);
   if (!stored.ok) return stored;
-  const read = reread('plan', reply, z.union([PlanDecline, Plan]), stored.value);
+  const read = reread('plan', reply, planReply(stored.value.project), stored.value);
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: plan, state } = read.value;
@@ -354,7 +359,9 @@ export async function planned(
     } as const;
     await ports.owe(context, write);
   }
-  return ok({ ...state, plan, frozen });
+  const planned = { ...state, plan, frozen };
+  const started = await startParts(ports, context, planned);
+  return started.ok ? ok(planned) : started;
 }
 
 /**

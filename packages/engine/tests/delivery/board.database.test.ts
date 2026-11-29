@@ -171,15 +171,19 @@ describe('the board labels on a run card', () => {
     ]);
   });
 
-  test('a run that answers a question asked on a card, or one with no tracker, labels nothing', async () => {
+  test('a run that answers a question asked on a card, one with no tracker, or one part of a change another run labels, labels nothing', async () => {
     const answer = await cardRun('ENG-505');
     const untracked = await cardRun('ENG-506');
+    const part = await cardRun('ENG-507');
     await setRun(answer.runId, { trigger_key: 'answer:c-1' });
+    await setRun(part.runId, { trigger_key: `part:${answer.runId}:api` });
     await setRun(untracked.runId, { settings: JSON.stringify({ tracker: 'none' }) });
     await start(answer, implement, 0);
     await start(untracked, implement, 0);
+    await start(part, implement, 0);
     expect(await boardOf('ENG-505')).toEqual([]);
     expect(await boardOf('ENG-506')).toEqual([]);
+    expect(await boardOf('ENG-507')).toEqual([]);
   });
 });
 

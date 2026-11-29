@@ -38,6 +38,10 @@ Workflows are TypeScript code today. There is no workflow file format.
 
 When the card names the commit that was running when the problem was seen (`seenCommit` on the feeder's item), the `triage` and `planner` agents read a checkout of that commit instead, so every line they read is a line that ran. That checkout is read-only: those agents get no edit or shell tool there, so nothing old is built, installed or started. The `implementer` and every stage after it work on the base commit, as without it. When the repository has no such commit, EDGAR logs `error_seen_commit_unknown` and the analysis reads the run checkout.
 
+### One change across repositories
+
+When a workspace has more than one project, the `planner` agent sees the others, each with its repository. A change that cannot work without code in one of them names it as a part of the plan, with the paths there and what changes there, up to 3 parts. The run that planned the change then starts one more `card.to-pr` run per part, in that part's project, on the same card, with the same budget, deadline and settings. A part's run skips triage and planning, which the first run did, and goes straight to its own checkout, checks, review and pull request. Each pull request has a "One change across repositories" section that lists the other parts' pull requests, or says one is not opened yet. The section is written again when the pull request is marked ready, so it links every part opened by then. Each run posts its own pull request on the card, so the card lists them all. Only the run that planned the change sets the card's owner and stage labels. A part names a project of the same workspace, and an outside author's card never starts parts.
+
 The loops are limited by `[limits]` in `edgar.toml`: `max_attempts` for verify, `review_passes` for review and `max_repairs` for CI. A loop that reaches its limit, or stops making progress, waits for a person.
 
 ## Being built

@@ -8,6 +8,7 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 
 - Ask EDGAR for work in Slack. Mention it in a channel, or send it a direct message, and it answers "On it." in the thread, files a card assigned to itself with your words and who asked, and replies with the card's key and link. The card's feeder then starts its run as for any card assigned to EDGAR. A message Slack delivers twice files one card. Only a colleague at one of the Slack `domains` may ask; anyone else is told so. Each Slack event is now logged by its type and event type, never its text. Before, a mention was heard and then dropped without a word. See [Slack](docs/guides/slack.md#ask-edgar-for-work).
 
+- One change can now span several repositories, as earlier versions did. The plan may name up to 3 other projects of the workspace as parts; each part gets its own run on the same card, with its own checkout, checks, review and pull request, and every pull request links the others. See [one change across repositories](docs/concepts/workflows.md#one-change-across-repositories).
 - A card now shows who it waits on and which stage runs, as earlier versions did: `edgar:working`, `edgar:needs-human` or `edgar:waiting`, and one `edgar:stage:<step>` label while an agent or a long check runs. EDGAR changes only its own labels, also on a card it feeds from, and creates one the team lacks. See [configuration](docs/reference/configuration.md).
 
 ### Fixed

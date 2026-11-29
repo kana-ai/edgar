@@ -138,6 +138,7 @@ describe('the project port', () => {
         bugLabels: ['bug'],
         approvals: [],
         analyze: false,
+        neighbours: [],
         private: false,
         configuration: {
           repository: { url: 'https://github.com/octo/web.git', branch: null },

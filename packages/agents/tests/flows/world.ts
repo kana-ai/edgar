@@ -33,13 +33,14 @@ import {
 import type {
   AskedQuestion,
   CardPorts,
+  PartPull,
   PullPace,
   RunLimits,
   TreeFacts,
 } from '../../src/flows/ports';
 import type { RevisePorts } from '../../src/flows/revise';
 import type { ThreadReply } from '../../src/flows/thread';
-import type { OtherCard, ProjectFacts } from '../../src/flows/state';
+import type { OtherCard, ProjectFacts, RunInput } from '../../src/flows/state';
 import type { CheckExit } from '../../src/flows/verify';
 
 /** The run every flow test drives. */
@@ -125,6 +126,8 @@ export interface World {
   limits: RunLimits;
   paces: PullPace[];
   others: OtherCard[];
+  readonly started: { readonly project: string; readonly input: RunInput }[];
+  partPulls: PartPull[];
   now: Date;
 }
 
@@ -148,6 +151,7 @@ export function world(): World {
       private: false,
       configuration: { checks: ['unit'] },
       analyze: false,
+      neighbours: [],
     },
     replies: {
       triage: JSON.stringify({ decision: 'work', reason: 'The button submits twice.', facts: [] }),
@@ -238,6 +242,8 @@ export function world(): World {
     },
     paces: [{ lastHour: 0, lastDay: 0, deadline: new Date('2026-01-03T03:04:05Z') }],
     others: [],
+    started: [],
+    partPulls: [],
     now: new Date('2026-01-02T03:04:05Z'),
   };
 }
@@ -348,6 +354,12 @@ export function ports(state: World): CardPorts {
     forges: new Map([['github', forge(state)]]),
     limits: state.limits,
     others: async () => state.others,
+    startPart: async (_context, part) => {
+      state.log.push(`part:${part.project}`);
+      state.started.push(part);
+      return ok(undefined);
+    },
+    parts: async () => ok(state.partPulls),
     pace: async () => {
       state.log.push('pace');
       const pace = state.paces.length > 1 ? state.paces.shift() : state.paces[0];
