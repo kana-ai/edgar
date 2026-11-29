@@ -60,6 +60,7 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 - An agent CLI that writes a lot to stderr, or loops writing to it, no longer grows the worker's memory without limit. A worker now keeps only the last 64 KiB of each turn's stderr, which is where a CLI says why it failed, and marks what it kept when the start was cut.
 - During a rolling update, a worker still on the older release no longer takes back the runs a newer release started or carried over, so a run is not moved back and forth between releases or failed with `error_run_workflow_changed`. It still carries over the runs of its own and older releases, and those of a newer release that is gone, as after a rollback. Before, it took every run whose workflow differed from its own. See [upgrades](docs/operating/upgrades.md).
 - A worker low on disk no longer starts runs that would fail half way. Below `[limits] min_free_disk_gb`, 2 GB unless set, it starts no new run until there is more, while runs already going finish; its health check warns, and one `unhealthy` notice goes out each time it goes low, as earlier versions did. 0 turns the floor off. See [configuration](docs/reference/configuration.md#limits).
+- The Vanta extension now waits out GitHub's secondary rate limit instead of giving up the read as denied, and its GitHub failures keep the status GitHub answered.
 
 ## [0.1.0] - 2026-11-29
 
