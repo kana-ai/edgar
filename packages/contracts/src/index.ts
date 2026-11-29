@@ -47,6 +47,7 @@ export {
   Memory,
   MemoryChange,
 } from './wire/memory';
+export { ReleaseNote, Releases, ReleasesQuery } from './wire/releases';
 export {
   AnswerInput,
   CancelInput,

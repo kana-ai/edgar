@@ -34,6 +34,7 @@ import {
   createMemoriesSearch,
   type MemoryDependencies,
 } from './memories';
+import { createReleases } from './releases';
 import { createRunsGet, createRunsList } from './runs';
 import {
   createSettings,
@@ -70,6 +71,7 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
     runsTimeline: createRunsTimeline(dependencies),
     runsStep: createRunsStep(dependencies),
     usage: createUsage(dependencies),
+    releases: createReleases(dependencies),
     runsChecks: createRunsChecks(dependencies),
     runsChanges: createRunsChanges(dependencies),
     runsDiff: createRunsDiff(dependencies),
