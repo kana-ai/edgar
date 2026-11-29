@@ -12,7 +12,7 @@ import { buildPrefix, type SessionSpec } from '@edgar/runtime';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hostEffects, runtimeHost, type HostEffects } from '../../src/sessions/host';
+import { hostEffects, readFailure, runtimeHost, type HostEffects } from '../../src/sessions/host';
 import { policyOf } from '../../src/sessions/guard';
 
 const sessionId = sessionIdSchema.parse('5f0e2d1c-3b4a-4968-8776-655443322110');
@@ -196,6 +196,30 @@ describe('runtimeHost processes', () => {
   });
 });
 
+describe('runtimeHost protected paths', () => {
+  test("makes each protected path that exists in the slot read-only in the session's unit, so no program writes it", async () => {
+    const slot = await mkdtemp(join(tmpdir(), 'edgar-slot-'));
+    await writeFile(join(slot, 'CLAUDE.md'), 'Rules.');
+    await writeFile(join(slot, 'server.js'), 'serve();');
+    const { host, steps } = hostWith();
+    const launched = host.processes({ ...spec, slot, protected: ['CLAUDE.md', 'certs/**'] });
+    expect(launched.launch(['claude', '-p']).ok).toBe(true);
+    const unprotected = hostWith();
+    unprotected.host.processes({ ...spec, slot }).launch(['claude', '-p']);
+    await rm(slot, { recursive: true });
+    expect(steps.at(-1)).toContain(` 3600 --read-only ${slot}/CLAUDE.md -- claude -p`);
+    expect(unprotected.steps.at(-1)).not.toContain('--read-only');
+  });
+
+  test('starts nothing when the protected paths of the slot cannot be read', () => {
+    const { host, steps } = hostWith();
+    const slot = join(tmpdir(), 'edgar-no-such-slot');
+    const launched = host.processes({ ...spec, slot, protected: ['CLAUDE.md'] }).launch(['claude']);
+    expect(launched.ok ? undefined : launched.error.code).toBe('error_sandbox_invalid');
+    expect(steps).toEqual([]);
+  });
+});
+
 describe('runtimeHost spawn', () => {
   test('writes the environment file before it pipes the launcher, and kill runs the stop argv', async () => {
     const { host, steps, files } = hostWith();
@@ -274,5 +298,28 @@ describe('hostEffects.write', () => {
     expect((await stat(path)).mode & 0o777).toBe(0o600);
     expect(await readFile(path, 'utf8')).toBe('NEW="1"\n');
     await rm(folder, { recursive: true });
+  });
+});
+
+describe('readFailure', () => {
+  test.each([
+    [
+      'a kill at the limit',
+      { code: 137, killed: true, stderr: '' },
+      'it ran past 10 minutes and was killed',
+    ],
+    [
+      'a kill with stderr',
+      { code: 137, killed: true, stderr: 'go: downloading' },
+      'it ran past 10 minutes and was killed: go: downloading',
+    ],
+    ['an exit code', { code: 1, killed: false, stderr: '' }, 'it exited 1'],
+    [
+      'an exit code with stderr',
+      { code: 2, killed: false, stderr: 'no such module' },
+      'it exited 2: no such module',
+    ],
+  ])('says %s', (_case, ended, reason) => {
+    expect(readFailure(ended)).toBe(reason);
   });
 });

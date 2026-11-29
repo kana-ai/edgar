@@ -347,6 +347,18 @@ describe('watchPulls reading comments', () => {
     expect(await revisions(project)).toEqual(['revise:review:1']);
   });
 
+  test('replies to a review where it was written: the revise run answers on the forge that holds the pull request, not on the card tracker', async () => {
+    const project = await cardRunWaiting();
+    await watchPulls(database(), reading([review('review:3', '4242')]));
+    const run = await database()
+      .selectFrom('runs')
+      .select(sql<string>`input->'item'->>'mount'`.as('mount'))
+      .where('project_id', '=', project)
+      .where('workflow', '=', 'card.revise')
+      .executeTakeFirstOrThrow();
+    expect(run.mount).toBe('github');
+  });
+
   test('starts nothing for a review by someone with no grant', async () => {
     const project = await cardRunWaiting();
     await watchPulls(database(), reading([review('review:2', '999')]));

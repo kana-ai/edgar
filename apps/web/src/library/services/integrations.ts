@@ -13,7 +13,7 @@ import type {
   RowEnd,
 } from '@edgar/ui/screens';
 import { importLineOf, mountChange } from '#web/library/rules/mount';
-import { isDenied, remoteOf } from '#web/library/rules/outcome';
+import { refusalStateOf, remoteOf } from '#web/library/rules/outcome';
 
 /** Integrations for anyone signed in, or the refusal that denies the page. */
 export type IntegrationsLoad =
@@ -228,7 +228,7 @@ export async function loadIntegrations(client: Client): Promise<IntegrationsLoad
     client.call('extensions', { limit: 20 }),
     client.call('settings', {}),
   ]);
-  if (!extensions.ok && isDenied(extensions.error)) {
+  if (!extensions.ok && refusalStateOf(extensions.error) === 'denied') {
     return { kind: 'refused', refusal: extensions.error };
   }
   const file = settings.ok

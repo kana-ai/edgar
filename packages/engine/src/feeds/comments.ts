@@ -21,11 +21,12 @@ import { commentIntake, type TrustRules } from './trust';
 /** What makes a comment a question for Edgar when its feed names nothing else. */
 export const defaultMentions: readonly string[] = ['@edgar'];
 
-/** The feed a comment came from, as the poll tick claimed it. */
+/** The feed a comment came from, as the poll tick claimed it, and the mount it was read from when that is not the feed's own: the forge that holds a watched pull request, so a reply goes back there. */
 export interface CommentFeed {
   readonly feed_id: string;
   readonly project_id: ProjectId;
   readonly extension: string;
+  readonly mount?: string;
   readonly name: string;
   readonly slug: string;
   readonly kind: string;
@@ -328,7 +329,7 @@ function threadInput(
     author: email === undefined ? { id } : { id, email },
     body: fenced(comment),
     source: comment.source,
-    item: { mount: feed.extension, upstreamId: comment.on, url: comment.onUrl },
+    item: { mount: feed.mount ?? feed.extension, upstreamId: comment.on, url: comment.onUrl },
     ...about,
   };
 }
