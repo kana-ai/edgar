@@ -23,6 +23,7 @@ export interface FeederEntry {
   readonly trust?: 'authors' | 'team';
   readonly mentions?: readonly string[] | undefined;
   readonly statuses?: FeedStatuses | undefined;
+  readonly batch?: FeedBatch | undefined;
 }
 
 /** One project's feeders, keyed by the project's row id. */
@@ -49,13 +50,23 @@ export const feedStatuses = z.strictObject({
   done: stateName,
 });
 
-/** The settings a feed row holds: the workflow its items start, the mount write-back goes to, team when its incidents count as the team's, the handles or words that make a comment a question for Edgar when they differ from the default, and the states it moves its cards to when it names some; never a secret. */
+/** How a feed batches its findings: how many cards one run may carry, and how many minutes a new batch waits for the rest of its sweep. */
+const feedBatch = z.strictObject({
+  max: z.int().min(2).max(20),
+  wait_minutes: z.int().min(1).max(60),
+});
+
+/** How a feed batches its findings. */
+export type FeedBatch = z.infer<typeof feedBatch>;
+
+/** The settings a feed row holds: the workflow its items start, the mount write-back goes to, team when its incidents count as the team's, the handles or words that make a comment a question for Edgar when they differ from the default, the states it moves its cards to when it names some, and how it batches findings when it does; never a secret. */
 export const feedSettings = z.strictObject({
   workflow: z.string().min(1).max(100),
   tracker: z.string().min(1).max(63),
   trust: z.literal('team').optional(),
   mentions: z.array(z.string().min(1).max(100)).min(1).max(10).optional(),
   statuses: feedStatuses.optional(),
+  batch: feedBatch.optional(),
 });
 
 /** The settings a feed row holds. */
@@ -69,7 +80,7 @@ interface Wanted {
 /**
  * The settings row of a feeder entry.
  * @param entry The entry.
- * @returns Its workflow, its tracker, its trust only when it is team, its mentions only when it names some, and its statuses only when it sets them.
+ * @returns Its workflow, its tracker, its trust only when it is team, its mentions only when it names some, and its statuses and batch only when it sets them.
  */
 function settingsOf(entry: FeederEntry): FeedSettings {
   return {
@@ -80,6 +91,7 @@ function settingsOf(entry: FeederEntry): FeedSettings {
       ? {}
       : { mentions: [...entry.mentions] }),
     ...(entry.statuses === undefined ? {} : { statuses: { ...entry.statuses } }),
+    ...(entry.batch === undefined ? {} : { batch: { ...entry.batch } }),
   };
 }
 

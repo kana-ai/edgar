@@ -53,6 +53,7 @@ const input: BodyInput = {
   ],
   untested: [],
   closes: null,
+  alsoFixes: [],
 };
 
 const rendered = [

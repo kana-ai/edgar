@@ -73,6 +73,36 @@ export function guardUnreachable(runtime: string, session: string, socket: strin
 }
 
 /**
+ * Builds the failure of a turn whose command line is past what Linux takes; the process is never started.
+ * @param runtime The runtime's program.
+ * @param part Which part is too large: one argument, or the whole command.
+ * @param bytes Its size.
+ * @param limit The most bytes Linux takes for it.
+ * @returns The permanent, unsent failure.
+ */
+export function commandTooLarge(
+  runtime: string,
+  part: 'one argument' | 'the whole command',
+  bytes: number,
+  limit: number,
+): ProviderError {
+  return {
+    ...problem(errors, 'error_runtime_command_too_large', {
+      part,
+      bytes: String(bytes),
+      limit: String(limit),
+    }),
+    retry: 'permanent',
+    progress: 'not_sent',
+    provider: runtime,
+    operation: 'turn',
+    vendorCode: undefined,
+    target: undefined,
+    cause: undefined,
+  };
+}
+
+/**
  * Builds the failure of a runtime whose program is not installed.
  * @param runtime The runtime.
  * @param binary The program.

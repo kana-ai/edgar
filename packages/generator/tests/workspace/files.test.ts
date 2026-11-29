@@ -165,6 +165,25 @@ describe('the root edgar.toml', () => {
     });
   });
 
+  test('carries how a feeder batches its findings into a project edgar.toml that parses back to the same values', () => {
+    const text = [
+      '[workspace]\nname = "team"\nextensions = ["github"]\n',
+      '[[projects]]\nname = "api"',
+      'repositories = ["https://github.com/example/api"]',
+      'feeders = [{ mount = "github", workflow = "card.to-pr", trust = "team", batch = { max = 4, wait_minutes = 10 } }]\n',
+    ].join('\n');
+    const preset = parsePresetFile('team.toml', text);
+    const written = preset.ok
+      ? workspaceFiles(preset.value).find((file) => file.path === 'projects/api/edgar.toml')
+      : undefined;
+    expect(written?.content).toContain('batch = { max = 4, wait_minutes = 10 }');
+    const parsed: unknown = parseTomlFile('api.toml', written?.content ?? '', ProjectFile);
+    expect(parsed).toMatchObject({
+      ok: true,
+      value: { feeders: [{ mount: 'github', batch: { max: 4, wait_minutes: 10 } }] },
+    });
+  });
+
   test('.env.example holds a placeholder database password, never a working one', () => {
     const example = files.find((file) => file.path === '.env.example')?.content ?? '';
     expect(example.split('\n')[0]).toBe(

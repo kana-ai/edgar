@@ -87,6 +87,40 @@ describe('feeders in a project file', () => {
     });
   });
 
+  test('keep how a feeder batches its findings, with the defaults filled', () => {
+    const text = `${project}[[feeders]]\nmount = "cards"\nworkflow = "card.to-pr"\nbatch = {}\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { feeders: [{ batch: { max: 8, wait_minutes: 15 } }] },
+    });
+    const set = `${project}[[feeders]]\nmount = "cards"\nworkflow = "card.to-pr"\nbatch = { max = 3, wait_minutes = 1 }\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', set, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { feeders: [{ batch: { max: 3, wait_minutes: 1 } }] },
+    });
+  });
+
+  test.each([
+    ['a batch of one card', 'batch = { max = 1 }'],
+    ['a batch of more than 20 cards', 'batch = { max = 21 }'],
+    ['no wait', 'batch = { wait_minutes = 0 }'],
+    ['a wait over an hour', 'batch = { wait_minutes = 61 }'],
+  ])('refuse %s', (_case, line) => {
+    const text = `${project}[[feeders]]\nmount = "cards"\nworkflow = "card.to-pr"\n${line}\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_invalid_value' }],
+    });
+  });
+
+  test('refuse an unknown batch key', () => {
+    const text = `${project}[[feeders]]\nmount = "cards"\nworkflow = "card.to-pr"\nbatch = { size = 4 }\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_unknown_key' }],
+    });
+  });
+
   test('read a project with no feeders as an empty list', () => {
     expect(parseTomlFile('projects/qa/edgar.toml', project, ProjectFile)).toMatchObject({
       ok: true,

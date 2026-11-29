@@ -12,7 +12,7 @@ import type { RunStatus } from '../machine/run';
 import type { Workflow } from '../steps/define';
 import { append, type JournalActor } from './guard';
 
-/** Everything a run is created with; input and frozen settings are stored before it can be claimed; a retry names the run it retries and the zero-based stage it starts from. */
+/** Everything a run is created with; input and frozen settings are stored before it can be claimed; a retry names the run it retries and the zero-based stage it starts from, and a batch's first finding names when it may start. */
 export interface NewRun {
   readonly projectId: ProjectId;
   readonly workflow: Pick<Workflow, 'name' | 'fingerprint'>;
@@ -27,6 +27,7 @@ export interface NewRun {
   readonly input: JsonValue;
   readonly actor: JournalActor;
   readonly retry?: { readonly of: RunId; readonly fromStage: number };
+  readonly readyAt?: Date;
 }
 
 /** The run a create produced or found; `created` is false for a repeat of the same trigger. */
@@ -64,6 +65,7 @@ export async function createRun(
       input: jsonb(run.input),
       retry_of: run.retry?.of ?? null,
       retry_from_stage: run.retry?.fromStage ?? null,
+      ...(run.readyAt === undefined ? {} : { ready_at: run.readyAt }),
     })
     .onConflict((conflict) => conflict.columns(['project_id', 'trigger_key']).doNothing())
     .returning(['id', 'status', 'epoch'])

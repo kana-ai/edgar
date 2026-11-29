@@ -23,10 +23,11 @@ const CardItem = z.strictObject({
   state: z.enum(['open', 'closed', 'merged']),
 });
 
-/** The input a card.to-pr run starts with; `base` replays the run from an older commit when given. */
+/** The input a card.to-pr run starts with; `base` replays the run from an older commit when given, and `riders` are the other findings of a batch the same change fixes, none for a run stored before batches. */
 export const RunInput = z.strictObject({
   trust: z.enum(['team', 'outside']),
   item: CardItem,
+  riders: z.array(CardItem).max(19).default([]),
   base: commitId.nullable().default(null),
 });
 /** The input a card.to-pr run starts with. */

@@ -112,6 +112,7 @@ describe('alertsFeeder', () => {
       version: '2022-06-15T07:43:03Z',
       author: { id: `dependabot:${repo}` },
       labels: ['dependabot', 'high', 'svc:hello-world'],
+      batch: 'dependencies',
       url: `https://github.com/${repo}/security/dependabot/2`,
       state: 'open',
     });

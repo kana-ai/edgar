@@ -64,6 +64,8 @@ trust = "team"
 
 The finding text stays fenced as untrusted data inside the prompt, so it never becomes an instruction; `trust` decides only whether the run may push a branch and open a draft pull request, and a person still merges.
 
+An `open_source` or `docker_container` finding is a dependency to move. With `batch` on a team feeder, such findings of one sweep for a project share one run and one pull request. Code, secret and cloud findings each run alone. See `batch` in the [configuration reference](../reference/configuration.md#feeders).
+
 ## When something fails
 
 | You see                        | What to do                                                       |

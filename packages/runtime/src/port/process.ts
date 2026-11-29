@@ -9,7 +9,7 @@ import {
 } from '@edgar/core';
 import { launcher, unitPrefix, type SessionUnit } from '../sandbox/unit';
 import { createHash } from 'node:crypto';
-import { binaryMissing, failedOutcome, sandboxRefused } from './failure';
+import { binaryMissing, commandTooLarge, failedOutcome, sandboxRefused } from './failure';
 import type { RuntimeEvent, TurnOutcome } from './types';
 
 /** A running session process: its stdout lines, its stderr, its exit code, and a kill for its whole group. */
@@ -111,6 +111,30 @@ export function spawnProcess(
   });
 }
 
+/** The most bytes Linux takes in one argument, its terminating zero included (MAX_ARG_STRLEN). */
+const argumentLimit = 131_072;
+
+/** The most bytes a command's arguments may take together: half of Linux's usual 2 MiB for arguments and environment, so the environment always fits. */
+const commandLimit = 1_048_576;
+
+/**
+ * Finds the part of a command line Linux would refuse: one argument past its limit, or all of them together past the command's.
+ * @param command The program and its arguments.
+ * @returns The failure, or undefined when the command fits.
+ */
+function oversized(command: readonly string[]): ProviderError | undefined {
+  const encoder = new TextEncoder();
+  const sizes = command.map((part) => encoder.encode(part).byteLength + 1);
+  const runtime = command[0] ?? 'unknown';
+  const largest = Math.max(0, ...sizes);
+  if (largest > argumentLimit)
+    return commandTooLarge(runtime, 'one argument', largest, argumentLimit);
+  const total = sizes.reduce((sum, size) => sum + size, 0);
+  return total > commandLimit
+    ? commandTooLarge(runtime, 'the whole command', total, commandLimit)
+    : undefined;
+}
+
 /**
  * Starts one turn's process and drives it; a cancelled or failed launch still ends the turn exactly once.
  * @param processes The session's processes.
@@ -129,6 +153,11 @@ export async function* launchTurn(
 ): AsyncGenerator<RuntimeEvent> {
   if (signal.aborted) {
     yield { type: 'turn.ended', outcome: 'cancelled' };
+    return;
+  }
+  const tooLarge = oversized(command);
+  if (tooLarge !== undefined) {
+    yield { type: 'turn.ended', outcome: 'failed', failure: tooLarge };
     return;
   }
   const launched = processes.launch(command);

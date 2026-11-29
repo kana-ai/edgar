@@ -16,9 +16,10 @@ import {
 import { transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
+import { z } from 'zod';
 import { pollFeed, type PollOptions } from '../../src/feeds/poll';
 import type { Routing } from '../../src/feeds/routes';
-import { syncFeeds } from '../../src/feeds/sync';
+import { syncFeeds, type FeederEntry } from '../../src/feeds/sync';
 import { release, seedProject, testWorkflow } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
@@ -135,12 +136,20 @@ function options(source: Feeder, maxPages: number = 5): PollOptions {
 
 /**
  * Creates one project with one feed; the sync archives the feeds of earlier tests, so only this one can be claimed.
+ * @param overrides The feeder settings that differ from a plain feeder.
  * @returns The project id.
  */
-async function oneFeed(): Promise<ProjectId> {
+async function oneFeed(overrides: Partial<FeederEntry> = {}): Promise<ProjectId> {
   const project = await seedProject(database());
   const feeders = [
-    { mount: 'cards', name: 'cards', poll_seconds: 60, workflow: 'test.flow', tracker: 'none' },
+    {
+      mount: 'cards',
+      name: 'cards',
+      poll_seconds: 60,
+      workflow: 'test.flow',
+      tracker: 'none',
+      ...overrides,
+    },
   ];
   const synced = await transaction(database(), async (open) =>
     ok(await syncFeeds(open, [{ projectId: project, feeders }])),
@@ -621,5 +630,108 @@ describe('pollFeed on a mount several projects share', () => {
     await pollBoth(shared, [card('c-1')], new Map());
     expect(await keysOf(shared.first)).toEqual(['cards:c-1']);
     expect(await keysOf(shared.second)).toEqual(['cards:c-1']);
+  });
+});
+
+const carried = z.object({
+  riders: z.array(z.object({ upstreamId: z.string() })).default([]),
+});
+
+/**
+ * Reads a project's runs with the cards each carries besides its own, and whether it still waits for its batch to fill.
+ * @param project The project.
+ * @returns Each run's trigger key, batch, riders and wait, by trigger key.
+ */
+async function batchesOf(project: ProjectId) {
+  const runs = await database()
+    .selectFrom('runs')
+    .select(['id', 'trigger_key', 'settings', 'input'])
+    .select(sql<boolean>`ready_at > now()`.as('waits'))
+    .where('project_id', '=', project)
+    .orderBy('trigger_key')
+    .execute();
+  return runs.map((run) => ({
+    id: run.id,
+    key: run.trigger_key,
+    batch: z.object({ batch: z.string().optional() }).parse(run.settings).batch,
+    riders: carried.parse(run.input).riders.map((rider) => rider.upstreamId),
+    waits: run.waits,
+  }));
+}
+
+describe('pollFeed on a feed that batches findings', () => {
+  const batch = { max: 2, wait_minutes: 15 };
+  const finding = (id: string, overrides: Partial<FeedItem> = {}): FeedItem =>
+    card(id, { batch: 'dependencies', ...overrides });
+
+  test('gathers team findings of one kind into one waiting run, and starts another past the batch size', async () => {
+    const project = await oneFeed({ batch });
+    const source = feeder([ok(page([finding('d-1'), finding('d-2'), finding('d-3')], 'p-1'))]);
+    const tally = await pollFeed(database(), options(source.feeder));
+    const runs = await batchesOf(project);
+    expect(tally).toMatchObject(ok({ stored: 3, started: 2 }));
+    expect(runs.map(({ id: _id, ...run }) => run)).toEqual([
+      { key: 'cards:d-1', batch: 'dependencies', riders: ['d-2'], waits: true },
+      { key: 'cards:d-3', batch: 'dependencies', riders: [], waits: true },
+    ]);
+    const stored = await storedFor(project);
+    expect(stored.items.map((item) => runs.findIndex((run) => run.id === item.run_id))).toEqual([
+      0, 0, 1,
+    ]);
+  });
+
+  test('works alone a finding with no kind, an outside finding, and every finding of a feed that does not batch', async () => {
+    const project = await oneFeed({ batch });
+    const outside = { author: { id: 'stranger', email: 'x@example.com' } };
+    const items = [finding('d-1'), card('d-2'), finding('d-3', outside)];
+    await pollFeed(database(), options(feeder([ok(page(items, 'p-1'))]).feeder));
+    expect((await batchesOf(project)).map(({ id: _id, ...run }) => run)).toEqual([
+      { key: 'cards:d-1', batch: 'dependencies', riders: [], waits: true },
+      { key: 'cards:d-2', batch: undefined, riders: [], waits: false },
+      { key: 'cards:d-3', batch: undefined, riders: [], waits: false },
+    ]);
+    const plain = await oneFeed();
+    await pollFeed(
+      database(),
+      options(feeder([ok(page([finding('e-1'), finding('e-2')], 'p-1'))]).feeder),
+    );
+    expect((await batchesOf(plain)).map((run) => [run.key, run.riders, run.waits])).toEqual([
+      ['cards:e-1', [], false],
+      ['cards:e-2', [], false],
+    ]);
+  });
+
+  test('links a later version of a carried finding to its batch run, and starts no run for it', async () => {
+    const project = await oneFeed({ batch });
+    const later = { version: '2099-01-02T00:00:00.000Z' };
+    const source = feeder([
+      ok(page([finding('d-1'), finding('d-2')], 'p-1')),
+      ok(page([finding('d-2', later)], 'p-2')),
+    ]);
+    await pollFeed(database(), options(source.feeder));
+    await due(project);
+    const tally = await pollFeed(database(), options(source.feeder));
+    const runs = await batchesOf(project);
+    expect(tally).toMatchObject(ok({ stored: 1, started: 0 }));
+    expect(runs.map((run) => [run.key, run.riders])).toEqual([['cards:d-1', ['d-2']]]);
+    const stored = await storedFor(project);
+    expect(stored.items.map((item) => runs.findIndex((run) => run.id === item.run_id))).toEqual([
+      0, 0, 0,
+    ]);
+  });
+
+  test('starts a new batch once the waiting one is due, so a run that began carries no new card', async () => {
+    const project = await oneFeed({ batch });
+    const source = feeder([ok(page([finding('d-1')], 'p-1')), ok(page([finding('d-2')], 'p-2'))]);
+    await pollFeed(database(), options(source.feeder));
+    await sql`UPDATE runs SET ready_at = now() - interval '1 second' WHERE project_id = ${project}`.execute(
+      database(),
+    );
+    await due(project);
+    await pollFeed(database(), options(source.feeder));
+    expect((await batchesOf(project)).map((run) => [run.key, run.riders, run.waits])).toEqual([
+      ['cards:d-1', [], false],
+      ['cards:d-2', [], true],
+    ]);
   });
 });

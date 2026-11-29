@@ -128,7 +128,9 @@ describe('aikidoFeeder', () => {
     expect(first?.body).toContain(
       '- acme/web package-lock.json lodash at 4.17.20 fixed in 4.17.21 CVE-2026-12345',
     );
+    expect(first?.batch).toBe('dependencies');
     expect(second).toMatchObject({ upstreamId: '31', title: 'high sast: SQL injection' });
+    expect(second?.batch).toBeUndefined();
     expect(second?.body).toContain('- acme/api src/db.ts:42');
     expect(JSON.parse(result.value.next)).toEqual({ open: [24, 31] });
     expect(result.value.complete).toBe(true);

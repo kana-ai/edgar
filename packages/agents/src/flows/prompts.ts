@@ -18,13 +18,19 @@ export const voice =
   'Text people read (a title, a summary, a reason) speaks as Edgar in the first person: "I". Never call yourself an agent, a role or "the automated engineer". Keep it short and plain, readable by someone who does not write code, with no internal ids.';
 
 /**
- * Fences the card's title and body for a prompt.
+ * Fences the card's title and body for a prompt, and after it each other card of its batch, which the same change fixes.
  * @param state Any state with the card's run input.
- * @returns The fenced card.
+ * @returns The fenced cards.
  */
 export function card(state: Pick<z.infer<typeof Seen>, 'input'>): string {
-  const { item } = state.input;
-  return fence(untrusted(`${item.title}\n\n${item.body}`), 'the card');
+  const { item, riders } = state.input;
+  const own = fence(untrusted(`${item.title}\n\n${item.body}`), 'the card');
+  if (riders.length === 0) return own;
+  return [
+    own,
+    `The same change also fixes these ${riders.length} other cards of the same kind; plan, change and test the code for every one of them.`,
+    ...riders.map((rider) => fence(untrusted(`${rider.title}\n\n${rider.body}`), 'another card')),
+  ].join('\n\n');
 }
 
 /**
