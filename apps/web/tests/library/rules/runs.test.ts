@@ -79,7 +79,7 @@ describe('homeOf', () => {
           listItem({ runId: '00000000-0000-4000-8000-00000000000d', state: 'pending' }),
         ]),
       },
-      1250,
+      '$12.50 spent today',
     );
     expect(home.waiting.map((item) => item.key.at(-1))).toEqual(['a']);
     expect(home.running.map((item) => item.key.at(-1))).toEqual(['c']);
@@ -91,13 +91,13 @@ describe('homeOf', () => {
 
   test('a queue with more runs than its page counts every queued run', () => {
     const queued = page([listItem({ state: 'pending' })], '5', 12);
-    expect(homeOf({ waiting: page([]), running: page([]), queued }, 0).queued.note).toBe(
+    expect(homeOf({ waiting: page([]), running: page([]), queued }, '').queued.note).toBe(
       '12 queued',
     );
   });
 
   test('no runs gives every group empty', () => {
-    const home = homeOf({ waiting: page([]), running: page([]), queued: page([]) }, 0);
+    const home = homeOf({ waiting: page([]), running: page([]), queued: page([]) }, '');
     expect(home.waiting).toEqual([]);
     expect(home.running).toEqual([]);
     expect(home.queued).toEqual({ items: [], note: '' });

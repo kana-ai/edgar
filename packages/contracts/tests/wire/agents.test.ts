@@ -88,7 +88,7 @@ describe('usage wire types', () => {
     ]).toEqual([
       [true, true, true],
       [row],
-      { from: '2026-01-01', to: '2026-01-02', by: 'day', limit: 50 },
+      { from: '2026-01-01', to: '2026-01-02', zone: 'UTC', by: 'day', limit: 50 },
     ]);
   });
 });

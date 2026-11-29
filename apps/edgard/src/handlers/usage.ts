@@ -1,5 +1,6 @@
 import type { OutputOf } from '@edgar/contracts';
 import { ok } from '@edgar/core';
+import { sql } from 'kysely';
 import { read, type Database } from '@edgar/database';
 import type { Handler, ParsedOf } from '../http/pipeline';
 import { definitionsOf } from './agents';
@@ -162,15 +163,16 @@ export function usageOf(
 }
 
 /**
- * Reads the usage of visible projects in a window as cells of one UTC day, project, agent, runtime, run, step and model.
+ * Reads the usage of visible projects in a window as cells of one day in the window's zone, project, agent, runtime, run, step and model. The time range is a day wider on each side than the window, so the index on the record time still narrows it, and the zone's calendar day picks the cells. The zone is written into the query as a literal, so the day grouped by is the day selected; the route only accepts zones from the runtime's list.
  * @param database The typed database.
  * @param visible The visible projects, at least one.
- * @param window The first and last day, both counted.
+ * @param window The first and last day, both counted, and their zone.
  * @returns The cells, or the database failure.
  */
 async function cellsOf(database: Database, visible: Visible, window: ParsedOf<'usage'>) {
-  const from = new Date(`${window.from}T00:00:00Z`);
-  const until = new Date(Date.parse(`${window.to}T00:00:00Z`) + dayMilliseconds);
+  const from = new Date(Date.parse(`${window.from}T00:00:00Z`) - dayMilliseconds);
+  const until = new Date(Date.parse(`${window.to}T00:00:00Z`) + 2 * dayMilliseconds);
+  const day = sql<string>`(timezone(${sql.lit(window.zone)}, ${sql.ref('usage.recorded_at')}))::date::text`;
   return read(database, (reader) =>
     reader
       .selectFrom('usage')
@@ -182,8 +184,10 @@ async function cellsOf(database: Database, visible: Visible, window: ParsedOf<'u
       .where('usage.project_id', 'in', [...visible.keys()])
       .where('usage.recorded_at', '>=', from)
       .where('usage.recorded_at', '<', until)
+      .where(day, '>=', window.from)
+      .where(day, '<=', window.to)
       .select((select) => [
-        select.cast<string>(select.cast('usage.recorded_at', 'date'), 'text').as('day'),
+        day.as('day'),
         'usage.project_id',
         'agent.name as agent',
         'sessions.runtime',
@@ -194,8 +198,8 @@ async function cellsOf(database: Database, visible: Visible, window: ParsedOf<'u
         select.cast<number>(select.fn.sum('usage.input_tokens'), 'bigint').as('input'),
         select.cast<number>(select.fn.sum('usage.output_tokens'), 'bigint').as('output'),
       ])
-      .groupBy((group) => [
-        group.cast(group.cast('usage.recorded_at', 'date'), 'text'),
+      .groupBy([
+        day,
         'usage.project_id',
         'agent.name',
         'sessions.runtime',
@@ -208,7 +212,18 @@ async function cellsOf(database: Database, visible: Visible, window: ParsedOf<'u
 }
 
 /**
- * Builds the handler that reads one page of spend and tokens for a window of visible projects, grouped by day, project, agent, runtime, run, step or model.
+ * Keeps the one project asked for, when it is visible.
+ * @param visible The visible projects.
+ * @param project The project slug asked for, or undefined for every visible one.
+ * @returns The projects to read.
+ */
+function narrowed(visible: Visible, project: string | undefined): Visible {
+  if (project === undefined) return visible;
+  return new Map([...visible].filter(([, slug]) => slug === project));
+}
+
+/**
+ * Builds the handler that reads one page of spend and tokens for a window of visible projects, or the one asked for, grouped by day, project, agent, runtime, run, step or model.
  * shortcut: every cell of the window is read and grouped before the page is cut; group and page in SQL when a window holds more than a few thousand cells.
  * @param dependencies The database.
  * @returns The handler.
@@ -216,15 +231,15 @@ async function cellsOf(database: Database, visible: Visible, window: ParsedOf<'u
 export function createUsage(dependencies: { readonly database: Database }): Handler<'usage'> {
   const { database } = dependencies;
   return async (input, context) => {
-    const visible = await visibleProjects(database, context.scope);
-    if (!visible.ok) return visible;
-    if (visible.value.size === 0)
-      return ok({ rows: [], count: 0, totalCents: 0, nextCursor: null });
-    const cells = await cellsOf(database, visible.value, input);
+    const seen = await visibleProjects(database, context.scope);
+    if (!seen.ok) return seen;
+    const visible = narrowed(seen.value, input.project);
+    if (visible.size === 0) return ok({ rows: [], count: 0, totalCents: 0, nextCursor: null });
+    const cells = await cellsOf(database, visible, input);
     if (!cells.ok) return cells;
     const shaped = cells.value.map((cell) => ({
       day: cell.day,
-      project: visible.value.get(cell.project_id) ?? '',
+      project: visible.get(cell.project_id) ?? '',
       agent: cell.agent,
       runtime: cell.runtime,
       run: cell.run_id,
