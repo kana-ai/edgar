@@ -76,8 +76,8 @@ const States = z.object({
   }),
 });
 
-/** The state types of a card a person finished or dropped, which Edgar never moves. */
-const settled: ReadonlySet<string> = new Set(['completed', 'canceled']);
+/** The state types of a card a person finished, dropped or marked a duplicate, which Edgar never moves unless the state is one of its own earlier columns. */
+const settled: ReadonlySet<string> = new Set(['completed', 'canceled', 'duplicate']);
 
 const Named = z.object({
   nodes: z.array(z.object({ id: z.string().max(100), name: z.string().max(200) })).max(100),
@@ -189,9 +189,9 @@ async function update(
 }
 
 /**
- * Moves the card forward to the team's state with the desired name, after reading where it is: a card a person completed or canceled, already in that state, or in a state ahead of it stays where it is, and the write succeeds without a change.
+ * Moves the card forward to the team's state with the desired name, after reading where it is: a card a person completed, canceled or marked a duplicate, unless its state is one of the move's earlier columns, a card already in that state, or one in a state ahead of it stays where it is, and the write succeeds without a change.
  * @param context The key and the fetcher.
- * @param write The owed write; `desired` is the state name, or a JSON object of `state` and the `ahead` names.
+ * @param write The owed write; `desired` is the state name, or a JSON object of `state` and the `ahead` and `behind` names.
  * @param signal Cancels the call.
  * @returns The card id, or the failure; an unknown name is `error_linear_state_unknown`.
  */
@@ -210,10 +210,10 @@ async function setStatus(
   );
   if (!found.ok) return found;
   const { state: now, team } = found.value.issue;
-  const kept = [move.state, ...move.ahead].some(
-    (name) => name.toLowerCase() === now.name.toLowerCase(),
-  );
-  if (settled.has(now.type) || kept) return ok({ remoteId: write.target });
+  const named = (names: readonly string[]) =>
+    names.some((name) => name.toLowerCase() === now.name.toLowerCase());
+  const closed = settled.has(now.type) && !named(move.behind);
+  if (closed || named([move.state, ...move.ahead])) return ok({ remoteId: write.target });
   const state = team.states.nodes[0];
   if (state !== undefined) return update(context, write, { stateId: state.id }, signal);
   const missing = problem(errors, 'error_linear_state_unknown', {
