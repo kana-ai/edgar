@@ -18,6 +18,7 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 
 ### Fixed
 
+- A reply to a review on a pull request now goes to the pull request. When the card came from another tracker, such as Linear, the revise run sent its reply to that tracker, which refused it, so the reviewer never saw the answer.
 - The self-hosting guide now puts the agent pool users in an `edgar-agents` group and lets that group pass through the guard folder. Following the guide before, every tool call of a session failed with "the guard is unreachable". See [self-hosting](docs/operating/self-hosting.md).
 - Restarting a release that is already running, for example a redeploy of the same version, now sends a worker started notice again, after its worker stopped notice. Before, the started notice went out only the first time a release started, so a redeploy sent only stopped. Started and stopped notices now go out once per release in each 15 minutes. See [email](docs/guides/email.md#health-notices).
 - A Codex session whose model is at capacity, which Codex reports as "Selected model is at capacity. Please try a different model.", is now classified as `error_runtime_overloaded`, so the agent's fallback model is tried. Before, it failed the step as an unexpected error.
