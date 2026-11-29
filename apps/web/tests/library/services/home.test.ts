@@ -30,6 +30,8 @@ describe('loadHome', () => {
     });
     const home = await loadHome(client, {}, now, 'UTC');
     expect(asked.filter((path) => path.startsWith('/v1/runs')).toSorted()).toEqual([
+      '/v1/runs?phase=finished&finishedSince=2026-11-28T00%3A00%3A00.000Z&limit=20',
+      '/v1/runs?phase=finished&startedBy=me&finishedSince=2026-11-28T00%3A00%3A00.000Z&limit=20',
       '/v1/runs?phase=queued&limit=20',
       '/v1/runs?phase=queued&startedBy=me&limit=20',
       '/v1/runs?phase=running&limit=20',
@@ -85,6 +87,8 @@ describe('loadHome', () => {
     );
     const home = await loadHome(client, { project: 'web' }, now, 'UTC');
     expect(asked.filter((path) => path.startsWith('/v1/runs')).toSorted()).toEqual([
+      '/v1/runs?phase=finished&project=web&finishedSince=2026-11-28T00%3A00%3A00.000Z&limit=20',
+      '/v1/runs?phase=finished&startedBy=me&project=web&finishedSince=2026-11-28T00%3A00%3A00.000Z&limit=20',
       '/v1/runs?phase=queued&project=web&limit=20',
       '/v1/runs?phase=queued&startedBy=me&project=web&limit=20',
       '/v1/runs?phase=running&project=web&limit=20',

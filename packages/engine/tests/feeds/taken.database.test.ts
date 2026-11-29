@@ -1,0 +1,267 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import {
+  err,
+  feedPosition,
+  microUsd,
+  ok,
+  untrusted,
+  upstreamId,
+  type Assignee,
+  type Feeder,
+  type ProjectId,
+  type ProviderError,
+  type Result,
+  type UpstreamId,
+} from '@edgar/core';
+import { jsonb, transaction } from '@edgar/database';
+import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
+import { sql } from 'kysely';
+import { pollFeed, type PollOptions } from '../../src/feeds/poll';
+import { syncFeeds } from '../../src/feeds/sync';
+import { release, seedProject, testWorkflow } from '../seed';
+
+const fresh: { current?: FreshDatabase } = {};
+
+/**
+ * The test database, once beforeAll made it.
+ * @returns The fresh database.
+ */
+function database(): FreshDatabase['database'] {
+  if (fresh.current === undefined) throw new Error('beforeAll did not run');
+  return fresh.current.database;
+}
+
+beforeAll(async () => {
+  fresh.current = await freshDatabase();
+});
+
+afterAll(async () => {
+  await fresh.current?.drop();
+});
+
+const rateLimited: ProviderError = {
+  code: 'error_tracker_rate_limited',
+  kind: 'rate_limited',
+  message: 'The tracker asked to slow down.',
+  fix: 'Wait for the limit to reset.',
+  retry: 'temporary',
+  progress: 'refused',
+  provider: 'tracker',
+  operation: 'assignees',
+  vendorCode: 'RATELIMITED',
+  target: undefined,
+  cause: undefined,
+};
+
+/**
+ * A feeder whose first poll brings the given cards and whose assignees reader gives the next answer, repeating the last.
+ * @param ids The cards the first poll brings.
+ * @param answers The assignees answers in order.
+ * @returns The feeder and the ids each assignees call asked about.
+ */
+function feeder(
+  ids: readonly string[],
+  answers: readonly Result<ReadonlyMap<UpstreamId, Assignee>, ProviderError>[],
+): { readonly feeder: Feeder; readonly asked: (readonly string[])[] } {
+  const asked: (readonly string[])[] = [];
+  const items = ids.map((id) => ({
+    upstreamId: upstreamId.parse(id),
+    version: '2099-01-01T00:00:00.000Z',
+    author: { id: 'author-team', email: 'team@example.com' },
+    title: untrusted(`Card ${id}`),
+    body: untrusted('Please fix it.'),
+    labels: [],
+    url: `https://tracker.example.com/${id}`,
+    state: 'open' as const,
+  }));
+  return {
+    asked,
+    feeder: {
+      poll: async (position) =>
+        ok({
+          items: position === null ? items : [],
+          next: feedPosition.parse('p'),
+          complete: true,
+        }),
+      assignees: async (cards) => {
+        asked.push([...cards]);
+        const answer = answers[Math.min(asked.length - 1, answers.length - 1)];
+        if (answer === undefined) throw new Error('the fake feeder has no answer');
+        return answer;
+      },
+    },
+  };
+}
+
+/**
+ * The options of one tick over one fake feeder.
+ * @param source The feeder.
+ * @returns The options.
+ */
+function options(source: Feeder): PollOptions {
+  return {
+    feeders: new Map([['cards', { feeder: source, kind: 'cards' }]]),
+    workflows: [testWorkflow()],
+    access: { grants: [{ email: 'team@example.com', role: 'operator' }], bots: [] },
+    release,
+    budget: microUsd.parse(1_000_000),
+    deadlineSeconds: 3600,
+    timeoutSeconds: 5,
+    maxPages: 5,
+    signal: new AbortController().signal,
+  };
+}
+
+/**
+ * Creates one project with one feed, archiving the feeds of earlier tests, and polls it once so each card starts a run, then puts every run on a question asked in a thread.
+ * @param source The feeder.
+ * @returns The project.
+ */
+async function waitingOnPeople(source: Feeder): Promise<ProjectId> {
+  const project = await seedProject(database());
+  const feeders = [
+    { mount: 'cards', name: 'cards', poll_seconds: 60, workflow: 'test.flow', tracker: 'none' },
+  ];
+  await transaction(database(), async (open) =>
+    ok(await syncFeeds(open, [{ projectId: project, feeders }])),
+  );
+  await pollFeed(database(), options(source));
+  const runs = await runsOf(project);
+  for (const run of runs) {
+    await database()
+      .updateTable('runs')
+      .set({ status: 'waiting', waiting_on: 'person', wait_signal: 'answer' })
+      .where('id', '=', run.id)
+      .execute();
+    await database()
+      .insertInto('outbox')
+      .values({
+        subscriber: 'notifier',
+        run_id: run.id,
+        dedupe_key: `${run.id}:question`,
+        payload: jsonb({}),
+        max_attempts: 5,
+        status: 'delivered',
+        delivered_at: new Date(),
+        thread: 'C0123456789:1700000000.000100',
+      })
+      .execute();
+  }
+  await due(project);
+  return project;
+}
+
+/**
+ * Makes the project's feed due now.
+ * @param project The project.
+ * @returns Once it is due.
+ */
+async function due(project: ProjectId): Promise<void> {
+  await sql`UPDATE cursors SET due_at = now() - interval '1 second' FROM feeds WHERE feeds.id = cursors.feed_id AND feeds.project_id = ${project} AND feeds.archived_at IS NULL`.execute(
+    database(),
+  );
+}
+
+/**
+ * Reads a project's runs by card.
+ * @param project The project.
+ * @returns Each run's id, card and status.
+ */
+async function runsOf(project: ProjectId) {
+  return database()
+    .selectFrom('runs')
+    .select(['id', 'ticket', 'status'])
+    .where('project_id', '=', project)
+    .orderBy('ticket')
+    .execute();
+}
+
+/**
+ * Reads the taken updates queued for a project's runs.
+ * @param project The project.
+ * @returns Each update's dedupe key and payload.
+ */
+async function takenOf(project: ProjectId) {
+  return database()
+    .selectFrom('outbox')
+    .innerJoin('runs', 'runs.id', 'outbox.run_id')
+    .select(['outbox.dedupe_key', 'outbox.payload'])
+    .where('runs.project_id', '=', project)
+    .where('outbox.dedupe_key', 'like', '%:taken')
+    .execute();
+}
+
+const lead: Assignee = {
+  kind: 'person',
+  person: { name: 'Lead', email: 'lead@example.com' },
+};
+
+describe('pollFeed on cards a person took', () => {
+  test('tells the thread a person took the card and cancels its run, once, and leaves the cards still with EDGAR or with nobody alone', async () => {
+    const answers = new Map<UpstreamId, Assignee>([
+      [upstreamId.parse('c-1'), lead],
+      [upstreamId.parse('c-2'), { kind: 'edgar' }],
+      [upstreamId.parse('c-3'), { kind: 'nobody' }],
+    ]);
+    const source = feeder(['c-1', 'c-2', 'c-3'], [ok(answers)]);
+    const project = await waitingOnPeople(source.feeder);
+    const tally = await pollFeed(database(), options(source.feeder));
+    await due(project);
+    await pollFeed(database(), options(source.feeder));
+    const runs = await runsOf(project);
+    const taken = runs[0]?.id ?? '';
+    const journal = await database()
+      .selectFrom('step_events')
+      .select(['actor_kind', 'actor_id', 'data'])
+      .where('run_id', '=', taken)
+      .where('type', '=', 'run_cancelled')
+      .execute();
+    expect(tally).toEqual(
+      ok({ feed: 'cards', pages: 1, stored: 0, started: 0, outcome: 'caught_up' }),
+    );
+    expect(runs.map((run) => [run.ticket, run.status])).toEqual([
+      ['c-1', 'cancelled'],
+      ['c-2', 'waiting'],
+      ['c-3', 'waiting'],
+    ]);
+    expect(journal).toEqual([
+      {
+        actor_kind: 'feeder',
+        actor_id: 'cards',
+        data: { by: 'cards', reason: 'A person took the card.' },
+      },
+    ]);
+    expect(await takenOf(project)).toEqual([
+      {
+        dedupe_key: `${taken}:taken`,
+        payload: {
+          kind: 'question_update',
+          question: `${taken}:question`,
+          update: { kind: 'taken', by: { name: 'Lead', email: 'lead@example.com' } },
+        },
+      },
+    ]);
+    expect(source.asked.map((ids) => [...ids].sort())).toEqual([
+      ['c-1', 'c-2', 'c-3'],
+      ['c-2', 'c-3'],
+    ]);
+  });
+
+  test('leaves the run waiting and names the failure in the tally when the tracker cannot tell who has the card', async () => {
+    const source = feeder(['c-1'], [err(rateLimited)]);
+    const project = await waitingOnPeople(source.feeder);
+    const tally = await pollFeed(database(), options(source.feeder));
+    expect(tally).toEqual(
+      ok({
+        feed: 'cards',
+        pages: 1,
+        stored: 0,
+        started: 0,
+        outcome: 'caught_up',
+        takenCheck: 'error_tracker_rate_limited',
+      }),
+    );
+    expect((await runsOf(project)).map((run) => run.status)).toEqual(['waiting']);
+    expect(await takenOf(project)).toEqual([]);
+  });
+});
