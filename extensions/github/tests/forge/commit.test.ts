@@ -57,6 +57,47 @@ describe('commit', () => {
     });
   });
 
+  test.each([
+    ['its profile name', 'Octo Cat', 'Octo Cat'],
+    ['its login when it has no name', null, 'octocat'],
+  ])(
+    'ends a signed-off commit with the trailer of the account it commits as, under %s',
+    async (_case, name, shown) => {
+      const account = answer(200, { id: 583231, login: 'octocat', name });
+      const { context, sent } = contextWith([account, await fixture('forge/commit/created')]);
+      expect(await commit(context, { ...request, signOff: true }, signal)).toMatchObject({
+        ok: true,
+      });
+      expect(sent.map((call) => call.url)).toEqual([
+        'https://api.github.com/user',
+        'https://api.github.com/graphql',
+      ]);
+      expect(sent[1]?.body).toMatchObject({
+        variables: {
+          input: {
+            message: {
+              headline: 'Fix the greeting',
+              body: `Says hello to everyone.\n\nSigned-off-by: ${shown} <583231+octocat@users.noreply.github.com>`,
+            },
+          },
+        },
+      });
+    },
+  );
+
+  test('commits nothing when the account it would sign off as cannot be read', async () => {
+    const { context, sent } = contextWith([await fixture('errors/unauthenticated')]);
+    const result = await commit(context, { ...request, signOff: true }, signal);
+    expect(result).toMatchObject({ ok: false, error: { code: 'error_github_unauthenticated' } });
+    expect(sent.map((call) => call.url)).toEqual(['https://api.github.com/user']);
+  });
+
+  test('adds no trailer to a commit that asks for no sign-off', async () => {
+    const { context, sent } = contextWith([await fixture('forge/commit/created')]);
+    await commit(context, { ...request, signOff: false }, signal);
+    expect(JSON.stringify(sent[0]?.body)).not.toContain('Signed-off-by');
+  });
+
   test('maps a moved branch to a permanent conflict', async () => {
     const { context } = contextWith([await fixture('forge/commit/moved')]);
     const result = await commit(context, request, signal);

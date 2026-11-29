@@ -5,7 +5,7 @@ import {
   type RevisePorts,
   type ThreadPorts,
 } from '@edgar/agents';
-import type { Project } from '@edgar/configuration';
+import { repositoryForge, type Project } from '@edgar/configuration';
 import {
   err,
   ok,
@@ -167,30 +167,32 @@ export function parentOf(database: Database): RevisePorts['parent'] {
 }
 
 /**
- * Reads what the workflow needs of a project: its one forge, its first repository, its checks and the configuration a plan freezes.
+ * Reads what the workflow needs of a project: its first repository, the forge mount it names or the only one mounted, whether its commits are signed off, its checks and the configuration a plan freezes.
  * shortcut: a repository with no branch is taken as main; add the default branch to the project file when a target needs it.
  * @param project The project.
  * @param forges The mounted forges by mount id.
  * @returns The facts, or why the project cannot run a card.
  */
 function factsOf(project: Project, forges: readonly string[]): Result<ProjectFacts, CallFailure> {
-  const [mount] = forges;
-  if (mount === undefined || forges.length > 1)
-    return err(failure(problem(errors, 'error_forge_unresolved', { count: forges.length })));
   const [first] = project.file.repositories;
   if (first === undefined)
     return err(failure(problem(errors, 'error_repository_unnamed', { url: '' })));
+  const mount = repositoryForge(project.file.project.name, first, forges);
+  if (!mount.ok) return err(failure(mount.error));
+  if (mount.value === undefined)
+    return err(failure(problem(errors, 'error_forge_unresolved', { count: 0 })));
   const repository = PullWatch.shape.repository.safeParse(repositoryNameOf(first.url));
   if (!repository.success)
     return err(failure(problem(errors, 'error_repository_unnamed', { url: first.url })));
   const checks = project.file.checks.map(({ name, run }) => ({ name, run }));
   const releases = project.file.releases;
   return ok({
-    mount,
+    mount: mount.value,
     repository: repository.data,
     defaultBranch: first.branch ?? 'main',
     checks,
     ci: first.ci ? 'expected' : 'none',
+    signOff: first.sign_off,
     configuration: { repository: { url: first.url, branch: first.branch ?? null }, checks },
     ...(releases === undefined
       ? {}

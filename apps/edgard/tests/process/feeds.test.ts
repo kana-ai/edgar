@@ -382,6 +382,20 @@ describe('the forges of a worker', () => {
     if (!sources.ok) throw new Error('the sources did not build');
     expect([...sources.value.forges.keys()]).toEqual(['code']);
   });
+
+  test('refuses two forges when a repository names neither, and takes the one it names', () => {
+    const two = [...mounts, forgeOnly({}, { id: 'code' }), forgeOnly({}, { id: 'public' })];
+    expect(sourcesOf(two, context, [projectWith([])])).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_repository_forge_unnamed' }],
+    });
+    const file = ProjectFile.parse({
+      project: { name: 'qa' },
+      repositories: [{ url: 'https://example.com/qa', forge: 'public' }],
+    });
+    const named = { folder: '/w/projects/qa', file };
+    expect(sourcesOf(two, context, [named]).ok).toBe(true);
+  });
 });
 
 const notifier: Notifier = {

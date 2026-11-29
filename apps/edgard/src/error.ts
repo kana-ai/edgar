@@ -175,8 +175,8 @@ export const errors = {
   },
   error_forge_unresolved: {
     kind: 'invalid',
-    description: '#{count} forges are mounted; a card run needs exactly one.',
-    fix: 'Mount one forge extension, such as github, in edgar.config.ts.',
+    description: 'A card run needs one forge for its repository, and #{count} can serve it.',
+    fix: 'Mount a forge extension, such as github, in edgar.config.ts; when you mount two, name one as forge in each [[repositories]] entry.',
   },
   error_repository_unnamed: {
     kind: 'invalid',

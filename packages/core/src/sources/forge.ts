@@ -10,13 +10,14 @@ export interface CommitFile {
   readonly contents: Uint8Array | null;
 }
 
-/** A commit Edgar asks the forge to make on a branch, refused when the branch moved since `expectedHead`. */
+/** A commit Edgar asks the forge to make on a branch, refused when the branch moved since `expectedHead`; with `signOff`, the forge ends the message with a Signed-off-by trailer of the account it commits as. */
 export interface CommitRequest {
   readonly repository: RepositoryName;
   readonly branch: string;
   readonly expectedHead: string;
   readonly message: string;
   readonly files: readonly CommitFile[];
+  readonly signOff?: boolean;
 }
 
 /** A pull request as the forge reports it; `mergeCommit` is the commit a merge put on the base branch, set only once the forge says it was merged. */
