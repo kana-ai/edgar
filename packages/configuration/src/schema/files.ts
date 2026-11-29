@@ -264,6 +264,8 @@ export const ProjectFile = z.strictObject({
         url: z.url({ protocol: /^https$/, error: 'use an https URL' }),
         branch: z.string().min(1).optional(),
         ci: z.boolean().default(true),
+        forge: MountId.optional(),
+        sign_off: z.boolean().default(false),
       }),
     )
     .min(1, 'a project needs at least one repository'),

@@ -472,6 +472,26 @@ describe('ci on a repository', () => {
   });
 });
 
+describe('the forge and sign-off of a repository', () => {
+  test('names no forge and signs off nothing unless the repository says so', () => {
+    const text = `${project}[[repositories]]\nurl = "https://example.com/qb"\nforge = "github-public"\nsign_off = true\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({
+      ok: true,
+      value: {
+        repositories: [
+          { url: 'https://example.com/qa', sign_off: false },
+          { url: 'https://example.com/qb', forge: 'github-public', sign_off: true },
+        ],
+      },
+    });
+  });
+
+  test('refuses a forge that is not a mount id', () => {
+    const text = `${project}[[repositories]]\nurl = "https://example.com/qb"\nforge = "Not A Mount"\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile).ok).toBe(false);
+  });
+});
+
 describe('[[investigate]] in a project file', () => {
   const path = 'projects/qa/edgar.toml';
 

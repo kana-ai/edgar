@@ -87,6 +87,18 @@ export const errors = {
     description: '#{mount}: #{reason}.',
     fix: 'Set it in the workspace .env.',
   },
+  error_repository_forge_unknown: {
+    kind: 'invalid',
+    description:
+      'Project #{project} names forge "#{forge}" for #{url}, but no mounted extension with that id is a forge.',
+    fix: 'Set forge to the id of a forge mount in edgar.config.ts, such as github, or remove it when only one forge is mounted.',
+  },
+  error_repository_forge_unnamed: {
+    kind: 'invalid',
+    description:
+      'Project #{project} names no forge for #{url}, and #{count} forges are mounted: #{forges}.',
+    fix: 'Add forge = "<mount id>" to that [[repositories]] entry in projects/#{project}/edgar.toml.',
+  },
   error_routing_project_unknown: {
     kind: 'invalid',
     description:
