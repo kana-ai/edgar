@@ -19,6 +19,7 @@ import { basename, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { errors } from '../error';
 import { failure } from './records';
+import type { Prepare } from './setup';
 
 /** What a run's checkout is made and read with: the slot service, git, the run's repository and project, and the runs folder. */
 export interface CheckoutContext {
@@ -33,8 +34,8 @@ export interface CheckoutContext {
     >
   >;
   readonly runsRoot: string;
-  /** Readies a new slot of a project before any session runs in it: its toolchains, then its setup steps; the signal stops it. */
-  readonly prepare?: (slot: string, project: string, signal: AbortSignal) => Promise<void>;
+  /** Readies a new slot of a project before any session runs in it: its toolchains, then its setup steps; it resolves whether the setup finished, which only the base proof acts on, since a run's own checkout goes on and its checks say what is missing. */
+  readonly prepare?: Prepare;
 }
 
 /** One line of a file's diff: its kind, its line number (the old one for a removed line), and its text. */
@@ -203,7 +204,7 @@ function gitFailure(found: Problem): Problem & CallFailure {
 }
 
 /**
- * Builds the port that makes the run's checkout at a full commit id, from the mirror of the run's repository; idempotent per run.
+ * Builds the port that makes the run's checkout at a full commit id, from the mirror of the run's repository; idempotent per run. A checkout whose setup did not finish is kept: the setup logged why, and the checks that need it fail and say so.
  * @param context The slot service and the run's repository.
  * @returns The port.
  */

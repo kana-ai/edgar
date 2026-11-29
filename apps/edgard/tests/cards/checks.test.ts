@@ -294,8 +294,9 @@ describe('the base proof port', () => {
       ...made.context,
       checkout: {
         ...made.context.checkout,
-        prepare: async (path: string, project: string): Promise<void> => {
+        prepare: async (path: string, project: string): Promise<boolean> => {
           prepared.push(`${path} ${project}`);
+          return true;
         },
       },
     };
@@ -315,6 +316,21 @@ describe('the base proof port', () => {
       "test('fix', () => {});\n",
     );
     expect(await Bun.file(join(copy, 'src', 'fix.ts')).exists()).toBe(false);
+  });
+
+  test('runs no test on a copy whose setup did not finish, so a broken copy never proves a fix, and still removes it', async () => {
+    const made = contextWith({ run: async () => 1 });
+    const { asked } = made;
+    const context = {
+      ...made.context,
+      checkout: { ...made.context.checkout, prepare: async (): Promise<boolean> => false },
+    };
+    expect(await onBaseOf(context)(slot, { name: 'fix', run: 'bun test' }, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_base_setup_failed' },
+    });
+    expect(asked.log.some((line) => line.startsWith('run '))).toBe(false);
+    expect(asked.log.at(-1)?.startsWith('remove ')).toBe(true);
   });
 
   test('refuses a slot that is not a run checkout', async () => {
