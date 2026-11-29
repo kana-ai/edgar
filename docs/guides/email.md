@@ -59,14 +59,14 @@ Some states nobody notices by watching a queue. With `health` in `on`, EDGAR mai
 email({ to: ['oncall@example.com'], on: ['health'] });
 ```
 
-| State       | Subject                    | When                                                                                                                           |
-| ----------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `started`   | `EDGAR: Worker started`    | A worker of a new release started its engine. Once per release, however many workers start, so a restart loop sends one mail.  |
-| `stopped`   | `EDGAR: Worker stopped`    | A worker of a release is stopping on purpose, as for a deploy or a restart. Once per release.                                  |
-| `unhealthy` | `EDGAR: Feed unhealthy`    | A feed failed three polls in a row. The mail names the feed, its project and the last failure's code.                          |
-| `paused`    | `EDGAR: Feed paused`       | A feed was paused. Nothing pauses a feed yet, so this mail is not sent today.                                                  |
-| `budget`    | `EDGAR: Run out of budget` | A run spent its whole budget and stopped. At most one mail an hour per mount; the others in that hour are dropped.             |
-| `daily`     | `EDGAR: Daily summary`     | Once a day from 08:00 UTC: how many runs started in the last 24 hours, and how many succeeded, failed, were cancelled or wait. |
+| State       | Subject                    | When                                                                                                                                                                                              |
+| ----------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `started`   | `EDGAR: Worker started`    | A worker of a new release started its engine. Once per release, however many workers start, so a restart loop sends one mail.                                                                     |
+| `stopped`   | `EDGAR: Worker stopped`    | A worker of a release is stopping on purpose, as for a deploy or a restart. Once per release.                                                                                                     |
+| `unhealthy` | `EDGAR: Unhealthy`         | A feed failed three polls in a row, or a worker stopped hearing Slack. The mail names the feed, its project and the last failure's code, or the worker's release and the code Slack stopped with. |
+| `paused`    | `EDGAR: Feed paused`       | A feed was paused. Nothing pauses a feed yet, so this mail is not sent today.                                                                                                                     |
+| `budget`    | `EDGAR: Run out of budget` | A run spent its whole budget and stopped. At most one mail an hour per mount; the others in that hour are dropped.                                                                                |
+| `daily`     | `EDGAR: Daily summary`     | Once a day from 08:00 UTC: how many runs started in the last 24 hours, and how many succeeded, failed, were cancelled or wait.                                                                    |
 
 Each mail says what happened in plain sentences, with a link to the run's page when it is about a run. It never carries a failure's message or a secret.
 

@@ -77,7 +77,7 @@ import {
   type Sources,
 } from './feeds';
 import type { Logger } from './logger';
-import { openSocket, startReplies } from './replies';
+import { openSocket, repliesWarning, startReplies, type ReplyState } from './replies';
 import { gitOptions, startSessions, type RunningSessions } from './sessions';
 import { sweepBounds, sweepLoop, sweepSlots } from './sweep';
 
@@ -275,6 +275,15 @@ async function announce(
 }
 
 /**
+ * Says that a worker is stopping on purpose.
+ * @param release The release.
+ * @returns The sentence of the stopped notice.
+ */
+function stopText(release: string): string {
+  return `A worker of EDGAR ${release} is stopping, as it does for a deploy or a restart.`;
+}
+
+/**
  * Says how many worker processes a release runs on.
  * @param release The release.
  * @param processes The worker processes of the deployment.
@@ -387,15 +396,19 @@ function silencingOf(sources: Sources): ReadonlyMap<string, Feeder> {
 }
 
 /**
- * Reports the engine's health from the passes that have not succeeded lately.
+ * Reports the engine's health from the passes that have not succeeded lately, and warns, never fails, while its Slack listener is stopped, so an outage of Slack never fails a deploy's health check.
  * @param engine The running engine.
+ * @param replies The Slack listener's state.
  * @returns The engine check.
  */
-function engineCheck(engine: Pick<Engine, 'lagging'>): Check {
+function engineCheck(engine: Pick<Engine, 'lagging'>, replies: ReplyState): Check {
   const lagging = engine.lagging();
-  return lagging.length === 0
+  if (lagging.length > 0)
+    return { name: 'engine', status: 'fail', detail: `lagging: ${lagging.join(', ')}` };
+  const warning = repliesWarning(replies);
+  return warning === undefined
     ? { name: 'engine', status: 'pass', detail: 'every pass succeeded lately' }
-    : { name: 'engine', status: 'fail', detail: `lagging: ${lagging.join(', ')}` };
+    : { name: 'engine', status: 'warn', detail: warning };
 }
 
 /** What the engine of a worker runs on: its database, URL, release, slots, sources, `[access]`, agent port, workflows, triage cap and the routing of each shared feeder mount. */
@@ -455,19 +468,19 @@ async function run(
   const watching = watchLoop('pull', () => watchPulls(database, watch), signal, logger);
   const deploys = { ...watch, releases: sources.releases, now: () => new Date(), held };
   const deploying = watchLoop('deploy', () => watchDeploys(database, deploys), signal, logger);
-  const hearing = startReplies(sources, { database, release, access, logger }, signal);
+  const slack = startReplies(sources, { database, release, access, logger }, signal);
   const sweeping = sweepOf(root, database, context, signal);
   const heartbeat = setInterval(() => {
     beat(database, engine.value, logger).then(undefined, context.fatal);
   }, heartbeatMilliseconds);
+  const loops = [polling, watching, deploying, slack.heard, sweeping];
   return ok({
-    check: () => engineCheck(engine.value),
+    check: () => engineCheck(engine.value, slack.state),
     stop: async () => {
       clearInterval(heartbeat);
-      const stopping = `A worker of EDGAR ${release} is stopping, as it does for a deploy or a restart.`;
-      await announce(database, { state: 'stopped', release, summary: stopping }, logger);
+      await announce(database, { state: 'stopped', release, summary: stopText(release) }, logger);
       controller.abort();
-      await Promise.all([engine.value.stopped, polling, watching, deploying, hearing, sweeping]);
+      await Promise.all([engine.value.stopped, ...loops]);
     },
   });
 }

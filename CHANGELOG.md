@@ -14,6 +14,7 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 
 ### Fixed
 
+- A worker whose Slack listener stopped, for example because Slack refused the app token, now listens again on its own, waiting 5 seconds and then twice as long after each stop in a row, up to 10 minutes. Each outage sends one `unhealthy` health notice, and the worker's health check warns while it lasts, without failing a deploy. Before, the worker stopped hearing Slack for good with only a log line, so answers and asks in Slack went unheard until a restart. The `unhealthy` mail's subject is now `EDGAR: Unhealthy`, as it covers more than a feed. See [Slack](docs/guides/slack.md#what-it-does).
 - A change to a project's configuration while a run is in flight, such as a check removed from the pack, no longer ends that run with `error_plan_drifted`. The run keeps working to the configuration its plan froze, as earlier versions did. Only a change that adds a protected path or an approval still stops it, before anything is pushed.
 
 - A notice queued during an update, such as a health notice, is no longer lost when a worker still on the older release picks it up first. A notice of a kind or shape that release does not know is now tried again later, with the usual backoff, so a worker on the newer release posts it; it is given up only once its attempts run out, like any other notice that keeps failing. Before, the older worker gave it up at once. See [error codes](docs/reference/errors.md#edgarengine).

@@ -146,7 +146,7 @@ describe('mailOf', () => {
   test.each([
     ['started', 'EDGAR: Worker started'],
     ['stopped', 'EDGAR: Worker stopped'],
-    ['unhealthy', 'EDGAR: Feed unhealthy'],
+    ['unhealthy', 'EDGAR: Unhealthy'],
     ['paused', 'EDGAR: Feed paused'],
     ['daily', 'EDGAR: Daily summary'],
   ] as const)('names the %s health state in its subject', (state, subject) => {

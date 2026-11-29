@@ -17,7 +17,15 @@ import { describe, expect, test } from 'bun:test';
 import { errors } from '../../src/error';
 import type { Handler } from '../../src/http/pipeline';
 import { createLogger } from '../../src/process/logger';
-import { hearReplies, mayAsk, openSocket, replyHandler } from '../../src/process/replies';
+import {
+  hearReplies,
+  mayAsk,
+  openSocket,
+  repliesWarning,
+  replyHandler,
+  type ReplyCare,
+  type ReplyState,
+} from '../../src/process/replies';
 
 const member = memberId.parse('019ac8a0-0000-7000-8000-00000000000a');
 
@@ -243,19 +251,47 @@ describe('mayAsk', () => {
   });
 });
 
+/**
+ * Builds what the listener is cared for with: its log lines, its state, the outages it reported and the pauses it took; a pause aborts the signal once the listener has paused the given number of times.
+ * @param controller Stops the listener.
+ * @param pauses After how many pauses the listener is stopped.
+ * @returns The care and what it recorded.
+ */
+function care(controller: AbortController, pauses: number) {
+  const lines: string[] = [];
+  const unwell: (string | undefined)[] = [];
+  const waited: number[] = [];
+  const state: ReplyState = { stopped: false, code: undefined };
+  const cared: ReplyCare = {
+    logger: createLogger((line) => {
+      lines.push(line);
+    }),
+    state,
+    unwell: async (code) => {
+      unwell.push(code);
+    },
+    pause: async (milliseconds) => {
+      waited.push(milliseconds);
+      if (waited.length >= pauses) controller.abort();
+    },
+  };
+  return { cared, lines, unwell, waited, state };
+}
+
 describe('hearReplies', () => {
   test('does nothing without a channel', async () => {
-    const lines: string[] = [];
-    const logger = createLogger((line) => {
-      lines.push(line);
-    });
-    await hearReplies(undefined, async () => 'refused', new AbortController().signal, logger);
+    const controller = new AbortController();
+    const { cared, lines, state } = care(controller, 1);
+    await hearReplies(undefined, async () => 'refused', controller.signal, cared);
     expect(lines).toEqual([]);
+    expect(state.stopped).toBe(false);
   });
 
   test('listens until the signal aborts, handing each event to the handler', async () => {
     const controller = new AbortController();
     const seen: string[] = [];
+    const stopped: boolean[] = [];
+    const { cared, unwell, waited } = care(controller, 1);
     const channel: Channel = {
       listen: async (handler, signal) => {
         const ended = new Promise<Result<void, ProviderError>>((resolve) => {
@@ -263,50 +299,72 @@ describe('hearReplies', () => {
             resolve(ok(undefined));
           });
         });
+        stopped.push(cared.state.stopped);
         seen.push(await handler(answer(actor('ana@example.com'))));
         return ended;
       },
       reply: async () => ok(undefined),
     };
-    const hearing = hearReplies(
-      channel,
-      async () => 'accepted',
-      controller.signal,
-      createLogger(() => undefined),
-    );
+    const hearing = hearReplies(channel, async () => 'accepted', controller.signal, cared);
     controller.abort();
     await hearing;
-    expect(seen).toEqual(['accepted']);
+    expect([seen, stopped, unwell, waited]).toEqual([['accepted'], [false], [], []]);
   });
 
-  test('logs a listen that ends early with a failure once, by its code, and a rejected one without', async () => {
-    const lines: string[] = [];
-    const logger = createLogger((line) => {
-      lines.push(line);
-    });
-    const signal = new AbortController().signal;
-    const reply = async () => ok(undefined);
-    await hearReplies(
-      { listen: async () => err(stopped), reply },
-      async () => 'refused',
-      signal,
-      logger,
-    );
-    await hearReplies(
-      {
-        listen: async () => {
-          throw new Error('xapp-secret');
-        },
-        reply,
+  test('listens again after a stop, waiting longer each time, and reports the outage once', async () => {
+    const controller = new AbortController();
+    const { cared, lines, unwell, waited, state } = care(controller, 3);
+    let listens = 0;
+    const channel: Channel = {
+      listen: async () => {
+        listens += 1;
+        return err(stopped);
       },
-      async () => 'refused',
-      signal,
-      logger,
-    );
+      reply: async () => ok(undefined),
+    };
+    await hearReplies(channel, async () => 'refused', controller.signal, cared);
+    expect(listens).toBe(3);
+    expect(waited).toEqual([5000, 10_000, 20_000]);
+    expect(unwell).toEqual(['error_question_closed']);
+    expect(state).toEqual({ stopped: true, code: 'error_question_closed' });
     const stops = lines.filter((line) => line.includes('slack replies stopped'));
-    expect(stops).toHaveLength(2);
+    expect(stops).toHaveLength(3);
     expect(stops[0]).toContain('error_question_closed');
+  });
+
+  test('listens again after a listen that throws, never logging what it threw', async () => {
+    const controller = new AbortController();
+    const { cared, lines, unwell } = care(controller, 2);
+    const channel: Channel = {
+      listen: async () => {
+        throw new Error('xapp-secret');
+      },
+      reply: async () => ok(undefined),
+    };
+    await hearReplies(channel, async () => 'refused', controller.signal, cared);
+    expect(unwell).toEqual([undefined]);
+    expect(lines.filter((line) => line.includes('slack replies stopped'))).toHaveLength(2);
     expect(lines.join('\n')).not.toContain('xapp-secret');
+  });
+
+  test('waits at most ten minutes between listens', async () => {
+    const controller = new AbortController();
+    const { cared, waited } = care(controller, 12);
+    const channel: Channel = {
+      listen: async () => err(stopped),
+      reply: async () => ok(undefined),
+    };
+    await hearReplies(channel, async () => 'refused', controller.signal, cared);
+    expect(waited.at(-1)).toBe(600_000);
+  });
+});
+
+describe('repliesWarning', () => {
+  test('says nothing while listening or with no channel, and names the code while stopped', () => {
+    expect(repliesWarning({ stopped: false, code: undefined })).toBeUndefined();
+    expect(repliesWarning({ stopped: true, code: 'error_slack_auth' })).toEqual(
+      'Slack replies stopped (error_slack_auth); listening again on its own',
+    );
   });
 });
 
