@@ -1,4 +1,5 @@
 import {
+  cardRequestOf,
   err,
   ok,
   operationId,
@@ -6,6 +7,7 @@ import {
   upstreamId,
   type CallFailure,
   type OwedWrite as TrackerWrite,
+  type Result,
   type Slot,
   type Tracker,
 } from '@edgar/core';
@@ -24,7 +26,7 @@ const noTracker = 'none';
  */
 function unwritable(write: OwedWrite): CallFailure {
   const names = { slot: write.slot, target: write.target };
-  if (!isSlot(write.slot))
+  if (write.slot !== 'file' && !isSlot(write.slot))
     return {
       ...problem(errors, 'error_owed_slot_unknown', names),
       retry: 'temporary',
@@ -85,6 +87,25 @@ function trackerWrite(write: OwedWrite): TrackerWrite | undefined {
 }
 
 /**
+ * Files the card a `file` row owes, keyed by the row's operation id, so a resend finds the card the first send filed.
+ * @param tracker The row's tracker.
+ * @param write The claimed owed write; `desired` is the card as JSON.
+ * @param signal Cancels the call.
+ * @returns Nothing once the card is filed, or the failure; a tracker that files no cards, or a value that is no card, is error_owed_unwritable.
+ */
+async function fileCard(
+  tracker: Tracker,
+  write: OwedWrite,
+  signal: AbortSignal,
+): Promise<Result<void, CallFailure>> {
+  const key = operationId(write.id, write.version);
+  const card = typeof write.desired === 'string' ? cardRequestOf(write.desired, key) : undefined;
+  if (card === undefined || tracker.file === undefined) return err(unwritable(write));
+  const filed = await tracker.file(card, signal);
+  return filed.ok ? ok(undefined) : err(filed.error);
+}
+
+/**
  * The mounts feeds write back to, built in this one place from their settings.
  * @param settings The settings of the feeds.
  * @returns Each tracker mount once, leaving out "none".
@@ -94,7 +115,7 @@ export function trackerMounts(settings: readonly FeedSettings[]): ReadonlySet<st
 }
 
 /**
- * Adapts trackers to the owed-write target, so write-back goes through the one drain: each card is the row's target, a possibly sent row is read back before any resend, and a resend keeps its operation id.
+ * Adapts trackers to the owed-write target, so write-back goes through the one drain: each card is the row's target, a possibly sent row is read back before any resend, and a resend keeps its operation id. A `file` row files a new card, which its key finds again, so its read-back is always absent and a resend files nothing twice.
  * @param built The trackers by mount id; a team tracker's caller passes it only the writes Edgar may make there; a "none" mount is left out.
  * @returns The owed-write target.
  */
@@ -104,12 +125,14 @@ export function trackerTarget(built: ReadonlyMap<string, Tracker>): OwedTarget {
     find: async (write, signal) => {
       const tracker = trackers.get(write.extension);
       if (tracker === undefined) return err(unroutableWrite(write));
+      if (write.slot === 'file') return ok('absent');
       const operation = trackerWrite(write);
       return operation === undefined ? err(unwritable(write)) : tracker.find(operation, signal);
     },
     write: async (write, signal) => {
       const tracker = trackers.get(write.extension);
       if (tracker === undefined) return err(unroutableWrite(write));
+      if (write.slot === 'file') return fileCard(tracker, write, signal);
       const operation = trackerWrite(write);
       if (operation === undefined) return err(unwritable(write));
       const written = await tracker.write(operation, signal);
