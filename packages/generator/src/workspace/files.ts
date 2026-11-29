@@ -129,7 +129,7 @@ function tableOf(header: string, entry: Readonly<Record<string, TomlValue | unde
 }
 
 /**
- * Writes a project's `edgar.toml`, with its log investigations, releases, stage timeouts and added approvals when the preset sets them.
+ * Writes a project's `edgar.toml`, with its log investigations, releases, stage timeouts, added approvals and slot environment when the preset sets them.
  * @param project The project.
  * @returns The file's text.
  */
@@ -160,6 +160,10 @@ function projectToml(project: PresetProject): string {
     project.approvals === undefined
       ? []
       : ['', ...sectionOf('approvals', project.approvals).slice(0, -1)];
+  const slotEnvironment =
+    project.slot_environment === undefined
+      ? []
+      : ['', ...sectionOf('slot_environment', project.slot_environment).slice(0, -1)];
   const aliases = project.routing?.aliases ?? [];
   return [
     '[project]',
@@ -175,6 +179,7 @@ function projectToml(project: PresetProject): string {
     ...releases,
     ...stages,
     ...approvals,
+    ...slotEnvironment,
     ...(aliases.length === 0 ? [] : ['', '[routing]', `aliases = ${valueOf(aliases)}`]),
     '',
   ].join('\n');

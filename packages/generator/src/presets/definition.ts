@@ -10,7 +10,7 @@ export interface PresetRepository {
   readonly sign_off?: boolean;
 }
 
-/** A project `edgar init` writes, with the protected paths, analysis checkout, bug labels, feeders, setup steps, checks, routing aliases, log investigations, releases, stage timeouts and added approvals its edgar.toml carries; none unless set. */
+/** A project `edgar init` writes, with the protected paths, analysis checkout, bug labels, feeders, setup steps, checks, routing aliases, log investigations, releases, stage timeouts, added approvals and slot environment its edgar.toml carries; none unless set. */
 export interface PresetProject {
   readonly name: string;
   readonly protected?: readonly string[];
@@ -25,6 +25,7 @@ export interface PresetProject {
   readonly releases?: NonNullable<ProjectFile['releases']>;
   readonly stages?: ProjectFile['stages'];
   readonly approvals?: ProjectFile['approvals'];
+  readonly slot_environment?: NonNullable<ProjectFile['slot_environment']>;
 }
 
 /** An extension `edgar init` mounts: its mount id, the import and call written into edgar.config.ts, and the variables it reads after its map; a workspace's own extension lists only the variables its map renames. */

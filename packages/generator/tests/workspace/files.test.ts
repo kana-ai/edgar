@@ -305,6 +305,7 @@ const routedPreset = parsePresetFile(
     '[projects.routing]\naliases = ["public-api", "gateway"]',
     '[projects.stages.implement]\ntimeout_minutes = 90',
     '[projects.approvals]\nadd = ["open_pr"]',
+    '[projects.slot_environment]\nmount = "github"',
     '[[projects]]\nname = "web"\nrepositories = ["https://github.com/example/web"]',
     'feeders = [{ mount = "linear", workflow = "card.to-pr" }]\n',
   ].join('\n'),
@@ -347,6 +348,7 @@ describe('a preset with access, workers, limits, routing and checks', () => {
               routing: { aliases: ['public-api', 'gateway'] },
               stages: { implement: { timeout_minutes: 90 } },
               approvals: { add: ['open_pr'] },
+              slot_environment: { mount: 'github' },
             },
           },
           {

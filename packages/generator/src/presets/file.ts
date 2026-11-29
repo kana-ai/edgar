@@ -165,6 +165,7 @@ const PresetFile = z
           releases: ProjectFile.shape.releases,
           stages: ProjectFile.shape.stages,
           approvals: ProjectFile.shape.approvals,
+          slot_environment: ProjectFile.shape.slot_environment,
         }),
       )
       .default([]),
@@ -280,6 +281,7 @@ function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] 
       releases,
       stages,
       approvals,
+      slot_environment,
     }) => ({
       name,
       ...(globs.length === 0 ? {} : { protected: globs }),
@@ -301,6 +303,7 @@ function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] 
       ...(releases === undefined ? {} : { releases }),
       ...(Object.keys(stages).length === 0 ? {} : { stages }),
       ...(approvals.add.length === 0 ? {} : { approvals }),
+      ...(slot_environment === undefined ? {} : { slot_environment }),
     }),
   );
 }
