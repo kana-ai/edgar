@@ -1111,7 +1111,7 @@ describe('review loop', () => {
       'status',
     ]);
     expect(state.log).not.toContain('forge:branch');
-    const question = `My last fix brought the code back to an earlier version, and one review finding is still open. Should I try one more round, ship it as it is, or stop? ${answerWhere}`;
+    const question = `My last fix brought the code back to an earlier version, and one review finding is still open. Should I try one more round, ship it as it is, or stop? I recommend: Stop. ${answerWhere}`;
     expect(state.asked).toEqual([
       {
         waitStep: 'park',
@@ -1254,7 +1254,7 @@ describe('review loop', () => {
     expect(state.log).not.toContain('agent:bounce');
     expect(state.log).not.toContain('agent:vet');
     expect(state.asked.map((entry) => entry.prompt)).toEqual([
-      `I couldn't review my change, so nobody has checked it yet. The read-only shell failed to start. Another round would review it again. Should I try one more round, ship it as it is, or stop? ${answerWhere}`,
+      `I couldn't review my change, so nobody has checked it yet. The read-only shell failed to start. Another round would review it again. Should I try one more round, ship it as it is, or stop? I recommend: One more round. ${answerWhere}`,
     ]);
   });
 
@@ -1469,7 +1469,7 @@ describe('implementer retry', () => {
       `comment:question:${run}:blocked:1`,
       'status',
     ]);
-    const question = `My change failed the same way twice in a row. These checks did not pass: unit (failed). Should I try one more round, or stop?\n\n${answerWhere}`;
+    const question = `My change failed the same way twice in a row. These checks did not pass: unit (failed). Should I try one more round, or stop?\n\nI recommend: Stop. ${answerWhere}`;
     expect(state.asked).toEqual([
       {
         waitStep: 'blocked',
@@ -1549,7 +1549,7 @@ describe('a failed check keeps its output', () => {
       outputs: [{ check: 'unit', tail: 'FAIL tests/button.test.ts\nExpected 1 request, got 2' }],
     });
     expect(state.asked[0]?.prompt).toBe(
-      `My change failed the same way twice in a row. These checks did not pass: unit (failed). Should I try one more round, or stop?\n\nThe last lines of unit:\n\`\`\`\nFAIL tests/button.test.ts\nExpected 1 request, got 2\n\`\`\`\n\n${answerWhere}`,
+      `My change failed the same way twice in a row. These checks did not pass: unit (failed). Should I try one more round, or stop?\n\nThe last lines of unit:\n\`\`\`\nFAIL tests/button.test.ts\nExpected 1 request, got 2\n\`\`\`\n\nI recommend: Stop. ${answerWhere}`,
     );
   });
 
@@ -1563,7 +1563,9 @@ describe('a failed check keeps its output', () => {
     await drive(flow(state), state, team);
     const prompt = state.asked[0]?.prompt ?? '';
     expect(prompt.length).toBeLessThanOrEqual(2000);
-    expect(prompt.endsWith(`${lines.at(-1) ?? ''}\n\`\`\`\n\n${answerWhere}`)).toBe(true);
+    expect(
+      prompt.endsWith(`${lines.at(-1) ?? ''}\n\`\`\`\n\nI recommend: Stop. ${answerWhere}`),
+    ).toBe(true);
     expect(prompt).not.toContain(lines[0] ?? '');
   });
 });
@@ -2058,7 +2060,7 @@ describe('cardToPr limits', () => {
     expect(state.log.filter((entry) => entry === 'agent:review')).toHaveLength(3);
     expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(2);
     expect(state.asked[0]?.prompt).toBe(
-      `I ran 3 review rounds, as many as this workspace allows before a person decides, and one review finding is still open. Should I try one more round, ship it as it is, or stop? ${answerWhere}`,
+      `I ran 3 review rounds, as many as this workspace allows before a person decides, and one review finding is still open. Should I try one more round, ship it as it is, or stop? I recommend: Stop. ${answerWhere}`,
     );
   });
 
