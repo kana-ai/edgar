@@ -1,6 +1,6 @@
 import { expect, within } from 'storybook/test';
 import { Catalog, type Meta, type StoryObj } from '#storybook/index';
-import { type RunState, StatusChip, StatusIcon } from './status';
+import { type ShownState, StatusChip, StatusIcon } from './status';
 
 const STATES = [
   'pending',
@@ -12,7 +12,7 @@ const STATES = [
   'cancelled',
   'parked',
   'declined',
-] as const satisfies readonly RunState[];
+] as const satisfies readonly ShownState[];
 
 const meta = {
   title: 'Primitives/Status',

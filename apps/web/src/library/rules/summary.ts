@@ -1,5 +1,5 @@
 import type { OutputOf, RunState } from '@edgar/contracts';
-import { formatCents, type RunState as ShownState } from '@edgar/ui/data-display';
+import { formatCents, type ShownState } from '@edgar/ui/data-display';
 import type { Happened, RunSummary, StageProgress } from '@edgar/ui/screens';
 import { agoOf, startedOf } from './format';
 import { starterOf, ticketOf } from './runs';

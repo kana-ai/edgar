@@ -12,7 +12,7 @@ import {
 } from '#ui/icon/index';
 import { cn } from '#ui/styling/index';
 
-/** The engine's run and step states, and `declined`: a run that ended because Edgar declined its card. */
+/** The engine's run and step states, the same as the API's. */
 export type RunState =
   | 'pending'
   | 'claimed'
@@ -21,8 +21,10 @@ export type RunState =
   | 'succeeded'
   | 'failed'
   | 'cancelled'
-  | 'parked'
-  | 'declined';
+  | 'parked';
+
+/** A state the console shows: an engine state, or `declined`, a run that ended because Edgar declined its card. */
+export type ShownState = RunState | 'declined';
 
 type Tone = 'wait' | 'run' | 'ok' | 'bad' | 'muted';
 
@@ -44,7 +46,7 @@ const LOOKS = {
   cancelled: { label: 'Stopped', tone: 'muted', mark: StopCircleIcon },
   parked: { label: 'Parked', tone: 'muted', mark: PauseCircleIcon },
   declined: { label: 'Declined', tone: 'wait', mark: UnavailableIcon },
-} as const satisfies Record<RunState, Look>;
+} as const satisfies Record<ShownState, Look>;
 
 const INK: Record<Tone, string> = {
   wait: 'text-wait',
@@ -72,7 +74,7 @@ const Mark = ({ mark, small = false }: { mark: Look['mark']; small?: boolean }) 
   return <Icon icon={mark} size={14} className={small ? 'size-3' : undefined} />;
 };
 
-export type StatusIconProps = { state: RunState; className?: string | undefined };
+export type StatusIconProps = { state: ShownState; className?: string | undefined };
 
 /** The 16px mark used in lists and timelines; the label is for screen readers. */
 export const StatusIcon = ({ state, className }: StatusIconProps) => {
@@ -90,7 +92,7 @@ export const StatusIcon = ({ state, className }: StatusIconProps) => {
 };
 
 export type StatusChipProps = {
-  state: RunState;
+  state: ShownState;
   /** Overrides the label, e.g. "Merged" for a succeeded run with a pull request. */
   label?: string | undefined;
   /** Overrides the mark, e.g. a pull request for a run waiting on an approval. */
