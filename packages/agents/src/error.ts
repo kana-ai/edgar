@@ -208,8 +208,8 @@ export const errors = {
   error_plan_drifted: {
     kind: 'conflict',
     description:
-      'The card input or configuration changed since the plan froze them: digest #{found}, frozen #{expected}.',
-    fix: 'Start a new run from the card as it is now.',
+      'The project now asks for a protected path or an approval the plan did not freeze: digest #{found}, frozen #{expected}.',
+    fix: 'Start a new run from the card, so the new protected paths or approvals apply from its plan.',
   },
   error_flow_declined: {
     kind: 'rejected',
