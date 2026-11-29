@@ -85,6 +85,7 @@ export {
   TextWrapIcon,
   Tick02Icon,
   Timer01Icon,
+  UnavailableIcon,
   UnfoldLessIcon,
   UnfoldMoreIcon,
   UserAdd01Icon,
