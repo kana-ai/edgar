@@ -29,6 +29,7 @@ import { errors } from '../error';
 import type { Workflow } from '../steps/define';
 import { failureJson, type FailureFacts } from '../store/guard';
 import { createRun, type NewRun } from '../store/runs';
+import { batchingOf, joinBatch, type Batching } from './batches';
 import { clean, clipBytes, storeComments } from './comments';
 import {
   feedsOf,
@@ -253,14 +254,39 @@ function wakes(feed: ClaimedFeed, item: Pick<FeedItem, 'state' | 'version'>): bo
 }
 
 /**
- * Builds the run a stored item starts: the item's text stays plain stored text, and an outside author gets the read-only mode.
+ * The item as a run carries it, its text plain stored text.
+ * @param item The item, its text clipped.
+ * @returns The run's copy of the item.
+ */
+function itemInput(item: StoredItem) {
+  return {
+    upstreamId: item.upstreamId,
+    version: item.version,
+    authorId: item.author.id,
+    title: item.title,
+    body: item.body,
+    labels: [...item.labels],
+    url: item.url,
+    state: item.state,
+  };
+}
+
+/**
+ * Builds the run a stored item starts: an outside author gets the read-only mode, and the first finding of a batch starts a run that waits for the rest of its sweep, with no other cards yet.
  * @param feed The claimed feed.
  * @param item The item, its text clipped.
  * @param trust Whether its author is on the team.
  * @param options The workflow, release, budget and deadline.
+ * @param batching The finding's batch, or undefined when it is worked alone.
  * @returns The new run.
  */
-function runOf(feed: ClaimedFeed, item: StoredItem, trust: Trust, options: PollOptions): NewRun {
+function runOf(
+  feed: ClaimedFeed,
+  item: StoredItem,
+  trust: Trust,
+  options: PollOptions,
+  batching: Batching | undefined,
+): NewRun {
   const workflow = options.workflows.find((candidate) => candidate.name === feed.settings.workflow);
   if (workflow === undefined)
     throw new Error(`feed ${feed.name} was claimed for a workflow this release does not run`);
@@ -278,21 +304,13 @@ function runOf(feed: ClaimedFeed, item: StoredItem, trust: Trust, options: PollO
       mode: trust === 'team' ? 'feeder_team' : 'feeder_outside',
       feed: feed.name,
       tracker: feed.settings.tracker,
+      ...(batching === undefined ? {} : { batch: batching.kind }),
     },
-    input: {
-      trust,
-      item: {
-        upstreamId: item.upstreamId,
-        version: item.version,
-        authorId: item.author.id,
-        title: item.title,
-        body: item.body,
-        labels: [...item.labels],
-        url: item.url,
-        state: item.state,
-      },
-    },
+    input: { trust, item: itemInput(item), ...(batching === undefined ? {} : { riders: [] }) },
     actor: { kind: 'feeder', id: feed.name },
+    ...(batching === undefined
+      ? {}
+      : { readyAt: new Date(Date.now() + batching.wait_minutes * 60_000) }),
   };
 }
 
@@ -386,11 +404,44 @@ async function storeItem(
   if (target.note !== undefined) page.notes.push(target.note);
   if (target.feed === undefined || !wakes(target.feed, item)) return 'stored';
   const owned = trustOf(raw, rulesOf(target.feed, options));
-  const run = await createRun(open, runOf(target.feed, item, owned, options));
+  return runFor(open, { polled: feed, runs: target.feed }, item, owned, options, inserted.id);
+}
+
+/**
+ * Starts the run a stored item wakes, or puts a batched finding into the run of its batch, and links the item's row to that run.
+ * @param open The page's transaction.
+ * @param feeds The polled feed, which stored the item, and the feed that runs it.
+ * @param item The item, its text cleaned.
+ * @param trust Whether its author is on the team, by the running feed's rules.
+ * @param options The tick's options.
+ * @param row The item's stored row.
+ * @returns started when it began a run, stored when an existing run took it.
+ */
+async function runFor(
+  open: DatabaseTransaction,
+  feeds: { readonly polled: PolledFeed; readonly runs: PolledFeed },
+  item: StoredItem,
+  trust: Trust,
+  options: PollOptions,
+  row: string,
+): Promise<'stored' | 'started'> {
+  const batching = batchingOf(feeds.runs.settings, item, trust);
+  const place = {
+    storedBy: feeds.polled.feed_id,
+    upstreamId: item.upstreamId,
+    projectId: feeds.runs.project_id,
+    feed: feeds.runs.name,
+  };
+  const joined =
+    batching === undefined ? undefined : await joinBatch(open, place, batching, itemInput(item));
+  const run =
+    joined === undefined
+      ? await createRun(open, runOf(feeds.runs, item, trust, options, batching))
+      : { runId: joined, created: false };
   await open
     .updateTable('feed_items')
-    .set({ run_id: run.runId, trust: owned })
-    .where('id', '=', inserted.id)
+    .set({ run_id: run.runId, trust })
+    .where('id', '=', row)
     .execute();
   return run.created ? 'started' : 'stored';
 }

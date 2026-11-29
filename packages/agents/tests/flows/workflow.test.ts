@@ -1697,3 +1697,56 @@ describe('cardToPr limits', () => {
     ]);
   });
 });
+
+describe('a run that carries a batch of findings', () => {
+  const rider = {
+    ...team.item,
+    upstreamId: 'octo/example#13',
+    title: 'Move lodash past 4.17.20',
+    body: 'lodash 4.17.20 has a known flaw.',
+    url: 'https://example.com/octo/example/issues/13',
+  };
+  const batched = { ...team, riders: [rider] };
+
+  /**
+   * Lists the slots a run owed on one card, in order.
+   * @param state The world.
+   * @param target The card.
+   * @returns Each owed write's slot.
+   */
+  function slotsOn(state: World, target: string): readonly string[] {
+    return state.owed.filter((write) => write.target === target).map((write) => write.slot);
+  }
+
+  test('shows each agent that reads the card the other cards too, as data', async () => {
+    const state = world();
+    await drive(flow(state), state, batched);
+    const carded = state.prompts.filter((prompt) => prompt.includes(team.item.title));
+    expect(carded.length).toBeGreaterThan(0);
+    expect(carded.every((prompt) => prompt.includes(rider.title))).toBe(true);
+    expect(carded.every((prompt) => prompt.includes('<<<data-'))).toBe(true);
+  });
+
+  test('tells and moves every carried card as it does the first', async () => {
+    const state = world();
+    await drive(flow(state), state, batched);
+    expect(slotsOn(state, rider.upstreamId)).toEqual(slotsOn(state, team.item.upstreamId));
+    expect(slotsOn(state, rider.upstreamId)).toContain('status');
+  });
+
+  test('lists the other cards the change also fixes in the pull request', async () => {
+    const state = world();
+    await drive(flow(state), state, batched);
+    expect(state.drafts[0]?.body).toContain(
+      '## Also fixes\n- `Move lodash past 4.17.20`: https://example.com/octo/example/issues/13',
+    );
+    const alone = world();
+    await drive(flow(alone), alone, team);
+    expect(alone.drafts[0]?.body).not.toContain('Also fixes');
+  });
+
+  test('reads a run stored before batches as carrying no other card', () => {
+    const read = Seen.shape.input.parse(team);
+    expect(read.riders).toEqual([]);
+  });
+});

@@ -182,6 +182,20 @@ const FeederStatuses = z.strictObject({
   done: stateName,
 });
 
+/** `batch` of a feeder: how many of its findings one change may fix, and how long a new finding waits for the others of its sweep. */
+const FeederBatch = z.strictObject({
+  max: z
+    .int()
+    .min(2, 'a batch holds at least 2 cards; leave batch out to work each card alone')
+    .max(20, 'a batch holds at most 20 cards')
+    .default(8),
+  wait_minutes: z
+    .int()
+    .min(1, 'wait at least 1 minute, or the batch could gather nothing')
+    .max(60, 'wait at most 60 minutes for the rest of a sweep')
+    .default(15),
+});
+
 const feeder = z
   .strictObject({
     mount: MountId.refine(
@@ -208,6 +222,7 @@ const feeder = z
       .max(10, 'name at most 10 handles or words')
       .optional(),
     statuses: FeederStatuses.optional(),
+    batch: FeederBatch.optional(),
   })
   .transform((entry) => ({ ...entry, name: entry.name ?? entry.mount }));
 

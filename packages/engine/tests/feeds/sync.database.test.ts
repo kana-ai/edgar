@@ -136,6 +136,15 @@ describe('syncFeeds', () => {
     ]);
   });
 
+  test('keeps how a feeder batches its findings in the feed settings', async () => {
+    const project = await seedProject(database());
+    const batch = { max: 8, wait_minutes: 15 };
+    await sync([{ projectId: project, feeders: [entry({ batch })] }]);
+    expect((await feedsOf(project)).map((feed) => feed.settings)).toEqual([
+      { workflow: 'test.flow', tracker: 'none', batch },
+    ]);
+  });
+
   test('archives a renamed feeder and creates a new feed under its new name', async () => {
     const project = await seedProject(database());
     await sync([{ projectId: project, feeders: [entry()] }]);

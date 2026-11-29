@@ -84,6 +84,10 @@ function textOf(state: z.infer<typeof Vetted>): {
     rounds: state.rounds,
     untested: state.vetting.untested,
     closes: closesOf(state.input.item.url, state.project.repository),
+    alsoFixes: state.input.riders.map((rider) => ({
+      title: untrusted(rider.title),
+      url: rider.url,
+    })),
   });
 }
 
