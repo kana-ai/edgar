@@ -1,7 +1,7 @@
 import type { ExtensionState, Fetcher, Logger, Secret } from '@edgar/core';
 import { slack } from '../client/api';
 import { shownName } from '../format/markup';
-import type { Accounts } from '../notifier/people';
+import { mentions, type Accounts } from '../notifier/people';
 import { eventType } from '../notifier/post';
 import { changeAsks, readAsks, type OpenAsk } from './asks';
 
@@ -22,14 +22,14 @@ export interface ReminderContext {
  * @returns The reminder text.
  */
 async function reminderText(ask: OpenAsk, people: Accounts, signal: AbortSignal): Promise<string> {
-  const names = await Promise.all(
-    ask.people.map(async (person) => {
-      const id = await people.mention(person.email ?? undefined, signal);
-      return id === undefined
-        ? `*${shownName({ name: person.name, email: undefined })}*`
-        : `<@${id}>`;
-    }),
-  );
+  const emails = ask.people.map((person) => person.email ?? undefined);
+  const ids = await mentions(people, emails, signal);
+  const names = ask.people.map((person, index) => {
+    const id = ids[index];
+    return id === undefined
+      ? `*${shownName({ name: person.name, email: undefined })}*`
+      : `<@${id}>`;
+  });
   const what = ask.kind === 'question' ? 'an answer' : 'a decision';
   return names.length === 0
     ? `Still waiting on ${what} here.`

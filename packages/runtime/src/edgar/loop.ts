@@ -1,4 +1,4 @@
-import { err, ok, type ProviderError, type Result } from '@edgar/core';
+import { err, fanOut, ok, type ProviderError, type Result } from '@edgar/core';
 import { askGuard, guardReachable } from '../admission/client';
 import { denied, type GuardAnswer, type GuardRequest } from '../admission/protocol';
 import { defineRuntime, type RuntimeAdapter } from '../port/adapter';
@@ -162,21 +162,40 @@ async function* admitCalls(
   return admitted;
 }
 
+/** How many read-only calls of one step run at once. */
+const readsAtOnce = 8;
+
 /**
- * Runs a step's calls: all at once only when every one reads only, otherwise one by one.
+ * Runs a step's calls: at most eight at once only when every one reads only, otherwise one by one; reads still running at the stall time end unknown, and those not started then do not run.
  * @param admitted The admitted calls.
+ * @param limits The turn's bounds; the stall time bounds the reads.
  * @param signal Cancels the turn.
  * @returns What each produced, in order.
  */
 async function runCalls(
   admitted: readonly Admitted[],
+  limits: LoopLimits,
   signal: AbortSignal,
 ): Promise<readonly Ran[]> {
-  if (admitted.every((entry) => entry.tool?.readsOnly === true))
-    return Promise.all(admitted.map((entry) => runCall(entry, signal)));
   const ran: Ran[] = [];
-  for (const entry of admitted) ran.push(await runCall(entry, signal));
-  return ran;
+  if (!admitted.every((entry) => entry.tool?.readsOnly === true)) {
+    for (const entry of admitted) ran.push(await runCall(entry, signal));
+    return ran;
+  }
+  const bounds = { limit: readsAtOnce, signal, timeoutMilliseconds: limits.stallMilliseconds };
+  const all = await fanOut(admitted, bounds, async (entry, index, joined) => {
+    const one = await runCall(entry, joined);
+    ran[index] = one;
+    return ok(one);
+  });
+  if (all.ok) return all.value;
+  const content =
+    all.error.code === 'cancelled'
+      ? 'not run: the turn was cancelled'
+      : 'not run: the calls ran out of time';
+  return admitted.map(
+    (entry, index) => ran[index] ?? { callId: entry.call.callId, status: 'error', content },
+  );
 }
 
 /**
@@ -206,7 +225,7 @@ async function* step(
   if (answer.calls.length === 0) return 'completed';
   if (tally.toolCalls > options.limits.toolCalls) return 'failed';
   const admitted = yield* admitCalls(options, answer.calls, tally, signal);
-  for (const ran of await runCalls(admitted, signal)) {
+  for (const ran of await runCalls(admitted, options.limits, signal)) {
     if (
       admitted.some(
         (entry) => entry.call.callId === ran.callId && entry.answer.decision === 'allow',

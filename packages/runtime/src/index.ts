@@ -6,6 +6,7 @@ export {
   shellTools,
   startGuard,
   type Asker,
+  type DeclaredCheck,
   type DeclaredChecks,
   type GuardOptions,
   type GuardServer,

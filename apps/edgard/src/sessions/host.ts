@@ -57,6 +57,7 @@ export interface HostEffects {
   readonly run: RunCommand;
   readonly capture: (
     argv: readonly string[],
+    input?: string,
   ) => Promise<{ readonly code: number; readonly output: string }>;
   readonly read: (
     argv: readonly string[],
@@ -285,16 +286,18 @@ const capturedBytes = 64 * 1024;
 /**
  * Runs one host command, such as a check's unit, and keeps the end of its stdout and stderr together, in the order they arrive.
  * @param argv The command.
+ * @param input What it reads on stdin, nothing when not given.
  * @returns Its exit code, 127 when it could not start, and the last 64 KiB of its output.
  */
 async function captureCommand(
   argv: readonly string[],
+  input?: string,
 ): Promise<{ readonly code: number; readonly output: string }> {
   const ran = await fromPromise(
     async () => {
       const child = Bun.spawn([...argv], {
         env: systemEnvironment,
-        stdin: 'ignore',
+        stdin: input === undefined ? 'ignore' : new Blob([input]),
         stdout: 'pipe',
         stderr: 'pipe',
       });

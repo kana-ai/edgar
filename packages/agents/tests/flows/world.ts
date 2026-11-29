@@ -182,6 +182,8 @@ export function world(): World {
       bounce: JSON.stringify({
         upheld: [],
         dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
+        risk: 'low',
+        riskReason: 'Only the click handler changes',
       }),
       fix: JSON.stringify({ changed: 'Ignored the second submit.' }),
       'ci-fix': JSON.stringify({ changed: 'Removed the unused variable.' }),

@@ -124,10 +124,10 @@ function invalid(spec: UnitSpec): Problem | undefined {
       reason: `${name} is not a variable name`,
       field: 'environment',
     });
-  const broken = Object.entries(spec.environment).find(([, value]) => /[\n\r\0]/.test(value));
+  const broken = Object.entries(spec.environment).find(([, value]) => /[\r\0]/.test(value));
   if (broken !== undefined)
     return problem(errors, 'error_sandbox_invalid', {
-      reason: `the value of ${broken[0]} holds a line break`,
+      reason: `the value of ${broken[0]} holds a carriage return or a NUL`,
       field: 'environment',
     });
   return undefined;

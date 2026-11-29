@@ -27,7 +27,7 @@ await seedProject(database, 'billing');
 const attic = await seedProject(database, 'attic');
 await database
   .updateTable('projects')
-  .set({ archived_at: new Date() })
+  .set({ archived_at: sql<Date>`now()` })
   .where('id', '=', attic)
   .execute();
 

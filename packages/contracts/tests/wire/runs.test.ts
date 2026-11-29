@@ -6,6 +6,7 @@ const item = {
   version: 3,
   state: 'waiting',
   ticket: 'ENG-12',
+  source: 'linear',
   title: 'Fix the retry loop',
   detail: 'Asked which branch to use',
   needs: 'question',
@@ -17,11 +18,17 @@ const item = {
   elapsedSeconds: 312,
   createdAt: '2026-01-01T10:00:00.000Z',
   startedAt: null,
+  finishedAt: null,
 };
 
 describe('run wire types', () => {
   it('accepts a run list item with no budget', () => {
     expect(RunListItem.safeParse(item).success).toBe(true);
+  });
+
+  it('counts revisions from one', () => {
+    const revision = (value: number) => RunListItem.safeParse({ ...item, revision: value }).success;
+    expect([revision(1), revision(0), revision(1.5)]).toEqual([true, false, false]);
   });
 
   it('refuses a run list item with an extra key', () => {
@@ -63,7 +70,6 @@ describe('run wire types', () => {
     const detail = {
       ...item,
       workflow: 'card.to-pr',
-      finishedAt: null,
       failure: null,
       retryOf: null,
       question: null,

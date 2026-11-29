@@ -1,4 +1,5 @@
 import { routes } from '@edgar/contracts';
+import type { JsonValue } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createRunsGet, createRunsList } from '../../src/handlers/runs';
@@ -125,6 +126,35 @@ describe('runsList', () => {
     ]).toEqual([[person, review], [running, claimed, merge], [queued]]);
   });
 
+  test('lists the runs that finished since a moment, each with its finish time', async () => {
+    const finishing = await seedProject(database, 'finishing');
+    const today = await seedRun(database, finishing, {
+      created_at: at(20),
+      status: 'cancelled',
+      started_at: at(20),
+      finished_at: at(30),
+    });
+    await seedRun(database, finishing, {
+      created_at: at(21),
+      status: 'succeeded',
+      started_at: at(21),
+      finished_at: at(-60),
+    });
+    await seedRun(database, finishing, { created_at: at(22), status: 'running' });
+    const page = await list(
+      routes.runsList.input.parse({
+        project: 'finishing',
+        phase: 'finished',
+        finishedSince: at(0).toISOString(),
+      }),
+      admin,
+    );
+    if (!page.ok) throw new Error(`the list failed: ${page.error.code}`);
+    expect(
+      routes.runsList.output.parse(page.value).runs.map((run) => [run.runId, run.finishedAt]),
+    ).toEqual([[today, at(30).toISOString()]]);
+  });
+
   test('lists only the runs the signed-in member started', async () => {
     const delta = await seedProject(database, 'delta');
     const member = await database
@@ -247,6 +277,40 @@ describe('runsList', () => {
   test('names the requester and the question a person wait needs', async () => {
     const page = await list(routes.runsList.input.parse({ state: 'waiting' }), viewer);
     expect(page).toMatchObject({ ok: true, value: { runs: [{ who: 'Ada', needs: 'question' }] } });
+  });
+
+  test('names a run by its card through the runs of the same ticket, with its source and revision', async () => {
+    const cards = await seedProject(database, 'cards');
+    const item = { key: 'ENG-7', url: 'https://linear.example.com/acme/issue/ENG-7' };
+    const runOf = (minutes: number, ticket: string, trigger: string, input: JsonValue = {}) =>
+      seedRun(database, cards, {
+        created_at: at(minutes),
+        ticket,
+        trigger_key: trigger,
+        input,
+      });
+    const card = await runOf(10, 'card-1', 'linear:card-1', { item });
+    const first = await runOf(11, 'card-1', 'revise:comment-1');
+    const second = await runOf(12, 'card-1', 'revise:comment-2');
+    const again = await runOf(13, 'card-1', 'retry:run-1:4:0');
+    const finding = await runOf(14, 'finding-9', 'aikido:finding-9');
+    const page = await list(routes.runsList.input.parse({ project: 'cards' }), admin);
+    if (!page.ok) throw new Error(`the list failed: ${page.error.code}`);
+    const runs = routes.runsList.output.parse(page.value).runs;
+    const named = runs.map((run) => [
+      run.runId,
+      run.ticketKey,
+      run.ticketUrl,
+      run.source,
+      run.revision,
+    ]);
+    expect(named).toEqual([
+      [finding, undefined, undefined, 'aikido', undefined],
+      [again, 'ENG-7', item.url, 'retry', undefined],
+      [second, 'ENG-7', item.url, 'revise', 2],
+      [first, 'ENG-7', item.url, 'revise', 1],
+      [card, 'ENG-7', item.url, 'linear', undefined],
+    ]);
   });
 
   test('refuses a cursor no page gave', async () => {

@@ -3,10 +3,13 @@ import { err, ok, problem, runId } from '@edgar/core';
 import { errors } from '../../src/error';
 import { binaryMissing, runtimeFailure } from '../../src/port/failure';
 import {
+  cutMark,
+  keepEnd,
   launchTurn,
   processTurn,
   readFailure,
   removeSlot,
+  stderrLimit,
   unitProcesses,
   type ProcessHandle,
   type UnitWiring,
@@ -233,5 +236,41 @@ describe('readFailure', () => {
     ],
   ])('says %s', (_case, ended, reason) => {
     expect(readFailure(ended)).toBe(reason);
+  });
+});
+
+/**
+ * Builds a byte stream from texts, one chunk each.
+ * @param chunks The texts.
+ * @returns The stream.
+ */
+function streamOf(chunks: readonly string[]): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream({
+    start: (controller) => {
+      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+      controller.close();
+    },
+  });
+}
+
+describe('keepEnd and a session process stderr', () => {
+  test('keeps a short stderr whole, with no mark', async () => {
+    expect(await keepEnd(streamOf(['first ', 'second']))).toBe('first second');
+    expect(await keepEnd(streamOf([]))).toBe('');
+  });
+
+  test('keeps only the last bytes of a long stderr and says its start was cut', async () => {
+    const middle = 'm'.repeat(stderrLimit);
+    const kept = await keepEnd(streamOf(['START', middle, 'END']));
+    expect(kept.startsWith(cutMark)).toBe(true);
+    expect(kept.endsWith('END')).toBe(true);
+    expect(kept).not.toContain('START');
+    expect(new TextEncoder().encode(kept.slice(cutMark.length)).byteLength).toBe(stderrLimit);
+  });
+
+  test('keeps a stderr of exactly the limit whole', async () => {
+    const whole = 'x'.repeat(stderrLimit);
+    expect(await keepEnd(streamOf([whole]))).toBe(whole);
   });
 });

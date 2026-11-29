@@ -90,4 +90,10 @@ export const errors = {
     description: 'The session launcher #{path} cannot be run: #{reason}',
     fix: 'Install it as the self-hosting guide shows: sudo install -m 755 -o root -g root packages/runtime/host/edgar-session-run #{path}.',
   },
+  error_model_price_missing: {
+    kind: 'invalid',
+    description:
+      'Agent #{agent} names the model #{model}, which has no price in force, so the model proxy refuses its calls.',
+    fix: 'Name a priced model in agents/#{agent}/AGENT.md, or upgrade EDGAR to a release that prices #{model}.',
+  },
 } as const satisfies ErrorCatalog;
