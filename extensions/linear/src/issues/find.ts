@@ -16,7 +16,7 @@ import { graphql } from '../client/graphql';
 import { badAnswer, notSent, type Call } from '../client/mapping';
 import { errors } from '../error';
 
-/** What the Linear tracker is built from: the API key, the host's fetcher, and the mount's teams, whose first one a filed card goes to. */
+/** What the Linear tracker is built from: the API key, the host's fetcher, and the mount's teams, whose first one takes a filed card and a new card that names no team. */
 export interface LinearTrackerContext {
   readonly environment: { readonly LINEAR_API_KEY: Secret };
   readonly fetch: Fetcher;
