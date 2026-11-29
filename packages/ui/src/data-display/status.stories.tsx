@@ -11,6 +11,7 @@ const STATES = [
   'failed',
   'cancelled',
   'parked',
+  'declined',
 ] as const satisfies readonly RunState[];
 
 const meta = {
@@ -46,6 +47,24 @@ export const Merged: Story = {
   play: async ({ canvasElement }) => {
     await expect(within(canvasElement).getByText('Merged')).toBeVisible();
     await expect(within(canvasElement).queryByText('Done')).toBeNull();
+  },
+};
+
+/** A run that ended because Edgar declined its card reads amber, not as a stop. */
+export const Declined: Story = {
+  args: { state: 'declined' },
+  render: (args) => (
+    <div className="flex items-center gap-3">
+      <StatusIcon state={args.state} />
+      <StatusChip {...args} />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText('Declined', { selector: '.sr-only' })).toBeInTheDocument();
+    await expect(canvas.getByText('Declined', { selector: ':not(.sr-only)' })).toHaveClass(
+      'text-wait',
+    );
   },
 };
 

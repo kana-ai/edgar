@@ -85,6 +85,7 @@ const STATE_WORDS = {
   failed: 'failed',
   cancelled: 'stopped',
   parked: 'parked',
+  declined: 'declined',
 } as const satisfies Record<RunState, string>;
 
 /**

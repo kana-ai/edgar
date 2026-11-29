@@ -8,10 +8,11 @@ import {
   Queue01Icon,
   StopCircleIcon,
   Tick02Icon,
+  UnavailableIcon,
 } from '#ui/icon/index';
 import { cn } from '#ui/styling/index';
 
-/** The engine's run and step states. */
+/** The engine's run and step states, and `declined`: a run that ended because Edgar declined its card. */
 export type RunState =
   | 'pending'
   | 'claimed'
@@ -20,7 +21,8 @@ export type RunState =
   | 'succeeded'
   | 'failed'
   | 'cancelled'
-  | 'parked';
+  | 'parked'
+  | 'declined';
 
 type Tone = 'wait' | 'run' | 'ok' | 'bad' | 'muted';
 
@@ -41,6 +43,7 @@ const LOOKS = {
   failed: { label: 'Failed', tone: 'bad', mark: Alert02Icon },
   cancelled: { label: 'Stopped', tone: 'muted', mark: StopCircleIcon },
   parked: { label: 'Parked', tone: 'muted', mark: PauseCircleIcon },
+  declined: { label: 'Declined', tone: 'wait', mark: UnavailableIcon },
 } as const satisfies Record<RunState, Look>;
 
 const INK: Record<Tone, string> = {
