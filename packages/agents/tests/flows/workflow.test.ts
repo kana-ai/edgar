@@ -58,7 +58,7 @@ function planReply(change: { readonly type: string; readonly tests?: readonly st
 }
 
 /** Where every question tells a person to answer. */
-const answerWhere = "Reply on the card, or answer in Edgar's web app.";
+const answerWhere = "Reply on the card, or answer in EDGAR's web app.";
 
 /** A head check that fails for real: it fails on every rerun, and passes on the re-run base. */
 const failedBuild = { id: '1', name: 'build', verdict: 'failed' } as const;
@@ -332,7 +332,7 @@ describe('cardToPr', () => {
     });
     expect(comments(state).at(-1)).toEqual([
       `comment:live:${run}`,
-      'This fix now runs in production: every fleet runs a build with it, the last since 2026-01-05 09:30 UTC.',
+      'This fix now runs in production. Every fleet runs a build with it, the last one since 2026-01-05 09:30 UTC.',
     ]);
   });
 
@@ -2380,7 +2380,7 @@ describe('cardToPr limits', () => {
     expect(state.drafts).toEqual([]);
     expect(comments(state).at(-1)).toEqual([
       `comment:ended:${run}`,
-      'I did not open a pull request: this workspace already opened as many as its limits allow (2 in the last hour, 40 in the last day), and my time ran out while I waited. Retry the run to try again.',
+      'I did not open a pull request: this workspace already opened as many as its limits allow (2 in the last hour, 40 in the last day), and my time ran out while I waited. Retry the run from its page to try again.',
     ]);
   });
 });

@@ -36,13 +36,14 @@ const levels = {
 } satisfies Record<Plan['risk'], 'low' | 'moderate' | 'high'>;
 
 /**
- * Folds whitespace and ends the text as a sentence.
+ * Folds whitespace and makes the text a sentence: a capital first letter and an ending.
  * @param text The text, often a model's reason.
- * @returns The text on one line, ending with a full stop unless it already ends a sentence.
+ * @returns The text on one line, starting with a capital and ending with a full stop unless it already ends a sentence.
  */
 export function sentence(text: string): string {
   const folded = text.replace(/\s+/g, ' ').trim();
-  return /[.!?…]$/.test(folded) ? folded : `${folded}.`;
+  const capital = folded.charAt(0).toUpperCase() + folded.slice(1);
+  return /[.!?…]$/.test(capital) ? capital : `${capital}.`;
 }
 
 /**
@@ -133,7 +134,7 @@ export function ciStoppedText(
  * @returns The comment.
  */
 export function pullsLimitedText(counts: { readonly hour: number; readonly day: number }): string {
-  return `I did not open a pull request: this workspace already opened as many as its limits allow (${counts.hour} in the last hour, ${counts.day} in the last day), and my time ran out while I waited. Retry the run to try again.`;
+  return `I did not open a pull request: this workspace already opened as many as its limits allow (${counts.hour} in the last hour, ${counts.day} in the last day), and my time ran out while I waited. Retry the run from its page to try again.`;
 }
 
 /**
@@ -160,7 +161,7 @@ export function liveText(
 ): string {
   const last = Math.max(...fleets.map((fleet) => Date.parse(fleet.deployedAt)));
   const since = new Date(last).toISOString().slice(0, 16).replace('T', ' ');
-  return `This fix now runs in ${environment}: every fleet runs a build with it, the last since ${since} UTC.`;
+  return `This fix now runs in ${environment}. Every fleet runs a build with it, the last one since ${since} UTC.`;
 }
 
 /**
@@ -303,7 +304,7 @@ export function holdQuestion(riskReason: string): string {
  * @returns The question, with where to answer.
  */
 export function reviseQuestion(question: string): string {
-  return `${sentence(clip(question, 240))} ${answerWhere}`;
+  return `${sentence(clip(question, 240)).replace(/[.!]$/, '?')} ${answerWhere}`;
 }
 
 /** What the reviser said it did with a comment, as the thread reply lists it. */
