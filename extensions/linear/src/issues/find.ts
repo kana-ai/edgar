@@ -104,12 +104,14 @@ const DesiredLabels = z.array(z.string().min(1).max(200)).max(50);
 const DesiredMove = z.strictObject({
   state: z.string().min(1).max(200),
   ahead: z.array(z.string().min(1).max(200)).max(10),
+  behind: z.array(z.string().min(1).max(200)).max(10).default([]),
 });
 
-/** The state a `status` write moves the card to, and the states it leaves a card in, which come after it. */
+/** The state a `status` write moves the card to, the states it leaves a card in, which come after it, and the states it moves a card on from, which come before it. */
 export interface StatusMove {
   readonly state: string;
   readonly ahead: readonly string[];
+  readonly behind: readonly string[];
 }
 
 /**
@@ -179,7 +181,7 @@ export function statusMove(write: OwedWrite): StatusMove {
     () => undefined,
   );
   const parsed = DesiredMove.safeParse(json.ok ? json.value : undefined);
-  return parsed.success ? parsed.data : { state: write.desired, ahead: [] };
+  return parsed.success ? parsed.data : { state: write.desired, ahead: [], behind: [] };
 }
 
 /**

@@ -5,7 +5,7 @@ import {
   type RevisePorts,
   type ThreadPorts,
 } from '@edgar/agents';
-import type { Project } from '@edgar/configuration';
+import { repositoryForge, type Project } from '@edgar/configuration';
 import {
   err,
   ok,
@@ -54,11 +54,20 @@ const ahead = {
   done: [],
 } as const satisfies Record<CardStage, readonly CardStage[]>;
 
+/** The stages a move to each stage takes a card on from, even when the tracker counts that state as finished, as a team may count In Testing. */
+const behind = {
+  working: ['waiting'],
+  review: ['working', 'waiting'],
+  waiting: ['working', 'review'],
+  testing: ['working', 'review', 'waiting'],
+  done: ['working', 'review', 'waiting', 'testing'],
+} as const satisfies Record<CardStage, readonly CardStage[]>;
+
 /**
- * Turns a flow's move to a stage into the status its feed owes: the state the feed names for the stage, and the states of the stages after it, where a card stays.
+ * Turns a flow's move to a stage into the status its feed owes: the state the feed names for the stage, the states of the stages after it, where a card stays, and the states of the stages before it, which a card moves on from.
  * @param settings The settings of the run's feed.
  * @param desired The stage the flow moves the card to.
- * @returns A JSON object of `state` and `ahead`, or undefined when the feed sets no state for that stage.
+ * @returns A JSON object of `state`, `ahead` and `behind`, or undefined when the feed sets no state for that stage.
  */
 function statusMove(settings: unknown, desired: string): string | undefined {
   const feed = FeedMoves.safeParse(settings);
@@ -68,7 +77,8 @@ function statusMove(settings: unknown, desired: string): string | undefined {
   const state = names[stage.data];
   if (state === undefined) return undefined;
   const later = ahead[stage.data].flatMap((next) => names[next] ?? []);
-  return JSON.stringify({ state, ahead: later });
+  const earlier = behind[stage.data].flatMap((before) => names[before] ?? []);
+  return JSON.stringify({ state, ahead: later, behind: earlier });
 }
 
 /**
@@ -157,30 +167,32 @@ export function parentOf(database: Database): RevisePorts['parent'] {
 }
 
 /**
- * Reads what the workflow needs of a project: its one forge, its first repository, its checks and the configuration a plan freezes.
+ * Reads what the workflow needs of a project: its first repository, the forge mount it names or the only one mounted, whether its commits are signed off, its checks and the configuration a plan freezes.
  * shortcut: a repository with no branch is taken as main; add the default branch to the project file when a target needs it.
  * @param project The project.
  * @param forges The mounted forges by mount id.
  * @returns The facts, or why the project cannot run a card.
  */
 function factsOf(project: Project, forges: readonly string[]): Result<ProjectFacts, CallFailure> {
-  const [mount] = forges;
-  if (mount === undefined || forges.length > 1)
-    return err(failure(problem(errors, 'error_forge_unresolved', { count: forges.length })));
   const [first] = project.file.repositories;
   if (first === undefined)
     return err(failure(problem(errors, 'error_repository_unnamed', { url: '' })));
+  const mount = repositoryForge(project.file.project.name, first, forges);
+  if (!mount.ok) return err(failure(mount.error));
+  if (mount.value === undefined)
+    return err(failure(problem(errors, 'error_forge_unresolved', { count: 0 })));
   const repository = PullWatch.shape.repository.safeParse(repositoryNameOf(first.url));
   if (!repository.success)
     return err(failure(problem(errors, 'error_repository_unnamed', { url: first.url })));
   const checks = project.file.checks.map(({ name, run }) => ({ name, run }));
   const releases = project.file.releases;
   return ok({
-    mount,
+    mount: mount.value,
     repository: repository.data,
     defaultBranch: first.branch ?? 'main',
     checks,
     ci: first.ci ? 'expected' : 'none',
+    signOff: first.sign_off,
     configuration: { repository: { url: first.url, branch: first.branch ?? null }, checks },
     ...(releases === undefined
       ? {}

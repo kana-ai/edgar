@@ -6,7 +6,7 @@ import { posix } from 'node:path';
  * @returns True for .git in any spelling a file system may resolve to it.
  */
 function namesGit(segment: string): boolean {
-  return segment.replace(/[. ]+$/, '').toLowerCase() === '.git';
+  return /^\.git[. ]*$/i.test(segment);
 }
 
 /**

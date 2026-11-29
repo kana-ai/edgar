@@ -123,6 +123,7 @@ export function world(): World {
       defaultBranch: 'main',
       checks: [{ name: 'unit', run: 'bun test' }],
       ci: 'expected',
+      signOff: false,
       configuration: { checks: ['unit'] },
     },
     replies: {
@@ -419,7 +420,7 @@ export function threadPorts(state: World): RevisePorts {
       if (!state.replied.has(reply.key)) state.replied.set(reply.key, reply);
     },
     parent: async () => (state.parent === undefined ? err(unexpected) : ok(state.parent)),
-    logTail: async (_repository, check) => {
+    logTail: async (_mount, _repository, check) => {
       state.log.push(`forge:log:${check.name}`);
       return state.logTail;
     },

@@ -20,7 +20,7 @@ import { readCommand, runStep } from './process';
  * @param run The call.
  * @returns Its value, or `error_release_io`.
  */
-function io<T>(action: string, run: () => Promise<T>): Promise<Result<T, Problem>> {
+export function io<T>(action: string, run: () => Promise<T>): Promise<Result<T, Problem>> {
   return fromPromise(run, (thrown) =>
     problem(errors, 'error_release_io', { action, reason: describeThrown(thrown) }),
   );
@@ -31,7 +31,7 @@ function io<T>(action: string, run: () => Promise<T>): Promise<Result<T, Problem
  * @param stage The release folder.
  * @returns The entries.
  */
-async function entriesOf(stage: string): Promise<Result<readonly Entry[], Problem>> {
+export async function entriesOf(stage: string): Promise<Result<readonly Entry[], Problem>> {
   return io(`read ${stage}`, async () => {
     const found = await readdir(stage, { recursive: true, withFileTypes: true });
     return Promise.all(

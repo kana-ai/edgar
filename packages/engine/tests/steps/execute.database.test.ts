@@ -297,6 +297,43 @@ describe('executeStep', () => {
     expect(lease).toBeUndefined();
   });
 
+  test("lets a wait that outlives the deadline run to its own limit and moves the run's deadline there, while any other wait stays capped", async () => {
+    const waited = async (outlivesDeadline: boolean) => {
+      const fence = await runningRun(database());
+      await database()
+        .updateTable('runs')
+        .set({ deadline_at: new Date(Date.now() + 60_000) })
+        .where('id', '=', fence.runId)
+        .execute();
+      const merge = defineWaitStep({
+        name: 'merge',
+        stage: 0,
+        kind: 'wait',
+        on: 'signal',
+        signal: 'pull',
+        timeoutSeconds: 14 * 86_400,
+        ...(outlivesDeadline ? { outlivesDeadline } : {}),
+        input: z.string(),
+        output: z.unknown(),
+      });
+      expect(await executeStep(execution(fence), merge, await stepOf(fence, merge))).toEqual(
+        ok({ step: 'waiting', run: 'waiting' }),
+      );
+      return database()
+        .selectFrom('runs')
+        .select(['wake_at', 'deadline_at'])
+        .where('id', '=', fence.runId)
+        .executeTakeFirstOrThrow();
+    };
+    const thirteenDays = Date.now() + 13 * 86_400_000;
+    const outliving = await waited(true);
+    expect(outliving.wake_at?.getTime()).toBeGreaterThan(thirteenDays);
+    expect(outliving.deadline_at).toEqual(outliving.wake_at ?? new Date(0));
+    const capped = await waited(false);
+    expect(capped.wake_at).toEqual(capped.deadline_at);
+    expect(capped.deadline_at.getTime()).toBeLessThan(Date.now() + 120_000);
+  });
+
   test('finishes a wait step with a signal sent before the step started', async () => {
     const fence = await runningRun(database());
     await transaction(database(), (open) =>
