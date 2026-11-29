@@ -48,15 +48,15 @@ const Proof = z.union([
   z.object({ refusal: Failure }),
 ]);
 
-/** The checks' state: their outcome, the refusal, or, after `checked` sent it back, the refusals so far. */
+/** Each check's name and verdict, as verify stores them. */
+const Ran = z.array(z.object({ name: z.string(), verdict: z.string() }));
+
+/** The checks' state: their outcome, the refusal with each check's verdict once they were kept, or, after `checked` sent it back, the refusals so far. */
 const Checks = z.union([
   z.object({
-    verify: z.object({
-      verdict: z.enum(['passed', 'no_checks']),
-      checks: z.array(z.object({ name: z.string(), verdict: z.string() })),
-    }),
+    verify: z.object({ verdict: z.enum(['passed', 'no_checks']), checks: Ran }),
   }),
-  z.object({ refusal: Failure }),
+  z.object({ refusal: Failure, verify: z.object({ checks: Ran }).optional() }),
   z.object({ failures: z.array(Failure).min(1) }),
 ]);
 
@@ -204,18 +204,27 @@ function checksSaid(output: unknown): Summary | undefined {
   const parsed = Checks.safeParse(output);
   if (!parsed.success) return undefined;
   const state = parsed.data;
-  if ('refusal' in state) return said([state.refusal.message]);
+  if ('refusal' in state) return said([state.refusal.message], itemsOf(state.verify?.checks ?? []));
   if ('failures' in state)
     return said(['The checks refused the change.', state.failures.at(-1)?.message ?? '']);
   const { verdict, checks } = state.verify;
   if (verdict === 'no_checks') return said(['This project lists no checks.']);
   return said(
     [`Ran ${checks.length} ${checks.length === 1 ? 'check' : 'checks'}.`],
-    checks.map((check): Item => ({
-      text: `${check.name}: ${check.verdict}`,
-      tone: check.verdict === 'passed' ? 'good' : 'bad',
-    })),
+    itemsOf(checks),
   );
+}
+
+/**
+ * Lists each check with its verdict.
+ * @param checks The checks.
+ * @returns One item each, good when it passed.
+ */
+function itemsOf(checks: z.output<typeof Ran>): readonly Item[] {
+  return checks.map((check) => ({
+    text: `${check.name}: ${check.verdict}`,
+    tone: check.verdict === 'passed' ? 'good' : 'bad',
+  }));
 }
 
 /**
@@ -286,7 +295,7 @@ function verifyNote(step: Step): Note | undefined {
   const parsed = Checks.safeParse(step.output);
   if (!parsed.success || 'failures' in parsed.data) return undefined;
   if ('refusal' in parsed.data)
-    return parsed.data.refusal.code === 'error_verify_failed'
+    return parsed.data.refusal.code === 'error_verify_failed' || parsed.data.verify !== undefined
       ? { text: 'Checks failed', tone: 'bad' }
       : { text: 'Skipped', tone: 'muted' };
   return parsed.data.verify.verdict === 'no_checks'

@@ -149,9 +149,9 @@ describe('runChecks', () => {
   test.each([127, 126])(
     'exit code %d is a check that could not start whatever the output says',
     async (exitCode) => {
-      const port = fakePort({ lint: ok({ exitCode, timedOut: false }) });
+      const port = fakePort({ lint: ok({ exitCode, timedOut: false, seconds: 1 }) });
       const outcome = await runChecks(checks, port.runCheck, new AbortController().signal);
-      expect(outcome.checks[0]?.verdict).toBe('unavailable');
+      expect(outcome.checks[0]).toMatchObject({ verdict: 'unavailable', exitCode, seconds: 1 });
       expect(outcome.checks[0]?.problem?.code).toBe('error_check_command_missing');
     },
   );
