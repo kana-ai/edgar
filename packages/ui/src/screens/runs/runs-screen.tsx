@@ -3,7 +3,13 @@ import { Button } from '#ui/button/index';
 import { StatePage } from '#ui/feedback/index';
 import { Figure } from '#ui/screens/figures/index';
 import { type Remote, ScreenFrame, type ScreenNav, useWidth } from '#ui/screens/frame/index';
-import { type ActiveFilters, FilterBar, type FilterChoices, type FilterKey } from './filter-bar';
+import {
+  type ActiveFilters,
+  FilterBar,
+  type FilterChoices,
+  type FilterKey,
+  type FilterNotes,
+} from './filter-bar';
 import { RunsHeader, type RunsTab } from './runs-header';
 import { RunsSkeleton } from './runs-skeleton';
 import { type Fit, type RunRow, type RunsPage, RunsTable } from './runs-table';
@@ -31,6 +37,8 @@ export type RunsScreenProps = {
   filters: ActiveFilters;
   /** What each filter's picker offers. */
   choices: FilterChoices;
+  /** A line under some filters' pickers, such as that their choices did not load. */
+  notes?: FilterNotes | undefined;
   onFilter: (key: FilterKey, value: string) => void;
   onClearFilter: (key: FilterKey) => void;
   /** Clears the search and every filter in one step. */
@@ -87,6 +95,7 @@ const filterBarOf = (props: RunsScreenProps, summary: string) => (
   <FilterBar
     filters={props.filters}
     choices={props.choices}
+    notes={props.notes}
     onFilter={props.onFilter}
     onClear={props.onClearFilter}
     onClearAll={props.onClearAll}
