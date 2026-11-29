@@ -5,6 +5,7 @@ import { freshDatabase } from '@edgar/database/harness';
 import {
   redactor,
   runtimeFailure,
+  stepTimedOut,
   type RuntimeEvent,
   type TurnInput,
   type Usage,
@@ -15,6 +16,7 @@ import { join } from 'node:path';
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { defaultRetryPolicy } from '../../src/budget/budget';
+import { endedText } from '../../src/delivery/endings';
 import {
   budgetSignal,
   outcomeUnknownText,
@@ -272,6 +274,20 @@ async function answer(
   const again = await claimRun(database, fence.runId);
   await startRun(database, again);
   return again;
+}
+
+/**
+ * Reads the comment a run's card is owed about how the run ended.
+ * @param fence The holder's fence.
+ * @returns The comment's text.
+ */
+async function endedComment(fence: Fence): Promise<unknown> {
+  const row = await database
+    .selectFrom('owed_writes')
+    .select('desired')
+    .where('slot', '=', `comment:ended:${fence.runId}`)
+    .executeTakeFirstOrThrow();
+  return row.desired;
 }
 
 describe('the agent step', () => {
@@ -567,6 +583,46 @@ describe('the agent step', () => {
       comments: [1],
       notices: [endedNotice(fence.runId, 'timed_out')],
     });
+  });
+
+  test("a turn stopped at its stage's timeout ends the run out of time, and tells the card to raise timeout_minutes", async () => {
+    const fence = await runningRun(database);
+    await seedCardThread(database, fence.runId);
+    const step = await stepOf(fence);
+    const failure = stepTimedOut('edgar', 'implement', 1);
+    const late = fakePort(scripted([], { type: 'turn.ended', outcome: 'deadline', failure }));
+    expect(await execute(fence, step, late.port)).toEqual({ step: 'failed', run: 'failed' });
+    expect((await state(fence, step)).run.failure).toMatchObject({
+      code: 'error_runtime_timed_out',
+    });
+    expect(await endedComment(fence)).toBe(endedText({ stage: 'implement' }));
+    expect(await toldOf(database, fence.runId)).toEqual({
+      comments: [1],
+      notices: [endedNotice(fence.runId, 'timed_out')],
+    });
+  });
+
+  test("a turn stopped at the run's deadline ends the run as past its deadline", async () => {
+    const fence = await runningRun(database);
+    await seedCardThread(database, fence.runId);
+    const step = await stepOf(fence);
+    const failure = stepTimedOut('edgar', 'implement', 1);
+    const overdue: Script = async function* () {
+      await database
+        .updateTable('runs')
+        .set({ deadline_at: new Date(Date.now() - 1_000) })
+        .where('id', '=', fence.runId)
+        .execute();
+      yield { type: 'turn.ended', outcome: 'deadline', failure };
+    };
+    expect(await execute(fence, step, fakePort(overdue).port)).toEqual({
+      step: 'failed',
+      run: 'failed',
+    });
+    expect((await state(fence, step)).run.failure).toMatchObject({
+      code: 'error_run_deadline_passed',
+    });
+    expect(await endedComment(fence)).toBe(endedText('deadline'));
   });
 
   test('a temporary runtime failure retries the turn after a backoff and resumes the same session', async () => {

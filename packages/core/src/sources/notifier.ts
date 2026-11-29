@@ -72,7 +72,7 @@ export interface NoticeContext {
   readonly pulls?: readonly NoticePull[];
 }
 
-/** A message for people: pull requests ready for review, a review done, a question on a card, a card only a person can resolve, what became of a question, or a state of EDGAR's own health in plain sentences, each with what is known of its run. */
+/** A message for people: pull requests ready for review, a review done, a question on a card, a card only a person can resolve, how a run that never opened a thread ended, what became of a question, or a state of EDGAR's own health in plain sentences, each with what is known of its run. */
 export type Notice = { readonly context?: NoticeContext } & (
   | {
       readonly kind: 'pulls_ready';
@@ -94,6 +94,7 @@ export type Notice = { readonly context?: NoticeContext } & (
     }
   | { readonly kind: 'question'; readonly card: NoticeCard; readonly question: string }
   | { readonly kind: 'declined'; readonly card: NoticeCard; readonly reason: string }
+  | { readonly kind: 'ended'; readonly card: NoticeCard; readonly text: string }
   | {
       readonly kind: 'ask';
       readonly card: NoticeCard;

@@ -360,7 +360,7 @@ Optional. One table per agent step, such as `[stages.implement]`, named after th
 | ----------------- | ---------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `timeout_minutes` | whole number, 1 to 240 | `240`   | How long one turn of the step's agent session may run. Past it, EDGAR stops the session and the step fails with `error_runtime_timed_out`. |
 
-Every agent step has this limit, 240 minutes when its stage names none, which is also the most a session unit lives. A session that sends no event for 30 minutes, such as one stuck on a tool call that never returns, is stopped too: its turn ends with `error_runtime_silent`, and the step is tried again on its next attempt, resuming the same session.
+Every agent step has this limit, 240 minutes when its stage names none, which is also the most a session unit lives. When a step reaches it, the run ends and its card is told that the step ran out of time and that a higher `timeout_minutes` under its stage gives it more. A turn also stops at the run's deadline when that comes first; the run then fails with `error_run_deadline_passed`, as if the next step had found the deadline passed. A session that sends no event for 30 minutes, such as one stuck on a tool call that never returns, is stopped too: its turn ends with `error_runtime_silent`, and the step is tried again on its next attempt, resuming the same session.
 
 ### [approvals]
 

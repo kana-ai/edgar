@@ -15,7 +15,9 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 ### Fixed
 
 - A change to a project's configuration while a run is in flight, such as a check removed from the pack, no longer ends that run with `error_plan_drifted`. The run keeps working to the configuration its plan froze, as earlier versions did. Only a change that adds a protected path or an approval still stops it, before anything is pushed.
-
+- A step that reaches its stage's `timeout_minutes` now tells the card it ran out of time, and that raising `timeout_minutes` under `[stages.<step>]` gives it more, and its thread hears the run timed out. Before, the card read that a step failed through a fault in EDGAR.
+- Every run EDGAR ends (failed, out of time, a wait that ran out, or parked) now tells Slack once. A run that never posted gets one message in the `questions` channel with its card's key and the same sentence as the card comment. Before, only a run that had already posted heard that it ended.
+- An agent session now stops at the run's deadline when that comes before its stage's limit, and the run ends out of time. Before, a long step ran on past the deadline, and the run only ended when its next step started.
 - A notice queued during an update, such as a health notice, is no longer lost when a worker still on the older release picks it up first. A notice of a kind or shape that release does not know is now tried again later, with the usual backoff, so a worker on the newer release posts it; it is given up only once its attempts run out, like any other notice that keeps failing. Before, the older worker gave it up at once. See [error codes](docs/reference/errors.md#edgarengine).
 - A review asking for changes, or a comment, on one of EDGAR's pull requests is now read for a project whose cards come from another tracker, such as Linear, so it starts a revision. Before, only a project that also had a feed from that forge read them.
 
