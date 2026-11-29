@@ -110,6 +110,7 @@ export const AccountMenu: Story = {
     );
     const page = within(document.body);
     const appearance = within(await page.findByRole('group', { name: 'Appearance' }));
+    await expect(page.queryByRole('menuitem', { name: 'Sign out' })).toBeNull();
     await expect(appearance.getByRole('menuitemradio', { name: 'Light' })).toHaveAttribute(
       'aria-checked',
       'true',
@@ -118,6 +119,20 @@ export const AccountMenu: Story = {
     await expect(args.onTheme).toHaveBeenCalledWith('dark');
     await userEvent.keyboard('{Escape}');
     /* The a11y check runs after play; let the closing popup unmount first. */
+    await waitFor(() => expect(page.queryByRole('menu')).toBeNull());
+  },
+};
+
+/** With a way to sign out, the menu ends with Sign out; without one it has none. */
+export const SignOut: Story = {
+  args: { className: 'flex-1', onSignOut: fn<NonNullable<SidebarProps['onSignOut']>>() },
+  play: async ({ args, canvasElement }) => {
+    await userEvent.click(
+      within(canvasElement).getByRole('button', { name: 'Account menu: Maya Chen' }),
+    );
+    const page = within(document.body);
+    await userEvent.click(await page.findByRole('menuitem', { name: 'Sign out' }));
+    await expect(args.onSignOut).toHaveBeenCalledOnce();
     await waitFor(() => expect(page.queryByRole('menu')).toBeNull());
   },
 };

@@ -66,6 +66,7 @@ export {
   savedPosition,
   silenceReason,
   upstreamId,
+  type Assignee,
   type FeedComment,
   type FeedItem,
   type FeedPosition,

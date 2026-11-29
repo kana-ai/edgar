@@ -130,7 +130,7 @@ describe('usageOf', () => {
           cents: 425,
         },
       ],
-      { run: '1 run', stage: '1 step', model: '1 model', day: '3 days' },
+      { run: '1 run', stage: '1 stage', model: '1 model', day: '3 days' },
     ]);
   });
 
@@ -286,7 +286,7 @@ describe('loadUsage, every row from the source', () => {
     });
     const load = await loadUsage(client, new Date('2026-11-03T12:00:00Z'), 'UTC', firstPage);
     expect(load.usage).toMatchObject({
-      result: { ok: true, value: { meta: { stage: '230 steps' } } },
+      result: { ok: true, value: { meta: { stage: '230 stages' } } },
     });
     expect(
       load.usage.state === 'loaded' && load.usage.result.ok ? load.usage.result.value.stages : [],
