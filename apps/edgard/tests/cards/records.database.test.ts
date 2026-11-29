@@ -133,6 +133,7 @@ describe('the project port', () => {
         ci: 'expected',
         signOff: false,
         labels: [],
+        private: false,
         configuration: {
           repository: { url: 'https://github.com/octo/web.git', branch: null },
           checks: [{ name: 'unit', run: 'bun test' }],

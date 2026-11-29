@@ -3,6 +3,7 @@ import {
   callKey,
   ok,
   runId,
+  type BodyEdit,
   type CallFailure,
   type CheckRun,
   type CommitRequest,
@@ -110,6 +111,7 @@ export interface World {
   readonly log: string[];
   readonly commits: CommitRequest[];
   readonly drafts: DraftRequest[];
+  readonly edits: BodyEdit[];
   readonly labeled: { readonly number: number; readonly labels: readonly string[] }[];
   label: Result<void, ProviderError>;
   readonly prompts: string[];
@@ -136,6 +138,7 @@ export function world(): World {
       ci: 'expected',
       signOff: false,
       labels: [],
+      private: false,
       configuration: { checks: ['unit'] },
     },
     replies: {
@@ -205,6 +208,7 @@ export function world(): World {
     log: [],
     commits: [],
     drafts: [],
+    edits: [],
     labeled: [],
     label: ok(undefined),
     prompts: [],
@@ -289,6 +293,10 @@ function forge(state: World): Forge {
       return state.logTail;
     },
     ready: async () => logged(state, 'forge:ready', undefined),
+    editBody: async (request) => {
+      state.edits.push(request);
+      return logged(state, 'forge:editBody', undefined);
+    },
     contains: async (_repository, ancestor) =>
       logged(state, `forge:contains:${ancestor.slice(0, 7)}`, state.onMain.has(ancestor)),
     label: async (_repository, number, labels) => {

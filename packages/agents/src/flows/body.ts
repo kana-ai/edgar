@@ -5,10 +5,18 @@ import type { Plan } from './plan';
 import type { Finding, RoundFacts } from './review';
 import { failsOnBaseText, type VerifyOutcome } from './verify';
 
-/** The forge's CI as the body reports it: no CI, still running, or the ready decision. */
-export type CiState = { readonly kind: 'none' } | { readonly kind: 'running' } | ReadyAction;
+/** The forge's CI as the body reports it: no CI, still running, the ready decision, or why CI stopped with the checks it names. */
+export type CiState =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'running' }
+  | ReadyAction
+  | {
+      readonly kind: 'stopped';
+      readonly reason: 'real_failures' | 'unverified' | 'timed_out';
+      readonly checks: readonly string[];
+    };
 
-/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, and the implementer's notes, or null. */
+/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, the implementer's notes, or null, triage's reason as the cause, the verifier's risk, and the card's address to link when the repository is private, or null. */
 export interface BodyInput {
   readonly plan: Plan;
   readonly cardTitle: UntrustedText;
@@ -21,6 +29,9 @@ export interface BodyInput {
   readonly alsoFixes: readonly { readonly title: UntrustedText; readonly url: string }[];
   readonly largeDiffLines: number;
   readonly notes: string | null;
+  readonly cause: string;
+  readonly vetting: { readonly risk: Plan['risk']; readonly riskReason: string };
+  readonly card: string | null;
 }
 
 const denied = [
@@ -94,8 +105,10 @@ function paragraphs(text: string): string {
     .join('\n\n');
 }
 
+const draftStays = 'The pull request stays a draft.';
+
 /**
- * Describes the forge's CI in sentences that stay true, since the body is never edited after it opens.
+ * Describes the forge's CI in sentences that stay true until the body is updated once with CI's outcome.
  * @param ci The CI state.
  * @param checked Whether Edgar ran any check, so "listed above" names something.
  * @returns The lines.
@@ -116,10 +129,43 @@ function ciLines(ci: CiState, checked: boolean): string[] {
         ...ci.flaky.map((name) => `- ${code(name)} failed, then passed on a rerun.`),
         ...ci.baseFailing.map((name) => `- ${code(name)} fails on the base commit too.`),
       ];
+    case 'stopped':
+      return [stoppedLine(ci.reason, ci.checks.map(code).join(', '))];
     default:
       ci satisfies never;
       throw new Error('unreachable');
   }
+}
+
+/**
+ * Says why CI stopped and that the pull request stays a draft.
+ * @param reason Why CI stopped.
+ * @param checks The checks it names, as code spans joined by commas, or empty.
+ * @returns The line.
+ */
+function stoppedLine(reason: 'real_failures' | 'unverified' | 'timed_out', checks: string): string {
+  const named = checks === '' ? '' : `: ${checks}`;
+  switch (reason) {
+    case 'real_failures':
+      return `The repository's CI failed on the head commit${named}. ${draftStays}`;
+    case 'unverified':
+      return `This repository has no CI and Edgar ran no checks, so nothing tested this change. ${draftStays}`;
+    case 'timed_out':
+      return `The repository's CI did not finish in the time this workspace allows${named === '' ? '' : `${named} still ran`}. ${draftStays}`;
+    default:
+      reason satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
+/**
+ * Counts what one word names, in the plural past one.
+ * @param count The count.
+ * @param word The word, singular.
+ * @returns The count and the word.
+ */
+function counted(count: number, word: string): string {
+  return `${count} ${count === 1 ? word : `${word}s`}`;
 }
 
 /**
@@ -169,7 +215,7 @@ function unreadLines(rounds: readonly RoundFacts[]): string[] {
 }
 
 /**
- * Sums up the review rounds: the findings fixed, the ones still open when a person shipped as it is, and each one a second reading set aside; "found nothing" only when the last review read the change and raised nothing at all.
+ * Sums up the review rounds: how many read the change with the findings upheld, fixed and dropped, then the findings fixed, the ones still open when a person shipped as it is, and each one a second reading set aside; "found nothing" only when the last review read the change and raised nothing at all.
  * @param rounds The review rounds, oldest first; every round but the last had its upheld findings fixed.
  * @returns The lines of the section.
  */
@@ -179,7 +225,15 @@ function reviewLines(rounds: readonly RoundFacts[]): string[] {
   const dropped = rounds.flatMap((round) => round.dropped.map((entry) => entry.finding));
   const unread = unreadLines(rounds);
   const quiet = fixed.length === 0 && open.length === 0 && unread.length === 0;
+  const read = rounds.filter((round) => round.unreviewed === null).length;
+  const upheld = fixed.length + open.length;
   return [
+    ...(read === 0
+      ? []
+      : [
+          `${counted(read, 'review round')}: ${counted(upheld, 'finding')} upheld, ${fixed.length} fixed, ${dropped.length} dropped.`,
+          '',
+        ]),
     ...unread,
     ...(quiet && dropped.length === 0 ? ['The review found nothing to fix.'] : []),
     ...(quiet && dropped.length > 0 ? ['Nothing was fixed after review.'] : []),
@@ -207,6 +261,33 @@ function largeLines(input: BodyInput, files: number): string[] {
 }
 
 /**
+ * The card's address when it is a web link, to link from the body of a private repository's pull request.
+ * @param card The card's address, or null.
+ * @returns The line and a blank line, or none.
+ */
+function cardLines(card: string | null): string[] {
+  const url = card === null ? null : URL.parse(card);
+  if (url === null || (url.protocol !== 'https:' && url.protocol !== 'http:')) return [];
+  return [`The card: <${url.href}>`, ''];
+}
+
+/**
+ * The risk the plan gave, and the verifier's when it differs.
+ * @param input The plan and the verifier's risk.
+ * @returns The lines of the section.
+ */
+function riskLines(input: BodyInput): string[] {
+  const { plan, vetting } = input;
+  const line = `${riskNames[plan.risk]}: ${sentence(plain(plan.riskReason))}`;
+  if (vetting.risk === plan.risk && vetting.riskReason === plan.riskReason) return [line];
+  return [
+    line,
+    '',
+    `The verifier rated it ${riskNames[vetting.risk]}: ${sentence(plain(vetting.riskReason))}`,
+  ];
+}
+
+/**
  * The pull request's title from the plan: scrubbed, with no type prefix, cut at a word within 72 characters.
  * @param plan The plan.
  * @returns The title.
@@ -216,7 +297,7 @@ export function pullTitle(plan: Plan): string {
 }
 
 /**
- * Builds a pull request's title and body: why first, a notice when the change is large, then the files changed, how it was checked, the
+ * Builds a pull request's title and body: why first, with the card's link for a private repository, then the cause, a notice when the change is large, then the files changed, how it was checked, the
  * review, what was not verified, the risk and the new tests a reviewer should read.
  * @param input The plan, the card's title, verify's outcome, the CI state, the base proof, the rounds, the untested list and the issue it closes.
  * @returns The title, at most 72 characters, and the markdown body.
@@ -224,11 +305,14 @@ export function pullTitle(plan: Plan): string {
 export function pullText(input: BodyInput): { readonly title: string; readonly body: string } {
   const { plan } = input;
   const changed = input.rounds.at(-1)?.changedPaths ?? plan.paths;
+  const cause = paragraphs(input.cause);
   const body = [
     '## Why',
     `This change answers the request ${code(input.cardTitle)}.`,
     '',
+    ...cardLines(input.card),
     ...(input.closes === null ? [] : [`Closes #${input.closes}.`, '']),
+    ...(cause === '' ? [] : ['## Cause', cause, '']),
     ...(input.alsoFixes.length === 0
       ? []
       : [
@@ -257,7 +341,7 @@ export function pullText(input: BodyInput): { readonly title: string; readonly b
         ]),
     ...(input.notes === null ? [] : ['## Notes from the implementer', paragraphs(input.notes), '']),
     '## Risk',
-    `${riskNames[plan.risk]}: ${sentence(plain(plan.riskReason))}`,
+    ...riskLines(input),
     ...(plan.tests.length === 0
       ? []
       : [

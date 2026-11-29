@@ -273,7 +273,7 @@ const ProjectRouting = z.strictObject({
     .default([]),
 });
 
-/** `projects/<name>/edgar.toml`. A repository without a branch uses its default branch, and its `labels` go on every pull request Edgar opens there; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker; `[releases]` names the extension mount, service and environment a merged fix waits to run in, and how many days before the team is asked to check. */
+/** `projects/<name>/edgar.toml`. A repository without a branch uses its default branch, its `labels` go on every pull request Edgar opens there, and `private` lets those pull requests link the card; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker; `[releases]` names the extension mount, service and environment a merged fix waits to run in, and how many days before the team is asked to check. */
 export const ProjectFile = z.strictObject({
   project: z.strictObject({
     name: ProjectName,
@@ -287,6 +287,7 @@ export const ProjectFile = z.strictObject({
         ci: z.boolean().default(true),
         forge: MountId.optional(),
         sign_off: z.boolean().default(false),
+        private: z.boolean().default(false),
         labels: z
           .array(
             z.string().min(1, 'give each label a name').max(50, 'keep each label to 50 characters'),
