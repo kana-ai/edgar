@@ -158,6 +158,15 @@ describe('the Claude Code session', () => {
     expect(argv.slice(-2)).toEqual(['--', 'Fix it.']);
   });
 
+  test("keeps the CLI's own system prompt and appends the prefix to it", () => {
+    const spec = specFor('/s.sock');
+    const argv = claudeCodeArgv(optionsFor([]), spec, true, 'Go.');
+    expect([
+      argv[argv.indexOf('--append-system-prompt') + 1],
+      argv.includes('--system-prompt'),
+    ]).toEqual([new TextDecoder().decode(spec.prefix.bytes), false]);
+  });
+
   test('passes the agent effort as --effort, and no flag when the agent sets none', () => {
     const spec = specFor('/s.sock');
     const set = claudeCodeArgv(

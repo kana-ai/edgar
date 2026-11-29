@@ -38,6 +38,8 @@ A session starts with an empty environment. It gets a fixed `PATH`, a home folde
 
 The agent's skills are copied into `skills/<name>/` in that home before the session starts, since the session cannot see the workspace. Each new session copies them again, so a change a session makes to a copy does not reach the next one. A skill the agent names that the workspace does not hold stops the session before anything is copied, with `error_session_skill_missing`.
 
+The first message of a new session carries the checkout's `CLAUDE.md` and `AGENTS.md`, when it has them, so the agent works under the repository's own rules. Each file is cut to 32 KB at a line and fenced as untrusted repository text. A link or anything but a plain file is not read. The message travels as one command-line argument, so when the agent's prompt and the message leave too little room, the files are cut smaller, or left out, and the message says so. Codex reads `AGENTS.md` from its working folder itself, so a Codex session gets only `CLAUDE.md`. A resumed session gets nothing more, since its first message had them.
+
 Git runs with no system or global config. Slots are cloned with no hooks, no fsmonitor and no filters from outside the repository, so a config the agent writes cannot turn them back on.
 
 ## The model proxy

@@ -35,6 +35,7 @@ import { join } from 'node:path';
 import { errors } from '../error';
 import type { Logger } from '../process/logger';
 import { accessOf, askerOf, openGuard, policyOf, type Listen } from './guard';
+import { guided, readGuidance, type GuidanceFile } from './guidance';
 import { runtimeHost, type HostDependencies } from './host';
 import type { ModelProxy } from './proxy';
 
@@ -110,6 +111,7 @@ interface Prepared {
   readonly slot: string;
   readonly project: string;
   readonly tools: readonly ToolName[];
+  readonly guidance: readonly GuidanceFile[];
 }
 
 /**
@@ -410,7 +412,7 @@ async function startSession(
     model,
     prefixSha256: spec.prefix.sha256,
     definitionSha256: definition.definitionSha256,
-    handle: closing(started.value, close, state.live),
+    handle: closing(guided(started.value, prepared.guidance, spec), close, state.live),
     runFolder: join(dependencies.runsRoot, runId),
     redact: (value) => redactor([...proxy.secrets(), token.value])(value),
   });
@@ -449,6 +451,8 @@ async function open(
   if (!slot.ok) return slot;
   const placed = await placeSkills(dependencies.registry, definition, slot.value.path);
   if (!placed.ok) return placed;
+  const resumed = request.resume;
+  const guidance = resumed ? [] : await readGuidance(slot.value.path, runtime.value.name);
   return startSession(
     dependencies,
     state,
@@ -459,6 +463,7 @@ async function open(
       slot: slot.value.path,
       project: slot.value.project,
       tools: tools.value,
+      guidance,
     },
     signal,
   );

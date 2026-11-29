@@ -75,7 +75,7 @@ function pipeSpawner(
 }
 
 /**
- * Builds the SDK options of one turn: the CLI piped from the session's unit, no user settings or MCP, permission mode default, only the session's tools with none pre-allowed, both the permission callback and a blocking PreToolUse hook on the guard, and the SDK's `effort` only when the agent sets one.
+ * Builds the SDK options of one turn: the CLI piped from the session's unit, Claude Code's own system prompt with the prefix appended, no user or repository settings or MCP, permission mode default, only the session's tools with none pre-allowed, both the permission callback and a blocking PreToolUse hook on the guard, and the SDK's `effort` only when the agent sets one.
  * @param options The runtime options.
  * @param spec The session.
  * @param first Whether this is the session's first turn.
@@ -96,7 +96,11 @@ export function sdkOptions(
   return {
     model: spec.agent.model,
     ...(spec.agent.effort === undefined ? {} : { effort: spec.agent.effort }),
-    systemPrompt: new TextDecoder().decode(spec.prefix.bytes),
+    systemPrompt: {
+      type: 'preset',
+      preset: 'claude_code',
+      append: new TextDecoder().decode(spec.prefix.bytes),
+    },
     settingSources: [],
     strictMcpConfig: true,
     permissionMode: 'default',

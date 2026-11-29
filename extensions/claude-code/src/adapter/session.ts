@@ -52,7 +52,7 @@ export function shellToolOf(spec: SessionSpec): string {
 }
 
 /**
- * Builds the argv of one turn: permission mode default, only the session's tools exist and none is pre-allowed, no user settings or MCP, the guard as the PreToolUse hook, which blocks the call when it fails or times out, and `--effort` only when the agent sets one.
+ * Builds the argv of one turn: the CLI's own system prompt with the prefix appended, permission mode default, only the session's tools exist and none is pre-allowed, no user or repository settings or MCP, the guard as the PreToolUse hook, which blocks the call when it fails or times out, and `--effort` only when the agent sets one.
  * @param options The runtime options.
  * @param spec The session.
  * @param first Whether this is the session's first turn.
@@ -97,7 +97,7 @@ export function claudeCodeArgv(
     '',
     '--settings',
     JSON.stringify(settings),
-    '--system-prompt',
+    '--append-system-prompt',
     new TextDecoder().decode(spec.prefix.bytes),
     ...(first ? ['--session-id', spec.sessionId] : ['--resume', spec.sessionId]),
     '--',

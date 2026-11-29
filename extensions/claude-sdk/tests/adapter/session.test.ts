@@ -181,6 +181,15 @@ describe('the Claude Agent SDK session', () => {
     ).toBeString();
   });
 
+  test("keeps the SDK's default Claude Code system prompt and appends the prefix to it", () => {
+    const spec = specFor('/s.sock');
+    expect(sdkOptions(options, spec, true, new AbortController()).systemPrompt).toEqual({
+      type: 'preset',
+      preset: 'claude_code',
+      append: new TextDecoder().decode(spec.prefix.bytes),
+    });
+  });
+
   test("passes the agent effort as the SDK's effort, and none when the agent sets none", () => {
     const spec = specFor('/s.sock');
     const set = sdkOptions(

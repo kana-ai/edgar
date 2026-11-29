@@ -8,6 +8,7 @@ No release has been published yet. This is what exists in the code today.
 
 ### Fixed
 
+- Agents on `claude-code` and `claude-sdk` keep Claude Code's own system prompt, with the agent's prompt appended to it, instead of losing it to a replacement. Every runtime's first message now carries the checkout's `CLAUDE.md` and `AGENTS.md`, each cut to 32 KB at a line and fenced as untrusted repository text, so agents follow the repository's own rules. Codex, which reads `AGENTS.md` itself, gets only `CLAUDE.md`. The files are cut smaller, or left out, when the turn would not fit on the command line, and the message says so. Settings and hooks in the checkout still never load.
 - A retry of a run from one stage no longer answers with the run an earlier retry of the same version made from another stage: each stage a run is retried from makes its own run, and only a repeat of the same retry finds the first.
 - Retrying a run from its start, or from a stage it never ran because it was itself a retry from a later stage, starts from the input of the run in its retry chain that ran that stage, instead of from the later stage's input, which failed at once with `error_step_input_invalid`.
 - A check whose program is not installed, or whose command is wrong, now ends the run at once with `error_check_command_missing` and a comment on the card, instead of sending the implementer through repair rounds that cannot fix it.

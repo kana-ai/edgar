@@ -7,6 +7,7 @@ Gives EDGAR a runtime: agent sessions with the Codex command line. An agent uses
 - **Runtime:** one `codex exec` process per turn, inside the session's sandboxed unit, in Codex's own read-only sandbox, with approvals off and hosted web search off.
 - EDGAR points Codex at its model proxy with its own provider entry, over https, so Codex reads the session token as its key.
 - The agent's `effort`, when its `AGENT.md` sets one, is passed as `model_reasoning_effort`, which takes the same five levels.
+- Codex reads the checkout's `AGENTS.md` itself. EDGAR adds the checkout's `CLAUDE.md`, fenced, to the first message.
 
 ## Options
 

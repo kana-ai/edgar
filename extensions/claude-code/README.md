@@ -8,6 +8,7 @@ Gives EDGAR a runtime: agent sessions with the Claude Code command line. An agen
 - Every tool call goes through EDGAR's guard, through a `PreToolUse` hook that runs `edgar guard`. A hook that fails or times out blocks the call.
 - Only the session's own tools exist, none is pre-allowed, and user settings and MCP servers are off.
 - The agent's `effort`, when its `AGENT.md` sets one, is passed as `--effort`.
+- Claude Code keeps its own system prompt. EDGAR appends the agent's prompt with `--append-system-prompt`, and loads no settings or hooks from the checkout (`--setting-sources ''`). The checkout's `CLAUDE.md` and `AGENTS.md` come in the first message, fenced. See [Sessions and sandbox](../../docs/concepts/sessions-and-sandbox.md#what-a-session-sees).
 
 ## Options
 

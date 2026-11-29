@@ -7,6 +7,7 @@ Gives EDGAR a runtime: agent sessions driven with the Claude Agent SDK, with the
 - **Runtime:** `edgard` drives each turn with the SDK. The `claude` command line the SDK starts runs as a piped process inside the session's sandboxed unit, never on the host, with the session environment only.
 - Every tool call goes through EDGAR's guard, as a pre-tool hook. Sessions can be resumed.
 - The agent's `effort`, when its `AGENT.md` sets one, is passed as the SDK's `effort` option.
+- The SDK keeps Claude Code's own system prompt (the `claude_code` preset). EDGAR appends the agent's prompt to it, and loads no settings or hooks from the checkout (`settingSources: []`). The checkout's `CLAUDE.md` and `AGENTS.md` come in the first message, fenced. See [Sessions and sandbox](../../docs/concepts/sessions-and-sandbox.md#what-a-session-sees).
 
 ## Options
 

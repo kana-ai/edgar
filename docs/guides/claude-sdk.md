@@ -17,6 +17,8 @@ export default defineConfig({
 
 An agent uses it when its `AGENT.md` says `runtime: claude-sdk`. When the `AGENT.md` also sets `effort`, EDGAR passes it as the SDK's `effort` option.
 
+The SDK keeps Claude Code's own system prompt, the `claude_code` preset, and EDGAR appends the agent's prompt to it. It loads no settings or hooks from the checkout. The checkout's `CLAUDE.md` and `AGENTS.md` come in the session's first message instead, fenced as untrusted text. See [Sessions and sandbox](../concepts/sessions-and-sandbox.md#what-a-session-sees).
+
 ## Options
 
 None. Pass nothing, or `{}`.
