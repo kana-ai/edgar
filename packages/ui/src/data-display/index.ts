@@ -14,6 +14,7 @@ export { RunList, type RunListItem, type RunListProps } from './run-list';
 export {
   type ChipSize,
   type RunState,
+  type ShownState,
   StatusChip,
   type StatusChipProps,
   StatusIcon,
