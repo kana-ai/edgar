@@ -55,6 +55,7 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 - A project check now gets `EDGAR_CHANGED_PATHS`, the paths the run's change touched, one per line, as earlier versions gave it, so a check can build or test only what moved. It is unset for a setup step and for a check on a copy of the base commit. See [environment variables](docs/reference/environment.md).
 - A worker under systemd with `WatchdogSec` tells systemd it is alive after each healthy heartbeat, so systemd restarts a worker that is stuck or cut off from its database. Before, such a worker stayed up, doing nothing, until a person restarted it. See [self-hosting](docs/operating/self-hosting.md).
 - `edgard` no longer writes a token, a key or a URL's password to its log when a caller passes one in a log field or message by mistake. Each log line is now redacted of every known key shape, such as Slack, GitHub, Anthropic, OpenAI and Linear tokens, of `Bearer` values, and of the password in a URL's `user:password@` part, which is written as `[redacted]`. Transcripts and outward writes now redact a URL's password too. See [the security model](docs/concepts/security-model.md#how-secrets-are-kept).
+- A Slack reminder or ask now looks up at most four people at once, and EDGAR's own agent loop runs at most eight read-only tool calls of one step at once; a read still running at the loop's stall time ends unknown, and the calls not started by then do not run. Before, every lookup or call of a step started together, however many there were.
 
 ## [0.1.0] - 2026-11-29
 
