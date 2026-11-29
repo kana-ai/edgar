@@ -210,7 +210,7 @@ sudo systemctl enable --now edgar-work edgar-serve
 journalctl -u edgar-work -f
 ```
 
-`edgard` writes JSON log lines to standard output, so journald keeps them. It exits with code 2 when an `EDGAR_` variable is wrong and 1 when a part does not start; `Restart=on-failure` brings it back. Start `edgar-work` first: it runs the migrations.
+`edgard` writes JSON log lines to standard output, so journald keeps them. A value that looks like a token, a key or a URL's password is written as `[redacted]`; see [the security model](../concepts/security-model.md#how-secrets-are-kept). It exits with code 2 when an `EDGAR_` variable is wrong and 1 when a part does not start; `Restart=on-failure` brings it back. Start `edgar-work` first: it runs the migrations.
 
 On `systemctl stop` or a deploy, `edgard` stops claiming steps, stops the steps it holds with their agent sessions and checks, puts their runs back in the queue, and exits 0 within 20 seconds; the next process resumes each step once. `TimeoutStopSec=30` gives it that time, and `KillMode=mixed` sends the stop signal to `edgard` alone, so it stops its sessions and checks itself.
 

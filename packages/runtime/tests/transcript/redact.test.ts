@@ -91,6 +91,25 @@ describe('redactor', () => {
     });
   });
 
+  test.each([
+    [
+      'postgres://edgar:hunter2@db.example.com:5432/edgar',
+      'postgres://edgar:[redacted]@db.example.com:5432/edgar',
+    ],
+    ['https://bot:p%40ss@example.com/x', 'https://bot:[redacted]@example.com/x'],
+    ['redis://:only-a-password@cache.example.com', 'redis://:[redacted]@cache.example.com'],
+  ])("redacts the password of a URL's user part: %s", (text, expected) => {
+    expect(redact(`at ${text} now`)).toBe(`at ${expected} now`);
+  });
+
+  test.each([
+    'https://example.com:8443/path@v2',
+    'https://user@example.com/x',
+    'time 12:30 at noon@home',
+  ])('leaves a URL with no password alone: %s', (text) => {
+    expect(redact(text)).toBe(text);
+  });
+
   test('ends a cycle instead of looping', () => {
     const looping: { self?: unknown } = {};
     looping.self = looping;
