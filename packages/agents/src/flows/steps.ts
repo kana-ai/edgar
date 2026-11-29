@@ -17,6 +17,7 @@ import { freeze, Plan, PlanDecline, verifyFrozen } from './plan';
 import type { CardPorts } from './ports';
 import {
   Bounced,
+  Finding,
   Findings,
   Implemented,
   type Halt,
@@ -40,8 +41,12 @@ import {
 import { seenWrite } from './triage';
 import { againstBase, runChecks } from './verify';
 
-/** What every agent step ends with: the model's last reply. */
-export const Reply = z.object({ text: z.string() });
+/** What every agent step ends with: the model's last reply, the model that answered, and whether it was the agent's fallback model; replies stored before the model was recorded have neither. */
+export const Reply = z.object({
+  text: z.string(),
+  model: z.string().optional(),
+  fallback: z.boolean().optional(),
+});
 /** What every agent step ends with. */
 export type Reply = z.infer<typeof Reply>;
 
@@ -182,11 +187,11 @@ export function teamOnly(state: {
 }
 
 /**
- * The first step: owes the "seen" reaction before any model runs, and reads the project.
+ * The first step: owes the "seen" reaction before any model runs, and reads the project and its other open cards Edgar has runs for.
  * @param ports The ports.
  * @param context The step's context, whose transaction the owed write joins.
  * @param input The run input.
- * @returns The run input and the project.
+ * @returns The run input, the project and the other cards.
  */
 export async function seen(
   ports: CardPorts,
@@ -202,7 +207,7 @@ export async function seen(
         : operationId(`${context.runId}:seen${card.suffix}`, 0);
     await ports.owe(context, seenWrite(card.target, operation, ports.now()));
   }
-  return ok({ input, project: project.value });
+  return ok({ input, project: project.value, others: [...(await ports.others(context))] });
 }
 
 /**
@@ -445,10 +450,10 @@ export async function implemented(
     return ok(new Jump('checked', refused({ ...state, work }, found)));
   }
   const reason = named.replan;
-  const { input, project, plan, slot, asked, instructions } = state;
+  const { input, project, others, plan, slot, asked, instructions } = state;
   if (state.replan === null) {
     const replan = { reason, previous: plan.summary, slot, asked, instructions };
-    return ok(new Jump('plan', { input, project, reason: state.reason, replan }));
+    return ok(new Jump('plan', { input, project, others, reason: state.reason, replan }));
   }
   const found = problem(errors, 'error_plan_rejected', { reason });
   return ok(await halted(ports, context, state, planRejectedText(reason), found));
@@ -609,10 +614,29 @@ export async function reviewed(
 const Verdicts = z.strictObject({
   upheld: z.array(z.string()),
   dropped: z.array(z.strictObject({ id: z.string(), reason: z.string().min(1) })),
+  own: z.array(Finding).max(20).default([]),
 });
 
 /**
- * Reads the bouncer's verdicts: a finding it upheld stays, every other is dropped with the reason recorded, so a finding it did not reproduce never holds the loop open.
+ * The bouncer's verdict shape for one round: every reviewer finding must be upheld or dropped by its id, so one left out goes back to the bouncer instead of counting as dropped.
+ * @param ids The ids of the reviewer's findings.
+ * @returns The schema.
+ */
+function verdictsFor(ids: readonly string[]) {
+  return Verdicts.superRefine((value, check) => {
+    const named = new Set([...value.upheld, ...value.dropped.map((entry) => entry.id)]);
+    for (const id of ids)
+      if (!named.has(id))
+        check.addIssue({
+          code: 'custom',
+          path: ['upheld'],
+          message: `${id} is neither upheld nor dropped`,
+        });
+  });
+}
+
+/**
+ * Reads the bouncer's verdicts: a finding it upheld stays, one it dropped goes with the reason recorded, so a finding it did not reproduce never holds the loop open, and the problems it found itself are upheld beside the reviewer's; a reply that leaves a finding out goes back to the bouncer.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply The bouncer's reply.
@@ -627,19 +651,24 @@ export async function bounced(
 > {
   const stored = await carried(ports, context, 'bounce', Findings);
   if (!stored.ok) return stored;
-  const read = reread('bounce', reply, Verdicts, stored.value);
+  const ids = stored.value.findings.map((finding) => finding.id);
+  const read = reread('bounce', reply, verdictsFor(ids), stored.value);
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: verdicts, state } = read.value;
   const kept = new Set(verdicts.upheld);
   const reasons = new Map(verdicts.dropped.map((entry) => [entry.id, entry.reason]));
   const findings = state.findings;
-  const upheld = findings.filter((finding) => kept.has(finding.id));
+  const taken = new Set(ids);
+  const own = verdicts.own.map((finding) =>
+    taken.has(finding.id) ? { ...finding, id: `bouncer-${finding.id}` } : finding,
+  );
+  const upheld = [...findings.filter((finding) => kept.has(finding.id)), ...own];
   const dropped = findings
     .filter((finding) => !kept.has(finding.id))
     .map((finding) => ({
       finding,
-      reason: reasons.get(finding.id) ?? 'The bouncer did not reproduce it.',
+      reason: reasons.get(finding.id) ?? 'The bouncer upheld neither this nor dropped it.',
     }));
   return ok({ ...state, upheld, dropped, unreviewed: null });
 }

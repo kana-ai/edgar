@@ -15,19 +15,54 @@ const signal = new AbortController().signal;
 
 const options = { teams: ['ENG'], label: 'edgar', excludeAssigneeEmails: ['Bot@Example.com'] };
 
+/** Linear's answer for issues with no comments, attachments or linked issues. */
+const noContext = (): Response => answer(200, { data: { issues: { nodes: [] } } });
+
 /**
- * Builds a feeder over a fake fetcher.
- * @param answers The fetcher's answers.
- * @returns The feeder and what it sent.
+ * Tells a call for the context of a page's issues from the feed's own call.
+ * @param init The request.
+ * @returns True for a context call.
  */
-function feederWith(answers: readonly (Response | Error)[]) {
+function asksContext(init: RequestInit): boolean {
+  return typeof init.body === 'string' && init.body.includes('query Context');
+}
+
+/**
+ * Builds a feeder over a fake fetcher; context calls take the context answers, then an empty context.
+ * @param answers The fetcher's answers to the feed's own calls.
+ * @param contexts The answers to context calls, in order.
+ * @returns The feeder, the feed calls it sent, and the context calls.
+ */
+function feederWith(
+  answers: readonly (Response | Error)[],
+  contexts: readonly (Response | Error)[] = [],
+) {
   const fake = replay(answers);
+  const asked = replay([...contexts, ...Array.from({ length: 10 }, noContext)]);
+  const fetch: Fetcher = (url, init) =>
+    asksContext(init) ? asked.fetch(url, init) : fake.fetch(url, init);
   const feeder = linearFeeder({
     options,
     environment: { LINEAR_API_KEY: new Secret('lin_api_key') },
-    fetch: fake.fetch,
+    fetch,
   });
-  return { feeder, sent: fake.sent };
+  return { feeder, sent: fake.sent, contexts: asked.sent };
+}
+
+/**
+ * Loads the captured page with its second issue completed.
+ * @returns The answer.
+ */
+async function pageWithClosed() {
+  const body = z
+    .looseObject({
+      data: z.looseObject({ issues: z.looseObject({ nodes: z.array(z.looseObject({})) }) }),
+    })
+    .parse((await captured('feed')).body);
+  const nodes = body.data.issues.nodes.map((node, index) =>
+    index === 1 ? { ...node, state: { type: 'completed' } } : node,
+  );
+  return answer(200, { ...body, data: { ...body.data, issues: { ...body.data.issues, nodes } } });
 }
 
 /**
@@ -216,6 +251,62 @@ describe('linearFeeder', () => {
     });
   });
 
+  test('adds the newest comments, attachment links and linked issues of each open issue, asking for open issues only', async () => {
+    const context = {
+      id: '5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c01',
+      comments: { nodes: [{ body: 'Newest: it fails on Safari too.' }, { body: 'Older.' }] },
+      attachments: { nodes: [{ url: 'https://github.com/acme/app/pull/9' }] },
+      relations: {
+        nodes: [{ relatedIssue: { url: 'https://elsewhere.example/example/issue/ENG-7/title' } }],
+      },
+      inverseRelations: {
+        nodes: [{ issue: { url: 'https://linear.app/example/issue/ENG-8/other' } }],
+      },
+    };
+    const { feeder, contexts } = feederWith(
+      [await pageWithClosed()],
+      [answer(200, { data: { issues: { nodes: [context] } } })],
+    );
+    const result = await feeder.poll(null, signal);
+    if (!result.ok) throw new Error(result.error.code);
+    expect(contexts).toHaveLength(1);
+    expect(contexts[0]?.body).toMatchObject({
+      variables: { ids: ['5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c01'], first: 1 },
+    });
+    expect(result.value.items.map((item) => [item.comments, item.links])).toEqual([
+      [
+        ['Newest: it fails on Safari too.', 'Older.'],
+        [
+          'https://github.com/acme/app/pull/9',
+          'https://linear.app/example/issue/ENG-7/title',
+          'https://linear.app/example/issue/ENG-8/other',
+        ],
+      ],
+      [undefined, undefined],
+    ]);
+  });
+
+  test('leaves the issues without context when their context answer cannot be read', async () => {
+    const { feeder } = feederWith(
+      [await fixture('feed')],
+      [answer(200, { data: { issues: { nodes: 'none' } } })],
+    );
+    const result = await feeder.poll(null, signal);
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.items.map((item) => item.comments)).toEqual([undefined, undefined]);
+  });
+
+  test('fails the page when the context call fails for any other reason', async () => {
+    const { feeder } = feederWith(
+      [await fixture('feed')],
+      [await fixture('errors/unauthenticated')],
+    );
+    expect(await feeder.poll(null, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_linear_unauthenticated' },
+    });
+  });
+
   test('sends the saved lower bound as an updatedAt filter', async () => {
     const { feeder, sent } = feederWith([await page({ hasNextPage: false, endCursor: null })]);
     const at = position({
@@ -244,6 +335,7 @@ describe('linearFeeder', () => {
     const total = 25;
     const filters: string[] = [];
     const fetch: Fetcher = async (_url, init) => {
+      if (asksContext(init)) return noContext();
       const body: unknown = JSON.parse(typeof init.body === 'string' ? init.body : '{}');
       const variables = z
         .object({ variables: z.object({ after: z.string().nullable(), filter: z.unknown() }) })

@@ -11,7 +11,7 @@ export const commitId = z.string().regex(/^[0-9a-f]{40}$/);
 /** A check's verdict. */
 export const checkVerdict = z.enum(['passed', 'failed', 'pending', 'unavailable']);
 
-/** The card a feeder run carries, as the engine's poll builds it, with where and when it was seen, and what stays the same across its sightings, when it is a sighting. */
+/** The card a feeder run carries, as the engine's poll builds it, with where and when it was seen, and what stays the same across its sightings, when it is a sighting.; `comments` are its newest comments, newest first, and `links` its attachment and linked-card links, each absent on a card with none and on a run stored before they existed. */
 const CardItem = z.strictObject({
   upstreamId,
   key: z.string().min(1).max(100).exactOptional(),
@@ -26,6 +26,8 @@ const CardItem = z.strictObject({
   seenCommit: commitId.exactOptional(),
   environment: z.string().min(1).max(100).exactOptional(),
   fingerprint: z.string().min(1).max(200).exactOptional(),
+  comments: z.array(z.string()).max(50).exactOptional(),
+  links: z.array(z.string()).max(50).exactOptional(),
 });
 
 /** The input a card.to-pr run starts with; `base` replays the run from an older commit when given, and `riders` are the other findings of a batch the same change fixes, none for a run stored before batches; `recurrenceOf` names the run whose fix did not hold, when the card was seen again on a build that holds it. */
@@ -76,8 +78,18 @@ export type Reask = z.infer<typeof Reask>;
 /** The optional field every state an agent step reads carries for its one second try. */
 export const reask = Reask.optional();
 
-/** After the card was marked seen: the run input and the project. */
-export const Seen = z.strictObject({ input: RunInput, project: ProjectFacts, reask });
+/** Another open card of the project that Edgar has a run for: its title, untrusted, and its link. */
+const OtherCard = z.strictObject({ title: z.string(), url: z.string() });
+/** Another open card of the project that Edgar has a run for. */
+export type OtherCard = z.infer<typeof OtherCard>;
+
+/** After the card was marked seen: the run input, the project, and the project's other open cards Edgar has runs for, so triage can spot a duplicate; a state stored before they were read has none. */
+export const Seen = z.strictObject({
+  input: RunInput,
+  project: ProjectFacts,
+  others: z.array(OtherCard).max(50).default([]),
+  reask,
+});
 
 /** A run's checkout: its folder and the commit it was made at. */
 export const slotFacts = z.strictObject({ path: z.string().min(1), base: commitId });
@@ -109,7 +121,8 @@ export const Planned = Triaged.extend({
   frozen: z.strictObject({ input: json, configuration: json, digest: z.string() }),
 });
 
-const Finding = z.strictObject({
+/** One review finding: its id, the file and what is wrong. */
+export const Finding = z.strictObject({
   id: z.string().min(1).max(100),
   path: z.string().min(1).max(500),
   summary: z.string().min(1).max(1000),
