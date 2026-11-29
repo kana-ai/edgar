@@ -71,7 +71,7 @@ export const RetentionSection = z.strictObject({
 /** `[retention]`, parsed. */
 export type RetentionSection = z.infer<typeof RetentionSection>;
 
-/** The run limits when edgar.toml names none: three implement attempts, three CI reruns of a failing check, thirty minutes of CI, ten pull requests an hour and forty a day, three runs in triage at once, three review rounds, and a large-change notice past 200 diff lines. */
+/** The run limits when edgar.toml names none: three implement attempts, three CI reruns of a failing check, thirty minutes of CI, ten pull requests an hour and forty a day, three runs in triage at once, three review rounds, a large-change notice past 200 diff lines, and no new run on a worker with less than 2 GB of free disk. */
 export const DEFAULT_LIMITS = {
   max_attempts: 3,
   max_repairs: 3,
@@ -81,6 +81,7 @@ export const DEFAULT_LIMITS = {
   triage_concurrency: 3,
   review_passes: 3,
   large_diff_lines: 200,
+  min_free_disk_gb: 2,
 } as const;
 
 /**
@@ -98,7 +99,7 @@ function limit(name: string, max: number, fallback: number) {
     .default(fallback);
 }
 
-/** `[limits]`: how far a run goes before it parks on a person or waits: implement attempts after a refused verify, CI reruns of a failing check, minutes the CI stage waits on the forge, pull requests opened across the workspace in an hour and in a day, card runs in triage at once, and review rounds; the diff lines past which a pull request body says it is a large change, off at 0; and the dollars one Chat answer may spend, uncapped when absent. */
+/** `[limits]`: how far a run goes before it parks on a person or waits: implement attempts after a refused verify, CI reruns of a failing check, minutes the CI stage waits on the forge, pull requests opened across the workspace in an hour and in a day, card runs in triage at once, and review rounds; the diff lines past which a pull request body says it is a large change, off at 0; the free disk in gigabytes below which a worker starts no new run, off at 0; and the dollars one Chat answer may spend, uncapped when absent. */
 export const LimitsSection = z.strictObject({
   max_attempts: limit('max_attempts', 20, DEFAULT_LIMITS.max_attempts),
   max_repairs: limit('max_repairs', 10, DEFAULT_LIMITS.max_repairs),
@@ -112,6 +113,11 @@ export const LimitsSection = z.strictObject({
     .min(0, 'set large_diff_lines to 0 or more; 0 turns the notice off')
     .max(100_000, 'set large_diff_lines to 100000 or less')
     .default(DEFAULT_LIMITS.large_diff_lines),
+  min_free_disk_gb: z
+    .number('set min_free_disk_gb to a number of gigabytes')
+    .min(0, 'set min_free_disk_gb to 0 or more; 0 turns the floor off')
+    .max(10_000, 'set min_free_disk_gb to 10000 or less')
+    .default(DEFAULT_LIMITS.min_free_disk_gb),
   chat_answer_usd: z
     .number('set chat_answer_usd to a number of dollars')
     .positive('set chat_answer_usd above 0')
