@@ -119,6 +119,26 @@ describe('incidentFeeder', () => {
     );
   });
 
+  test('names the kind of an open incident as its fingerprint and when it was last seen, the same kind again after the quiet window', async () => {
+    const { feeder } = feederOf([page(storm(3)), page(storm(1, '2026-11-28T06:30:00.000Z'))]);
+    const first = await feeder.poll(null, signal);
+    if (!first.ok) throw new Error(first.error.code);
+    const second = await feeder.poll(first.value.next, signal);
+    if (!second.ok) throw new Error(second.error.code);
+    const [opened] = first.value.items;
+    const [reopened] = second.value.items;
+    expect(opened?.fingerprint).toMatch(/^[0-9a-f]{16}$/);
+    expect(String(opened?.upstreamId)).toBe(
+      `${opened?.fingerprint}-${Date.parse('2026-11-28T05:00:00.000Z') / 1000}`,
+    );
+    expect(opened?.seenAt).toBe('2026-11-28T05:00:02.000Z');
+    expect(reopened?.fingerprint).toBe(opened?.fingerprint ?? 'missing');
+    expect(reopened?.upstreamId).not.toBe(opened?.upstreamId ?? 'missing');
+    expect(reopened?.seenAt).toBe('2026-11-28T06:30:00.000Z');
+    expect(reopened?.seenCommit).toBeUndefined();
+    expect(reopened?.environment).toBeUndefined();
+  });
+
   test('raises one incident per kind and ignores lines under the floor', async () => {
     const { feeder } = feederOf([
       page([
