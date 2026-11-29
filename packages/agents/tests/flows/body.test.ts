@@ -60,6 +60,7 @@ const input: BodyInput = {
   cause: 'The handler sends a request on every click.',
   vetting: { risk: 'low', riskReason: "Only the button's click handler changes" },
   card: null,
+  parts: [],
 };
 
 const rendered = [
@@ -399,6 +400,33 @@ describe('the deeper body', () => {
     expect(unverified.body).toContain(
       'This repository has no CI and Edgar ran no checks, so nothing tested this change. The pull request stays a draft.',
     );
+  });
+});
+
+describe('a change across repositories', () => {
+  test('links each other part by its pull request, or says it is not opened yet, right after why', () => {
+    const { body } = pullText({
+      ...input,
+      parts: [
+        { repository: 'octo/api', url: 'https://example.com/octo/api/pull/3' },
+        { repository: 'octo/web', url: null },
+      ],
+    });
+    expect(body).toContain(
+      [
+        '## One change across repositories',
+        'This pull request is one part of a change. Review and merge it together with the other parts:',
+        '- `octo/api`: https://example.com/octo/api/pull/3',
+        '- `octo/web`: not opened yet',
+      ].join('\n'),
+    );
+    expect(body.indexOf('## One change across repositories')).toBeLessThan(
+      body.indexOf('## What changed'),
+    );
+  });
+
+  test('a change in one repository has no such section', () => {
+    expect(pullText(input).body).not.toContain('One change across repositories');
   });
 });
 

@@ -30,18 +30,27 @@ const CardItem = z.strictObject({
   links: z.array(z.string()).max(50).exactOptional(),
 });
 
-/** The input a card.to-pr run starts with; `base` replays the run from an older commit when given, and `riders` are the other findings of a batch the same change fixes, none for a run stored before batches; `recurrenceOf` names the run whose fix did not hold, when the card was seen again on a build that holds it. */
+/** A run that is one part of a change across repositories: the run that planned the change, triage's reason, this repository's plan, and the repositories of the other parts. */
+const PartOf = z.strictObject({
+  of: runId,
+  reason: z.string(),
+  plan: Plan,
+  siblings: z.array(PullWatch.shape.repository).min(1).max(3),
+});
+
+/** The input a card.to-pr run starts with; `base` replays the run from an older commit when given, and `riders` are the other findings of a batch the same change fixes, none for a run stored before batches; `recurrenceOf` names the run whose fix did not hold, when the card was seen again on a build that holds it; `part` is set on a run that is one part of a change another run planned. */
 export const RunInput = z.strictObject({
   trust: z.enum(['team', 'outside']),
   item: CardItem,
   riders: z.array(CardItem).max(19).default([]),
   base: commitId.nullable().default(null),
   recurrenceOf: runId.exactOptional(),
+  part: PartOf.exactOptional(),
 });
 /** The input a card.to-pr run starts with. */
 export type RunInput = z.infer<typeof RunInput>;
 
-/** What the workflow needs to know about the run's project: its forge, repository, checks, CI, whether its commits are signed off, the labels its pull requests get, the path globs a change to which waits for a person, the labels that mark a card a bug, the gates a person clears before the branch, whether its repository is private, so its pull requests may link the card, non-secret configuration, and where its releases are read when it waits for a merged fix to run; a state stored before sign-off, labels protected paths or privacy existed reads as not signed off, unlabeled, protecting nothing and public. */
+/** What the workflow needs to know about the run's project: its forge, repository, checks, CI, whether its commits are signed off, the labels its pull requests get, the path globs a change to which waits for a person, the labels that mark a card a bug, the gates a person clears before the branch, whether its repository is private, so its pull requests may link the card, non-secret configuration, the workspace's other projects with their repositories, which a change may also need, and where its releases are read when it waits for a merged fix to run; a state stored before sign-off, labels protected paths or privacy existed reads as not signed off, unlabeled, protecting nothing and public. */
 export const ProjectFacts = z.strictObject({
   mount: z.string().min(1),
   repository: PullWatch.shape.repository,
@@ -68,6 +77,10 @@ export const ProjectFacts = z.strictObject({
   private: z.boolean().default(false),
   configuration: json,
   analyze: z.boolean().default(false),
+  neighbours: z
+    .array(z.strictObject({ project: z.string().min(1), repository: PullWatch.shape.repository }))
+    .max(50)
+    .default([]),
   releases: z
     .strictObject({
       mount: z.string().min(1),

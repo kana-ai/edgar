@@ -33,6 +33,7 @@ export interface BodyInput {
   readonly cause: string;
   readonly vetting: { readonly risk: Plan['risk']; readonly riskReason: string };
   readonly card: string | null;
+  readonly parts: readonly { readonly repository: string; readonly url: string | null }[];
 }
 
 const denied = [
@@ -302,7 +303,25 @@ export function pullTitle(plan: Plan): string {
 }
 
 /**
- * Builds a pull request's title and body: why first, with the card's link for a private repository, then the cause, a notice when the change is large, then the files changed, how it was checked, the
+ * The section that links the other parts of a change across repositories, each by the pull request it opened, or as not opened yet.
+ * @param parts The other parts.
+ * @returns The lines, or none for a change in one repository.
+ */
+function partLines(parts: BodyInput['parts']): string[] {
+  if (parts.length === 0) return [];
+  return [
+    '## One change across repositories',
+    'This pull request is one part of a change. Review and merge it together with the other parts:',
+    ...parts.map(
+      (part) =>
+        `- ${code(part.repository)}: ${part.url === null ? 'not opened yet' : scrub(part.url)}`,
+    ),
+    '',
+  ];
+}
+
+/**
+ * Builds a pull request's title and body: why first, with the card's link for a private repository and the other parts of a change across repositories, then the cause, a notice when the change is large, then the files changed, how it was checked, the
  * review, what was not verified, the risk and the new tests a reviewer should read.
  * @param input The plan, the card's title, verify's outcome, the CI state, the base proof, the rounds, the untested list and the issue it closes.
  * @returns The title, at most 72 characters, and the markdown body.
@@ -317,6 +336,7 @@ export function pullText(input: BodyInput): { readonly title: string; readonly b
     '',
     ...cardLines(input.card),
     ...(input.closes === null ? [] : [`Closes #${input.closes}.`, '']),
+    ...partLines(input.parts),
     ...(cause === '' ? [] : ['## Cause', cause, '']),
     ...(input.alsoFixes.length === 0
       ? []

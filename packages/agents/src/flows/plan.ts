@@ -15,7 +15,16 @@ const repositoryPath = z
 /** The kinds of change v1 named on its board, which a plan picks one of. */
 const changeTypes = ['bug-fix', 'improvement', 'security-fix', 'performance-fix'] as const;
 
-/** The saved plan: the pull request's title, the kind of change, the paths it expects to touch, the tests to add, the risk with its reason, a summary, and, for release notes, whether it breaks existing use and what a user does to move to it; a plan stored before those two has neither. */
+/** One more part of a change, in the repository of another project of the workspace: the project, the paths there and what changes there. */
+export const PlanPart = z.strictObject({
+  project: z.string().min(1).max(100),
+  paths: z.array(repositoryPath).min(1).max(200),
+  summary: z.string().min(1).max(4000),
+});
+/** One more part of a change, in another project's repository. */
+export type PlanPart = z.infer<typeof PlanPart>;
+
+/** The saved plan: the pull request's title, the kind of change, the paths it expects to touch, the tests to add, the risk with its reason, a summary, for release notes whether it breaks existing use and what a user does to move to it, and the parts of the change in other projects' repositories, when it spans several; a plan stored before those has none. */
 export const Plan = z.strictObject({
   title: z.string().min(1).max(200),
   type: z.enum(changeTypes),
@@ -26,6 +35,7 @@ export const Plan = z.strictObject({
   summary: z.string().min(1).max(4000),
   breaking: z.boolean().exactOptional(),
   migration: z.string().min(1).max(2000).exactOptional(),
+  parts: z.array(PlanPart).min(1).max(3).exactOptional(),
 });
 /** The saved plan. */
 export type Plan = z.infer<typeof Plan>;

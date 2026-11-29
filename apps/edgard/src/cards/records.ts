@@ -167,13 +167,39 @@ export function parentOf(database: Database): RevisePorts['parent'] {
 }
 
 /**
- * Reads what the workflow needs of a project: its first repository, the forge mount it names or the only one mounted, whether its commits are signed off, the labels its pull requests get, whether it is private, its protected globs, its checks and the configuration a plan freezes.
+ * Lists the workspace's other projects with the repository each works on, which a change across repositories may also need; a project whose first repository has no owner and name is left out.
+ * @param project The run's project.
+ * @param projects The workspace's projects.
+ * @returns At most 50 other projects, in the workspace's order.
+ */
+function neighboursOf(project: Project, projects: readonly Project[]): ProjectFacts['neighbours'] {
+  return projects
+    .filter((other) => other.file.project.name !== project.file.project.name)
+    .flatMap((other) => {
+      const [first] = other.file.repositories;
+      const repository = PullWatch.shape.repository.safeParse(
+        first === undefined ? '' : repositoryNameOf(first.url),
+      );
+      return repository.success
+        ? [{ project: other.file.project.name, repository: repository.data }]
+        : [];
+    })
+    .slice(0, 50);
+}
+
+/**
+ * Reads what the workflow needs of a project: the workspace's other projects, its first repository, the forge mount it names or the only one mounted, whether its commits are signed off, the labels its pull requests get, whether it is private, its protected globs, its checks and the configuration a plan freezes.
  * shortcut: a repository with no branch is taken as main; add the default branch to the project file when a target needs it.
  * @param project The project.
  * @param forges The mounted forges by mount id.
+ * @param projects The workspace's projects, whose others a change may also need.
  * @returns The facts, or why the project cannot run a card.
  */
-function factsOf(project: Project, forges: readonly string[]): Result<ProjectFacts, CallFailure> {
+function factsOf(
+  project: Project,
+  forges: readonly string[],
+  projects: readonly Project[],
+): Result<ProjectFacts, CallFailure> {
   const [first] = project.file.repositories;
   if (first === undefined)
     return err(failure(problem(errors, 'error_repository_unnamed', { url: '' })));
@@ -203,6 +229,7 @@ function factsOf(project: Project, forges: readonly string[]): Result<ProjectFac
     labels: first.labels,
     protected: project.file.project.protected,
     analyze: project.file.project.analyze,
+    neighbours: neighboursOf(project, projects),
     bugLabels: project.file.project.bug_labels,
     approvals: [...new Set(project.file.approvals.add)],
     private: first.private,
@@ -240,7 +267,7 @@ export function projectOf(context: RecordsContext): CardPorts['project'] {
     const project = context.projects.find((entry) => entry.file.project.name === found.value?.slug);
     if (project === undefined)
       return err(failure(problem(errors, 'error_run_not_found', { run: step.runId })));
-    return factsOf(project, context.forges);
+    return factsOf(project, context.forges, context.projects);
   };
 }
 
