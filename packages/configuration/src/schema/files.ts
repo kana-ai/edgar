@@ -235,7 +235,7 @@ const ProjectRouting = z.strictObject({
     .default([]),
 });
 
-/** `projects/<name>/edgar.toml`. A repository without a branch uses its default branch; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker. */
+/** `projects/<name>/edgar.toml`. A repository without a branch uses its default branch; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker; `[releases]` names the extension mount, service and environment a merged fix waits to run in, and how many days before the team is asked to check. */
 export const ProjectFile = z.strictObject({
   project: z.strictObject({
     name: ProjectName,
@@ -292,6 +292,25 @@ export const ProjectFile = z.strictObject({
       'give each [[investigate]] entry its own source',
     ),
   routing: ProjectRouting.default({ aliases: [] }),
+  releases: z
+    .strictObject({
+      mount: MountId,
+      service: z
+        .string()
+        .min(1, 'name the service as your releases extension knows it')
+        .max(100, 'keep the service name to 100 characters'),
+      environment: z
+        .string()
+        .min(1, 'name the environment, such as production')
+        .max(40, 'keep the environment name to 40 characters')
+        .default('production'),
+      wait_days: z
+        .int()
+        .min(1, 'wait at least 1 day; set wait_days to 1 or more')
+        .max(28, 'wait at most 28 days; set wait_days to 28 or less')
+        .default(14),
+    })
+    .optional(),
 });
 /** A project's `edgar.toml`, parsed. */
 export type ProjectFile = z.infer<typeof ProjectFile>;

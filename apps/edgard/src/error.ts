@@ -13,6 +13,12 @@ export const errors = {
       'Feeder #{feeder} sets trust = "team", but its mount #{mount} reads no logs and no machine-written items, so its items are written by people and must earn trust one by one.',
     fix: 'Remove trust = "team" from feeder #{feeder}, or point the feeder at a machine-written mount such as edgar-self, uptimerobot, aikido, vanta, docker, google-cloud-logging or a github mount with feed = "dependabot".',
   },
+  error_releases_unmounted: {
+    kind: 'invalid',
+    description:
+      'Project #{project} waits for merged fixes on releases mount #{mount}, but no mounted extension with that id says which commit a service runs.',
+    fix: 'Mount an extension with a releases capability under the id #{mount} in edgar.config.ts, or change [releases] mount in project #{project}.',
+  },
   error_run_mode_unknown: {
     kind: 'internal',
     description: 'Run #{run} has no mode this release knows, so none of its sessions start.',

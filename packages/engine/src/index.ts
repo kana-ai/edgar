@@ -144,6 +144,14 @@ export {
   type WatchOptions,
 } from './feeds/pulls';
 export {
+  DeployHeard,
+  deploySignal,
+  DeployWatch,
+  watchDeploys,
+  type DeployOptions,
+  type DeployTally,
+} from './feeds/deploys';
+export {
   feedSettings,
   syncFeeds,
   type FeedSettings,

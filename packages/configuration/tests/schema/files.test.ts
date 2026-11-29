@@ -472,6 +472,36 @@ describe('[[investigate]] in a project file', () => {
   });
 });
 
+describe('[releases] in a project file', () => {
+  const path = 'projects/qa/edgar.toml';
+
+  test('is absent unless the project names it, and fills in production and 14 days', () => {
+    expect(parseTomlFile(path, project, ProjectFile)).toMatchObject({ ok: true });
+    const parsed = parseTomlFile(path, project, ProjectFile);
+    expect(parsed.ok && parsed.value.releases).toBeUndefined();
+    const text = `${project}[releases]\nmount = "ledger"\nservice = "web"\n`;
+    expect(parseTomlFile(path, text, ProjectFile)).toMatchObject({
+      ok: true,
+      value: {
+        releases: { mount: 'ledger', service: 'web', environment: 'production', wait_days: 14 },
+      },
+    });
+  });
+
+  test.each([
+    ['no wait', 'wait_days = 0', 'wait at least 1 day'],
+    ['a wait past 28 days', 'wait_days = 29', 'wait at most 28 days'],
+    ['no service', 'service = ""', 'name the service'],
+    ['an unknown key', 'fleets = []', 'unknown key'],
+  ])('refuses %s, saying how to fix it', (_case, line, words) => {
+    const service = line.startsWith('service') ? '' : 'service = "web"\n';
+    const text = `${project}[releases]\nmount = "ledger"\n${service}${line}\n`;
+    const parsed = parseTomlFile(path, text, ProjectFile);
+    expect(parsed).toMatchObject({ ok: false });
+    expect(JSON.stringify(parsed)).toContain(words);
+  });
+});
+
 describe('routing', () => {
   test('gives a project no aliases by default and keeps the ones it lists', () => {
     const listed = `${project}[routing]\naliases = ["backend", "svc:api"]\n`;

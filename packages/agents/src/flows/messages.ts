@@ -140,6 +140,31 @@ export function closedText(link: string, state: 'merged' | 'closed'): string {
 }
 
 /**
+ * The comment a card gets once its merged fix runs on every fleet of an environment.
+ * @param environment The environment.
+ * @param fleets The fleets, each with when it got the build.
+ * @returns The comment.
+ */
+export function liveText(
+  environment: string,
+  fleets: readonly { readonly deployedAt: string }[],
+): string {
+  const last = Math.max(...fleets.map((fleet) => Date.parse(fleet.deployedAt)));
+  const since = new Date(last).toISOString().slice(0, 16).replace('T', ' ');
+  return `This fix now runs in ${environment}: every fleet runs a build with it, the last since ${since} UTC.`;
+}
+
+/**
+ * The comment a card gets when its merged fix still does not run after the wait its project names.
+ * @param environment The environment.
+ * @param days The days waited.
+ * @returns The comment.
+ */
+export function overdueText(environment: string, days: number): string {
+  return `This was merged ${days} days ago, but ${environment} still does not run a build with it. Please check the deploy.`;
+}
+
+/**
  * The comment a card gets when Edgar declines it, with the agent's reason.
  * @param step Which agent declined: triage, or the planner after reading the code.
  * @param reason The reason.

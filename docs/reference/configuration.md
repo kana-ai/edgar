@@ -276,6 +276,27 @@ At most 20. The shell commands run in the checkout before a pull request opens. 
 
 The verify step runs every check. A run goes on only when all of them pass, or when there are none.
 
+### [releases]
+
+Optional. Without it, a `card.to-pr` run ends when its pull request is merged. With it, the run waits after the merge until the fix runs where the project deploys, then tells the card.
+
+```toml
+[releases]
+mount = "deploys"
+service = "api"
+environment = "production"
+wait_days = 14
+```
+
+| Key           | Type                      | Default        | Meaning                                                                                                 |
+| ------------- | ------------------------- | -------------- | ------------------------------------------------------------------------------------------------------- |
+| `mount`       | mount id                  | required       | A mounted extension with a `releases` capability, which says which commit a service runs on each fleet. |
+| `service`     | text, 1 to 100 characters | required       | The service, by the name that extension knows it under.                                                 |
+| `environment` | text, 1 to 40 characters  | `"production"` | The environment the fix must run in.                                                                    |
+| `wait_days`   | whole number, 1 to 28     | `14`           | How long to wait for the fix to run before asking the team to check the deploy.                         |
+
+The fix counts as running once every fleet of the environment runs a build that holds the commit the merge put on the base branch. The forge compares the two commits. Each answer is asked once and kept, since it never changes. A service the extension does not know, or one with nothing deployed, is not running. When the extension cannot tell, EDGAR asks again on the next pass, every minute. Once the fix runs, the card gets one comment: the fix runs in that environment, and since when. After `wait_days` without that, the card gets a comment that asks the team to check the deploy. Either way the run ends succeeded, since the merge happened. A mount with no releases capability stops `edgard` from starting (`error_releases_unmounted`). A merge whose forge names no merge commit ends the run at once, as before.
+
 ## edgar.config.ts
 
 ```ts

@@ -7,11 +7,18 @@ import {
   type Forge,
   type Result,
 } from '@edgar/core';
-import { Jump, type LocalContext, type PullWatch, type StepContext } from '@edgar/engine';
+import {
+  Jump,
+  type DeployWatch,
+  type LocalContext,
+  type PullWatch,
+  type StepContext,
+} from '@edgar/engine';
 import type { z } from 'zod';
 import { errors } from '../error';
 import { pullTitle } from './body';
 import { decideCi } from './ci';
+import { deployWatchOf } from './deploy';
 import { ciStoppedText, closedText, openedText, pullLink, pullsReady } from './messages';
 import type { CardPorts } from './ports';
 import { forgeOf } from './push';
@@ -267,23 +274,31 @@ export async function watched(
 }
 
 /**
- * Tells the card the forge's word: merged, or closed without a merge, which hands the problem to the last step; shortcut: a merge moves no card status to done, since the status slot's value is tracker-specific (GitHub open or closed, Linear a state name), add it once the project names its tracker's done state.
+ * Tells the card the forge's word: merged, which waits for the fix to run when the project names its releases and the forge named the merge commit, or else goes to the last step; or closed without a merge, which hands the problem to the last step; shortcut: a merge moves no card status to done, since the status slot's value is tracker-specific (GitHub open or closed, Linear a state name), add it once the project names its tracker's done state.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param closed What the merge wait received.
- * @returns The same when merged, the halt when closed, or the failure.
+ * @returns The deploy watch, the jump to the last step with the merge or the halt, or the failure.
  */
 export async function merged(
   ports: CardPorts,
   context: LocalContext,
   closed: z.infer<typeof PullClosed>,
-): Promise<Result<z.infer<typeof PullClosed> | z.infer<typeof Halt>, CallFailure>> {
+): Promise<
+  Result<
+    z.infer<typeof DeployWatch> | Jump<'ended', z.infer<typeof PullClosed> | z.infer<typeof Halt>>,
+    CallFailure
+  >
+> {
   const state = await carried(ports, context, 'watch', Drafted);
   if (!state.ok) return state;
   const link = pullLink(state.value.project.repository, closed);
   await comment(ports, context, state.value, closed.state, closedText(link, closed.state));
-  if (closed.state === 'merged') return ok(closed);
-  return ok({ halt: problem(errors, 'error_pull_closed', { number: closed.number }) });
+  if (closed.state !== 'merged')
+    return ok(
+      new Jump('ended', { halt: problem(errors, 'error_pull_closed', { number: closed.number }) }),
+    );
+  return ok(deployWatchOf(ports, state.value, closed) ?? new Jump('ended', closed));
 }
 
 /**

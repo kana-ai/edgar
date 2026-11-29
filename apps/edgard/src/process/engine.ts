@@ -37,6 +37,7 @@ import {
   failureLog,
   notifierSubscriber,
   pollFeed,
+  watchDeploys,
   watchPulls,
   startEngine,
   type AgentPort,
@@ -333,7 +334,9 @@ async function run(
   const polled = { ...feeds, access: { grants: access.grants, bots: [] }, routes };
   const polling = pollLoop(() => pollFeed(database, polled), signal, logger);
   const watch = { forges: sources.forges, release, signal, limit: 50 };
-  const watching = watchLoop(() => watchPulls(database, watch), signal, logger);
+  const watching = watchLoop('pull', () => watchPulls(database, watch), signal, logger);
+  const deploys = { ...watch, releases: sources.releases, now: () => new Date(), held: new Map() };
+  const deploying = watchLoop('deploy', () => watchDeploys(database, deploys), signal, logger);
   const hearing = startReplies(sources.channel, { database, release, access, logger }, signal);
   const sweeping = sweepOf(root, database, context, signal);
   const heartbeat = setInterval(() => {
@@ -344,7 +347,7 @@ async function run(
     stop: async () => {
       clearInterval(heartbeat);
       controller.abort();
-      await Promise.all([engine.value.stopped, polling, watching, hearing, sweeping]);
+      await Promise.all([engine.value.stopped, polling, watching, deploying, hearing, sweeping]);
     },
   });
 }
