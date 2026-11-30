@@ -74,6 +74,10 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 - An UptimeRobot feeder no longer resolves every open incident when UptimeRobot sends a next page link EDGAR cannot read. It now counts the rest of the list as unread and resolves nothing in that poll, as it does for an incident that does not parse.
 - An email is no longer sent two to ten times when SendGrid answers with a server fault or does not answer. EDGAR now counts a mail that may have gone as sent, so a retry finds it instead of sending it again. A mail SendGrid refused, such as for a rate limit, is still sent again. See [email](docs/guides/email.md).
 
+### Changed
+
+- The server now names each stage of a run's timeline as its workflow declares it, such as Plan or Review for `card.to-pr`, and Evidence, Investigate and File for `window.investigate`. Before, only `card.to-pr` stages had names, and the web app kept them; every other workflow's stages read "Stage 1", "Stage 2". The web app now shows the name the server sends, so an older server still shows stages by their number. See [workflows](docs/concepts/workflows.md).
+
 ## [0.1.0] - 2026-11-29
 
 The first release. This is what exists in the code today.
