@@ -85,6 +85,7 @@ function gitWith(answers: Readonly<Record<string, Result<string, Problem>>> = {}
     exists: async () => false,
     remove: async () => undefined,
     folder: async () => ok(undefined),
+    lock: (_path, work) => work(),
   };
   return { git, calls };
 }
@@ -213,6 +214,7 @@ function mergeGit(
     exists: async () => false,
     remove: async () => undefined,
     folder: async () => ok(undefined),
+    lock: (_path, work) => work(),
   };
   return { git, calls };
 }

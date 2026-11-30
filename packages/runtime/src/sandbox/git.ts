@@ -1,5 +1,6 @@
 import { err, fromPromise, ok, problem, type Problem, type Result, type Secret } from '@edgar/core';
 import { chmod, lstat, mkdir, rm, stat } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { errors } from '../error';
 import { cloneConfig, type GitPort } from './slots';
 
@@ -181,6 +182,71 @@ export async function realFolder(path: string, mode: number): Promise<Result<voi
     : err(failed);
 }
 
+/** How old a lock is before a waiter takes it over, as left by a process that died while it held it. */
+const staleLock = 15 * 60 * 1000;
+
+/** How long a waiter sleeps between tries for a lock. */
+const lockPause = 250;
+
+/**
+ * Makes the lock folder, waiting while another process holds it and taking over one older than {@link staleLock}.
+ * @param lock The lock folder.
+ * @returns Nothing once held, or `error_git_failed` when the folder cannot be made.
+ */
+async function takeLock(lock: string): Promise<Result<void, Problem>> {
+  const failed = problem(errors, 'error_git_failed', { operation: 'lock', target: lock });
+  const parent = await fromPromise(
+    () => mkdir(dirname(lock), { recursive: true }),
+    () => failed,
+  );
+  if (!parent.ok) return parent;
+  for (let tries = 0; tries <= staleLock / lockPause; tries += 1) {
+    const made = await fromPromise(
+      () => mkdir(lock),
+      (thrown) => thrown,
+    );
+    if (made.ok) return ok(undefined);
+    if (!(made.error instanceof Error && 'code' in made.error && made.error.code === 'EEXIST'))
+      return err(failed);
+    const age = await fromPromise(
+      async () => Date.now() - (await stat(lock)).mtimeMs,
+      () => failed,
+    );
+    if (age.ok && age.value < staleLock) {
+      await Bun.sleep(lockPause);
+      continue;
+    }
+    const removed = await fromPromise(
+      () => rm(lock, { recursive: true, force: true }),
+      () => failed,
+    );
+    if (!removed.ok) return removed;
+  }
+  return err(failed);
+}
+
+/**
+ * Runs work while holding a lock folder beside a path, so the processes of one host take turns on it: making a folder is atomic, so only one process makes it.
+ * shortcut: a lock older than fifteen minutes is taken over, so work that runs longer can overlap the next, and two waiters taking over one stale lock at once can both hold it; move to a kernel lock through a host helper if mirror fetches run that long.
+ * @param path The path the lock guards; the lock is the folder `<path>.lock`.
+ * @param work What runs while the lock is held.
+ * @returns What the work returns, or `error_git_failed` when the lock cannot be taken or let go.
+ */
+export async function heldLock<T>(
+  path: string,
+  work: () => Promise<Result<T, Problem>>,
+): Promise<Result<T, Problem>> {
+  const lock = `${path}.lock`;
+  const taken = await takeLock(lock);
+  if (!taken.ok) return taken;
+  const done = await work();
+  const released = await fromPromise(
+    () => rm(lock, { recursive: true, force: true }),
+    () => problem(errors, 'error_git_failed', { operation: 'unlock', target: lock }),
+  );
+  return released.ok ? done : released;
+}
+
 /**
  * Builds the real git port: it spawns git, so the slot service is unit tested with a fake, and the commands and the folder maker on their own.
  * @param options The credentials of the one host remotes are fetched from, if any.
@@ -198,6 +264,7 @@ export function gitPortFor(options: GitPortOptions): GitPort {
       ).ok,
     remove: (path) => rm(path, { recursive: true, force: true }),
     folder: realFolder,
+    lock: heldLock,
   };
 }
 

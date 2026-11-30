@@ -92,6 +92,7 @@ function contextWith(
     exists: async () => false,
     remove: async () => undefined,
     folder: async () => ok(undefined),
+    lock: (_path, work) => work(),
   };
   const slots: Slots = {
     create: async (runId, repository, at) => {

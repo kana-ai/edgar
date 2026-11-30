@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { err, ok, problem, Secret, type Problem, type Result } from '@edgar/core';
@@ -10,6 +10,7 @@ import {
   gitArgv,
   gitCommand,
   gitEnvironment,
+  heldLock,
   realFolder,
 } from '../../src/sandbox/git';
 import { cloneConfig } from '../../src/sandbox/slots';
@@ -168,4 +169,38 @@ describe('the git port', () => {
       ]);
     },
   );
+
+  test('runs work under a lock one holder at a time, and lets the lock go after', async () => {
+    const mirror = join(root, 'mirrors', 'octo', 'web.git');
+    const turn = { active: 0, most: 0 };
+    const work = async (): Promise<Result<string, Problem>> => {
+      turn.active += 1;
+      turn.most = Math.max(turn.most, turn.active);
+      await Bun.sleep(20);
+      turn.active -= 1;
+      return ok(mirror);
+    };
+    const held = await Promise.all([heldLock(mirror, work), heldLock(mirror, work)]);
+    const left = await lstat(`${mirror}.lock`).then(
+      () => true,
+      () => false,
+    );
+    expect([held, turn.most, left]).toEqual([[ok(mirror), ok(mirror)], 1, false]);
+  });
+
+  test('takes over a lock left long ago by a process that died', async () => {
+    const mirror = join(root, 'stale.git');
+    await mkdir(`${mirror}.lock`);
+    const old = new Date(Date.now() - 60 * 60 * 1000);
+    await utimes(`${mirror}.lock`, old, old);
+    expect(await heldLock(mirror, () => Promise.resolve(ok('fetched')))).toEqual(ok('fetched'));
+  });
+
+  test('fails with a typed error when the lock folder cannot be made', async () => {
+    const blocked = join(root, 'blocked');
+    await writeFile(blocked, '');
+    expect(
+      await heldLock(join(blocked, 'web.git'), () => Promise.resolve(ok('fetched'))),
+    ).toMatchObject({ ok: false, error: { code: 'error_git_failed' } });
+  });
 });
