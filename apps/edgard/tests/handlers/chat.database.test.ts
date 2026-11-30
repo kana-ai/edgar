@@ -88,6 +88,7 @@ const threads = createChatThreads({ database });
 const messages = createChatMessages({ database });
 const parent = await seedRun(database, web, {
   ticket: 'WEB-7',
+  trigger_key: `linear:${crypto.randomUUID()}`,
   title: 'Fix the login page',
   input: { item: { key: 'ENG-7' } },
 });
@@ -389,6 +390,7 @@ describe('chatThreads', () => {
             runId: parent,
             ticket: 'WEB-7',
             ticketKey: 'ENG-7',
+            source: 'linear',
             title: 'Fix the login page',
             state: 'pending',
             project: 'web',
