@@ -180,6 +180,43 @@ describe('executeStep', () => {
     expect(run.title).toBe('Test run');
   });
 
+  test('fails a local or a remote step that has not started once the run is past its deadline, running neither', async () => {
+    const ran: string[] = [];
+    const local = defineLocalStep({
+      name: 'late-local',
+      stage: 0,
+      kind: 'local',
+      input: z.string(),
+      output: z.string(),
+      run: async () => {
+        ran.push('local');
+        return ok('done');
+      },
+    });
+    const remote = defineRemoteStep({
+      name: 'late-call',
+      stage: 0,
+      kind: 'remote',
+      delivery: 'idempotent',
+      retry: defaultRetryPolicy,
+      input: z.string(),
+      output: z.string(),
+      target: (input) => input,
+      call: async () => {
+        ran.push('remote');
+        return ok('sent');
+      },
+    });
+    for (const definition of [local, remote]) {
+      const fence = await runningRun(database());
+      const late = { ...execution(fence), deadline: new Date(Date.now() - 1000) };
+      const outcome = await executeStep(late, definition, await stepOf(fence, definition));
+      expect(outcome).toEqual(ok({ step: 'failed', run: 'failed' }));
+      expect(await failureCode(fence)).toBe('error_run_deadline_passed');
+    }
+    expect(ran).toEqual([]);
+  });
+
   test('fails a remote step whose call throws with error_step_threw, instead of the worker', async () => {
     const fence = await runningRun(database());
     const broken = defineRemoteStep({
