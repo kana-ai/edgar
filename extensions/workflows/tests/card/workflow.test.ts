@@ -1737,7 +1737,7 @@ describe('implementer accounting', () => {
       'Submit the form once per click and guard the Enter key through the same',
     );
     expect(state.drafts[0]?.body).toContain(
-      `## Notes from the implementer\n${notes.slice(0, 1999)}\n`,
+      `**Notes from the implementer.** ${notes.slice(0, 1999)}\n`,
     );
   });
 
