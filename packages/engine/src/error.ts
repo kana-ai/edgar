@@ -153,6 +153,11 @@ export const errors = {
     description: 'Step #{step} returned an output that is not JSON or does not match its schema.',
     fix: 'Fix the step so it returns what its output schema declares.',
   },
+  error_step_threw: {
+    kind: 'internal',
+    description: 'Step #{step} threw instead of returning a result: #{reason}',
+    fix: 'Fix the step so it returns its failures as results. Only this run failed; the worker and its other runs went on.',
+  },
   error_owed_unroutable: {
     kind: 'not_found',
     description:
