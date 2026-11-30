@@ -106,6 +106,22 @@ describe('DeployHeard', () => {
       DeployHeard.safeParse({ outcome: 'live', environment: 'production', fleets: [] }).success,
     ).toBe(false);
   });
+
+  test('takes a fleet that runs a build named by the short id its deployer recorded', () => {
+    const heardOn = (commit: string) =>
+      DeployHeard.safeParse({
+        outcome: 'live',
+        environment: 'production',
+        fleets: [{ fleet: 'east', commit, deployedAt: '2026-11-30T10:00:00Z' }],
+      }).success;
+    expect(heardOn(built.slice(0, 7))).toBe(true);
+    expect(heardOn(built)).toBe(true);
+    expect([built.slice(0, 6), `${built}a`, built.slice(0, 7).toUpperCase()].map(heardOn)).toEqual([
+      false,
+      false,
+      false,
+    ]);
+  });
 });
 
 describe('judged', () => {

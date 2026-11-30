@@ -49,6 +49,45 @@ describe('contains', () => {
     });
   });
 
+  test('compares a build a deployer named by a short id, as GitHub resolves it', async () => {
+    const short = build.slice(0, 7);
+    const { context, sent } = contextWith([await fixture('forge/compare/ahead')]);
+    expect(await contains(context, 'octo/example', fix, short, signal)).toEqual({
+      ok: true,
+      value: true,
+    });
+    expect(new URL(sent[0]?.url ?? '').pathname).toBe(
+      `/repos/octo/example/compare/${fix}...${short}`,
+    );
+  });
+
+  test('fails a short build id that names more than one commit, never reading it as not held', async () => {
+    const { context } = contextWith([await fixture('forge/compare/ambiguous')]);
+    expect(await contains(context, 'octo/example', fix, build.slice(0, 7), signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_not_found', retry: 'permanent' },
+    });
+  });
+
+  test('refuses a build id shorter than 7, longer than 40 or not lowercase hex without a request', async () => {
+    const { context, sent } = contextWith([]);
+    for (const named of [build.slice(0, 6), `${build}a`, build.toUpperCase().slice(0, 7)])
+      expect(await contains(context, 'octo/example', fix, named, signal)).toMatchObject({
+        ok: false,
+        error: { code: 'error_github_name_invalid' },
+      });
+    expect(sent).toHaveLength(0);
+  });
+
+  test('refuses a fix that is not a full sha without a request', async () => {
+    const { context, sent } = contextWith([]);
+    expect(await contains(context, 'octo/example', fix.slice(0, 7), build, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_name_invalid' },
+    });
+    expect(sent).toHaveLength(0);
+  });
+
   test('refuses a commit that is not a full sha without a request', async () => {
     const { context, sent } = contextWith([]);
     expect(await contains(context, 'octo/example', 'main', build, signal)).toMatchObject({

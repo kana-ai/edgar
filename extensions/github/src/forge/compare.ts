@@ -9,7 +9,7 @@ const Comparison = z.object({ status: z.enum(['ahead', 'identical', 'behind', 'd
  * @param context The token and the fetcher.
  * @param repository The repository as owner/name.
  * @param ancestor The commit that should be held, as a full sha.
- * @param commit The commit to look in, as a full sha.
+ * @param commit The commit to look in, as a full sha or the short id a deployer recorded, which GitHub resolves; a short id that names more than one commit is `error_github_not_found`.
  * @param signal Cancels the call.
  * @returns Whether `commit` holds `ancestor`, or the failure; a commit GitHub does not know is `error_github_not_found`.
  */
@@ -24,7 +24,7 @@ export async function contains(
   const named = validNames(operation, [
     ['repository', repository],
     ['commit', ancestor],
-    ['commit', commit],
+    ['commit id', commit],
   ]);
   if (!named.ok) return named;
   const path = `/repos/${repository}/compare/${ancestor}...${commit}?per_page=1`;
