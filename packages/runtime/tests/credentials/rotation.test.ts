@@ -108,17 +108,17 @@ const own = (): Row => ({
   state: 'active',
   until: 0,
 });
-const lent = (): Row => ({
-  id: 'lent',
+const key = (): Row => ({
+  id: 'key',
   kind: 'api_key',
-  value: 'lent-key',
+  value: 'own-key',
   state: 'active',
   until: 0,
 });
 
 describe('rotatingStore', () => {
   test('uses the own credential first and records it as the payer', async () => {
-    const world = fake([own(), lent()]);
+    const world = fake([own(), key()]);
     const answers = upstream();
     const result = await rotatingStore(world.ports).use(host, answers.send, 'r1');
     expect(result).toMatchObject({ ok: true, value: { status: 200 } });
@@ -126,43 +126,43 @@ describe('rotatingStore', () => {
     expect(world.paid).toEqual(['own:r1']);
   });
 
-  test('goes own, then lent, then the workspace key as each one is limited', async () => {
-    const world = fake([own(), lent()]);
+  test('goes from the subscription to the API key, then the workspace key, as each one is limited', async () => {
+    const world = fake([own(), key()]);
     const store = rotatingStore(world.ports);
     const first = upstream({ 'own-token': 429 });
     await store.use(host, first.send, 'r1');
-    const second = upstream({ 'lent-key': 429 });
+    const second = upstream({ 'own-key': 429 });
     await store.use(host, second.send, 'r2');
     const third = upstream();
     await store.use(host, third.send, 'r3');
     expect([first.seen, second.seen, third.seen]).toEqual([
-      ['own-token/subscription', 'lent-key/api_key'],
-      ['lent-key/api_key', 'workspace-key/api_key'],
+      ['own-token/subscription', 'own-key/api_key'],
+      ['own-key/api_key', 'workspace-key/api_key'],
       ['workspace-key/api_key'],
     ]);
     expect(world.rows.map((row) => [row.id, row.state, row.until - now])).toEqual([
       ['own', 'limited', 30_000],
-      ['lent', 'limited', 30_000],
+      ['key', 'limited', 30_000],
     ]);
-    expect(world.paid).toEqual(['lent:r1']);
+    expect(world.paid).toEqual(['key:r1']);
   });
 
   test('walks past every limited candidate in one request, to the workspace key last', async () => {
-    const world = fake([own(), lent()]);
-    const answers = upstream({ 'own-token': 429, 'lent-key': 429 });
+    const world = fake([own(), key()]);
+    const answers = upstream({ 'own-token': 429, 'own-key': 429 });
     const result = await rotatingStore(world.ports).use(host, answers.send, 'r1');
     expect(result).toMatchObject({ ok: true, value: { status: 200 } });
     expect(answers.seen).toEqual([
       'own-token/subscription',
-      'lent-key/api_key',
+      'own-key/api_key',
       'workspace-key/api_key',
     ]);
     expect(world.paid).toEqual([]);
   });
 
   test('tries each candidate once, and the last answer goes back as it came', async () => {
-    const world = fake([own(), lent()]);
-    const answers = upstream({ 'own-token': 429, 'lent-key': 401, 'workspace-key': 429 });
+    const world = fake([own(), key()]);
+    const answers = upstream({ 'own-token': 429, 'own-key': 401, 'workspace-key': 429 });
     const result = await rotatingStore(world.ports).use(host, answers.send, 'r1');
     expect(result).toMatchObject({ ok: true, value: { status: 429 } });
     expect(answers.seen).toHaveLength(3);
@@ -171,7 +171,7 @@ describe('rotatingStore', () => {
   test('sends every subscription token before any API key, each once', async () => {
     const world = fake(
       [
-        { ...lent(), id: 'own-key', value: 'own-key' },
+        { ...key(), id: 'own-key', value: 'own-key' },
         own(),
         { ...own(), id: 'other', value: 'other-token' },
       ],
@@ -257,14 +257,14 @@ describe('rotatingStore', () => {
   });
 
   test('a 401 marks the credential broken and retries with the next one', async () => {
-    const world = fake([own(), lent()]);
+    const world = fake([own(), key()]);
     const answers = upstream({ 'own-token': 401 });
     const result = await rotatingStore(world.ports).use(host, answers.send, 'r1');
     expect(result).toMatchObject({ ok: true, value: { status: 200 } });
     expect(world.rows[0]?.state).toBe('broken');
     const later = upstream();
     await rotatingStore(world.ports).use(host, later.send, 'r2');
-    expect(later.seen).toEqual(['lent-key/api_key']);
+    expect(later.seen).toEqual(['own-key/api_key']);
   });
 
   test('a limited credential whose reset passed is tried again and marked active when it answers', async () => {
@@ -274,7 +274,7 @@ describe('rotatingStore', () => {
   });
 
   test('never moves on for other errors', async () => {
-    const world = fake([own(), lent()]);
+    const world = fake([own(), key()]);
     const answers = upstream({ 'own-token': 400 });
     const result = await rotatingStore(world.ports).use(host, answers.send, 'r1');
     expect(result).toMatchObject({ ok: true, value: { status: 400 } });
@@ -312,7 +312,7 @@ describe('rotatingStore', () => {
 
   test('keeps every value it loaded for redaction and never prints them', async () => {
     const world = fake(
-      [own(), lent()],
+      [own(), key()],
       [
         { kind: 'subscription', value: 'pool-1' },
         { kind: 'api_key', value: 'workspace-key' },
@@ -320,7 +320,7 @@ describe('rotatingStore', () => {
     );
     const store = rotatingStore(world.ports);
     await store.use(host, upstream().send, 'r1');
-    expect(store.secrets()).toEqual(['own-token', 'lent-key', 'pool-1', 'workspace-key']);
+    expect(store.secrets()).toEqual(['own-token', 'own-key', 'pool-1', 'workspace-key']);
     expect(JSON.stringify({ store })).toBe('{"store":"[secret]"}');
     expect(Bun.inspect(store)).not.toContain('own-token');
   });
@@ -383,7 +383,7 @@ describe('rotatingStore with ChatGPT logins', () => {
   const sent = (entry: ChatgptLogin) => `${entry.accessToken}/subscription@account-1`;
 
   test('sends a ChatGPT login with its account before any API key', async () => {
-    const world = fake([{ ...lent(), id: 'own-key', value: 'own-key' }, login()]);
+    const world = fake([{ ...key(), id: 'own-key', value: 'own-key' }, login()]);
     const answers = upstream();
     await rotatingStore(world.ports).use('api.openai.com', answers.send, 'r1');
     expect(answers.seen).toEqual([sent(chatgpt('old', 3600))]);
@@ -403,7 +403,7 @@ describe('rotatingStore with ChatGPT logins', () => {
   });
 
   test('a 401 renews the login and sends once more with the new access token', async () => {
-    const world = fake([login(), lent()]);
+    const world = fake([login(), key()]);
     const renewing = renewal([Promise.resolve(ok(fresh))]);
     const old = chatgpt('old', 3600);
     const answers = upstream({ [old.accessToken]: 401 });
@@ -418,7 +418,7 @@ describe('rotatingStore with ChatGPT logins', () => {
   });
 
   test('a 401 after the renewal marks the login broken and falls through to the API key', async () => {
-    const world = fake([login(), lent()]);
+    const world = fake([login(), key()]);
     const renewing = renewal([Promise.resolve(ok(fresh))]);
     const old = chatgpt('old', 3600);
     const answers = upstream({ [old.accessToken]: 401, [fresh.accessToken]: 401 });
@@ -427,12 +427,12 @@ describe('rotatingStore with ChatGPT logins', () => {
       answers.send,
       'r1',
     );
-    expect(answers.seen).toEqual([sent(old), sent(fresh), 'lent-key/api_key']);
+    expect(answers.seen).toEqual([sent(old), sent(fresh), 'own-key/api_key']);
     expect(world.rows.map((row) => row.state)).toEqual(['broken', 'active']);
   });
 
   test('a refused renewal marks the login broken and the API key answers', async () => {
-    const world = fake([login(60), lent()]);
+    const world = fake([login(60), key()]);
     const refused = problem(errors, 'error_credential_refused', {
       provider: 'openai',
       status: 400,
@@ -445,19 +445,19 @@ describe('rotatingStore with ChatGPT logins', () => {
       'r1',
     );
     expect(result).toMatchObject({ ok: true, value: { status: 200 } });
-    expect([answers.seen, world.rows[0]?.state]).toEqual([['lent-key/api_key'], 'broken']);
+    expect([answers.seen, world.rows[0]?.state]).toEqual([['own-key/api_key'], 'broken']);
   });
 
   test('a renewal that cannot reach OpenAI skips the login without marking it, and fails when nothing is left', async () => {
     const away = problem(errors, 'error_upstream_unreachable', { host: 'auth.openai.com' });
-    const world = fake([login(60), lent()]);
+    const world = fake([login(60), key()]);
     const answers = upstream();
     await rotatingStore({ ...world.ports, renew: () => Promise.resolve(err(away)) }).use(
       'api.openai.com',
       answers.send,
       'r1',
     );
-    expect([answers.seen, world.rows[0]?.state]).toEqual([['lent-key/api_key'], 'active']);
+    expect([answers.seen, world.rows[0]?.state]).toEqual([['own-key/api_key'], 'active']);
     const alone = fake([login(60)], []);
     const result = await rotatingStore({
       ...alone.ports,
@@ -489,8 +489,8 @@ describe('rotatingStore with ChatGPT logins', () => {
 });
 
 describe('the proxy with a rotating store', () => {
-  test('sends the own subscription token as a bearer with the Claude Code system line, rotates to the lent key on a 429, and records its payer under the request key', async () => {
-    const world = fake([own(), lent()]);
+  test('sends the own subscription token as a bearer with the Claude Code system line, rotates to the key key on a 429, and records its payer under the request key', async () => {
+    const world = fake([own(), key()]);
     const session: ProxySession = {
       sessionId: 's1',
       model: 'claude-sonnet-5-5',
@@ -536,7 +536,7 @@ describe('the proxy with a rotating store', () => {
       ]),
     ).toEqual([
       ['Bearer own-token', null, 'claude-code-20250219,oauth-2025-04-20'],
-      [null, 'lent-key', 'claude-code-20250219'],
+      [null, 'own-key', 'claude-code-20250219'],
     ]);
     expect(bodies).toEqual([
       {
@@ -548,7 +548,7 @@ describe('the proxy with a rotating store', () => {
       },
       { model: 'claude-sonnet-5-5', max_tokens: 1 },
     ]);
-    expect([reply.status, world.paid]).toEqual([200, recorded.map((key) => `lent:${key}`)]);
+    expect([reply.status, world.paid]).toEqual([200, recorded.map((key) => `key:${key}`)]);
   });
 });
 
