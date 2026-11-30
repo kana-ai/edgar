@@ -113,6 +113,7 @@ function toComment(
 
 /**
  * Reads the reviews of one pull request that ask for changes, submitted since a time, each with its line comments.
+ * shortcut: reads the first page of 100 reviews, oldest first, and the first 100 line comments of each, so a pull request past 100 reviews hides its newest; page on if one ever gets there.
  * @param context The token and the fetcher.
  * @param repo The repository.
  * @param number The pull request's number.

@@ -70,6 +70,7 @@ export default async function Page(props: {
       <Refused
         current="runs"
         title="This run"
+        back={{ label: 'Open Runs', href: '/runs' }}
         waitingCount={shell.value.waitingCount}
         accountName={shell.value.accountName}
         state={refusalStateOf(run.refusal)}

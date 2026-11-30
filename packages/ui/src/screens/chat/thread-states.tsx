@@ -105,7 +105,7 @@ export const ThreadFailed = ({ onRetry }: { onRetry: () => void }) => (
   <StatePage
     figure={<Figure name="plug" label="A plug pulled from its socket" />}
     title="This thread didn’t load"
-    action={<Button onClick={onRetry}>Try again</Button>}
+    action={<Button onClick={onRetry}>Retry</Button>}
   >
     The server didn’t answer. The run keeps going, and messages you sent are kept.
   </StatePage>
