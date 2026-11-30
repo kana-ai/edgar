@@ -20,7 +20,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { errors } from '@edgar/agents';
 import { reask, stop, type Stop } from '../shared/state';
-import { reread, type Reply } from '../card/steps';
+import { reread, type Reply } from '../shared/reply';
 
 const groupLimit = 100;
 const openLimit = 100;

@@ -47,7 +47,8 @@ import {
   slotFacts,
   stop,
 } from '../shared/state';
-import { carried, reread, teamOnly, type Reply } from '../card/steps';
+import { teamOnly } from '../card/guards';
+import { carried, reread, type Reply } from '../shared/reply';
 import { fencedComment, replyTo, ThreadInput, type ThreadPorts } from './thread';
 import { runChecks } from '../verdicts/verify';
 import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shared/define';

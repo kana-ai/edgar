@@ -3,7 +3,8 @@ import type { DeployHeard, DeployWatch, LocalContext } from '@edgar/engine';
 import type { z } from 'zod';
 import { liveText, overdueText } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
-import { carried, comment, moved } from './steps';
+import { comment, moved } from './tracker';
+import { carried } from '../shared/reply';
 import { Drafted, PullClosed } from '../shared/state';
 
 const dayMilliseconds = 86_400_000;

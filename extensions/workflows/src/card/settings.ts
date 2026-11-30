@@ -20,7 +20,8 @@ import {
   type Triaged,
   type Vetted,
 } from '../shared/state';
-import { carried, halted, moved } from './steps';
+import { halted, moved } from './tracker';
+import { carried } from '../shared/reply';
 
 /** A stage of card.to-pr a person may approve before it starts. */
 export type ApprovableStage = 'implement' | 'review' | 'bounce' | 'vet';

@@ -40,7 +40,7 @@ import {
   PullConflict,
   Vetted,
 } from '../shared/state';
-import { Reply } from './steps';
+import { Reply } from '../shared/reply';
 
 /**
  * The count before the draft: under the pull request limits goes on to the draft; over them waits five minutes and counts again.

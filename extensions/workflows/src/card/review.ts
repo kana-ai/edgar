@@ -1,0 +1,166 @@
+import { ok, type CallFailure, type Result } from '@edgar/core';
+import { Jump, type StepContext } from '@edgar/engine';
+import { z } from 'zod';
+import type { CardPorts } from '../shared/ports';
+import { Bounced, BouncerRisk, Finding, Findings, Reviewable, Reviewed } from '../shared/state';
+import { changedLines, smallChangeLines } from '../verdicts/review';
+import { current } from './guards';
+import { carried, Reply, reread } from '../shared/reply';
+
+/** What the reviewer answers: its findings, or what kept it from reading the change. */
+const ReviewAnswer = z.union([
+  Findings.pick({ findings: true }),
+  z.strictObject({ unreviewed: z.string().min(1).max(1000) }),
+]);
+
+/**
+ * Reads the reviewer's findings; a reviewer that could not read the change skips the bouncer, so its word is recorded as a round with no review and never dropped, and a second review of a small change that finds nothing skips it too, keeping the first round's risk, since the bouncer would only rate the change again.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param reply The reviewer's reply.
+ * @returns The state with the findings, the jump that records the unreviewed round, the jump back to the reviewer for a reply that does not match, or the stop.
+ */
+export async function reviewed(
+  ports: CardPorts,
+  context: StepContext,
+  reply: Reply,
+): Promise<
+  Result<
+    | z.infer<typeof Findings>
+    | Jump<
+        'round' | 'review',
+        z.infer<typeof Findings> | z.infer<typeof Bounced> | z.infer<typeof Reviewable>
+      >,
+    CallFailure
+  >
+> {
+  const stored = await carried(ports, context, 'review', Reviewable);
+  if (!stored.ok) return stored;
+  const read = reread('review', reply, ReviewAnswer, stored.value);
+  if (!read.ok) return read;
+  if (read.value instanceof Jump) return ok(read.value);
+  const { value: listed, state } = read.value;
+  const { diff, ...verified } = state;
+  if ('findings' in listed) {
+    const risk = keptRisk(verified.rounds, diff, listed.findings.length);
+    if (risk === undefined) return ok({ ...verified, findings: listed.findings });
+    const clean = { findings: [], upheld: [], dropped: [], unreviewed: null, risk };
+    return ok(new Jump('round', { ...verified, ...clean }));
+  }
+  const { unreviewed } = listed;
+  return ok(new Jump('round', { ...verified, findings: [], upheld: [], dropped: [], unreviewed }));
+}
+
+/**
+ * The risk a clean second review of a small change keeps from the round before, so the bouncer does not run only to rate it again.
+ * @param rounds The rounds so far.
+ * @param diff The change's diff the reviewer read.
+ * @param findings How many findings the reviewer listed.
+ * @returns The earlier round's risk, or nothing when the bouncer must run.
+ */
+function keptRisk(
+  rounds: z.infer<typeof Reviewable>['rounds'],
+  diff: z.infer<typeof Reviewable>['diff'],
+  findings: number,
+): z.infer<typeof BouncerRisk> | undefined {
+  if (findings > 0 || diff.cut || changedLines(diff.text) >= smallChangeLines) return undefined;
+  return rounds.at(-1)?.risk;
+}
+
+const Verdicts = z.strictObject({
+  upheld: z.array(z.string()),
+  dropped: z.array(z.strictObject({ id: z.string(), reason: z.string().min(1) })),
+  own: z.array(Finding).max(20).default([]),
+  risk: BouncerRisk.shape.level,
+  riskReason: BouncerRisk.shape.reason,
+});
+
+/**
+ * The bouncer's verdict shape for one round: every reviewer finding must be upheld or dropped by its id, so one left out goes back to the bouncer instead of counting as dropped.
+ * @param ids The ids of the reviewer's findings.
+ * @returns The schema.
+ */
+function verdictsFor(ids: readonly string[]) {
+  return Verdicts.superRefine((value, check) => {
+    const named = new Set([...value.upheld, ...value.dropped.map((entry) => entry.id)]);
+    for (const id of ids)
+      if (!named.has(id))
+        check.addIssue({
+          code: 'custom',
+          path: ['upheld'],
+          message: `${id} is neither upheld nor dropped`,
+        });
+  });
+}
+
+/**
+ * Reads the bouncer's verdicts: a finding it upheld stays, one it dropped goes with the reason recorded, so a finding it did not reproduce never holds the loop open, the problems it found itself are upheld beside the reviewer's, and its risk of the change as it will ship is kept for the verifier; a reply that leaves a finding or the risk out goes back to the bouncer.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param reply The bouncer's reply.
+ * @returns The state with upheld and dropped findings, the jump back to the bouncer for a reply that does not match, or the stop.
+ */
+export async function bounced(
+  ports: CardPorts,
+  context: StepContext,
+  reply: Reply,
+): Promise<
+  Result<z.infer<typeof Bounced> | Jump<'bounce', z.infer<typeof Findings>>, CallFailure>
+> {
+  const stored = await carried(ports, context, 'bounce', Findings);
+  if (!stored.ok) return stored;
+  const ids = stored.value.findings.map((finding) => finding.id);
+  const read = reread('bounce', reply, verdictsFor(ids), stored.value);
+  if (!read.ok) return read;
+  if (read.value instanceof Jump) return ok(read.value);
+  const { value: verdicts, state } = read.value;
+  const kept = new Set(verdicts.upheld);
+  const reasons = new Map(verdicts.dropped.map((entry) => [entry.id, entry.reason]));
+  const findings = state.findings;
+  const taken = new Set(ids);
+  const own = verdicts.own.map((finding) =>
+    taken.has(finding.id) ? { ...finding, id: `bouncer-${finding.id}` } : finding,
+  );
+  const upheld = [...findings.filter((finding) => kept.has(finding.id)), ...own];
+  const dropped = findings
+    .filter((finding) => !kept.has(finding.id))
+    .map((finding) => ({
+      finding,
+      reason: reasons.get(finding.id) ?? 'The bouncer upheld neither this nor dropped it.',
+    }));
+  const risk = { level: verdicts.risk, reason: verdicts.riskReason };
+  return ok({ ...state, upheld, dropped, unreviewed: null, risk });
+}
+
+/**
+ * Records the round's facts against the slot's tree as it is now; the local step after it decides.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The bounced state.
+ * @param signal Stops the read of the tree.
+ * @returns The state with the round appended, or the failure.
+ */
+export async function judged(
+  ports: CardPorts,
+  context: StepContext,
+  state: z.infer<typeof Bounced>,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Reviewed>, CallFailure>> {
+  const project = await current(ports, context, state);
+  if (!project.ok) return project;
+  const tree = await ports.tree(state.slot, signal);
+  if (!tree.ok) return tree;
+  const { findings: _findings, upheld, dropped, unreviewed, risk, ...rest } = state;
+  const facts = {
+    round: state.rounds.length + 1,
+    changedPaths: [...tree.value.changed],
+    diffLines: tree.value.diffLines,
+    fingerprint: tree.value.fingerprint,
+    upheld,
+    dropped,
+    reReviewed: true,
+    unreviewed,
+    ...(risk === undefined ? {} : { risk }),
+  };
+  return ok({ ...rest, rounds: [...state.rounds, facts] });
+}
