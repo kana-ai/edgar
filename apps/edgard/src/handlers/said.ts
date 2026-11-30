@@ -349,6 +349,18 @@ function readyNote(step: Step): Note | undefined {
     : undefined;
 }
 
+/**
+ * Tags the gate of a stage that jumped past its stage, since the run's project turns it off.
+ * @param step The `stage-<name>` gate.
+ * @returns The tag, or undefined when the gate started its stage or asked a person first.
+ */
+function gateNote(step: Step): Note | undefined {
+  const stage = step.name.slice('stage-'.length);
+  return step.jump_to !== null && step.jump_to !== stage
+    ? { text: 'Skipped: turned off', tone: 'muted' }
+    : undefined;
+}
+
 /** The steps whose success can hide that they did nothing or refused, by step name. */
 const noteReaders: ReadonlyMap<string, (step: Step) => Note | undefined> = new Map([
   ['base', baseNote],
@@ -357,6 +369,10 @@ const noteReaders: ReadonlyMap<string, (step: Step) => Note | undefined> = new M
   ['ci-2', cycleNote],
   ['ci-3', cycleNote],
   ['ready', readyNote],
+  ['stage-triage', gateNote],
+  ['stage-review', gateNote],
+  ['stage-bounce', gateNote],
+  ['stage-vet', gateNote],
 ]);
 
 /**

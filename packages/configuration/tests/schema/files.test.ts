@@ -863,7 +863,23 @@ describe('stages in a project file', () => {
     });
   });
 
+  test('keep the agent, approval and enabled a stage names, and run it with no approval otherwise', () => {
+    const text = `${project}[stages.review]\nagent = "careful-reviewer"\napproval = "before"\nenabled = false\n[stages.vet]\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({
+      ok: true,
+      value: {
+        stages: {
+          review: { agent: 'careful-reviewer', approval: 'before', enabled: false },
+          vet: { approval: 'none', enabled: true },
+        },
+      },
+    });
+  });
+
   test.each([
+    '[stages.review]\napproval = "after"\n',
+    '[stages.review]\nagent = "Reviewer"\n',
+    '[stages.review]\nenabled = "no"\n',
     '[stages.implement]\ntimeout_minutes = 0\n',
     '[stages.implement]\ntimeout_minutes = 241\n',
     '[stages.implement]\ntimeout_minutes = 1.5\n',
