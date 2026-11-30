@@ -1,11 +1,11 @@
 # Member subscription keys
 
-A team wants Claude subscriptions to pay for its runs, and API keys only as a last resort. A member's own subscription pays for the runs that member starts. When it has used up its limit, the other members' subscriptions come next, then the workspace's, and API keys last.
+A team wants Claude subscriptions to pay for its runs, and API keys only as a last resort. A member's own subscription pays for the runs that member starts. When it has used up its limit, the workspace's subscriptions come next, and API keys last. A subscription never pays for a teammate's run unless the workspace allows lending subscriptions and its owner lends it.
 
 ## Set it up
 
 1. **Set the sealing key.** Add `EDGAR_SECRET_KEY` to the workspace `.env`: 32 random bytes in base64, such as the output of `openssl rand -base64 32`. EDGAR seals every stored key with it (AES-256-GCM). Keep a copy: without the same key, stored keys cannot be read.
-2. **Add workspace subscriptions, if you have them.** `CLAUDE_CODE_OAUTH_TOKEN` holds one subscription token, and `CLAUDE_CODE_OAUTH_TOKENS` holds several, separated by commas or newlines. They pay when every member's subscription is resting.
+2. **Add workspace subscriptions, if you have them.** `CLAUDE_CODE_OAUTH_TOKEN` holds one subscription token, and `CLAUDE_CODE_OAUTH_TOKENS` holds several, separated by commas or newlines. They pay when the member's own subscription is resting.
 3. **Keep a workspace key.** `ANTHROPIC_API_KEY` in `.env` pays when no subscription token is left. It is optional once members store keys.
 4. **Each member stores a key.** Signed in as themselves, a member runs:
 
@@ -15,14 +15,14 @@ A team wants Claude subscriptions to pay for its runs, and API keys only as a la
    rm token.txt
    ```
 
-   EDGAR reads the value from stdin, checks it with one tiny model call, and stores it sealed. It never shows the value again. A subscription token serves every member's runs. An API key serves only its owner's runs, unless they add `--lent true` to lend it.
+   EDGAR reads the value from stdin, checks it with one tiny model call, and stores it sealed. It never shows the value again. A credential serves only its owner's runs, unless they add `--lent true` to lend it. Lending an API key is always allowed. Lending a subscription needs `lend_subscriptions = true` under `[credentials]` in `edgar.toml`, which is off by default; check your provider's terms before you turn it on.
 
 ## How a run picks a key
 
 For a run a member started, the model proxy tries, in order:
 
 1. the member's own subscription tokens;
-2. every other member's subscription tokens, lent or not, oldest first;
+2. subscription tokens other members lend, oldest first, only when `lend_subscriptions` is on;
 3. the workspace subscription tokens from `.env`;
 4. the member's own API keys;
 5. API keys other members lend, oldest first;

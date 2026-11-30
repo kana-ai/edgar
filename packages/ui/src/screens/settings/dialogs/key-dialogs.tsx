@@ -28,14 +28,25 @@ const isProvider = (value: string): value is KeyProvider =>
 
 const isKind = (value: string): value is KeyKind => value === 'api_key' || value === 'subscription';
 
-export type AddKeyDialogProps = Open & { onAdd: (key: NewModelKey) => Outcome };
+export type AddKeyDialogProps = Open & {
+  onAdd: (key: NewModelKey) => Outcome;
+  /** Whether the workspace lets a subscription be lent; off hides the switch for a subscription. */
+  lendSubscriptions: boolean;
+};
 
 /** A provider, a kind, the key itself and whether teammates may use it; the value is dropped after each try. */
-export const AddKeyDialog = ({ open, onOpenChange, onAdd }: AddKeyDialogProps) => {
+export const AddKeyDialog = ({
+  open,
+  onOpenChange,
+  onAdd,
+  lendSubscriptions,
+}: AddKeyDialogProps) => {
   const [provider, setProvider] = useState<KeyProvider>('anthropic');
   const [kind, setKind] = useState<KeyKind>('api_key');
   const [value, setValue] = useState('');
-  const [lent, setLent] = useState(false);
+  const [chosen, setLent] = useState(false);
+  const lendable = kind === 'api_key' || lendSubscriptions;
+  const lent = lendable && chosen;
   return (
     <ConfirmationDialog
       open={open}
@@ -94,19 +105,23 @@ export const AddKeyDialog = ({ open, onOpenChange, onAdd }: AddKeyDialogProps) =
           }}
         />
       </Field.Root>
-      <div className="flex items-center justify-between gap-4">
-        <span>
-          <span className="block text-meta font-medium text-ink">Lend to teammates</span>
-          <span className="block text-meta text-muted">Their runs may use it too.</span>
-        </span>
-        <Switch
-          aria-label="Lend to teammates"
-          checked={lent}
-          onCheckedChange={(next) => {
-            setLent(next);
-          }}
-        />
-      </div>
+      {lendable ? (
+        <div className="flex items-center justify-between gap-4">
+          <span>
+            <span className="block text-meta font-medium text-ink">Lend to teammates</span>
+            <span className="block text-meta text-muted">Their runs may use it too.</span>
+          </span>
+          <Switch
+            aria-label="Lend to teammates"
+            checked={lent}
+            onCheckedChange={(next) => {
+              setLent(next);
+            }}
+          />
+        </div>
+      ) : (
+        <p className="m-0 text-meta text-muted">A subscription pays only for runs you start.</p>
+      )}
     </ConfirmationDialog>
   );
 };

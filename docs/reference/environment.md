@@ -57,27 +57,27 @@ From `apps/edgard/src/configuration.ts`. Set all six session variables (`EDGAR_S
 
 `edgard`'s model proxy reads these from the workspace environment. It sends them to the provider and never gives them to an agent session. A session gets a short-lived session token instead.
 
-| Variable                   | Provider host       | Meaning                                                                                                                           |
-| -------------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `CLAUDE_CODE_OAUTH_TOKEN`  | `api.anthropic.com` | One Claude subscription token, from `claude setup-token`.                                                                         |
-| `CLAUDE_CODE_OAUTH_TOKENS` | `api.anthropic.com` | Several Claude subscription tokens, separated by commas or newlines, so a workspace can pool the subscriptions of several people. |
-| `ANTHROPIC_API_KEY`        | `api.anthropic.com` | An Anthropic API key.                                                                                                             |
-| `OPENAI_API_KEY`           | `api.openai.com`    | An OpenAI API key, used after every stored ChatGPT login and API key.                                                             |
+| Variable                   | Provider host       | Meaning                                                                               |
+| -------------------------- | ------------------- | ------------------------------------------------------------------------------------- |
+| `CLAUDE_CODE_OAUTH_TOKEN`  | `api.anthropic.com` | One Claude subscription token, from `claude setup-token`.                             |
+| `CLAUDE_CODE_OAUTH_TOKENS` | `api.anthropic.com` | Several Claude subscription tokens of the workspace, separated by commas or newlines. |
+| `ANTHROPIC_API_KEY`        | `api.anthropic.com` | An Anthropic API key.                                                                 |
+| `OPENAI_API_KEY`           | `api.openai.com`    | An OpenAI API key, used after every stored ChatGPT login and API key.                 |
 
 When `EDGAR_SECRET_KEY` is set, members can also store their own credentials with `edgar credentials add` (see [Member credentials](cli.md#member-credentials)). For `api.anthropic.com`, the proxy uses Claude subscription tokens first and API keys only as a last resort:
 
-1. every stored subscription token, lent or not: the one of the member who started the run first, then the others, oldest first;
+1. the stored subscription tokens of the member who started the run, then, when `lend_subscriptions` is on under [`[credentials]`](configuration.md#credentials), those other members lend, oldest first;
 2. the workspace subscription tokens, in the order they are listed, each once;
 3. the stored API keys of the member who started the run, then the API keys other members lend, oldest first;
 4. `ANTHROPIC_API_KEY`.
 
 For `api.openai.com`, the proxy uses ChatGPT logins first and API keys only as a last resort:
 
-1. every stored ChatGPT login, lent or not: the one of the member who started the run first, then the others, oldest first;
+1. the stored ChatGPT logins of the member who started the run, then, when `lend_subscriptions` is on, those other members lend, oldest first;
 2. the stored API keys of the member who started the run, then the API keys other members lend, oldest first;
 3. `OPENAI_API_KEY`.
 
-A run of a card an Admin asked for with `edgar run card` counts as started by that Admin; asked on the host with no member signed in, it counts as started by the card's author, as a polled card does. A run started from a polled card counts as started by the person who wrote it, when they are on the project's team (every grant of theirs in `[access]` is an Operator or Admin role) and have signed in. On a GitHub feed they are found by the `github_id` of their grant, never by the address GitHub shows. On another tracker they are found by the tracker's verified address, and only when the person who asked for the card is its author. Otherwise the run counts as started by nobody, and uses subscriptions, lent keys and the workspace variables only.
+A run of a card an Admin asked for with `edgar run card` counts as started by that Admin; asked on the host with no member signed in, it counts as started by the card's author, as a polled card does. A run started from a polled card counts as started by the person who wrote it, when they are on the project's team (every grant of theirs in `[access]` is an Operator or Admin role) and have signed in. On a GitHub feed they are found by the `github_id` of their grant, never by the address GitHub shows. On another tracker they are found by the tracker's verified address, and only when the person who asked for the card is its author. Otherwise the run counts as started by nobody, and uses only lent credentials and the workspace variables.
 
 Without `EDGAR_SECRET_KEY`, only the workspace variables are used, in the same order.
 
