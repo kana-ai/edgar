@@ -125,14 +125,17 @@ describe('commit', () => {
       await fixture('forge/commit/blob'),
       await fixture('forge/commit/tree'),
       await fixture('forge/commit/commit'),
-      await fixture('forge/commit/updated'),
+      await fixture('forge/commit/repository'),
+      await fixture('forge/commit/swapped'),
     ]);
     const files = [{ path: 'large.bin', contents: large }];
     expect(await commit(context, { ...request, files }, signal)).toEqual({
       ok: true,
       value: { sha: '7638417db6d59f3c431d3e1f261cc637155684cd' },
     });
-    expect(sent.map((each) => new URL(each.url).pathname)).not.toContain('/graphql');
+    expect(sent.map((each) => JSON.stringify(each.body ?? '')).join()).not.toContain(
+      'createCommitOnBranch',
+    );
   });
 
   test('sends a merge commit through the Git Data API whatever its size, since createCommitOnBranch gives a commit one parent', async () => {
@@ -141,12 +144,15 @@ describe('commit', () => {
       await fixture('forge/commit/blob'),
       await fixture('forge/commit/tree'),
       await fixture('forge/commit/commit'),
-      await fixture('forge/commit/updated'),
+      await fixture('forge/commit/repository'),
+      await fixture('forge/commit/swapped'),
     ]);
     const merge = '9fb037999f264ba9a7fc6274d15fa3ae2ab98312';
     const files = [{ path: 'README.md', contents: new TextEncoder().encode('Hello.\n') }];
     expect(await commit(context, { ...request, files, merge }, signal)).toMatchObject({ ok: true });
-    expect(sent.map((each) => new URL(each.url).pathname)).not.toContain('/graphql');
+    expect(sent.map((each) => JSON.stringify(each.body ?? '')).join()).not.toContain(
+      'createCommitOnBranch',
+    );
     expect(sent[3]?.body).toMatchObject({ parents: [expectedHead, merge] });
   });
 

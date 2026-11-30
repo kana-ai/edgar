@@ -5,6 +5,7 @@ import { cardAnswer } from '../../src/conversation/answer';
 import { cardRevise } from '../../src/conversation/revise';
 import { stageLabel } from '../../src/card/stages';
 import { windowInvestigate } from '../../src/investigate/window';
+import { pullReview } from '../../src/pull/workflow';
 import { cardToPr } from '../../src/card/workflow';
 import { ports, threadPorts, world } from '../shared/world';
 
@@ -24,6 +25,7 @@ function workflows(): readonly Workflow[] {
       incidents: async () => ok([]),
       file: async () => ok(undefined),
     }),
+    pullReview(ports(state)),
   ];
   return built.flatMap((result) => (result.ok ? [result.value] : []));
 }
@@ -31,7 +33,7 @@ function workflows(): readonly Workflow[] {
 describe('stageLabel', () => {
   test('labels every stage of every workflow, and no stage past its last', () => {
     const all = workflows();
-    expect(all).toHaveLength(4);
+    expect(all).toHaveLength(5);
     for (const workflow of all) {
       const last = Math.max(...workflow.steps.map((step) => step.stage));
       const labels = Array.from({ length: last + 1 }, (_, stage) =>

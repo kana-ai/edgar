@@ -1,5 +1,6 @@
 import { Secret } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
+import { graphqlFailure } from '../../src/client/mapping';
 import { rest } from '../../src/client/rest';
 import { fixedCredential } from '../../src/client/token';
 import { answer, fixture, replay } from '../fixtures/replay';
@@ -196,5 +197,20 @@ describe('githubFailure', () => {
       error: { cause: { status: 401, body: { message: 'Bad credentials' } } },
     });
     expect(JSON.stringify(result)).not.toContain(token);
+  });
+});
+
+describe('graphqlFailure', () => {
+  test("reads GitHub's untyped answer to a branch move from a stale expected head as a conflict, and the same answer to any other call as unexpected", () => {
+    const listed = [{ message: 'Something went wrong while executing your query.' }];
+    const target = 'octo/example';
+    const moved = graphqlFailure({ operation: 'git.refs.update', target, read: false }, listed);
+    const other = graphqlFailure({ operation: 'commits.create', target, read: false }, listed);
+    expect([moved.code, moved.retry, other.code, other.retry]).toEqual([
+      'error_github_conflict',
+      'permanent',
+      'error_github_unexpected',
+      'permanent',
+    ]);
   });
 });

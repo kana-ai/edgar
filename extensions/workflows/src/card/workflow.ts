@@ -379,14 +379,7 @@ function implementSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       (context, state, signal) => proved(ports, context, state, signal),
       checksSeconds,
     ),
-    idempotent(
-      'verify',
-      4,
-      { input: outcome, output: z.union([Reviewable, Refused]) },
-      (state) => state.slot.path,
-      (context, state, signal) => verified(ports, context, state, signal),
-      checksSeconds,
-    ),
+    verifyStep(ports),
     defineLocalStep({
       name: 'checked',
       stage: 4,
@@ -408,6 +401,22 @@ function implementSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       run: (context, answer) => unblocked(ports, context, answer),
     }),
   ];
+}
+
+/**
+ * Builds verify: the project's checks on the proved change, which hand on the diff for the reviewer or the refusal.
+ * @param ports The ports.
+ * @returns The step.
+ */
+export function verifyStep(ports: CardPorts): Step<unknown, unknown> {
+  return idempotent(
+    'verify',
+    4,
+    { input: z.union([Proved, Refused]), output: z.union([Reviewable, Refused]) },
+    (state) => state.slot.path,
+    (context, state, signal) => verified(ports, context, state, signal),
+    checksSeconds,
+  );
 }
 
 /**
@@ -520,11 +529,11 @@ function gateSteps(ports: CardPorts, key: ApprovableStage): readonly Step<unknow
 }
 
 /**
- * One review round: reviewer, bouncer, the round's facts and the decision after them.
+ * One review round up to its facts: the review and bounce gates, reviewer, bouncer and the round's record; each workflow that reviews decides after it.
  * @param ports The ports.
  * @returns The steps.
  */
-function reviewSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+export function roundSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   return [
     ...gateSteps(ports, 'review'),
     agentStep('review', 5, cardAgents.review, Reviewable, reviewPrompt),
@@ -551,6 +560,17 @@ function reviewSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       (state) => state.slot.path,
       (context, state, signal) => judged(ports, context, state, signal),
     ),
+  ];
+}
+
+/**
+ * One review round: reviewer, bouncer, the round's facts and the decision after them.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function reviewSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    ...roundSteps(ports),
     defineLocalStep({
       name: 'decided',
       stage: 5,
@@ -569,7 +589,7 @@ function reviewSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
  * @param ports The ports.
  * @returns The steps.
  */
-function fixSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+export function fixSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   return [
     agentStep('fix', 5, cardAgents.fix, Reviewed, fixPrompt),
     defineLocalStep({

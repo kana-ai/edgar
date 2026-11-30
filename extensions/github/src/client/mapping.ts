@@ -160,7 +160,11 @@ const conflictMessages = [
   'a pull request already exists',
   'update is not a fast forward',
   'expected branch to point to',
+  'rejecting non-fast forward update',
 ] as const;
+
+/** The operation that moves a branch through GraphQL's updateRefs from an expected head; GitHub answers an expected head the branch no longer points at with its generic error and no type, as captured, so that answer to this operation is a conflict. */
+export const refsUpdateOperation = 'git.refs.update';
 
 /**
  * Tells whether any of GitHub's messages names a lost race.
@@ -242,7 +246,7 @@ export function githubFailure(call: Call, answer: Answer): ProviderError {
 }
 
 /**
- * Classifies the errors a GraphQL answer listed by GitHub's error type; a moved branch is a conflict, matched on its message since GitHub's type for it is not documented.
+ * Classifies the errors a GraphQL answer listed by GitHub's error type; a moved branch is a conflict, matched on its message since GitHub's type for it is not documented, and so is an untyped answer to a branch move from an expected head.
  * @param call The call that failed.
  * @param listed The errors the answer listed.
  * @returns The provider error; an unknown type is unexpected and permanent.
@@ -252,7 +256,8 @@ export function graphqlFailure(
   listed: readonly z.output<typeof GraphqlError>[],
 ): ProviderError {
   const vendorCode = listed.find((error) => error.type !== undefined)?.type ?? 'graphql';
-  const moved = conflicted(listed.map((error) => error.message));
+  const stale = call.operation === refsUpdateOperation && vendorCode === 'graphql';
+  const moved = stale || conflicted(listed.map((error) => error.message));
   const key = moved ? 'graphql:STALE_DATA' : `graphql:${vendorCode}`;
   const cause = { status: 200, errors: listed.slice(0, 5) };
   const said = saidOf(

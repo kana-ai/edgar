@@ -155,11 +155,12 @@ export type Step<I, O> =
 /** What starts a workflow besides a feed or a retry: a team member's comment on a ready run's pull request or card (`revise`), or a question for Edgar (`answer`). */
 export type WorkflowTrigger = 'revise' | 'answer';
 
-/** A checked workflow with the triggers that start it and the fingerprint that pins runs to its shape; the triggers are not part of the shape. */
+/** A checked workflow with the triggers that start it, whether a comment may revise its runs, and the fingerprint that pins runs to its shape; the triggers and `revisable` are not part of the shape. */
 export interface Workflow {
   readonly name: string;
   readonly steps: readonly Step<unknown, unknown>[];
   readonly triggers: readonly WorkflowTrigger[];
+  readonly revisable: boolean;
   readonly fingerprint: string;
 }
 
@@ -337,13 +338,14 @@ function checkJumps(
 
 /**
  * Checks a workflow once at startup, so a bad definition is refused before any run starts.
- * @param definition The stable workflow name, its ordered steps and the triggers that start it, none by default.
+ * @param definition The stable workflow name, its ordered steps, the triggers that start it, none by default, and whether a comment may revise its runs, true by default.
  * @returns The frozen workflow with its fingerprint, or the first problem.
  */
 export function defineWorkflow(definition: {
   readonly name: string;
   readonly steps: readonly Step<unknown, unknown>[];
   readonly triggers?: readonly WorkflowTrigger[];
+  readonly revisable?: boolean;
 }): Result<Workflow, Problem> {
   const { name, steps } = definition;
   if (!workflowName.test(name))
@@ -369,6 +371,7 @@ export function defineWorkflow(definition: {
       name,
       steps: Object.freeze([...steps]),
       triggers: Object.freeze([...new Set(definition.triggers ?? [])]),
+      revisable: definition.revisable ?? true,
       fingerprint: workflowFingerprint(steps),
     }),
   );

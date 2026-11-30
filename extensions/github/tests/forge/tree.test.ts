@@ -1,7 +1,7 @@
 import { Secret } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
-import { commitByTree } from '../../src/forge/tree';
+import { commitByTree, commitOf } from '../../src/forge/tree';
 import { answer, captured, fixture, replay } from '../fixtures/replay';
 
 const token = 'ghp_forge_token_never_logged';
@@ -38,28 +38,36 @@ const request = {
 
 /**
  * Loads the captured answers of a whole Git Data commit, in order.
- * @returns The base commit, blob, tree, new commit and moved ref answers.
+ * @returns The base commit, blob, tree, new commit, repository id and branch move answers.
  */
 async function gitData(): Promise<Response[]> {
-  const names = ['base', 'blob', 'tree', 'commit', 'updated'];
+  const names = ['base', 'blob', 'tree', 'commit', 'repository', 'swapped'];
   return Promise.all(names.map((name) => fixture(`forge/commit/${name}`)));
 }
 
+const madeSha = '7638417db6d59f3c431d3e1f261cc637155684cd';
+
+/** The calls a whole Git Data commit sends, after its base commit read. */
+const writes = [
+  'POST /repos/octo/example/git/blobs',
+  'POST /repos/octo/example/git/trees',
+  'POST /repos/octo/example/git/commits',
+  'POST /graphql',
+  'POST /graphql',
+];
+
 describe('commitByTree', () => {
-  test('builds blobs, a tree on the expected head, a commit on it, then moves the ref without force', async () => {
+  test('builds blobs, a tree on the expected head, a commit on it, then moves the branch only from the expected head', async () => {
     const { context, sent } = contextWith(await gitData());
     expect(await commitByTree(context, request, signal)).toEqual({
       ok: true,
-      value: { sha: '7638417db6d59f3c431d3e1f261cc637155684cd' },
+      value: { sha: madeSha },
     });
     expect(sent.map((each) => `${each.init.method} ${new URL(each.url).pathname}`)).toEqual([
       `GET /repos/octo/example/git/commits/${expectedHead}`,
-      'POST /repos/octo/example/git/blobs',
-      'POST /repos/octo/example/git/trees',
-      'POST /repos/octo/example/git/commits',
-      'PATCH /repos/octo/example/git/refs/heads/edgar/run-1',
+      ...writes,
     ]);
-    expect(sent.map((each) => each.body)).toEqual([
+    expect(sent.slice(0, 4).map((each) => each.body)).toEqual([
       undefined,
       { content: 'AQID', encoding: 'base64' },
       {
@@ -79,55 +87,65 @@ describe('commitByTree', () => {
         tree: 'cd8274d15fa3ae2ab983129fb037999f264ba9a7',
         parents: [expectedHead],
       },
-      { sha: '7638417db6d59f3c431d3e1f261cc637155684cd', force: false },
     ]);
+    expect(sent[4]?.body).toMatchObject({ variables: { owner: 'octo', name: 'example' } });
+    expect(sent[5]?.body).toMatchObject({
+      variables: {
+        input: {
+          repositoryId: 'R_kgDOABCDEF',
+          refUpdates: [
+            {
+              name: 'refs/heads/edgar/run-1',
+              beforeOid: expectedHead,
+              afterOid: madeSha,
+              force: false,
+            },
+          ],
+        },
+      },
+    });
   });
 
-  test("makes a merge commit whose parents are the expected head and the merged commit, on the merged commit's tree, and moves the ref without force", async () => {
+  test("makes a merge commit whose parents are the expected head and the merged commit, on the merged commit's tree, and moves the branch only from the expected head", async () => {
     const merge = 'aa218f56b14c9653891f9e74264a383fa43fefbd';
     const { context, sent } = contextWith(await gitData());
     expect(await commitByTree(context, { ...request, merge }, signal)).toMatchObject({ ok: true });
     expect(sent.map((each) => `${each.init.method} ${new URL(each.url).pathname}`)).toEqual([
       `GET /repos/octo/example/git/commits/${merge}`,
-      'POST /repos/octo/example/git/blobs',
-      'POST /repos/octo/example/git/trees',
-      'POST /repos/octo/example/git/commits',
-      'PATCH /repos/octo/example/git/refs/heads/edgar/run-1',
+      ...writes,
     ]);
     expect(sent[3]?.body).toMatchObject({ parents: [expectedHead, merge] });
-    expect(sent[4]?.body).toEqual({
-      sha: '7638417db6d59f3c431d3e1f261cc637155684cd',
-      force: false,
+    expect(sent[5]?.body).toMatchObject({
+      variables: { input: { refUpdates: [{ beforeOid: expectedHead, afterOid: madeSha }] } },
     });
   });
 
-  test('maps a ref update that is not a fast forward to a permanent conflict', async () => {
-    const answers = await gitData();
-    answers[4] = await fixture('forge/commit/behind');
-    const { context } = contextWith(answers);
-    const result = await commitByTree(context, request, signal);
-    expect(result).toMatchObject({
-      ok: false,
-      error: { code: 'error_github_conflict', kind: 'conflict', retry: 'permanent' },
-    });
-    expect(JSON.stringify(result)).not.toContain(token);
-  });
+  test.each(['stale', 'rejected'])(
+    'maps the captured %s branch move to a permanent conflict, without the token',
+    async (name) => {
+      const answers = await gitData();
+      answers[5] = await fixture(`forge/commit/${name}`);
+      const { context } = contextWith(answers);
+      const result = await commitByTree(context, request, signal);
+      expect(result).toMatchObject({
+        ok: false,
+        error: { code: 'error_github_conflict', kind: 'conflict', retry: 'permanent' },
+      });
+      expect(JSON.stringify(result)).not.toContain(token);
+    },
+  );
 
   test.each([
     ['base', 0, 1],
     ['blob', 1, 2],
     ['tree', 2, 3],
     ['commit', 3, 4],
-    ['updated', 4, 5],
   ] as const)(
     'refuses a %s answer whose sha is not 40 hex digits and stops there',
     async (name, index, calls) => {
       const answers = await gitData();
       const found = await captured(`forge/commit/${name}`);
-      const body =
-        name === 'updated'
-          ? { ...fields.parse(found.body), object: { sha: 'abc' } }
-          : { ...fields.parse(found.body), sha: 'ABC' };
+      const body = { ...fields.parse(found.body), sha: 'ABC' };
       answers[index] = answer(found.status, body, found.headers);
       const { context, sent } = contextWith(answers);
       expect(await commitByTree(context, request, signal)).toMatchObject({
@@ -137,4 +155,29 @@ describe('commitByTree', () => {
       expect(sent).toHaveLength(calls);
     },
   );
+});
+
+describe('commitOf', () => {
+  test('reads the parents and the message of a commit from its captured answer', async () => {
+    const { context, sent } = contextWith([await fixture('forge/commit/base')]);
+    expect(await commitOf(context, 'octo/example', expectedHead, signal)).toEqual({
+      ok: true,
+      value: {
+        parents: ['aa218f56b14c9653891f9e74264a383fa43fefbd'],
+        message: 'Start the greeting',
+      },
+    });
+    expect(new URL(sent[0]?.url ?? '').pathname).toBe(
+      `/repos/octo/example/git/commits/${expectedHead}`,
+    );
+  });
+
+  test('refuses a commit that is not 40 hex digits without a request', async () => {
+    const { context, sent } = contextWith([]);
+    expect(await commitOf(context, 'octo/example', 'not-a-sha', signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_name_invalid' },
+    });
+    expect(sent).toEqual([]);
+  });
 });
