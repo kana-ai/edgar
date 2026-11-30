@@ -473,7 +473,7 @@ async function playTurn(
  * @param target Where the transcript goes.
  * @param handle The session.
  * @param message The turn's message.
- * @param resumed Whether the session resumed.
+ * @param resumed The interrupted session, if any.
  * @param signal Cancels the turn.
  * @returns How the last turn ended and the model's last reply, or the database failure.
  */
@@ -481,13 +481,13 @@ async function playAnswered(
   target: TranscriptTarget,
   handle: SessionHandle,
   message: string,
-  resumed: boolean,
+  resumed: Resumed | undefined,
   signal: AbortSignal,
 ): Promise<Result<Ended, Problem | DatabaseFailure>> {
   const ended = await playTurn(target, handle, message, signal);
   if (
     !ended.ok ||
-    !resumed ||
+    resumed === undefined ||
     ended.value.outcome !== 'completed' ||
     ended.value.text.trim() !== ''
   )
@@ -741,13 +741,7 @@ async function runSession(
   const answered = await answerUnknown(target, resumed?.unanswered ?? []);
   if (!answered.ok) return answered;
   const message = turnMessage(step.prompt, resumed, opened.value.resumes);
-  const ended = await playAnswered(
-    target,
-    handle,
-    message,
-    resumed !== undefined,
-    execution.signal,
-  );
+  const ended = await playAnswered(target, handle, message, resumed, execution.signal);
   if (!ended.ok) return ended;
   if (interruption(execution.signal) === 'hand_back') return err(leaseLost(fence));
   if (resumed !== undefined && ended.value.failure?.code === 'error_runtime_conversation_lost')
