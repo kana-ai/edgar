@@ -124,7 +124,9 @@ export const TicketOwner: Story = {
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(canvas.getAllByRole('row')).toHaveLength(11);
-    for (const toggle of canvas.getAllByRole('button', { name: /^Show the ticket and links of / })) {
+    for (const toggle of canvas.getAllByRole('button', {
+      name: /^Show the ticket and links of /,
+    })) {
       const cell = toggle.closest('td');
       await expect(cell === null ? -1 : cell.scrollWidth - cell.clientWidth).toBe(0);
     }
