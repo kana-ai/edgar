@@ -3,9 +3,11 @@ import {
   projectId,
   runId,
   type Forge,
+  type Problem,
   type PullRequest,
   type RepositoryName,
   type Result,
+  type Retry,
 } from '@edgar/core';
 import {
   transaction,
@@ -32,11 +34,44 @@ export const PullWatch = z.strictObject({
   number: z.int().min(1),
 });
 
-/** What one watch pass did: pull requests read, runs signalled on a merge, a close or a conflict, and reads or sends that failed. */
+/** Why a watch could not judge one run this pass: the stage that failed, and the code, operation and retry state of the problem when a call or the database said why. */
+export type WatchFault = {
+  readonly kind: 'failed';
+  readonly stage: string;
+  readonly code?: string;
+  readonly operation?: string;
+  readonly retry?: Retry;
+};
+
+/** One run a watch pass could not judge, and why. */
+export type WatchFailure = WatchFault & { readonly runId: string };
+
+/**
+ * Names the stage a watch failed at, with the problem's code, operation and retry state when there is one.
+ * @param stage The stage, such as `input` or `placement`.
+ * @param failure The problem a call or the database returned, if any.
+ * @returns The fault.
+ */
+export function faultOf(
+  stage: string,
+  failure?: Problem & { readonly retry?: Retry; readonly operation?: string },
+): WatchFault {
+  if (failure === undefined) return { kind: 'failed', stage };
+  return {
+    kind: 'failed',
+    stage,
+    code: failure.code,
+    ...(failure.retry === undefined ? {} : { retry: failure.retry }),
+    ...(failure.operation === undefined ? {} : { operation: failure.operation }),
+  };
+}
+
+/** What one watch pass did: pull requests read, runs signalled on a merge, a close or a conflict, and the runs whose read or send failed, with why. */
 export interface PullTally {
   readonly checked: number;
   readonly closed: number;
   readonly failed: number;
+  readonly failures: readonly WatchFailure[];
 }
 
 /** What a watch pass needs to read the comments on the pull requests it watches: the comment intake's options, and each forge mount's extension, which says how an author's id maps to a person. */
@@ -170,7 +205,7 @@ async function feedOfRun(
  * @param watch The pull request it watches.
  * @param forge The forge that holds it.
  * @param options The comment intake, when there is one, and the stop signal.
- * @returns False when the read or the store failed.
+ * @returns Nothing, or the fault when the read or the store failed.
  */
 async function heard(
   database: Database,
@@ -178,12 +213,12 @@ async function heard(
   watch: z.output<typeof PullWatch>,
   forge: Forge,
   options: WatchOptions,
-): Promise<boolean> {
+): Promise<WatchFault | undefined> {
   const { intake } = options;
-  if (intake === undefined || forge.comments === undefined) return true;
+  if (intake === undefined || forge.comments === undefined) return undefined;
   const read = await forge.comments(watch.repository, watch.number, row.since, options.signal);
-  if (!read.ok) return false;
-  if (read.value.length === 0) return true;
+  if (!read.ok) return faultOf('comments', read.error);
+  if (read.value.length === 0) return undefined;
   const kind = intake.kinds.get(watch.mount) ?? watch.mount;
   const stored = await transaction(database, async (open) => {
     const found = await feedOfRun(open, row, kind);
@@ -198,7 +233,7 @@ async function heard(
     );
     return ok(outcomes.length);
   });
-  return stored.ok;
+  return stored.ok ? undefined : faultOf('comments_store', stored.error);
 }
 
 /** What an open pull request is told once its card closed upstream. */
@@ -210,13 +245,13 @@ const cardClosedText =
  * @param database The typed database.
  * @param row The waiting run.
  * @param watch The pull request it watches.
- * @returns False when the read or the write failed.
+ * @returns Nothing, or the fault when the read or the write failed.
  */
 async function toldClosed(
   database: Database,
   row: WaitingRow,
   watch: z.output<typeof PullWatch>,
-): Promise<boolean> {
+): Promise<WatchFault | undefined> {
   const run = runId.parse(row.runId);
   const write = {
     extension: watch.mount,
@@ -241,7 +276,7 @@ async function toldClosed(
       await owe(open, { ...write, desired: cardClosedText, runId: run });
     return ok(undefined);
   });
-  return told.ok;
+  return told.ok ? undefined : faultOf('card_closed', told.error);
 }
 
 /**
@@ -249,23 +284,26 @@ async function toldClosed(
  * @param database The typed database.
  * @param row The waiting run and its step input.
  * @param options The forges, release and stop signal.
- * @returns 'open' while it keeps waiting, 'closed' once signalled, 'failed' when the input, the read, the comments or the send failed.
+ * @returns 'open' while it keeps waiting, 'closed' once signalled, or the fault when the input, the forge mount, the read, the comments or the send failed.
  */
 async function watchOne(
   database: Database,
   row: WaitingRow,
   options: WatchOptions,
-): Promise<'open' | 'closed' | 'failed'> {
+): Promise<'open' | 'closed' | WatchFault> {
   const watch = PullWatch.safeParse(row.input);
-  const forge = watch.success ? options.forges.get(watch.data.mount) : undefined;
-  if (!watch.success || forge === undefined) return 'failed';
+  if (!watch.success) return faultOf('input');
+  const forge = options.forges.get(watch.data.mount);
+  if (forge === undefined) return faultOf('forge_unmounted');
   const pull = await forge.pull(watch.data.repository, watch.data.number, options.signal);
-  if (!pull.ok) return 'failed';
+  if (!pull.ok) return faultOf('pull', pull.error);
   const word = wordOf(pull.value);
-  if (word === undefined) {
-    if (!(await toldClosed(database, row, watch.data))) return 'failed';
-    return (await heard(database, row, watch.data, forge, options)) ? 'open' : 'failed';
-  }
+  if (word === undefined)
+    return (
+      (await toldClosed(database, row, watch.data)) ??
+      (await heard(database, row, watch.data, forge, options)) ??
+      'open'
+    );
   const sent = await transaction(database, (open) =>
     sendSignal(open, {
       runId: runId.parse(row.runId),
@@ -275,7 +313,7 @@ async function watchOne(
       release: options.release,
     }),
   );
-  return sent.ok ? 'closed' : 'failed';
+  return sent.ok ? 'closed' : faultOf('send', sent.error);
 }
 
 /**
@@ -291,12 +329,13 @@ export async function watchPulls(
   const rows = await waitingRuns(database, pullSignal, options.limit);
   if (!rows.ok) return rows;
   const tally = { checked: 0, closed: 0, failed: 0 };
+  const failures: WatchFailure[] = [];
   for (const row of rows.value) {
     if (options.signal.aborted) break;
     const outcome = await watchOne(database, row, options);
     tally.checked += 1;
     if (outcome === 'closed') tally.closed += 1;
-    if (outcome === 'failed') tally.failed += 1;
+    if (typeof outcome === 'object') failures.push({ ...outcome, runId: row.runId });
   }
-  return ok(tally);
+  return ok({ ...tally, failed: failures.length, failures });
 }

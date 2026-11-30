@@ -232,9 +232,9 @@ async function judge(seen: Seen, watch: DeployWatch, asking: Asking): Promise<Ve
       held: asking.checks.held,
       signal: asking.signal,
     });
-    if (held === undefined)
+    if (held === undefined || !held.ok)
       return { kind: 'unplaced', reason: `the forge cannot tell whether ${build} holds the fix` };
-    if (!held) return { kind: 'lacks' };
+    if (!held.value) return { kind: 'lacks' };
   }
   return { kind: 'holds' };
 }
