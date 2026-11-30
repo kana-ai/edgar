@@ -3,6 +3,7 @@ import { err, ok, type CallFailure, type Result } from '@edgar/core';
 import { race } from '@edgar/database/harness';
 import { transaction } from '@edgar/database';
 import { drain } from '../../src/delivery/drain';
+import { outwardRedactor } from '../../src/delivery/owe';
 import { enqueue, outboxLane, type OutboxMessage } from '../../src/delivery/outbox';
 import { tokenHash, newLeaseToken } from '../../src/store/leases';
 import { release, seedProject, seedRun } from '../seed';
@@ -27,7 +28,7 @@ afterAll(async () => {
   await fresh.current?.drop();
 });
 
-const delivered = outboxLane(async () => ok(undefined), release);
+const delivered = outboxLane(async () => ok(undefined), release, outwardRedactor([]));
 
 /**
  * Enqueues messages for one subscriber, each its own lane unless a run is given.
@@ -165,6 +166,7 @@ describe('outbox', () => {
           ? err({ kind: 'unavailable', retry: 'temporary', progress: 'sent_without_answer' })
           : ok(undefined),
       release,
+      outwardRedactor([]),
     );
     const tally = await drain(database(), failing, {
       batch: 50,
@@ -191,10 +193,14 @@ describe('outbox', () => {
     const subscriber = `keyed-${crypto.randomUUID()}`;
     await enqueueAll(subscriber, ['key-1'], { runId: null, maxAttempts: 3 });
     const keys: string[] = [];
-    const keyed = outboxLane(async (message) => {
-      keys.push(message.subscriber === subscriber ? message.dedupeKey : 'other');
-      return ok(undefined);
-    }, release);
+    const keyed = outboxLane(
+      async (message) => {
+        keys.push(message.subscriber === subscriber ? message.dedupeKey : 'other');
+        return ok(undefined);
+      },
+      release,
+      outwardRedactor([]),
+    );
     await drain(database(), keyed, {
       batch: 50,
       maxBatches: 5,
@@ -229,10 +235,14 @@ describe('outbox', () => {
     await enqueueAll(`${prefix}-a`, ['a'], { runId: null, maxAttempts: 3 });
     await enqueueAll(`${prefix}-b`, ['b'], { runId: null, maxAttempts: 3 });
     const controller = new AbortController();
-    const stopping = outboxLane(async () => {
-      controller.abort();
-      return ok(undefined);
-    }, release);
+    const stopping = outboxLane(
+      async () => {
+        controller.abort();
+        return ok(undefined);
+      },
+      release,
+      outwardRedactor([]),
+    );
     await drain(database(), stopping, { batch: 50, maxBatches: 5, signal: controller.signal });
     const rows = await database()
       .selectFrom('outbox')
@@ -251,7 +261,11 @@ describe('outbox', () => {
     await enqueueAll(subscriber, ['a'], { runId: null, maxAttempts: 3 });
     const controller = new AbortController();
     const seen: boolean[] = [];
-    const stopping = outboxLane(stoppingOn(subscriber, controller, seen), release);
+    const stopping = outboxLane(
+      stoppingOn(subscriber, controller, seen),
+      release,
+      outwardRedactor([]),
+    );
     await drain(database(), stopping, { batch: 50, maxBatches: 5, signal: controller.signal });
     const rows = await database()
       .selectFrom('outbox')

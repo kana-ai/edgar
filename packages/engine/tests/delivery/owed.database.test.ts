@@ -4,7 +4,7 @@ import { ok, type CallFailure, type Result } from '@edgar/core';
 import { transaction } from '@edgar/database';
 import { deliveryRetryPolicy } from '../../src/budget/budget';
 import { drain } from '../../src/delivery/drain';
-import { owe } from '../../src/delivery/owe';
+import { owe, outwardRedactor } from '../../src/delivery/owe';
 import { owedLane, resendOwed, type OwedTarget, type OwedWrite } from '../../src/delivery/owed';
 import { newLeaseToken, tokenHash } from '../../src/store/leases';
 import { release } from '../seed';
@@ -78,7 +78,7 @@ async function drainNow(target: string, system: OwedTarget): Promise<void> {
     .set({ ready_at: new Date(Date.now() - 1000) })
     .where('target', '=', target)
     .execute();
-  await drain(database(), owedLane(system, release), {
+  await drain(database(), owedLane(system, release, outwardRedactor([])), {
     batch: 50,
     maxBatches: 1,
     signal: new AbortController().signal,
@@ -116,7 +116,7 @@ function ordered(targets: readonly string[]): {
  * @returns Once the pass ended.
  */
 async function drainOnce(system: OwedTarget): Promise<void> {
-  await drain(database(), owedLane(system, release), {
+  await drain(database(), owedLane(system, release, outwardRedactor([])), {
     batch: 50,
     maxBatches: 1,
     signal: new AbortController().signal,
@@ -220,6 +220,7 @@ describe('owed writes', () => {
     const lane = owedLane(
       recorder(target, { find: 'absent', write: ok(undefined) }).system,
       release,
+      outwardRedactor([]),
     );
     const claimed = await transaction(database(), async (open) =>
       ok((await lane.claim(open, 50, tokenHash(newLeaseToken()))).rows),
@@ -249,13 +250,21 @@ describe('owed writes', () => {
     });
     const landed = recorder(target, { find: 'present', write: ok(undefined) });
     const signal = new AbortController().signal;
-    await drain(database(), owedLane(lost.system, release), { batch: 50, maxBatches: 1, signal });
+    await drain(database(), owedLane(lost.system, release, outwardRedactor([])), {
+      batch: 50,
+      maxBatches: 1,
+      signal,
+    });
     await database()
       .updateTable('owed_writes')
       .set({ ready_at: new Date(Date.now() - 1000) })
       .where('target', '=', target)
       .execute();
-    await drain(database(), owedLane(landed.system, release), { batch: 50, maxBatches: 1, signal });
+    await drain(database(), owedLane(landed.system, release, outwardRedactor([])), {
+      batch: 50,
+      maxBatches: 1,
+      signal,
+    });
     expect(lost.calls.filter((call) => call !== 'other')).toEqual(['write:"done"']);
     expect(landed.calls.filter((call) => call !== 'other')).toEqual(['find']);
     expect(await slotOf(target)).toEqual({ status: 'settled', version: 1, delivered_version: 1 });
@@ -311,7 +320,7 @@ describe('owed writes', () => {
       await oweSlot(target, 'comment', 'comment');
       await oweSlot(target, 'done', 'status');
     }
-    const lane = owedLane(ordered(targets).system, release);
+    const lane = owedLane(ordered(targets).system, release, outwardRedactor([]));
     const claimed = await transaction(database(), async (open) =>
       ok((await lane.claim(open, 50, tokenHash(newLeaseToken()))).rows),
     );

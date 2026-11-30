@@ -69,7 +69,7 @@ import {
 import { resolveHostModule } from '@edgar/extensions';
 import { gitPort, slots } from '@edgar/runtime';
 import { releaseBefore, runEnvironments, type RunEnvironments } from '../cards/environments';
-import { cardWorkflows } from '../cards/ports';
+import { cardWorkflows, secretsOf } from '../cards/ports';
 import { runPage, type SessionSettings } from '../configuration';
 import { hostEffects, releaseSlot } from '../sessions/host';
 import { hostRoom, noStacks, stackEnvironments, type Stacks } from '../stacks/provider';
@@ -544,6 +544,7 @@ interface RunOptions {
   readonly disk: DiskFloor;
   readonly spend: SpendCaps;
   readonly stacks: Stacks;
+  readonly secrets: readonly string[];
 }
 
 /** How long the loop that serves card requests sleeps between passes, so an Admin's ask is read within seconds. */
@@ -607,6 +608,7 @@ function engineOptionsOf(
     slots,
     deliver: deliveryOf(database, sources.notifiers, context.web, silencingOf(sources), sources),
     owed: sources.owed,
+    secrets: options.secrets,
     signal,
     log: context.logger.log,
     retention: () => retentionOf(root),
@@ -850,6 +852,7 @@ async function launch(
       projects: workspace.projects,
       disk: workerFloor(input, context),
       spend: spendCapsOf(workspace.file.limits),
+      secrets: secretsOf(environment),
     },
     context,
   );

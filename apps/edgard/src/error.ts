@@ -132,6 +132,12 @@ export const errors = {
     description: 'Run #{run} has not finished, so it cannot be deleted.',
     fix: 'Stop the run first, then delete it.',
   },
+  error_run_delete_has_retries: {
+    kind: 'conflict',
+    description:
+      'Run #{run} is retried by runs #{retries}, so deleting it would cut them off from their card.',
+    fix: 'Delete its retries first, from the newest back, or keep the run.',
+  },
   error_run_not_retryable: {
     kind: 'conflict',
     description: 'Run #{run} is #{status}; only a failed or cancelled run can be retried.',
