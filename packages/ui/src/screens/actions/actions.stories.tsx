@@ -9,6 +9,7 @@ import {
   BILLING_RUN,
   BILLING_RUN_HISTORY,
   DATEPICKER_WRITEBACK_RUN,
+  FEEDER_HISTORY,
   REPORTS_RUN,
   storyNav,
 } from '#ui/screens/fixtures/index';
@@ -282,6 +283,39 @@ export const EveryRunOfATicket: Story = {
   play: async ({ canvasElement }) => {
     const panel = within(canvasElement).getByRole('complementary', { name: 'Runs of API-29' });
     await expect(within(panel).getAllByRole('listitem')).toHaveLength(3);
+    await expect(within(panel).getByRole('link', { name: 'revision 3' })).toHaveAttribute(
+      'href',
+      '/runs/R-2483',
+    );
+  },
+};
+
+const feeder = runProps({ run: loaded(BILLING_RUN_HISTORY), initialStep: undefined });
+export const EveryRunOfAFeeder: Story = {
+  name: 'Every run of a feeder',
+  render: () => (
+    <RunScreen
+      {...feeder}
+      side={
+        <HistoryPanel
+          ticket="Cloud Logging run"
+          title="2 runs · $1.59 in all"
+          note="Every run of this ticket, newest first."
+          runs={FEEDER_HISTORY}
+          onClose={fn<HistoryPanelProps['onClose']>()}
+        />
+      }
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const panel = within(canvasElement).getByRole('complementary', {
+      name: 'Runs of Cloud Logging run',
+    });
+    await expect(within(panel).getByRole('link', { name: '09:44' })).toHaveAttribute(
+      'href',
+      '/runs/R-2490',
+    );
+    await expect(within(panel).queryByText(/R-24/)).toBeNull();
   },
 };
 
@@ -298,7 +332,7 @@ export const ManyRunsOfATicket: Story = {
           note="Every run of this ticket, newest first."
           runs={Array.from({ length: 20 }, () => BILLING_HISTORY)
             .flat()
-            .map((item, i) => ({ ...item, id: `R-${2483 - i}` }))}
+            .map((item, i) => ({ ...item, key: `R-${2483 - i}`, id: `revision ${60 - i}` }))}
           onClose={fn<HistoryPanelProps['onClose']>()}
         />
       }

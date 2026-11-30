@@ -5,10 +5,10 @@ import { BILLING_HISTORY } from '#ui/screens/fixtures/index';
 
 const runs = Array.from({ length: 20 }, () => BILLING_HISTORY)
   .flat()
-  .map((run, i) => ({ ...run, id: `R-${i}` }));
+  .map((run, i) => ({ ...run, key: `R-${i}`, id: `revision ${60 - i}`, href: `/runs/R-${i}` }));
 
 describe('HistoryPanel', () => {
-  test('more runs than a page shows one page and a pager that moves to the next', () => {
+  test('more runs than a page shows one page and a pager that moves to the next, each run named and linked to its page', () => {
     render(
       <HistoryPanel
         ticket="API-29"
@@ -23,7 +23,10 @@ describe('HistoryPanel', () => {
     expect(screen.getByText('1–20 of 60 runs')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     expect(within(list).getAllByRole('listitem')).toHaveLength(20);
-    expect(within(list).getByText('R-20')).toBeInTheDocument();
+    expect(within(list).getByRole('link', { name: 'revision 40' })).toHaveAttribute(
+      'href',
+      '/runs/R-20',
+    );
   });
 
   test('a ticket with no run left shows its note and no pager', () => {

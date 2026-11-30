@@ -11,6 +11,7 @@ import type {
 } from '@edgar/ui/screens';
 import type { ConfirmationOutcome } from '@edgar/ui/surfaces';
 import { startedOf } from '#web/library/rules/format';
+import { runNameOf } from '#web/library/rules/runs';
 import { confirmationOf, remoteOf, sentenceOf } from '#web/library/rules/outcome';
 
 type Summary = OutputOf<'agentsList'>['agents'][number];
@@ -104,7 +105,7 @@ export function agentsOf(list: OutputOf<'agentsList'>, now: Date, zone: string):
 }
 
 /**
- * Turns one session into a round of the agent's recent work.
+ * Turns one session into a round of the agent's recent work, named as its run and linked to it.
  * @param session The session.
  * @param now The moment the page is drawn.
  * @param zone The zone clocks are shown in.
@@ -115,8 +116,8 @@ function roundOf(session: Session, now: Date, zone: string): Round {
   return {
     key: session.sessionId,
     state: outcome === null ? 'running' : roundStates[outcome],
-    ticket:
-      session.ticketKey ?? (session.ticket === '' ? session.runId.slice(0, 8) : session.ticket),
+    ticket: runNameOf(session),
+    href: `/runs/${encodeURIComponent(session.runId)}`,
     title: session.title,
     costCents: session.costCents,
     approximate: outcome === null,
