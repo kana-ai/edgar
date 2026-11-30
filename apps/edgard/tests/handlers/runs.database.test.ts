@@ -385,6 +385,19 @@ describe('runsList', () => {
     expect(routes.runsGet.output.parse(shown.value).waitProblem).toMatchObject(reason);
     const other = await get(routes.runsGet.input.parse({ runId: moved }), admin);
     expect(other.ok && other.value.waitProblem).toBeUndefined();
+    const recovered = await waitingOn('deploy.live');
+    await database
+      .insertInto('signals')
+      .values({
+        run_id: recovered,
+        name: 'watch.unchecked',
+        dedupe_key: 'deploy:placement:error_example_unauthenticated:cleared',
+        payload: jsonb({ ...reason, cleared: true }),
+        sent_by: 'deploys',
+      })
+      .execute();
+    const checked = await get(routes.runsGet.input.parse({ runId: recovered }), admin);
+    expect(checked.ok && checked.value.waitProblem).toBeUndefined();
   });
 
   test('refuses a cursor no page gave', async () => {
