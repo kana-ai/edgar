@@ -26,7 +26,7 @@ import { forgeOf } from '../card/push';
 import { reask, slotFacts, ProjectFacts, stop } from '../shared/state';
 import { carried, reread, type Reply } from '../card/steps';
 import { fencedComment, replyTo, ThreadInput, type ThreadPorts } from './thread';
-import { agentStep, carry, checksSeconds, idempotent } from '../card/workflow';
+import { agentStep, carry, checksSeconds, idempotent } from '../shared/define';
 
 /** The agent card.answer runs; it names an AGENT.md in the workspace. */
 export const answerAgents = { answer: 'answerer' } as const satisfies Record<string, string>;
