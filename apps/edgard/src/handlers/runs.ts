@@ -401,24 +401,40 @@ interface PullFacts {
   readonly ends: ReadonlyMap<string, PullEnd>;
 }
 
+/** The most runs a retry's pull request is looked for back along what it retries. */
+const retryDepth = 20;
+
 /**
- * Reads the pull requests some runs opened, from each one's latest draft step with an output, and what the newest merged or closed signal of each says became of it.
+ * Reads, for each run, the latest draft step with an output of the run itself or, when it drafted none, of the nearest run it retries, in one query.
+ * @param reader The typed database.
+ * @param runIds The runs' ids.
+ * @returns Each run's draft output, by run id.
+ */
+async function draftsOf(reader: Database, runIds: readonly string[]) {
+  const found = await sql<{ run_id: string; output: JsonValue }>`
+    WITH RECURSIVE chain (run_id, ancestor, depth) AS (
+      SELECT id, id, 0 FROM runs WHERE id IN (${sql.join(runIds)})
+      UNION ALL
+      SELECT chain.run_id, runs.retry_of, chain.depth + 1
+      FROM chain JOIN runs ON runs.id = chain.ancestor
+      WHERE runs.retry_of IS NOT NULL AND chain.depth < ${retryDepth}
+    )
+    SELECT DISTINCT ON (chain.run_id) chain.run_id::text AS run_id, steps.output
+    FROM chain JOIN steps ON steps.run_id = chain.ancestor
+    WHERE steps.name = 'draft' AND steps.output IS NOT NULL
+    ORDER BY chain.run_id, chain.depth, steps.seq DESC`.execute(reader);
+  return found.rows;
+}
+
+/**
+ * Reads the pull requests some runs opened, from each one's latest draft step with an output, or for a retry that drafted none from the nearest run it retries, and what the newest merged or closed signal of each says became of it.
  * @param reader The typed database.
  * @param runIds The runs' ids.
  * @returns The addresses and ends by run id.
  */
 async function pullsOf(reader: Database, runIds: readonly string[]): Promise<PullFacts> {
   if (runIds.length === 0) return { urls: new Map(), ends: new Map() };
-  const drafts = await reader
-    .selectFrom('steps')
-    .distinctOn('run_id')
-    .select(['run_id', 'output'])
-    .where('run_id', 'in', runIds)
-    .where('name', '=', 'draft')
-    .where('output', 'is not', null)
-    .orderBy('run_id')
-    .orderBy('seq', 'desc')
-    .execute();
+  const drafts = await draftsOf(reader, runIds);
   const signals = await reader
     .selectFrom('signals')
     .distinctOn('run_id')
