@@ -13,12 +13,11 @@ export type MembersTableProps = Pick<
   'onRoleChange' | 'onRemove' | 'onCancelInvite'
 > & {
   entries: readonly Entry[];
-  /** Admins in the workspace; the last one can't leave or step down. */
+  /** Admins in the workspace; the last one can't leave. */
   admins: number;
   readOnly: boolean;
   /** Below about 700px the Added by column hides first. */
   narrow: boolean;
-  openOwnRole?: boolean | undefined;
 };
 
 /** Members then open invites, each with its role and a menu. */
@@ -56,9 +55,7 @@ export const MembersTable = (props: MembersTableProps) => {
         entry.kind === 'member' ? (
           <RoleCell
             member={entry.member}
-            lastAdmin={entry.member.you === true && entry.member.role === 'admin' && admins === 1}
-            readOnly={props.readOnly}
-            defaultOpen={props.openOwnRole === true && entry.member.you === true}
+            readOnly={props.readOnly || entry.member.you === true}
             onRoleChange={props.onRoleChange}
           />
         ) : (

@@ -15,8 +15,6 @@ export type MembersSectionProps = MembersHandlers & {
   editing: Editing;
   /** Below about 700px the Added by column hides first. */
   narrow: boolean;
-  /** Opens your own role list, as when you try to step down. */
-  openOwnRole?: boolean | undefined;
 };
 
 /** The tab on screen: the members, or the people invited who have not signed in yet. */
@@ -138,7 +136,6 @@ export const MembersSection = (props: MembersSectionProps) => {
         admins={countRole(members, 'admin')}
         readOnly={editing.readOnly}
         narrow={narrow}
-        openOwnRole={props.openOwnRole}
         onRoleChange={props.onRoleChange}
         onRemove={props.onRemove}
         onCancelInvite={props.onCancelInvite}
