@@ -1,5 +1,5 @@
 import type { OpenIncident, WindowFinding, WindowPorts } from '@edgar/agents';
-import type { Project } from '@edgar/configuration';
+import { repositoryPrivate, type Project } from '@edgar/configuration';
 import {
   err,
   incidentMarker,
@@ -138,7 +138,7 @@ async function cardFacts(context: LocalContext, projects: readonly Project[]): P
   const window = RunWindow.safeParse(row?.input);
   const project = projects.find((entry) => entry.file.project.name === row?.slug);
   return {
-    private: project?.file.repositories[0]?.private === true,
+    private: project !== undefined && repositoryPrivate(project),
     since: window.success ? window.data.since : 'unknown',
     until: window.success ? window.data.until : 'unknown',
   };

@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { errors as agentErrors, parseAgent, type AgentDefinition } from '@edgar/agents';
+import {
+  errors as agentErrors,
+  parseAgent,
+  type AgentDefinition,
+  type RunMode,
+} from '@edgar/agents';
 import {
   err,
   microUsd,
@@ -9,7 +14,11 @@ import {
   sessionId as sessionIdSchema,
   skillName,
   stepId as stepIdSchema,
+  untrusted,
   type ExtensionMount,
+  type LogEntry,
+  type LogQuery,
+  type LogSource,
   type ProviderError,
   type Result,
 } from '@edgar/core';
@@ -93,6 +102,11 @@ const triage = agent('triage', [
 const planner = agent('planner', ['runtime: claude-code', 'model: opus', 'tools: [fs.read]']);
 const builtIn = agent('helper', ['runtime: edgar', 'model: sonnet', 'tools: [fs.read]']);
 const lonely = agent('lonely', ['runtime: codex', 'model: sonnet']);
+const watcher = agent('watcher', [
+  'runtime: claude-code',
+  'model: opus',
+  'tools: [fs.read, logs.read]',
+]);
 const critic = agent('critic', [
   'runtime: claude-code',
   'model: sonnet',
@@ -322,7 +336,7 @@ function portWith(
   });
   const sessions = createAgentPort({
     registry: {
-      agents: [coder, reader, thinker, triage, planner, builtIn, lonely, critic],
+      agents: [coder, reader, thinker, triage, planner, builtIn, lonely, critic, watcher],
       skills: [
         {
           name: skillName.parse('review'),
@@ -403,6 +417,7 @@ function portWith(
     runsRoot: '/srv/runs',
     logger,
     modeOf: () => Promise.resolve(ok('feeder_team')),
+    logs: () => [],
     ...overrides(trace),
   });
   return { sessions, trace, proxy };
@@ -707,6 +722,13 @@ describe('createAgentPort open', () => {
     expect(trace.specs[0]?.resume).toBe(true);
   });
 
+  test('opens a session again from the start on a runtime that cannot resume, so a crash or a deploy mid-turn does not fail its step', async () => {
+    const { sessions, trace } = portWith();
+    const opened = await sessions.port.open(requestFor('helper', true), signal);
+    expect(opened.ok ? opened.value.resumes : undefined).toBe(false);
+    expect(trace.specs.map((spec) => spec.resume)).toEqual([false]);
+  });
+
   test('builds each runtime once, on a host whose proxy URLs hold no token', async () => {
     const { sessions, trace } = portWith();
     await sessions.port.open(requestFor('coder'), signal);
@@ -819,6 +841,93 @@ describe('repository guidance', () => {
     if (!opened.ok) throw new Error(opened.error.code);
     await Array.fromAsync(opened.value.handle.turn(turn, signal));
     expect(trace.turns).toEqual(['Fix it.']);
+  });
+});
+
+describe('project logs', () => {
+  const turn = { context: '', message: 'Find the cause.' };
+
+  /**
+   * Opens a session on a project with one docker log source and plays two turns.
+   * @param name The agent.
+   * @param mode The run's mode.
+   * @param resume Whether the session resumes.
+   * @returns The text of each turn, the queries the source got and the port's log lines.
+   */
+  async function twoTurns(name: string, mode: RunMode, resume = false) {
+    const queries: LogQuery[] = [];
+    const source: LogSource = {
+      read: (query) => {
+        queries.push(query);
+        const entry: LogEntry = {
+          source: 'docker',
+          service: 'api',
+          timestamp: '2026-11-29T23:00:00.000Z',
+          severity: 'error',
+          text: untrusted('payment failed for acme'),
+          labels: {},
+        };
+        return Promise.resolve(
+          ok({ entries: [entry], cursor: null, gaps: [], bytes: 40, complete: true }),
+        );
+      },
+    };
+    const { sessions, trace } = portWith(() => ({
+      modeOf: () => Promise.resolve(ok(mode)),
+      logs: (project) =>
+        project === 'example' ? [{ source: 'docker', tracker: 'linear', logs: source }] : [],
+    }));
+    const opened = await sessions.port.open(requestFor(name, resume), signal);
+    if (!opened.ok) throw new Error(opened.error.code);
+    await Array.fromAsync(opened.value.handle.turn(turn, signal));
+    await Array.fromAsync(opened.value.handle.turn(turn, signal));
+    const lines = trace.lines.filter((line) => line.includes('project logs'));
+    return { turns: trace.turns, queries, lines };
+  }
+
+  test("gives a team run's agent that names logs.read the project's log lines in its first turn only", async () => {
+    const { turns, queries, lines } = await twoTurns('watcher', 'feeder_team');
+    expect(turns[0]).toMatch(
+      /^# Project logs\n[^\n]+\n<<<data-[0-9a-f]{32}\n[^\n]+\ndocker:2026-11-29T23:00:00\.000Z:[0-9a-f]{8} [^\n]+: payment failed for acme\n/,
+    );
+    expect(turns[0]?.endsWith('Find the cause.')).toBe(true);
+    expect(turns[1]).toBe('Find the cause.');
+    expect(queries.map((query) => [query.since, query.until, query.minSeverity])).toEqual([
+      ['2026-11-29T00:00:00.000Z', '2026-11-30T00:00:00.000Z', 'warning'],
+    ]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('"sources":["docker"]');
+  });
+
+  test("reads no logs for an outside author's run, even when its agent names logs.read", async () => {
+    expect(await twoTurns('watcher', 'feeder_outside')).toEqual({
+      turns: ['Find the cause.', 'Find the cause.'],
+      queries: [],
+      lines: [],
+    });
+  });
+
+  test('reads no logs for an agent that does not name logs.read', async () => {
+    const { turns, queries } = await twoTurns('coder', 'feeder_team');
+    expect([turns, queries]).toEqual([['Find the cause.', 'Find the cause.'], []]);
+  });
+
+  test('reads no project logs for an investigate run, which reads its own window', async () => {
+    const { turns, queries } = await twoTurns('watcher', 'investigate');
+    expect([turns, queries]).toEqual([['Find the cause.', 'Find the cause.'], []]);
+  });
+
+  test('reads no logs for a resumed session, which already holds them', async () => {
+    const { turns, queries } = await twoTurns('watcher', 'feeder_team', true);
+    expect([turns, queries]).toEqual([['Find the cause.', 'Find the cause.'], []]);
+  });
+
+  test('opens a session of a project with no log source, with no logs and no error', async () => {
+    const { sessions, trace } = portWith();
+    const opened = await sessions.port.open(requestFor('watcher'), signal);
+    if (!opened.ok) throw new Error(opened.error.code);
+    await Array.fromAsync(opened.value.handle.turn(turn, signal));
+    expect(trace.turns).toEqual(['Find the cause.']);
   });
 });
 
