@@ -4,7 +4,6 @@ import {
   err,
   fromPromise,
   fromThrowing,
-  inside,
   ok,
   problem,
   type CallFailure,
@@ -12,10 +11,10 @@ import {
   type Result,
   type RunId,
 } from '@edgar/core';
-import { scanDiff, type GitPort, type Repository, type Slots } from '@edgar/runtime';
+import { readWithin, scanDiff, type GitPort, type Repository, type Slots } from '@edgar/runtime';
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
-import { basename, join, relative, resolve } from 'node:path';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { z } from 'zod';
 import { errors } from '../error';
 import { failure } from './records';
@@ -386,43 +385,13 @@ export async function recordChanges(
 }
 
 /**
- * Reads one regular file of a checkout, never through a link, so a file the agent pointed elsewhere is never read or committed.
- * shortcut: a link swapped in between the check and the read is not seen; agents and checks have ended by the time a commit reads.
- * @param root The checkout.
- * @param path The path inside it.
- * @returns The bytes, null when the file does not exist, or why it is refused or unreadable.
- */
-export async function readInside(
-  root: string,
-  path: string,
-): Promise<Result<Uint8Array | null, Problem>> {
-  const refused = err(problem(errors, 'error_checkout_path_refused', { path }));
-  if (!inside(root, path)) return refused;
-  const full = resolve(root, path);
-  const unreadable = (reason: string) =>
-    err(problem(errors, 'error_checkout_unreadable', { path, reason }));
-  const found = await fromPromise(() => lstat(full), missingOr);
-  if (!found.ok) return found.error === 'missing' ? ok(null) : unreadable(found.error);
-  if (!found.value.isFile()) return refused;
-  const real = await fromPromise(
-    () => Promise.all([realpath(root), realpath(full)]),
-    describeThrown,
-  );
-  if (!real.ok) return unreadable(real.error);
-  const [realRoot, target] = real.value;
-  if (target !== join(realRoot, relative(root, full))) return refused;
-  const bytes = await fromPromise(() => readFile(full), describeThrown);
-  return bytes.ok ? ok(new Uint8Array(bytes.value)) : unreadable(bytes.error);
-}
-
-/**
  * Builds the port that reads one file of the slot, or null when the change deletes it.
  * @returns The port.
  */
 export function readOf(): CardPorts['read'] {
   return async (slot, path) => {
-    const read = await readInside(slot.path, path);
-    return read.ok ? read : err(failure(read.error));
+    const read = await readWithin(slot.path, path);
+    return read.ok ? ok(read.value?.bytes ?? null) : err(failure(read.error));
   };
 }
 
