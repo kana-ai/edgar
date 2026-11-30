@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { generateKeyPairSync } from 'node:crypto';
 import type { LogSource } from '@edgar/core';
-import { gitOptions, projectLogs, projectStageProblems } from '../../src/process/sessions';
+import {
+  gitOptions,
+  projectLogs,
+  projectStageProblems,
+  workflowKnobProblems,
+} from '../../src/process/sessions';
 
 const { privateKey } = generateKeyPairSync('rsa', {
   modulusLength: 2048,
@@ -101,5 +106,42 @@ describe('projectStageProblems', () => {
       },
     ];
     expect(projectStageProblems(projects, new Set(['reviewer']))).toEqual([]);
+  });
+});
+
+describe('workflowKnobProblems', () => {
+  test('stops the start on a knob edgar.toml or a project file sets that card.to-pr does not take', () => {
+    const workspace = {
+      file: { workflows: { 'card.to-pr': { branch_prefix: 'bot/' } } },
+      projects: [
+        {
+          file: {
+            project: { name: 'shop' },
+            workflows: { 'card.to-pr': { review_growth_ratio: 0 } },
+          },
+        },
+      ],
+    };
+    const found = workflowKnobProblems(workspace);
+    expect(found.map((entry) => entry.code)).toEqual([
+      'error_workflow_knob_invalid',
+      'error_workflow_knob_invalid',
+    ]);
+    expect(found[1]?.message).toContain('projects/shop/edgar.toml');
+  });
+
+  test('lets a workspace start whose knobs card.to-pr takes', () => {
+    const workspace = {
+      file: { workflows: { 'card.to-pr': { review_growth_ratio: 2 } } },
+      projects: [
+        {
+          file: {
+            project: { name: 'shop' },
+            workflows: { 'card.to-pr': { review_extra_files: 4 } },
+          },
+        },
+      ],
+    };
+    expect(workflowKnobProblems(workspace)).toEqual([]);
   });
 });

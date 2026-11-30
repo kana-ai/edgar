@@ -58,7 +58,7 @@ const agentStep = defineAgentStep({
   retry: defaultRetryPolicy,
   input: z.unknown(),
   output: z.strictObject({ text: z.string(), model: z.string(), fallback: z.boolean() }),
-  task: () => ({ prompt: 'Fix the bug.', agent: 'careful-builder' }),
+  task: () => ({ prompt: 'Fix the bug.', agent: 'careful-builder', timeoutMinutes: 45 }),
 });
 
 const usage: Usage = {
@@ -293,12 +293,14 @@ async function endedComment(fence: Fence): Promise<unknown> {
 }
 
 describe('the agent step', () => {
-  test("opens the session of the agent the task names, in place of the step's own", async () => {
+  test("opens the session of the agent the task names, in place of the step's own, with the task's timeout", async () => {
     const fence = await runningRun(database);
     const step = await stepOf(fence);
     const { port, seen } = fakePort(scripted([{ type: 'model.text', text: 'Fixed.' }]));
     expect(await execute(fence, step, port)).toEqual({ step: 'succeeded', run: 'running' });
-    expect(seen.requests.map((request) => request.agent)).toEqual(['careful-builder']);
+    expect(seen.requests.map((request) => [request.agent, request.timeoutMinutes])).toEqual([
+      ['careful-builder', 45],
+    ]);
   });
 
   test("records the model that answered, and that it was the agent's fallback", async () => {

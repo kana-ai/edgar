@@ -143,6 +143,7 @@ const PresetFile = z
     routing: WorkspaceFile.shape.routing,
     checks: WorkspaceFile.shape.checks,
     agents: z.strictObject({ skills: z.array(skillName).max(32) }).optional(),
+    workflows: WorkspaceFile.shape.workflows.unwrap().optional(),
     options: z.partialRecord(z.enum(builtInNames), z.record(z.string(), z.unknown())).default({}),
     projects: z
       .array(
@@ -169,6 +170,7 @@ const PresetFile = z
             approvals: ProjectFile.shape.approvals,
             slot_environment: ProjectFile.shape.slot_environment,
             stack: ProjectFile.shape.stack,
+            workflows: ProjectFile.shape.workflows.unwrap().optional(),
           })
           .refine(
             (project) => project.stack === undefined || project.slot_environment === undefined,
@@ -266,7 +268,7 @@ function mountEntry(mount: PresetMount): PresetExtension {
 }
 
 /**
- * Reads the projects of a parsed preset file, carrying a project's branch, ci, labels, private, sign_off and forge to each of its repositories.
+ * Reads the projects of a parsed preset file, carrying a project's branch, ci, labels, private, sign_off and forge to each of its repositories, and its feeders, setup steps, checks, routing and investigations as they are.
  * @param projects The parsed projects.
  * @returns The preset projects.
  */
@@ -284,16 +286,13 @@ function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] 
       private: linksCard,
       sign_off,
       forge,
-      feeders,
-      setup,
-      checks,
-      routing,
-      investigate,
       releases,
       stages,
       approvals,
       slot_environment,
       stack,
+      workflows,
+      ...lists
     }) => ({
       name,
       ...(globs.length === 0 ? {} : { protected: globs }),
@@ -308,16 +307,13 @@ function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] 
         ...(sign_off ? { sign_off: true } : {}),
         ...(forge === undefined ? {} : { forge }),
       })),
-      feeders,
-      setup,
-      checks,
-      routing,
-      investigate,
+      ...lists,
       ...(releases === undefined ? {} : { releases }),
       ...(Object.keys(stages).length === 0 ? {} : { stages }),
       ...(approvals.add.length === 0 ? {} : { approvals }),
       ...(slot_environment === undefined ? {} : { slot_environment }),
       ...(stack === undefined ? {} : { stack }),
+      ...(workflows === undefined ? {} : { workflows }),
     }),
   );
 }
@@ -334,7 +330,7 @@ function accessOf(file: PresetFile): Preset['access'] {
 }
 
 /**
- * Parses a preset file: a workspace name, the extensions to mount with their options, the extra mounts with their ids and variable maps, the projects with their repositories and aliases, and the access rules, workers, run limits, routing, checks and skills of the root edgar.toml; routing is checked across the projects as a hand-written workspace is.
+ * Parses a preset file: a workspace name, the extensions to mount with their options, the extra mounts with their ids and variable maps, the projects with their repositories and aliases, and the access rules, workers, run limits, routing, checks, skills and workflow knobs of the root edgar.toml; routing is checked across the projects as a hand-written workspace is.
  * @param file The file's path, for messages.
  * @param text The file's TOML text.
  * @returns The preset, or every problem found.
@@ -342,7 +338,7 @@ function accessOf(file: PresetFile): Preset['access'] {
 export function parsePresetFile(file: string, text: string): Result<Preset, Problems> {
   const parsed = parseTomlFile(file, text, PresetFile);
   if (!parsed.ok) return parsed;
-  const { workspace, agents, workers, limits, routing, checks, options } = parsed.value;
+  const { workspace, agents, workers, limits, routing, checks, workflows, options } = parsed.value;
   const projects = projectsOf(parsed.value.projects);
   const routed = routingProblems(
     { routing },
@@ -364,6 +360,7 @@ export function parsePresetFile(file: string, text: string): Result<Preset, Prob
     ...(limits === undefined ? {} : { limits }),
     ...(routing === undefined ? {} : { routing }),
     ...(checks === undefined ? {} : { checks }),
+    ...(workflows === undefined ? {} : { workflows }),
     projects,
     extensions: [
       ...workspace.extensions.map((name) => builtInEntry(name, options[name])),

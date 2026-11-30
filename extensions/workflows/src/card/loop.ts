@@ -273,7 +273,13 @@ export async function decided(
     CallFailure
   >
 > {
-  const limits = { ...reviewLimits, passes: ports.limits.reviewPasses };
+  const { growthRatio, extraFiles } = state.project.knobs;
+  const limits = {
+    ...reviewLimits,
+    maxGrowthRatio: growthRatio,
+    maxExtraFiles: extraFiles,
+    passes: ports.limits.reviewPasses,
+  };
   const next = nextRound(state.rounds, limits, state.plan.paths);
   if (next.continue) return ok(state);
   if (next.stop.kind === 'clean') return ok(new Jump('stage-vet', state));

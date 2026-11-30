@@ -9,6 +9,7 @@ import { loadRegistry } from '@edgar/agents';
 import {
   answerAgents,
   cardAgents,
+  knobsOf,
   reviseAgents,
   TriageAnswer,
   windowAgents,
@@ -87,6 +88,24 @@ describe('the root edgar.toml', () => {
     expect(root).toContain('[limits]\nmax_attempts = 3\nmax_repairs = 3\nci_wait_minutes = 30');
     expect(root).toContain('prs_per_hour = 10\nprs_per_day = 40\ntriage_concurrency = 3');
     expect(root).toContain('review_passes = 3');
+  });
+
+  test("writes card.to-pr's knobs commented out, at the workflow's own defaults", () => {
+    const root = files.find((file) => file.path === 'edgar.toml')?.content ?? '';
+    const knobs = root.slice(root.indexOf('# [workflows."card.to-pr"]'));
+    const uncommented = knobs.replaceAll(/^# /gm, '');
+    const parsed = parseTomlFile(
+      'edgar.toml',
+      `[workspace]\nname = "w"\n${uncommented}`,
+      WorkspaceFile,
+    );
+    const written = parsed.ok ? knobsOf('w', parsed.value.workflows, {}) : undefined;
+    expect(knobs.startsWith('# [workflows."card.to-pr"]\n# review_growth_ratio')).toBe(true);
+    expect(written).toEqual(knobsOf('w', {}, {}));
+    expect(parsed.ok ? Object.keys(parsed.value.workflows['card.to-pr'] ?? {}) : []).toEqual([
+      'review_growth_ratio',
+      'review_extra_files',
+    ]);
   });
 
   test('writes the default role only when the preset sets one', () => {
@@ -298,6 +317,7 @@ const routedPreset = parsePresetFile(
     '[workers]\nslots = 8\n[limits]\nmax_attempts = 10\nprs_per_hour = 1000\nchat_answer_usd = 2.5',
     '[routing]\ndefault_project = "api"',
     '[checks]\nscripts = "bin"',
+    '[workflows."card.to-pr"]\nreview_growth_ratio = 2',
     '[[projects]]\nname = "api"\nrepositories = ["https://github.com/example/api"]',
     'protected = ["certs/**", "conf.json"]\nanalyze = true',
     'bug_labels = ["defect", "regression"]\nprivate = true\nsign_off = true\nforge = "github"',
@@ -306,6 +326,7 @@ const routedPreset = parsePresetFile(
     '[projects.stages.implement]\ntimeout_minutes = 90',
     '[projects.approvals]\nadd = ["open_pr"]',
     '[projects.slot_environment]\nmount = "github"',
+    '[projects.workflows."card.to-pr"]\nreview_extra_files = 4',
     '[[projects]]\nname = "web"\nrepositories = ["https://github.com/example/web"]',
     'feeders = [{ mount = "linear", workflow = "card.to-pr" }]',
     '[projects.stack]\npool = 2\nhealth_timeout_seconds = 600',
@@ -338,6 +359,7 @@ describe('a preset with access, workers, limits, routing and checks', () => {
           limits: { max_attempts: 10, prs_per_hour: 1000, prs_per_day: 40, chat_answer_usd: 2.5 },
           routing: { default_project: 'api' },
           checks: { scripts: 'bin' },
+          workflows: { 'card.to-pr': { review_growth_ratio: 2 } },
         },
         projects: [
           {
@@ -353,6 +375,7 @@ describe('a preset with access, workers, limits, routing and checks', () => {
               stages: { implement: { timeout_minutes: 90 } },
               approvals: { add: ['open_pr'] },
               slot_environment: { mount: 'github' },
+              workflows: { 'card.to-pr': { review_extra_files: 4 } },
             },
           },
           {
@@ -362,6 +385,7 @@ describe('a preset with access, workers, limits, routing and checks', () => {
               routing: { aliases: [] },
               stages: {},
               approvals: { add: [] },
+              workflows: {},
               stack: {
                 pool: 2,
                 stride: 1000,

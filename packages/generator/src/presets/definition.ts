@@ -11,7 +11,7 @@ export interface PresetRepository {
   readonly forge?: string;
 }
 
-/** A project `edgar init` writes, with the protected paths, analysis checkout, bug labels, feeders, setup steps, checks, routing aliases, log investigations, releases, stage timeouts, added approvals, slot environment and dev stack its edgar.toml carries; none unless set. */
+/** A project `edgar init` writes, with the protected paths, analysis checkout, bug labels, feeders, setup steps, checks, routing aliases, log investigations, releases, stage timeouts, added approvals, slot environment, dev stack and workflow knobs its edgar.toml carries; none unless set. */
 export interface PresetProject {
   readonly name: string;
   readonly protected?: readonly string[];
@@ -28,6 +28,7 @@ export interface PresetProject {
   readonly approvals?: ProjectFile['approvals'];
   readonly slot_environment?: NonNullable<ProjectFile['slot_environment']>;
   readonly stack?: NonNullable<ProjectFile['stack']>;
+  readonly workflows?: ProjectFile['workflows'];
 }
 
 /** An extension `edgar init` mounts: its mount id, the import and call written into edgar.config.ts, and the variables it reads after its map; a workspace's own extension lists only the variables its map renames. */
@@ -40,7 +41,7 @@ export interface PresetExtension {
   readonly source: 'built-in' | 'workspace';
 }
 
-/** What `edgar init` writes: a workspace name, its projects, its extensions and, when set, its access rules, workers, run limits, routing, the workspace scripts folder of its checks and the skills every agent loads. */
+/** What `edgar init` writes: a workspace name, its projects, its extensions and, when set, its access rules, workers, run limits, routing, the workspace scripts folder of its checks, the skills every agent loads and its workflow knobs. */
 export interface Preset {
   readonly workspace: string;
   readonly access?: AccessSection;
@@ -49,6 +50,7 @@ export interface Preset {
   readonly routing?: NonNullable<WorkspaceFile['routing']>;
   readonly checks?: NonNullable<WorkspaceFile['checks']>;
   readonly skills?: readonly string[];
+  readonly workflows?: WorkspaceFile['workflows'];
   readonly projects: readonly PresetProject[];
   readonly extensions: readonly PresetExtension[];
 }

@@ -1,11 +1,12 @@
 import {
   cardWorkflow,
+  knobsOf,
   type CardPorts,
   type ProjectFacts,
   type RevisePorts,
   type ThreadPorts,
 } from '@edgar/extension-workflows';
-import { repositoryForge, type Project } from '@edgar/configuration';
+import { repositoryForge, type Project, type WorkspaceFile } from '@edgar/configuration';
 import {
   err,
   ok,
@@ -40,6 +41,7 @@ export interface RecordsContext {
   readonly database: Database;
   readonly projects: readonly Project[];
   readonly forges: readonly string[];
+  readonly knobs: WorkspaceFile['workflows'];
 }
 
 /** The part of a run's settings that names where its write-back goes, and the feed it came from. */
@@ -191,7 +193,7 @@ function neighboursOf(project: Project, projects: readonly Project[]): ProjectFa
 }
 
 /**
- * Reads a project's stage settings as a run keeps them: each stage's agent, approval and whether it runs; the timeout stays with the session port.
+ * Reads a project's stage settings as a run keeps them: each stage's agent, timeout, approval and whether it runs.
  * @param project The project.
  * @returns The settings, by step name.
  */
@@ -202,6 +204,7 @@ function stagesOf(project: Project): ProjectFacts['stages'] {
       {
         approval: settings.approval,
         enabled: settings.enabled,
+        timeoutMinutes: settings.timeout_minutes,
         ...(settings.agent === undefined ? {} : { agent: settings.agent }),
       },
     ]),
@@ -209,22 +212,32 @@ function stagesOf(project: Project): ProjectFacts['stages'] {
 }
 
 /**
- * Reads what the workflow needs of a project: the workspace's other projects, its first repository, the forge mount it names or the only one mounted, whether its commits are signed off, the labels its pull requests get, whether it is private, its protected globs, its checks, its stage settings and the configuration a plan freezes.
+ * Reads where a project's merged fixes wait to run, as a run keeps it.
+ * @param project The project.
+ * @returns The releases, or undefined when the project names none.
+ */
+function releasesOf(project: Project): ProjectFacts['releases'] {
+  const releases = project.file.releases;
+  if (releases === undefined) return undefined;
+  const { mount, service, environment, wait_days: waitDays } = releases;
+  return { mount, service, environment, waitDays };
+}
+
+/**
+ * Reads what the workflow needs of a project: the workspace's other projects, its first repository, the forge mount it names or the only one mounted, whether its commits are signed off, the labels its pull requests get, whether it is private, its protected globs, its checks, its stage settings, its card.to-pr knobs over the workspace's and the configuration a plan freezes.
  * shortcut: a repository with no branch is taken as main; add the default branch to the project file when a target needs it.
  * @param project The project.
- * @param forges The mounted forges by mount id.
- * @param projects The workspace's projects, whose others a change may also need.
+ * @param context The mounted forges by mount id, the workspace's projects, whose others a change may also need, and edgar.toml's knobs.
  * @returns The facts, or why the project cannot run a card.
  */
-function factsOf(
-  project: Project,
-  forges: readonly string[],
-  projects: readonly Project[],
-): Result<ProjectFacts, CallFailure> {
+function factsOf(project: Project, context: RecordsContext): Result<ProjectFacts, CallFailure> {
   const [first] = project.file.repositories;
   if (first === undefined)
     return err(failure(problem(errors, 'error_repository_unnamed', { url: '' })));
-  const mount = repositoryForge(project.file.project.name, first, forges);
+  const name = project.file.project.name;
+  const knobs = knobsOf(name, context.knobs, project.file.workflows);
+  if (!knobs.ok) return err(failure(knobs.error));
+  const mount = repositoryForge(name, first, context.forges);
   if (!mount.ok) return err(failure(mount.error));
   if (mount.value === undefined)
     return err(failure(problem(errors, 'error_forge_unresolved', { count: 0 })));
@@ -239,7 +252,7 @@ function factsOf(
     ...(check.paths === undefined || check.paths.length === 0 ? {} : { paths: check.paths }),
     ...(check.cwd === undefined ? {} : { cwd: check.cwd }),
   }));
-  const releases = project.file.releases;
+  const releases = releasesOf(project);
   return ok({
     mount: mount.value,
     repository: repository.data,
@@ -250,22 +263,14 @@ function factsOf(
     labels: first.labels,
     protected: project.file.project.protected,
     analyze: project.file.project.analyze,
-    neighbours: neighboursOf(project, projects),
+    neighbours: neighboursOf(project, context.projects),
     bugLabels: project.file.project.bug_labels,
     approvals: [...new Set(project.file.approvals.add)],
     stages: stagesOf(project),
+    knobs: knobs.value,
     private: first.private,
     configuration: { repository: { url: first.url, branch: first.branch ?? null }, checks },
-    ...(releases === undefined
-      ? {}
-      : {
-          releases: {
-            mount: releases.mount,
-            service: releases.service,
-            environment: releases.environment,
-            waitDays: releases.wait_days,
-          },
-        }),
+    ...(releases === undefined ? {} : { releases }),
   });
 }
 
@@ -289,7 +294,7 @@ export function projectOf(context: RecordsContext): CardPorts['project'] {
     const project = context.projects.find((entry) => entry.file.project.name === found.value?.slug);
     if (project === undefined)
       return err(failure(problem(errors, 'error_run_not_found', { run: step.runId })));
-    return factsOf(project, context.forges, context.projects);
+    return factsOf(project, context);
   };
 }
 

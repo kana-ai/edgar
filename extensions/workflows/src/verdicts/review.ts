@@ -1,15 +1,15 @@
 import { answerWhere } from '@edgar/core';
 import { parkChoice, unreviewedQuestion } from '../shared/messages';
 
-/** The review loop's limits: scope and growth fixed by design, and the rounds before it parks on a person, which `review_passes` sets. */
+/** The review loop's limits: scope fixed by design, growth as the project's `[workflows."card.to-pr"]` knobs set it, and the rounds before it parks on a person, which `review_passes` sets. */
 export type ReviewLimits = {
   readonly scope: 'plan_paths_plus_round1';
-  readonly maxGrowthRatio: 1.5;
-  readonly maxExtraFiles: 2;
+  readonly maxGrowthRatio: number;
+  readonly maxExtraFiles: number;
   readonly passes: number;
 };
 
-/** The review loop's limits, with the default of three rounds. */
+/** The review loop's limits, with the default growth and three rounds. */
 export const reviewLimits: ReviewLimits = {
   scope: 'plan_paths_plus_round1',
   maxGrowthRatio: 1.5,

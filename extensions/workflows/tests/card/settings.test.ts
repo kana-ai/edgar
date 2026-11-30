@@ -194,6 +194,34 @@ describe('stage settings in a run', () => {
     expect(plan.task(plan.input.parse(state.stored.get('plan'))).agent).toBe('planner');
   });
 
+  test("a stage's timeout comes from the settings the run kept, so a project file changed during the run does not move it", async () => {
+    const state = staged({ implement: { ...running, timeoutMinutes: 30 } });
+    state.effects.triage = [
+      (next) => {
+        next.project = {
+          ...next.project,
+          stages: { implement: { ...running, timeoutMinutes: 200 } },
+        };
+      },
+    ];
+    const workflow = flow(state);
+    await drive(workflow, state, team);
+    const implement = workflow.steps.find((step) => step.name === 'implement');
+    if (implement?.kind !== 'agent') throw new Error('no implement step');
+    const task = implement.task(implement.input.parse(state.stored.get('implement')));
+    expect(task.timeoutMinutes).toBe(30);
+  });
+
+  test('a run kept before stage timeouts names none, so its session reads the project file', async () => {
+    const state = staged({ implement: running });
+    const workflow = flow(state);
+    await drive(workflow, state, team);
+    const implement = workflow.steps.find((step) => step.name === 'implement');
+    if (implement?.kind !== 'agent') throw new Error('no implement step');
+    const task = implement.task(implement.input.parse(state.stored.get('implement')));
+    expect('timeoutMinutes' in task).toBe(false);
+  });
+
   test('the fingerprint does not change with the settings', () => {
     const changed = staged({
       review: { ...running, enabled: false, agent: 'careful-reviewer' },

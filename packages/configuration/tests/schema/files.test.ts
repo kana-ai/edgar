@@ -850,6 +850,38 @@ describe('routing', () => {
   });
 });
 
+describe('[workflows] knobs', () => {
+  const workspace = '[workspace]\nname = "team"\n';
+  const knobs = '[workflows."card.to-pr"]\nreview_growth_ratio = 2\nreview_extra_files = 4\n';
+
+  test('keep the knobs edgar.toml and a project file set, by workflow, and none unless set', () => {
+    const value = {
+      workflows: { 'card.to-pr': { review_growth_ratio: 2, review_extra_files: 4 } },
+    };
+    expect(parseTomlFile('edgar.toml', workspace + knobs, WorkspaceFile)).toMatchObject({
+      ok: true,
+      value,
+    });
+    expect(parseTomlFile('projects/qa/edgar.toml', project + knobs, ProjectFile)).toMatchObject({
+      ok: true,
+      value,
+    });
+    expect(parseTomlFile('edgar.toml', workspace, WorkspaceFile)).toMatchObject({
+      ok: true,
+      value: { workflows: {} },
+    });
+  });
+
+  test.each([
+    ['a workflow name that is not one', '[workflows."Card To PR"]\nreview_extra_files = 4\n'],
+    ['a knob that is a list', '[workflows."card.to-pr"]\nreview_extra_files = [4]\n'],
+  ])('refuse %s', (_name, text) => {
+    expect(parseTomlFile('edgar.toml', workspace + text, WorkspaceFile)).toMatchObject({
+      ok: false,
+    });
+  });
+});
+
 describe('stages in a project file', () => {
   test('keep the timeout a stage names, 240 minutes for a stage that names none, and no stage unless named', () => {
     const text = `${project}[stages.implement]\ntimeout_minutes = 90\n[stages.review]\n`;

@@ -172,7 +172,8 @@ export const mergeWaitSeconds = 14 * 24 * 60 * 60;
 export const deployWaitSeconds = 30 * 24 * 60 * 60;
 
 /**
- * Builds an agent step whose output is the model's last reply; a reply sent back to it gets its problems after the prompt, and the agent the project's `[stages]` names for it, as the run's first step kept them, runs it in place of the step's own.
+ * Builds an agent step whose output is the model's last reply; a reply sent back to it gets its problems after the prompt, and the agent and timeout the project's `[stages]` name for it, as the run's first step kept them, run it in place of the step's own.
+ * shortcut: a stage with no `[stages.<step>]` table when the run started keeps no timeout, so its sessions read the project file; keep the default too if a table added mid-run must not apply.
  * @param name The step name.
  * @param stage The stage.
  * @param agent The agent.
@@ -200,10 +201,16 @@ export function agentStep<
     retry: defaultRetryPolicy,
     input,
     output: Reply,
-    task: (value) => ({
-      prompt: reasked(name, value.reask, prompt(value)),
-      agent: value.project?.stages[name]?.agent ?? agent,
-    }),
+    task: (value) => {
+      const settings = value.project?.stages[name];
+      return {
+        prompt: reasked(name, value.reask, prompt(value)),
+        agent: settings?.agent ?? agent,
+        ...(settings?.timeoutMinutes === undefined
+          ? {}
+          : { timeoutMinutes: settings.timeoutMinutes }),
+      };
+    },
   });
 }
 

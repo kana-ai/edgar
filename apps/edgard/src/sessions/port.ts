@@ -703,7 +703,9 @@ async function open(
       project: slot.value.project,
       checks: slot.value.checks,
       timeoutMinutes:
-        slot.value.stages[request.step]?.timeout_minutes ?? DEFAULT_STAGE_TIMEOUT_MINUTES,
+        request.timeoutMinutes ??
+        slot.value.stages[request.step]?.timeout_minutes ??
+        DEFAULT_STAGE_TIMEOUT_MINUTES,
       protected: slot.value.protected,
       tools: slot.value.pinned === undefined ? tools.value.tools : pinnedTools(tools.value.tools),
       guidance,

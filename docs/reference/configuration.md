@@ -68,6 +68,10 @@ default_project = "api"
 
 [checks]
 scripts = "bin"
+
+[workflows."card.to-pr"]
+review_growth_ratio = 1.5
+review_extra_files = 2
 ```
 
 ### [workspace]
@@ -192,6 +196,19 @@ Optional. It names scripts kept in the workspace folder that every project's che
 | `scripts` | folder relative to the workspace root | none    | The folder whose scripts come first on the `PATH` of every `[[checks]]` and `[[setup]]` command, such as `bin`. |
 
 The folder must be inside the workspace: an absolute path and a `.` or `..` segment are refused. A check never sees the workspace folder itself, which holds `.env`. Before each check and setup step, EDGAR copies the folder's top-level regular files into the checkout's `.git/edgar-scripts`, read-only, and puts that folder first on the command's `PATH`, before the tools EDGAR installed. Links, subfolders and files whose names start with a dot, such as `.env`, are not copied. The files may hold 16 MiB together; past that, the check fails with `error_check_scripts_too_large`. A folder that is missing or is a link fails the check with `error_check_scripts_unreadable`, and `edgar doctor` reports it with `error_check_scripts_missing`. A check cannot change the copies: the checkout's `.git` is read-only in its unit, and the copy is made afresh for the next one.
+
+### [workflows."card.to-pr"]
+
+Optional. Knobs of the `card.to-pr` workflow for every project. A project file can set the same table, and each knob it sets wins over this one. Values that already have a home stay there: review rounds and CI reruns are in [`[limits]`](#limits), and the labels that mark a card a bug are `bug_labels` under [`[project]`](#project).
+
+| Key                   | Type                  | Default | Meaning                                                                                                                                 |
+| --------------------- | --------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `review_growth_ratio` | number, 1 to 10       | `1.5`   | How many times its first round's changed lines a review round's change may grow to. Past it, the review loop stops and asks a person.   |
+| `review_extra_files`  | whole number, 0 to 50 | `2`     | How many files outside the plan a review round's change may touch, tests not counted. Past it, the review loop stops and asks a person. |
+
+A worker with agent sessions checks every `[workflows]` table of `edgar.toml` and of the project files when it starts, and does not start when a knob is unknown, belongs to a workflow that takes none, or is out of range: it gives `error_workflow_knob_invalid`, naming the file and the key. `edgar init` writes these knobs at their defaults, commented out.
+
+A run reads its knobs once, at its first step, with its [stage settings](#stages), and keeps them. A change to a file never moves a run that has started.
 
 ## projects/<name>/edgar.toml
 
@@ -380,7 +397,7 @@ enabled = false
 
 A worker with agent sessions checks these settings when it starts, and does not start when one is wrong: a stage every run needs that is turned off gives `error_stage_required`, `bounce` without `review` gives `error_stage_needs`, an approval no stage can wait for gives `error_stage_approval_unsupported`, and an agent no `AGENT.md` defines gives `error_stage_agent_unknown`.
 
-A run reads its stage settings once, at its first step, and keeps them. A change to the project file never moves a run that has started. See [stage settings](../concepts/workflows.md#stage-settings).
+A run reads its stage settings once, at its first step, and keeps them, `timeout_minutes` included. A change to the project file never moves a run that has started. A run that started before EDGAR kept the timeout reads it from the project file at each turn, as before. See [stage settings](../concepts/workflows.md#stage-settings).
 
 Every agent step has this limit, 240 minutes when its stage names none, which is also the most a session unit lives. When a step reaches it, the run ends and its card is told that the step ran out of time and that a higher `timeout_minutes` under its stage gives it more. A turn also stops at the run's deadline when that comes first; the run then fails with `error_run_deadline_passed`, as if the next step had found the deadline passed. A session that sends no event for 30 minutes, such as one stuck on a tool call that never returns, is stopped too: its turn ends with `error_runtime_silent`, and the step is tried again on its next attempt, resuming the same session.
 

@@ -204,10 +204,14 @@ export function cardPorts(context: CardContext): CardPorts {
     ),
   };
   const checks = { ...units, checkout };
-  const forges = [...context.forges.keys()];
   return {
     stored: storedOf(database),
-    project: projectOf({ database, projects: workspace.projects, forges }),
+    project: projectOf({
+      database,
+      projects: workspace.projects,
+      forges: [...context.forges.keys()],
+      knobs: workspace.file.workflows,
+    }),
     owe: oweOf(),
     ask: askOf(),
     notify: notifyOf(),
