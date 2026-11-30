@@ -882,6 +882,31 @@ describe('[workflows] knobs', () => {
   });
 });
 
+describe('[modes]', () => {
+  const workspace = '[workspace]\nname = "team"\n';
+
+  test('keep the tools each mode lists, and no mode unless set', () => {
+    const text = `${workspace}[modes]\nreviewer = ["fs.read", "shell.readonly"]\ntriage = ["fs.read"]\n`;
+    expect(parseTomlFile('edgar.toml', text, WorkspaceFile)).toMatchObject({
+      ok: true,
+      value: { modes: { reviewer: ['fs.read', 'shell.readonly'], triage: ['fs.read'] } },
+    });
+    expect(parseTomlFile('edgar.toml', workspace, WorkspaceFile)).toMatchObject({
+      ok: true,
+      value: { modes: {} },
+    });
+  });
+
+  test.each([
+    ['a mode name that is not one', '[modes]\n"Triage Mode" = ["fs.read"]\n'],
+    ['a tool list that is a text', '[modes]\ntriage = "fs.read"\n'],
+  ])('refuse %s', (_name, text) => {
+    expect(parseTomlFile('edgar.toml', workspace + text, WorkspaceFile)).toMatchObject({
+      ok: false,
+    });
+  });
+});
+
 describe('stages in a project file', () => {
   test('keep the timeout a stage names, 240 minutes for a stage that names none, and no stage unless named', () => {
     const text = `${project}[stages.implement]\ntimeout_minutes = 90\n[stages.review]\n`;

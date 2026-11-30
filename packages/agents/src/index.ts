@@ -52,11 +52,17 @@ export {
 export {
   gatesFor,
   humanGates,
-  type ApprovalPolicy,
+  type Approvals,
   type HumanGate,
   type PolicyGate,
 } from './policy/gates';
-export { effectiveTools, modeTools, runModes, type RunMode } from './policy/modes';
+export {
+  effectiveTools,
+  resolveModes,
+  runModes,
+  type ModeTable,
+  type RunMode,
+} from './policy/modes';
 export { vectorText, type Embedder, type Embedding } from './memory/embedder';
 export { openAiEmbedder, openAiEmbeddingModel, type Send } from './memory/openai';
 export {

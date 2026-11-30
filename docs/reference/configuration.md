@@ -72,6 +72,9 @@ scripts = "bin"
 [workflows."card.to-pr"]
 review_growth_ratio = 1.5
 review_extra_files = 2
+
+[modes]
+reviewer = ["fs.read", "fs.search", "shell.readonly"]
 ```
 
 ### [workspace]
@@ -209,6 +212,25 @@ Optional. Knobs of the `card.to-pr` workflow for every project. A project file c
 A worker with agent sessions checks every `[workflows]` table of `edgar.toml` and of the project files when it starts, and does not start when a knob is unknown, belongs to a workflow that takes none, or is out of range: it gives `error_workflow_knob_invalid`, naming the file and the key. `edgar init` writes these knobs at their defaults, commented out.
 
 A run reads its knobs once, at its first step, with its [stage settings](#stages), and keeps them. A change to a file never moves a run that has started.
+
+### [modes]
+
+Optional. The tools each run mode allows, by mode. A run's mode is picked by EDGAR, never by the text it works on: a card or chat from someone on the team runs in `feeder_team`, a card from anyone else in `feeder_outside`, and a scheduled log check in `investigate`. Every session gets only the tools its agent names that its run's mode allows. Without this table, the six built-in modes keep these tools:
+
+| Mode             | Tools                                                                                                       |
+| ---------------- | ----------------------------------------------------------------------------------------------------------- |
+| `interactive`    | `fs.edit`, `fs.read`, `fs.search`, `memory.capture`, `memory.recall`, `shell`                               |
+| `feeder_team`    | `fs.edit`, `fs.read`, `fs.search`, `logs.read`, `memory.recall`, `shell`, `shell.readonly`, `shell.scratch` |
+| `feeder_outside` | `fs.read`, `fs.search`, `memory.recall`                                                                     |
+| `reviewer`       | `fs.read`, `fs.search`, `shell.readonly`                                                                    |
+| `bouncer`        | `fs.read`, `fs.search`, `shell.scratch`                                                                     |
+| `investigate`    | `logs.read`, `memory.recall`                                                                                |
+
+`feeder_team` holds the read-only and scratch shells because a team run's reviewer, verifier, analyst and bouncer use them.
+
+A mode this table names takes the tools listed for it instead. Only these six names are accepted, since EDGAR starts runs in no other mode. A mode lists at most 16 tools, by the names an `AGENT.md` uses. `feeder_outside` may only read: it may list `fs.read`, `fs.search` and `memory.recall`, and nothing else, so an outside author's text never drives an edit, a shell or the project's logs. Narrowing a mode narrows every agent in its runs: a team run's reviewer loses `shell.readonly` when `feeder_team` no longer lists it.
+
+A worker with agent sessions checks this table when it starts, and does not start when it names another mode (`error_mode_unknown`), lists a tool that does not exist (`error_mode_tool_unknown`) or gives `feeder_outside` more than reading (`error_mode_outside_write`).
 
 ## projects/<name>/edgar.toml
 
@@ -403,7 +425,7 @@ Every agent step has this limit, 240 minutes when its stage names none, which is
 
 ### [approvals]
 
-Optional. Gates a person must clear before EDGAR acts on this project. They only add to the four gates a person always holds: merging to the default branch, a production deploy, secrets or access, and a destructive operation.
+Optional. Gates a person must clear before EDGAR acts on this project. They only add to the four gates a person always holds: merging to the default branch, a production deploy, secrets or access, and a destructive operation. No setting removes one of those four.
 
 | Key   | Type                                | Default | What it does                                                                                                                                                                                           |
 | ----- | ----------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

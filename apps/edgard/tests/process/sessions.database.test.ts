@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
+import { resolveModes } from '@edgar/agents';
 import { ProjectFile } from '@edgar/configuration';
 import { runId as runIdSchema } from '@edgar/core';
 import { jsonb } from '@edgar/database';
@@ -82,7 +83,7 @@ describe('the sessions wiring', () => {
     expect(found.ok ? 'seenCommit' in found.value : undefined).toBe(false);
   });
 
-  test('reads the mode a run was started in, and refuses a run that is gone or whose mode is unknown', async () => {
+  test('reads the mode a run was started in with the tools the workspace gives it, and refuses a run that is gone or whose mode is unknown', async () => {
     const project = await seedProject(fresh.database, 'moded');
     const outside = await seedRun(fresh.database, project);
     const strange = await seedRun(fresh.database, project);
@@ -95,8 +96,13 @@ describe('the sessions wiring', () => {
         .set({ settings: jsonb(settings) })
         .where('id', '=', run)
         .execute();
-    const mode = modeOf(fresh.database);
-    expect(await mode(runIdSchema.parse(outside))).toEqual({ ok: true, value: 'feeder_outside' });
+    const modes = resolveModes({ feeder_outside: ['fs.read'] });
+    if (!modes.ok) throw new Error('the modes did not resolve');
+    const mode = modeOf(fresh.database, modes.value);
+    expect(await mode(runIdSchema.parse(outside))).toEqual({
+      ok: true,
+      value: { mode: 'feeder_outside', allowed: ['fs.read'] },
+    });
     expect(await mode(runIdSchema.parse(strange))).toMatchObject({
       ok: false,
       error: { code: 'error_run_mode_unknown' },

@@ -17,17 +17,16 @@ export type PolicyGate =
   | 'create_agent'
   | 'project_memory_write';
 
-/** An approval policy; it has no remove field, so it can only add gates. */
-export interface ApprovalPolicy {
-  readonly name: string;
+/** A project's `[approvals]`: the gates it adds; it has no field that removes one, so configuration only adds gates. */
+export interface Approvals {
   readonly add: readonly PolicyGate[];
 }
 
 /**
- * Lists the gates in force: the human gates, plus every gate a policy adds.
- * @param policies The approval policies.
+ * Lists the gates in force: the human gates, plus every gate a project's `[approvals]` adds.
+ * @param approvals The project's `[approvals]`.
  * @returns The gates.
  */
-export function gatesFor(policies: readonly ApprovalPolicy[]): ReadonlySet<PolicyGate> {
-  return new Set<PolicyGate>([...humanGates, ...policies.flatMap((policy) => policy.add)]);
+export function gatesFor(approvals: Approvals): ReadonlySet<PolicyGate> {
+  return new Set<PolicyGate>([...humanGates, ...approvals.add]);
 }

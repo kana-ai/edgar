@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   errors as agentErrors,
   parseAgent,
+  resolveModes,
   type AgentDefinition,
   type RunMode,
 } from '@edgar/agents';
@@ -46,8 +47,19 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { errors } from '../../src/error';
 import type { HostEffects } from '../../src/sessions/host';
-import { createAgentPort, type PortDependencies } from '../../src/sessions/port';
+import { createAgentPort, type PortDependencies, type RunAccess } from '../../src/sessions/port';
 import { startModelProxy } from '../../src/sessions/proxy';
+
+/**
+ * Builds a run's access in a built-in mode as the workspace leaves it.
+ * @param mode The run's mode.
+ * @returns The mode and the tools it allows.
+ */
+function accessOf(mode: RunMode): RunAccess {
+  const modes = resolveModes({});
+  if (!modes.ok) throw new Error('the built-in modes did not resolve');
+  return { mode, allowed: modes.value[mode] };
+}
 
 const runId = runIdSchema.parse('0b9f3c1e-7a4d-4c2b-9e8f-1a2b3c4d5e6f');
 const sessionId = sessionIdSchema.parse('5f0e2d1c-3b4a-4968-8776-655443322110');
@@ -421,7 +433,7 @@ function portWith(
     workspace: { repository: 'octo/example' },
     runsRoot: '/srv/runs',
     logger,
-    modeOf: () => Promise.resolve(ok('feeder_team')),
+    modeOf: () => Promise.resolve(ok(accessOf('feeder_team'))),
     logs: () => [],
     ...overrides(trace),
   });
@@ -503,7 +515,7 @@ describe('createAgentPort open', () => {
         definitionSha256: coder.definitionSha256,
       },
       access: 'read-write',
-      tools: ['fs.read', 'fs.edit', 'shell'],
+      tools: ['fs.edit', 'fs.read', 'shell'],
       slot: `/srv/slots/${runId}`,
       project: 'example',
       budget: { sessionCapMicroUsd: 2_500, runCapMicroUsd: null },
@@ -690,7 +702,7 @@ describe('createAgentPort open', () => {
 
   test("gives an outside author's run only the read tools its agent names, whatever the agent lists", async () => {
     const { sessions, trace } = portWith(() => ({
-      modeOf: () => Promise.resolve(ok('feeder_outside')),
+      modeOf: () => Promise.resolve(ok(accessOf('feeder_outside'))),
     }));
     await sessions.port.open(requestFor('coder'), signal);
     const spec = trace.specs[0];
@@ -725,8 +737,17 @@ describe('createAgentPort open', () => {
   test("keeps a team run's write tools", async () => {
     const { sessions, trace } = portWith();
     await sessions.port.open(requestFor('coder'), signal);
-    expect(trace.specs[0]?.tools).toEqual(['fs.read', 'fs.edit', 'shell']);
+    expect(trace.specs[0]?.tools).toEqual(['fs.edit', 'fs.read', 'shell']);
     expect(trace.specs[0]?.access).not.toBe('read-only');
+  });
+
+  test('drops a tool the workspace took from the team mode, even when the agent names it', async () => {
+    const { sessions, trace } = portWith(() => ({
+      modeOf: () =>
+        Promise.resolve(ok({ mode: 'feeder_team', allowed: ['fs.edit', 'fs.read', 'fs.search'] })),
+    }));
+    await sessions.port.open(requestFor('coder'), signal);
+    expect(trace.specs[0]?.tools).toEqual(['fs.edit', 'fs.read']);
   });
 
   test('refuses a run whose mode cannot be read, and opens no guard or session', async () => {
@@ -883,7 +904,7 @@ describe('project logs', () => {
    * @param resume Whether the session resumes.
    * @returns The text of each turn, the queries the source got and the port's log lines.
    */
-  async function twoTurns(name: string, mode: RunMode, resume = false) {
+  async function twoTurns(name: string, mode: RunMode | RunAccess, resume = false) {
     const queries: LogQuery[] = [];
     const source: LogSource = {
       read: (query) => {
@@ -902,7 +923,7 @@ describe('project logs', () => {
       },
     };
     const { sessions, trace } = portWith(() => ({
-      modeOf: () => Promise.resolve(ok(mode)),
+      modeOf: () => Promise.resolve(ok(typeof mode === 'string' ? accessOf(mode) : mode)),
       logs: (project) =>
         project === 'example' ? [{ source: 'docker', tracker: 'linear', logs: source }] : [],
     }));
@@ -934,6 +955,11 @@ describe('project logs', () => {
       queries: [],
       lines: [],
     });
+  });
+
+  test('reads no logs in a team run whose mode the workspace took logs.read from', async () => {
+    const narrowed = await twoTurns('watcher', { mode: 'feeder_team', allowed: ['fs.read'] });
+    expect(narrowed.queries).toEqual([]);
   });
 
   test('reads no logs for an agent that does not name logs.read', async () => {
@@ -1207,7 +1233,7 @@ describe('the checkout of the commit a problem was seen on', () => {
     expect(trace.specs[0]).toMatchObject({
       slot: `/srv/slots/${runId}`,
       access: 'read-write',
-      tools: ['fs.read', 'fs.edit', 'shell'],
+      tools: ['fs.edit', 'fs.read', 'shell'],
     });
     expect(trace.git).toEqual([]);
   });

@@ -97,7 +97,7 @@ export interface PortDependencies {
   readonly workspace: Readonly<Record<string, string>>;
   readonly runsRoot: string;
   readonly logger: Logger;
-  readonly modeOf: (runId: RunId) => Promise<Result<RunMode, Problem>>;
+  readonly modeOf: (runId: RunId) => Promise<Result<RunAccess, Problem>>;
   readonly logs: (project: string) => readonly ProjectLog[];
 }
 
@@ -742,14 +742,19 @@ async function guidanceFor(
   return guidance;
 }
 
-/** The run's mode and the tools its session gets. */
-interface Access {
+/** A run's mode and the tools the workspace's modes allow it. */
+export interface RunAccess {
   readonly mode: RunMode;
+  readonly allowed: readonly ToolName[];
+}
+
+/** The run's mode, the tools it allows and the tools its session gets. */
+interface Access extends RunAccess {
   readonly tools: readonly ToolName[];
 }
 
 /**
- * Picks the tools a session gets: a run started from an outside author's text gets only the read tools its agent names, whatever the AGENT.md lists, so that text never drives an edit or a shell.
+ * Picks the tools a session gets: the tools its agent names that its run's mode allows, so a run started from an outside author's text gets only the read tools its agent names, whatever the AGENT.md lists, and that text never drives an edit or a shell.
  * @param dependencies The run's mode lookup.
  * @param request The request.
  * @param definition The agent.
@@ -760,13 +765,11 @@ async function toolsFor(
   request: AgentRequest,
   definition: AgentDefinition,
 ): Promise<Result<Access, ProviderError>> {
-  const mode = await dependencies.modeOf(request.runId);
-  if (!mode.ok) return err(refused(mode.error, 'mode', request.runId));
+  const access = await dependencies.modeOf(request.runId);
+  if (!access.ok) return err(refused(access.error, 'mode', request.runId));
+  const { mode, allowed } = access.value;
   const tools = definition.frontmatter.tools;
-  return ok({
-    mode: mode.value,
-    tools: mode.value === 'feeder_outside' ? effectiveTools(tools, 'feeder_outside') : tools,
-  });
+  return ok({ mode, allowed, tools: effectiveTools(tools, allowed) });
 }
 
 /**
@@ -788,7 +791,7 @@ async function logsFor(
   const reads =
     !request.resume &&
     access.mode !== 'investigate' &&
-    effectiveTools(access.tools, access.mode).includes('logs.read');
+    effectiveTools(access.tools, access.allowed).includes('logs.read');
   const sources = reads ? dependencies.logs(project) : [];
   const section = await readLogs(sources, dependencies.now(), signal);
   if (sources.length > 0)

@@ -1,35 +1,76 @@
 import { describe, expect, test } from 'bun:test';
-import { effectiveTools, modeTools } from '../../src/policy/modes';
+import { effectiveTools, resolveModes } from '../../src/policy/modes';
 
-describe('modeTools', () => {
-  test('pins each sorted tool list', () => {
-    expect(modeTools).toEqual({
-      interactive: ['fs.edit', 'fs.read', 'fs.search', 'memory.capture', 'memory.recall', 'shell'],
-      feeder_team: ['fs.edit', 'fs.read', 'fs.search', 'logs.read', 'memory.recall', 'shell'],
-      feeder_outside: ['fs.read', 'fs.search', 'memory.recall'],
-      reviewer: ['fs.read', 'fs.search', 'shell.readonly'],
-      bouncer: ['fs.read', 'fs.search', 'shell.scratch'],
-      investigate: ['logs.read', 'memory.recall'],
+const builtIn = {
+  interactive: ['fs.edit', 'fs.read', 'fs.search', 'memory.capture', 'memory.recall', 'shell'],
+  feeder_team: [
+    'fs.edit',
+    'fs.read',
+    'fs.search',
+    'logs.read',
+    'memory.recall',
+    'shell',
+    'shell.readonly',
+    'shell.scratch',
+  ],
+  feeder_outside: ['fs.read', 'fs.search', 'memory.recall'],
+  reviewer: ['fs.read', 'fs.search', 'shell.readonly'],
+  bouncer: ['fs.read', 'fs.search', 'shell.scratch'],
+  investigate: ['logs.read', 'memory.recall'],
+} as const;
+
+describe('resolveModes', () => {
+  test('gives the six built-in modes, each sorted, when the workspace sets none', () => {
+    expect(resolveModes({})).toEqual({ ok: true, value: builtIn });
+  });
+
+  test('lets the workspace change a built-in mode, each tool sorted and once', () => {
+    const modes = resolveModes({
+      reviewer: ['shell.readonly', 'fs.read', 'fs.read'],
+      feeder_outside: ['fs.read'],
     });
-    const sorted = Object.values(modeTools).map(
-      (tools) => tools.join() === tools.toSorted((left, right) => left.localeCompare(right)).join(),
-    );
-    expect(sorted.every(Boolean)).toBe(true);
+    expect(modes).toEqual({
+      ok: true,
+      value: { ...builtIn, reviewer: ['fs.read', 'shell.readonly'], feeder_outside: ['fs.read'] },
+    });
   });
 
-  test("the effective toolset is the agent's tools that the mode allows", () => {
-    expect(effectiveTools(['shell', 'fs.edit', 'fs.read', 'fs.read'], 'feeder_outside')).toEqual([
-      'fs.read',
+  test("refuses a name that is not a run mode, a tool beyond reading in the outside author's mode, and a tool it does not know", () => {
+    const codes = [
+      resolveModes({ triage: ['fs.read'] }),
+      resolveModes({ feeder_outside: ['fs.read', 'shell'] }),
+      resolveModes({ feeder_outside: ['logs.read'] }),
+      resolveModes({ reviewer: ['fs.read', 'fs.delete'] }),
+    ].map((modes) => (modes.ok ? 'ok' : modes.error.code));
+    expect(codes).toEqual([
+      'error_mode_unknown',
+      'error_mode_outside_write',
+      'error_mode_outside_write',
+      'error_mode_tool_unknown',
     ]);
-    expect(effectiveTools([], 'interactive')).toEqual([]);
-    expect(effectiveTools(['logs.read', 'fs.edit', 'shell'], 'investigate')).toEqual(['logs.read']);
+  });
+});
+
+describe('effectiveTools', () => {
+  test("is the agent's tools that the mode allows, sorted and once", () => {
+    const modes = resolveModes({ reviewer: ['fs.read'] });
+    if (!modes.ok) throw new Error('the modes did not resolve');
+    const { feeder_outside, interactive, investigate, reviewer } = modes.value;
+    expect([
+      effectiveTools(['shell', 'fs.edit', 'fs.read', 'fs.read'], feeder_outside),
+      effectiveTools([], interactive),
+      effectiveTools(['logs.read', 'fs.edit', 'shell'], investigate),
+      effectiveTools(['shell.readonly', 'fs.read'], reviewer),
+    ]).toEqual([['fs.read'], [], ['logs.read'], ['fs.read']]);
   });
 
-  test("lets a team run read the project's logs, and never an outside author's run", () => {
-    expect(effectiveTools(['fs.read', 'logs.read'], 'feeder_team')).toEqual([
-      'fs.read',
-      'logs.read',
-    ]);
-    expect(effectiveTools(['fs.read', 'logs.read'], 'feeder_outside')).toEqual(['fs.read']);
+  test("lets a team run read the project's logs and use the read-only and scratch shells, and never an outside author's run", () => {
+    const modes = resolveModes({});
+    if (!modes.ok) throw new Error('the modes did not resolve');
+    const tools = ['fs.read', 'logs.read', 'shell.readonly', 'shell.scratch'] as const;
+    expect([
+      effectiveTools(tools, modes.value.feeder_team),
+      effectiveTools(tools, modes.value.feeder_outside),
+    ]).toEqual([['fs.read', 'logs.read', 'shell.readonly', 'shell.scratch'], ['fs.read']]);
   });
 });

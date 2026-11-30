@@ -1,17 +1,17 @@
 import { describe, expect, expectTypeOf, test } from 'bun:test';
-import { gatesFor, humanGates, type ApprovalPolicy } from '../../src/policy/gates';
+import { gatesFor, humanGates, type Approvals, type PolicyGate } from '../../src/policy/gates';
 
 describe('gatesFor', () => {
-  test('always holds the four human gates, whatever the policies say', () => {
-    const cases = [[], [{ name: 'empty', add: [] }], [{ name: 'pr', add: ['open_pr'] }]] as const;
-    const holdsAll = cases.map((policies) =>
-      humanGates.every((gate) => gatesFor(policies).has(gate)),
-    );
-    expect(holdsAll).toEqual([true, true, true]);
-    expect(gatesFor([{ name: 'pr', add: ['open_pr'] }]).has('open_pr')).toBe(true);
+  test("always holds the four human gates, whatever a project's [approvals] add", () => {
+    const sections: readonly Approvals[] = [{ add: [] }, { add: ['open_pr', 'push_branch'] }];
+    expect(
+      sections.map((approvals) => humanGates.every((gate) => gatesFor(approvals).has(gate))),
+    ).toEqual([true, true]);
+    const expected: readonly PolicyGate[] = [...humanGates, 'open_pr'];
+    expect([...gatesFor({ add: ['open_pr'] })].toSorted()).toEqual(expected.toSorted());
   });
 
-  test('a policy has no field that removes a gate', () => {
-    expectTypeOf<keyof ApprovalPolicy>().toEqualTypeOf<'name' | 'add'>();
+  test('[approvals] has no field that removes a gate', () => {
+    expectTypeOf<keyof Approvals>().toEqualTypeOf<'add'>();
   });
 });

@@ -20,7 +20,7 @@ const view: RunView = {
   dynamicAgents: [agentName.parse('helper')],
   delegations: 0,
 };
-const policy: EffectivePolicy = { gates: gatesFor([]), maxAgents: 2, maxDelegations: 3 };
+const policy: EffectivePolicy = { gates: gatesFor({ add: [] }), maxAgents: 2, maxDelegations: 3 };
 const verified = new Map([[factKey(commit), { verified: true } as const]]);
 const create = Proposal.parse({
   kind: 'create_agent',
@@ -113,7 +113,7 @@ describe('dispose', () => {
   });
 
   test('a proposal behind a gate a policy adds needs a person', () => {
-    const gated = { ...policy, gates: gatesFor([{ name: 'careful', add: ['create_agent'] }]) };
+    const gated = { ...policy, gates: gatesFor({ add: ['create_agent'] }) };
     expect(dispose(view, { proposal: create, epoch: view.epoch }, gated, verified)).toMatchObject({
       ok: false,
       error: { code: 'error_gate_required' },

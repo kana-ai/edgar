@@ -318,6 +318,7 @@ const routedPreset = parsePresetFile(
     '[routing]\ndefault_project = "api"',
     '[checks]\nscripts = "bin"',
     '[workflows."card.to-pr"]\nreview_growth_ratio = 2',
+    '[modes]\nreviewer = ["fs.read", "fs.search", "shell.readonly"]',
     '[[projects]]\nname = "api"\nrepositories = ["https://github.com/example/api"]',
     'protected = ["certs/**", "conf.json"]\nanalyze = true',
     'bug_labels = ["defect", "regression"]\nprivate = true\nsign_off = true\nforge = "github"',
@@ -360,6 +361,7 @@ describe('a preset with access, workers, limits, routing and checks', () => {
           routing: { default_project: 'api' },
           checks: { scripts: 'bin' },
           workflows: { 'card.to-pr': { review_growth_ratio: 2 } },
+          modes: { reviewer: ['fs.read', 'fs.search', 'shell.readonly'] },
         },
         projects: [
           {

@@ -144,6 +144,7 @@ const PresetFile = z
     checks: WorkspaceFile.shape.checks,
     agents: z.strictObject({ skills: z.array(skillName).max(32) }).optional(),
     workflows: WorkspaceFile.shape.workflows.unwrap().optional(),
+    modes: WorkspaceFile.shape.modes.unwrap().optional(),
     options: z.partialRecord(z.enum(builtInNames), z.record(z.string(), z.unknown())).default({}),
     projects: z
       .array(
@@ -330,7 +331,7 @@ function accessOf(file: PresetFile): Preset['access'] {
 }
 
 /**
- * Parses a preset file: a workspace name, the extensions to mount with their options, the extra mounts with their ids and variable maps, the projects with their repositories and aliases, and the access rules, workers, run limits, routing, checks, skills and workflow knobs of the root edgar.toml; routing is checked across the projects as a hand-written workspace is.
+ * Parses a preset file: a workspace name, the extensions to mount with their options, the extra mounts with their ids and variable maps, the projects with their repositories and aliases, and the access rules, workers, run limits, routing, checks, skills, workflow knobs and run mode tools of the root edgar.toml; routing is checked across the projects as a hand-written workspace is.
  * @param file The file's path, for messages.
  * @param text The file's TOML text.
  * @returns The preset, or every problem found.
@@ -338,7 +339,8 @@ function accessOf(file: PresetFile): Preset['access'] {
 export function parsePresetFile(file: string, text: string): Result<Preset, Problems> {
   const parsed = parseTomlFile(file, text, PresetFile);
   if (!parsed.ok) return parsed;
-  const { workspace, agents, workers, limits, routing, checks, workflows, options } = parsed.value;
+  const { workspace, agents, workers, limits, routing, checks, workflows, modes, options } =
+    parsed.value;
   const projects = projectsOf(parsed.value.projects);
   const routed = routingProblems(
     { routing },
@@ -361,6 +363,7 @@ export function parsePresetFile(file: string, text: string): Result<Preset, Prob
     ...(routing === undefined ? {} : { routing }),
     ...(checks === undefined ? {} : { checks }),
     ...(workflows === undefined ? {} : { workflows }),
+    ...(modes === undefined ? {} : { modes }),
     projects,
     extensions: [
       ...workspace.extensions.map((name) => builtInEntry(name, options[name])),
