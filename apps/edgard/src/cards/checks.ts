@@ -1,9 +1,6 @@
 import type { CardPorts, CheckExit, ProjectCheck, SlotFacts } from '@edgar/extension-workflows';
 import {
   err,
-  fromPromise,
-  describeThrown,
-  inside,
   ok,
   problem,
   runId,
@@ -23,13 +20,14 @@ import {
   scriptsFolder,
   slotTrust,
   toolchainFolder,
+  readWithin,
+  writeWithin,
 } from '@edgar/runtime';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, join } from 'node:path';
 import { errors } from '../error';
 import type { Logger } from '../process/logger';
 import type { HostEffects } from '../sessions/host';
-import { diffOf, readInside, recordChanges, type CheckoutContext } from './checkout';
+import { diffOf, recordChanges, type CheckoutContext } from './checkout';
 import type { RunEnvironments, RunVariables } from './environments';
 import { placeScripts } from './scripts';
 
@@ -311,7 +309,7 @@ export function checksOf(context: ChecksContext): CardPorts['checks'] {
 }
 
 /**
- * Copies the change's test files, as the slot holds them, into a copy of the base commit; deleted test files stay as the base has them.
+ * Copies the change's test files, as the slot holds them, into a copy of the base commit, never through a link either side holds; deleted test files stay as the base has them.
  * shortcut: test files are told by path (a tests folder, or a test or spec name); a project whose tests live elsewhere proves on base without them.
  * @param context The checks context.
  * @param slot The slot.
@@ -326,17 +324,11 @@ async function copyTests(
   const diff = await diffOf(context.checkout.git, slot);
   if (!diff.ok) return diff;
   for (const { path } of diff.value.files.filter((file) => testPath.test(file.path))) {
-    const bytes = await readInside(slot.path, path);
-    if (!bytes.ok) return bytes;
-    if (bytes.value === null || !inside(copy, path)) continue;
-    const target = join(copy, path);
-    const contents = bytes.value;
-    const copied = await fromPromise(async () => {
-      await mkdir(dirname(target), { recursive: true });
-      await writeFile(target, contents);
-    }, describeThrown);
-    if (!copied.ok)
-      return err(problem(errors, 'error_checkout_unreadable', { path, reason: copied.error }));
+    const read = await readWithin(slot.path, path);
+    if (!read.ok) return read;
+    if (read.value === null) continue;
+    const copied = await writeWithin(copy, path, read.value.bytes);
+    if (!copied.ok) return copied;
   }
   return ok(undefined);
 }

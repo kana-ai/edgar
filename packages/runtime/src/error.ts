@@ -222,6 +222,11 @@ export const errors = {
     description: 'There is no file #{path} in this checkout.',
     fix: 'Name a file inside the checkout, relative to its root.',
   },
+  error_path_unreadable: {
+    kind: 'unavailable',
+    description: 'The file #{path} could not be read or written: #{reason}',
+    fix: 'Check that the service user can read and write the folder that holds #{path}.',
+  },
   error_tool_input: {
     kind: 'invalid',
     description: 'The input of #{tool} is invalid: #{reason}',

@@ -1,7 +1,6 @@
-import { err, fromPromise, inside, ok, problem, type Problem, type Result } from '@edgar/core';
-import { redactor } from '@edgar/runtime';
-import { realpath } from 'node:fs/promises';
-import { join, sep } from 'node:path';
+import { err, inside, ok, problem, type Problem, type Result } from '@edgar/core';
+import { readWithin, redactor, type FileWithin } from '@edgar/runtime';
+import { join } from 'node:path';
 import { errors } from '../error';
 
 /** Where the run files live: the runs folder, absent on a server without one. */
@@ -32,46 +31,26 @@ export function shown(text: string, limit: number): RunFile {
 }
 
 /**
- * Resolves a path through every link.
- * @param path The path.
- * @returns The real path, undefined when nothing is there, or false when it cannot be resolved.
- */
-async function realOf(path: string): Promise<string | undefined | false> {
-  const real = await fromPromise(
-    () => realpath(path),
-    (thrown) =>
-      thrown instanceof Error &&
-      'code' in thrown &&
-      (thrown.code === 'ENOENT' || thrown.code === 'ENOTDIR'),
-  );
-  if (real.ok) return real.value;
-  return real.error ? undefined : false;
-}
-
-/**
- * Finds a file in a run's folder; the real path must stay under the run folder's real path, so a link never leads out. shortcut: a link swapped in between the check and the read is not seen; open with no-follow flags if other users can write the runs folder.
+ * Reads the start of a file in a run's folder, never through a link, so a link never leads out.
  * @param files Where the run files live.
  * @param runId The run, a checked uuid.
  * @param path The file's path inside the run folder.
- * @returns The file's real path, undefined when it does not exist, or why it cannot be read.
+ * @param limit The most bytes read.
+ * @returns The file's start and whole size, undefined when it does not exist, or why it cannot be read.
  */
 async function runFileOf(
   files: RunFiles,
   runId: string,
   path: string,
-): Promise<Result<string | undefined, Problem>> {
+  limit: number,
+): Promise<Result<FileWithin | undefined, Problem>> {
   if (files.runsRoot === undefined) return err(problem(errors, 'error_runs_root_unset'));
   const named = { run: runId, file: path.slice(0, 200) };
   if (!inside(runId, path)) return err(problem(errors, 'error_path_outside', named));
-  const unreadable = err(problem(errors, 'error_run_file_unreadable', named));
-  const folder = await realOf(join(files.runsRoot, runId));
-  if (folder === false) return unreadable;
-  if (folder === undefined) return ok(undefined);
-  const target = await realOf(join(folder, path));
-  if (target === false) return unreadable;
-  if (target === undefined) return ok(undefined);
-  if (!target.startsWith(folder + sep)) return err(problem(errors, 'error_path_outside', named));
-  return ok(target);
+  const read = await readWithin(files.runsRoot, join(runId, path), limit);
+  if (read.ok) return ok(read.value ?? undefined);
+  const outside = read.error.code === 'error_path_outside';
+  return err(problem(errors, outside ? 'error_path_outside' : 'error_run_file_unreadable', named));
 }
 
 /**
@@ -88,14 +67,9 @@ export async function readRunBytes(
   path: string,
   limit: number,
 ): Promise<Result<Uint8Array | undefined, Problem>> {
-  const target = await runFileOf(files, runId, path);
-  if (!target.ok || target.value === undefined) return target.ok ? ok(undefined) : target;
-  const blob = Bun.file(target.value);
-  const named = { run: runId, file: path.slice(0, 200) };
-  return fromPromise(
-    () => (blob.size > limit ? Promise.resolve(undefined) : blob.bytes()),
-    () => problem(errors, 'error_run_file_unreadable', named),
-  );
+  const found = await runFileOf(files, runId, path, limit);
+  if (!found.ok) return found;
+  return ok(found.value === undefined || found.value.size > limit ? undefined : found.value.bytes);
 }
 
 /**
@@ -112,17 +86,8 @@ export async function readRunFile(
   path: string,
   limit: number,
 ): Promise<Result<RunFile | undefined, Problem>> {
-  const found = await runFileOf(files, runId, path);
+  const found = await runFileOf(files, runId, path, limit);
   if (!found.ok || found.value === undefined) return found.ok ? ok(undefined) : found;
-  const target = found.value;
-  const named = { run: runId, file: path.slice(0, 200) };
-  const read = await fromPromise(
-    async () => {
-      const blob = Bun.file(target);
-      return { size: blob.size, text: await blob.slice(0, limit).text() };
-    },
-    () => problem(errors, 'error_run_file_unreadable', named),
-  );
-  if (!read.ok) return read;
-  return ok({ text: read.value.text, truncated: read.value.size > limit });
+  const text = new TextDecoder().decode(found.value.bytes);
+  return ok({ text, truncated: found.value.size > limit });
 }
