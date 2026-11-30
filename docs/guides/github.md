@@ -144,6 +144,7 @@ tracker = "github-reviews"
 ```
 
 - Each pull request that carries `review_label`, or with `review_requests = true` asks EDGAR's own account for a review, is one work item. Its version is the time it last changed, so a new push makes a new version of the same item, and a merged or closed pull request closes it.
+- This second mount is a forge too, so the workspace now mounts two forges: set `forge = "github"` on each `[[repositories]]` entry, or `forge` on each project of a preset, so EDGAR knows which mount pushes each repository. Until then `edgard` and `edgar doctor` refuse the workspace with `error_repository_forge_unnamed`.
 - Only pull requests from a branch of the repository itself are offered. A pull request from a fork is never offered.
 - The feeder reads the 30 pull requests changed last in each repository, one repository per poll, one request each, and one more once to read its own account when `review_requests` is on.
 - A team member's pull request is reviewed and fixed, and the fixes are pushed to its own branch. An outside author's pull request is not reviewed yet. EDGAR never approves or merges a pull request. See [the pr.review workflow](../concepts/workflows.md#the-prreview-workflow).
