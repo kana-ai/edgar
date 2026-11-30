@@ -135,6 +135,7 @@ export {
   type QuestionUpdate,
 } from './sources/notifier';
 export type { FleetRelease, ReleasePlacement, ReleaseTarget, Releases } from './sources/releases';
+export type { Schedule } from './sources/schedule';
 export {
   evidenceSectionLimit,
   EvidenceImageName,

@@ -446,3 +446,31 @@ describe('membership slot', () => {
     expect(defineExtension(base)().membership).toBeUndefined();
   });
 });
+
+describe('schedule slot', () => {
+  test('checks a built schedule against its port, refuses a bad period or a missing run, and leaves the slot empty when none is declared', () => {
+    const run = async () => ok(undefined);
+    const whole = defineExtension({
+      ...base,
+      name: 'timer',
+      schedule: () => ({ everyMinutes: 10, run }),
+    });
+    const refused = [
+      { everyMinutes: 0, run },
+      { everyMinutes: 1441, run },
+      { everyMinutes: 2.5, run },
+      new Proxy(
+        { everyMinutes: 10, run },
+        { get: (target, key) => (key === 'everyMinutes' ? target.everyMinutes : undefined) },
+      ),
+    ].map((built) =>
+      capabilityProblems(
+        defineExtension({ ...base, name: 'broken', schedule: () => built })(),
+        context,
+      ).map((found) => found.code),
+    );
+    expect(capabilityProblems(whole(), context)).toEqual([]);
+    expect(refused).toEqual(Array.from({ length: 4 }, () => ['error_capability_invalid']));
+    expect(defineExtension(base)().schedule).toBeUndefined();
+  });
+});

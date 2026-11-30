@@ -160,6 +160,7 @@ const ports = {
   slotEnvironment: z.object({ acquire: callable }),
   secrets: z.object({ provider: z.string(), read: callable }),
   membership: z.object({ admit: callable }),
+  schedule: z.object({ everyMinutes: z.int().min(1).max(1440), run: callable }),
 } as const;
 
 /**
@@ -183,6 +184,7 @@ export function capabilityProblems(mount: ExtensionMount, context: MountContext)
       'slotEnvironment',
       'secrets',
       'membership',
+      'schedule',
     ] as const
   ).flatMap((slot) => {
     const built = mount[slot]?.(context);

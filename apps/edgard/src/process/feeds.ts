@@ -17,6 +17,7 @@ import {
   type Problem,
   type Problems,
   type Releases,
+  type Schedule,
   type SlotEnvironment,
   type Result,
   type Tracker,
@@ -40,7 +41,7 @@ import { errors } from '../error';
 import type { Logger } from './logger';
 import { syncProjects } from './projects';
 
-/** What the feeds of a worker read from and write back to: the feeders by mount, the owed-write target with the private trackers, the forges whose pull requests it watches, the releases its projects' merged fixes wait on, the evidence providers a pull request's body shows, the notifiers that post notices for people by mount id in mount order, the first one's threads carrying a question's updates, the channel that hears their replies, the filing of the first tracker Edgar feeds from that files cards, which chat asks go to, the log sources the `[[investigate]]` entries read, and every tracker built, by mount id. */
+/** What the feeds of a worker read from and write back to: the feeders by mount, the owed-write target with the private trackers, the forges whose pull requests it watches, the releases its projects' merged fixes wait on, the evidence providers a pull request's body shows, the notifiers that post notices for people by mount id in mount order, the first one's threads carrying a question's updates, the channel that hears their replies, the filing of the first tracker Edgar feeds from that files cards, which chat asks go to, the log sources the `[[investigate]]` entries read, every tracker built, and the schedules of the mounts that have one, by mount id. */
 export interface Sources {
   readonly feeders: PollOptions['feeders'];
   readonly forges: ReadonlyMap<string, Forge>;
@@ -55,6 +56,7 @@ export interface Sources {
   readonly file: NonNullable<Tracker['file']> | undefined;
   readonly logs: ReadonlyMap<string, LogSource>;
   readonly trackers: ReadonlyMap<string, Tracker>;
+  readonly schedules: ReadonlyMap<string, Schedule>;
 }
 
 /** The bounds of each poll tick and of the runs it starts; runs have no money cap, so the budget is the largest a run can hold. */
@@ -297,7 +299,8 @@ export function sourcesOf(
   const projected = projectedOf(mounts, context, projects);
   const sourced = logsOf(mounts, context, projects);
   const { notifiers, channel, ...heard } = noticesOf(mounts, context);
-  const parts = [built, shown, sourced, heard, projected];
+  const timed = schedulesOf(mounts, context);
+  const parts = [built, shown, sourced, heard, projected, timed];
   const problems: Problem[] = parts.flatMap((part) => part.problems);
   const feeders = new Map<string, { readonly feeder: Feeder; readonly kind: string }>();
   const trackers = new Map<string, Tracker>();
@@ -332,6 +335,7 @@ export function sourcesOf(
     file: [...conversations.values()].find((tracker) => tracker.file !== undefined)?.file,
     logs: sourced.logs,
     trackers: new Map([...trackers, ...conversations]),
+    schedules: timed.schedules,
   });
 }
 
@@ -372,6 +376,23 @@ function evidenceOf(mounts: readonly ExtensionMount[], context: MountContext) {
     if (built?.ok === false) problems.push(built.error);
   }
   return { evidence, problems };
+}
+
+/**
+ * Builds the schedule of each mount that has one, by mount id.
+ * @param mounts The mounts.
+ * @param context What a mount is built from.
+ * @returns The schedules, and the problems of the ones that failed to build.
+ */
+function schedulesOf(mounts: readonly ExtensionMount[], context: MountContext) {
+  const schedules = new Map<string, Schedule>();
+  const problems: Problem[] = [];
+  for (const mount of mounts) {
+    const built = mount.schedule?.(context);
+    if (built?.ok === true) schedules.set(mount.mountId, built.value);
+    if (built?.ok === false) problems.push(built.error);
+  }
+  return { schedules, problems };
 }
 
 /**
