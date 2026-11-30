@@ -12,6 +12,7 @@ import {
 import { transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { drain } from '../../src/delivery/drain';
+import { outwardRedactor } from '../../src/delivery/owe';
 import {
   deliverNotice,
   enqueueHealth,
@@ -126,6 +127,7 @@ async function drainNotices(
   const lane = outboxLane(
     (message, signal) => deliverNotice(database(), notifier, message, signal, runPage),
     release,
+    outwardRedactor([]),
   );
   return drain(database(), lane, {
     batch: 20,
@@ -205,7 +207,7 @@ describe('the notifier subscriber', () => {
   test('posts a notice once when the process died between the post and its settle', async () => {
     await queue([['question-1', question]]);
     const fake = fakeNotifier();
-    const lane = outboxLane(async () => ok(undefined), release);
+    const lane = outboxLane(async () => ok(undefined), release, outwardRedactor([]));
     const claimed = await transaction(database(), async (open) =>
       ok((await lane.claim(open, 20, tokenHash(newLeaseToken()))).rows),
     );
@@ -373,6 +375,7 @@ async function drainBoth(first: Notifier, mail: Notifier, batches = 5) {
         ? deliverNotice(database(), first, message, signal, undefined, ['mail'])
         : deliverNotice(database(), mail, message, signal),
     release,
+    outwardRedactor([]),
   );
   return drain(database(), lane, {
     batch: 20,

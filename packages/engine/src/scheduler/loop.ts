@@ -16,6 +16,7 @@ import {
 import { sql } from 'kysely';
 import { drain } from '../delivery/drain';
 import { outboxLane, type OutboxMessage, type OutboxSent } from '../delivery/outbox';
+import { outwardRedactor } from '../delivery/owe';
 import { owedLane, type OwedTarget } from '../delivery/owed';
 import type { SpendCaps } from '../budget/caps';
 import type { AgentPort } from '../steps/agent';
@@ -29,7 +30,7 @@ import { summarizeDay } from './summary';
 import type { RunPage } from '../delivery/notify';
 import { openWaker, pause, wakeDue, type Waker } from './wake';
 
-/** Everything the engine of one process needs; `agents` reaches the runtimes, and a workflow with an agent step needs it; `retention` rereads the workspace's retention setting on each pass. */
+/** Everything the engine of one process needs; `agents` reaches the runtimes, and a workflow with an agent step needs it; `retention` rereads the workspace's retention setting on each pass; `secrets` are the credential values every outbox message and owed write is redacted of just before it is sent, beside the key shapes. */
 export interface EngineOptions {
   readonly database: Database;
   readonly url: DatabaseURL;
@@ -41,6 +42,7 @@ export interface EngineOptions {
     signal: AbortSignal,
   ) => Promise<Result<OutboxSent, CallFailure>>;
   readonly owed: OwedTarget;
+  readonly secrets: readonly string[];
   readonly signal: AbortSignal;
   readonly log: EngineLog;
   readonly retention: ReadRetention;
@@ -296,8 +298,9 @@ export async function startEngine(
   const retention = { ...retentionBounds, read: options.retention, signal: options.signal };
   const passes = { ...options, lastSuccess };
   const drains = { batch: 20, maxBatches: 1, signal: options.signal };
-  const outbox = outboxLane(options.deliver, options.release);
-  const owed = owedLane(options.owed, options.release);
+  const redact = outwardRedactor(options.secrets);
+  const outbox = outboxLane(options.deliver, options.release, redact);
+  const owed = owedLane(options.owed, options.release, redact);
   const stopped = Promise.all([
     claimLoop(passes, worker.value, waker.value, new Set()),
     every('reap', engineIntervals.reap, passes, () =>

@@ -45,7 +45,7 @@ Only people who may run code on the EDGAR host should be able to change the work
 - Extension loggers accept only plain values, so they cannot print a `Secret`.
 - Transcripts are redacted before they are stored: every known secret value and every known key shape.
 - `edgard`'s log lines are redacted before they are written, even when a caller passes a secret by mistake: a value of a known key shape (Slack `xoxb-`, `xoxp-` and `xapp-` tokens, GitHub `ghp_`, `gho_`, `ghs_` and `github_pat_` tokens, Anthropic `sk-ant-` and OpenAI `sk-` keys, Linear `lin_api_` keys, and the others the push scan knows), a `Bearer` value, the password in a URL such as `postgres://user:password@host`, and the value of each workspace variable whose name has `TOKEN`, `SECRET`, `PASSWORD`, `KEY` or `DATABASE_URL` in it are each written as `[redacted]`. Transcripts redact the same shapes.
-- What EDGAR writes outward, such as card and pull request comments, status and label writes, and Slack notices, is redacted of every known key shape before it is queued, so neither the outside system nor EDGAR's database keeps one.
+- What EDGAR writes outward, such as card and pull request comments, status and label writes, and Slack and email notices, is redacted of every known key shape before it is queued, so neither the outside system nor EDGAR's database keeps one. Just before it is sent, it is redacted again of the same shapes and of the value of each workspace variable whose name has `TOKEN`, `SECRET`, `PASSWORD`, `KEY` or `DATABASE_URL` in it, when that value has at least eight characters.
 - `.env` is written with mode 600, and `edgar doctor` warns when others can read it.
 - Before a push, the `card.to-pr` workflow scans the added lines for keys.
 

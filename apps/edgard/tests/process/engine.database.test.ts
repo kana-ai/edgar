@@ -158,6 +158,7 @@ async function engineOn(database: Database, signal: AbortSignal): Promise<Engine
     slots: 2,
     deliver: builtInDelivery,
     owed: builtInOwedTarget,
+    secrets: [],
     signal,
     log: () => undefined,
     retention: async () => ok('forever'),
