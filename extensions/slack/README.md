@@ -13,7 +13,7 @@ Lets Edgar talk with people in Slack.
 - Reminds people under the question when nobody answered for `reminderHours` (8 by default), then again each time that long passes.
 - Labels everyone whose email domain is not in `domains` as outside the team. Their text is passed on as untrusted and never starts a code change.
 
-It listens with Socket Mode, so Edgar needs no public URL. When Slack drops the connection, Edgar connects again, waiting longer after each failure (from one second up to five minutes) and logging each failure once.
+It listens with Socket Mode, so Edgar needs no public URL. When Slack drops the connection, Edgar connects again, waiting longer after each failure (from one second up to five minutes) and logging each failure once. An event Slack sends again after a reconnect is handled once: the channel remembers the last 1,000 events it heard.
 
 ## Setup
 

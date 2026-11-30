@@ -49,13 +49,16 @@ import {
   silenceSubscriber,
   watchDeploys,
   watchPulls,
+  spendCapsOf,
   startEngine,
   type AgentPort,
   type Engine,
+  type EngineOptions,
   type OutboxMessage,
   type OutboxSent,
   type PollOptions,
   type RetentionDays,
+  type SpendCaps,
   type StageCap,
   type WatchOptions,
   type Workflow,
@@ -493,7 +496,7 @@ function engineCheck(engine: Pick<Engine, 'lagging'>, replies: ReplyState, disk:
     : { name: 'engine', status: 'warn', detail: warning };
 }
 
-/** What the engine of a worker runs on: its database, URL, release, slots, sources, `[access]`, agent port, workflows, triage cap, the routing of each shared feeder mount and the projects whose windows it starts. */
+/** What the engine of a worker runs on: its database, URL, release, slots, sources, `[access]`, agent port, workflows, triage cap, money caps, the routing of each shared feeder mount and the projects whose windows it starts. */
 interface RunOptions {
   readonly database: Database;
   readonly projects: Workspace['projects'];
@@ -510,25 +513,24 @@ interface RunOptions {
   readonly chatAnswerUsd: number | undefined;
   readonly environments: RunEnvironments;
   readonly disk: DiskFloor;
+  readonly spend: SpendCaps;
   readonly stacks: Stacks;
 }
 
 /**
- * Starts the engine, the feed poll loop, the pull watch and the hearing of replies on a prepared database, with a heartbeat.
- * @param options The engine's database, URL, release, slots, sources, `[access]`, triage cap, and the runs' slot environments and stacks.
- * @param context Where the engine logs, and where a bug goes.
- * @returns The engine, or the database failure that kept it from starting.
+ * Builds what the engine of a worker runs on: its database, workflows, slots, delivery, retention, triage cap, disk floor and money caps.
+ * @param options The worker's run options.
+ * @param context Where the engine logs, and the web console's address.
+ * @param signal Stops the engine.
+ * @returns The engine options.
  */
-async function run(
+function engineOptionsOf(
   options: RunOptions,
   context: EngineContext,
-): Promise<Result<DaemonEngine, Problems>> {
-  const { database, url, root, release, slots, sources, access, agents, workflows, cap } = options;
-  const { routes } = options;
-  const { logger } = context;
-  const controller = new AbortController();
-  const signal = controller.signal;
-  const engine = await startEngine({
+  signal: AbortSignal,
+): EngineOptions {
+  const { database, url, root, release, slots, sources, agents, workflows, cap } = options;
+  return {
     database,
     url,
     release,
@@ -537,12 +539,30 @@ async function run(
     deliver: deliveryOf(database, sources.notifiers, context.web, silencingOf(sources), sources),
     owed: sources.owed,
     signal,
-    log: logger.log,
+    log: context.logger.log,
     retention: () => retentionOf(root),
     cap,
     room: options.disk.room,
+    spend: options.spend,
     ...(agents === undefined ? {} : { agents }),
-  });
+  };
+}
+
+/**
+ * Starts the engine, the feed poll loop, the pull watch and the hearing of replies on a prepared database, with a heartbeat.
+ * @param options The engine's database, URL, release, slots, sources, `[access]`, triage cap, money caps, and the runs' slot environments and stacks.
+ * @param context Where the engine logs, and where a bug goes.
+ * @returns The engine, or the database failure that kept it from starting.
+ */
+async function run(
+  options: RunOptions,
+  context: EngineContext,
+): Promise<Result<DaemonEngine, Problems>> {
+  const { database, root, release, slots, sources, access, workflows, routes } = options;
+  const { logger } = context;
+  const controller = new AbortController();
+  const signal = controller.signal;
+  const engine = await startEngine(engineOptionsOf(options, context, signal));
   if (!engine.ok) return err([engine.error]);
   logger.log('info', 'engine started', { worker: engine.value.workerId, release, slots });
   const summary = startedText(release, context.processes ?? 1);
@@ -600,7 +620,8 @@ async function sessionsOf(
   const { workspace, environment, database } = input;
   const logger = context.logger;
   const { mounts, environments } = prepared;
-  const sessions = { workspace, environment, database, mounts, logger, environments };
+  const logs = prepared.sources.logs;
+  const sessions = { workspace, environment, database, mounts, logger, environments, logs };
   return startSessions(context.sessions, sessions);
 }
 
@@ -628,7 +649,7 @@ function workflowsOf(
     environment,
     settings: context.sessions,
     forges: sources.forges,
-    evidence: sources.evidence,
+    evidence: new Map([...sources.evidence, ...prepared.stacks.evidence]),
     silences: new Set(silencingOf(sources).keys()),
     git: gitOptions(environment, (target: string, init: RequestInit) => fetch(target, init)),
     logger: context.logger,
@@ -748,6 +769,7 @@ async function launch(
       stacks: prepared.value.stacks,
       projects: workspace.projects,
       disk: workerFloor(input, context),
+      spend: spendCapsOf(workspace.file.limits),
     },
     context,
   );

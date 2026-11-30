@@ -22,7 +22,7 @@ export const Incident = z.object({
 /** One incident of UptimeRobot's incident list. */
 export type Incident = z.output<typeof Incident>;
 
-/** One page of incidents: those that parsed, how many did not, the cursor of the next page, and the bytes it took. */
+/** One page of incidents: those that parsed, how many parts could not be read (each incident that did not parse, and a next page whose cursor did not), the cursor of the next page, and the bytes it took. */
 export interface IncidentPage {
   readonly incidents: readonly Incident[];
   readonly unreadable: number;
@@ -76,10 +76,13 @@ export async function readPage(
   if (!listed.success) return err(badAnswer(call, listed.error.issues));
   const parsed = listed.data.data.map((incident) => Incident.safeParse(incident));
   const incidents = parsed.flatMap((incident) => (incident.success ? [incident.data] : []));
+  const link = listed.data.nextLink ?? null;
+  const next = cursorOf(link);
+  const cut = link !== null && next === undefined ? 1 : 0;
   return ok({
     incidents,
-    unreadable: parsed.length - incidents.length,
-    next: cursorOf(listed.data.nextLink ?? null),
+    unreadable: parsed.length - incidents.length + cut,
+    next,
     bytes: answer.value.bytes,
   });
 }

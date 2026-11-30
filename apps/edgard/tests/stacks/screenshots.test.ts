@@ -1,0 +1,163 @@
+import { describe, expect, test } from 'bun:test';
+import { err, ok, type EvidenceRequest, RunEvidence, runId, type RunId } from '@edgar/core';
+import type { DatabaseFailure } from '@edgar/database';
+import { captureRoot, stackHelper, stackUser } from '../../src/stacks/helper';
+import { screenshotEvidence, type ScreenshotContext } from '../../src/stacks/screenshots';
+import type { StackSection } from '../../src/stacks/template';
+
+const run: RunId = runId.parse('0195f0a0-0000-7000-8000-0000000000b2');
+const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
+
+const stack: StackSection = {
+  pool: 2,
+  stride: 1000,
+  health_timeout_seconds: 60,
+  environment: { WEB_PORT: '{port:3000}', API_URL: 'http://127.0.0.1:{port:4000}' },
+  needs: { disk_gb: 0, memory_gb: 0 },
+  screenshots: [
+    { name: 'home', port_variable: 'WEB_PORT', path: '/' },
+    { name: 'settings-dark', port_variable: 'WEB_PORT', path: '/settings?theme=dark' },
+  ],
+};
+
+interface World {
+  readonly calls: string[];
+  readonly reads: string[];
+  exits: Record<string, number>;
+  lease: { readonly project: string; readonly slot: number } | undefined;
+  readable: boolean;
+}
+
+function worldOf(): { readonly world: World; readonly context: ScreenshotContext } {
+  const world: World = {
+    calls: [],
+    reads: [],
+    exits: {},
+    lease: { project: 'web', slot: 2 },
+    readable: true,
+  };
+  const context: ScreenshotContext = {
+    callMilliseconds: 60_000,
+    effects: {
+      capture: async (argv) => {
+        world.calls.push(argv.slice(5).join(' '));
+        return { code: world.exits[argv[5] ?? ''] ?? 0, output: 'edgar-stack-run: no page\n' };
+      },
+    },
+    held: async () => ok(world.lease),
+    read: async (path) => {
+      world.reads.push(path);
+      return world.readable ? ok(png) : err('EACCES: permission denied');
+    },
+  };
+  return { world, context };
+}
+
+const request: EvidenceRequest = {
+  runId: run,
+  repository: 'octo/example',
+  checkout: `/slots/${run}`,
+  changedPaths: ['src/page.tsx'],
+  variables: {},
+  signal: new AbortController().signal,
+};
+
+async function codeOf(context: ScreenshotContext): Promise<string | undefined> {
+  const collected = await screenshotEvidence(new Map([['web', stack]]), context).collect(request);
+  return collected.ok ? undefined : collected.error.code;
+}
+
+describe('screenshotEvidence', () => {
+  test("checks the run's stack is healthy, captures each page on the slot's own port, and shows each image as evidence", async () => {
+    const { world, context } = worldOf();
+    const collected = await screenshotEvidence(new Map([['web', stack]]), context).collect(request);
+    expect(collected).toEqual(
+      ok({
+        section:
+          '### Screenshots\n\n![home](evidence:home.png)\n![settings-dark](evidence:settings-dark.png)',
+        files: [
+          { name: 'home.png', contents: png },
+          { name: 'settings-dark.png', contents: png },
+        ],
+      }),
+    );
+    expect(world.calls).toEqual([
+      `health web 2 ${run}`,
+      `capture web 2 ${run} home 4000 /`,
+      `capture web 2 ${run} settings-dark 4000 /settings?theme=dark`,
+    ]);
+    expect(world.reads).toEqual([
+      `${captureRoot}/${run}/home.png`,
+      `${captureRoot}/${run}/settings-dark.png`,
+    ]);
+    expect(RunEvidence.safeParse(collected.ok ? collected.value : undefined).success).toBe(true);
+  });
+
+  test('runs the helper through sudo as the stack user', async () => {
+    const argvs: (readonly string[])[] = [];
+    const { context } = worldOf();
+    const watched: ScreenshotContext = {
+      ...context,
+      effects: {
+        capture: async (argv, input, signal) => {
+          argvs.push(argv);
+          return context.effects.capture(argv, input, signal);
+        },
+      },
+    };
+    await screenshotEvidence(new Map([['web', stack]]), watched).collect(request);
+    expect(
+      argvs.every(
+        (argv) => argv.slice(0, 5).join(' ') === `sudo -n -u ${stackUser} ${stackHelper}`,
+      ),
+    ).toBe(true);
+  });
+
+  test('shows nothing and runs nothing for a run with no stack, or a project that takes no screenshots', async () => {
+    const { world, context } = worldOf();
+    world.lease = undefined;
+    const none = await screenshotEvidence(new Map([['web', stack]]), context).collect(request);
+    world.lease = { project: 'web', slot: 1 };
+    const plain = { ...stack, screenshots: [] };
+    const quiet = await screenshotEvidence(new Map([['web', plain]]), context).collect(request);
+    expect(none).toEqual(ok({ section: '', files: [] }));
+    expect(quiet).toEqual(ok({ section: '', files: [] }));
+    expect(world.calls).toEqual([]);
+  });
+
+  test('takes no screenshot of a stack that is not healthy', async () => {
+    const { world, context } = worldOf();
+    world.exits = { health: 75 };
+    expect(await codeOf(context)).toBe('error_stack_helper_failed');
+    expect(world.calls).toEqual([`health web 2 ${run}`]);
+  });
+
+  test('names a capture the helper refused, and an image it cannot read', async () => {
+    const refused = worldOf();
+    refused.world.exits = { capture: 64 };
+    expect(await codeOf(refused.context)).toBe('error_stack_helper_failed');
+    expect(refused.world.reads).toEqual([]);
+    const unreadable = worldOf();
+    unreadable.world.readable = false;
+    expect(await codeOf(unreadable.context)).toBe('error_stack_capture_unreadable');
+  });
+
+  test('names a lease it cannot read as the database failure it is', async () => {
+    const { world, context } = worldOf();
+    const failure: DatabaseFailure = {
+      code: 'error_database_unavailable',
+      kind: 'unavailable',
+      message: 'The database is not reachable.',
+      fix: 'Start the database.',
+      retry: 'temporary',
+      progress: 'not_sent',
+      vendorCode: undefined,
+      constraint: undefined,
+      cause: undefined,
+    };
+    const failing: ScreenshotContext = { ...context, held: async () => err(failure) };
+    const collected = await screenshotEvidence(new Map([['web', stack]]), failing).collect(request);
+    expect(collected.ok ? undefined : collected.error.code).toBe('error_database_unavailable');
+    expect(world.calls).toEqual([]);
+  });
+});

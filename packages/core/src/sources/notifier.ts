@@ -42,7 +42,12 @@ export type QuestionUpdate =
       readonly question: string;
       readonly by: NoticePerson | undefined;
     }
-  | { readonly kind: 'answered'; readonly by: NoticePerson }
+  | {
+      readonly kind: 'answered';
+      readonly by: NoticePerson;
+      /** The person's words, on one line and cut short, when the answer had any. */
+      readonly answer?: string | undefined;
+    }
   | { readonly kind: 'taken'; readonly by: NoticePerson }
   | {
       readonly kind: 'ended';
