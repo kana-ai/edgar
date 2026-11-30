@@ -722,6 +722,13 @@ describe('createAgentPort open', () => {
     expect(trace.specs[0]?.resume).toBe(true);
   });
 
+  test('opens a session again from the start on a runtime that cannot resume, so a crash or a deploy mid-turn does not fail its step', async () => {
+    const { sessions, trace } = portWith();
+    const opened = await sessions.port.open(requestFor('helper', true), signal);
+    expect(opened.ok ? opened.value.resumes : undefined).toBe(false);
+    expect(trace.specs.map((spec) => spec.resume)).toEqual([false]);
+  });
+
   test('builds each runtime once, on a host whose proxy URLs hold no token', async () => {
     const { sessions, trace } = portWith();
     await sessions.port.open(requestFor('coder'), signal);

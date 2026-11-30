@@ -34,6 +34,16 @@ export const errors = {
     description: 'Package #{package} cannot be packed: #{reason}.',
     fix: 'Fix its package.json: give it an @edgar name, a license and exports, and name each dependency in the root catalog or as a workspace package the release packs too.',
   },
+  error_release_change_invalid: {
+    kind: 'invalid',
+    description: 'Change file #{file} cannot go in the changelog: #{reason}.',
+    fix: 'Start the file with a heading such as ### Fixed (Added, Changed, Deprecated, Removed, Fixed or Security), then a blank line and the entry as a list item, as CONTRIBUTING.md shows.',
+  },
+  error_release_changelog_invalid: {
+    kind: 'invalid',
+    description: 'CHANGELOG.md cannot take release #{version}: #{reason}.',
+    fix: 'Give a new version such as 1.2.3, keep a ## [Unreleased] heading with every entry under a ### section, and add at least one change file to changes/.',
+  },
   error_release_io: {
     kind: 'unavailable',
     description: 'Could not #{action}: #{reason}',

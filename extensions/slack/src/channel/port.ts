@@ -113,7 +113,7 @@ interface Listening {
  * @param listening What this listen shares.
  * @param envelope The envelope, already acknowledged.
  * @param signal Cancels the lookups.
- * @returns Nothing; a handler that rejects is logged, a bug in the caller, and a refused event leaves its ask open.
+ * @returns Nothing; a refused event leaves its ask open, and a throw, a bug, rejects it.
  */
 async function handle(
   listening: Listening,
@@ -143,7 +143,7 @@ async function handle(
  * @param listening What this listen shares.
  * @param heard What the person did.
  * @param signal Cancels the lookups.
- * @returns Nothing; a handler that rejects is logged, a bug in the caller.
+ * @returns Nothing; a handler that rejects, a bug, rejects it.
  */
 async function deliverHeard(
   listening: Listening,
@@ -152,38 +152,14 @@ async function deliverHeard(
 ): Promise<void> {
   const { context, handler } = listening;
   const event = heard.event(await listening.actorOf(heard.user, signal));
-  const done = await fromPromise(
-    () => handler(event),
-    () => undefined,
-  );
-  if (!done.ok) return context.log.error('slack event handler rejected', { kind: event.kind });
-  context.log.info('slack event handled', { kind: event.kind, outcome: done.value });
-  if (done.value === 'refused' || event.kind === 'message') return;
+  const outcome = await handler(event);
+  context.log.info('slack event handled', { kind: event.kind, outcome });
+  if (outcome === 'refused' || event.kind === 'message') return;
   const id = event.kind === 'answer' ? event.questionId : `${event.approvalId}:${event.version}`;
   const closed = await changeAsks(context.state, (asks) =>
     asks.filter((ask) => ask.thread !== event.thread || ask.id !== id),
   );
   if (!closed.ok) context.log.warn('slack ask not closed', { code: closed.error.code });
-}
-
-/**
- * Handles one envelope so its failure never stops the next: a broken state read or lookup is logged once with its code.
- * @param listening What this listen shares.
- * @param envelope The envelope, already acknowledged.
- * @param signal Cancels the lookups.
- * @returns Nothing, always.
- */
-async function handleOnce(
-  listening: Listening,
-  envelope: Envelope,
-  signal: AbortSignal,
-): Promise<void> {
-  const handled = await fromPromise(
-    () => handle(listening, envelope, signal),
-    () => problem(errors, 'error_slack_event_unhandled'),
-  );
-  if (!handled.ok)
-    listening.context.log.error('slack event not handled', { code: handled.error.code });
 }
 
 /**
@@ -202,6 +178,7 @@ function retryable(failure: ProviderError): boolean {
  * @param deliver Takes each envelope.
  * @param clock Waiting and randomness.
  * @param signal Stops it.
+ * @param greet Called each time Slack greets a connection.
  * @returns Nothing when stopped, or the failure that connecting again cannot fix.
  */
 async function stayConnected(
@@ -210,6 +187,7 @@ async function stayConnected(
   deliver: (envelope: Envelope) => void,
   clock: Clock,
   signal: AbortSignal,
+  greet: () => void,
 ): Promise<Result<void, ProviderError>> {
   let attempt = 0;
   while (!signal.aborted) {
@@ -218,7 +196,7 @@ async function stayConnected(
       context.log.error('slack socket mode stopped', { code: url.error.code });
       return err(url.error);
     }
-    const ran = url.ok ? await connection(context.connect, url.value, deliver, signal) : url;
+    const ran = url.ok ? await connection(context.connect, url.value, deliver, signal, greet) : url;
     if (signal.aborted) break;
     const greeted = ran.ok && ran.value.greeted;
     attempt = greeted ? 0 : attempt + 1;
@@ -260,6 +238,7 @@ async function keepReminding(
 
 /**
  * Builds the Slack channel of one mount: Socket Mode with the app token, reminders for open asks, and who-is-who and the envelopes already seen kept for the mount, so an event Slack sends again is handled once.
+ * Events are handled one at a time; a throw while handling one, a bug, rejects that chain, which reaches the process's fatal handler as an unhandled rejection.
  * @param context The options, both tokens and the host's ports.
  * @param clock Time; the real clock unless a test passes its own.
  * @returns The channel.
@@ -269,7 +248,7 @@ export function slackChannel(context: ChannelContext, clock: Clock = systemClock
   const actorOf = actors(context);
   const fresh = firstSight();
   return {
-    listen: async (handler, signal) => {
+    listen: async (handler, signal, connected = () => undefined) => {
       const token = context.environment.SLACK_APP_TOKEN;
       const operation = 'apps.connections.open';
       if (token === undefined) {
@@ -285,10 +264,10 @@ export function slackChannel(context: ChannelContext, clock: Clock = systemClock
       const deliver = (envelope: Envelope): void => {
         if (!fresh(envelope))
           return context.log.info('slack envelope repeated', { type: envelope.type });
-        chain = chain.then(() => handleOnce(listening, envelope, stop));
+        chain = chain.then(() => handle(listening, envelope, stop));
       };
       const reminding = keepReminding(context, people, clock, stop);
-      const result = await stayConnected(context, token, deliver, clock, stop);
+      const result = await stayConnected(context, token, deliver, clock, stop, connected);
       inner.abort();
       await Promise.all([chain, reminding]);
       return result;

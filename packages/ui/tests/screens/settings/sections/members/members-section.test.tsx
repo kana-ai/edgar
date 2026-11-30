@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MembersSection } from '#ui/screens/settings/sections/members/members-section';
 import type { Editing } from '#ui/screens/settings/sections/settings-rows';
@@ -32,18 +32,16 @@ const props = {
 } as const;
 
 describe('MembersSection', () => {
-  test('offers Load more with its note when there is a next page, and loads on a click', () => {
-    const onLoad = mock(() => undefined);
-    render(<MembersSection {...props} more={{ note: '1 of 3 members', onLoad }} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
-    expect([screen.getByText('1 of 3 members').textContent, onLoad.mock.calls.length]).toEqual([
-      '1 of 3 members',
-      1,
-    ]);
-  });
-
-  test('shows no Load more on the last page', () => {
-    render(<MembersSection {...props} />);
+  test('pages the members with the same pager as every list', () => {
+    const many = Array.from({ length: 25 }, (_unused, index) => ({
+      ...props.members[0],
+      id: `person-${index + 1}@example.com`,
+      email: `person-${index + 1}@example.com`,
+    }));
+    render(<MembersSection {...props} members={many} />);
+    expect(screen.getByText('1–20 of 25 members')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(screen.getByText('21–25 of 25 members')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
   });
 });

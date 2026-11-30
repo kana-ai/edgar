@@ -29,6 +29,16 @@ describe('plainTimeline', () => {
     expect(labels('other.flow')).toEqual(['review, round 1', 'bounce', 'review, round 2', 'vet']);
   });
 
+  test("a stage reads as the server labels it, whatever the workflow's number for it", () => {
+    const sent = Timeline.parse({
+      now: 60,
+      stages: [{ id: 'stage-6', label: 'Checkout', number: 6, state: 'done', steps: [] }],
+    });
+    expect(plainTimeline('card.to-pr', sent)?.stages.map((stage) => stage.label)).toEqual([
+      'Checkout',
+    ]);
+  });
+
   test('the pull request pace and the CI hand-off read in plain words', () => {
     const step = (id: string, label: string) => ({ id, label, state: 'done', kind: 'tool' });
     const sent = Timeline.parse({

@@ -335,6 +335,19 @@ describe('[limits] in a workspace file', () => {
     ]).toEqual([undefined, 0.5]);
   });
 
+  test('leave the day and the month uncapped unless the section caps them in dollars', () => {
+    const absent = parseTomlFile('edgar.toml', workspace, WorkspaceFile);
+    const text = `${workspace}[limits]\ndaily_usd = 25\nmonthly_usd = 400.5\n`;
+    const set = parseTomlFile('edgar.toml', text, WorkspaceFile);
+    expect([
+      absent.ok && [absent.value.limits.daily_usd, absent.value.limits.monthly_usd],
+      set.ok && [set.value.limits.daily_usd, set.value.limits.monthly_usd],
+    ]).toEqual([
+      [undefined, undefined],
+      [25, 400.5],
+    ]);
+  });
+
   test('keep a set limit and default the rest', () => {
     const text = `${workspace}[limits]\nprs_per_hour = 2\n`;
     const parsed = parseTomlFile('edgar.toml', text, WorkspaceFile);
@@ -366,6 +379,11 @@ describe('[limits] in a workspace file', () => {
     ['a chat answer cap over the ceiling', 'chat_answer_usd = 1001', 'error_invalid_value'],
     ['a negative large_diff_lines', 'large_diff_lines = -1', 'error_invalid_value'],
     ['a large_diff_lines over the ceiling', 'large_diff_lines = 100001', 'error_invalid_value'],
+    ['a daily cap of zero', 'daily_usd = 0', 'error_invalid_value'],
+    ['a daily cap over the ceiling', 'daily_usd = 1000001', 'error_invalid_value'],
+    ['a daily cap in words', 'daily_usd = "ten"', 'error_invalid_value'],
+    ['a negative monthly cap', 'monthly_usd = -5', 'error_invalid_value'],
+    ['a monthly cap over the ceiling', 'monthly_usd = 1000001', 'error_invalid_value'],
     ['a negative disk floor', 'min_free_disk_gb = -1', 'error_invalid_value'],
     ['a disk floor over the ceiling', 'min_free_disk_gb = 10001', 'error_invalid_value'],
   ])('refuse %s with a fix', (_case, line, code) => {

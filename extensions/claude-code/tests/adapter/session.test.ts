@@ -18,6 +18,7 @@ import {
   claudeCodeRuntime,
   type ClaudeCodeOptions,
 } from '../../src/adapter/session';
+import { minimumVersion } from '../../src/adapter/mapping';
 import { claudeCode, shellToolOf } from '../../src/index';
 
 const guardSocket = join(tmpdir(), `cc-${crypto.randomUUID().slice(0, 8)}.sock`);
@@ -302,4 +303,8 @@ conformance('claude-code', () => {
     input: { message: 'Read note.txt.', context: '' },
     killed: () => killed,
   };
+});
+
+test('tells the doctor the oldest version of its program it supports', () => {
+  expect(claudeCodeAdapter.minimumVersion).toBe(minimumVersion);
 });

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { Secret, upstreamId } from '@edgar/core';
+import { cardIdOf, Secret, upstreamId } from '@edgar/core';
 import { recordId } from '../../src/issues/find';
 import { linearTracker } from '../../src/issues/write';
 import { answer, replay } from '../fixtures/replay';
@@ -56,7 +56,8 @@ describe('linearTracker.file', () => {
       ok: true,
       value: { key: 'ENG-7', url: filedCard.url },
     });
-    const id = recordId(`card:${ask.key}`);
+    const id = cardIdOf(ask.key);
+    expect(id).toBe(upstreamId.parse(recordId(`card:${ask.key}`)));
     expect(sent[0]?.body).toMatchObject({ variables: { id, team: 'ENG' } });
     expect(sent[1]?.body).toMatchObject({
       variables: {

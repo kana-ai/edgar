@@ -2,10 +2,17 @@ import type { OutputOf } from '@edgar/contracts';
 import { ok } from '@edgar/core';
 import { sql } from 'kysely';
 import { read, type Database } from '@edgar/database';
+import { spendState, type SpendCaps, type WindowSpend } from '@edgar/engine';
 import type { Handler, ParsedOf } from '../http/pipeline';
 import { definitionsOf } from './agents';
 import { visibleProjects, type Visible } from './projects';
 import { cents } from './runs';
+
+/** What the usage handler needs: the database and the `[limits]` money caps of the UTC day and month. */
+export interface UsageDependencies {
+  readonly database: Database;
+  readonly spendCaps: SpendCaps;
+}
 
 /** How a usage window is grouped. */
 export type Grouping = ParsedOf<'usage'>['by'];
@@ -33,7 +40,7 @@ interface Group {
   output: number;
   readonly runs: Set<string>;
   readonly runtimes: Set<string>;
-  readonly steps: Set<string>;
+  readonly steps: Map<string, number>;
 }
 
 const dayMilliseconds = 86_400_000;
@@ -118,21 +125,35 @@ function groupsOf(cells: readonly UsageCell[], by: Grouping): readonly Group[] {
       output: 0,
       runs: new Set(),
       runtimes: new Set(),
-      steps: new Set(),
+      steps: new Map<string, number>(),
     };
     group.micro += cell.microUsd;
     group.input += cell.inputTokens;
     group.output += cell.outputTokens;
     group.runs.add(cell.run);
     group.runtimes.add(cell.runtime);
-    group.steps.add(cell.step);
+    group.steps.set(cell.step, (group.steps.get(cell.step) ?? 0) + cell.microUsd);
     groups.set(name, group);
   }
   return [...groups.values()];
 }
 
 /**
- * Folds cells into one page of the rows of a grouping, each with how many runs spent in it and on which runtimes and steps; cents are rounded down per row and for the total, which with the count covers the whole window.
+ * Names the step that spent the most in a group; of two that spent the same, the one first by name.
+ * @param steps Each step's spend in micro-dollars.
+ * @returns The step and its cents, or nothing for a group with no step.
+ */
+function costliestOf(steps: ReadonlyMap<string, number>) {
+  const [top] = [...steps].toSorted(
+    ([one, oneMicro], [two, twoMicro]) => twoMicro - oneMicro || one.localeCompare(two),
+  );
+  return top === undefined
+    ? {}
+    : { costliestStep: { name: top[0].slice(0, 120), cents: cents(top[1]) } };
+}
+
+/**
+ * Folds cells into one page of the rows of a grouping, each with how many runs spent in it, on which runtimes and steps, and its costliest step; cents are rounded down per row and for the total, which with the count covers the whole window.
  * @param cells The cells of the window.
  * @param by The grouping.
  * @param page The page asked for.
@@ -154,7 +175,8 @@ export function usageOf(
       outputTokens: group.output,
       runs: group.runs.size,
       runtimes: [...group.runtimes].toSorted().slice(0, 10),
-      steps: [...group.steps].toSorted().slice(0, 20),
+      steps: [...group.steps.keys()].toSorted().slice(0, 20),
+      ...costliestOf(group.steps),
     })),
     count: groups.length,
     totalCents: cents(cells.reduce((total, cell) => total + cell.microUsd, 0)),
@@ -223,13 +245,47 @@ function narrowed(visible: Visible, project: string | undefined): Visible {
 }
 
 /**
- * Builds the handler that reads one page of spend and tokens for a window of visible projects, or the one asked for, grouped by day, project, agent, runtime, run, step or model.
+ * Shapes one money cap's window for the API, in whole cents.
+ * @param window The cap and the spend of the window.
+ * @returns The route's window.
+ */
+function centsOf(window: WindowSpend) {
+  return {
+    capCents: window.cap === undefined ? null : cents(window.cap),
+    spentCents: cents(window.spent),
+  };
+}
+
+/**
+ * Reads the workspace's money caps for a reader who sees every project, since the spend of a window covers them all.
+ * @param database The typed database.
+ * @param caps The `[limits]` money caps.
+ * @param visible The projects the reader sees.
+ * @returns The caps, the spend of the UTC day and month and whether new runs wait, undefined for a reader who does not see every project, or the database failure.
+ */
+async function limitsOf(database: Database, caps: SpendCaps, visible: Visible) {
+  const projects = await read(database, (reader) =>
+    reader
+      .selectFrom('projects')
+      .select((select) => select.fn.countAll<number>().as('count'))
+      .executeTakeFirstOrThrow(),
+  );
+  if (!projects.ok) return projects;
+  if (projects.value.count > visible.size) return ok(undefined);
+  const state = await spendState(database, caps);
+  if (!state.ok) return state;
+  const { daily, monthly, held } = state.value;
+  return ok({ daily: centsOf(daily), monthly: centsOf(monthly), held });
+}
+
+/**
+ * Builds the handler that reads one page of spend and tokens for a window of visible projects, or the one asked for, grouped by day, project, agent, runtime, run, step or model, with the workspace's money caps for a reader who sees every project.
  * shortcut: every cell of the window is read and grouped before the page is cut; group and page in SQL when a window holds more than a few thousand cells.
- * @param dependencies The database.
+ * @param dependencies The database and the `[limits]` money caps.
  * @returns The handler.
  */
-export function createUsage(dependencies: { readonly database: Database }): Handler<'usage'> {
-  const { database } = dependencies;
+export function createUsage(dependencies: UsageDependencies): Handler<'usage'> {
+  const { database, spendCaps } = dependencies;
   return async (input, context) => {
     const seen = await visibleProjects(database, context.scope);
     if (!seen.ok) return seen;
@@ -249,6 +305,9 @@ export function createUsage(dependencies: { readonly database: Database }): Hand
       inputTokens: cell.input,
       outputTokens: cell.output,
     }));
-    return ok(usageOf(shaped, input.by, input));
+    const limits = await limitsOf(database, spendCaps, seen.value);
+    if (!limits.ok) return limits;
+    const page = usageOf(shaped, input.by, input);
+    return ok(limits.value === undefined ? page : { ...page, limits: limits.value });
   };
 }

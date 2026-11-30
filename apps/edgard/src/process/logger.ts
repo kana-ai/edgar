@@ -1,7 +1,5 @@
 import { redactor } from '@edgar/runtime';
 
-const redact = redactor([]);
-
 /** How serious a log line is. */
 type Level = 'info' | 'warn' | 'error' | 'fatal';
 
@@ -10,8 +8,13 @@ export interface Logger {
   readonly log: (level: Level, message: string, fields?: Readonly<Record<string, unknown>>) => void;
 }
 
+/** The process's logger, which can also be told the exact values it must never write. */
+export interface ProcessLogger extends Logger {
+  readonly hide: (secrets: readonly string[]) => void;
+}
+
 /**
- * Creates a logger that writes JSON lines; callers pass codes and names, never secret values, and a value of a known key shape, a bearer value or a URL's password passed by mistake is still written as `[redacted]`.
+ * Creates a logger that writes JSON lines; callers pass codes and names, never secret values, and a value of a known key shape, a bearer value, a URL's password or a value `hide` was given, passed by mistake, is still written as `[redacted]`.
  * @param write Where a line goes.
  * @returns The logger.
  */
@@ -19,8 +22,12 @@ export function createLogger(
   write: (line: string) => void = (line) => {
     console.log(line);
   },
-): Logger {
+): ProcessLogger {
+  let redact = redactor([]);
   return {
+    hide: (secrets) => {
+      redact = redactor(secrets);
+    },
     log: (level, message, fields = {}) => {
       write(
         JSON.stringify(

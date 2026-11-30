@@ -182,7 +182,12 @@ describe('uptimeFeeder', () => {
     const { result } = await poll([page([])], [[800123456, opened, 0, 1]]);
     if (!result.ok) throw new Error(result.error.code);
     expect(result.value.items).toMatchObject([
-      { upstreamId: `800123456-${opened}`, state: 'closed', version: new Date(now).toISOString() },
+      {
+        upstreamId: `800123456-${opened}`,
+        state: 'closed',
+        version: new Date(now).toISOString(),
+        title: 'A monitor on UptimeRobot is back up',
+      },
     ]);
     expect(followed(result.value.next)).toEqual([[800123456, opened, now / 1000, 1]]);
   });

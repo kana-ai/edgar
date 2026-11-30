@@ -82,7 +82,7 @@ import {
   triageGate,
   vetGate,
   type ApprovableStage,
-} from './stages';
+} from './settings';
 import {
   ApproveAnswer,
   AskAnswer,

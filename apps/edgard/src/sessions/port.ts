@@ -657,7 +657,7 @@ async function startSession(
 }
 
 /**
- * Opens one agent session: the agent's definition, its runtime, the run's slot, the copies of its skills and the repository's guidance for a new session's first turn (logged by file name, so a run shows which guidance its agents got), then the guard, the proxy token and the runtime session.
+ * Opens one agent session: the agent's definition, its runtime, the run's slot, the copies of its skills and the repository's guidance for a new session's first turn (logged by file name, so a run shows which guidance its agents got), then the guard, the proxy token and the runtime session. A session left open on a runtime that cannot resume, such as Codex, opens again from the start, with guidance and logs as a new one, since the step then sends the task again.
  * @param dependencies The port's dependencies.
  * @param state The runtimes built and the open sessions.
  * @param request The step's request.
@@ -685,17 +685,18 @@ async function open(
   if (!tools.ok) return tools;
   const runtime = runtimeFor(dependencies, state.runtimes, definition);
   if (!runtime.ok) return runtime;
-  const slot = await slotFor(dependencies, request);
+  const opening = runtime.value.capabilities.resume ? request : { ...request, resume: false };
+  const slot = await slotFor(dependencies, opening);
   if (!slot.ok) return slot;
   const placed = await placeSkills(dependencies, definition, slot.value);
   if (!placed.ok) return placed;
-  const guidance = await guidanceFor(dependencies, request, slot.value.path, runtime.value.name);
-  const logs = await logsFor(dependencies, request, tools.value, slot.value.project, signal);
+  const guidance = await guidanceFor(dependencies, opening, slot.value.path, runtime.value.name);
+  const logs = await logsFor(dependencies, opening, tools.value, slot.value.project, signal);
   return startSession(
     dependencies,
     state,
     {
-      request,
+      request: opening,
       definition,
       runtime: runtime.value,
       slot: slot.value.path,

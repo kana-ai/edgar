@@ -1,5 +1,5 @@
 import { ReleasesQuery, RunsQuery } from '@edgar/contracts';
-import type { FilterKey, RunsTab } from '@edgar/ui/screens';
+import type { FilterKey, HomeFilter, HomeMore, RunsTab } from '@edgar/ui/screens';
 import type { z } from 'zod';
 import { stageKeys, tabOf, windowKeys, type RunStage, type RunWindow } from './runs';
 
@@ -57,6 +57,31 @@ export function runsHref(address: RunsAddress): string {
   if (address.size !== firstPage.size) query.set('size', String(address.size));
   const text = query.toString();
   return text === '' ? '/runs' : `/runs?${text}`;
+}
+
+/** The Runs tab and stage that hold each Home group: Waiting and Running have their own tab; Queued and Finished are a stage, since the Queued tab reads the engine's pending state. */
+const groupPlaces = {
+  waiting: { tab: 'waiting', stage: undefined },
+  running: { tab: 'running', stage: undefined },
+  queued: { tab: 'all', stage: 'queued' },
+  finished: { tab: 'all', stage: 'finished' },
+} as const satisfies Record<HomeMore, Pick<RunsAddress, 'tab' | 'stage'>>;
+
+/**
+ * Builds the Runs address that shows the whole of one Home group, in Home's project, and only the person's own runs when Home shows Mine.
+ * shortcut: Finished on Runs holds every finished run, not only today's, until Runs has a since-midnight window.
+ * @param group The Home group.
+ * @param project The project Home shows, if one.
+ * @param filter Whether Home shows everyone's runs or the person's own.
+ * @returns The path with its query.
+ */
+export function seeAllHref(
+  group: HomeMore,
+  project: string | undefined,
+  filter: HomeFilter,
+): string {
+  const startedBy = filter === 'mine' ? 'me' : undefined;
+  return runsHref({ ...groupPlaces[group], ticket: '', ...firstPage, project, startedBy });
 }
 
 /**

@@ -2,6 +2,7 @@
 
 import type { Outcome } from '@edgar/contracts';
 import { CommandMenu, type Theme } from '@edgar/ui/navigation';
+import type { SidebarProject } from '@edgar/ui/screens';
 import { useRouter } from 'next/navigation';
 import {
   createContext,
@@ -24,6 +25,10 @@ type Shell = {
   readonly accountDetail?: string | undefined;
   /** Where Sign out goes, when the person can sign out. */
   readonly signOut?: string | undefined;
+  /** Runs running across the projects the person can see. */
+  readonly running?: number | undefined;
+  /** The projects the person can see, with their running counts. */
+  readonly projects?: readonly SidebarProject[] | undefined;
   readonly collapsed: boolean;
   readonly theme: Theme;
   readonly onCollapse: () => void;
@@ -106,13 +111,15 @@ function useTheme(initial: Theme): readonly [Theme, (theme: Theme) => void] {
 
 /**
  * Holds the frame every page shares: the account, the sidebar's fold and the appearance, each remembered in a cookie, and the command menu on ⌘K or Search.
- * @param props The account, the fold and the appearance the cookies remembered, the run search and the page.
+ * @param props The account and its running counts, the fold and the appearance the cookies remembered, the run search and the page.
  * @returns The page inside the shared frame, with the command menu.
  */
 export function ShellProvider(props: {
   readonly accountName: string;
   readonly accountDetail?: string | undefined;
   readonly signOut?: string | undefined;
+  readonly running?: number | undefined;
+  readonly projects?: readonly SidebarProject[] | undefined;
   readonly collapsed: boolean;
   readonly theme: Theme;
   readonly searchRuns: SearchRuns;
@@ -129,6 +136,8 @@ export function ShellProvider(props: {
       accountName: props.accountName,
       accountDetail: props.accountDetail,
       signOut: props.signOut,
+      running: props.running,
+      projects: props.projects,
       collapsed,
       theme,
       onTheme,
@@ -140,7 +149,16 @@ export function ShellProvider(props: {
         setOpen(true);
       },
     }),
-    [props.accountName, props.accountDetail, props.signOut, collapsed, theme, onTheme],
+    [
+      props.accountName,
+      props.accountDetail,
+      props.signOut,
+      props.running,
+      props.projects,
+      collapsed,
+      theme,
+      onTheme,
+    ],
   );
   return (
     <ShellContext value={shell}>
