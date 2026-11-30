@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { fingerprint, template } from '../../src/logs/fingerprint';
+import { fingerprint, headline, template } from '../../src/logs/fingerprint';
 import { untrusted } from '../../src/sources/fence';
 import type { LogEntry } from '../../src/logs/entry';
 
@@ -38,6 +38,22 @@ describe('template', () => {
 
   test('caps a long template', () => {
     expect(Array.from(template('x'.repeat(5000))).length).toBe(300);
+  });
+});
+
+describe('headline', () => {
+  test('keeps what happened and its real numbers, and drops ids, fields, quoted text, links and addresses', () => {
+    expect(
+      headline(
+        'Job (48213): Container exited with code 1 (pool box child-pool-3f9a2c7d1e, pool_key=ab12cd34ef56ab78, entrypoint=nightly_sync) elapsed=5321ms',
+      ),
+    ).toEqual({ subject: 'nightly_sync', what: 'Container exited with code 1' });
+    expect(
+      headline(
+        'sign-in refused for "lena@example.com" by lena@example.com at https://example.com/a?b',
+      ),
+    ).toEqual({ subject: undefined, what: 'sign-in refused for by at' });
+    expect(headline('(1234) 5f3a9c1e2b7d4a60').what).toBe('');
   });
 });
 

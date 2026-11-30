@@ -65,8 +65,8 @@ describe('edgarSelf', () => {
     if (!page.ok) throw new Error(page.error.code);
     expect(asked).toEqual(['self']);
     expect(page.value.items.map((item) => [String(item.title), item.state])).toEqual([
-      ['card.to-pr/verify: error_github_unexpected', 'open'],
-      ['card.to-pr/open: error_github_unexpected', 'open'],
+      ['EDGAR · card.to-pr/verify: error_github_unexpected', 'open'],
+      ['EDGAR · card.to-pr/open: error_github_unexpected', 'open'],
     ]);
     expect(page.value.items[0]?.body).toContain('Seen 2 times');
     expect(page.value.items[0]?.author.id).toBe('logs:self');
