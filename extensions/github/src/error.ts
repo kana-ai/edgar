@@ -5,7 +5,7 @@ export const errors = {
   error_github_unauthenticated: {
     kind: 'unauthenticated',
     description: 'GitHub refused the token for #{operation}.',
-    fix: 'Set GITHUB_TOKEN to a valid token that has not expired.',
+    fix: 'Set GITHUB_TOKEN to a valid token that has not expired; for a mount that signs in as a GitHub App, check GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY and GITHUB_APP_INSTALLATION_ID.',
   },
   error_github_app_refused: {
     kind: 'unauthenticated',
@@ -30,7 +30,7 @@ export const errors = {
   error_github_denied: {
     kind: 'denied',
     description: 'The GitHub token may not run #{operation}.',
-    fix: 'Give the token access to the repository and the issues permission.',
+    fix: 'Give the token, or the App installation, access to the repository and the issues permission.',
   },
   error_github_alerts_denied: {
     kind: 'denied',
