@@ -1,0 +1,130 @@
+import {
+  askedBy,
+  ok,
+  untrusted,
+  upstreamId,
+  type FeedItem,
+  type Priority,
+  type ProviderError,
+  type Result,
+} from '@edgar/core';
+import { contextOf, contextsOf, type IssueContext } from './context';
+import {
+  closedTypes,
+  linearHost,
+  type Issue,
+  type LinearFeedContext,
+  type Person,
+  type Viewer,
+} from './shapes';
+import { asksForWork } from './work';
+
+/** Linear's priority numbers that are not normal; 3, and 0 for no priority, read as normal. */
+const priorities: ReadonlyMap<number, Priority> = new Map([
+  [1, 'urgent'],
+  [2, 'high'],
+  [4, 'low'],
+]);
+
+/**
+ * Picks the newest of some dated entries.
+ * @param entries The entries.
+ * @returns The newest, or undefined when there are none.
+ */
+function newest<T extends { readonly createdAt: string }>(entries: readonly T[]): T | undefined {
+  return entries.reduce<T | undefined>(
+    (found, entry) => (found === undefined || entry.createdAt > found.createdAt ? entry : found),
+    undefined,
+  );
+}
+
+/**
+ * Names who last handed an issue to the API key's user: whoever assigned it, or, when that user took it itself on a mention, the author of the newest comment that asked it for work.
+ * shortcut: reads the newest 50 history entries and the 50 comments the context holds, page further back when a card's hand-over is older.
+ * @param read The issue's context.
+ * @param viewer The API key's user.
+ * @returns The person, or undefined when nobody handed it over.
+ */
+function handedBy(read: IssueContext, viewer: Viewer): Person | undefined {
+  const handover = newest(read.history.nodes.filter((entry) => entry.toAssignee?.id === viewer.id));
+  if (handover === undefined) return undefined;
+  if (handover.actor !== null && handover.actor.id !== viewer.id) return handover.actor;
+  const asks = read.comments.nodes.filter(
+    (comment) =>
+      comment.user !== null && comment.user.id !== viewer.id && asksForWork(comment.body, viewer),
+  );
+  return newest(asks)?.user ?? undefined;
+}
+
+/**
+ * Names whose request an issue is: whoever handed it to the API key's user, else its creator; on an issue that user created, whoever asked in chat, from the line Edgar ended it with; nobody otherwise. A person is named by name, or by address when Linear gives none.
+ * @param issue The issue.
+ * @param viewer The API key's user.
+ * @param read The issue's context, if it was read.
+ * @returns The item's requestedBy, or nothing.
+ */
+function requested(
+  issue: Issue,
+  viewer: Viewer,
+  read: IssueContext | undefined,
+): Pick<FeedItem, 'requestedBy'> {
+  const creator = issue.creator?.id === viewer.id ? undefined : (issue.creator ?? undefined);
+  const person = (read === undefined ? undefined : handedBy(read, viewer)) ?? creator;
+  if (person !== undefined) {
+    const name = person.name?.trim() ?? '';
+    return { requestedBy: { name: name === '' ? person.email : name, email: person.email } };
+  }
+  const asker = issue.creator === null ? undefined : askedBy(issue.description ?? '');
+  return asker === undefined ? {} : { requestedBy: { name: asker, email: asker } };
+}
+
+/**
+ * Maps one Linear issue to a feed item, with its text untrusted, its short key such as ENG-412, its priority when it is not normal, and its link rebuilt on linear.app, flagged when it is assigned to the API key's own user.
+ * @param issue The issue.
+ * @param viewer The id of the API key's user.
+ * @returns The feed item.
+ */
+function toItem(issue: Issue, viewer: string): FeedItem {
+  const priority = priorities.get(issue.priority ?? 0);
+  return {
+    ...(issue.assignee?.id === viewer ? { assignedToEdgar: true } : {}),
+    upstreamId: upstreamId.parse(issue.id),
+    ...(issue.identifier === undefined ? {} : { key: issue.identifier }),
+    version: issue.updatedAt,
+    author: { id: issue.creator?.id ?? 'unknown', email: issue.creator?.email },
+    title: untrusted(issue.title),
+    body: untrusted(issue.description ?? ''),
+    labels: issue.labels.nodes.map((label) => label.name),
+    url: new URL(new URL(issue.url).pathname, linearHost).href,
+    state: closedTypes.has(issue.state.type) ? 'closed' : 'open',
+    ...(priority === undefined ? {} : { priority }),
+  };
+}
+
+/**
+ * Maps a page's kept issues to feed items, each open one with its context.
+ * @param context The key and the fetcher.
+ * @param issues The kept issues.
+ * @param viewer The API key's user.
+ * @param signal Cancels the context calls.
+ * @returns The feed items, or the classified failure of a context call.
+ */
+export async function itemsOf(
+  context: LinearFeedContext,
+  issues: readonly Issue[],
+  viewer: Viewer,
+  signal: AbortSignal,
+): Promise<Result<readonly FeedItem[], ProviderError>> {
+  const contexts = await contextsOf(context, issues, signal);
+  if (!contexts.ok) return contexts;
+  return ok(
+    issues.map((issue) => {
+      const read = contexts.value.get(issue.id);
+      return {
+        ...toItem(issue, viewer.id),
+        ...requested(issue, viewer, read),
+        ...contextOf(issue, read),
+      };
+    }),
+  );
+}

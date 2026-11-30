@@ -1,6 +1,4 @@
 import {
-  askedBy,
-  cardContext,
   err,
   feedPosition,
   ok,
@@ -8,63 +6,26 @@ import {
   untrusted,
   upstreamId,
   type FeedComment,
-  type FeedItem,
   type FeedPosition,
   type Feeder,
-  type Fetcher,
   type PollPage,
-  type Priority,
   type ProviderError,
   type Result,
-  type Secret,
 } from '@edgar/core';
 import { z } from 'zod';
 import { graphql } from '../client/graphql';
 import { badAnswer, type Call } from '../client/mapping';
 import { assigneesOf } from './assignees';
-
-/** What the Linear feeder is built from: the mount's options, its API key and the host's fetcher. */
-export interface LinearFeedContext {
-  readonly options: {
-    readonly teams?: readonly string[] | undefined;
-    readonly label?: string | undefined;
-    readonly assigned?: 'me' | undefined;
-    readonly excludeAssigneeEmails?: readonly string[] | undefined;
-  };
-  readonly environment: { readonly LINEAR_API_KEY: Secret };
-  readonly fetch: Fetcher;
-}
+import { readCard } from './card';
+import { itemsOf } from './items';
+import { issueFields, Issue, linearHost, Viewer, type LinearFeedContext } from './shapes';
+import { asksForWork } from './work';
 
 /** How far back each sweep re-reads, so an item saved just before the last sweep ended is not missed. */
 export const overlapMilliseconds = 120_000;
 
 /** The issues asked for in one page. */
 export const pageSize = 50;
-
-const linearHost = 'https://linear.app';
-
-const closedTypes: ReadonlySet<string> = new Set(['completed', 'canceled', 'duplicate']);
-
-/** Linear's priority numbers that are not normal; 3, and 0 for no priority, read as normal. */
-const priorities: ReadonlyMap<number, Priority> = new Map([
-  [1, 'urgent'],
-  [2, 'high'],
-  [4, 'low'],
-]);
-
-/** The fields of an issue every read of one asks for. */
-const issueFields = `
-      id
-      identifier
-      title
-      description
-      url
-      updatedAt
-      state { type }
-      priority
-      creator { id email name }
-      assignee { id email }
-      labels(first: 50) { nodes { name } }`;
 
 const feedQuery = `query Feed($filter: IssueFilter!, $first: Int!, $after: String, $comments: CommentFilter!, $commentsAfter: String) {
   viewer { id displayName }
@@ -88,75 +49,6 @@ const feedQuery = `query Feed($filter: IssueFilter!, $first: Int!, $after: Strin
   }
 }`;
 
-const contextQuery = `query Context($ids: [ID!]!, $first: Int!) {
-  issues(filter: { id: { in: $ids } }, first: $first) {
-    nodes {
-      id
-      comments(first: 50) { nodes { body createdAt user { id email name } } }
-      history(last: 50) { nodes { createdAt actor { id email name } toAssignee { id } } }
-      attachments(first: 10) { nodes { url } }
-      relations(first: 10) { nodes { relatedIssue { url } } }
-      inverseRelations(first: 10) { nodes { issue { url } } }
-    }
-  }
-}`;
-
-/** The issues whose context one call reads, so one card with long comments cannot push the answer past its size cap for the rest. */
-const contextChunk = 10;
-
-const Linked = z.object({ url: z.url().max(2048) });
-
-const Attachment = z.object({ url: z.string().max(8192) });
-
-const Person = z.object({
-  id: z.string().min(1).max(100),
-  email: z.string().max(320),
-  name: z.string().max(200).optional(),
-});
-
-type Person = z.output<typeof Person>;
-
-const ContextAnswer = z.object({
-  issues: z.object({
-    nodes: z
-      .array(
-        z.object({
-          id: z.string().min(1).max(100),
-          comments: z.object({
-            nodes: z
-              .array(
-                z.object({
-                  body: z.string().max(1_048_576),
-                  createdAt: z.iso.datetime(),
-                  user: Person.nullable(),
-                }),
-              )
-              .max(50),
-          }),
-          history: z.object({
-            nodes: z
-              .array(
-                z.object({
-                  createdAt: z.iso.datetime(),
-                  actor: Person.nullable(),
-                  toAssignee: z.object({ id: z.string().min(1).max(100) }).nullable(),
-                }),
-              )
-              .max(50),
-          }),
-          attachments: z.object({ nodes: z.array(Attachment).max(10) }),
-          relations: z.object({ nodes: z.array(z.object({ relatedIssue: Linked })).max(10) }),
-          inverseRelations: z.object({ nodes: z.array(z.object({ issue: Linked })).max(10) }),
-        }),
-      )
-      .max(contextChunk),
-  }),
-});
-
-type IssueContext = z.output<typeof ContextAnswer>['issues']['nodes'][number];
-
-const contextCall: Call = { operation: 'issues.context', target: undefined, read: true };
-
 const Sweep = z.strictObject({
   updatedAfter: z.iso.datetime().nullable(),
   newest: z.iso.datetime().nullable(),
@@ -170,22 +62,6 @@ type Sweep = z.output<typeof Sweep>;
 type Position = z.output<typeof Position>;
 
 const start: Position = { updatedAfter: null, newest: null, after: null };
-
-const Issue = z.object({
-  id: z.string().min(1).max(100),
-  identifier: z.string().min(1).max(100).optional(),
-  title: z.string().max(4096),
-  description: z.string().max(1_048_576).nullable(),
-  url: z.url().max(2048),
-  updatedAt: z.iso.datetime(),
-  state: z.object({ type: z.string().max(50) }),
-  priority: z.number().optional(),
-  creator: Person.nullable(),
-  assignee: z.object({ id: z.string().min(1).max(100), email: z.string().max(320) }).nullable(),
-  labels: z.object({ nodes: z.array(z.object({ name: z.string().max(200) })).max(50) }),
-});
-
-type Issue = z.output<typeof Issue>;
 
 const PageInfo = z.object({ hasNextPage: z.boolean(), endCursor: z.string().max(512).nullable() });
 
@@ -214,13 +90,6 @@ const Comment = z.object({
 
 type Comment = z.output<typeof Comment>;
 
-const Viewer = z.object({
-  id: z.string().min(1).max(100),
-  displayName: z.string().min(1).max(200).optional(),
-});
-
-type Viewer = z.output<typeof Viewer>;
-
 const Answer = z.object({
   viewer: Viewer,
   issues: z.object({ nodes: z.array(Issue).max(pageSize), pageInfo: PageInfo }),
@@ -228,73 +97,6 @@ const Answer = z.object({
 });
 
 const call: Call = { operation: 'issues.list', target: undefined, read: true };
-
-const cardQuery = `query Card($filter: IssueFilter!) {
-  viewer { id displayName }
-  issues(filter: $filter, first: 1) {
-    nodes {${issueFields}
-    }
-  }
-}`;
-
-const CardAnswer = z.object({
-  viewer: Viewer,
-  issues: z.object({ nodes: z.array(Issue).max(1) }),
-});
-
-const cardCall: Call = { operation: 'issues.get', target: undefined, read: true };
-
-const issueLink = /^https:\/\/linear\.app\/[^/]+\/issue\/([A-Za-z0-9]{1,50}-[0-9]{1,9})(?:[/?#]|$)/;
-const issueKey = /^([A-Za-z0-9]{1,50})-([0-9]{1,9})$/;
-const issueUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/**
- * Builds the issue filter of a card as a person names it: its link on linear.app, its short key such as ENG-412, or its id.
- * @param reference The card's link, key or id.
- * @returns The filter, or undefined when the reference names no Linear issue.
- */
-function cardFilterOf(reference: string): Record<string, unknown> | undefined {
-  const trimmed = reference.trim();
-  const key = issueLink.exec(trimmed)?.[1] ?? trimmed;
-  const parts = issueKey.exec(key);
-  if (parts !== null)
-    return {
-      team: { key: { eq: (parts[1] ?? '').toUpperCase() } },
-      number: { eq: Number(parts[2]) },
-    };
-  return issueUuid.test(trimmed) ? { id: { eq: trimmed.toLowerCase() } } : undefined;
-}
-
-/**
- * Reads one issue as the feed reads it, with its context, by its link, short key or id, whatever the mount's team, label or assignee filters say.
- * @param context The key and the fetcher.
- * @param reference The card's link, key or id.
- * @param signal Cancels the calls.
- * @returns The feed item, undefined when Linear has no such issue, or the classified failure.
- */
-async function readCard(
-  context: LinearFeedContext,
-  reference: string,
-  signal: AbortSignal,
-): Promise<Result<FeedItem | undefined, ProviderError>> {
-  const filter = cardFilterOf(reference);
-  if (filter === undefined) return ok(undefined);
-  const data = await graphql(
-    {
-      ...cardCall,
-      fetch: context.fetch,
-      token: context.environment.LINEAR_API_KEY,
-      query: cardQuery,
-      variables: { filter },
-    },
-    signal,
-  );
-  if (!data.ok) return data;
-  const answer = CardAnswer.safeParse(data.value);
-  if (!answer.success) return err(badAnswer(cardCall, answer.error.issues));
-  const items = await itemsOf(context, answer.data.issues.nodes, answer.data.viewer, signal);
-  return items.ok ? ok(items.value[0]) : items;
-}
 
 /**
  * Builds the GraphQL comment filter: comments on issues of the configured teams and label, changed after a time; whoever is assigned, so a request to take an unassigned card is read too.
@@ -310,50 +112,6 @@ function commentFilterOf(
     issue: filterOf({ ...options, assigned: undefined }, null),
     ...(updatedAfter === null ? {} : { updatedAt: { gt: updatedAfter } }),
   };
-}
-
-/** The words that make a mention of Edgar's account a request for work rather than a question. */
-const workWords: readonly string[] = [
-  'take',
-  'pick up',
-  'fix',
-  'implement',
-  'handle',
-  'work on',
-  'build',
-  'change',
-  'update',
-  'review',
-  'address',
-  'resolve',
-  'refactor',
-];
-
-/**
- * Escapes text for a regular expression.
- * @param text The text.
- * @returns The escaped text.
- */
-function escaped(text: string): string {
-  return text.toLowerCase().replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-/**
- * Tells whether a comment mentions the API key's user, as an @handle or a link to its profile, and asks for work with one of the work words.
- * shortcut: a word list, not a classifier; widen the list when people ask in other words.
- * @param body The comment's text.
- * @param viewer The API key's user.
- * @returns True for a request for work.
- */
-function asksForWork(body: string, viewer: Viewer): boolean {
-  if (viewer.displayName === undefined) return false;
-  const lowered = body.toLowerCase();
-  const handle = escaped(viewer.displayName);
-  const mention = new RegExp(`(^|[^\\w@])@${handle}(?![\\w-])|/profiles/${handle}(?![\\w-])`);
-  return (
-    mention.test(lowered) &&
-    workWords.some((word) => new RegExp(`\\b${escaped(word)}\\b`).test(lowered))
-  );
 }
 
 /**
@@ -427,173 +185,6 @@ function advance(
       ? at.updatedAfter
       : new Date(Date.parse(newest) - overlapMilliseconds).toISOString();
   return { next: { updatedAfter, newest: null, after: null }, complete: true };
-}
-
-/**
- * Picks the newest of some dated entries.
- * @param entries The entries.
- * @returns The newest, or undefined when there are none.
- */
-function newest<T extends { readonly createdAt: string }>(entries: readonly T[]): T | undefined {
-  return entries.reduce<T | undefined>(
-    (found, entry) => (found === undefined || entry.createdAt > found.createdAt ? entry : found),
-    undefined,
-  );
-}
-
-/**
- * Names who last handed an issue to the API key's user: whoever assigned it, or, when that user took it itself on a mention, the author of the newest comment that asked it for work.
- * shortcut: reads the newest 50 history entries and the 50 comments the context holds, page further back when a card's hand-over is older.
- * @param read The issue's context.
- * @param viewer The API key's user.
- * @returns The person, or undefined when nobody handed it over.
- */
-function handedBy(read: IssueContext, viewer: Viewer): Person | undefined {
-  const handover = newest(read.history.nodes.filter((entry) => entry.toAssignee?.id === viewer.id));
-  if (handover === undefined) return undefined;
-  if (handover.actor !== null && handover.actor.id !== viewer.id) return handover.actor;
-  const asks = read.comments.nodes.filter(
-    (comment) =>
-      comment.user !== null && comment.user.id !== viewer.id && asksForWork(comment.body, viewer),
-  );
-  return newest(asks)?.user ?? undefined;
-}
-
-/**
- * Names whose request an issue is: whoever handed it to the API key's user, else its creator; on an issue that user created, whoever asked in chat, from the line Edgar ended it with; nobody otherwise. A person is named by name, or by address when Linear gives none.
- * @param issue The issue.
- * @param viewer The API key's user.
- * @param read The issue's context, if it was read.
- * @returns The item's requestedBy, or nothing.
- */
-function requested(
-  issue: Issue,
-  viewer: Viewer,
-  read: IssueContext | undefined,
-): Pick<FeedItem, 'requestedBy'> {
-  const creator = issue.creator?.id === viewer.id ? undefined : (issue.creator ?? undefined);
-  const person = (read === undefined ? undefined : handedBy(read, viewer)) ?? creator;
-  if (person !== undefined) {
-    const name = person.name?.trim() ?? '';
-    return { requestedBy: { name: name === '' ? person.email : name, email: person.email } };
-  }
-  const asker = issue.creator === null ? undefined : askedBy(issue.description ?? '');
-  return asker === undefined ? {} : { requestedBy: { name: asker, email: asker } };
-}
-
-/**
- * Maps one Linear issue to a feed item, with its text untrusted, its short key such as ENG-412, its priority when it is not normal, and its link rebuilt on linear.app, flagged when it is assigned to the API key's own user.
- * @param issue The issue.
- * @param viewer The id of the API key's user.
- * @returns The feed item.
- */
-function toItem(issue: Issue, viewer: string): FeedItem {
-  const priority = priorities.get(issue.priority ?? 0);
-  return {
-    ...(issue.assignee?.id === viewer ? { assignedToEdgar: true } : {}),
-    upstreamId: upstreamId.parse(issue.id),
-    ...(issue.identifier === undefined ? {} : { key: issue.identifier }),
-    version: issue.updatedAt,
-    author: { id: issue.creator?.id ?? 'unknown', email: issue.creator?.email },
-    title: untrusted(issue.title),
-    body: untrusted(issue.description ?? ''),
-    labels: issue.labels.nodes.map((label) => label.name),
-    url: new URL(new URL(issue.url).pathname, linearHost).href,
-    state: closedTypes.has(issue.state.type) ? 'closed' : 'open',
-    ...(priority === undefined ? {} : { priority }),
-  };
-}
-
-/**
- * Rebuilds a Linear link on linear.app, as every link the feeder hands on is.
- * @param url The link Linear gave.
- * @returns The link on linear.app.
- */
-function onLinear(url: string): string {
-  return new URL(new URL(url).pathname, linearHost).href;
-}
-
-/**
- * Reads the comments, attachments and linked issues of the open issues of a page, ten issues a call. An answer too big or malformed to read leaves those issues without context rather than stopping the feed; any other failure fails the page.
- * @param context The key and the fetcher.
- * @param issues The page's issues.
- * @param signal Cancels the calls.
- * @returns Each read issue's context by id, or the classified failure.
- */
-async function contextsOf(
-  context: LinearFeedContext,
-  issues: readonly Issue[],
-  signal: AbortSignal,
-): Promise<Result<ReadonlyMap<string, IssueContext>, ProviderError>> {
-  const open = issues
-    .filter((issue) => !closedTypes.has(issue.state.type))
-    .map((issue) => issue.id);
-  const found = new Map<string, IssueContext>();
-  for (let start = 0; start < open.length; start += contextChunk) {
-    const ids = open.slice(start, start + contextChunk);
-    const data = await graphql(
-      {
-        ...contextCall,
-        fetch: context.fetch,
-        token: context.environment.LINEAR_API_KEY,
-        query: contextQuery,
-        variables: { ids, first: ids.length },
-      },
-      signal,
-    );
-    if (!data.ok && data.error.code !== 'error_linear_bad_answer') return data;
-    const parsed = ContextAnswer.safeParse(data.ok ? data.value : undefined);
-    for (const node of parsed.success ? parsed.data.issues.nodes : []) found.set(node.id, node);
-  }
-  return ok(found);
-}
-
-/**
- * Turns an issue's read context into its feed item's comments and links: the newest comments, its attachments' links as they are, and its linked issues' links on linear.app.
- * @param issue The issue.
- * @param read The issue's context, if it was read.
- * @returns The feed item's comments and links.
- */
-function contextOf(
-  issue: Issue,
-  read: IssueContext | undefined,
-): Pick<FeedItem, 'comments' | 'links'> {
-  if (read === undefined) return {};
-  const links = [
-    ...read.attachments.nodes.map((attachment) => attachment.url),
-    ...read.relations.nodes.map((relation) => onLinear(relation.relatedIssue.url)),
-    ...read.inverseRelations.nodes.map((relation) => onLinear(relation.issue.url)),
-  ];
-  const comments = read.comments.nodes.map((comment) => comment.body);
-  return cardContext(issue.description ?? '', comments, links);
-}
-
-/**
- * Maps a page's kept issues to feed items, each open one with its context.
- * @param context The key and the fetcher.
- * @param issues The kept issues.
- * @param viewer The API key's user.
- * @param signal Cancels the context calls.
- * @returns The feed items, or the classified failure of a context call.
- */
-async function itemsOf(
-  context: LinearFeedContext,
-  issues: readonly Issue[],
-  viewer: Viewer,
-  signal: AbortSignal,
-): Promise<Result<readonly FeedItem[], ProviderError>> {
-  const contexts = await contextsOf(context, issues, signal);
-  if (!contexts.ok) return contexts;
-  return ok(
-    issues.map((issue) => {
-      const read = contexts.value.get(issue.id);
-      return {
-        ...toItem(issue, viewer.id),
-        ...requested(issue, viewer, read),
-        ...contextOf(issue, read),
-      };
-    }),
-  );
 }
 
 /**
