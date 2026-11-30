@@ -58,7 +58,7 @@ const Change = ({ choice }: { choice: AddChoice }) => {
     return <Note text="edgar.config.ts already has it. Restart edgard to mount it." />;
   }
   return (
-    <figure className="m-0 overflow-hidden rounded-[10px] bg-panel font-mono text-meta inset-ring inset-ring-line">
+    <figure className="m-0 overflow-hidden rounded-[10px] border border-line bg-panel font-mono text-meta">
       <figcaption className="flex h-8 items-center justify-between px-2.5 text-ink">
         edgar.config.ts
         <span>

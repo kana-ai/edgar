@@ -110,7 +110,7 @@ export const Playground: Story = {
     await expect(within(diff()).getByText(/requireRole\('admin'\)/)).toBeVisible();
     const code = within(diff()).getByLabelText('Code');
     const row = within(diff()).getByText(/requireRole\('admin'\)/).parentElement;
-    await expect(row?.getBoundingClientRect().width).toBe(code.getBoundingClientRect().width);
+    await expect(row?.getBoundingClientRect().right).toBe(code.getBoundingClientRect().right);
     await expect(canvas.getByRole('button', { name: /src\/audit\/routes\.ts/ })).toHaveAttribute(
       'aria-current',
       'true',
