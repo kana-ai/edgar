@@ -21,8 +21,8 @@ const threads: ThreadListProps['threads'] = {
     value: {
       ...CHAT_THREADS,
       days: [
-        { label: 'Today', rows: rows('T', 20) },
-        { label: 'Yesterday', rows: rows('Y', 10) },
+        { label: 'Today', rows: rows('T', 10) },
+        { label: 'Yesterday', rows: rows('Y', 20) },
       ],
     },
   },
@@ -42,8 +42,8 @@ describe('ThreadList', () => {
         onRetry={noop}
       />,
     );
-    expect(screen.getAllByRole('listitem')).toHaveLength(20);
-    expect(screen.getByText('1–20 of 30 threads')).toBeInTheDocument();
+    expect(screen.getAllByRole('listitem')).toHaveLength(10);
+    expect(screen.getByText('1–10 of 30 threads')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     expect(screen.getAllByRole('listitem')).toHaveLength(10);
     expect(screen.queryByRole('list', { name: 'Today' })).toBeNull();

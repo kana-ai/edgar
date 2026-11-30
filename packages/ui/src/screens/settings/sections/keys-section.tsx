@@ -69,7 +69,7 @@ const KeyRow = ({
     <>
       <Row
         lead={
-          <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-panel text-ink inset-ring-[0.5px] inset-ring-rule">
+          <span className="inline-flex h-7 w-5 shrink-0 items-center justify-center text-ink">
             <Icon icon={BRAND[modelKey.provider]} size={16} />
           </span>
         }
@@ -109,7 +109,7 @@ const KeyRow = ({
         ) : null}
       </Row>
       {modelKey.state === 'broken' ? (
-        <Notice tone="bad" className="-mt-1.5 ps-4 pe-3 pb-3 text-[12.5px] leading-[18px]">
+        <Notice tone="bad" className="-mt-1.5 pb-3 text-[12.5px] leading-[18px]">
           {`${PROVIDER_NAMES[modelKey.provider]} refused this key at its last check. Runs do not use it. Test it again, or remove it and add a fresh one.`}
         </Notice>
       ) : null}

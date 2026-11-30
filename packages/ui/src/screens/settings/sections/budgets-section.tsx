@@ -51,10 +51,13 @@ const Meter = ({ limit, warnAt }: { limit: Limit; warnAt: number }) => {
 
 const LimitRow = ({
   limit,
+  unit,
   warnAt,
   editing,
 }: {
   limit: Limit;
+  /** What the value counts, e.g. "USD a day". */
+  unit: string;
   warnAt: number;
   editing: Editing;
 }) => {
@@ -78,9 +81,10 @@ const LimitRow = ({
           <TextSetting
             label={`${limit.label}, US dollars`}
             prefix="$"
+            suffix={unit}
             value={dollarsShown(value)}
             invalid={reason !== undefined}
-            className="w-30"
+            className="w-44"
             onChange={(next) => {
               editing.onEdit(limit.key, dollarsWritten(next));
             }}
@@ -88,7 +92,7 @@ const LimitRow = ({
         )}
       </Row>
       {reason === undefined ? null : (
-        <Notice tone="bad" className="-mt-1.5 ps-4 pe-3 pb-3 text-[12.5px] leading-[18px]">
+        <Notice tone="bad" className="-mt-1.5 pb-3 text-[12.5px] leading-[18px]">
           {reason}
         </Notice>
       )}
@@ -132,10 +136,10 @@ export const BudgetsSection = ({ data, editing }: BudgetsSectionProps) => {
       )}
       <Section title="Limits">
         <div ref={daily} className="contents">
-          <LimitRow limit={data.daily} warnAt={warnAt} editing={editing} />
+          <LimitRow limit={data.daily} unit="USD a day" warnAt={warnAt} editing={editing} />
         </div>
-        <LimitRow limit={data.monthly} warnAt={warnAt} editing={editing} />
-        <LimitRow limit={data.perRun} warnAt={warnAt} editing={editing} />
+        <LimitRow limit={data.monthly} unit="USD a month" warnAt={warnAt} editing={editing} />
+        <LimitRow limit={data.perRun} unit="USD a run" warnAt={warnAt} editing={editing} />
       </Section>
       {data.parked.length === 0 ? null : (
         <Section title="Parked by the limit">

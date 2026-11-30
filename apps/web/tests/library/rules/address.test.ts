@@ -26,7 +26,7 @@ function readBack(href: string): RunsAddress {
 
 describe('runsHref', () => {
   test('keeps default and empty values out of the address', () => {
-    expect(runsHref({ tab: 'all', ticket: '', page: 1, size: 20 })).toBe('/runs');
+    expect(runsHref({ tab: 'all', ticket: '', page: 1, size: 10 })).toBe('/runs');
     expect(runsHref({ tab: 'failed', ticket: 'OCT-12', page: 3, size: 50 })).toBe(
       '/runs?tab=failed&ticket=OCT-12&page=3&size=50',
     );
@@ -42,7 +42,7 @@ describe('runsHref', () => {
       repository: 'acme/web',
       when: '7d',
       page: 4,
-      size: 100,
+      size: 20,
     } as const satisfies RunsAddress;
     expect(readBack(runsHref(address))).toEqual(address);
     expect(readBack(runsHref({ tab: 'all', ticket: '', startedBy: 'me', ...firstPage }))).toEqual({
@@ -50,7 +50,7 @@ describe('runsHref', () => {
       ticket: '',
       startedBy: 'me',
       page: 1,
-      size: 20,
+      size: 10,
     });
   });
 });
@@ -65,18 +65,18 @@ describe('runsAddressOf', () => {
         repository: 'no-slash',
         when: 'forever',
       }),
-    ).toEqual({ tab: 'all', ticket: '', page: 1, size: 20 });
+    ).toEqual({ tab: 'all', ticket: '', page: 1, size: 10 });
   });
 
-  test('reads a whole page number from 1 and an offered size, else the first page of 20', () => {
+  test('reads a whole page number from 1 and an offered size, else the first page of 10', () => {
     expect(runsAddressOf({ page: '3', size: '50' })).toMatchObject({ page: 3, size: 50 });
     for (const [page, size] of [
-      ['0', '25'],
+      ['0', '100'],
       ['-2', 'all'],
       ['1.5', '1000'],
       ['two', undefined],
     ] as const) {
-      expect(runsAddressOf({ page, size })).toMatchObject({ page: 1, size: 20 });
+      expect(runsAddressOf({ page, size })).toMatchObject({ page: 1, size: 10 });
     }
   });
 });
@@ -90,9 +90,9 @@ describe('withFilter', () => {
 });
 
 describe('usagePagingOf and usageHref', () => {
-  test('starts on the first page of twenty and keeps the defaults out of the address', () => {
-    expect([usagePagingOf({}), usageHref({ page: 1, size: 20 })]).toEqual([
-      { page: 1, size: 20 },
+  test('starts on the first page of ten and keeps the defaults out of the address', () => {
+    expect([usagePagingOf({}), usageHref({ page: 1, size: 10 })]).toEqual([
+      { page: 1, size: 10 },
       '/usage',
     ]);
   });
@@ -102,7 +102,7 @@ describe('usagePagingOf and usageHref', () => {
       usagePagingOf({ page: '3', size: '50' }),
       usagePagingOf({ page: '0', size: '40' }),
       usageHref({ page: 3, size: 50 }),
-    ]).toEqual([{ page: 3, size: 50 }, { page: 1, size: 20 }, '/usage?page=3&size=50']);
+    ]).toEqual([{ page: 3, size: 50 }, { page: 1, size: 10 }, '/usage?page=3&size=50']);
   });
 });
 

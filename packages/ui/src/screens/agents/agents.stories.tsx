@@ -262,14 +262,14 @@ export const ManyAgents: Story = {
   render: many.render,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByText('1–20 of 64 agents')).toBeVisible();
+    await expect(canvas.getByText('1–10 of 64 agents')).toBeVisible();
     await expect(groupOf(canvasElement, /^Temporary 60/)).toBeVisible();
-    await expect(canvas.getByRole('button', { name: /^Checker 16\b/ })).toBeVisible();
-    await expect(canvas.queryByRole('button', { name: /^Checker 17\b/ })).toBeNull();
+    await expect(canvas.getByRole('button', { name: /^Checker 6\b/ })).toBeVisible();
+    await expect(canvas.queryByRole('button', { name: /^Checker 7\b/ })).toBeNull();
     await userEvent.click(canvas.getByRole('button', { name: 'Next page' }));
-    await expect(canvas.getByText('21–40 of 64 agents')).toBeVisible();
+    await expect(canvas.getByText('11–20 of 64 agents')).toBeVisible();
     await expect(canvas.queryByRole('button', { name: /^Triage/ })).toBeNull();
-    await expect(canvas.getByRole('button', { name: /^Checker 36\b/ })).toBeVisible();
+    await expect(canvas.getByRole('button', { name: /^Checker 16\b/ })).toBeVisible();
   },
 };
 

@@ -43,7 +43,7 @@ const SearchSelect = ({ label, value, options, onValueChange, placeholder }: Pic
       <Combobox.Input
         aria-label={label}
         placeholder={placeholder}
-        className="h-8 w-full min-w-0 rounded-lg bg-panel ps-8 pe-2.5 font-sans text-body text-ink outline-none inset-ring-[0.5px] inset-ring-faint placeholder:text-faint focus:inset-ring-1 focus:inset-ring-focus focus:ring-3 focus:ring-focus/18"
+        className="h-8 w-full min-w-0 rounded-lg bg-panel ps-8 pe-2.5 font-sans text-body text-ink outline-none inset-ring-[0.5px] inset-ring-faint placeholder:text-muted focus:inset-ring-1 focus:inset-ring-focus focus:ring-3 focus:ring-focus/18"
       />
     </div>
     <Combobox.Portal>
