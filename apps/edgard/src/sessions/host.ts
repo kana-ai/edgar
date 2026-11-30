@@ -32,6 +32,7 @@ import {
   type UnitProperty,
   toolchainFolder,
   readCommand,
+  stopped,
 } from '@edgar/runtime';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -57,7 +58,8 @@ export interface HostEffects {
   readonly run: RunCommand;
   readonly capture: (
     argv: readonly string[],
-    input?: string,
+    input: string | undefined,
+    signal: AbortSignal,
   ) => Promise<{ readonly code: number; readonly output: string }>;
   readonly read: (
     argv: readonly string[],
@@ -284,14 +286,16 @@ async function runCommand(argv: readonly string[]): Promise<number> {
 const capturedBytes = 64 * 1024;
 
 /**
- * Runs one host command, such as a check's unit, and keeps the end of its stdout and stderr together, in the order they arrive.
+ * Runs one host command, such as a check's unit, and keeps the end of its stdout and stderr together, in the order they arrive; once the signal aborts, the command is killed and its output is read no further, since what it started may still hold its pipes.
  * @param argv The command.
- * @param input What it reads on stdin, nothing when not given.
+ * @param input What it reads on stdin, nothing when undefined.
+ * @param signal Kills the command.
  * @returns Its exit code, 127 when it could not start, and the last 64 KiB of its output.
  */
 async function captureCommand(
   argv: readonly string[],
-  input?: string,
+  input: string | undefined,
+  signal: AbortSignal,
 ): Promise<{ readonly code: number; readonly output: string }> {
   const ran = await fromPromise(
     async () => {
@@ -300,11 +304,18 @@ async function captureCommand(
         stdin: input === undefined ? 'ignore' : new Blob([input]),
         stdout: 'pipe',
         stderr: 'pipe',
+        signal,
+        killSignal: 'SIGKILL',
       });
+      const stop = stopped(signal);
       let kept = Buffer.alloc(0);
       const keep = async (stream: ReadableStream<Uint8Array>): Promise<void> => {
-        for await (const chunk of stream) {
-          kept = Buffer.concat([kept, chunk]);
+        const reader = stream.getReader();
+        for (;;) {
+          const next = await Promise.race([reader.read(), stop]);
+          if (next === 'stopped') return reader.cancel();
+          if (next.done) return;
+          kept = Buffer.concat([kept, next.value]);
           if (kept.length > capturedBytes) kept = kept.subarray(kept.length - capturedBytes);
         }
       };

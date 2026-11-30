@@ -280,6 +280,7 @@ export function stackEnvironments(
   const shooting = [...stacks.values()].some((stack) => stack.screenshots.length > 0);
   const screenshots = screenshotEvidence(stacks, {
     effects: context.effects,
+    callMilliseconds: context.callMilliseconds,
     held: (run) => heldLease(context.database, run),
     read: readCapture,
   });

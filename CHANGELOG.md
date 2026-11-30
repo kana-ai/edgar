@@ -88,6 +88,7 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 ### Changed
 
 - The server now names each stage of a run's timeline as its workflow declares it, such as Plan or Review for `card.to-pr`, and Evidence, Investigate and File for `window.investigate`. Before, only `card.to-pr` stages had names, and the web app kept them; every other workflow's stages read "Stage 1", "Stage 2". The web app now shows the name the server sends, so an older server still shows stages by their number. See [workflows](docs/concepts/workflows.md).
+- A dev stack whose `up`, `health` or `down` hangs no longer holds its run forever. EDGAR now kills a stack helper call still running after 10 minutes, and the run's verify fails with `error_stack_helper_timed_out`, which names the verb, the slot and the project.
 - A question a run waits on now gets its answer buttons in Slack. EDGAR repeats the question in its thread with one button per answer and the recommended one marked, and a button answers that question. Before, nothing posted the buttons, so a person could answer only on the card or in the web app. See [Slack](docs/guides/slack.md#what-it-does).
 
 ## [0.1.0] - 2026-11-29

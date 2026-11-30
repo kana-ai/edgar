@@ -478,7 +478,10 @@ export function rowOf(item: RunListItem, now: Date, zone: string): RunRow {
     started: whenOf(item.createdAt, now, zone),
     ticket: ticketOf(item),
     title: item.title,
-    stage: stageWords(item.stage),
+    stage:
+      item.stoppedAt === undefined
+        ? stageWords(item.stage)
+        : `Stopped at ${capitalOf(item.stoppedAt)}`,
     status: statusOf(item),
     startedBy: starterOf(item.who),
     tookSeconds: started ? item.elapsedSeconds : undefined,

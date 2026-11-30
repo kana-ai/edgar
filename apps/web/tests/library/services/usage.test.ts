@@ -376,6 +376,44 @@ describe('dayRunsOf', () => {
         .map((path) => new URL(path, 'http://edgard.test').searchParams.get('limit')),
     ).toEqual(['100', '50']);
   });
+
+  test('is refused when the run list leaves out a run of the day', async () => {
+    const { client } = routedClient((path) =>
+      path.startsWith('/v1/runs?')
+        ? accepted(runPage([]))
+        : accepted(page([row(run.runId, 840)], 1, 840)),
+    );
+    expect(await dayRunsOf(client, '2026-11-25', 'UTC')).toMatchObject({
+      ok: false,
+      error: { code: 'unavailable' },
+    });
+  });
+
+  test('reads the runs of a busy day 100 at a time', async () => {
+    const keys = Array.from(
+      { length: 150 },
+      (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+    );
+    const { client, asked } = routedClient((path) => {
+      if (!path.startsWith('/v1/runs?'))
+        return accepted(
+          page(
+            keys.map((key) => row(key, 10)),
+            150,
+            1500,
+          ),
+        );
+      const ids = new URL(path, 'http://edgard.test').searchParams.get('ids')?.split(',') ?? [];
+      return accepted(runPage(ids.map((id) => listItem({ runId: id }))));
+    });
+    const day = await dayRunsOf(client, '2026-11-25', 'UTC');
+    expect(day.ok ? day.value : []).toHaveLength(150);
+    expect(
+      asked
+        .filter((path) => path.startsWith('/v1/runs?'))
+        .map((path) => new URL(path, 'http://edgard.test').searchParams.get('limit')),
+    ).toEqual(['100', '50']);
+  });
 });
 
 describe('csvOf', () => {

@@ -97,6 +97,19 @@ describe('summaryOf', () => {
     ]);
   });
 
+  test('a run that stopped names the stage holding the step it stopped at, not the last stage', () => {
+    const declined = detail({
+      state: 'cancelled',
+      failureCode: 'error_flow_declined',
+      stoppedAt: 'read the ticket',
+    });
+    expect([
+      summaryOf(declined, timeline('done'), now, 'UTC').status.stage,
+      summaryOf({ ...declined, stoppedAt: 'unknown step' }, timeline('done'), now, 'UTC').status
+        .stage,
+    ]).toEqual(['Plan', 'Review']);
+  });
+
   test('a run no member started says where it came from, never its trigger key', () => {
     const retried = summaryOf(detail({ who: 'retry:run-1:17' }), timeline(), now, 'UTC');
     expect(retried.startedBy).toBe('Retry');
