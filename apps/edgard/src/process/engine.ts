@@ -599,7 +599,8 @@ async function sessionsOf(
   const { workspace, environment, database } = input;
   const logger = context.logger;
   const { mounts, environments } = prepared;
-  const sessions = { workspace, environment, database, mounts, logger, environments };
+  const logs = prepared.sources.logs;
+  const sessions = { workspace, environment, database, mounts, logger, environments, logs };
   return startSessions(context.sessions, sessions);
 }
 
