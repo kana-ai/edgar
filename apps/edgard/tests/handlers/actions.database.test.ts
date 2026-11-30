@@ -4,6 +4,7 @@ import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
 import {
   createRunsCancel,
+  createRunsDelete,
   createRunsRetry,
   createRunsReturn,
   createWritesResend,
@@ -21,17 +22,27 @@ const dependencies = { database, release: 'test-release' };
 const cancel = createRunsCancel(dependencies);
 const retry = createRunsRetry(dependencies);
 const sendBack = createRunsReturn(dependencies);
+const remove = createRunsDelete(dependencies);
 const alpha = await seedProject(database, 'alpha');
 const beta = await seedProject(database, 'beta');
 const operator = await contextOf('operator@example.com', {
   default_role: 'none',
   grants: [{ email: 'operator@example.com', role: 'operator', project: 'alpha' }],
 });
+const admin = await contextOf('admin@example.com', {
+  default_role: 'none',
+  grants: [{ email: 'admin@example.com', role: 'admin', project: 'alpha' }],
+});
 const viewer = await contextOf('viewer@example.com', {
   default_role: 'none',
   grants: [{ email: 'viewer@example.com', role: 'viewer', project: 'alpha' }],
 });
 const finished = { started_at: new Date(), finished_at: new Date() };
+const failedRun = {
+  status: 'failed',
+  failure: jsonb({ code: 'error_test' }),
+  ...finished,
+} as const;
 await database
   .insertInto('members')
   .values({
@@ -100,6 +111,57 @@ describe('runsCancel', () => {
       'pending',
       'pending',
     ]);
+  });
+});
+
+describe('runsDelete', () => {
+  test('deletes a finished run with its steps, leaving the other runs', async () => {
+    const run = await seedRun(database, alpha, failedRun);
+    await seedStep(database, run, {
+      name: 'plan',
+      seq: 0,
+      stage: 0,
+      status: 'failed',
+      ...finished,
+    });
+    const kept = await seedRun(database, alpha, failedRun);
+    const input = routes.runsDelete.input.parse({ runId: run, expectedVersion: 0 });
+    expect(await remove(input, admin)).toEqual({ ok: true, value: { runId: run } });
+    const left = await database
+      .selectFrom('runs')
+      .select('id')
+      .where('id', 'in', [run, kept])
+      .execute();
+    const steps = await database
+      .selectFrom('steps')
+      .select('id')
+      .where('run_id', '=', run)
+      .execute();
+    expect([left.map((row) => row.id), steps.length]).toEqual([[kept], 0]);
+  });
+
+  test('refuses a run still going, a stale version, an operator and a hidden run, keeping each run', async () => {
+    const going = await seedRun(database, alpha);
+    const done = await seedRun(database, alpha, { status: 'cancelled', ...finished });
+    const hidden = await seedRun(database, beta, failedRun);
+    const refused = [
+      await remove(routes.runsDelete.input.parse({ runId: going, expectedVersion: 0 }), admin),
+      await remove(routes.runsDelete.input.parse({ runId: done, expectedVersion: 2 }), admin),
+      await remove(routes.runsDelete.input.parse({ runId: done, expectedVersion: 0 }), operator),
+      await remove(routes.runsDelete.input.parse({ runId: hidden, expectedVersion: 0 }), admin),
+    ];
+    expect(refused.map((result) => (result.ok ? 'ok' : result.error.code))).toEqual([
+      'error_run_not_finished',
+      'error_run_stale',
+      'error_access_denied',
+      'error_run_not_found',
+    ]);
+    const left = await database
+      .selectFrom('runs')
+      .select('id')
+      .where('id', 'in', [going, done, hidden])
+      .execute();
+    expect(left).toHaveLength(3);
   });
 });
 
