@@ -46,7 +46,10 @@ describe('stageLabel', () => {
   });
 
   test('names card.to-pr stages and gives an unknown workflow none', () => {
-    expect([stageLabel('card.to-pr', 0), stageLabel('card.to-pr', 8)]).toEqual(['Triage', 'Merge and deploy']);
+    expect([stageLabel('card.to-pr', 0), stageLabel('card.to-pr', 8)]).toEqual([
+      'Triage',
+      'Merge and deploy',
+    ]);
     expect(stageLabel('edgar.demo', 0)).toBeUndefined();
   });
 
