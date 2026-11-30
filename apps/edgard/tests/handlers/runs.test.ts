@@ -1,16 +1,8 @@
 import { routes } from '@edgar/contracts';
 import { microUsd } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
-import {
-  cents,
-  currentStep,
-  failureText,
-  listItem,
-  outcomeOf,
-  pullUrlOf,
-  runDetail,
-  secondsBetween,
-} from '../../src/handlers/runs';
+import { cents, currentStep, failureText, secondsBetween } from '../../src/handlers/format';
+import { listItem, outcomeOf, pullUrlOf, runDetail } from '../../src/handlers/view';
 import { runRecord } from './seed';
 
 const now = new Date('2026-01-01T10:05:10Z');

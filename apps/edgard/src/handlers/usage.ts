@@ -6,7 +6,7 @@ import { spendState, type SpendCaps, type WindowSpend } from '@edgar/engine';
 import type { Handler, ParsedOf } from '../http/pipeline';
 import { definitionsOf } from './agents';
 import { visibleProjects, type Visible } from './projects';
-import { cents } from './runs';
+import { cents } from './format';
 
 /** What the usage handler needs: the database and the `[limits]` money caps of the UTC day and month. */
 export interface UsageDependencies {

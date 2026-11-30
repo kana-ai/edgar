@@ -31,7 +31,8 @@ import type { Handler, ParsedOf } from '../http/pipeline';
 import { decodeCursor, encodeCursor, type Position } from './cursor';
 import { runFacts, threadHistory, workspaceFacts } from './facts';
 import { liveProjects, visibleProjects, type Visible } from './projects';
-import { cents, chatTriggerPrefix, failureText, findRun, originKey, startOf } from './runs';
+import { cents, chatTriggerPrefix, failureText, originKey, startOf } from './format';
+import { findRun } from './record';
 
 /**
  * The answer workflow's name, as the comment intake starts it.

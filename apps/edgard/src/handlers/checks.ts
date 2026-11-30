@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { errors } from '../error';
 import type { Handler } from '../http/pipeline';
 import { shown } from './folder';
-import { findRun } from './runs';
+import { findRun } from './record';
 
 /** One check's result as the verify step stores it. */
 const StoredCheck = z.strictObject({

@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { Handler } from '../http/pipeline';
 import { decodeSequenced, encodeSequenced, type Sequenced } from './cursor';
 import { readRunFile, shown, type RunFiles } from './folder';
-import { findRun } from './runs';
+import { findRun } from './record';
 
 type Turn = OutputOf<'runsTranscript'>['turns'][number];
 

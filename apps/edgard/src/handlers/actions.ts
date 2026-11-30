@@ -14,7 +14,8 @@ import { cancelRun, createRun, resendOwed, returnRun } from '@edgar/engine';
 import { sql } from 'kysely';
 import { errors } from '../error';
 import type { Handler, HandlerContext } from '../http/pipeline';
-import { chatTriggerPrefix, findRun, type RunRecord } from './runs';
+import { chatTriggerPrefix } from './format';
+import { findRun, type RunRecord } from './record';
 
 /** What the action handlers need: the database, and the release their journal events name. */
 export interface ActionDependencies {
