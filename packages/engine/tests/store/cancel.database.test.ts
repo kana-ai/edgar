@@ -4,7 +4,16 @@ import { transaction } from '@edgar/database';
 import { race } from '@edgar/database/harness';
 import { cancelRun } from '../../src/store/cancel';
 import { commit } from '../../src/store/guard';
-import { release, runningRun, seedProject, seedRun, seedStep } from '../seed';
+import {
+  endedNotice,
+  release,
+  runningRun,
+  seedCardThread,
+  seedProject,
+  seedRun,
+  seedStep,
+  toldOf,
+} from '../seed';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 
 const fresh: { current?: FreshDatabase } = {};
@@ -142,5 +151,22 @@ describe('cancelRun', () => {
       .executeTakeFirstOrThrow();
     expect(cancelled).toEqual(ok({ state: 'cancelled' }));
     expect(row.status).toBe('cancelled');
+  });
+
+  test("tells a waiting run's thread once that it was cancelled, and owes its card nothing", async () => {
+    const fence = await runningRun(database());
+    await seedCardThread(database(), fence.runId);
+    await database()
+      .updateTable('runs')
+      .set({ status: 'waiting', waiting_on: 'person', wait_signal: 'approve' })
+      .where('id', '=', fence.runId)
+      .execute();
+    const by = { kind: 'member', id: member } as const;
+    await transaction(database(), (open) => cancelRun(open, fence.runId, by, release));
+    await transaction(database(), (open) => cancelRun(open, fence.runId, by, release));
+    expect(await toldOf(database(), fence.runId)).toEqual({
+      comments: [],
+      notices: [endedNotice(fence.runId, 'cancelled')],
+    });
   });
 });

@@ -16,7 +16,7 @@ import {
 import { enqueueNotice } from '../../src/delivery/notify';
 import { reap } from '../../src/scheduler/reaper';
 import { executeStep, insertStep } from '../../src/steps/execute';
-import type { Execution, StepRow } from '../../src/steps/settle';
+import { cancelHeld, type Execution, type StepRow } from '../../src/steps/settle';
 import { newLeaseToken, type Fence } from '../../src/store/leases';
 import { sendSignal } from '../../src/store/signals';
 import {
@@ -342,6 +342,34 @@ describe('executeStep', () => {
     });
     expect(step.status).toBe('cancelled');
     expect((await journal(fence)).at(-1)).toBe('run_cancelled');
+  });
+
+  test("tells the run's thread once that it was cancelled, by a step's cancel or a member's", async () => {
+    const declined = await runningRun(database());
+    const stopped = await runningRun(database());
+    await seedCardThread(database(), declined.runId);
+    await seedCardThread(database(), stopped.runId);
+    const reason = {
+      code: 'error_flow_declined',
+      kind: 'rejected',
+      message: 'No.',
+      fix: 'None.',
+    } as const;
+    const decline = defineLocalStep({
+      name: 'decline',
+      stage: 0,
+      kind: 'local',
+      input: z.string(),
+      output: z.string(),
+      run: async () => ok(new Cancel(reason)),
+    });
+    await executeStep(execution(declined), decline, await stepOf(declined, decline));
+    await transaction(database(), (open) => cancelHeld(open, execution(stopped)));
+    for (const fence of [declined, stopped])
+      expect(await toldOf(database(), fence.runId)).toEqual({
+        comments: [],
+        notices: [endedNotice(fence.runId, 'cancelled')],
+      });
   });
 
   test('releases the lease and sets wake_at when a wait starts', async () => {
