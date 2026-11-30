@@ -76,6 +76,7 @@ describe('bannerOf', () => {
   const run = (state: 'running' | 'waiting' | 'succeeded') => ({
     runId,
     ticket: 'WEB-7',
+    source: 'linear',
     title: 'Fix the login page',
     state,
     project: 'web',
