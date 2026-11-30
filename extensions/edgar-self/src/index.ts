@@ -18,6 +18,7 @@ export const edgarSelf = defineExtension({
   feeder: ({ mountId, options, failures, log }) =>
     incidentFeeder(failures, {
       source: mountId,
+      name: 'EDGAR',
       minSeverity: 'error',
       dailyCap: options.dailyCap,
       windowMinutes,

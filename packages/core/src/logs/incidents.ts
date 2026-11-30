@@ -23,7 +23,7 @@ import {
   type LogSource,
   type Severity,
 } from './entry';
-import { fingerprint, template } from './fingerprint';
+import { fingerprint, headline } from './fingerprint';
 
 /** The start of the author id of every item an incident feeder makes; trust reads it to tell an incident from an item a person wrote. */
 export const incidentAuthor = 'logs:';
@@ -34,9 +34,10 @@ export const alertAuthor = 'dependabot:';
 /** The start of the author id of every finding a scanner feeder makes, such as `finding:aikido`; trust reads it like an incident's. */
 export const findingAuthor = 'finding:';
 
-/** How an incident feeder turns log lines into work: its source name, the severity floor, the daily cap, the quiet window, where its items link to, and whether a quiet incident gets a closed version. */
+/** How an incident feeder turns log lines into work: its source mount, the name people know the source by, such as Cloud Logging, the severity floor, the daily cap, the quiet window, where its items link to, and whether a quiet incident gets a closed version. */
 export interface IncidentOptions {
   readonly source: string;
+  readonly name: string;
   readonly minSeverity: Severity;
   readonly dailyCap: number;
   readonly windowMinutes: number;
@@ -178,6 +179,18 @@ function place(tally: Tally, entry: LogEntry, options: IncidentOptions): void {
 }
 
 /**
+ * Titles an incident for people, as `Cloud Logging · nightly_sync: Container exited with code 1`, never with its fingerprint, an id or a placeholder.
+ * @param text The incident's first log line.
+ * @param service The service that wrote it.
+ * @param name The name people know the source by.
+ * @returns The title.
+ */
+function titleOf(text: string, service: string, name: string): string {
+  const { subject, what } = headline(text);
+  return `${name} · ${subject ?? service}: ${what === '' ? 'an error was logged' : what}`;
+}
+
+/**
  * Builds the feed item of one incident: its kind and opening time as id, its kind as fingerprint, its last sighting as version and as when it was seen, the environment and build commit of its newest line when that line names them, and every log text untrusted and fenced.
  * @param touched The incident.
  * @param gaps What the sweep skipped, named in the body.
@@ -193,6 +206,7 @@ function itemOf(touched: Touched, gaps: readonly Gap[], options: IncidentOptions
   const lines = [
     `Log incident from ${options.source}, service ${service}, severity ${touched.top}.`,
     `Seen ${count} times from ${iso(opened)} to ${iso(last)}.`,
+    ...(options.link === undefined ? [] : [`[Open in ${options.name}](${options.link})`]),
     ...gaps.slice(0, 5).map((gap) => `Some lines were not read: ${gap.where} (${gap.reason}).`),
     'Sample lines:',
     ...touched.samples.map((sample) =>
@@ -203,7 +217,7 @@ function itemOf(touched: Touched, gaps: readonly Gap[], options: IncidentOptions
     upstreamId: upstreamId.parse(touched.key),
     version: iso(last),
     author: { id: `${incidentAuthor}${options.source}`, email: undefined },
-    title: untrusted(`${service}: ${template(first?.text ?? '')}`),
+    title: untrusted(titleOf(first?.text ?? '', service, options.name)),
     body: untrusted(lines.join('\n')),
     labels: ['incident', touched.top],
     url: options.link ?? '',
@@ -235,7 +249,7 @@ function resolveQuiet(tally: Tally, complete: boolean, options: IncidentOptions)
       upstreamId: upstreamId.parse(`${kind}-${window.opened}`),
       version: iso(window.last + quiet),
       author: { id: `${incidentAuthor}${options.source}`, email: undefined },
-      title: untrusted(`Resolved ${options.source} incident ${kind}`),
+      title: untrusted(`${options.name} · incident resolved`),
       body: untrusted(
         `No new occurrence for ${options.windowMinutes} minutes after ${iso(window.last)}. Seen ${window.count} times from ${iso(window.opened)}.`,
       ),
