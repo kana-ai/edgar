@@ -96,6 +96,12 @@ export const errors = {
     description: 'The session launcher #{path} cannot be run: #{reason}',
     fix: 'Install it as the self-hosting guide shows: sudo install -m 755 -o root -g root packages/runtime/host/edgar-session-run #{path}.',
   },
+  error_slack_replies_off: {
+    kind: 'invalid',
+    description:
+      'Slack replies are off: SLACK_APP_TOKEN is not set, so Edgar cannot hear answers in Slack.',
+    fix: 'Create an app-level token with connections:write and set SLACK_APP_TOKEN to it (it starts with xapp-).',
+  },
   error_model_price_missing: {
     kind: 'invalid',
     description:

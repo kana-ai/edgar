@@ -26,5 +26,6 @@ export const terminal: Output = {
  * @returns Nothing.
  */
 export function printProblems(problems: Problems, output: Output): void {
-  for (const problem of problems) output.fail(`${problem.message}\nfix: ${problem.fix}`);
+  for (const problem of problems)
+    output.fail(`${problem.message}\nfix: ${problem.fix}\ncode: ${problem.code}`);
 }
