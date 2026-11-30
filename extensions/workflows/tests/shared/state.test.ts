@@ -1,4 +1,6 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, expectTypeOf, test } from 'bun:test';
+import type { RunItem } from '@edgar/engine';
+import type { z } from 'zod';
 import { HoldAnswer, ParkAnswer, RetryAnswer, RunInput, Slotted } from '../../src/shared/state';
 
 describe('person answers', () => {
@@ -39,7 +41,14 @@ describe('person answers', () => {
   });
 });
 
+/** Every key of every shape a union may take. */
+type KeysOf<T> = T extends unknown ? keyof T : never;
+
 describe('RunInput', () => {
+  test('takes every key of the card the feed stores in a run', () => {
+    expectTypeOf<KeysOf<RunItem>>().toExtend<keyof z.input<typeof RunInput>['item']>();
+  });
+
   test('carries the fingerprint of a sighting, and refuses a blank or too long one', () => {
     const item = {
       upstreamId: 'a1b2c3d4e5f60718-1780000000',
