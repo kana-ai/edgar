@@ -103,7 +103,7 @@ The TypeScript settings in `tools/typescript-config/base.json` turn on `strict` 
 2. Put it in `extensions/<name>`, as `@edgar/extension-<name>`, with its own `src/error.ts`, `tests/` and `check` and `test` scripts.
 3. Declare every host it reaches in `hosts`, and every variable in `environment`, with tokens as `secret`.
 4. Test its mapping table with real answers from the service, with tokens removed.
-5. To let workspaces import it, add it to `packages/extensions/src/registry/builtin.ts`.
+5. To let workspaces import it, add it to `packages/extensions/src/registry/builtin.ts`. If it has required options, add it to the starter preset's opt-in list in `packages/generator/src/presets/starter.ts`, and run the `packages/generator` tests after any registry change. **Why:** otherwise every workspace `edgar init` makes fails to load.
 6. Add a guide in `docs/guides/`, a row in [docs/concepts/extensions.md](docs/concepts/extensions.md#extensions-that-ship-with-edgar), and link it from [docs/README.md](docs/README.md).
 
 ## Add or update a dependency
@@ -185,6 +185,20 @@ Turn on vigilant mode in your GitHub settings, so a commit that claims to be you
 5. Link the issue it closes.
 
 Report only the checks you ran, with their result. Say what you did not check.
+
+- Merge `main` into your branch as soon as you open the pull request, and keep it merged. **Why:** GitHub starts no `pull_request` CI run for a pull request that conflicts with `main`, so it waits looking half checked.
+- Resolve a conflict by merging `main` into your branch, never by a rebase and a force push. A conflict only in changelog lines keeps both sides; a conflict in code means running every check again. **Why:** a rebase onto a stale `main` dropped merged work without a warning.
+- End the description with `Gate: GATE-GREEN <full sha>`, the head on which `bun run check`, `bun run test` and every package's `test:database` passed on Linux. A later head that only merges `main` in without a conflict keeps that line, once CI is green on it. **Why:** whoever merges must see which exact head was checked.
+
+### Merge a pull request
+
+For maintainers:
+
+1. `git fetch`, then check that `git merge-base --is-ancestor origin/main <head>` succeeds, so the head contains the latest `main`.
+2. Check that CI is green on that head and that its `Gate:` line names it, or a head it only merged `main` into.
+3. Merge with `gh pr merge <number> --squash --match-head-commit <head>`, then confirm that `gh pr view <number> --json state` says `MERGED`. Never judge the merge by the exit code of a pipe.
+
+**Why:** a stale branch merged without the up-to-date check turned `main` red, and a piped merge command reported success on a refused merge.
 
 ## License
 

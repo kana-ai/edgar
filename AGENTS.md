@@ -12,6 +12,7 @@ EDGAR turns work items from your tools (issues, cards, incidents) into reviewed 
 2. [docs/concepts/work-items-and-runs.md](docs/concepts/work-items-and-runs.md) and [docs/concepts/extensions.md](docs/concepts/extensions.md).
 3. The `README.md` of the package you change, if it has one, and its `src/error.ts`.
 4. The tests next to the code you change, in the package's `tests/` folder.
+5. [REVIEW.md](REVIEW.md): review refuses a change that breaks any item there, so check your diff against it before you open a pull request.
 
 ## Skills
 
@@ -107,8 +108,15 @@ Each rule can be checked by a command or by reading the diff.
 - Tests live in the package's `tests/` folder and mirror `src/`: `src/client/mapping.ts` is tested by `tests/client/mapping.test.ts`.
 - Only unit tests ship: in process, no outside service, no child process. Database tests are named `*.database.test.ts` and run only with `test:database`.
 - Assert error **codes**, never message text.
-- Each failure path you add has a test that makes it run. A regression test fails before its fix.
+- Each failure path you add has a test that makes it run. A regression test fails before its fix, for the reason under test: revert only the code under test, and read why it failed. **Why:** a red at lint or in a seed's constraint proves nothing.
+- To run one database test file, run `bun test --randomize --path-ignore-patterns='**/node_modules/**' <name>` in the package folder, as `test:database` does. **Why:** the package's `bunfig.toml` ignores `*.database.test.ts`, so a plain path runs nothing.
+- Build each `Response` a test returns inside a function, never at module level. **Why:** the first test reads the body, and the next one finds it already read.
 - No probe, benchmark, one-off script or fixture stays in the repository.
+
+**Stored data and configuration**
+
+- A new table updates `packages/database/tests/migrate/run.database.test.ts`: the table count, and the `frozen` list when the application role gets no UPDATE on it. **Why:** otherwise the migrate test fails for a reason the change did not mean.
+- A new `edgar.toml` or project file key also goes into the preset parser (`packages/generator/src/presets/file.ts`), the `Preset` type and the TOML writer; then parse a real preset with it. **Why:** `edgar init --preset` refused new keys three times (#185, #272, #380).
 
 **Security**
 
@@ -121,6 +129,7 @@ Each rule can be checked by a command or by reading the diff.
 
 - No company data in the repository: no real customer, person, account, host, internal path, ticket id or production log. Examples use `example.com`, `acme` and made-up ids.
 - Never paste private data from a run (transcripts, card text, logs) into a commit, an issue or a pull request.
+- The core holds no one team's setup, such as its dev stack or tracker states. A team's need becomes an extension capability or a configuration key any team can use. **Why:** one team's setup in the core breaks the product's boundary.
 
 **Docs and skills move with the code**
 
@@ -135,5 +144,6 @@ Each rule can be checked by a command or by reading the diff.
 - Commit subject: one plain sentence that says what changes for the user. The body says why.
 - Sign off each commit: `git commit -s`.
 - Report only the checks you ran, with their result, and say what you did not prove.
+- Merge `main` into your branch as soon as you open the pull request, and end its description with `Gate: GATE-GREEN <full sha>`, as [CONTRIBUTING.md](CONTRIBUTING.md#open-a-pull-request) says.
 
 Report a security problem as [SECURITY.md](SECURITY.md) says, never in a public issue.
