@@ -1,6 +1,6 @@
 import { err, memorySecrets, ok, problem } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
-import { checkMembership, checkSecrets } from '../../src/checks/extensions';
+import { checkMembership, checkSchedules, checkSecrets } from '../../src/checks/extensions';
 import { errors } from '../../src/error';
 
 const vault = { mountId: 'acme-vault', secrets: () => ok(memorySecrets({})) };
@@ -53,6 +53,46 @@ describe('checkMembership', () => {
         ),
     };
     const [check] = checkMembership([broken], {});
+    expect([check?.status, check?.code]).toEqual(['fail', 'error_database_application_url_unset']);
+  });
+});
+
+describe('checkSchedules', () => {
+  const timer = (everyMinutes: number) => () =>
+    ok({ everyMinutes, run: async () => ok(undefined) });
+
+  test('says no extension schedules work with none, and names each mount with its period', () => {
+    expect(checkSchedules([{ mountId: 'plain', schedule: undefined }], {})).toEqual([
+      { name: 'schedules', status: 'pass', detail: 'no extension schedules work' },
+    ]);
+    expect(
+      checkSchedules(
+        [
+          { mountId: 'acme-token', schedule: timer(10) },
+          { mountId: 'acme-report', schedule: timer(1440) },
+        ],
+        {},
+      ),
+    ).toEqual([
+      {
+        name: 'schedules',
+        status: 'pass',
+        detail: 'acme-token every 10 minutes, acme-report every 1440 minutes',
+      },
+    ]);
+  });
+
+  test('fails when a schedule cannot be built', () => {
+    const broken = {
+      mountId: 'broken',
+      schedule: () =>
+        err(
+          problem(errors, 'error_database_application_url_unset', {
+            variable: 'EDGAR_DATABASE_URL',
+          }),
+        ),
+    };
+    const [check] = checkSchedules([broken], {});
     expect([check?.status, check?.code]).toEqual(['fail', 'error_database_application_url_unset']);
   });
 });

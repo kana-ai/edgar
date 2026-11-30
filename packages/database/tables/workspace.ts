@@ -72,7 +72,16 @@ export interface ExtensionStateTable {
   readonly updated_at: Generated<Date>;
 }
 
-/** The tables of migration 0003, the pauses of 0026, the mounts' state of 0034 and the claim holds of 0038. */
+/** The `schedules` table: when each mount's schedule runs next, its failed runs in a row and the code of the last failure. */
+export interface SchedulesTable {
+  readonly mount_id: string;
+  readonly due_at: Generated<Date>;
+  readonly failures: Generated<number>;
+  readonly last_code: string | null;
+  readonly updated_at: Generated<Date>;
+}
+
+/** The tables of migration 0003, the pauses of 0026, the mounts' state of 0034, the claim holds of 0038 and the schedules of 0041. */
 export interface WorkspaceTables {
   readonly projects: ProjectsTable;
   readonly members: MembersTable;
@@ -81,4 +90,5 @@ export interface WorkspaceTables {
   readonly pauses: PausesTable;
   readonly extension_state: ExtensionStateTable;
   readonly claim_holds: ClaimHoldsTable;
+  readonly schedules: SchedulesTable;
 }

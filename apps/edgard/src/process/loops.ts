@@ -1,8 +1,9 @@
-import { err, ok, type Problems, type Result } from '@edgar/core';
+import { err, ok, type Problems, type Result, type Schedule } from '@edgar/core';
 import type { Database } from '@edgar/database';
 import type { Check } from '@edgar/doctor';
 import {
   pollFeed,
+  runSchedules,
   serveCards,
   watchDeploys,
   watchPulls,
@@ -116,6 +117,29 @@ function spendLoop(
 }
 
 /**
+ * Runs the mounts' schedules each minute, when any mount has one; each run is logged by the pass, and the loop logs how many ran and failed.
+ * @param database The worker's database.
+ * @param schedules The schedules by mount id.
+ * @param signal Stops the loop and every run.
+ * @param logger Where the runs and passes are logged.
+ * @returns The loop, done once stopped.
+ */
+function scheduleLoop(
+  database: Database,
+  schedules: ReadonlyMap<string, Schedule>,
+  signal: AbortSignal,
+  logger: Logger,
+): Promise<void> {
+  if (schedules.size === 0) return Promise.resolve();
+  const options = { schedules, signal, log: logger.log };
+  const pass = async () => {
+    const ran = await runSchedules(database, options);
+    return ran.ok ? ok({ checked: ran.value.ran, failed: ran.value.failed }) : ran;
+  };
+  return watchLoop('schedule', pass, signal, logger);
+}
+
+/**
  * Starts the engine, the feed poll loop, the pull watch and the hearing of replies on a prepared database, with a heartbeat.
  * @param options The engine's database, URL, release, slots, sources, `[access]`, triage cap, money caps, and the runs' slot environments and stacks.
  * @param context Where the engine logs, and where a bug goes.
@@ -153,9 +177,12 @@ export async function run(
   const deploys = { ...watch, releases: sources.releases, now, held, streaks: new Map() };
   const deploying = watchLoop('deploy', () => watchDeploys(database, deploys), signal, logger);
   const slack = startReplies(sources, { ...options, logger }, signal);
-  const sweeping = sweepOf(root, database, context, options, signal);
-  const windowing = windowLoop(database, options.projects, { ...feeds, ...sources }, logger);
-  const capping = spendLoop(database, options.spend, signal, logger);
+  const periodic = [
+    sweepOf(root, database, context, options, signal),
+    windowLoop(database, options.projects, { ...feeds, ...sources }, logger),
+    spendLoop(database, options.spend, signal, logger),
+    scheduleLoop(database, sources.schedules, signal, logger),
+  ];
   const heartbeat = startHeartbeat(database, engine.value, { ...context, logger });
   return ok({
     check: () => engineCheck(engine.value, slack.state, options.disk),
@@ -163,7 +190,7 @@ export async function run(
       clearInterval(heartbeat);
       await announce(database, { state: 'stopped', release, summary: stopText(release) }, context);
       controller.abort();
-      const loops = [...feeding, watching, deploying, slack.heard, sweeping, windowing, capping];
+      const loops = [...feeding, watching, deploying, slack.heard, ...periodic];
       await Promise.all([engine.value.stopped, ...loops]);
     },
   });

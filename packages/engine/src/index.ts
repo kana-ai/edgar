@@ -22,6 +22,7 @@ export {
   type RetentionDays,
   type RetentionOptions,
 } from './scheduler/retention';
+export { runSchedules, type ScheduleOptions, type ScheduleTally } from './schedule/run';
 export { BudgetAnswer, budgetSignal } from './steps/budget';
 export type { AgentPort, AgentRequest, Answered, OpenedSession } from './steps/port';
 export { outcomeUnknownText } from './steps/resume';

@@ -233,6 +233,7 @@ function portsOf<Options extends z.ZodType, Variables extends z.ZodObject>(
     slotEnvironment: slot('slotEnvironment', definition.slotEnvironment),
     secrets: slot('secrets', definition.secrets),
     membership: slot('membership', definition.membership),
+    schedule: slot('schedule', definition.schedule),
   };
 }
 

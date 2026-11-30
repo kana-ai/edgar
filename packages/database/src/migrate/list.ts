@@ -39,6 +39,7 @@ import * as runCrashed from '../../migrations/0037_run_crashed';
 import * as claimHolds from '../../migrations/0038_claim_holds';
 import * as healthIndexes from '../../migrations/0039_health_indexes';
 import * as unlentSubscriptions from '../../migrations/0040_unlent_subscriptions';
+import * as schedules from '../../migrations/0041_schedules';
 
 /** Every migration by name, imported statically so a bundled release carries them. */
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -82,4 +83,5 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0038_claim_holds': claimHolds,
   '0039_health_indexes': healthIndexes,
   '0040_unlent_subscriptions': unlentSubscriptions,
+  '0041_schedules': schedules,
 };

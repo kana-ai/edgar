@@ -9,6 +9,7 @@ import type { Feeder } from '../sources/feeder';
 import type { Forge } from '../sources/forge';
 import type { Notifier } from '../sources/notifier';
 import type { Releases } from '../sources/releases';
+import type { Schedule } from '../sources/schedule';
 import type { SecretStore } from '../secrets/store';
 import type { SlotEnvironment } from '../sources/environment';
 import type { Tracker } from '../sources/tracker';
@@ -129,6 +130,9 @@ export interface ExtensionCapabilities<
   readonly membership?: (
     context: CapabilityContext<z.output<Options>, z.output<Variables>>,
   ) => MembershipGate;
+  readonly schedule?: (
+    context: CapabilityContext<z.output<Options>, z.output<Variables>>,
+  ) => Schedule;
   readonly tools?: readonly ToolDefinition<
     CapabilityContext<z.output<Options>, z.output<Variables>>
   >[];
@@ -176,6 +180,7 @@ export interface ExtensionMount<Name extends string = string> {
   readonly slotEnvironment: MountCapability<SlotEnvironment>;
   readonly secrets: MountCapability<SecretStore>;
   readonly membership: MountCapability<MembershipGate>;
+  readonly schedule: MountCapability<Schedule>;
   readonly tools: MountCapability<readonly MountedTool[]>;
   readonly routes: MountCapability<readonly MountedRoute[]>;
   readonly skills: readonly SkillEntry[] | undefined;

@@ -113,6 +113,8 @@ Every port method takes an `AbortSignal` and returns a `Result` whose error is a
 
 **membership** (`membership/gate.ts`): `admit(identity, intent)` lets a verified identity become a member, or refuses it with a `Problem`. edgard asks it only at a first sign-in, with intent `join` or `accept_invitation`, never for an active member. Every mounted gate must admit, in mount order (`workspaceMembership` in `packages/core/src/membership/workspace.ts`). Refuse when you cannot decide, such as on a provider outage. A gate never gives a role.
 
+**schedule** (`sources/schedule.ts`): `everyMinutes` (an integer from 1 to 1440) and `run(signal)`. One worker of the workspace runs a due schedule at a time, and the next run comes a period later whatever the outcome. Honour the signal: it aborts after a minute, or the period when shorter, and on stop. Return a failure, never throw: a failure is logged by its code and kept until a run succeeds; a throw stops the worker.
+
 **runtime**: a coding-agent adapter made with `defineRuntime` (`packages/runtime/src/port/adapter.ts`), as `extensions/claude-code`, `claude-sdk` and `codex` do. A runtime that runs a program from the session PATH names it in `binary`, which `edgar doctor` runs with `--version`.
 
 **tools**, **routes**, **skills**, **screens** (`packages/core/src/extension/capabilities.ts`):
