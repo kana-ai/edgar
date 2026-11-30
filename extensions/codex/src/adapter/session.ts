@@ -109,6 +109,7 @@ export const codexAdapter: RuntimeAdapter = defineRuntime({
   name: 'codex',
   capabilities: codexCapabilities,
   binary,
+  minimumVersion,
   create: (host) =>
     ok(
       codexRuntime({

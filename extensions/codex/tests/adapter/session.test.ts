@@ -18,6 +18,7 @@ import {
   codexRuntime,
   type CodexOptions,
 } from '../../src/adapter/session';
+import { minimumVersion } from '../../src/adapter/mapping';
 import { codex } from '../../src/index';
 
 const guardSocket = join(tmpdir(), `cx-${crypto.randomUUID().slice(0, 8)}.sock`);
@@ -218,4 +219,8 @@ conformance('codex', () => {
     input: { message: 'Review.', context: '' },
     killed: () => killed,
   };
+});
+
+test('tells the doctor the oldest version of its program it supports', () => {
+  expect(codexAdapter.minimumVersion).toBe(minimumVersion);
 });
