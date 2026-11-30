@@ -201,6 +201,50 @@ describe('runsChanges', () => {
   });
 });
 
+describe('runsChanges with the checkout', () => {
+  test('counts the lines each file added and removed from the diff against the base', async () => {
+    const calls: (readonly string[])[] = [];
+    const git: GitPort = {
+      run: async (args) => {
+        calls.push(args);
+        return ok(['4\t1\tsrc/a.ts', '2\t0\tdocs/b.md', '9\t9\tsrc/other.ts', ''].join('\0'));
+      },
+      exists: async () => true,
+      remove: async () => undefined,
+      folder: async () => ok(undefined),
+    };
+    expect(await createRunsChanges({ database, git })({ runId: run }, viewer)).toEqual({
+      ok: true,
+      value: {
+        truncated: false,
+        files: [
+          { path: 'src/a.ts', added: 4, removed: 1 },
+          { path: 'docs/b.md', added: 2, removed: 0 },
+        ],
+      },
+    });
+    expect(calls.map((args) => args.slice(2, 6))).toEqual([
+      ['diff', '--numstat', '-z', '--no-renames'],
+    ]);
+  });
+
+  test('counts 0 once the checkout is gone, and still lists the paths', async () => {
+    const answer = await createRunsChanges({ database, git: fakeGit(false).git })(
+      { runId: run },
+      viewer,
+    );
+    expect(answer).toMatchObject({
+      ok: true,
+      value: {
+        files: [
+          { path: 'src/a.ts', added: 0, removed: 0 },
+          { path: 'docs/b.md', added: 0, removed: 0 },
+        ],
+      },
+    });
+  });
+});
+
 describe('runsDiff', () => {
   test('diffs a recorded path against the base in the checkout, as a literal pathspec', async () => {
     const { git, calls } = fakeGit();

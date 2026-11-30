@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { diffLines, diffOf } from '../../src/handlers/changes';
+import { diffLines, diffOf, numstatOf } from '../../src/handlers/changes';
 
 const unified = [
   'diff --git a/src/a.ts b/src/a.ts',
@@ -49,5 +49,25 @@ describe('diffOf', () => {
     const key = `sk-ant-${'d'.repeat(30)}`;
     const diff = diffOf('src/a.ts', [{ kind: 'add', number: 1, text: `const key = '${key}';` }]);
     expect(diff.lines).toEqual([{ kind: 'add', number: 1, text: "const key = '[redacted]';" }]);
+  });
+});
+
+describe('numstatOf', () => {
+  test('reads the lines each path added and removed, a binary file as 0 and 0, and a path with a tab or a newline whole', () => {
+    const text = [
+      '12\t3\tsrc/a.ts',
+      '-\t-\tassets/logo.png',
+      '1\t0\tdocs/odd\tname\nhere.md',
+      '',
+    ].join('\0');
+    expect([...numstatOf(text)]).toEqual([
+      ['src/a.ts', { added: 12, removed: 3 }],
+      ['assets/logo.png', { added: 0, removed: 0 }],
+      ['docs/odd\tname\nhere.md', { added: 1, removed: 0 }],
+    ]);
+  });
+
+  test('reads nothing from an empty diff', () => {
+    expect(numstatOf('').size).toBe(0);
   });
 });
