@@ -164,6 +164,29 @@ describe('the API pipeline', () => {
     expect(ran).toEqual([]);
   });
 
+  it('refuses holding and releasing claims to a viewer before any handler runs', async () => {
+    const ran: string[] = [];
+    const unused: Problem = { code: 'error_test_unused', kind: 'internal', message: 'm', fix: 'f' };
+    const refuse = (name: string) => async () => {
+      ran.push(name);
+      return err(unused);
+    };
+    const { pipeline } = setup({
+      handlers: { claimsHold: refuse('claimsHold'), claimsRelease: refuse('claimsRelease') },
+    });
+    const answers = [
+      await send(pipeline, '/v1/claims/holds', { method: 'POST', body: '{}' }),
+      await send(pipeline, '/v1/claims/releases', { method: 'POST', body: '{}' }),
+    ];
+    expect([answers.map((answer) => [answer.status, answer.body]), ran]).toMatchObject([
+      [
+        [403, { error: { code: 'not_permitted' } }],
+        [403, { error: { code: 'not_permitted' } }],
+      ],
+      [],
+    ]);
+  });
+
   it("hands an admin's card run its card link decoded from the path", async () => {
     const seen: unknown[] = [];
     const { pipeline } = setup({

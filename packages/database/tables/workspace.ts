@@ -53,6 +53,16 @@ export interface PausesTable {
   readonly resumed_at: Date | null;
 }
 
+/** The `claim_holds` table: each time an Admin held claims, and who released them when, with no member for the server's own command line; at most one is open. */
+export interface ClaimHoldsTable {
+  readonly id: Generated<string>;
+  readonly held_by: string | null;
+  readonly reason: string | null;
+  readonly held_at: Generated<Date>;
+  readonly released_by: string | null;
+  readonly released_at: Date | null;
+}
+
 /** The `extension_state` table: each mount's own values by key, with the version a write must name to replace one. */
 export interface ExtensionStateTable {
   readonly mount_id: string;
@@ -62,7 +72,7 @@ export interface ExtensionStateTable {
   readonly updated_at: Generated<Date>;
 }
 
-/** The tables of migration 0003, the pauses of 0026 and the mounts' state of 0034. */
+/** The tables of migration 0003, the pauses of 0026, the mounts' state of 0034 and the claim holds of 0038. */
 export interface WorkspaceTables {
   readonly projects: ProjectsTable;
   readonly members: MembersTable;
@@ -70,4 +80,5 @@ export interface WorkspaceTables {
   readonly settings_changes: SettingsChangesTable;
   readonly pauses: PausesTable;
   readonly extension_state: ExtensionStateTable;
+  readonly claim_holds: ClaimHoldsTable;
 }
