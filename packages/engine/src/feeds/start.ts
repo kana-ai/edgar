@@ -19,7 +19,7 @@ import { batchingOf, joinBatch, type Batching } from './batches';
 import { clean } from './text';
 import { mirrorOf, type Mirror } from './mirror';
 import { seenOf, type Sighting } from './recurrence';
-import { intake, requesterEmails, type TrustRules } from './trust';
+import { intake, machineWritten, requesterEmails, type TrustRules } from './trust';
 import { cleanedOf, insertItem, itemInput, misfitOf } from './items';
 import type { PolledFeed, PollOptions, StoredItem } from './types';
 
@@ -74,6 +74,7 @@ function runOf(
       feed: feed.name,
       tracker,
       ...(mirror === undefined ? {} : { card: mirror.id }),
+      ...(machineWritten(item) ? { source: feed.extension } : {}),
       ...(batching === undefined ? {} : { batch: batching.kind }),
     },
     input: {

@@ -120,7 +120,8 @@ export async function post(
   if (!place.ok) return place;
   const written = await textOf(delivery.notice, people, signal);
   if (!written.ok) return written;
-  const text = `${written.value}\n${footer(delivery.notice.context, shownPulls(delivery.notice))}`;
+  const last = footer(delivery.notice.context, shownPulls(delivery.notice));
+  const text = last === '' ? written.value : `${written.value}\n${last}`;
   const { channel, parent } = place.value;
   const body = {
     channel,
