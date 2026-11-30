@@ -57,7 +57,14 @@ describe('chat wire types', () => {
         { threadId, run: null, last: 'hi', updatedAt: '2026-11-28T09:00:00.000Z' },
         {
           threadId: runId,
-          run: { runId, ticket: 'WEB-1', title: 'Fix login', state: 'running', project: 'web' },
+          run: {
+            runId,
+            ticket: 'WEB-1',
+            source: 'linear',
+            title: 'Fix login',
+            state: 'running',
+            project: 'web',
+          },
           last: 'why?',
           updatedAt: '2026-11-28T08:00:00.000Z',
         },

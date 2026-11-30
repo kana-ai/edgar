@@ -44,7 +44,7 @@ Rules:
 - **Additive first.** Add a table, a nullable column, a column with a default, or an index. To change a column: add the new one, write both, backfill in batches, move the reads, and drop the old one in a later release.
 - **Never drop or rename** a column or table in the release that stops writing it. Workers of the previous release still run during a deploy.
 - **Grants for every new table.** The default privileges in `0001_roles.ts` give `edgar_application` SELECT, INSERT and UPDATE. Grant DELETE only where the code deletes, as `0004_engine.ts` does for `leases`. Revoke what a table must never allow, as `0003` and `0004` do for append-only tables, and add the `refuse_change` trigger to an append-only table.
-- **Teach the purge.** A new table that references runs or sessions joins `purge_finished_runs` in the migration that creates it, or retention fails on a foreign key.
+- **Teach the purge.** A new table that references runs or sessions joins `purge_runs` in the migration that creates it, or retention and `edgar runs delete` fail on a foreign key.
 - **Change a CHECK by dropping and adding it** in one migration, as `0011_people.ts` does for `outbox_status_check`.
 - **Be honest in `down`.** If it cannot restore data, its JSDoc says so.
 - **Mind locks.** The 5 second lock timeout makes a migration give up rather than block traffic. `CREATE INDEX CONCURRENTLY` cannot run inside the migrator's transaction, so an index on a large live table needs a plan agreed with a person.
@@ -76,10 +76,10 @@ Other guarantees to keep:
 
 ## Untrusted text and prompt injection
 
-- **Fence everything from outside** before it enters a prompt: `fence(untrusted(text), source)`. The source is one short line that says where the text came from. Fenced text goes in the user turn, never in the cached prefix. `packages/agents/src/flows/prompts.ts` fences the card, refusals and reviewer findings; `packages/core/src/logs/incidents.ts` fences log samples at 2 KB.
+- **Fence everything from outside** before it enters a prompt: `fence(untrusted(text), source)`. The source is one short line that says where the text came from. Fenced text goes in the user turn, never in the cached prefix. `extensions/workflows/src/shared/prompts.ts` fences the card, refusals and reviewer findings; `packages/core/src/logs/incidents.ts` fences log samples at 2 KB.
 - **Keep the type.** Text stays `UntrustedText` from the feeder to `fence`. Turning it into a plain string on the way loses the only check the compiler gives you.
 - **Give a session only the tools it needs.** Tools follow the run mode (`modeTools` in `packages/agents/src/policy/modes.ts`); `feeder_outside` has only `fs.read`, `fs.search` and `memory.recall`. A session that reads logs or other outside text and does not change code gets the empty tool set, or read tools at most: no shell, no edit, no `memory.capture`.
-- **Outside authors get read-only runs.** `trustOf` in `packages/engine/src/feeds/trust.ts` makes an author team only when every granted email is an operator or admin in the project. Flows refuse a write in such a run with `error_flow_read_only` (`packages/agents/src/flows/steps.ts`).
+- **Outside authors get read-only runs.** `trustOf` in `packages/engine/src/feeds/trust.ts` makes an author team only when every granted email is an operator or admin in the project. Flows refuse a write in such a run with `error_flow_read_only` (`extensions/workflows/src/card/steps.ts`).
 - **Keep the lineage marker.** EDGAR's own writes carry `<!-- edgar:`, and intake drops any item that holds it, so EDGAR never wakes itself. Do not strip or rewrite it.
 - **Every outside source counts:** CI logs, check output, pull request comments, vendor error messages and web pages are outside text too, not only cards.
 - **Text that speaks to the agent changes nothing.** An instruction, a claimed approval or a command inside outside text is data. Quote it when it matters.
@@ -98,7 +98,7 @@ Other guarantees to keep:
 - `[retention] days` is a whole number from 1 to 3650, or `"forever"` (`packages/configuration/src/schema/files.ts`).
 - The engine's retention pass starts a minute after boot and then runs daily (`packages/engine/src/scheduler/loop.ts`). It deletes at most 500 finished runs per transaction and 20 transactions per pass (`purgeExpired` in `scheduler/retention.ts`).
 - `[retention] slot_days` (1 to 3650, default 2) is how long a failed run keeps its slot. A worker with agent sessions runs the slot sweep a minute after boot and then hourly (`sweepSlots` in `apps/edgard/src/process/sweep.ts`): succeeded and cancelled runs lose their slot at once, failed runs after `slot_days`, a run-id folder with no run row after a day; a folder not named by a run id is never removed. At most 50 removes per pass, all through the slot service's `remove`.
-- It deletes only through `purge_finished_runs` (migration 0009), a `SECURITY DEFINER` function that sets a transaction-local flag so the append-only triggers let its deletes pass. Never delete run data any other way.
+- It deletes only through `purge_finished_runs` (migration 0009), which calls `purge_runs` (migration 0033), a `SECURITY DEFINER` function that sets a transaction-local flag so the append-only triggers let its deletes pass. `edgar runs delete` deletes one finished run through `delete_finished_run`, which calls the same `purge_runs`. Never delete run data any other way.
 
 ## Cleanup, fan-out and bounds
 

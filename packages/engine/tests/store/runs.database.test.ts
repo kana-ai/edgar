@@ -103,4 +103,31 @@ describe('createRun', () => {
     });
     expect(events).toEqual([{ n: 1, type: 'run_created', actor_kind: 'feeder' }]);
   });
+
+  test('stores a run normal by default, with the priority it is given, and a retry with the priority of the run it retries', async () => {
+    const project = await seedProject(database());
+    const create = (run: NewRun) =>
+      transaction(database(), async (open) => ok(await createRun(open, run)));
+    const plain = await create(newRun(project, 'ENG-3'));
+    const urgent = await create({ ...newRun(project, 'ENG-4'), priority: 'urgent' });
+    const low = await create({ ...newRun(project, 'ENG-5'), priority: 'low' });
+    if (!urgent.ok) throw new Error(urgent.error.code);
+    const retry = await create({
+      ...newRun(project, 'ENG-4:retry'),
+      retry: { of: urgent.value.runId, fromStage: 0 },
+    });
+    const rows = await database()
+      .selectFrom('runs')
+      .select(['trigger_key', 'priority'])
+      .where('project_id', '=', project)
+      .orderBy('trigger_key')
+      .execute();
+    expect([plain.ok, low.ok, retry.ok]).toEqual([true, true, true]);
+    expect(rows).toEqual([
+      { trigger_key: 'ENG-3', priority: 2 },
+      { trigger_key: 'ENG-4', priority: 0 },
+      { trigger_key: 'ENG-4:retry', priority: 0 },
+      { trigger_key: 'ENG-5', priority: 3 },
+    ]);
+  });
 });

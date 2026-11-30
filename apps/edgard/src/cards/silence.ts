@@ -1,4 +1,4 @@
-import type { AnswerPorts, SilenceRequest } from '@edgar/agents';
+import type { AnswerPorts, SilenceRequest } from '@edgar/extension-workflows';
 import { upstreamId, type UpstreamId } from '@edgar/core';
 import { enqueueSilence, type LocalContext } from '@edgar/engine';
 import { sql } from 'kysely';

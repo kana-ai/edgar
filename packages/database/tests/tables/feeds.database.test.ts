@@ -91,6 +91,11 @@ const refusals = [
     'error_database_check_violation',
     sql`UPDATE feed_items SET trust = 'friend'`,
   ],
+  [
+    'feed_items_state_check',
+    'error_database_check_violation',
+    sql`UPDATE feed_items SET state = 'reopened'`,
+  ],
   ['feed_items_title_check', 'error_database_check_violation', item('t'.repeat(4097), 'b')],
   ['feed_items_body_check', 'error_database_check_violation', item('t', 'b'.repeat(65537))],
   [

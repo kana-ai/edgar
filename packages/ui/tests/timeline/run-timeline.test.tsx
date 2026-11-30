@@ -71,7 +71,7 @@ describe('RunTimeline', () => {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
     expect(screen.getByRole('list', { name: 'Legend' })).toHaveTextContent(
-      'ModelToolStageWaiting on youFailed',
+      'ModelToolStageWaitingFailed',
     );
   });
 

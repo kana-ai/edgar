@@ -111,7 +111,6 @@ const update = z.discriminatedUnion('kind', [
     said: z.string().optional().transform(same),
     link: z.string().optional().transform(same),
   }),
-  z.strictObject({ kind: z.literal('moved_on') }),
 ]);
 const queuedNotice: z.ZodType<QueuedNotice> = z.discriminatedUnion('kind', [
   z.strictObject({

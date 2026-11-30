@@ -70,8 +70,6 @@ function updateLine(update: QuestionUpdate): string {
       return `It was taken by ${personName(update.by)}.`;
     case 'ended':
       return update.said ?? endings[update.outcome];
-    case 'moved_on':
-      return 'The card was moved on. Picking it back up.';
     default:
       update satisfies never;
       throw new Error('unreachable');

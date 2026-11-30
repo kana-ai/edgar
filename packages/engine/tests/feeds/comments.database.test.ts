@@ -128,13 +128,15 @@ async function oneFeed(): Promise<ProjectId> {
  * Seeds a card run that opened its pull request and now waits for it to merge, or parked after its draft.
  * @param project The project.
  * @param status waiting or parked.
+ * @param key The run's trigger key: the card's first run, or a later one.
  * @returns The run id.
  */
 async function readyRun(
   project: ProjectId,
   status: 'waiting' | 'parked' = 'waiting',
+  key: string = 'cards:CARD-1',
 ): Promise<RunId> {
-  const run = await seedRun(database(), project, 'cards:CARD-1');
+  const run = await seedRun(database(), project, key);
   const done = { status: 'succeeded', started_at: new Date(), finished_at: new Date() } as const;
   await seedStep(database(), {
     run_id: run,
@@ -154,6 +156,21 @@ async function readyRun(
   await database()
     .updateTable('runs')
     .set({ status, ticket: 'CARD-1', ...stopped })
+    .where('id', '=', run)
+    .execute();
+  return run;
+}
+
+/**
+ * Seeds the first run of card CARD-1, ended.
+ * @param project The project.
+ * @returns The run id.
+ */
+async function endedRun(project: ProjectId): Promise<RunId> {
+  const run = await seedRun(database(), project, 'cards:CARD-1');
+  await database()
+    .updateTable('runs')
+    .set({ status: 'succeeded', ticket: 'CARD-1', finished_at: new Date() })
     .where('id', '=', run)
     .execute();
   return run;
@@ -272,6 +289,45 @@ describe('comments', () => {
     });
     expect(await poll(project, [onCard])).toBe(1);
     expect((await startedFor(project)).runs.map((run) => run.trigger_key)).toEqual(['revise:c3']);
+  });
+
+  test("revises the card's next run for a comment on its card once its first run ended", async () => {
+    const project = await oneFeed();
+    await endedRun(project);
+    const next = await readyRun(project, 'parked', 'cards:CARD-1:recurrence:1');
+    const onCard = comment('c51', {
+      on: upstreamId.parse('CARD-1'),
+      onUrl: 'https://tracker.example.com/CARD-1',
+    });
+    expect(await poll(project, [onCard])).toBe(1);
+    expect((await startedFor(project)).runs).toMatchObject([
+      { trigger_key: 'revise:c51', input: { runId: next } },
+    ]);
+  });
+
+  test("answers the open question of the card's next run once its first run ended", async () => {
+    const project = await oneFeed();
+    const first = await endedRun(project);
+    const run = await seedRun(database(), project, 'cards:CARD-1:recurrence:1');
+    const question = await seedStep(database(), {
+      run_id: run,
+      name: 'prepare',
+      kind: 'wait',
+      status: 'waiting',
+    });
+    await database()
+      .updateTable('runs')
+      .set({ status: 'waiting', ticket: 'CARD-1', waiting_on: 'person', wait_signal: 'review' })
+      .where('id', '=', run)
+      .execute();
+    const onCard = { on: upstreamId.parse('CARD-1'), source: 'card' } as const;
+    expect(await poll(project, [comment('c52', onCard)])).toBe(0);
+    const signals = await database()
+      .selectFrom('signals')
+      .select(['run_id', 'dedupe_key'])
+      .where('run_id', 'in', [first, run])
+      .execute();
+    expect(signals).toEqual([{ run_id: run, dedupe_key: `question:${question}` }]);
   });
 
   test('answers a mention, fenced, and never revises for an outside author or acts on Edgar or old comments', async () => {

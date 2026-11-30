@@ -303,6 +303,94 @@ describe('pageOf', () => {
   });
 });
 
+/** EDG-2899's retry as the server sent it: merged at 01:22:48, now waiting on its deploy. */
+const deploying = {
+  ...parts,
+  detail: detail({
+    workflow: 'card.to-pr',
+    state: 'waiting',
+    outcome: 'merged',
+    startedAt: '2026-11-30T01:12:00Z',
+  }),
+  timeline: Timeline.parse({
+    now: 700,
+    stages: [
+      {
+        id: 'stage-9',
+        label: 'Merge',
+        state: 'waiting',
+        number: 9,
+        span: { start: 600, end: 700 },
+        steps: [
+          {
+            id: 'watch',
+            label: 'watch',
+            state: 'done',
+            kind: 'tool',
+            span: { start: 600, end: 600 },
+          },
+          {
+            id: 'merge',
+            label: 'merge',
+            state: 'done',
+            kind: 'tool',
+            span: { start: 600, end: 648 },
+          },
+          {
+            id: 'merged',
+            label: 'merged',
+            state: 'done',
+            kind: 'tool',
+            span: { start: 648, end: 648 },
+          },
+          {
+            id: 'deploy',
+            label: 'deploy',
+            state: 'waiting',
+            kind: 'tool',
+            span: { start: 648, end: 700 },
+          },
+        ],
+      },
+    ],
+  }),
+};
+
+describe('pageOf for a run that waits on no person', () => {
+  test('names the wait by the step that waits, not as waiting on you', () => {
+    expect(pageOf(deploying, 'UTC').status).toEqual({
+      state: 'running',
+      label: 'Waiting for the deploy',
+    });
+  });
+
+  test('a run that asks a question still waits on you', () => {
+    const asking = {
+      ...deploying,
+      detail: {
+        ...deploying.detail,
+        approval: {
+          approvalId: runId,
+          version: 1,
+          action: 'Push the branch',
+          reason: 'It writes.',
+        },
+      },
+    };
+    expect(pageOf(asking, 'UTC').status).toEqual({ state: 'waiting' });
+  });
+
+  test('a finished merge wait says when the pull request merged, and the deploy wait has a name', () => {
+    const steps = pageOf(deploying, 'UTC').stages[0]?.steps.map((step) => step.label);
+    expect(steps).toEqual([
+      'Watching the pull request',
+      'Merged at 01:22',
+      'Told the card how the pull request closed',
+      'Waiting for the deploy',
+    ]);
+  });
+});
+
 describe('readOnly', () => {
   test('leaves a viewer only Share, since every other action would be refused', () => {
     const page = pageOf(

@@ -10,6 +10,7 @@ import {
 import { z } from 'zod';
 import { notSent } from '../client/mapping';
 import { errors } from '../error';
+import { credentialOf } from '../client/token';
 import { send, validNames, type GithubForgeContext } from './request';
 
 /** The check-run pages read for one commit before the read gives up rather than report part of them. */
@@ -116,6 +117,32 @@ export async function checks(
   return err(notSent(incomplete, { operation, target: repository, read: true }));
 }
 
+/**
+ * Reads whether the App's installation may rerun an Actions job and rerequest a check run.
+ * @param writes The credential's grants.
+ * @returns Both grants, or the failure to read them.
+ */
+async function granted(
+  writes: (permission: string) => Promise<Result<boolean, ProviderError>>,
+): Promise<Result<{ readonly actions: boolean; readonly checks: boolean }, ProviderError>> {
+  const actions = await writes('actions');
+  if (!actions.ok) return actions;
+  const checks = await writes('checks');
+  return checks.ok ? ok({ actions: actions.value, checks: checks.value }) : checks;
+}
+
+/**
+ * Builds the refusal of a rerun the App was granted no write for, before any call.
+ * @param repository The repository.
+ * @param check The check run's id.
+ * @param permission The permission it lacks.
+ * @returns The denied, unsent failure.
+ */
+function refused(repository: string, check: string, permission: string): ProviderError {
+  const found = problem(errors, 'error_github_rerun_not_permitted', { check, permission });
+  return notSent(found, { operation: 'checks.rerequest', target: repository, read: false });
+}
+
 const Owner = z.object({ app: z.object({ slug: z.string().max(200) }).nullable() });
 
 /**
@@ -151,6 +178,11 @@ export async function rerun(
     ['check run', check],
   ]);
   if (!named.ok) return named;
+  const writes = credentialOf(context).writes;
+  const grants = writes === undefined ? ok({ actions: true, checks: true }) : await granted(writes);
+  if (!grants.ok) return grants;
+  if (!grants.value.actions && !grants.value.checks)
+    return err(refused(repository, check, 'actions'));
   const owner = await send(
     context,
     {
@@ -164,6 +196,8 @@ export async function rerun(
   );
   if (!owner.ok) return owner;
   const actions = owner.value.app?.slug === 'github-actions';
+  if (actions ? !grants.value.actions : !grants.value.checks)
+    return err(refused(repository, check, actions ? 'actions' : 'checks'));
   const request = actions
     ? { path: `/repos/${repository}/actions/jobs/${check}/rerun`, operation: 'actions.rerun_job' }
     : { path: `/repos/${repository}/check-runs/${check}/rerequest`, operation: 'checks.rerequest' };

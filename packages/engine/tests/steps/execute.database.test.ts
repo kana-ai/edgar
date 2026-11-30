@@ -18,6 +18,7 @@ import { reap } from '../../src/scheduler/reaper';
 import { executeStep, insertStep } from '../../src/steps/execute';
 import { cancelHeld, type Execution, type StepRow } from '../../src/steps/settle';
 import { newLeaseToken, type Fence } from '../../src/store/leases';
+import { append } from '../../src/store/guard';
 import { sendSignal } from '../../src/store/signals';
 import {
   claimRun,
@@ -702,6 +703,57 @@ describe('executeStep', () => {
     const outcome = await executeStep(execution(fence), comment, row);
     expect(outcome).toMatchObject({ ok: false, error: { code: 'error_run_cancel_requested' } });
     expect(calls).toEqual([]);
+  });
+
+  test('backs an outage off longer with each outage requeue of its step, and records why it requeued', async () => {
+    const fence = await runningRun(database());
+    const outage: CallFailure & { readonly code: string } = {
+      code: 'error_git_failed',
+      kind: 'unavailable',
+      retry: 'temporary',
+      progress: 'not_sent',
+    };
+    const verify = defineRemoteStep({
+      name: 'verify',
+      stage: 0,
+      kind: 'remote',
+      delivery: 'idempotent',
+      retry: defaultRetryPolicy,
+      input: z.string(),
+      output: z.string(),
+      target: (input) => input,
+      call: async () => err(outage),
+    });
+    const row = await stepOf(fence, verify);
+    const earlier = [
+      { afterSeconds: 1, step: row.id, kind: 'unavailable', code: 'error_git_failed' },
+      { afterSeconds: 1, step: row.id, kind: 'unavailable', code: 'error_git_failed' },
+      { afterSeconds: 1, step: row.id, kind: 'unavailable', code: 'error_git_failed' },
+      { step: row.id, lookup: 'unavailable' },
+    ];
+    for (const data of earlier)
+      await transaction(database(), (open) =>
+        append(open, {
+          runId: fence.runId,
+          actor: { kind: 'engine', id: 'scheduler' },
+          release,
+          event: { type: 'run_requeued', data },
+        }),
+      );
+    const outcome = await executeStep(execution(fence), verify, row);
+    const last = await database()
+      .selectFrom('step_events')
+      .select('data')
+      .where('run_id', '=', fence.runId)
+      .orderBy('n', 'desc')
+      .executeTakeFirstOrThrow();
+    expect(outcome).toEqual(ok({ step: 'pending', run: 'pending' }));
+    expect(last.data).toEqual({
+      afterSeconds: 8,
+      step: row.id,
+      kind: 'unavailable',
+      code: 'error_git_failed',
+    });
   });
 
   test('requeues the run after a temporary lookup failure, with the step left unknown', async () => {

@@ -78,6 +78,28 @@ describe('commands from the route table', () => {
     });
   });
 
+  it('reads a feed switch and a card run, a card link included, from their positionals', () => {
+    const link = 'https://tracker.example.com/acme/issue/ENG-412/fix-the-login';
+    const pause = matchCommand(['feeds', 'pause', 'acme', 'linear']);
+    const card = matchCommand(['run', 'card', 'acme', link, '--mount', 'linear']);
+    expect([pause?.name, card?.name]).toEqual(['feedsPause', 'cardsRun']);
+    expect(parseCommand('feedsResume', ['acme', 'linear'])).toEqual({
+      ok: true,
+      value: { input: { projectId: 'acme', mountId: 'linear' }, json: false, help: false },
+    });
+    expect(parseCommand('cardsRun', card?.rest ?? [])).toEqual({
+      ok: true,
+      value: {
+        input: { projectId: 'acme', cardId: link, mount: 'linear' },
+        json: false,
+        help: false,
+      },
+    });
+    expect(helpOf('cardsRun')).toBe(
+      'edgar run card <projectId> <cardId> [--mount <string>] [--json]',
+    );
+  });
+
   it('refuses an unknown flag, a flag without a value and an extra argument', () => {
     expect(parseCommand('runsList', ['--colour', 'red']).ok).toBe(false);
     expect(parseCommand('runsList', ['--limit']).ok).toBe(false);

@@ -46,6 +46,7 @@
         "@edgar/doctor": "workspace:*",
         "@edgar/engine": "workspace:*",
         "@edgar/extension-github": "workspace:*",
+        "@edgar/extension-workflows": "workspace:*",
         "@edgar/extensions": "workspace:*",
         "@edgar/runtime": "workspace:*",
         "kysely": "catalog:",
@@ -240,6 +241,21 @@
         "@types/bun": "catalog:",
       },
     },
+    "extensions/workflows": {
+      "name": "@edgar/extension-workflows",
+      "dependencies": {
+        "@edgar/agents": "workspace:*",
+        "@edgar/core": "workspace:*",
+        "@edgar/engine": "workspace:*",
+        "zod": "catalog:",
+      },
+      "devDependencies": {
+        "@edgar/database": "workspace:*",
+        "@edgar/typescript-config": "workspace:*",
+        "@types/bun": "catalog:",
+        "kysely": "catalog:",
+      },
+    },
     "packages/access": {
       "name": "@edgar/access",
       "dependencies": {
@@ -258,7 +274,6 @@
       "dependencies": {
         "@edgar/core": "workspace:*",
         "@edgar/database": "workspace:*",
-        "@edgar/engine": "workspace:*",
         "kysely": "catalog:",
         "zod": "catalog:",
       },
@@ -383,6 +398,7 @@
       "devDependencies": {
         "@edgar/agents": "workspace:*",
         "@edgar/doctor": "workspace:*",
+        "@edgar/extension-workflows": "workspace:*",
         "@edgar/typescript-config": "workspace:*",
         "@types/bun": "catalog:",
       },
@@ -621,6 +637,8 @@
     "@edgar/extension-uptimerobot": ["@edgar/extension-uptimerobot@workspace:extensions/uptimerobot"],
 
     "@edgar/extension-vanta": ["@edgar/extension-vanta@workspace:extensions/vanta"],
+
+    "@edgar/extension-workflows": ["@edgar/extension-workflows@workspace:extensions/workflows"],
 
     "@edgar/extensions": ["@edgar/extensions@workspace:packages/extensions"],
 
