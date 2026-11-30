@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
-import { eventTypes } from '../../tables';
+import { eventTypes, runMoves, runStatuses } from '../../tables';
 import { freshDatabase, runStatement } from '../../src/harness';
 import { jsonb } from '../../src/postgres/pool';
 
@@ -166,6 +166,44 @@ const checks = [
   ],
 ] as const;
 
+type RunStatus = (typeof runStatuses)[number];
+
+const moves: Readonly<Record<RunStatus, readonly RunStatus[]>> = runMoves;
+
+const pairs = runStatuses.flatMap((from) =>
+  runStatuses
+    .filter((to) => to !== from)
+    .map((to): readonly [RunStatus, RunStatus, boolean] => [from, to, moves[from].includes(to)]),
+);
+
+/**
+ * The run columns a row in a state needs to pass the run checks.
+ * @param status The state.
+ * @returns The columns as a SQL value list in the order status, waiting_on, park_reason, failure, finished_at.
+ */
+function shaped(status: RunStatus) {
+  const finished = status === 'succeeded' || status === 'failed' || status === 'cancelled';
+  return sql`${status}, ${status === 'waiting' ? 'person' : null}::text, ${status === 'parked' ? 'crash_budget' : null}::text,
+    ${status === 'failed' ? '{"code":"error_test"}' : null}::jsonb, ${finished ? new Date() : null}::timestamptz`;
+}
+
+/**
+ * Inserts a copy of the shared run straight into a state, which no trigger checks.
+ * @param status The state.
+ * @returns The new run's id.
+ */
+async function placed(status: RunStatus): Promise<string> {
+  const row = await sql<{ readonly id: string }>`
+    INSERT INTO runs (project_id, workflow, workflow_fingerprint, release, trigger_key, title, budget_micro_usd, deadline_at, settings, input,
+      status, waiting_on, park_reason, failure, finished_at)
+    SELECT project_id, workflow, workflow_fingerprint, release, gen_random_uuid()::text, title, budget_micro_usd, deadline_at, settings, input, ${shaped(status)}
+    FROM runs WHERE id = ${r}
+    RETURNING id`.execute(database);
+  const id = row.rows[0]?.id;
+  if (id === undefined) throw new Error('placing a run returned no row');
+  return id;
+}
+
 const uniques = [
   [
     'runs_trigger_unique',
@@ -197,6 +235,20 @@ describe('the engine tables', () => {
       error: { code: 'error_database_check_violation', kind: 'rejected', constraint },
     });
   });
+
+  test.each(pairs)(
+    'check the run move from %s to %s against the move table (legal: %p)',
+    async (from, to, legal) => {
+      const id = await placed(from);
+      const moved = await runStatement(
+        database,
+        sql`UPDATE runs SET (status, waiting_on, park_reason, failure, finished_at) = (${shaped(to)}) WHERE id = ${id}`,
+      );
+      expect(moved.ok ? 'moved' : [moved.error.code, moved.error.constraint]).toEqual(
+        legal ? 'moved' : ['error_database_check_violation', 'runs_move_check'],
+      );
+    },
+  );
 
   test.each(uniques)('refuse a duplicate by %s', async (constraint, statement) => {
     expect(await runStatement(database, statement)).toMatchObject({

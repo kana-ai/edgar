@@ -157,6 +157,9 @@ async function recordedRun(trail: readonly string[], point: Point): Promise<RunI
     .insertInto('steps')
     .values(stepRows(run, reached, point))
     .execute();
+  if (point.run.status !== 'pending')
+    for (const status of ['claimed', 'running'] as const)
+      await database.updateTable('runs').set({ status }).where('id', '=', run).execute();
   await database
     .updateTable('runs')
     .set({

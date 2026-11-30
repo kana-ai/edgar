@@ -4,6 +4,7 @@ import {
   feedPosition,
   microUsd,
   ok,
+  runId,
   untrusted,
   upstreamId,
   type Assignee,
@@ -18,7 +19,7 @@ import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { pollFeed, type PollOptions } from '../../src/feeds/poll';
 import { syncFeeds } from '../../src/feeds/sync';
-import { release, seedProject, testWorkflow } from '../seed';
+import { placeRun, release, seedProject, testWorkflow } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
 
@@ -128,6 +129,7 @@ async function waitingOnPeople(source: Feeder): Promise<ProjectId> {
   await pollFeed(database(), options(source));
   const runs = await runsOf(project);
   for (const run of runs) {
+    await placeRun(database(), runId.parse(run.id), 'running');
     await database()
       .updateTable('runs')
       .set({ status: 'waiting', waiting_on: 'person', wait_signal: 'answer' })
@@ -256,6 +258,7 @@ describe('pollFeed on cards a person took', () => {
     const source = feeder(['c-1', 'c-2'], [ok(new Map<UpstreamId, Assignee>())]);
     const project = await waitingOnPeople(source.feeder);
     const [first, second] = await runsOf(project);
+    await placeRun(database(), runId.parse(first?.id ?? ''), 'running');
     await database()
       .updateTable('runs')
       .set({ status: 'succeeded', waiting_on: null, wait_signal: null, finished_at: new Date() })
