@@ -43,6 +43,7 @@ import {
 } from './state';
 import { seenWrite } from './triage';
 import { againstBase, dueChecks, runChecks, type ProjectCheck, type VerifyOutcome } from './verify';
+import { changedLines, smallChangeLines } from './review';
 
 /** What every agent step ends with: the model's last reply, the model that answered, and whether it was the agent's fallback model; replies stored before the model was recorded have neither. */
 export const Reply = z.object({
@@ -678,7 +679,7 @@ const ReviewAnswer = z.union([
 ]);
 
 /**
- * Reads the reviewer's findings; a reviewer that could not read the change skips the bouncer, so its word is recorded as a round with no review and never dropped.
+ * Reads the reviewer's findings; a reviewer that could not read the change skips the bouncer, so its word is recorded as a round with no review and never dropped, and a second review of a small change that finds nothing skips it too, keeping the first round's risk, since the bouncer would only rate the change again.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply The reviewer's reply.
@@ -704,10 +705,31 @@ export async function reviewed(
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: listed, state } = read.value;
-  const { diff: _diff, ...verified } = state;
-  if ('findings' in listed) return ok({ ...verified, findings: listed.findings });
+  const { diff, ...verified } = state;
+  if ('findings' in listed) {
+    const risk = keptRisk(verified.rounds, diff, listed.findings.length);
+    if (risk === undefined) return ok({ ...verified, findings: listed.findings });
+    const clean = { findings: [], upheld: [], dropped: [], unreviewed: null, risk };
+    return ok(new Jump('round', { ...verified, ...clean }));
+  }
   const { unreviewed } = listed;
   return ok(new Jump('round', { ...verified, findings: [], upheld: [], dropped: [], unreviewed }));
+}
+
+/**
+ * The risk a clean second review of a small change keeps from the round before, so the bouncer does not run only to rate it again.
+ * @param rounds The rounds so far.
+ * @param diff The change's diff the reviewer read.
+ * @param findings How many findings the reviewer listed.
+ * @returns The earlier round's risk, or nothing when the bouncer must run.
+ */
+function keptRisk(
+  rounds: z.infer<typeof Reviewable>['rounds'],
+  diff: z.infer<typeof Reviewable>['diff'],
+  findings: number,
+): z.infer<typeof BouncerRisk> | undefined {
+  if (findings > 0 || diff.cut || changedLines(diff.text) >= smallChangeLines) return undefined;
+  return rounds.at(-1)?.risk;
 }
 
 const Verdicts = z.strictObject({

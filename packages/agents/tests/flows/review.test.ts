@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  changedLines,
   isTestFile,
   nextRound,
   parkQuestion,
@@ -254,5 +255,21 @@ describe('parkRecommendation', () => {
     [{ kind: 'growth', lines: 90, files: 3 } as const, rounds(2, 1), 'stop' as const],
   ])('recommends %o after rounds %o: %s, never ship', (stop, done, expected) => {
     expect(parkRecommendation(stop, done)).toBe(expected);
+  });
+});
+
+describe('changedLines', () => {
+  test('counts added and removed lines, never the file headers', () => {
+    const diff = [
+      'diff --git a/src/a.ts b/src/a.ts',
+      '--- a/src/a.ts',
+      '+++ b/src/a.ts',
+      '@@ -1,2 +1,2 @@',
+      ' kept',
+      '-old',
+      '+new',
+      '+added',
+    ].join('\n');
+    expect(changedLines(diff)).toBe(3);
   });
 });
