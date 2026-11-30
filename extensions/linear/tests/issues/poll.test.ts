@@ -493,11 +493,36 @@ describe('linearFeeder', () => {
 
   const alan = { id: 'alan', email: 'alan@example.com', name: 'Alan' };
   test.each([
-    ['its assignee, by name', { id: 'ana', email: 'ana@example.com', name: 'Ana' }, alan, { name: 'Ana', role: 'assignee' } satisfies TicketOwner],
-    ['its assignee, by address when Linear gives no name', { id: 'ana', email: 'ana@example.com' }, alan, { name: 'ana@example.com', role: 'assignee' } satisfies TicketOwner],
-    ['its creator, when Edgar holds the card', { id: 'me', email: 'edgar@example.com' }, alan, { name: 'Alan', role: 'creator' } satisfies TicketOwner],
-    ['its creator, when nobody holds the card', null, alan, { name: 'Alan', role: 'creator' } satisfies TicketOwner],
-    ['nobody, on a card Edgar filed and holds', { id: 'me', email: 'edgar@example.com' }, { id: 'me', email: 'edgar@example.com' }, undefined],
+    [
+      'its assignee, by name',
+      { id: 'ana', email: 'ana@example.com', name: 'Ana' },
+      alan,
+      { name: 'Ana', role: 'assignee' } satisfies TicketOwner,
+    ],
+    [
+      'its assignee, by address when Linear gives no name',
+      { id: 'ana', email: 'ana@example.com' },
+      alan,
+      { name: 'ana@example.com', role: 'assignee' } satisfies TicketOwner,
+    ],
+    [
+      'its creator, when Edgar holds the card',
+      { id: 'me', email: 'edgar@example.com' },
+      alan,
+      { name: 'Alan', role: 'creator' } satisfies TicketOwner,
+    ],
+    [
+      'its creator, when nobody holds the card',
+      null,
+      alan,
+      { name: 'Alan', role: 'creator' } satisfies TicketOwner,
+    ],
+    [
+      'nobody, on a card Edgar filed and holds',
+      { id: 'me', email: 'edgar@example.com' },
+      { id: 'me', email: 'edgar@example.com' },
+      undefined,
+    ],
   ])('names as the person a card belongs to %s', async (_case, assignee, creator, owner) => {
     const node = {
       id: 'issue-1',

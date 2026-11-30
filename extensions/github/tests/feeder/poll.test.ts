@@ -410,7 +410,10 @@ describe('githubFeeder', () => {
   });
 
   test('flags only the issue assigned to the token account, reading that account once', async () => {
-    const assigned = { ...issueAt(7, stamp(0)), assignees: [{ id: 42, login: 'edgar-user', type: 'User' }] };
+    const assigned = {
+      ...issueAt(7, stamp(0)),
+      assignees: [{ id: 42, login: 'edgar-user', type: 'User' }],
+    };
     const other = { ...issueAt(8, stamp(1)), assignees: [{ id: 99, login: 'ada', type: 'User' }] };
     const { feeder, sent } = feederWith([
       answer(200, [assigned, other]),
@@ -440,7 +443,9 @@ describe('githubFeeder', () => {
     });
     const fake = replay([
       answer(201, { token: 'ghs_app', expires_at: '2099-01-01T00:00:00Z' }),
-      answer(200, [{ ...issueAt(7, stamp(0)), assignees: [{ id: 77, login: 'edgar-app[bot]', type: 'Bot' }] }]),
+      answer(200, [
+        { ...issueAt(7, stamp(0)), assignees: [{ id: 77, login: 'edgar-app[bot]', type: 'Bot' }] },
+      ]),
       answer(200, { id: 123456, slug: 'edgar-app' }),
       answer(200, { id: 77, login: 'edgar-app[bot]' }),
       noContext(),

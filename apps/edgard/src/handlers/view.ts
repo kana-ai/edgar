@@ -119,7 +119,9 @@ function endingOf(facts: RunFacts, current: StepBrief | undefined) {
     ...(since === undefined || since === null ? {} : { waitingSince: since.toISOString() }),
     ...(behalf.success ? { onBehalf: behalf.data.item.requestedBy.name.slice(0, 200) } : {}),
     ...(owner.success
-      ? { ticketOwner: { ...owner.data.item.owner, name: owner.data.item.owner.name.slice(0, 200) } }
+      ? {
+          ticketOwner: { ...owner.data.item.owner, name: owner.data.item.owner.name.slice(0, 200) },
+        }
       : {}),
     ...(facts.pullUrl === undefined ? {} : { pullUrl: facts.pullUrl }),
   };
