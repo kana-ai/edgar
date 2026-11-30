@@ -204,6 +204,9 @@ const analysisAgents: ReadonlySet<string> = new Set([
   cardAgents.plan,
 ]);
 
+/** The card.to-pr steps that analyse a card, whichever agent a project's `[stages]` gives them. */
+const analysisSteps: ReadonlySet<string> = new Set(['triage', 'analyze', 'plan']);
+
 /** A full commit id. */
 const fullCommit = /^[0-9a-f]{40}$/;
 
@@ -293,7 +296,8 @@ async function slotFor(
     seenCommit,
     protected: globs = [],
   } = target.value;
-  if (seenCommit !== undefined && analysisAgents.has(request.agent)) {
+  const analysis = analysisAgents.has(request.agent) || analysisSteps.has(request.step);
+  if (seenCommit !== undefined && analysis) {
     const pinned = await pinnedSlot(dependencies, runId, repository, seenCommit);
     if (pinned.ok)
       return ok({

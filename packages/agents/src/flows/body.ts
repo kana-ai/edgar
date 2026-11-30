@@ -17,7 +17,7 @@ export type CiState =
       readonly checks: readonly string[];
     };
 
-/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, the implementer's notes, or null, why no test fails on the base commit, or null, triage's reason as the cause, the verifier's risk, the card's address to link when the repository is private, or null, the other parts of a change across repositories, what the evidence providers gave, and the address their kept images are linked under, or null. */
+/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, the implementer's notes, or null, why no test fails on the base commit, or null, triage's reason as the cause, the verifier's risk, the card's address to link when the repository is private, or null, the other parts of a change across repositories, what the evidence providers gave, and the address their kept images are linked under, or null, and whether the project turns review off. */
 export interface BodyInput {
   readonly plan: Plan;
   readonly cardTitle: UntrustedText;
@@ -37,6 +37,7 @@ export interface BodyInput {
   readonly parts: readonly { readonly repository: string; readonly url: string | null }[];
   readonly evidence: readonly EvidenceEntry[];
   readonly publicAddress: string | null;
+  readonly reviewOff: boolean;
 }
 
 const denied = [
@@ -229,11 +230,13 @@ function unreadLines(rounds: readonly RoundFacts[]): string[] {
 }
 
 /**
- * Sums up the review rounds: how many read the change with the findings upheld, fixed and dropped, then the findings fixed, the ones still open when a person shipped as it is, and each one a second reading set aside; "found nothing" only when the last review read the change and raised nothing at all.
+ * Sums up the review rounds, or says review is turned off: how many read the change with the findings upheld, fixed and dropped, then the findings fixed, the ones still open when a person shipped as it is, and each one a second reading set aside; "found nothing" only when the last review read the change and raised nothing at all.
  * @param rounds The review rounds, oldest first; every round but the last had its upheld findings fixed.
+ * @param off Whether the project turns review off, so no reviewer read the change.
  * @returns The lines of the section.
  */
-function reviewLines(rounds: readonly RoundFacts[]): string[] {
+function reviewLines(rounds: readonly RoundFacts[], off: boolean): string[] {
+  if (off) return ['Review is turned off for this project, so no reviewer read this change.'];
   const fixed = rounds.slice(0, -1).flatMap((round) => round.upheld);
   const open = rounds.at(-1)?.upheld ?? [];
   const dropped = rounds.flatMap((round) => round.dropped.map((entry) => entry.finding));
@@ -423,7 +426,7 @@ export function pullText(input: BodyInput): { readonly title: string; readonly b
     '',
     ...evidenceLines(input.evidence, input.publicAddress),
     '## Code review',
-    ...reviewLines(input.rounds),
+    ...reviewLines(input.rounds, input.reviewOff),
     '',
     ...(input.untested.length === 0
       ? []

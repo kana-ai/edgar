@@ -128,6 +128,7 @@ export interface World {
   readonly prompts: string[];
   parent: unknown;
   logTail: Result<string, ProviderError>;
+  rerun: Result<void, ProviderError>;
   readonly threads: ThreadReply[];
   readonly replied: Map<string, ThreadReply>;
   limits: RunLimits;
@@ -163,6 +164,7 @@ export function world(): World {
       configuration: { checks: ['unit'] },
       analyze: false,
       neighbours: [],
+      stages: {},
     },
     replies: {
       triage: JSON.stringify({ decision: 'work', reason: 'The button submits twice.', facts: [] }),
@@ -243,6 +245,7 @@ export function world(): World {
     prompts: [],
     parent: undefined,
     logTail: ok('error: unused variable x'),
+    rerun: ok(undefined),
     threads: [],
     replied: new Map(),
     limits: {
@@ -324,7 +327,10 @@ function forge(state: World): Forge {
     },
     checks: async (_repository, sha) =>
       logged(state, `forge:checks:${sha === base ? 'base' : 'head'}`, nextChecks(state)),
-    rerun: async (_repository, check) => logged(state, `forge:rerun:${check}`, undefined),
+    rerun: async (_repository, check) => {
+      state.log.push(`forge:rerun:${check}`);
+      return state.rerun;
+    },
     log: async (_repository, check) => {
       state.log.push(`forge:log:${check}`);
       return state.logTail;
@@ -479,13 +485,19 @@ async function runStep(
  * Drives a run through a workflow's steps the way the engine does: each input stored as JSON, a jump followed to its target, a cancel ending the run, and a person wait with no answer left parked.
  * @param workflow The workflow.
  * @param state The world.
- * @param input The run input.
+ * @param input The run input, or the input of the step it starts from.
+ * @param from The step it starts from, as a run a worker takes up again; the first when left out.
  * @returns Where the run ended.
  */
-export async function drive(workflow: Workflow, state: World, input: unknown): Promise<Driven> {
+export async function drive(
+  workflow: Workflow,
+  state: World,
+  input: unknown,
+  from?: string,
+): Promise<Driven> {
   const reached: string[] = [];
   const names = workflow.steps.map((step) => step.name);
-  let index = 0;
+  let index = from === undefined ? 0 : names.indexOf(from);
   let value: unknown = input;
   while (index < workflow.steps.length) {
     const step = workflow.steps[index];

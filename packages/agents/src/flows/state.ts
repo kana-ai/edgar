@@ -62,7 +62,16 @@ export const RunInput = z.strictObject({
 /** The input a card.to-pr run starts with. */
 export type RunInput = z.infer<typeof RunInput>;
 
-/** What the workflow needs to know about the run's project: its forge, repository, checks, CI, whether its commits are signed off, the labels its pull requests get, the path globs a change to which waits for a person, the labels that mark a card a bug, the gates a person clears before the branch, whether its repository is private, so its pull requests may link the card, non-secret configuration, the workspace's other projects with their repositories, which a change may also need, and where its releases are read when it waits for a merged fix to run; a state stored before sign-off, labels protected paths or privacy existed reads as not signed off, unlabeled, protecting nothing and public. */
+/** One stage's settings as a run keeps them from the project's `[stages]`: the agent that runs it in place of the workflow's own, whether a person approves before it starts, and whether it runs at all. */
+export const StageSettings = z.strictObject({
+  agent: z.string().min(1).max(40).exactOptional(),
+  approval: z.enum(['none', 'before']).default('none'),
+  enabled: z.boolean().default(true),
+});
+/** One stage's settings as a run keeps them. */
+export type StageSettings = z.infer<typeof StageSettings>;
+
+/** What the workflow needs to know about the run's project: its forge, repository, checks, CI, whether its commits are signed off, the labels its pull requests get, the path globs a change to which waits for a person, the labels that mark a card a bug, the gates a person clears before the branch, whether its repository is private, so its pull requests may link the card, non-secret configuration, the workspace's other projects with their repositories, which a change may also need, where its releases are read when it waits for a merged fix to run, and its stage settings, which the first step keeps for the whole run; a state stored before sign-off, labels, protected paths, privacy or stage settings existed reads as not signed off, unlabeled, protecting nothing, public and running every stage as the workflow does. */
 export const ProjectFacts = z.strictObject({
   mount: z.string().min(1),
   repository: PullWatch.shape.repository,
@@ -101,6 +110,7 @@ export const ProjectFacts = z.strictObject({
       waitDays: z.int().min(1),
     })
     .optional(),
+  stages: z.record(z.string().min(1).max(40), StageSettings).default({}),
 });
 /** What the workflow needs to know about the run's project. */
 export type ProjectFacts = z.infer<typeof ProjectFacts>;
@@ -141,7 +151,19 @@ export const Seen = z.strictObject({
 export const slotFacts = z.strictObject({ path: z.string().min(1), base: commitId });
 
 /** Which person wait each question so far was for, oldest first, so a repeat of a wait's question goes under the first one's notice. */
-const asked = z.array(z.enum(['blocked', 'park', 'hold', 'ci-park', 'catch-up-park']));
+const asked = z.array(
+  z.enum([
+    'blocked',
+    'park',
+    'hold',
+    'ci-park',
+    'catch-up-park',
+    'approve-implement',
+    'approve-review',
+    'approve-bounce',
+    'approve-vet',
+  ]),
+);
 
 /** The instructions people gave with their answers, oldest first, for every later round; a state stored before they existed reads as none. */
 const instructions = z.array(z.string()).default([]);
@@ -441,6 +463,12 @@ export const RetryAnswer = z.union([
   picked(RetryOption),
   instructed(RetryOption.enum.one_more_round),
 ]);
+
+/** The options of a stage a person approves before it starts. */
+export const ApproveOption = z.enum(['go', 'stop']);
+
+/** What a person answers before a stage the project asks approval for: go or stop with an optional instruction, or an instruction alone, which means go with it. */
+export const ApproveAnswer = z.union([picked(ApproveOption), instructed(ApproveOption.enum.go)]);
 
 /** The options of a question triage asked. */
 export const AskOption = z.enum(['work', 'stop']);

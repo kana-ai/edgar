@@ -335,4 +335,27 @@ export const errors = {
     description: 'The evidence from #{mount} does not match its contract: #{reason}',
     fix: 'Update the extension behind #{mount}; this is a bug in the extension.',
   },
+  error_stage_required: {
+    kind: 'invalid',
+    description: 'Project #{project} turns off the #{stage} stage, which every run needs.',
+    fix: 'Remove enabled = false under [stages.#{stage}] in projects/#{project}/edgar.toml; only triage, review, bounce and vet can be turned off.',
+  },
+  error_stage_needs: {
+    kind: 'invalid',
+    description:
+      'Project #{project} runs the #{stage} stage but turns off #{needs}, which it needs.',
+    fix: 'Set enabled = false under [stages.#{stage}] too, or turn #{needs} back on.',
+  },
+  error_stage_approval_unsupported: {
+    kind: 'invalid',
+    description:
+      'Project #{project} asks for approval before the #{stage} stage, which cannot wait for one.',
+    fix: 'Remove approval under [stages.#{stage}]; a person can approve before implement, review, bounce and vet.',
+  },
+  error_stage_agent_unknown: {
+    kind: 'invalid',
+    description:
+      'Project #{project} runs the #{stage} stage with agent "#{agent}", but no loaded AGENT.md has that name.',
+    fix: 'Add agents/#{agent}/AGENT.md to the workspace, or fix the agent name under [stages.#{stage}].',
+  },
 } as const satisfies ErrorCatalog;
