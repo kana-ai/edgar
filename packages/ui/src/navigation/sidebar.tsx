@@ -136,7 +136,7 @@ const SearchButton = ({
       )}
     >
       <Icon icon={Search01Icon} className="shrink-0 text-faint" />
-      <span className={collapsed ? 'sr-only' : 'flex-1 text-start'}>Search</span>
+      <span className={collapsed ? 'sr-only' : 'flex-1 text-start'}>Search cards and runs</span>
       {collapsed ? null : <Kbd className="h-4.5 rounded-[4px] text-muted">⌘K</Kbd>}
     </button>
   );
@@ -157,7 +157,7 @@ type AccountProps = Pick<
 };
 
 /**
- * The account menu: who is signed in, Settings, then the appearance as a radio choice with the current one ticked, then Sign out when the app can sign the person out. Open from the full sidebar it is exactly as wide as its trigger; from the rail it opens beside it.
+ * The account menu: who is signed in, Settings, then the appearance as a radio choice with the current one ticked, then, on the rail, Sign out when the app can sign the person out; the full sidebar shows Sign out beside the name instead. Open from the full sidebar it is exactly as wide as its trigger; from the rail it opens beside it.
  * @param props The account, the chosen appearance, its handlers and whether the sidebar is a rail.
  * @returns The menu's popup.
  */
@@ -202,7 +202,7 @@ const AccountMenu = ({
         ))}
       </Menu.RadioGroup>
     </Menu.Group>
-    {onSignOut === undefined ? null : (
+    {onSignOut === undefined || !collapsed ? null : (
       <>
         <Menu.Separator />
         <Menu.Item lead={Logout01Icon} title="Sign out" onClick={onSignOut} />
@@ -212,12 +212,12 @@ const AccountMenu = ({
 );
 
 /**
- * The signed-in person at the foot, opening the account menu: the name, or on the rail a person icon named by the account.
+ * The signed-in person at the foot, opening the account menu, with Sign out beside the name when the app can sign the person out; on the rail a person icon named by the account, Sign out inside its menu.
  * @param props The account, the chosen appearance, the menu's handlers and whether the sidebar is a rail.
- * @returns The button and its menu.
+ * @returns The foot row: the button and its menu, and Sign out.
  */
 const AccountButton = (props: AccountProps) => {
-  const { accountName, collapsed } = props;
+  const { accountName, collapsed, onSignOut } = props;
   const trigger = (
     <Menu.Trigger
       aria-label={`Account menu: ${accountName}`}
@@ -237,11 +237,26 @@ const AccountButton = (props: AccountProps) => {
       )}
     </Menu.Trigger>
   );
-  return (
+  const menu = (
     <Menu.Root>
       {collapsed ? <Tooltip label={accountName}>{trigger}</Tooltip> : trigger}
       <AccountMenu {...props} />
     </Menu.Root>
+  );
+  if (collapsed) return menu;
+  return (
+    <div className="flex items-center gap-1 border-t border-dashed border-rule pt-1.5">
+      <div className="min-w-0 flex-1">{menu}</div>
+      {onSignOut === undefined ? null : (
+        <button
+          type="button"
+          onClick={onSignOut}
+          className={cn('h-7 shrink-0 rounded-[8px] px-1.5 text-meta text-muted', QUIET)}
+        >
+          Sign out
+        </button>
+      )}
+    </div>
   );
 };
 
