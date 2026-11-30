@@ -3,14 +3,24 @@ import { Icon, type IconSvgElement } from '#ui/icon/index';
 import { cn } from '#ui/styling/index';
 import { Tooltip } from './tooltip';
 
+/** The colour of a project's dot in the sidebar. */
+export type DotTone = 'run' | 'ok' | 'wait';
+
+/** One link: its icon, or a coloured dot for a project, and an optional count. */
 export type NavItem = {
   readonly id: string;
   readonly label: string;
   readonly href: string;
-  readonly icon: IconSvgElement;
-  /** A small count after the label; screen readers hear it followed by `meaning`, e.g. "waiting on you". */
-  readonly count?: { readonly value: number; readonly meaning: string } | undefined;
-};
+  /** A small count after the label: the number, read with `meaning` (e.g. "waiting on you"), or `shown` in full when set (e.g. "2 wait on you"). */
+  readonly count?:
+    | { readonly value: number; readonly meaning: string; readonly shown?: string | undefined }
+    | undefined;
+} & ({ readonly icon: IconSvgElement } | { readonly dot: DotTone });
+
+const DOT = { run: 'bg-run', ok: 'bg-ok', wait: 'bg-wait' } as const satisfies Record<
+  DotTone,
+  string
+>;
 
 /** A labelled run of items: the main nav, Workspace, or an extension's screens under its name. */
 export type NavGroup = {
@@ -54,18 +64,28 @@ const NavLink = ({ item, selected, collapsed, ...trigger }: NavLinkProps) => (
         : 'hover-fine:hover:bg-hover hover-fine:hover:text-ink',
     )}
   >
-    <Icon
-      icon={item.icon}
-      className={cn(
-        'shrink-0 transition-colors duration-140 motion-reduce:transition-none',
-        selected ? 'text-ink' : 'text-muted hover-fine:group-hover/ni:text-ink',
-      )}
-    />
+    {'icon' in item ? (
+      <Icon
+        icon={item.icon}
+        className={cn(
+          'shrink-0 transition-colors duration-140 motion-reduce:transition-none',
+          selected ? 'text-ink' : 'text-muted hover-fine:group-hover/ni:text-ink',
+        )}
+      />
+    ) : (
+      <span aria-hidden className="flex size-4 shrink-0 items-center justify-center">
+        <span className={cn('size-1.5 rounded-full', DOT[item.dot])} />
+      </span>
+    )}
     <span className={collapsed ? 'sr-only' : 'min-w-0 flex-1 truncate'}>{item.label}</span>
     {item.count === undefined ? null : (
       <span className={collapsed ? 'sr-only' : 'text-meta font-normal text-muted'}>
-        {item.count.value}
-        <span className="sr-only">{` ${item.count.meaning}`}</span>
+        {item.count.shown ?? (
+          <>
+            {item.count.value}
+            <span className="sr-only">{` ${item.count.meaning}`}</span>
+          </>
+        )}
       </span>
     )}
     {collapsed && item.count !== undefined ? (

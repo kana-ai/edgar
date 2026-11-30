@@ -99,6 +99,22 @@ describe('parseConfiguration', () => {
     });
   });
 
+  test('takes the invocation id of the worker the watchdog last killed, which the unit writes', () => {
+    const killed = '592f0770dca1469f9bc25faa40fe5430';
+    expect(parseConfiguration({ EDGAR_WATCHDOG_KILLED: killed })).toMatchObject({
+      ok: true,
+      value: { watchdogKilled: killed },
+    });
+    expect(parseConfiguration({})).toMatchObject({
+      ok: true,
+      value: { watchdogKilled: undefined },
+    });
+    expect(parseConfiguration({ EDGAR_WATCHDOG_KILLED: 'watchdog' })).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_configuration_invalid' }],
+    });
+  });
+
   test('takes the toolchain cache when it is set', () => {
     const folders = {
       EDGAR_SESSION_ROOT: '/srv/e/sessions',

@@ -113,11 +113,13 @@ async function queue(notices: readonly (readonly [string, QueuedNotice])[]): Pro
  * Drains the outbox through the notifier subscriber.
  * @param notifier The notifier, or undefined for none mounted.
  * @param runPage Links a run to its page, when the web console's address is known.
+ * @param batches How many batches the drain may take; as few as a test needs where it counts attempts, so a retry whose jitter came out near zero waits for the next call.
  * @returns The drain's tally.
  */
 async function drainNotices(
   notifier: Notifier | undefined,
   runPage?: (run: RunId) => string | undefined,
+  batches = 5,
 ) {
   const lane = outboxLane(
     (message, signal) => deliverNotice(database(), notifier, message, signal, runPage),
@@ -125,7 +127,7 @@ async function drainNotices(
   );
   return drain(database(), lane, {
     batch: 20,
-    maxBatches: 5,
+    maxBatches: batches,
     signal: new AbortController().signal,
   });
 }
@@ -300,9 +302,12 @@ describe('the notifier subscriber', () => {
 
   test('retries a temporary failure and gives up on a permanent one at once', async () => {
     await queue([['question-1', question]]);
-    await drainNotices(fakeNotifier(failure('temporary')).notifier);
+    await drainNotices(fakeNotifier(failure('temporary')).notifier, undefined, 1);
     const retried = await rows();
-    await database().updateTable('outbox').set({ ready_at: new Date() }).execute();
+    await database()
+      .updateTable('outbox')
+      .set({ ready_at: new Date(0) })
+      .execute();
     await drainNotices(fakeNotifier(failure('permanent')).notifier);
     expect(retried.map((row) => [row.status, row.attempts])).toEqual([['pending', 1]]);
     expect((await rows()).map((row) => [row.status, row.attempts])).toEqual([['dead', 2]]);
@@ -322,8 +327,11 @@ describe('the notifier subscriber', () => {
     });
     const failing = fakeNotifier(failure('temporary')).notifier;
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      await database().updateTable('outbox').set({ ready_at: new Date() }).execute();
-      await drainNotices(failing);
+      await database()
+        .updateTable('outbox')
+        .set({ ready_at: new Date(0) })
+        .execute();
+      await drainNotices(failing, undefined, 1);
     }
     const kept = await database()
       .selectFrom('outbox')
@@ -341,9 +349,10 @@ describe('the notifier subscriber', () => {
  * Drains the outbox through two notifier mounts: the first one's rows, copied to the mount named mail, and mail's own rows.
  * @param first The first notifier.
  * @param mail The notifier of the mail mount.
+ * @param batches How many batches the drain may take; as few as a test needs where it counts attempts, so a retry whose jitter came out near zero waits for the next call.
  * @returns The drain's tally.
  */
-async function drainBoth(first: Notifier, mail: Notifier) {
+async function drainBoth(first: Notifier, mail: Notifier, batches = 5) {
   const lane = outboxLane(
     (message, signal) =>
       message.subscriber === notifierSubscriber
@@ -353,7 +362,7 @@ async function drainBoth(first: Notifier, mail: Notifier) {
   );
   return drain(database(), lane, {
     batch: 20,
-    maxBatches: 5,
+    maxBatches: batches,
     signal: new AbortController().signal,
   });
 }
@@ -375,7 +384,10 @@ async function lanes() {
  * @returns Once updated.
  */
 async function readyNow(): Promise<void> {
-  await database().updateTable('outbox').set({ ready_at: new Date() }).execute();
+  await database()
+    .updateTable('outbox')
+    .set({ ready_at: new Date(0) })
+    .execute();
 }
 
 describe('notifier mounts after the first', () => {
@@ -426,7 +438,7 @@ describe('notifier mounts after the first', () => {
   test("retry their own failure without posting the first notifier's notice again", async () => {
     await queue([['question-1', question]]);
     const first = fakeNotifier();
-    await drainBoth(first.notifier, fakeNotifier(failure('temporary')).notifier);
+    await drainBoth(first.notifier, fakeNotifier(failure('temporary')).notifier, 2);
     const failed = await lanes();
     await readyNow();
     const mail = fakeNotifier();
@@ -486,7 +498,7 @@ describe('notifier mounts after the first', () => {
   test('get their notice once while the first notifier fails, then refuses for good', async () => {
     await queue([['question-1', question]]);
     const mail = fakeNotifier();
-    await drainBoth(fakeNotifier(failure('temporary')).notifier, mail.notifier);
+    await drainBoth(fakeNotifier(failure('temporary')).notifier, mail.notifier, 1);
     await readyNow();
     await drainBoth(fakeNotifier(failure('permanent')).notifier, mail.notifier);
     expect(mail.posts).toHaveLength(1);
