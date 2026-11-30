@@ -357,6 +357,7 @@ function checksContext(
         exists: async () => false,
         remove: async () => undefined,
         folder: async () => ok(undefined),
+        lock: (_path, work) => work(),
       },
       repositoryOf: async () =>
         ok({

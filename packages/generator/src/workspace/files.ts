@@ -5,7 +5,12 @@ import {
   DEFAULT_PORT,
 } from '@edgar/configuration';
 import { Buffer } from 'node:buffer';
-import type { Preset, PresetExtension, PresetProject } from '../presets/definition';
+import type {
+  Preset,
+  PresetExtension,
+  PresetProject,
+  PresetRepository,
+} from '../presets/definition';
 
 /** An inline TOML table of texts and numbers, such as a feeder's `statuses` or `batch`. */
 type TomlTable = { readonly [key: string]: string | number | undefined };
@@ -146,12 +151,12 @@ function stackLines(stack: PresetProject['stack']): string[] {
 }
 
 /**
- * Writes a project's `edgar.toml`, with its log investigations, releases, stage timeouts, added approvals, slot environment and dev stack when the preset sets them.
- * @param project The project.
- * @returns The file's text.
+ * Writes one [[repositories]] entry of a project file, with only the settings the preset gives it.
+ * @param repository The repository.
+ * @returns The entry's lines, after a blank one.
  */
-function projectToml(project: PresetProject): string {
-  const repositories = project.repositories.flatMap((repository) => [
+function repositoryToml(repository: PresetRepository): readonly string[] {
+  return [
     '',
     '[[repositories]]',
     `url = ${toml(repository.url)}`,
@@ -160,7 +165,17 @@ function projectToml(project: PresetProject): string {
     ...(repository.labels === undefined ? [] : [`labels = ${valueOf(repository.labels)}`]),
     ...(repository.private === true ? ['private = true'] : []),
     ...(repository.sign_off === true ? ['sign_off = true'] : []),
-  ]);
+    ...(repository.forge === undefined ? [] : [`forge = ${toml(repository.forge)}`]),
+  ];
+}
+
+/**
+ * Writes a project's `edgar.toml`, with its log investigations, releases, stage timeouts, added approvals, slot environment and dev stack when the preset sets them.
+ * @param project The project.
+ * @returns The file's text.
+ */
+function projectToml(project: PresetProject): string {
+  const repositories = project.repositories.flatMap(repositoryToml);
   const feeders = (project.feeders ?? []).flatMap((feeder) => tableOf('feeders', feeder));
   const setup = (project.setup ?? []).flatMap((step) => tableOf('setup', step));
   const checks = (project.checks ?? []).flatMap((check) => tableOf('checks', check));

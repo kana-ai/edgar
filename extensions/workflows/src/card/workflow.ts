@@ -1,4 +1,4 @@
-import type { CallFailure, Problem, Result } from '@edgar/core';
+import type { CallFailure, CallKey, Problem, Result } from '@edgar/core';
 import {
   defaultRetryPolicy,
   defineAgentStep,
@@ -216,7 +216,7 @@ export const checksSeconds = 4 * 3600;
  * @param stage The stage.
  * @param schemas The input and output schemas.
  * @param target Names the outside object from the input.
- * @param call Makes the call.
+ * @param call Makes the call; it gets the step's call key, which a send after a lost answer repeats, so it can find what the earlier send made.
  * @param runSeconds How long one call may run, for work that takes minutes; a short call's limit without it.
  * @returns The remote step.
  */
@@ -225,7 +225,12 @@ export function idempotent<I, O>(
   stage: number,
   schemas: { readonly input: z.ZodType<I>; readonly output: z.ZodType<O> },
   target: (input: I) => string,
-  call: (context: StepContext, input: I, signal: AbortSignal) => Promise<Result<O, CallFailure>>,
+  call: (
+    context: StepContext,
+    input: I,
+    signal: AbortSignal,
+    key: CallKey,
+  ) => Promise<Result<O, CallFailure>>,
   runSeconds?: number,
 ): RemoteStep<I, O> {
   return defineRemoteStep({
@@ -237,7 +242,7 @@ export function idempotent<I, O>(
     retry: defaultRetryPolicy,
     ...schemas,
     target,
-    call: (context, input, _key, signal) => call(context, input, signal),
+    call: (context, input, key, signal) => call(context, input, signal, key),
   });
 }
 
@@ -755,7 +760,7 @@ function ciSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       7,
       { input: Drafted, output: Drafted },
       (state) => state.head,
-      (context, state, signal) => cycled(ports, context, state, signal),
+      (context, state, signal, key) => cycled(ports, context, state, signal, key),
     );
   return [
     cycle('ci-1'),

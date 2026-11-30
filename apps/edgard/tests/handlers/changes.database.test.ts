@@ -144,6 +144,7 @@ function fakeGit(exists = true) {
     exists: async () => exists,
     remove: async () => undefined,
     folder: async () => ok(undefined),
+    lock: (_path, work) => work(),
   };
   return { git, calls };
 }
@@ -212,6 +213,7 @@ describe('runsChanges with the checkout', () => {
       exists: async () => true,
       remove: async () => undefined,
       folder: async () => ok(undefined),
+      lock: (_path, work) => work(),
     };
     expect(await createRunsChanges({ database, git })({ runId: run }, viewer)).toEqual({
       ok: true,

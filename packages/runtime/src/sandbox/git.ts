@@ -1,5 +1,16 @@
-import { err, fromPromise, ok, problem, type Problem, type Result, type Secret } from '@edgar/core';
-import { chmod, lstat, mkdir, rm, stat } from 'node:fs/promises';
+import {
+  err,
+  fromPromise,
+  fromThrowing,
+  ok,
+  problem,
+  type Problem,
+  type Result,
+  type Secret,
+} from '@edgar/core';
+import { readFileSync, rmSync } from 'node:fs';
+import { chmod, lstat, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { errors } from '../error';
 import { cloneConfig, type GitPort } from './slots';
 
@@ -38,9 +49,10 @@ export interface GitCredentialSource {
   readonly token: () => Promise<Result<Secret, Problem>>;
 }
 
-/** How a git port reaches remotes: with credentials for one host, or with none. */
+/** How a git port reaches remotes, with credentials for one host or with none, and where it warns. */
 export interface GitPortOptions {
   readonly credentials?: GitCredentialSource;
+  readonly warn?: Warn;
 }
 
 /** The fixed credential helper: it answers `get` with the username and token from its own environment, so neither is ever in argv, a URL or a config file. */
@@ -181,6 +193,142 @@ export async function realFolder(path: string, mode: number): Promise<Result<voi
     : err(failed);
 }
 
+/** How old a lock is before a waiter takes it over, as left by a process that died while it held it. */
+const staleLock = 15 * 60 * 1000;
+
+/** How long a waiter sleeps between tries for a lock. */
+const lockPause = 250;
+
+/** The file inside a lock folder that holds its holder's token, so a holder lets go only of its own lock. */
+const lockOwner = 'owner';
+
+/**
+ * Makes the lock folder with this holder's token in it.
+ * @param lock The lock folder.
+ * @param token This holder's token.
+ * @param failed The problem of a lock that cannot be made.
+ * @returns True once made, false while another holder has it, or `error_git_failed`.
+ */
+async function makeLock(
+  lock: string,
+  token: string,
+  failed: Problem,
+): Promise<Result<boolean, Problem>> {
+  const made = await fromPromise(
+    () => mkdir(lock),
+    (thrown) => thrown,
+  );
+  if (!made.ok)
+    return made.error instanceof Error && 'code' in made.error && made.error.code === 'EEXIST'
+      ? ok(false)
+      : err(failed);
+  const named = await fromPromise(
+    () => writeFile(join(lock, lockOwner), token, { flag: 'wx' }),
+    () => failed,
+  );
+  if (named.ok) return ok(true);
+  const removed = await fromPromise(
+    () => rm(lock, { recursive: true, force: true }),
+    () => failed,
+  );
+  return removed.ok ? named : removed;
+}
+
+/**
+ * Moves a stale lock aside under a name of its own, so only one waiter takes it over, then deletes it; a rename that fails means another waiter moved it first, and the caller tries again.
+ * @param lock The lock folder.
+ * @param failed The problem of a moved lock that cannot be deleted.
+ * @returns Nothing, or `error_git_failed` when the moved lock cannot be deleted.
+ */
+async function moveAside(lock: string, failed: Problem): Promise<Result<void, Problem>> {
+  const aside = `${lock}.stale-${crypto.randomUUID()}`;
+  const moved = await fromPromise(
+    () => rename(lock, aside),
+    () => failed,
+  );
+  if (!moved.ok) return ok(undefined);
+  return fromPromise(
+    () => rm(aside, { recursive: true, force: true }),
+    () => failed,
+  );
+}
+
+/**
+ * Makes the lock folder, waiting while another process holds it, and taking over one whose age was read as {@link staleLock} or more.
+ * @param lock The lock folder.
+ * @param token This holder's token.
+ * @returns Nothing once held, or `error_git_failed` when the folder cannot be made.
+ */
+async function takeLock(lock: string, token: string): Promise<Result<void, Problem>> {
+  const failed = problem(errors, 'error_git_failed', { operation: 'lock', target: lock });
+  const parent = await fromPromise(
+    () => mkdir(dirname(lock), { recursive: true }),
+    () => failed,
+  );
+  if (!parent.ok) return parent;
+  for (let tries = 0; tries <= (2 * staleLock) / lockPause; tries += 1) {
+    const made = await makeLock(lock, token, failed);
+    if (!made.ok) return made;
+    if (made.value) return ok(undefined);
+    const age = await fromPromise(
+      async () => Date.now() - (await stat(lock)).mtimeMs,
+      () => failed,
+    );
+    if (!age.ok || age.value < staleLock) {
+      await Bun.sleep(lockPause);
+      continue;
+    }
+    const cleared = await moveAside(lock, failed);
+    if (!cleared.ok) return cleared;
+  }
+  return err(failed);
+}
+
+/** Writes a warning line with its fields. */
+export type Warn = (message: string, fields: Readonly<Record<string, string>>) => void;
+
+/**
+ * Lets go of the lock when it still holds this holder's token, and warns when it cannot; it runs synchronously so a `finally` can call it.
+ * @param lock The lock folder.
+ * @param token This holder's token.
+ * @param warn Where the warning goes, if anywhere.
+ * @returns Nothing; a lock left behind is taken over once stale.
+ */
+function letGo(lock: string, token: string, warn: Warn | undefined): void {
+  const released = fromThrowing(
+    () => {
+      if (readFileSync(join(lock, lockOwner), 'utf8') === token)
+        rmSync(lock, { recursive: true, force: true });
+    },
+    () => problem(errors, 'error_git_failed', { operation: 'unlock', target: lock }),
+  );
+  if (!released.ok) warn?.('a lock could not be let go', { code: released.error.code, lock });
+}
+
+/**
+ * Runs work while holding a lock folder beside a path, so the processes of one host take turns on it: making a folder is atomic, so only one process makes it.
+ * shortcut: a lock older than fifteen minutes is taken over, so work that runs longer can overlap the next, and a waiter that read the age just before another took the lock over can move the new lock aside; move to a kernel lock through a host helper if mirror fetches run that long.
+ * @param path The path the lock guards; the lock is the folder `<path>.lock`.
+ * @param work What runs while the lock is held.
+ * @param warn Where a lock that cannot be let go is warned about.
+ * @returns What the work returns, or `error_git_failed` when the lock cannot be taken.
+ */
+export async function heldLock<T>(
+  path: string,
+  work: () => Promise<Result<T, Problem>>,
+  warn?: Warn,
+): Promise<Result<T, Problem>> {
+  const lock = `${path}.lock`;
+  const token = crypto.randomUUID();
+  const taken = await takeLock(lock, token);
+  if (!taken.ok) return taken;
+  return Promise.resolve()
+    .then(work)
+    .finally(() => {
+      letGo(lock, token, warn);
+    });
+}
+
 /**
  * Builds the real git port: it spawns git, so the slot service is unit tested with a fake, and the commands and the folder maker on their own.
  * @param options The credentials of the one host remotes are fetched from, if any.
@@ -198,6 +346,7 @@ export function gitPortFor(options: GitPortOptions): GitPort {
       ).ok,
     remove: (path) => rm(path, { recursive: true, force: true }),
     folder: realFolder,
+    lock: (path, work) => heldLock(path, work, options.warn),
   };
 }
 

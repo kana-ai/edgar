@@ -63,14 +63,16 @@ describe('usageOf', () => {
   };
   const shown = usageOf(window, answers, [run], firstPage, clock);
 
-  test('fills every day of the month so far, today included, and counts the runs', () => {
+  test('fills every day of the month so far, today marked, and says the month and when it was read', () => {
     expect([
+      shown.data.range,
       shown.data.summary,
       shown.data.runCount,
       shown.data.days,
       shown.data.chart.bars,
     ]).toEqual([
-      '$4.25 · 1 run',
+      'November 2026 · days are UTC days',
+      'Updated 12:00 UTC',
       1,
       [
         { key: '2026-11-01', label: 'Nov 1', long: 'Sunday, Nov 1', cents: 300, estimateCents: 0 },
@@ -80,7 +82,7 @@ describe('usageOf', () => {
       [
         { key: '2026-11-01', label: 'Sun, Nov 1', value: 300 },
         { key: '2026-11-02', label: 'Mon, Nov 2', value: 0 },
-        { key: '2026-11-03', label: 'Tue, Nov 3', value: 125 },
+        { key: '2026-11-03', label: 'Tue, Nov 3', value: 125, today: true },
       ],
     ]);
   });
@@ -204,18 +206,46 @@ describe('usageOf', () => {
     ]);
   });
 
-  test('carries today and the month into the budget, with no workspace limit', () => {
-    expect(shown.data.budget).toEqual({
-      todayCents: 125,
-      todayEstimateCents: 0,
-      monthCents: 425,
-      dailyLimitCents: null,
-      monthlyLimitCents: null,
-      runLimitCents: null,
-      dayOfMonth: 3,
-      daysInMonth: 30,
-      monthEnd: 'Nov 30',
-    });
+  test('carries today and the month into the budget, and no limit for a reader who cannot see them', () => {
+    expect([shown.data.budget, shown.data.chart.limit, shown.data.notice]).toEqual([
+      {
+        todayCents: 125,
+        todayEstimateCents: 0,
+        monthCents: 425,
+        dailyLimitCents: null,
+        monthlyLimitCents: null,
+        runLimitCents: null,
+        limitsHidden: true,
+        dayOfMonth: 3,
+        daysInMonth: 30,
+        monthEnd: 'Nov 30',
+      },
+      false,
+      undefined,
+    ]);
+  });
+
+  test("draws the workspace's limits, the daily one as a line, and says when new runs wait for one", () => {
+    const limits = {
+      daily: { capCents: 15000, spentCents: 125 },
+      monthly: { capCents: null, spentCents: 425 },
+      held: true,
+    };
+    const capped = usageOf(
+      window,
+      { ...answers, days: { ...answers.days, limits } },
+      [run],
+      firstPage,
+      clock,
+    ).data;
+    expect([
+      capped.budget.dailyLimitCents,
+      capped.budget.monthlyLimitCents,
+      capped.budget.limitsHidden,
+      capped.chart.limit,
+      capped.chart.max,
+      capped.notice?.tone,
+    ]).toEqual([15000, null, undefined, true, 20000, 'wait']);
   });
 });
 
