@@ -4,7 +4,7 @@ import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { endedText, tellEnded } from '../../src/delivery/endings';
 import { owe } from '../../src/delivery/owe';
-import { endedNotice, runningRun, seedCardThread, toldOf } from '../seed';
+import { endedNotice, runningRun, seedCardThread, seedStep, toldOf } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
 
@@ -126,7 +126,9 @@ describe('tellEnded', () => {
     });
     expect(await toldOf(database(), fence.runId)).toEqual({
       comments: [],
-      notices: [{ kind: 'ended', card: { title: 'Test run' }, text: endedText('failed') }],
+      notices: [
+        { kind: 'ended', card: { title: 'Test run' }, text: endedText('failed'), link: 'Open run' },
+      ],
     });
   });
 
@@ -151,8 +153,103 @@ describe('tellEnded', () => {
           kind: 'ended',
           card: { id: 'ENG-412', title: 'Test run' },
           text: endedText({ stage: 'plan' }),
+          link: 'Open run ENG-412',
         },
       ],
     });
   });
+
+  test('names the step a failed run stopped at, its cause, and its run page by the card and step, and never says to retry a failure that will not pass', async () => {
+    const fence = await stoppedAt('triage', {
+      message: 'The program claude could not be checked',
+      retry: 'permanent',
+    });
+    const page = (run: RunId) => `https://edgar.example.com/runs/${run}`;
+    await transaction(database(), async (open) => {
+      await tellEnded(open, fence.runId, 'failed', page);
+      return ok(undefined);
+    });
+    const said =
+      'I stopped at the Triage step. The program claude could not be checked. A person needs to look at it before it is retried.';
+    expect(await commentOf(fence.runId)).toBe(
+      `${said}\n\n[Open run ENG-412 · Triage](${page(fence.runId)})`,
+    );
+    expect(await toldOf(database(), fence.runId)).toMatchObject({
+      notices: [
+        { update: { kind: 'ended', outcome: 'failed', said, link: 'Open run ENG-412 · Triage' } },
+      ],
+    });
+  });
+
+  test('says to retry a failed run only when its failure may pass on its own', async () => {
+    const fence = await stoppedAt('open_pull', {
+      message: 'GitHub did not answer.',
+      retry: 'temporary',
+    });
+    await transaction(database(), async (open) => {
+      await tellEnded(open, fence.runId, 'failed');
+      return ok(undefined);
+    });
+    expect(await commentOf(fence.runId)).toBe(
+      'I stopped at the Open pull step. GitHub did not answer. If it looks like a one-off, retry the run from its page and I will pick it up again.',
+    );
+  });
+
+  test('names the step a crashed run broke off at', async () => {
+    const fence = await stoppedAt('implement', null);
+    await transaction(database(), async (open) => {
+      await tellEnded(open, fence.runId, 'crashed');
+      return ok(undefined);
+    });
+    expect(await commentOf(fence.runId)).toStartWith(
+      'I stopped at the Implement step: the run broke off too many times',
+    );
+  });
 });
+
+/**
+ * Seeds a running run on card ENG-412 whose given step is unfinished and whose failure is the given one.
+ * @param step The unfinished step's name.
+ * @param failure The run's failure, or null.
+ * @returns The run's fence.
+ */
+async function stoppedAt(
+  step: string,
+  failure: { readonly message: string; readonly retry: string } | null,
+) {
+  const fence = await runningRun(database());
+  await seedCardThread(database(), fence.runId);
+  await database()
+    .updateTable('runs')
+    .set({
+      input: jsonb({ item: { key: 'ENG-412' } }),
+      failure: failure === null ? null : jsonb(failure),
+    })
+    .where('id', '=', fence.runId)
+    .execute();
+  await seedStep(database(), {
+    run_id: fence.runId,
+    name: step,
+    kind: 'agent',
+    status: 'failed',
+    finished_at: new Date(),
+    attempt: 1,
+    iteration: 0,
+  });
+  return fence;
+}
+
+/**
+ * Reads the comment a run's ending owes its card.
+ * @param run The run.
+ * @returns The comment's text.
+ */
+async function commentOf(run: RunId): Promise<unknown> {
+  const row = await database()
+    .selectFrom('owed_writes')
+    .select('desired')
+    .where('run_id', '=', run)
+    .where('slot', '=', `comment:ended:${run}`)
+    .executeTakeFirstOrThrow();
+  return row.desired;
+}

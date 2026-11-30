@@ -27,6 +27,8 @@ export interface RuntimeAdapter {
   readonly capabilities: RuntimeCapabilities;
   /** The program the runtime runs from the session PATH, which `edgar doctor` probes, when it runs one. */
   readonly binary?: string;
+  /** The oldest version of that program the runtime supports, which `edgar doctor` compares, when it states one. */
+  readonly minimumVersion?: string;
   readonly create: (host: RuntimeHost) => Result<Runtime, Problem>;
 }
 
@@ -42,6 +44,7 @@ export function defineRuntime(adapter: RuntimeAdapter): RuntimeAdapter {
     name: adapter.name,
     capabilities: Object.freeze({ ...adapter.capabilities }),
     ...(adapter.binary === undefined ? {} : { binary: adapter.binary }),
+    ...(adapter.minimumVersion === undefined ? {} : { minimumVersion: adapter.minimumVersion }),
     create: adapter.create,
   });
   defined.set(copy, copy);

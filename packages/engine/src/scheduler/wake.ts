@@ -23,6 +23,7 @@ import {
 import { sql } from 'kysely';
 import pg from 'pg';
 import { tellEnded } from '../delivery/endings';
+import type { RunPage } from '../delivery/notify';
 import { errors } from '../error';
 import { commit, failureJson } from '../store/guard';
 
@@ -247,12 +248,14 @@ async function waitingStep(open: DatabaseTransaction, id: RunId): Promise<StepId
  * @param open The run's own transaction.
  * @param id The run.
  * @param release The release writing.
+ * @param page Links the run to its page, for the comment of a wait that ran out.
  * @returns Whether it was woken or timed out, or a refusal that rolls back.
  */
 async function wakeOne(
   open: DatabaseTransaction,
   id: RunId,
   release: string,
+  page: RunPage | undefined,
 ): Promise<Result<'woken' | 'timed_out' | 'skipped', Problem>> {
   const run = await open
     .selectFrom('runs')
@@ -295,7 +298,7 @@ async function wakeOne(
     event: { type: 'run_failed', data: failure },
   });
   if (!failed.ok) return failed;
-  await tellEnded(open, id, 'unanswered');
+  await tellEnded(open, id, 'unanswered', page);
   return ok('timed_out');
 }
 
@@ -304,12 +307,14 @@ async function wakeOne(
  * @param database The typed database.
  * @param release The release writing.
  * @param limit How many due runs one pass takes.
+ * @param page Links a run to its page, for the comment of a wait that ran out.
  * @returns How many runs were woken and how many timed out, or the database failure that stopped the pass.
  */
 export async function wakeDue(
   database: Database,
   release: string,
   limit: number,
+  page?: RunPage,
 ): Promise<Result<WakeTally, DatabaseFailure>> {
   const due = await read(database, (reader) =>
     reader
@@ -325,7 +330,7 @@ export async function wakeDue(
   const tally = { woken: 0, timedOut: 0 };
   for (const row of due.value) {
     const outcome = await transaction(database, (open) =>
-      wakeOne(open, runId.parse(row.id), release),
+      wakeOne(open, runId.parse(row.id), release, page),
     );
     if (!outcome.ok && 'retry' in outcome.error) return err(outcome.error);
     tally.woken += outcome.ok && outcome.value === 'woken' ? 1 : 0;
