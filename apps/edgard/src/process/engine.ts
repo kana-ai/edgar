@@ -82,6 +82,7 @@ import {
   watchLoop,
   type Sources,
 } from './feeds';
+import { spendMilliseconds, watchSpend } from './spend';
 import { workerFloor, type DiskFloor } from './disk';
 import type { Logger } from './logger';
 import { askSubscriber, deliverAsk, type AskDelivery } from './asks';
@@ -520,6 +521,24 @@ interface RunOptions {
 }
 
 /**
+ * Watches the workspace's money caps once a minute, when it sets any, so a reached cap is told once per window.
+ * @param database The worker's database.
+ * @param caps The workspace's money caps.
+ * @param signal Stops the watch.
+ * @param logger Where a failed look is logged.
+ * @returns The watch, done once stopped.
+ */
+function spendLoop(
+  database: Database,
+  caps: SpendCaps,
+  signal: AbortSignal,
+  logger: Logger,
+): Promise<void> {
+  if (caps.daily === undefined && caps.monthly === undefined) return Promise.resolve();
+  return watchLoop('spend', () => watchSpend(database, caps), signal, logger, spendMilliseconds);
+}
+
+/**
  * Builds what the engine of a worker runs on: its database, workflows, slots, delivery, retention, triage cap, disk floor and money caps.
  * @param options The worker's run options.
  * @param context Where the engine logs, and the web console's address.
@@ -587,6 +606,7 @@ async function run(
   const slack = startReplies(sources, { ...options, logger }, signal);
   const sweeping = sweepOf(root, database, context, options, signal);
   const windowing = windowLoop(database, options.projects, { ...feeds, ...sources }, logger);
+  const capping = spendLoop(database, options.spend, signal, logger);
   const heartbeat = startHeartbeat(database, engine.value, { ...context, logger });
   return ok({
     check: () => engineCheck(engine.value, slack.state, options.disk),
@@ -594,7 +614,7 @@ async function run(
       clearInterval(heartbeat);
       await announce(database, { state: 'stopped', release, summary: stopText(release) }, context);
       controller.abort();
-      const loops = [polling, watching, deploying, slack.heard, sweeping, windowing];
+      const loops = [polling, watching, deploying, slack.heard, sweeping, windowing, capping];
       await Promise.all([engine.value.stopped, ...loops]);
     },
   });
