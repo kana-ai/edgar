@@ -1,5 +1,6 @@
 import {
   problem,
+  retryAtOf,
   type MappingRow,
   type Problem,
   type Progress,
@@ -114,6 +115,7 @@ function provider(
     readonly progress: Progress;
     readonly vendorCode: string | undefined;
     readonly cause: unknown;
+    readonly retryAt?: Date | undefined;
   },
 ): ProviderError {
   return { ...found, ...facts, provider: 'slack', operation: call.operation, target: call.target };
@@ -130,18 +132,6 @@ function keyOf(status: number, error: string | undefined): string {
   if (status === 429) return '429';
   if (status >= 500) return '5xx';
   return error ?? String(status);
-}
-
-/**
- * Reads when a rate limit resets from Slack's Retry-After header.
- * @param headers The answer's headers.
- * @returns The reset time in ISO form, or words saying it is unknown.
- */
-function resetOf(headers: Headers): string {
-  const after = Number(headers.get('retry-after') ?? Number.NaN);
-  return Number.isFinite(after) && after >= 0
-    ? new Date(Date.now() + after * 1000).toISOString()
-    : 'an unknown time';
 }
 
 /**
@@ -164,12 +154,13 @@ export function slackFailure(call: Call, answer: Answer): ProviderError {
     return provider(found, call, { retry: 'permanent', progress: 'bad_answer', vendorCode, cause });
   }
   const unsafe = row.retry === 'temporary' && !call.read && row.progress !== 'refused';
+  const retryAt = retryAtOf(answer.headers, Date.now());
   const found = problem(errors, row.code, {
     operation: call.operation,
-    reset: resetOf(answer.headers),
+    reset: retryAt?.toISOString() ?? 'an unknown time',
   });
   const retry = unsafe ? 'permanent' : row.retry;
-  return provider(found, call, { retry, progress: row.progress, vendorCode, cause });
+  return provider(found, call, { retry, progress: row.progress, vendorCode, cause, retryAt });
 }
 
 /**

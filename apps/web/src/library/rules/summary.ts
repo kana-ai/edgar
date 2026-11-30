@@ -1,5 +1,5 @@
 import type { OutputOf, RunState } from '@edgar/contracts';
-import { formatCents } from '@edgar/ui/data-display';
+import { formatCents, type ShownState } from '@edgar/ui/data-display';
 import type { Happened, RunSummary, StageProgress } from '@edgar/ui/screens';
 import { agoOf, startedOf } from './format';
 import { starterOf, ticketOf } from './runs';
@@ -15,6 +15,15 @@ const stateLabel = {
   cancelled: 'Stopped',
   parked: 'Parked',
 } as const satisfies Record<RunState, string>;
+
+/**
+ * Reads the state a run is shown in: its engine state, or `declined` when it ended because Edgar declined its card.
+ * @param detail The run.
+ * @returns The state its chip and mark show.
+ */
+export function shownStateOf(detail: OutputOf<'runsGet'>): ShownState {
+  return detail.failureCode === 'error_flow_declined' ? 'declined' : detail.state;
+}
 
 /** The workflow whose stages and steps the page names in plain words. */
 const cardWorkflow = 'card.to-pr';
@@ -228,8 +237,8 @@ export function summaryOf(
     title: detail.title,
     goal: stepWords(detail.workflow, detail.detail),
     status: {
-      state: detail.state,
-      label: stateLabel[detail.state],
+      state: shownStateOf(detail),
+      label: shownStateOf(detail) === 'declined' ? 'Declined' : stateLabel[detail.state],
       stage:
         stages.names[stages.current] ?? `Stage ${detail.stage.current} of ${detail.stage.total}`,
     },

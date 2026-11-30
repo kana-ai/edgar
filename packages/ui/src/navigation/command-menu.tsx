@@ -29,6 +29,8 @@ export type CommandMenuProps = {
   /** Hears each change of the typed text, to look up items the menu does not hold yet. */
   onQueryChange?: ((query: string) => void) | undefined;
   placeholder?: string | undefined;
+  /** A line above the results, such as that a lookup did not answer, so its missing items never read as none. */
+  note?: string | undefined;
 };
 
 /**
@@ -61,6 +63,7 @@ export const CommandMenu = ({
   onSelect,
   onQueryChange,
   placeholder = 'Search runs, tickets and commands',
+  note,
 }: CommandMenuProps) => {
   useToggleShortcut(open, onOpenChange);
   return (
@@ -96,6 +99,9 @@ export const CommandMenu = ({
                 </Dialog.Close>
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 pb-1">
+                {note === undefined ? null : (
+                  <output className="block px-2 pt-2.5 pb-1 text-meta text-muted">{note}</output>
+                )}
                 <Autocomplete.Empty className="px-2 py-6 text-body text-muted empty:hidden">
                   No matches
                 </Autocomplete.Empty>

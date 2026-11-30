@@ -72,6 +72,18 @@ describe('githubReader', () => {
       'temporary',
     ],
     [failed(429, { 'retry-after': '30' }), 'error_vanta_github_rate_limited', 'temporary'],
+    [
+      Response.json(
+        {
+          message:
+            'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.',
+          documentation_url: 'https://docs.github.com/rest/overview/rate-limits-for-the-rest-api',
+        },
+        { status: 403 },
+      ),
+      'error_vanta_github_rate_limited',
+      'temporary',
+    ],
     [failed(404), 'error_vanta_github_not_found', 'permanent'],
     [failed(422), 'error_vanta_github_invalid', 'permanent'],
     [failed(503), 'error_vanta_github_unavailable', 'temporary'],
@@ -82,6 +94,11 @@ describe('githubReader', () => {
     const { result } = await read(answer);
     expect(result).toMatchObject({ ok: false, error: { code, retry, provider: 'github' } });
     expect(JSON.stringify(result)).not.toContain('test-token-never-logged');
+  });
+
+  test('keeps the status GitHub answered as the vendor code', async () => {
+    const { result } = await read(failed(404));
+    expect(result).toMatchObject({ ok: false, error: { vendorCode: '404' } });
   });
 });
 
