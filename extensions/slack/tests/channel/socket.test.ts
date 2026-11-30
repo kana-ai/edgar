@@ -23,6 +23,9 @@ describe('connection', () => {
         sockets.log.push(`handled ${envelope.type}`);
       },
       new AbortController().signal,
+      () => {
+        sockets.log.push('greeted');
+      },
     );
     const [socket] = sockets.handlers;
     socket?.message(await frame('hello'));
@@ -30,7 +33,12 @@ describe('connection', () => {
     socket?.message('not json');
     socket?.message(await frame('disconnect'));
     expect(await running).toEqual({ ok: true, value: { greeted: true } });
-    expect(sockets.log).toEqual(['sent {"envelope_id":"env-1"}', 'handled interactive', 'closed']);
+    expect(sockets.log).toEqual([
+      'greeted',
+      'sent {"envelope_id":"env-1"}',
+      'handled interactive',
+      'closed',
+    ]);
   });
 
   test('ends ungreeted when the socket closes, and closes it when the signal aborts', async () => {
@@ -40,6 +48,7 @@ describe('connection', () => {
       'wss://a.slack.com/',
       () => undefined,
       new AbortController().signal,
+      () => undefined,
     );
     sockets.handlers[0]?.close();
     const stopper = new AbortController();
@@ -48,6 +57,7 @@ describe('connection', () => {
       'wss://a.slack.com/',
       () => undefined,
       stopper.signal,
+      () => undefined,
     );
     stopper.abort();
     expect(await closedEarly).toEqual({ ok: true, value: { greeted: false } });
@@ -61,6 +71,7 @@ describe('connection', () => {
       'wss://evil.com/',
       () => undefined,
       new AbortController().signal,
+      () => undefined,
     );
     expect(result).toMatchObject({ ok: false, error: { code: 'error_slack_app_token_unset' } });
   });

@@ -1,5 +1,6 @@
 import { readWorkspaceEnvironment } from '@edgar/configuration';
 import { checkWorkspace } from '@edgar/doctor';
+import { secretsOf } from './cards/ports';
 import { parseConfiguration } from './configuration';
 import { exitOnFatal, stopOnSignals } from './process/lifecycle';
 import { createLogger } from './process/logger';
@@ -20,6 +21,7 @@ if (!role.ok || !configuration.ok) {
 }
 const { root } = configuration.value;
 const environment = await readWorkspaceEnvironment(root, process.env);
+logger.hide(secretsOf(environment));
 const workspace = await checkWorkspace(root);
 if (role.value === 'workers') {
   console.log(String(workerCount({ workspace })));

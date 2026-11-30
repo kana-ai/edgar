@@ -202,6 +202,7 @@ function retryable(failure: ProviderError): boolean {
  * @param deliver Takes each envelope.
  * @param clock Waiting and randomness.
  * @param signal Stops it.
+ * @param greet Called each time Slack greets a connection.
  * @returns Nothing when stopped, or the failure that connecting again cannot fix.
  */
 async function stayConnected(
@@ -210,6 +211,7 @@ async function stayConnected(
   deliver: (envelope: Envelope) => void,
   clock: Clock,
   signal: AbortSignal,
+  greet: () => void,
 ): Promise<Result<void, ProviderError>> {
   let attempt = 0;
   while (!signal.aborted) {
@@ -218,7 +220,7 @@ async function stayConnected(
       context.log.error('slack socket mode stopped', { code: url.error.code });
       return err(url.error);
     }
-    const ran = url.ok ? await connection(context.connect, url.value, deliver, signal) : url;
+    const ran = url.ok ? await connection(context.connect, url.value, deliver, signal, greet) : url;
     if (signal.aborted) break;
     const greeted = ran.ok && ran.value.greeted;
     attempt = greeted ? 0 : attempt + 1;
@@ -269,7 +271,7 @@ export function slackChannel(context: ChannelContext, clock: Clock = systemClock
   const actorOf = actors(context);
   const fresh = firstSight();
   return {
-    listen: async (handler, signal) => {
+    listen: async (handler, signal, connected = () => undefined) => {
       const token = context.environment.SLACK_APP_TOKEN;
       const operation = 'apps.connections.open';
       if (token === undefined) {
@@ -288,7 +290,7 @@ export function slackChannel(context: ChannelContext, clock: Clock = systemClock
         chain = chain.then(() => handleOnce(listening, envelope, stop));
       };
       const reminding = keepReminding(context, people, clock, stop);
-      const result = await stayConnected(context, token, deliver, clock, stop);
+      const result = await stayConnected(context, token, deliver, clock, stop, connected);
       inner.abort();
       await Promise.all([chain, reminding]);
       return result;

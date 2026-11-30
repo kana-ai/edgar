@@ -167,6 +167,7 @@ export const claudeCodeAdapter: RuntimeAdapter = defineRuntime({
   name: 'claude-code',
   capabilities: claudeCodeCapabilities,
   binary,
+  minimumVersion,
   create: (host) =>
     ok(
       claudeCodeRuntime({

@@ -5,7 +5,7 @@ import {
   type TimelineStep,
 } from '@edgar/contracts';
 import { err, ok, problem, type Result } from '@edgar/core';
-import { commentSlot } from '@edgar/agents';
+import { commentSlot, stageLabel } from '@edgar/agents';
 import {
   parseRow,
   read,
@@ -150,7 +150,7 @@ function spanOf(step: StepRecord, run: RunRecord, now: Date): Span | undefined {
 }
 
 /**
- * Builds one stage row from its steps; hidden steps count toward the stage's state but are not listed.
+ * Builds one stage row from its steps, labelled as the run's workflow names the stage, else by its number; hidden steps count toward the stage's state but are not listed.
  * @param stage The zero-based stage.
  * @param steps The stage's steps in run order.
  * @param run The run.
@@ -185,7 +185,7 @@ function stageRow(
   const spans = rows.flatMap((row) => row.span ?? []);
   return {
     id: `stage-${stage + 1}`,
-    label: `Stage ${stage + 1}`,
+    label: stageLabel(run.workflow, stage) ?? `Stage ${stage + 1}`,
     number: stage + 1,
     state: stageState(steps.map((step) => stepStates[step.status])),
     ...(spans.length === 0
