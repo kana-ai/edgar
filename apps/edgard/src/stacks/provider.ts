@@ -7,6 +7,7 @@ import {
   problem,
   type EnvironmentLease,
   type EnvironmentRequest,
+  type EvidenceProvider,
   type Problem,
   type Problems,
   type ProviderError,
@@ -23,15 +24,16 @@ import { errors } from '../error';
 import type { Logger } from '../process/logger';
 import {
   callHelper,
+  helperFailed,
   notHealthyYet,
   portsPublic,
   stackFailure,
   type HelperContext,
   type HelperExit,
   type StackTarget,
-  type StackVerb,
 } from './helper';
 import { freeSlot, heldLease, leaseSlot, teamRun } from './leases';
+import { readCapture, screenshotEvidence, screenshotMount } from './screenshots';
 import { portsProblem, stackVariables, type StackSection } from './template';
 
 /** The free disk and memory of the host, in bytes. */
@@ -48,14 +50,19 @@ export interface StackContext extends HelperContext {
   readonly logger: Logger;
 }
 
-/** A worker's stacks: the slot environment of each project with `[stack]`, by project name, and the release of a run's stack by its stored lease, which a restarted worker still finds. */
+/** A worker's stacks: the slot environment of each project with `[stack]`, by project name, the release of a run's stack by its stored lease, which a restarted worker still finds, and the evidence provider of their screenshots, by mount id, when a project takes any. */
 export interface Stacks {
   readonly providers: ReadonlyMap<string, SlotEnvironment>;
   readonly release: (run: RunId) => Promise<void>;
+  readonly evidence: ReadonlyMap<string, EvidenceProvider>;
 }
 
 /** The stacks of a worker that runs none. */
-export const noStacks: Stacks = { providers: new Map(), release: async () => undefined };
+export const noStacks: Stacks = {
+  providers: new Map(),
+  release: async () => undefined,
+  evidence: new Map(),
+};
 
 /** A gibibyte, the unit of `[stack.needs]`. */
 const gigabyte = 1024 ** 3;
@@ -83,24 +90,6 @@ export async function hostRoom(): Promise<HostRoom> {
  */
 function leaseFailed(failure: DatabaseFailure, operation: string): ProviderError {
   return stackFailure(failure, operation, failure.retry, failure.progress);
-}
-
-/**
- * Names a helper verb that exited with a failure.
- * @param verb The verb.
- * @param target The project, slot and run.
- * @param exit How the helper exited.
- * @returns `error_stack_helper_failed`.
- */
-function helperFailed(verb: StackVerb, target: StackTarget, exit: HelperExit): ProviderError {
-  const found = problem(errors, 'error_stack_helper_failed', {
-    verb,
-    project: target.project,
-    slot: target.slot,
-    code: exit.code,
-    output: outputTail(exit.output, []).trim().split('\n').at(-1) ?? '',
-  });
-  return stackFailure(found, verb, 'permanent', 'bad_answer');
 }
 
 /**
@@ -288,5 +277,12 @@ export function stackEnvironments(
     if (!released.ok)
       context.logger.log('warn', 'stack release failed', { run, code: released.error.code });
   };
-  return ok({ providers, release });
+  const shooting = [...stacks.values()].some((stack) => stack.screenshots.length > 0);
+  const screenshots = screenshotEvidence(stacks, {
+    effects: context.effects,
+    held: (run) => heldLease(context.database, run),
+    read: readCapture,
+  });
+  const evidence = new Map(shooting ? [[screenshotMount, screenshots]] : []);
+  return ok({ providers, release, evidence });
 }

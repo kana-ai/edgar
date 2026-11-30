@@ -627,7 +627,7 @@ function workflowsOf(
     environment,
     settings: context.sessions,
     forges: sources.forges,
-    evidence: sources.evidence,
+    evidence: new Map([...sources.evidence, ...prepared.stacks.evidence]),
     silences: new Set(silencingOf(sources).keys()),
     git: gitOptions(environment, (target: string, init: RequestInit) => fetch(target, init)),
     logger: context.logger,
