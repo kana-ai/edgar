@@ -142,7 +142,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now edgar-agents-nft.service
 ```
 
-Then add to the `[Unit]` section of `edgar-work.service` `Requires=edgar-agents-nft.service` and `After=edgar-agents-nft.service`, so no worker starts without the rule, and to its `[Service]` section `Environment=EDGAR_PROXY_PORT=4201` and `Environment=EDGAR_REGISTRY_TUNNEL_PORT=4301`. Change the uids when you add pool users, and add a project's stack ports to the accept line if its sessions use the stack. Check it as a pool user: the API is refused and the counter in `sudo nft list table inet edgar_agents` goes up.
+Then add to the `[Unit]` section of `edgar-work.service` `Requires=edgar-agents-nft.service` and `After=edgar-agents-nft.service`, so no worker starts without the rule, and to its `[Service]` section `Environment=EDGAR_PROXY_PORT=4201` and `Environment=EDGAR_REGISTRY_TUNNEL_PORT=4301`. A session outlives its worker and could listen on that worker's port while it is down, so stop `edgar-sessions.slice` whenever you stop the workers for an upgrade. Change the uids when you add pool users, and add a project's stack ports to the accept line if its sessions use the stack. Check it as a pool user: the API is refused and the counter in `sudo nft list table inet edgar_agents` goes up.
 
 ```console
 $ sudo -u edgar-agent1 curl -sS http://127.0.0.1:4100/health
