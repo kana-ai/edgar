@@ -246,6 +246,18 @@ export const PickShortFilter: Story = {
   },
 };
 
+export const PickTicketOwner: Story = {
+  name: 'Pick a ticket owner',
+  play: async ({ args, canvasElement }) => {
+    const page = within(document.body);
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Ticket owner' }));
+    await userEvent.click(await page.findByRole('combobox', { name: 'Ticket owner' }));
+    await userEvent.click(await page.findByRole('option', { name: 'Mei Chen' }));
+    await userEvent.click(page.getByRole('button', { name: 'Apply' }));
+    await expect(args.onFilter).toHaveBeenCalledWith('ticketOwner', 'Mei Chen');
+  },
+};
+
 export const FiltersSet: Story = {
   name: 'Filters set, clear all',
   args: { filters: { project: 'payments', startedBy: 'Me', when: 'Last 7 days' } },

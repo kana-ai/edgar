@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { FilterChip, FilterRow, PickOne } from '#ui/picker/index';
 
-export type FilterKey = 'project' | 'startedBy' | 'stage' | 'repository' | 'when';
+export type FilterKey = 'project' | 'startedBy' | 'ticketOwner' | 'stage' | 'repository' | 'when';
 
 /** The value each set filter shows in place of its name, e.g. { startedBy: 'Lena Roy' }. */
 export type ActiveFilters = Readonly<Partial<Record<FilterKey, string>>>;
@@ -18,6 +18,7 @@ export type FilterNotes = Readonly<Partial<Record<FilterKey, string>>>;
 const FILTERS = [
   ['project', 'Project', 'Choose a project'],
   ['startedBy', 'Started by', 'Choose a person'],
+  ['ticketOwner', 'Ticket owner', 'Choose a person'],
   ['stage', 'Stage', 'Choose a stage'],
   ['repository', 'Repository', 'Choose a repository'],
   ['when', 'When', 'Choose a time'],
