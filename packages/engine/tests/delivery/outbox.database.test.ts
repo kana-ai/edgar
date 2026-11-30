@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { err, ok, type CallFailure, type Result } from '@edgar/core';
 import { race } from '@edgar/database/harness';
 import { transaction } from '@edgar/database';
+import { sql } from 'kysely';
 import { drain, noAnswer } from '../../src/delivery/drain';
 import { outwardRedactor } from '../../src/delivery/owe';
 import { enqueue, outboxLane, type OutboxMessage } from '../../src/delivery/outbox';
@@ -172,6 +173,7 @@ describe('outbox', () => {
       batch: 50,
       maxBatches: 5,
       signal: new AbortController().signal,
+      log: () => undefined,
     });
     const row = await database()
       .selectFrom('outbox')
@@ -187,6 +189,37 @@ describe('outbox', () => {
     expect(tally).toMatchObject({ ok: true, value: { dead: 1 } });
     expect(row).toEqual({ status: 'dead', attempts: 1 });
     expect(events.map((event) => event.type)).toEqual(['run_created', 'delivery_dead']);
+  });
+
+  test('fails a row whose sender threw for good, and goes on with the next row', async () => {
+    const prefix = `threw-${crypto.randomUUID()}`;
+    await enqueueAll(`${prefix}-a`, ['a'], { runId: null, maxAttempts: 3 });
+    await enqueueAll(`${prefix}-b`, ['b'], { runId: null, maxAttempts: 3 });
+    const throwing = outboxLane(
+      async (message) => {
+        if (message.subscriber === `${prefix}-a`) throw new Error('sender broke');
+        return ok(undefined);
+      },
+      release,
+      outwardRedactor([]),
+    );
+    const tally = await drain(database(), throwing, {
+      batch: 50,
+      maxBatches: 5,
+      signal: new AbortController().signal,
+      log: () => undefined,
+    });
+    const rows = await database()
+      .selectFrom('outbox')
+      .select(['subscriber', 'status', sql<string | null>`last_failure->>'code'`.as('code')])
+      .where('subscriber', 'in', [`${prefix}-a`, `${prefix}-b`])
+      .orderBy('subscriber')
+      .execute();
+    expect(tally.ok).toBe(true);
+    expect(rows).toEqual([
+      { subscriber: `${prefix}-a`, status: 'dead', code: 'error_delivery_threw' },
+      { subscriber: `${prefix}-b`, status: 'delivered', code: null },
+    ]);
   });
 
   test('passes the dedupe key to the sender as the idempotency key', async () => {
@@ -205,6 +238,7 @@ describe('outbox', () => {
       batch: 50,
       maxBatches: 5,
       signal: new AbortController().signal,
+      log: () => undefined,
     });
     expect(keys.filter((key) => key !== 'other')).toEqual(['key-1']);
   });
@@ -243,7 +277,12 @@ describe('outbox', () => {
       release,
       outwardRedactor([]),
     );
-    await drain(database(), stopping, { batch: 50, maxBatches: 5, signal: controller.signal });
+    await drain(database(), stopping, {
+      batch: 50,
+      maxBatches: 5,
+      signal: controller.signal,
+      log: () => undefined,
+    });
     const rows = await database()
       .selectFrom('outbox')
       .select(['status', 'attempts'])
@@ -266,7 +305,12 @@ describe('outbox', () => {
       release,
       outwardRedactor([]),
     );
-    await drain(database(), stopping, { batch: 50, maxBatches: 5, signal: controller.signal });
+    await drain(database(), stopping, {
+      batch: 50,
+      maxBatches: 5,
+      signal: controller.signal,
+      log: () => undefined,
+    });
     const rows = await database()
       .selectFrom('outbox')
       .select(['status', 'attempts'])
@@ -296,6 +340,7 @@ describe('outbox', () => {
       batch: 50,
       maxBatches: 5,
       signal: controller.signal,
+      log: () => undefined,
     });
     const settled = await Promise.race([
       drained.then(() => 'settled'),

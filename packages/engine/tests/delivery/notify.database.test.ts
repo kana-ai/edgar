@@ -133,6 +133,7 @@ async function drainNotices(
     batch: 20,
     maxBatches: batches,
     signal: new AbortController().signal,
+    log: () => undefined,
   });
 }
 
@@ -381,6 +382,7 @@ async function drainBoth(first: Notifier, mail: Notifier, batches = 5) {
     batch: 20,
     maxBatches: batches,
     signal: new AbortController().signal,
+    log: () => undefined,
   });
 }
 

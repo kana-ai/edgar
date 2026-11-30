@@ -22,6 +22,7 @@ import type { StepStatus } from '../machine/step';
 import { commit, failureJson, type Actor, type FailureFacts, type Intent } from '../store/guard';
 import { unfinishedStep } from '../store/cancel';
 import { releaseLease, type Fence } from '../store/leases';
+import type { EngineLog } from '../scheduler/holder';
 import type { AgentPort } from './agent';
 
 /** How much of what a step threw its failure keeps, so a long message cannot fill the run's record. */
@@ -43,7 +44,7 @@ export function threwFailure(
   return { ...problem(errors, 'error_step_threw', { step, reason }), retry: 'permanent', progress };
 }
 
-/** Everything a holder needs to run one step of its run; `leaseUntil` is when, by this process's clock, its lease runs out, and `agents` reaches the runtimes for agent steps. */
+/** Everything a holder needs to run one step of its run; `leaseUntil` is when, by this process's clock, its lease runs out, `log` hears of what the engine cannot act on, and `agents` reaches the runtimes for agent steps. */
 export interface Execution {
   readonly database: Database;
   readonly fence: Fence;
@@ -52,6 +53,7 @@ export interface Execution {
   readonly deadline: Date;
   readonly random: () => number;
   readonly leaseUntil: () => number;
+  readonly log: EngineLog;
   readonly agents?: AgentPort;
   readonly runPage?: RunPage;
 }

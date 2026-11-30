@@ -185,6 +185,11 @@ export const errors = {
     description: 'The #{lane} row #{row} is no longer leased to this sender.',
     fix: 'Nothing to do; another sender owns the row now.',
   },
+  error_delivery_threw: {
+    kind: 'internal',
+    description: 'The #{lane} sender threw on row #{row} instead of returning a result: #{reason}',
+    fix: 'Fix the sender so it returns its failures as results. Only this row failed; the drain and its other rows went on.',
+  },
   error_workflow_name_invalid: {
     kind: 'invalid',
     description: 'The workflow name "#{workflow}" is not lowercase words joined by dots or dashes.',

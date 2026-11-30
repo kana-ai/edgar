@@ -17,7 +17,7 @@ import { enqueueNotice } from '../../src/delivery/notify';
 import { reap } from '../../src/scheduler/reaper';
 import { executeStep, insertStep } from '../../src/steps/execute';
 import { cancelHeld, type Execution, type StepRow } from '../../src/steps/settle';
-import { newLeaseToken, type Fence } from '../../src/store/leases';
+import { callMarginSeconds, newLeaseToken, type Fence } from '../../src/store/leases';
 import { append } from '../../src/store/guard';
 import { sendSignal } from '../../src/store/signals';
 import {
@@ -64,6 +64,7 @@ function execution(fence: Fence): Execution {
     deadline: new Date(Date.now() + 3_600_000),
     random: () => 0.5,
     leaseUntil: () => Date.now() + 30_000,
+    log: () => undefined,
   };
 }
 
@@ -895,6 +896,45 @@ describe('executeStep', () => {
       kind: 'unavailable',
       code: 'error_git_failed',
     });
+  });
+
+  test('waits for a call that answered late before its lookup, and only logs the late answer', async () => {
+    const fence = await runningRun(database());
+    const seen = { inFlight: false, landed: false, lookedInFlight: false };
+    const step = defineRemoteStep({
+      name: 'late-answer',
+      stage: 0,
+      kind: 'remote',
+      delivery: 'lookup',
+      retry: defaultRetryPolicy,
+      input: z.string(),
+      output: z.string(),
+      target: (input) => input,
+      call: async () => {
+        seen.inFlight = true;
+        await Bun.sleep(400);
+        seen.inFlight = false;
+        seen.landed = true;
+        return ok('posted');
+      },
+      lookup: async () => {
+        seen.lookedInFlight ||= seen.inFlight;
+        return ok(seen.landed ? 'posted' : 'absent');
+      },
+    });
+    const row = await stepOf(fence, step);
+    const logged: unknown[] = [];
+    const short: Execution = {
+      ...execution(fence),
+      leaseUntil: () => Date.now() + callMarginSeconds * 1000 + 300,
+      log: (_level, _message, fields) => {
+        logged.push(fields);
+      },
+    };
+    const outcome = await executeStep(short, step, row);
+    expect(seen.lookedInFlight).toBe(false);
+    expect(outcome).toEqual(ok({ step: 'succeeded', run: 'running' }));
+    expect(logged).toEqual([{ run: fence.runId, step: 'late-answer', key: row.callKey }]);
   });
 
   test('requeues the run after a temporary lookup failure, with the step left unknown', async () => {

@@ -48,6 +48,7 @@ export {
   type FanOutOptions,
   type FanOutWork,
 } from './concurrency/fanout';
+export { keyedCall, type KeyedOptions } from './concurrency/unsettled';
 export {
   type CallFailure,
   type MappingRow,
