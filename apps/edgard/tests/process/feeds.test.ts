@@ -734,6 +734,59 @@ describe('watchLoop', () => {
     expect(lines.find((line) => line.includes('deploys watched'))).not.toContain('failures');
   });
 
+  test('warns again for a run only when its failure is new or its code changed', async () => {
+    const controller = new AbortController();
+    const lines: string[] = [];
+    const logger = createLogger((line) => {
+      lines.push(line);
+    });
+    const failure = (runId: string, code: string): WatchFailure => ({
+      kind: 'failed',
+      stage: 'placement',
+      code,
+      retry: 'permanent',
+      operation: 'releases.running',
+      runId,
+    });
+    const first = '01a20000-0000-7000-8000-000000000001';
+    const second = '01a20000-0000-7000-8000-000000000002';
+    const passes: (readonly WatchFailure[])[] = [
+      [failure(first, 'error_example_unauthenticated')],
+      [
+        failure(first, 'error_example_unauthenticated'),
+        failure(second, 'error_example_unauthenticated'),
+      ],
+      [
+        failure(first, 'error_example_unavailable'),
+        failure(second, 'error_example_unauthenticated'),
+      ],
+      [],
+      [failure(first, 'error_example_unavailable')],
+    ];
+    let pass = 0;
+    await watchLoop(
+      'deploy',
+      async () => {
+        const failures = passes[pass] ?? [];
+        pass += 1;
+        if (pass === passes.length) controller.abort();
+        return ok({ checked: 2, live: 0, overdue: 0, failed: failures.length, failures });
+      },
+      controller.signal,
+      logger,
+      1,
+    );
+    const warned = lines
+      .filter((line) => line.includes('deploy watch failed for a run'))
+      .map((line): unknown => JSON.parse(line));
+    expect(warned).toMatchObject([
+      { runId: first, code: 'error_example_unauthenticated' },
+      { runId: second, code: 'error_example_unauthenticated' },
+      { runId: first, code: 'error_example_unavailable' },
+      { runId: first, code: 'error_example_unavailable' },
+    ]);
+  });
+
   test('runs a watch pass, logs what it signalled or failed, sleeps, and stops when the signal aborts', async () => {
     const controller = new AbortController();
     const lines: string[] = [];
