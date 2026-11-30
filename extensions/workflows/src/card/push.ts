@@ -325,6 +325,7 @@ function fresh(ports: Pick<CardPorts, 'now'>): z.infer<typeof Drafted>['ci'] {
   return {
     startedAt,
     reruns: {},
+    rerunning: [],
     base: null,
     baseRerun: false,
     ready: null,
