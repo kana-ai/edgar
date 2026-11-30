@@ -44,9 +44,11 @@ afterEach(async () => {
   await fresh.current?.drop();
 });
 
+const card = { id: 'card-1', url: undefined, title: 'Fix the login', source: undefined };
+
 const question: QueuedNotice = {
   kind: 'question',
-  card: { id: 'card-1', url: undefined, title: 'Fix the login', source: undefined },
+  card,
   question: 'Should the old sessions stay valid?',
 };
 
@@ -236,6 +238,27 @@ describe('the notifier subscriber', () => {
       { kind: 'question_update', thread: 'thread-1', update: { kind: 'moved_on' } },
     ]);
     expect((await rows()).map((row) => row.thread)).toEqual(['thread-1', 'thread-1']);
+  });
+
+  test("posts an ask into its question's thread, and on its own when the question opened none", async () => {
+    const ask = {
+      kind: 'ask',
+      card,
+      question: 'Should the old sessions stay valid?',
+      ask: { kind: 'question', questionId: 'step-1', options: [], recommended: undefined },
+      people: [],
+    } as const;
+    await queue([
+      ['question-1', question],
+      ['ask-1', { ...ask, follows: 'question-1' }],
+      ['ask-2', { ...ask, follows: 'question-9' }],
+    ]);
+    const fake = fakeNotifier();
+    expect(await drainNotices(fake.notifier)).toEqual(ok({ sent: 3, dead: 0 }));
+    expect(fake.posts.map((post) => post.notice).slice(1)).toEqual([
+      { ...ask, thread: 'thread-1' },
+      { ...ask, thread: undefined },
+    ]);
   });
 
   test("posts a run's ended update into its question's thread", async () => {
@@ -437,6 +460,27 @@ describe('notifier mounts after the first', () => {
       ['notifier', 'update-1'],
       ['notifier:mail', 'question-1'],
     ]);
+  });
+
+  test('get no copy of an ask, whose thread belongs to the first notifier', async () => {
+    await queue([
+      ['question-1', question],
+      [
+        'ask-1',
+        {
+          kind: 'ask',
+          follows: 'question-1',
+          card,
+          question: 'Should the old sessions stay valid?',
+          ask: { kind: 'question', questionId: 'step-1', options: [], recommended: undefined },
+          people: [],
+        },
+      ],
+    ]);
+    const [first, mail] = [fakeNotifier(), fakeNotifier()];
+    await drainBoth(first.notifier, mail.notifier);
+    expect(first.posts.map((post) => post.notice.kind)).toEqual(['question', 'ask']);
+    expect(mail.posts.map((post) => post.notice.kind)).toEqual(['question']);
   });
 
   test('get their notice once while the first notifier fails, then refuses for good', async () => {
