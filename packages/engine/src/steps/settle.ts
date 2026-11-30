@@ -1,8 +1,10 @@
 import {
+  describeThrown,
   err,
   ok,
   problem,
   type CallFailure,
+  type Progress,
   type CallKey,
   type Problem,
   type Result,
@@ -21,6 +23,25 @@ import { commit, failureJson, type Actor, type FailureFacts, type Intent } from 
 import { unfinishedStep } from '../store/cancel';
 import { releaseLease, type Fence } from '../store/leases';
 import type { AgentPort } from './agent';
+
+/** How much of what a step threw its failure keeps, so a long message cannot fill the run's record. */
+const thrownLimit = 200;
+
+/**
+ * The failure of a step whose own code threw instead of returning a result: permanent, since the throw is a defect of that step, and kept to its run so the worker and its other runs go on.
+ * @param step The step's name.
+ * @param thrown What the step threw.
+ * @param progress How far its call got, as far as the engine can tell.
+ * @returns The failure, with its code and message.
+ */
+export function threwFailure(
+  step: string,
+  thrown: unknown,
+  progress: Progress,
+): CallFailure & Problem {
+  const reason = describeThrown(thrown).slice(0, thrownLimit);
+  return { ...problem(errors, 'error_step_threw', { step, reason }), retry: 'permanent', progress };
+}
 
 /** Everything a holder needs to run one step of its run; `leaseUntil` is when, by this process's clock, its lease runs out, and `agents` reaches the runtimes for agent steps. */
 export interface Execution {
