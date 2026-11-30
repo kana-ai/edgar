@@ -109,7 +109,8 @@ export async function checks(
         name: run.name,
         verdict: verdictOf(run.status, run.conclusion),
       });
-    if (listed.length < checkPage || runs.length >= found.value.total_count) return ok(newest(runs));
+    if (listed.length < checkPage || runs.length >= found.value.total_count)
+      return ok(newest(runs));
   }
   const incomplete = problem(errors, 'error_github_checks_incomplete', { sha });
   return err(notSent(incomplete, { operation, target: repository, read: true }));
