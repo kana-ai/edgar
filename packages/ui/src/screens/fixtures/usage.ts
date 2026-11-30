@@ -236,6 +236,7 @@ export const USAGE: UsageData = {
   range: 'This month',
   summary: '$1,846.30 · 214 runs',
   runCount: 214,
+  totalCents: 184_630,
   budget: BUDGET,
   chart: monthChart(DAYS, true),
   meta: { run: '214', stage: '6 stages and Chat', model: '4', day: '27' },

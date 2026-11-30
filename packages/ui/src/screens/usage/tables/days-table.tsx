@@ -1,13 +1,15 @@
 import { usePaged } from '#ui/navigation/index';
 import { type Column, formatCents, Table } from '#ui/data-display/index';
 import type { DayCost } from '#ui/screens/usage/types';
-import { Estimate, Foot, maxOf, Share, sumOf } from './cells';
+import { Estimate, Foot, maxOf, Share } from './cells';
 
 export const DaysTable = ({
   rows,
+  totalCents,
   onOpenDay,
 }: {
   rows: readonly DayCost[];
+  totalCents: number;
   onOpenDay: (key: string) => void;
 }) => {
   const max = maxOf(rows);
@@ -42,7 +44,7 @@ export const DaysTable = ({
         onSelect={onOpenDay}
       />
       {pager}
-      <Foot>{`${formatCents(sumOf(rows))} in all, the same ledger as Runs`}</Foot>
+      <Foot>{`${formatCents(totalCents)} in all, the same ledger as Runs`}</Foot>
     </>
   );
 };
