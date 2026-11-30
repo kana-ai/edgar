@@ -129,18 +129,19 @@ function tableOf(header: string, entry: Readonly<Record<string, TomlValue | unde
 }
 
 /**
- * Writes a project's `[stack]` with its `[stack.environment]` templates and `[stack.needs]`, when the preset sets a stack.
+ * Writes a project's `[stack]` with its `[stack.environment]` templates, `[stack.needs]` and one `[[stack.screenshots]]` entry per screenshot, when the preset sets a stack.
  * @param stack The project's dev stack, if any.
  * @returns The lines, after a blank line.
  */
 function stackLines(stack: PresetProject['stack']): string[] {
   if (stack === undefined) return [];
-  const { environment, needs, ...pool } = stack;
+  const { environment, needs, screenshots, ...pool } = stack;
   return [
     '',
     ...sectionOf('stack', pool),
     ...(Object.keys(environment).length === 0 ? [] : sectionOf('stack.environment', environment)),
     ...sectionOf('stack.needs', needs).slice(0, -1),
+    ...(screenshots ?? []).flatMap((shot) => tableOf('stack.screenshots', shot)),
   ];
 }
 

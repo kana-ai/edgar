@@ -3076,6 +3076,7 @@ describe('evidence', () => {
     expect(state.kept).toEqual([{ mount: 'screens', names: ['desktop-light.png'] }]);
     expect(asked).toMatchObject([
       {
+        runId: run,
         repository: 'octo/example',
         checkout: `/slots/${run}`,
         changedPaths: ['src/button.ts', 'tests/button.test.ts'],
