@@ -19,6 +19,9 @@ export const deploySignal = 'deploy.live';
 
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
 
+/** A commit a fleet runs: a full sha, or the short id its deployer recorded. */
+const build = z.string().regex(/^[0-9a-f]{7,40}$/);
+
 /** The input of a step that waits on `deploy.live`: the releases mount and the service and environment it asks about, the forge mount and repository that compare commits, the merged commit, and when the wait is overdue. */
 export const DeployWatch = z.strictObject({
   releases: z.string().min(1).max(63),
@@ -41,7 +44,7 @@ export const DeployHeard = z.discriminatedUnion('outcome', [
       .array(
         z.strictObject({
           fleet: z.string().min(1),
-          commit: sha,
+          commit: build,
           deployedAt: z.iso.datetime({ offset: true }),
         }),
       )

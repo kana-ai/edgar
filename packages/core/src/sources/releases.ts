@@ -7,7 +7,7 @@ export interface ReleaseTarget {
   readonly environment: string;
 }
 
-/** One fleet of a service, the commit it runs and when that commit was deployed, as an ISO 8601 time. */
+/** One fleet of a service, the commit it runs (a full sha, or the short id the deployer recorded) and when that commit was deployed, as an ISO 8601 time. */
 export interface FleetRelease {
   readonly fleet: string;
   readonly commit: string;
