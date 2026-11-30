@@ -1,11 +1,13 @@
 import {
+  badAnswerError,
+  notSentError,
   problem,
+  providerError,
   retryAtOf,
+  unansweredError,
   type MappingRow,
   type Problem,
-  type Progress,
   type ProviderError,
-  type Retry,
 } from '@edgar/core';
 import { z } from 'zod';
 import { errors } from '../error';
@@ -101,27 +103,6 @@ const Refusal = z.object({
 });
 
 /**
- * Builds a provider error from a problem and the facts of the call.
- * @param found The problem a person reads.
- * @param call The call that failed.
- * @param facts The retry state, how far the request got, the vendor code and the original.
- * @returns The provider error.
- */
-function provider(
-  found: Problem,
-  call: Call,
-  facts: {
-    readonly retry: Retry;
-    readonly progress: Progress;
-    readonly vendorCode: string | undefined;
-    readonly cause: unknown;
-    readonly retryAt?: Date | undefined;
-  },
-): ProviderError {
-  return { ...found, ...facts, provider: 'slack', operation: call.operation, target: call.target };
-}
-
-/**
  * Picks the row key of an answer: a redirect, a rate limit or a server fault by status, otherwise Slack's error string.
  * @param status The HTTP status.
  * @param error Slack's error string, when the body had one.
@@ -151,7 +132,12 @@ export function slackFailure(call: Call, answer: Answer): ProviderError {
       operation: call.operation,
       code: vendorCode,
     });
-    return provider(found, call, { retry: 'permanent', progress: 'bad_answer', vendorCode, cause });
+    return providerError('slack', found, call, {
+      retry: 'permanent',
+      progress: 'bad_answer',
+      vendorCode,
+      cause,
+    });
   }
   const unsafe = row.retry === 'temporary' && !call.read && row.progress !== 'refused';
   const retryAt = retryAtOf(answer.headers, Date.now());
@@ -160,7 +146,13 @@ export function slackFailure(call: Call, answer: Answer): ProviderError {
     reset: retryAt?.toISOString() ?? 'an unknown time',
   });
   const retry = unsafe ? 'permanent' : row.retry;
-  return provider(found, call, { retry, progress: row.progress, vendorCode, cause, retryAt });
+  return providerError('slack', found, call, {
+    retry,
+    progress: row.progress,
+    vendorCode,
+    cause,
+    retryAt,
+  });
 }
 
 /**
@@ -170,16 +162,11 @@ export function slackFailure(call: Call, answer: Answer): ProviderError {
  * @returns The refusal when the host refused the fetch, otherwise unavailable and maybe sent, temporary only for a read.
  */
 export function unanswered(call: Call, cause: unknown): ProviderError {
-  if (cause instanceof Error && '_tag' in cause && cause._tag === 'fetch_refused') {
-    const found = problem(errors, 'error_slack_fetch_refused', { operation: call.operation });
-    return notSent(found, call, cause);
-  }
-  const found = problem(errors, 'error_slack_unavailable', { operation: call.operation });
-  return provider(found, call, {
+  const operation = call.operation;
+  return unansweredError('slack', call, cause, {
+    refused: problem(errors, 'error_slack_fetch_refused', { operation }),
+    unavailable: problem(errors, 'error_slack_unavailable', { operation }),
     retry: call.read ? 'temporary' : 'permanent',
-    progress: 'sent_without_answer',
-    vendorCode: undefined,
-    cause,
   });
 }
 
@@ -191,12 +178,7 @@ export function unanswered(call: Call, cause: unknown): ProviderError {
  */
 export function badAnswer(call: Call, cause: unknown): ProviderError {
   const found = problem(errors, 'error_slack_bad_answer', { operation: call.operation });
-  return provider(found, call, {
-    retry: 'permanent',
-    progress: 'bad_answer',
-    vendorCode: undefined,
-    cause,
-  });
+  return badAnswerError('slack', found, call, cause);
 }
 
 /**
@@ -207,10 +189,5 @@ export function badAnswer(call: Call, cause: unknown): ProviderError {
  * @returns A permanent, unsent failure.
  */
 export function notSent(found: Problem, call: Call, cause?: unknown): ProviderError {
-  return provider(found, call, {
-    retry: 'permanent',
-    progress: 'not_sent',
-    vendorCode: undefined,
-    cause,
-  });
+  return notSentError('slack', found, call, cause);
 }

@@ -1,11 +1,13 @@
 import {
+  badAnswerError,
+  notSentError,
   problem,
+  providerError,
   retryAtOf,
+  unansweredError,
   type MappingRow,
   type Problem,
-  type Progress,
   type ProviderError,
-  type Retry,
 } from '@edgar/core';
 import { errors } from '../error';
 
@@ -74,27 +76,6 @@ const statusRows: ReadonlyMap<string, MappingRow<MappedCode>> = new Map(
 );
 
 /**
- * Builds a provider error from a problem and the facts of the call.
- * @param found The problem a person reads.
- * @param call The call that failed.
- * @param facts The retry state, how far the request got, the vendor code and the original.
- * @returns The provider error.
- */
-function provider(
-  found: Problem,
-  call: Call,
-  facts: {
-    readonly retry: Retry;
-    readonly progress: Progress;
-    readonly vendorCode: string | undefined;
-    readonly cause: unknown;
-    readonly retryAt?: Date | undefined;
-  },
-): ProviderError {
-  return { ...found, ...facts, provider: 'linear', operation: call.operation, target: call.target };
-}
-
-/**
  * Reads when a rate limit resets from Linear's headers: Retry-After, then the requests reset in milliseconds.
  * @param headers The answer's headers.
  * @returns The reset time, or undefined when Linear gave none.
@@ -134,7 +115,12 @@ export function linearFailure(call: Call, answer: Answer): ProviderError {
       status: answer.status,
       code: vendorCode ?? 'none',
     });
-    return provider(found, call, { retry: 'permanent', progress: 'bad_answer', vendorCode, cause });
+    return providerError('linear', found, call, {
+      retry: 'permanent',
+      progress: 'bad_answer',
+      vendorCode,
+      cause,
+    });
   }
   const unsafe = row.retry === 'temporary' && !call.read && row.progress !== 'refused';
   const retryAt = resetOf(answer.headers);
@@ -142,7 +128,7 @@ export function linearFailure(call: Call, answer: Answer): ProviderError {
     operation: call.operation,
     reset: retryAt?.toISOString() ?? 'an unknown time',
   });
-  return provider(found, call, {
+  return providerError('linear', found, call, {
     retry: unsafe ? 'permanent' : row.retry,
     progress: row.progress,
     vendorCode,
@@ -151,13 +137,6 @@ export function linearFailure(call: Call, answer: Answer): ProviderError {
   });
 }
 
-/** The row of a fetch the host refused before sending: an undeclared or non-https host, a bug never worth retrying. */
-const refusedRow = {
-  code: 'error_linear_fetch_refused',
-  retry: 'permanent',
-  progress: 'not_sent',
-} as const satisfies MappingRow<'error_linear_fetch_refused'>;
-
 /**
  * Builds the failure of a call that got no answer: a network error, a timeout, or the host's refusal to send it.
  * @param call The call.
@@ -165,17 +144,11 @@ const refusedRow = {
  * @returns The refusal when the host refused the fetch, otherwise unavailable, temporary only for a read.
  */
 export function unanswered(call: Call, cause: unknown): ProviderError {
-  if (cause instanceof Error && '_tag' in cause && cause._tag === 'fetch_refused') {
-    const refused = problem(errors, refusedRow.code, { operation: call.operation });
-    const { retry, progress } = refusedRow;
-    return provider(refused, call, { retry, progress, vendorCode: undefined, cause });
-  }
-  const found = problem(errors, 'error_linear_unavailable', { operation: call.operation });
-  return provider(found, call, {
+  const operation = call.operation;
+  return unansweredError('linear', call, cause, {
+    refused: problem(errors, 'error_linear_fetch_refused', { operation }),
+    unavailable: problem(errors, 'error_linear_unavailable', { operation }),
     retry: call.read ? 'temporary' : 'permanent',
-    progress: 'sent_without_answer',
-    vendorCode: undefined,
-    cause,
   });
 }
 
@@ -187,12 +160,7 @@ export function unanswered(call: Call, cause: unknown): ProviderError {
  */
 export function badAnswer(call: Call, cause: unknown): ProviderError {
   const found = problem(errors, 'error_linear_bad_answer', { operation: call.operation });
-  return provider(found, call, {
-    retry: 'permanent',
-    progress: 'bad_answer',
-    vendorCode: undefined,
-    cause,
-  });
+  return badAnswerError('linear', found, call, cause);
 }
 
 /**
@@ -203,10 +171,5 @@ export function badAnswer(call: Call, cause: unknown): ProviderError {
  * @returns A permanent, unsent failure.
  */
 export function notSent(found: Problem, call: Call, cause?: unknown): ProviderError {
-  return provider(found, call, {
-    retry: 'permanent',
-    progress: 'not_sent',
-    vendorCode: undefined,
-    cause,
-  });
+  return notSentError('linear', found, call, cause);
 }

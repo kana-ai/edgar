@@ -1,11 +1,13 @@
 import {
+  badAnswerError,
+  notSentError,
   problem,
+  providerError,
   retryAtOf,
+  unansweredError,
   type MappingRow,
   type Problem,
-  type Progress,
   type ProviderError,
-  type Retry,
 } from '@edgar/core';
 import { z } from 'zod';
 import { errors } from '../error';
@@ -132,27 +134,6 @@ export const GraphqlError = z.object({
   type: z.string().max(100).optional(),
   message: z.string().max(4000).optional(),
 });
-
-/**
- * Builds a provider error from a problem and the facts of the call.
- * @param found The problem a person reads.
- * @param call The call that failed.
- * @param facts The retry state, how far the request got, the vendor code and the original.
- * @returns The provider error.
- */
-function provider(
-  found: Problem,
-  call: Call,
-  facts: {
-    readonly retry: Retry;
-    readonly progress: Progress;
-    readonly vendorCode: string | undefined;
-    readonly cause: unknown;
-    readonly retryAt?: Date | undefined;
-  },
-): ProviderError {
-  return { ...found, ...facts, provider: 'github', operation: call.operation, target: call.target };
-}
 
 /** What GitHub says when a write lost a race; GitHub gives these no code of their own, so this table matches its words, checked against captured answers. */
 const conflictMessages = [
@@ -319,7 +300,7 @@ function classified(
       status: facts.status,
     });
     const progress = 'bad_answer';
-    return provider(withSaid(found, facts.said), call, {
+    return providerError('github', withSaid(found, facts.said), call, {
       retry: 'permanent',
       progress,
       vendorCode,
@@ -335,7 +316,7 @@ function classified(
     operation: call.operation,
     reset: retryAt?.toISOString() ?? 'an unknown time',
   });
-  return provider(withSaid(found, facts.said), call, {
+  return providerError('github', withSaid(found, facts.said), call, {
     retry: unsafe ? 'permanent' : row.retry,
     progress: row.progress,
     vendorCode,
@@ -344,13 +325,6 @@ function classified(
   });
 }
 
-/** The row of a fetch the host refused before sending: an undeclared or non-https host, a bug never worth retrying. */
-const refusedRow = {
-  code: 'error_github_fetch_refused',
-  retry: 'permanent',
-  progress: 'not_sent',
-} as const satisfies MappingRow<'error_github_fetch_refused'>;
-
 /**
  * Builds the failure of a call that got no answer: a network error, a timeout, or the host's refusal to send it.
  * @param call The call.
@@ -358,17 +332,11 @@ const refusedRow = {
  * @returns The refusal when the host refused the fetch, otherwise unavailable, temporary only for a read.
  */
 export function unanswered(call: Call, cause: unknown): ProviderError {
-  if (cause instanceof Error && '_tag' in cause && cause._tag === 'fetch_refused') {
-    const refused = problem(errors, refusedRow.code, { operation: call.operation });
-    const { retry, progress } = refusedRow;
-    return provider(refused, call, { retry, progress, vendorCode: undefined, cause });
-  }
-  const found = problem(errors, 'error_github_unavailable', { operation: call.operation });
-  return provider(found, call, {
+  const operation = call.operation;
+  return unansweredError('github', call, cause, {
+    refused: problem(errors, 'error_github_fetch_refused', { operation }),
+    unavailable: problem(errors, 'error_github_unavailable', { operation }),
     retry: call.read ? 'temporary' : 'permanent',
-    progress: 'sent_without_answer',
-    vendorCode: undefined,
-    cause,
   });
 }
 
@@ -380,12 +348,7 @@ export function unanswered(call: Call, cause: unknown): ProviderError {
  */
 export function badAnswer(call: Call, cause: unknown): ProviderError {
   const found = problem(errors, 'error_github_bad_answer', { operation: call.operation });
-  return provider(found, call, {
-    retry: 'permanent',
-    progress: 'bad_answer',
-    vendorCode: undefined,
-    cause,
-  });
+  return badAnswerError('github', found, call, cause);
 }
 
 /**
@@ -396,10 +359,5 @@ export function badAnswer(call: Call, cause: unknown): ProviderError {
  * @returns A permanent, unsent failure.
  */
 export function notSent(found: Problem, call: Call, cause?: unknown): ProviderError {
-  return provider(found, call, {
-    retry: 'permanent',
-    progress: 'not_sent',
-    vendorCode: undefined,
-    cause,
-  });
+  return notSentError('github', found, call, cause);
 }

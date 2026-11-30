@@ -1,10 +1,11 @@
 import {
+  badAnswerError,
+  notSentError,
   problem,
+  providerError,
   type MappingRow,
   type Problem,
-  type Progress,
   type ProviderError,
-  type Retry,
 } from '@edgar/core';
 import { errors } from '../error';
 
@@ -45,26 +46,6 @@ const socketRows: ReadonlyMap<string, MappingRow<MappedCode>> = new Map(
 );
 
 /**
- * Builds a provider error from a problem and the facts of the call.
- * @param found The problem a person reads.
- * @param call The call that failed.
- * @param facts The retry state, how far the request got, the vendor code and the original.
- * @returns The provider error.
- */
-function provider(
-  found: Problem,
-  call: Call,
-  facts: {
-    readonly retry: Retry;
-    readonly progress: Progress;
-    readonly vendorCode: string | undefined;
-    readonly cause: unknown;
-  },
-): ProviderError {
-  return { ...found, ...facts, provider: 'docker', operation: call.operation, target: call.target };
-}
-
-/**
  * Classifies a failed Docker answer by its status; anything unlisted is unexpected and permanent.
  * @param call The call that failed.
  * @param status The HTTP status.
@@ -76,10 +57,20 @@ export function dockerFailure(call: Call, status: number, cause: unknown): Provi
   const vendorCode = String(status);
   if (row === undefined) {
     const found = problem(errors, 'error_docker_unexpected', { operation: call.operation, status });
-    return provider(found, call, { retry: 'permanent', progress: 'bad_answer', vendorCode, cause });
+    return providerError('docker', found, call, {
+      retry: 'permanent',
+      progress: 'bad_answer',
+      vendorCode,
+      cause,
+    });
   }
   const found = problem(errors, row.code, { operation: call.operation, socket: call.socket });
-  return provider(found, call, { retry: row.retry, progress: row.progress, vendorCode, cause });
+  return providerError('docker', found, call, {
+    retry: row.retry,
+    progress: row.progress,
+    vendorCode,
+    cause,
+  });
 }
 
 /**
@@ -108,7 +99,7 @@ export function unanswered(call: Call, thrown: unknown): ProviderError {
   };
   const found = problem(errors, facts.code, { operation: call.operation, socket: call.socket });
   const { retry, progress } = facts;
-  return provider(found, call, { retry, progress, vendorCode, cause: thrown });
+  return providerError('docker', found, call, { retry, progress, vendorCode, cause: thrown });
 }
 
 /**
@@ -119,12 +110,7 @@ export function unanswered(call: Call, thrown: unknown): ProviderError {
  */
 export function badAnswer(call: Call, cause: unknown): ProviderError {
   const found = problem(errors, 'error_docker_bad_answer', { operation: call.operation });
-  return provider(found, call, {
-    retry: 'permanent',
-    progress: 'bad_answer',
-    vendorCode: undefined,
-    cause,
-  });
+  return badAnswerError('docker', found, call, cause);
 }
 
 /**
@@ -135,10 +121,5 @@ export function badAnswer(call: Call, cause: unknown): ProviderError {
  * @returns A permanent, unsent failure.
  */
 export function notSent(found: Problem, call: Call, cause?: unknown): ProviderError {
-  return provider(found, call, {
-    retry: 'permanent',
-    progress: 'not_sent',
-    vendorCode: undefined,
-    cause,
-  });
+  return notSentError('docker', found, call, cause);
 }
