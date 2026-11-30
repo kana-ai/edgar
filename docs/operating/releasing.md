@@ -38,7 +38,7 @@ The packed set is `@edgar/core` and every built-in extension whose `@edgar/*` de
 ## Cut a release
 
 1. **Pick the version.** Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The packages carry no version number of their own: the tag and the changelog are the version.
-2. **Write the changelog.** In `CHANGELOG.md`, rename `## [Unreleased]` to `## [0.1.0] - 2026-12-01` with the version and today's date, and add a new, empty `## [Unreleased]` above it. The workflow refuses a tag whose version has no section, or an empty one.
+2. **Write the changelog.** Run `bun run release changelog 0.1.0` with the version. It puts the entries under `## [Unreleased]` and every file under `changes/` into a new `## [0.1.0] - 2026-12-01` section with today's date, sorted by section, below an empty `## [Unreleased]`, and deletes those files. It refuses a version that is already in the changelog, a change file whose first line names no section, and a release with nothing in it. The workflow refuses a tag whose version has no section, or an empty one.
 3. **Merge it.** Open a pull request with the changelog change and merge it into `main` once CI passes.
 4. **Tag the merged commit and push the tag:**
 
