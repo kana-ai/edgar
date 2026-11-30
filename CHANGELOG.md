@@ -33,6 +33,7 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 
 ### Fixed
 
+- A notice EDGAR cannot read, written before the worker started, is now given up at once as `error_notice_invalid`. Before, any notice that named a kind was tried again for hours, in case a newer release wrote it, and held back the later notices of its run meanwhile. A notice written since the worker started is still tried again, so a newer release can post it during an update.
 - A Codex reviewer whose worker restarted mid-turn, for example during a deploy, no longer fails its run. EDGAR asked Codex to resume the session, which Codex cannot, so the step failed for good with `error_runtime_resume_unsupported`. Such a session now opens again from the start, with the repository's guidance, and the step sends its task again. See [sessions and sandbox](docs/concepts/sessions-and-sandbox.md).
 - Two cards filed for the same ask, such as one question posted twice, no longer both stand down for each other at triage, leaving the work undone. A card now treats another card as already being worked only when that card's run started first, so the earlier run does the work and the later one stands down.
 - Agent sessions start again. Since host commands got a time limit, EDGAR read every finished command, such as the version check of an agent's program, as killed at that limit, so each agent step failed at once saying its program was not installed. EDGAR now counts a command as killed only when a signal stopped it.
