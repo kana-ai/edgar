@@ -53,14 +53,17 @@ export function cgroupControllers(text: string | null): ReadonlySet<string> {
   return new Set(['cgroup2', ...text.split(/\s+/).filter((name) => name !== '')]);
 }
 
+/** The cgroup v2 line of an EDGAR service of the system manager; the launcher checks the same shape. */
+const workerCgroup =
+  /^0::\/(?:system\.slice(?:\/system-[A-Za-z0-9_.\\-]+\.slice)?|edgar[a-z0-9-]*\.slice(?:\/edgar[a-z0-9-]*\.slice)*)\/(edgar[a-z0-9-]*@?[a-z0-9]*\.service)$/m;
+
 /**
- * Reads the systemd service a process runs in from its cgroup v2 line, the same unit the launcher, run through sudo from that process, reads from its own; only a plain EDGAR service counts.
+ * Reads the systemd service a process runs in from its cgroup v2 line, the same unit the launcher, run through sudo from that process, reads from its own; only an EDGAR service of the system manager counts, in system.slice or an EDGAR slice, never a unit of a user's manager.
  * @param text The content of /proc/self/cgroup, or null when it cannot be read.
  * @returns The unit, such as `edgar-work.service`, or null when the process does not run in one.
  */
 export function workerUnitOf(text: string | null): string | null {
-  const unit = /^0::\/(?:[^\n]*\/)?([^/\n]+)$/m.exec(text ?? '')?.[1];
-  return unit !== undefined && /^edgar[a-z0-9-]*@?[a-z0-9]*\.service$/.test(unit) ? unit : null;
+  return workerCgroup.exec(text ?? '')?.[1] ?? null;
 }
 
 /**

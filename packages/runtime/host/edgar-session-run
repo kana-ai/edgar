@@ -127,9 +127,11 @@ limit runtime-max-seconds "$runtime" "$runtime_cap"
 [[ ${SUDO_UID:-} =~ ^[0-9]+$ ]] || refuse 'run it through sudo'
 # The unit stops with the EDGAR service that started it, so no session outlives its worker and holds its ports. Through sudo the
 # launcher stays in that service's cgroup, so the name comes from the kernel, never from the caller.
+# Only a service of the system manager, in system.slice or an EDGAR slice, counts; the same shape as workerUnitOf in sandbox/host.ts.
+worker_cgroup='^0::/(system\.slice(/system-[A-Za-z0-9_.\-]+\.slice)?|edgar[a-z0-9-]*\.slice(/edgar[a-z0-9-]*\.slice)*)/(edgar[a-z0-9-]*@?[a-z0-9]*\.service)$'
 cgroup=$(grep -m 1 '^0::/' /proc/self/cgroup) || cgroup=''
-worker=${cgroup##*/}
-[[ $worker =~ ^edgar[a-z0-9-]*@?[a-z0-9]*\.service$ ]] || refuse 'the caller does not run in an EDGAR systemd service, which its sessions must stop with'
+[[ $cgroup =~ $worker_cgroup ]] || refuse 'the caller does not run in an EDGAR service of the system manager, which its sessions must stop with'
+worker=${BASH_REMATCH[4]}
 env_file=$session_root/$id.env
 owned_private "$env_file" 'the environment file' "$SUDO_UID" 600
 install -d -m 700 -o root -g root -- "$private_root"

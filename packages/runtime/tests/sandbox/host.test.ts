@@ -24,7 +24,7 @@ describe('host enforcement', () => {
     expect([...cgroupControllers(null)]).toEqual([]);
   });
 
-  test('reads the systemd unit edgard runs in from its cgroup, and only a plain EDGAR service', () => {
+  test('reads the systemd unit edgard runs in from its cgroup, and only an EDGAR service of the system manager', () => {
     expect([
       workerUnitOf('0::/edgar2.slice/edgar2-worker@3.service\n'),
       workerUnitOf('0::/system.slice/edgar-work.service\n'),
@@ -34,12 +34,22 @@ describe('host enforcement', () => {
       workerUnitOf('0::/system.slice/edgar work.service\n'),
       workerUnitOf('12:pids:/system.slice/edgar-work.service\n'),
       workerUnitOf(null),
+      workerUnitOf('0::/system.slice/system-edgar2\\x2dworker.slice/edgar2-worker@1.service\n'),
+      workerUnitOf('0::/edgar.slice/edgar-workers.slice/edgar-work.service\n'),
+      workerUnitOf('0::/user.slice/user-1000.slice/user@1000.service/app.slice/edgar-x.service\n'),
+      workerUnitOf('0::/other.slice/edgar-work.service\n'),
+      workerUnitOf('0::/edgar-work.service\n'),
     ]).toEqual([
       'edgar2-worker@3.service',
       'edgar-work.service',
       null,
       null,
       null,
+      null,
+      null,
+      null,
+      'edgar2-worker@1.service',
+      'edgar-work.service',
       null,
       null,
       null,
