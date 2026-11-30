@@ -177,11 +177,7 @@ export const RunsTable = ({
   };
   const footer: Column<RunRow> = {
     id: 'footer',
-<<<<<<< HEAD
     header: <span className="sr-only">Links and shortcuts</span>,
-=======
-    header: <span className="sr-only">Ticket and links</span>,
->>>>>>> origin/main
     width: '40px',
     align: 'end',
     cell: (r) => <FooterToggle run={r} open={open.has(r.id)} onToggle={toggle} />,
