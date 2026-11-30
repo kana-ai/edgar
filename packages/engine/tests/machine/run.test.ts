@@ -69,8 +69,8 @@ describe('moveRun', () => {
 });
 
 describe('eventTypes', () => {
-  test('lists 25 distinct journal event types', () => {
-    expect(new Set(eventTypes).size).toBe(25);
-    expect(eventTypes.length).toBe(25);
+  test('lists 26 distinct journal event types', () => {
+    expect(new Set(eventTypes).size).toBe(26);
+    expect(eventTypes.length).toBe(26);
   });
 });

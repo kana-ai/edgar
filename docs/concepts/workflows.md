@@ -91,7 +91,7 @@ Only remote steps on the host call the forge. An agent never holds the push cred
 ## How a step survives a crash
 
 - A worker holds a run under a **lease**. It renews the lease while it works. Every write carries the lease's epoch, so a worker that lost its lease writes nothing.
-- When a worker dies, the **reaper** finds the expired lease and puts the run back in the queue. A run that crashes too often is parked instead.
+- When a worker dies, the **reaper** finds the expired lease and puts the run back in the queue. A run that crashes too often is parked instead. When the worker died of a bug in one run, it first marks that run `run_crashed` in its journal, and only that run counts the crash; the other runs it held go back to the queue without spending their crash budget. A worker that was killed marks nothing, and every run it held counts the crash.
 - A **remote step** that may have reached the server is resolved before it runs again: an idempotent target dedupes the repeat, and a lookup step asks whether the effect already happened.
 - A step's own temporary failures are retried three times, backing off from 1 second up to 30 seconds. Crashes do not spend those attempts.
 - An outage, such as a service that cannot be reached for now, spends no attempt: the run waits and the step is tried again until the run's deadline. Each outage of the same step waits about twice as long as the one before, up to 30 seconds. The run's journal records each wait as `run_requeued`, with the step, the kind of failure and its error code, so a run that keeps waiting shows why.

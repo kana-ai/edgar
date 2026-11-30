@@ -35,6 +35,7 @@ import * as runDeletes from '../../migrations/0033_run_deletes';
 import * as extensionState from '../../migrations/0034_extension_state';
 import * as runDeleteRetries from '../../migrations/0035_run_delete_retries';
 import * as runMoves from '../../migrations/0036_run_moves';
+import * as runCrashed from '../../migrations/0037_run_crashed';
 
 /** Every migration by name, imported statically so a bundled release carries them. */
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -74,4 +75,5 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0034_extension_state': extensionState,
   '0035_run_delete_retries': runDeleteRetries,
   '0036_run_moves': runMoves,
+  '0037_run_crashed': runCrashed,
 };
