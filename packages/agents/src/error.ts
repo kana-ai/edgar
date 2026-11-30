@@ -2,6 +2,18 @@ import type { ErrorCatalog } from '@edgar/core';
 
 /** Every failure the agents package returns, by code. */
 export const errors = {
+  error_mode_tool_unknown: {
+    kind: 'invalid',
+    description:
+      'edgar.toml: the mode #{mode} under [modes] lists #{tools}, which no agent tool is called.',
+    fix: 'List only tool names an AGENT.md can name, such as fs.read, fs.edit or shell.',
+  },
+  error_mode_outside_write: {
+    kind: 'invalid',
+    description:
+      "edgar.toml: [modes] gives feeder_outside #{tools}, but a run of an outside author's text may only read.",
+    fix: 'List only fs.read, fs.search and memory.recall for feeder_outside, or leave it out to keep those three.',
+  },
   error_definition_unreadable: {
     kind: 'unavailable',
     description: 'Cannot read #{file}: #{reason}',

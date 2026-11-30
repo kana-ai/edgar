@@ -184,7 +184,13 @@ const WorkflowKnobs = z.record(
   ),
 );
 
-/** The root `edgar.toml` of a workspace. Unknown keys are refused; `[workflows."<name>"]` sets a workflow's knobs for every project. */
+/** `[modes]`: the tools each run mode allows, by mode, such as `reviewer = ["fs.read", "shell.readonly"]`; a built-in mode it names takes these tools, and a new name adds a mode. The worker checks every tool name at start. */
+const ModesSection = z.record(
+  z.string().regex(/^[a-z][a-z0-9_]{0,39}$/, 'use a mode name such as reviewer or triage'),
+  z.array(z.string().min(1).max(40), 'list the tools of a mode, such as ["fs.read"]').max(16),
+);
+
+/** The root `edgar.toml` of a workspace. Unknown keys are refused; `[workflows."<name>"]` sets a workflow's knobs for every project, and `[modes]` the tools each run mode allows. */
 export const WorkspaceFile = z.strictObject({
   workspace: z.strictObject({
     name: WorkspaceName,
@@ -220,6 +226,7 @@ export const WorkspaceFile = z.strictObject({
   routing: z.strictObject({ default_project: ProjectName.optional() }).optional(),
   checks: ChecksSection.optional(),
   workflows: WorkflowKnobs.default({}),
+  modes: ModesSection.default({}),
 });
 /** The root `edgar.toml` of a workspace, parsed. */
 export type WorkspaceFile = z.infer<typeof WorkspaceFile>;

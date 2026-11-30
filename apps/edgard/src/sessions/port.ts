@@ -3,7 +3,6 @@ import {
   modelOf,
   type AgentDefinition,
   type Registry,
-  type RunMode,
   type SkillCatalog,
   type ToolName,
 } from '@edgar/agents';
@@ -97,7 +96,7 @@ export interface PortDependencies {
   readonly workspace: Readonly<Record<string, string>>;
   readonly runsRoot: string;
   readonly logger: Logger;
-  readonly modeOf: (runId: RunId) => Promise<Result<RunMode, Problem>>;
+  readonly modeOf: (runId: RunId) => Promise<Result<RunAccess, Problem>>;
   readonly logs: (project: string) => readonly ProjectLog[];
 }
 
@@ -742,9 +741,14 @@ async function guidanceFor(
   return guidance;
 }
 
-/** The run's mode and the tools its session gets. */
-interface Access {
-  readonly mode: RunMode;
+/** A run's mode and the tools the workspace's modes allow it. */
+export interface RunAccess {
+  readonly mode: string;
+  readonly allowed: readonly ToolName[];
+}
+
+/** The run's mode, the tools it allows and the tools its session gets. */
+interface Access extends RunAccess {
   readonly tools: readonly ToolName[];
 }
 
@@ -760,12 +764,14 @@ async function toolsFor(
   request: AgentRequest,
   definition: AgentDefinition,
 ): Promise<Result<Access, ProviderError>> {
-  const mode = await dependencies.modeOf(request.runId);
-  if (!mode.ok) return err(refused(mode.error, 'mode', request.runId));
+  const access = await dependencies.modeOf(request.runId);
+  if (!access.ok) return err(refused(access.error, 'mode', request.runId));
+  const { mode, allowed } = access.value;
   const tools = definition.frontmatter.tools;
   return ok({
-    mode: mode.value,
-    tools: mode.value === 'feeder_outside' ? effectiveTools(tools, 'feeder_outside') : tools,
+    mode,
+    allowed,
+    tools: mode === 'feeder_outside' ? effectiveTools(tools, allowed) : tools,
   });
 }
 
@@ -788,7 +794,7 @@ async function logsFor(
   const reads =
     !request.resume &&
     access.mode !== 'investigate' &&
-    effectiveTools(access.tools, access.mode).includes('logs.read');
+    effectiveTools(access.tools, access.allowed).includes('logs.read');
   const sources = reads ? dependencies.logs(project) : [];
   const section = await readLogs(sources, dependencies.now(), signal);
   if (sources.length > 0)

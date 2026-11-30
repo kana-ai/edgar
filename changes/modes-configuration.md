@@ -1,0 +1,3 @@
+### Added
+
+- `[modes]` in `edgar.toml` sets the tools each run mode allows. A built-in mode it names takes the listed tools, and a new name adds a mode. Without it, the six built-in modes keep their tools. `feeder_outside`, the mode of a card from someone outside the team, may only list `fs.read`, `fs.search` and `memory.recall`; anything more stops the worker at start with `error_mode_outside_write`, and a tool name that does not exist with `error_mode_tool_unknown`. A project's `[approvals]` still only adds gates: no setting removes the four a person always holds. See [configuration](docs/reference/configuration.md#modes).

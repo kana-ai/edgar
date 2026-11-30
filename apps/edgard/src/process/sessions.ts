@@ -1,9 +1,9 @@
 import {
   loadProjectSkills,
   loadRegistry,
-  runModes,
+  resolveModes,
+  type ModeTable,
   type Registry,
-  type RunMode,
   type SkillCatalog,
 } from '@edgar/agents';
 import { knobProblems, stageProblems } from '@edgar/extension-workflows';
@@ -51,7 +51,7 @@ import type { RunEnvironments } from '../cards/environments';
 import { goModCache, projectCaches } from '../cards/toolchains';
 import { judgedReviewer } from '../sessions/judge';
 import type { ProjectLog } from '../sessions/logs';
-import { createAgentPort, type PortDependencies } from '../sessions/port';
+import { createAgentPort, type PortDependencies, type RunAccess } from '../sessions/port';
 import {
   startModelProxy,
   vendorEnvironment,
@@ -176,14 +176,18 @@ export function repositoryOf(
 }
 
 /** The part of a run's frozen settings that says what its sessions may do. */
-const StoredMode = z.object({ mode: z.enum(runModes) });
+const StoredMode = z.object({ mode: z.string() });
 
 /**
- * Reads the mode a run was started in, which caps what its sessions may do.
+ * Reads the mode a run was started in, and the tools the workspace's modes allow it, which cap what its sessions may do.
  * @param database The worker's database.
- * @returns A lookup by run: `error_run_not_found` for a run that is gone, `error_run_mode_unknown` for a stored mode this release does not know.
+ * @param modes The workspace's modes.
+ * @returns A lookup by run: `error_run_not_found` for a run that is gone, `error_run_mode_unknown` for a stored mode the workspace has not.
  */
-export function modeOf(database: Database): (runId: RunId) => Promise<Result<RunMode, Problem>> {
+export function modeOf(
+  database: Database,
+  modes: ModeTable,
+): (runId: RunId) => Promise<Result<RunAccess, Problem>> {
   return async (runId) => {
     const found = await transaction(database, async (open) =>
       ok(
@@ -194,8 +198,9 @@ export function modeOf(database: Database): (runId: RunId) => Promise<Result<Run
     if (found.value === undefined)
       return err(problem(errors, 'error_run_not_found', { run: runId }));
     const stored = StoredMode.safeParse(found.value.settings);
-    return stored.success
-      ? ok(stored.data.mode)
+    const allowed = stored.success ? modes[stored.data.mode] : undefined;
+    return stored.success && allowed !== undefined
+      ? ok({ mode: stored.data.mode, allowed })
       : err(problem(errors, 'error_run_mode_unknown', { run: runId }));
   };
 }
@@ -435,6 +440,8 @@ export async function startSessions(
   context: SessionContext,
 ): Promise<Result<RunningSessions, Problems>> {
   const { workspace, environment, database, mounts, logger } = context;
+  const modes = resolveModes(workspace.file.modes);
+  if (!modes.ok) return err([modes.error]);
   const catalogs = await catalogsOf(workspace);
   if (!catalogs.ok) return catalogs;
   const send = (url: string, init: RequestInit) => fetch(url, init);
@@ -464,7 +471,7 @@ export async function startSessions(
     workspace: { workspace: workspace.file.workspace.name },
     runsRoot: settings.runsRoot,
     logger,
-    modeOf: modeOf(database),
+    modeOf: modeOf(database, modes.value),
     logs: projectLogs(workspace.projects, context.logs),
   });
   logger.log('info', 'sessions ready', { proxy: proxy.baseUrl('anthropic') });
