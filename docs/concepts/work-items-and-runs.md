@@ -46,14 +46,22 @@ edgar-workspace/
 
 ## The path of a work item
 
-1. A **feeder** polls its source every `poll_seconds` and returns a page of items. Each item has an upstream id, a version, an author, a title, a body, labels, a URL and a state. The title and body are marked as untrusted text.
+1. A **feeder** polls its source every `poll_seconds` and returns a page of items. Each item has an upstream id, a version, an author, a title, a body, labels, a URL and a state, and may have a priority. The title and body are marked as untrusted text.
 2. **Intake** decides what to do with each item: start a team run, start a read-only run, or drop it. See [Trust](#trust).
 3. The engine **creates a run** once per project and item. A repeat of the same item finds the run that exists instead of making a second one. See [A card can run again](#a-card-can-run-again). On a feeder with `batch`, a team finding that one change can fix together with others, such as a dependency to move, joins the project's waiting run of its kind instead. See `batch` in the [configuration reference](../reference/configuration.md#feeders).
-4. A **worker** claims the run, takes a lease on it, and runs its steps one by one. Each step's result is stored before the next step starts.
+4. A **worker** claims the run, takes a lease on it, and runs its steps one by one. Each step's result is stored before the next step starts. See [Which run is claimed first](#which-run-is-claimed-first).
 5. When the run needs a person, it **waits**: for an answer to a question, or for a person to merge the pull request.
 6. The run ends as `succeeded`, `failed` or `cancelled`. A run that keeps crashing ends as `parked`, for a person to look at. When a run fails, runs out of time or is parked by EDGAR, its card gets one comment that says why, unless a step already said why the run stopped, and the chat tool hears once that it stopped: in the run's thread when it has one, or else in a new message with the card's key and the same sentence. A failed or parked run names the step it stopped at and, for a failure, the cause in one sentence. It suggests a retry from the run's page only when the failure may pass on its own; otherwise it says a person needs to look first. The run's page is linked by the card's key and the step, such as "Open run ENG-412 · Triage", never by the run's id.
 
 When a feeder reads that a card was closed, its unfinished runs end `cancelled`, with the reason "The card was closed upstream." in the run's journal. A run that is running stops at its next step. A run that already opened a pull request is left alone: its own merge may be what closed the card, and it ends when the pull request is merged or closed. While that pull request stays open, EDGAR says once on it that the card was closed upstream, so a person checks whether the change is still needed before merging it; a merge that closed the card says nothing. A card closed before its feeder existed cancels nothing.
+
+## Which run is claimed first
+
+Each item, and so its run, has a priority: `urgent`, `high`, `normal` or `low`. An item whose feeder reads none is `normal`, and so is every run stored before priorities existed. The Linear feeder reads the issue's priority: Urgent, High and Low keep their names, and Medium and No priority are normal. The GitHub feeder reads the labels `priority:urgent`, `priority:high` and `priority:low`, and takes the most urgent one when an issue has several. A retry keeps the priority of the run it retries.
+
+A worker takes at most one run of each project in one pass. In a project, it takes a run that already started and must go on first, then the most urgent run, then the one ready longest. Across projects, the project whose next run is most urgent goes first, and projects whose next runs are equally urgent take turns. Every limit still holds: the pause, the spend caps, `triage_concurrency` and the other caps on runs and pull requests. An urgent run that a limit holds back waits like any other.
+
+A priority is read when the run starts. A card whose priority changes later keeps the run's first priority (not yet built: moving a waiting run when its card's priority changes).
 
 ## A card can run again
 

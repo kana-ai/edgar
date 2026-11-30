@@ -12,6 +12,7 @@ import {
   type Feeder,
   type Fetcher,
   type PollPage,
+  type Priority,
   type ProviderError,
   type Result,
 } from '@edgar/core';
@@ -97,6 +98,9 @@ const Issue = z.object({
 const Viewer = z.object({ id: z.int() });
 
 type Issue = z.output<typeof Issue>;
+
+/** The priorities a label can set, most urgent first; an issue with none of their labels is normal. */
+const labelPriorities: readonly Priority[] = ['urgent', 'high', 'low'];
 
 const Page = z.array(Issue).max(pageSize);
 
@@ -292,7 +296,7 @@ function requested(issue: Issue): Pick<FeedItem, 'requestedBy'> {
 }
 
 /**
- * Maps one GitHub issue to a feed item, with its text untrusted and its link built on github.com.
+ * Maps one GitHub issue to a feed item, with its text untrusted, its link built on github.com, and its priority from a label `priority:urgent`, `priority:high` or `priority:low`, the most urgent one when it has several.
  * @param repo The repository.
  * @param issue The issue.
  * @param viewer The id of the account the token belongs to, read only when the page has an assigned issue.
@@ -301,6 +305,8 @@ function requested(issue: Issue): Pick<FeedItem, 'requestedBy'> {
 function toItem(repo: string, issue: Issue, viewer: number | undefined): FeedItem {
   const assigned =
     viewer !== undefined && (issue.assignees ?? []).some((each) => each.id === viewer);
+  const names = new Set(issue.labels.map((label) => label.name.trim().toLowerCase()));
+  const priority = labelPriorities.find((each) => names.has(`priority:${each}`));
   return {
     ...(assigned ? { assignedToEdgar: true } : {}),
     upstreamId: upstreamId.parse(`${repo}#${issue.number}`),
@@ -313,6 +319,7 @@ function toItem(repo: string, issue: Issue, viewer: number | undefined): FeedIte
     labels: issue.labels.map((label) => label.name),
     url: `https://github.com/${repo}/issues/${issue.number}`,
     state: issue.state === 'closed' ? 'closed' : 'open',
+    ...(priority === undefined ? {} : { priority }),
   };
 }
 

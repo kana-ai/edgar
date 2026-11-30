@@ -55,9 +55,9 @@ function underCap(run: string, cap: StageCap | undefined): RawBuilder<boolean> {
 }
 
 /**
- * The claim statement: the first ready run of each project in rotation, picked without locks, then locked with SKIP LOCKED so a claim locks only the runs it returns; a run a cancel was asked for is never claimed, and while an Admin's pause is open, or the spend of the UTC day or month reached its cap, neither is a run that never started (epoch 0), so new work waits and work under way carries on. Under a stage cap, a run before the capped stage is passed over once the held runs before it and the ones this pass takes reach the limit.
+ * The claim statement: the first ready run of each project, resumed runs first, then by priority, then oldest ready; the projects' runs go by priority, and in rotation at equal priority; picked without locks, then locked with SKIP LOCKED so a claim locks only the runs it returns; a run a cancel was asked for is never claimed, and while an Admin's pause is open, or the spend of the UTC day or month reached its cap, neither is a run that never started (epoch 0), so new work waits and work under way carries on. Under a stage cap, a run before the capped stage is passed over once the held runs before it and the ones this pass takes reach the limit, counted in that order.
  * @param request The claim pass.
- * @returns The statement; each row carries its place in the rotation.
+ * @returns The statement; each row carries its place in the claim order.
  */
 export function claimStatement(request: ClaimRequest): RawBuilder<ClaimRow> {
   const names = request.workflows.map((workflow) => workflow.name);
@@ -68,15 +68,15 @@ export function claimStatement(request: ClaimRequest): RawBuilder<ClaimRow> {
       SELECT count(*)::int AS n FROM runs b
       WHERE b.status IN ('claimed', 'running') AND ${underCap('b', request.cap)}
     ), picked AS (
-      SELECT x.id, x.capped, row_number() OVER (ORDER BY coalesce(p.id <= ${request.after}::uuid, false), p.id) AS place
+      SELECT x.id, x.capped, row_number() OVER (ORDER BY x.priority, coalesce(p.id <= ${request.after}::uuid, false), p.id) AS place
       FROM projects p
       CROSS JOIN LATERAL (
-        SELECT r.id, ${underCap('r', request.cap)} AS capped FROM runs r
+        SELECT r.id, r.priority, ${underCap('r', request.cap)} AS capped FROM runs r
         WHERE r.project_id = p.id AND r.status = 'pending' AND r.ready_at <= now() AND r.cancel_requested_at IS NULL
           AND (r.epoch > 0 OR (NOT EXISTS (SELECT 1 FROM pauses z WHERE z.resumed_at IS NULL) AND ${underSpendCaps(request.spend)}))
           AND (r.workflow, r.workflow_fingerprint) IN (SELECT * FROM unnest(${names}::text[], ${fingerprints}::text[]))
           AND NOT (${underCap('r', request.cap)} AND (SELECT n FROM held) >= ${limit})
-        ORDER BY (r.epoch > 0) DESC, r.ready_at, r.id
+        ORDER BY (r.epoch > 0) DESC, r.priority, r.ready_at, r.id
         LIMIT 1
       ) x
       WHERE p.archived_at IS NULL
@@ -100,10 +100,10 @@ export function claimStatement(request: ClaimRequest): RawBuilder<ClaimRow> {
 }
 
 /**
- * Claims up to `free` ready runs, one per project per pass in rotation, resumed runs first, and leases each; a pass under a stage cap waits for any other capped pass first.
+ * Claims up to `free` ready runs, one per project per pass, by priority and in rotation at equal priority, resumed runs first within a project, and leases each; a pass under a stage cap waits for any other capped pass first.
  * @param transaction The claim's transaction.
  * @param request The claim pass.
- * @returns The claimed runs in rotation order; the last one's project is where the next pass resumes.
+ * @returns The claimed runs in claim order; the last one's project is where the next pass resumes.
  */
 export async function claimRuns(
   transaction: DatabaseTransaction,
