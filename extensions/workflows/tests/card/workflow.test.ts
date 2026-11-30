@@ -2298,6 +2298,34 @@ describe('CI', () => {
     expect(state.stored.get('ready')).toMatchObject({ repairs: 1 });
   });
 
+  test('an empty commit GitHub refuses counts as a refused rerun, so the check goes to the fixer and the run goes on', async () => {
+    const state = world();
+    state.rerun = err({
+      ...unreadable,
+      code: 'error_github_rerun_not_permitted',
+      kind: 'denied',
+      operation: 'checks.rerequest',
+    });
+    state.emptyCommit = err({
+      ...unreadable,
+      code: 'error_github_invalid',
+      kind: 'invalid',
+      operation: 'commits.create',
+    });
+    state.checks = [[failedBuild]];
+    state.effects['ci-fix'] = [
+      (next) => {
+        next.checks = [[{ ...failedBuild, verdict: 'passed' }]];
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const reran = state.commits.filter((commit) => commit.message === 'Run the checks again');
+    expect(reran).toHaveLength(1);
+    expect(state.log).toContain('agent:ci-fix');
+    expect(state.stored.get('ready')).toMatchObject({ repairs: 1 });
+  });
+
   test('a failing check that passes on a rerun only reruns and never goes to the fixer', async () => {
     const state = world();
     state.checks = [[failedBuild], [{ ...failedBuild, verdict: 'passed' }]];
