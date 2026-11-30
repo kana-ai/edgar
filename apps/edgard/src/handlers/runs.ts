@@ -1,5 +1,11 @@
 import type { Scope } from '@edgar/access';
-import { OpenQuestion, WebLink, type OutputOf, type RunListItem } from '@edgar/contracts';
+import {
+  OpenQuestion,
+  WebLink,
+  type OutputOf,
+  type RunListItem,
+  type RunOutcome,
+} from '@edgar/contracts';
 import { err, ok, problem, type Problem, type Result } from '@edgar/core';
 import {
   parseRow,
@@ -26,11 +32,12 @@ export type RunRecord = z.output<typeof runRow>;
 /** A step state as the `steps` table stores it. */
 export type StepStatus = (typeof stepStatuses)[number];
 
-/** What a run row needs of one step: its zero-based stage, name and state. */
+/** What a run row needs of one step: its zero-based stage, name and state, and when it started, which for a wait is when the wait began. */
 export interface StepBrief {
   readonly stage: number;
   readonly name: string;
   readonly status: StepStatus;
+  readonly started_at?: Date | null;
 }
 
 /** The short key and page of a run's card, as the newest run of its ticket that kept a key stored them. */
@@ -39,7 +46,13 @@ interface CardFacts {
   readonly url?: string;
 }
 
-/** What one run row is built from; `steps` are in their run order, `card` is the card another run of the ticket named, and `revision` which revision of its ticket the run is. */
+/** What became of a pull request a run opened, as its watch signalled it. */
+const PullEndWord = z.enum(['merged', 'closed']);
+
+/** A parsed pull request end. */
+type PullEnd = z.output<typeof PullEndWord>;
+
+/** What one run row is built from; `steps` are in their run order, `card` is the card another run of the ticket named, `revision` which revision of its ticket the run is, `pullUrl` the pull request it opened, `pullEnd` what became of that pull request, and `replaced` whether a newer revision of its ticket started after it. */
 export interface RunFacts {
   readonly run: RunRecord;
   readonly project: string;
@@ -47,6 +60,9 @@ export interface RunFacts {
   readonly steps: readonly StepBrief[];
   readonly card?: CardFacts;
   readonly revision?: number;
+  readonly pullUrl?: string;
+  readonly pullEnd?: PullEnd;
+  readonly replaced?: boolean;
 }
 
 /** What the run handlers read from. */
@@ -64,6 +80,11 @@ const StoredKey = z.object({ item: z.object({ key: z.string().min(1) }) });
 
 /** The part of a draft step's output that holds the pull request it opened. */
 const StoredPull = z.object({ pull: z.object({ url: WebLink }) });
+
+/** The part of a run's input that names the person whose request its card is. */
+const StoredBehalf = z.object({
+  item: z.object({ requestedBy: z.object({ name: z.string().trim().min(1) }) }),
+});
 
 /** The first word of a trigger key, such as `linear` in `linear:card-1`, which names what started the run. */
 const sourcePattern = /^([a-z][a-z0-9-]{0,39}):/;
@@ -162,6 +183,45 @@ export function listItem(facts: RunFacts, now: Date): RunListItem {
     ...(key === undefined ? {} : { ticketKey: key.slice(0, 40) }),
     source: sourcePattern.exec(run.trigger_key)?.[1] ?? '',
     ...(facts.revision === undefined ? {} : { revision: facts.revision }),
+    ...endingOf(facts, current),
+  };
+}
+
+/**
+ * Says what a run came to beyond its state: what became of its pull request, a card Edgar declined, a pull request that waits on a person, or a newer revision that took over once the run ended.
+ * @param facts The run, its pull request's end and whether a newer revision started.
+ * @returns The outcome, or undefined when the state says it all.
+ */
+export function outcomeOf(facts: RunFacts): RunOutcome | undefined {
+  const { run } = facts;
+  if (facts.pullEnd !== undefined) return facts.pullEnd;
+  if (failureCodeOf(run.failure).failureCode === 'error_flow_declined') return 'declined';
+  if (run.status === 'waiting' && run.wait_signal === pullSignal) return 'review';
+  return run.finished_at !== null && facts.replaced === true ? 'replaced' : undefined;
+}
+
+/**
+ * Builds what a row says about how a run ended or waits: its outcome, the step a failed or declined run stopped at, when a wait on a person began, whose request the card is and the pull request the run opened.
+ * @param facts The run and what is known of its pull request and ticket.
+ * @param current The step the run is at.
+ * @returns The fields, each only when it is known.
+ */
+function endingOf(facts: RunFacts, current: StepBrief | undefined) {
+  const { run } = facts;
+  const outcome = outcomeOf(facts);
+  const behalf = StoredBehalf.safeParse(run.input);
+  const stopped = run.status === 'failed' || outcome === 'declined';
+  const onPerson =
+    run.status === 'waiting' &&
+    (run.waiting_on === 'person' ||
+      (run.waiting_on === 'signal' && run.wait_signal === pullSignal));
+  const since = onPerson ? current?.started_at : undefined;
+  return {
+    ...(outcome === undefined ? {} : { outcome }),
+    ...(stopped && current !== undefined ? { stoppedAt: current.name.slice(0, 120) } : {}),
+    ...(since === undefined || since === null ? {} : { waitingSince: since.toISOString() }),
+    ...(behalf.success ? { onBehalf: behalf.data.item.requestedBy.name.slice(0, 200) } : {}),
+    ...(facts.pullUrl === undefined ? {} : { pullUrl: facts.pullUrl }),
   };
 }
 
@@ -170,14 +230,12 @@ export function listItem(facts: RunFacts, now: Date): RunListItem {
  * @param facts The run and what it needs of its project, requester and steps.
  * @param now The time elapsed is counted to while the run is not finished.
  * @param question The open question of the step the run waits at, if any.
- * @param pullUrl The pull request the run opened, if any.
  * @returns The run detail.
  */
 export function runDetail(
   facts: RunFacts,
   now: Date,
   question: z.output<typeof OpenQuestion> | null = null,
-  pullUrl?: string,
 ): OutputOf<'runsGet'> {
   const { run } = facts;
   return {
@@ -188,7 +246,6 @@ export function runDetail(
     retryOf: run.retry_of,
     question,
     approval: null,
-    ...(pullUrl === undefined ? {} : { pullUrl }),
   };
 }
 
@@ -200,30 +257,6 @@ export function runDetail(
 export function pullUrlOf(output: JsonValue | null): string | undefined {
   const stored = StoredPull.safeParse(output);
   return stored.success ? stored.data.pull.url : undefined;
-}
-
-/**
- * Reads the pull request a run opened, from its latest draft step with an output.
- * @param database The typed database.
- * @param runId The run's id.
- * @returns The address, undefined before the run opened one, or the database failure.
- */
-async function pullOf(
-  database: Database,
-  runId: string,
-): Promise<Result<string | undefined, DatabaseFailure>> {
-  const row = await read(database, (reader) =>
-    reader
-      .selectFrom('steps')
-      .select('output')
-      .where('run_id', '=', runId)
-      .where('name', '=', 'draft')
-      .where('output', 'is not', null)
-      .orderBy('seq', 'desc')
-      .limit(1)
-      .executeTakeFirst(),
-  );
-  return row.ok ? ok(pullUrlOf(row.value?.output ?? null)) : row;
 }
 
 /**
@@ -241,21 +274,22 @@ function parseRuns(rows: readonly { readonly id: string }[]): Result<RunRecord[]
   return ok(runs);
 }
 
-/** What the runs of a page share with the other runs of their tickets: cards by project and ticket, and revision numbers by run id. */
+/** What the runs of a page share with the other runs of their tickets: cards by project and ticket, revision numbers by run id, and when the newest revision of each ticket was created. */
 interface TicketFacts {
   readonly cards: ReadonlyMap<string, CardFacts>;
   readonly revisions: ReadonlyMap<string, number>;
+  readonly newest: ReadonlyMap<string, Date>;
 }
 
 /**
- * Reads what the tickets of some runs share with their other runs: the newest card key and page one of them stored, and the place of each revision among its ticket's revisions.
+ * Reads what the tickets of some runs share with their other runs: the newest card key and page one of them stored, the place of each revision among its ticket's revisions, and when its newest revision was created.
  * @param reader The typed database.
  * @param runs The runs.
- * @returns The cards by project and ticket, and the revision numbers by run id.
+ * @returns The cards and newest revisions by project and ticket, and the revision numbers by run id.
  */
 async function ticketsOf(reader: Database, runs: readonly RunRecord[]): Promise<TicketFacts> {
   const tickets = [...new Set(runs.flatMap((run) => run.ticket ?? []))];
-  if (tickets.length === 0) return { cards: new Map(), revisions: new Map() };
+  if (tickets.length === 0) return { cards: new Map(), revisions: new Map(), newest: new Map() };
   const projects = [...new Set(runs.map((run) => run.project_id))];
   const cards = await reader
     .selectFrom('runs')
@@ -271,30 +305,23 @@ async function ticketsOf(reader: Database, runs: readonly RunRecord[]): Promise<
     .orderBy('created_at', 'desc')
     .execute();
   const revisions = await reader
-    .selectFrom((inner) =>
-      inner
-        .selectFrom('runs')
-        .select('id')
-        .select(
-          sql<number>`(row_number() over (partition by project_id, ticket order by created_at, id))::int`.as(
-            'revision',
-          ),
-        )
-        .where('project_id', 'in', projects)
-        .where('ticket', 'in', tickets)
-        .where('trigger_key', 'like', 'revise:%')
-        .as('ordered'),
+    .selectFrom('runs')
+    .select(['id', 'project_id', 'ticket', 'created_at'])
+    .select(
+      sql<number>`(row_number() over (partition by project_id, ticket order by created_at, id))::int`.as(
+        'revision',
+      ),
     )
-    .select(['id', 'revision'])
-    .where(
-      'id',
-      'in',
-      runs.map((run) => run.id),
-    )
+    .where('project_id', 'in', projects)
+    .where('ticket', 'in', tickets)
+    .where('trigger_key', 'like', 'revise:%')
+    .orderBy('created_at')
+    .orderBy('id')
     .execute();
   return {
     cards: new Map(cards.map((card) => [`${card.project_id} ${card.ticket}`, cardOf(card)])),
     revisions: new Map(revisions.map((row) => [row.id, row.revision])),
+    newest: new Map(revisions.map((row) => [`${row.project_id} ${row.ticket}`, row.created_at])),
   };
 }
 
@@ -306,6 +333,80 @@ async function ticketsOf(reader: Database, runs: readonly RunRecord[]): Promise<
 function cardOf(card: { readonly key: string; readonly url: string | null }): CardFacts {
   const url = WebLink.safeParse(card.url);
   return url.success ? { key: card.key, url: url.data } : { key: card.key };
+}
+
+/** The pull requests some runs opened, and what became of them, by run id. */
+interface PullFacts {
+  readonly urls: ReadonlyMap<string, string>;
+  readonly ends: ReadonlyMap<string, PullEnd>;
+}
+
+/**
+ * Reads the pull requests some runs opened, from each one's latest draft step with an output, and what the newest merged or closed signal of each says became of it.
+ * @param reader The typed database.
+ * @param runIds The runs' ids.
+ * @returns The addresses and ends by run id.
+ */
+async function pullsOf(reader: Database, runIds: readonly string[]): Promise<PullFacts> {
+  if (runIds.length === 0) return { urls: new Map(), ends: new Map() };
+  const drafts = await reader
+    .selectFrom('steps')
+    .distinctOn('run_id')
+    .select(['run_id', 'output'])
+    .where('run_id', 'in', runIds)
+    .where('name', '=', 'draft')
+    .where('output', 'is not', null)
+    .orderBy('run_id')
+    .orderBy('seq', 'desc')
+    .execute();
+  const signals = await reader
+    .selectFrom('signals')
+    .distinctOn('run_id')
+    .select('run_id')
+    .select(sql<string>`payload ->> 'state'`.as('state'))
+    .where('run_id', 'in', runIds)
+    .where('name', '=', pullSignal)
+    .where(sql<boolean>`payload ->> 'state' in ('merged', 'closed')`)
+    .orderBy('run_id')
+    .orderBy('created_at', 'desc')
+    .execute();
+  return {
+    urls: new Map(
+      drafts.flatMap((row): [string, string][] => {
+        const url = pullUrlOf(row.output);
+        return url === undefined ? [] : [[row.run_id, url]];
+      }),
+    ),
+    ends: new Map(
+      signals.flatMap((row): [string, PullEnd][] => {
+        const end = PullEndWord.safeParse(row.state);
+        return end.success ? [[row.run_id, end.data]] : [];
+      }),
+    ),
+  };
+}
+
+/**
+ * Picks what a run's row takes from the other runs of its ticket and from its pull request.
+ * @param run The run.
+ * @param tickets What the page's tickets share.
+ * @param pulls The page's pull requests and what became of them.
+ * @returns The card, revision, pull request and its end, each only when known, and whether a newer revision started after the run.
+ */
+function sharedOf(run: RunRecord, tickets: TicketFacts, pulls: PullFacts) {
+  const ticket = `${run.project_id} ${run.ticket}`;
+  const card = tickets.cards.get(ticket);
+  const revision = tickets.revisions.get(run.id);
+  const pullUrl = pulls.urls.get(run.id);
+  const pullEnd = pulls.ends.get(run.id);
+  const latest = tickets.newest.get(ticket);
+  return {
+    ...(card === undefined ? {} : { card }),
+    ...(revision === undefined ? {} : { revision }),
+    ...(pullUrl === undefined ? {} : { pullUrl }),
+    ...(pullEnd === undefined ? {} : { pullEnd }),
+    replaced: latest !== undefined && latest > run.created_at,
+  };
 }
 
 /**
@@ -336,29 +437,24 @@ async function factsOf(
         ? []
         : await reader
             .selectFrom('steps')
-            .select(['run_id', 'stage', 'name', 'status'])
+            .select(['run_id', 'stage', 'name', 'status', 'started_at'])
             .where('run_id', 'in', runIds)
             .orderBy('seq')
             .execute(),
     tickets: await ticketsOf(reader, runs),
+    pulls: await pullsOf(reader, runIds),
   }));
   if (!loaded.ok) return loaded;
   const names = new Map(loaded.value.members.map((m) => [m.id, m.display_name || m.email]));
   const steps = Map.groupBy(loaded.value.steps, (step) => step.run_id);
-  const { cards, revisions } = loaded.value.tickets;
   return ok(
-    runs.map((run) => {
-      const card = cards.get(`${run.project_id} ${run.ticket}`);
-      const revision = revisions.get(run.id);
-      return {
-        run,
-        project: visible.get(run.project_id) ?? '',
-        requester: run.requested_by === null ? null : (names.get(run.requested_by) ?? null),
-        steps: steps.get(run.id) ?? [],
-        ...(card === undefined ? {} : { card }),
-        ...(revision === undefined ? {} : { revision }),
-      };
-    }),
+    runs.map((run) => ({
+      run,
+      project: visible.get(run.project_id) ?? '',
+      requester: run.requested_by === null ? null : (names.get(run.requested_by) ?? null),
+      steps: steps.get(run.id) ?? [],
+      ...sharedOf(run, loaded.value.tickets, loaded.value.pulls),
+    })),
   );
 }
 
@@ -708,8 +804,6 @@ export function createRunsGet(dependencies: RunDependencies): Handler<'runsGet'>
     if (fact === undefined) throw new Error('facts lost the run they were built for');
     const question = await openQuestion(database, found.value.run.id);
     if (!question.ok) return question;
-    const pull = await pullOf(database, found.value.run.id);
-    if (!pull.ok) return pull;
-    return ok(runDetail(fact, new Date(), question.value, pull.value));
+    return ok(runDetail(fact, new Date(), question.value));
   };
 }
