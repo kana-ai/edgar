@@ -11,6 +11,7 @@ export default function Loading() {
     <RunsView
       runs={{ state: 'loading' }}
       choices={choicesOf(undefined, [], {})}
+      notes={{}}
       address={{ tab: 'all', ticket: '', ...firstPage }}
       waitingCount={0}
     />

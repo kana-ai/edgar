@@ -3,7 +3,7 @@ import type {
   Check,
   DiffLine,
   LogStage,
-  RunState,
+  ShownState,
   TileTone,
   Turn,
 } from '#ui/data-display/index';
@@ -59,7 +59,7 @@ export type StepProperty = {
   readonly value: string;
   readonly mono?: boolean | undefined;
   /** A status mark in front of the value, e.g. waiting for the tracker. */
-  readonly state?: RunState | undefined;
+  readonly state?: ShownState | undefined;
 };
 
 /** A block in the step panel, under its properties. */
@@ -117,7 +117,7 @@ export type StepDetail = {
   readonly tile: { readonly tone: TileTone; readonly mark: number | StepMark };
   readonly title: string;
   readonly sub: string;
-  readonly status?: { readonly state: RunState; readonly label?: string | undefined } | undefined;
+  readonly status?: { readonly state: ShownState; readonly label?: string | undefined } | undefined;
   readonly properties: readonly StepProperty[];
   readonly blocks: readonly StepBlock[];
   /** Its model requests, newest last; absent shows no Requests tab, empty shows the tab with its empty state. */
@@ -131,7 +131,7 @@ export type RunPage = {
   /** Where the ticket opens in its tracker, in a new tab. */
   readonly ticketHref?: string | undefined;
   readonly title: string;
-  readonly status: { readonly state: RunState; readonly label?: string | undefined };
+  readonly status: { readonly state: ShownState; readonly label?: string | undefined };
   /** After the ticket: who started it, when, how it ended. */
   readonly meta: readonly MetaPart[];
   readonly metrics: readonly RunMetric[];
@@ -178,6 +178,8 @@ export type RunPage = {
         readonly stages?: Readonly<Record<string, LogStage>> | undefined;
       }
     | undefined;
+  /** The tabs whose data did not load; each offers Try again instead of its empty text. */
+  readonly failed?: readonly RunTab[] | undefined;
   /** A run waiting for a worker shows its place in line instead of tabs. */
   readonly queue?:
     | { readonly lead: string; readonly text: string; readonly stages: StageProgress }

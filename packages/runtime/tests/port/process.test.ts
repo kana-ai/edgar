@@ -8,6 +8,7 @@ import {
   launchTurn,
   processTurn,
   readFailure,
+  readOutcome,
   removeSlot,
   stderrLimit,
   unitProcesses,
@@ -272,5 +273,25 @@ describe('keepEnd and a session process stderr', () => {
   test('keeps a stderr of exactly the limit whole', async () => {
     const whole = 'x'.repeat(stderrLimit);
     expect(await keepEnd(streamOf([whole]))).toBe(whole);
+  });
+});
+
+describe('readOutcome', () => {
+  test('gives the output of a command that exited 0', () => {
+    expect(readOutcome({ code: 0, signalCode: null, output: '2.1.0\n', stderr: '' })).toEqual(
+      ok('2.1.0\n'),
+    );
+  });
+
+  test('says a command killed at the time limit ran too long', () => {
+    expect(readOutcome({ code: 137, signalCode: 'SIGKILL', output: '', stderr: '' })).toEqual(
+      err('it ran past 10 minutes and was killed'),
+    );
+  });
+
+  test('gives the exit code and the end of stderr of a command that failed', () => {
+    expect(readOutcome({ code: 2, signalCode: null, output: '', stderr: 'no such flag' })).toEqual(
+      err('it exited 2: no such flag'),
+    );
   });
 });

@@ -1,4 +1,4 @@
-import type { DiffLine, RunState } from '#ui/data-display/index';
+import type { DiffLine, ShownState } from '#ui/data-display/index';
 
 /** One answer the run offers, with what speaks for and against it. */
 export type AnswerOption = {
@@ -41,7 +41,7 @@ export type GateFact = {
   readonly label: string;
   readonly value: string;
   readonly mono?: boolean | undefined;
-  readonly state?: RunState | undefined;
+  readonly state?: ShownState | undefined;
   readonly changes?:
     | { readonly added: number; readonly removed: number; readonly files: number }
     | undefined;

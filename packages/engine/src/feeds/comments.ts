@@ -292,7 +292,9 @@ async function answerQuestion(
         : answer,
     sender: { kind: 'feeder', id: feed.name },
     release: options.release,
-    ...(comment.author.email === undefined ? {} : { answeredBy: comment.author.email }),
+    ...(comment.author.email === undefined
+      ? {}
+      : { answeredBy: comment.author.email, answer: comment.body }),
   });
   if (!sent.ok) throw new Error(`run ${id} vanished inside the transaction that read it`);
   return id;

@@ -18,7 +18,7 @@ import { notSent } from '../client/mapping';
 import { errors } from '../error';
 import { accounts, type Accounts } from '../notifier/people';
 import { changeAsks, readAsks } from './asks';
-import { eventTypeOf, pressed, said, type Envelope, type Heard } from './events';
+import { eventTypeOf, firstSight, pressed, said, type Envelope, type Heard } from './events';
 import { reply } from './reply';
 import { remind, type ReminderContext } from './remind';
 import { backoff, connection, socketUrl } from './socket';
@@ -235,7 +235,7 @@ async function keepReminding(
 }
 
 /**
- * Builds the Slack channel of one mount: Socket Mode with the app token, reminders for open asks, and who-is-who kept for the mount.
+ * Builds the Slack channel of one mount: Socket Mode with the app token, reminders for open asks, and who-is-who and the envelopes already seen kept for the mount, so an event Slack sends again is handled once.
  * Events are handled one at a time; a throw while handling one, a bug, rejects that chain, which reaches the process's fatal handler as an unhandled rejection.
  * @param context The options, both tokens and the host's ports.
  * @param clock Time; the real clock unless a test passes its own.
@@ -244,6 +244,7 @@ async function keepReminding(
 export function slackChannel(context: ChannelContext, clock: Clock = systemClock): Channel {
   const people = accounts(context);
   const actorOf = actors(context);
+  const fresh = firstSight();
   return {
     listen: async (handler, signal) => {
       const token = context.environment.SLACK_APP_TOKEN;
@@ -259,6 +260,8 @@ export function slackChannel(context: ChannelContext, clock: Clock = systemClock
       const listening: Listening = { context, actorOf, self: own.value.userId, handler };
       let chain = Promise.resolve();
       const deliver = (envelope: Envelope): void => {
+        if (!fresh(envelope))
+          return context.log.info('slack envelope repeated', { type: envelope.type });
         chain = chain.then(() => handle(listening, envelope, stop));
       };
       const reminding = keepReminding(context, people, clock, stop);

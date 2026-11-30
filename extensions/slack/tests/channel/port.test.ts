@@ -210,6 +210,38 @@ describe('slackChannel.listen', () => {
     expect(logger.lines.filter((line) => !line.startsWith('info '))).toEqual([]);
   });
 
+  test('hands an event Slack sends again once, still acknowledging each envelope', async () => {
+    const stopper = new AbortController();
+    const { clock } = fakeClock(stopper);
+    const answers = [
+      await fixture('identity'),
+      await fixture('connection'),
+      await fixture('user'),
+      await fixture('user'),
+    ];
+    const { channel, sockets } = build(answers, { clock });
+    const events: ChannelEvent[] = [];
+    const listening = channel.listen(async (event) => {
+      events.push(event);
+      if (event.kind === 'approval') stopper.abort();
+      return 'refused';
+    }, stopper.signal);
+    await opened(sockets);
+    const direct = await frame('direct');
+    sockets.handlers[0]?.message(direct);
+    sockets.handlers[0]?.message(direct);
+    sockets.handlers[0]?.message(direct.replace('"env-3"', '"env-9"'));
+    sockets.handlers[0]?.message(await frame('pressed'));
+    await listening;
+    expect(events.map((event) => event.kind)).toEqual(['message', 'approval']);
+    expect(sockets.log.filter((line) => line.startsWith('sent '))).toEqual([
+      'sent {"envelope_id":"env-3"}',
+      'sent {"envelope_id":"env-3"}',
+      'sent {"envelope_id":"env-9"}',
+      'sent {"envelope_id":"env-1"}',
+    ]);
+  });
+
   test('logs each envelope and each handled event, never their text', async () => {
     const stopper = new AbortController();
     const { clock } = fakeClock(stopper);

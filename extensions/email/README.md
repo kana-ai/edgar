@@ -6,7 +6,7 @@ Lets Edgar send its notices by email, through SendGrid.
 
 - Sends one mail per notice to every address in `to`: pull requests ready for review, reviews done, questions and cards only a person can resolve, by default.
 - Each mail has a short subject, the card, what happened or what is asked, the pull request links, and the run's page when `edgard` has `EDGAR_WEB_URL` set.
-- Remembers the operation id of each mail SendGrid accepted, so a retried notice is not sent again.
+- Remembers the operation id of each mail SendGrid accepted, or may have accepted after a server fault or no answer, so a retried notice is not sent again.
 - With `health` in `on`, also mails EDGAR's own health: a worker started or stopped, a feed unhealthy, a run out of budget (at most once an hour), and a daily summary. See the [email guide](../../docs/guides/email.md#health-notices).
 
 It only sends. Answers by email are not heard.
@@ -38,5 +38,5 @@ email({ to: ['team@example.com'] });
 
 ## Not done yet
 
-- A crash between SendGrid accepting a mail and Edgar remembering it can send that mail twice. SendGrid's mail send takes no idempotency key yet.
+- A crash between SendGrid accepting a mail and Edgar remembering it can send that mail twice. A mail SendGrid dropped after a server fault or no answer is not sent again. SendGrid's mail send takes no idempotency key yet.
 - Updates to a question go to the first notifier mount only, so with Slack mounted first, email gets no updates.

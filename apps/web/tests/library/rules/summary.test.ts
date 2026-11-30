@@ -29,6 +29,16 @@ describe('plainTimeline', () => {
     expect(labels('other.flow')).toEqual(['review, round 1', 'bounce', 'review, round 2', 'vet']);
   });
 
+  test("a stage reads as the server labels it, whatever the workflow's number for it", () => {
+    const sent = Timeline.parse({
+      now: 60,
+      stages: [{ id: 'stage-6', label: 'Checkout', number: 6, state: 'done', steps: [] }],
+    });
+    expect(plainTimeline('card.to-pr', sent)?.stages.map((stage) => stage.label)).toEqual([
+      'Checkout',
+    ]);
+  });
+
   test('the pull request pace and the CI hand-off read in plain words', () => {
     const step = (id: string, label: string) => ({ id, label, state: 'done', kind: 'tool' });
     const sent = Timeline.parse({
@@ -70,6 +80,21 @@ describe('summaryOf', () => {
       cost: '$4.12',
       stages: { names: ['Plan', 'Implement', 'Review'], current: 1, tone: 'run' },
     });
+  });
+
+  test('a run Edgar declined reads Declined, and a stopped run Stopped', () => {
+    const declined = detail({
+      state: 'cancelled',
+      failure: 'Edgar declined the card at triage: it repeats OCT-11.',
+      failureCode: 'error_flow_declined',
+    });
+    const stopped = detail({ state: 'cancelled', failureCode: 'error_run_cancelled' });
+    expect(
+      [declined, stopped].map((run) => summaryOf(run, timeline('done'), now, 'UTC').status),
+    ).toMatchObject([
+      { state: 'declined', label: 'Declined' },
+      { state: 'cancelled', label: 'Stopped' },
+    ]);
   });
 
   test('a run no member started says where it came from, never its trigger key', () => {

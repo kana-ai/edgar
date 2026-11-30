@@ -46,7 +46,8 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { errors } from '../error';
 import { startWithFallback } from './fallback';
-import { readGuidance, withGuidance, type Guidance } from './guidance';
+import { readGuidance, withGuidance, withSection, type Guidance, type Section } from './guidance';
+import { readLogs, type ProjectLog } from './logs';
 import type { Logger } from '../process/logger';
 import {
   accessOf,
@@ -63,7 +64,7 @@ import type { ModelProxy } from './proxy';
 /** The timeout each stage of a project names, by agent step. */
 type Stages = Readonly<Record<string, { readonly timeout_minutes: number }>>;
 
-/** What the agent port is built from; every outside effect is injected, the clock the turns are watched on included. `projectSkills` holds each project's own skills, which every agent of that project's runs reads; none when absent. */
+/** What the agent port is built from; every outside effect is injected, the clock the turns are watched on included. `projectSkills` holds each project's own skills, which every agent of that project's runs reads; none when absent. `logs` gives a project's log sources by its name. */
 export interface PortDependencies {
   readonly registry: Registry;
   readonly projectSkills?: ReadonlyMap<string, SkillCatalog>;
@@ -97,6 +98,7 @@ export interface PortDependencies {
   readonly runsRoot: string;
   readonly logger: Logger;
   readonly modeOf: (runId: RunId) => Promise<Result<RunMode, Problem>>;
+  readonly logs: (project: string) => readonly ProjectLog[];
 }
 
 /** One session's reviewer of guard asks, and its dispose, which ends what it holds such as its own proxy token. */
@@ -132,6 +134,7 @@ interface Prepared {
   readonly protected: readonly string[];
   readonly tools: readonly ToolName[];
   readonly guidance: readonly Guidance[];
+  readonly logs: Section;
   readonly pinned: string | undefined;
 }
 
@@ -631,7 +634,11 @@ async function startSession(
     for (const token of launches.tokens) proxy.revoke(token);
   };
   const { handle, answered } = started.value;
-  const guided = withGuidance(handle, prepared.guidance, spec.prefix);
+  const guided = withGuidance(
+    withSection(handle, prepared.logs, spec.prefix),
+    prepared.guidance,
+    spec.prefix,
+  );
   return ok({
     runtime: runtime.name,
     resumes: runtime.capabilities.resume,
@@ -646,7 +653,7 @@ async function startSession(
 }
 
 /**
- * Opens one agent session: the agent's definition, its runtime, the run's slot, the copies of its skills and the repository's guidance for a new session's first turn (logged by file name, so a run shows which guidance its agents got), then the guard, the proxy token and the runtime session.
+ * Opens one agent session: the agent's definition, its runtime, the run's slot, the copies of its skills and the repository's guidance for a new session's first turn (logged by file name, so a run shows which guidance its agents got), then the guard, the proxy token and the runtime session. A session left open on a runtime that cannot resume, such as Codex, opens again from the start, with guidance and logs as a new one, since the step then sends the task again.
  * @param dependencies The port's dependencies.
  * @param state The runtimes built and the open sessions.
  * @param request The step's request.
@@ -674,16 +681,18 @@ async function open(
   if (!tools.ok) return tools;
   const runtime = runtimeFor(dependencies, state.runtimes, definition);
   if (!runtime.ok) return runtime;
-  const slot = await slotFor(dependencies, request);
+  const opening = runtime.value.capabilities.resume ? request : { ...request, resume: false };
+  const slot = await slotFor(dependencies, opening);
   if (!slot.ok) return slot;
   const placed = await placeSkills(dependencies, definition, slot.value);
   if (!placed.ok) return placed;
-  const guidance = await guidanceFor(dependencies, request, slot.value.path, runtime.value.name);
+  const guidance = await guidanceFor(dependencies, opening, slot.value.path, runtime.value.name);
+  const logs = await logsFor(dependencies, opening, tools.value, slot.value.project, signal);
   return startSession(
     dependencies,
     state,
     {
-      request,
+      request: opening,
       definition,
       runtime: runtime.value,
       slot: slot.value.path,
@@ -692,8 +701,9 @@ async function open(
       timeoutMinutes:
         slot.value.stages[request.step]?.timeout_minutes ?? DEFAULT_STAGE_TIMEOUT_MINUTES,
       protected: slot.value.protected,
-      tools: slot.value.pinned === undefined ? tools.value : pinnedTools(tools.value),
+      tools: slot.value.pinned === undefined ? tools.value.tools : pinnedTools(tools.value.tools),
       guidance,
+      logs,
       pinned: slot.value.pinned,
     },
     signal,
@@ -726,22 +736,63 @@ async function guidanceFor(
   return guidance;
 }
 
+/** The run's mode and the tools its session gets. */
+interface Access {
+  readonly mode: RunMode;
+  readonly tools: readonly ToolName[];
+}
+
 /**
  * Picks the tools a session gets: a run started from an outside author's text gets only the read tools its agent names, whatever the AGENT.md lists, so that text never drives an edit or a shell.
  * @param dependencies The run's mode lookup.
  * @param request The request.
  * @param definition The agent.
- * @returns The tools, or the failed lookup.
+ * @returns The run's mode and the tools, or the failed lookup.
  */
 async function toolsFor(
   dependencies: PortDependencies,
   request: AgentRequest,
   definition: AgentDefinition,
-): Promise<Result<readonly ToolName[], ProviderError>> {
+): Promise<Result<Access, ProviderError>> {
   const mode = await dependencies.modeOf(request.runId);
   if (!mode.ok) return err(refused(mode.error, 'mode', request.runId));
   const tools = definition.frontmatter.tools;
-  return ok(mode.value === 'feeder_outside' ? effectiveTools(tools, 'feeder_outside') : tools);
+  return ok({
+    mode: mode.value,
+    tools: mode.value === 'feeder_outside' ? effectiveTools(tools, 'feeder_outside') : tools,
+  });
+}
+
+/**
+ * Reads the project's logs for a new session whose agent names logs.read in a run whose mode allows it, and logs which sources it read, never their lines. An outside author's run never gets them, so its text cannot steer internal log lines into a public pull request, and a public repository has none to give; window.investigate reads its own window in its flow; a resumed session already holds them.
+ * @param dependencies The project's log sources, the clock and the logger.
+ * @param request The step's request.
+ * @param access The run's mode and the session's tools.
+ * @param project The run's project.
+ * @param signal Cancels the reads.
+ * @returns The logs section, with no block when the session gets none or the project has no log source.
+ */
+async function logsFor(
+  dependencies: PortDependencies,
+  request: AgentRequest,
+  access: Access,
+  project: string,
+  signal: AbortSignal,
+): Promise<Section> {
+  const reads =
+    !request.resume &&
+    access.mode !== 'investigate' &&
+    effectiveTools(access.tools, access.mode).includes('logs.read');
+  const sources = reads ? dependencies.logs(project) : [];
+  const section = await readLogs(sources, dependencies.now(), signal);
+  if (sources.length > 0)
+    dependencies.logger.log('info', 'project logs added', {
+      run: request.runId,
+      step: request.step,
+      agent: request.agent,
+      sources: sources.map((entry) => entry.source),
+    });
+  return section;
 }
 
 /**

@@ -1,4 +1,4 @@
-import { type RunState, StatusChip, StatusIcon } from '#ui/data-display/index';
+import { type ShownState, StatusChip, StatusIcon } from '#ui/data-display/index';
 import {
   Alert02Icon,
   Bug01Icon,
@@ -54,7 +54,7 @@ const CALM = {
   paused: { state: 'parked', label: 'Paused' },
 } as const satisfies Record<
   Exclude<Health, { kind: 'problem' }>['kind'],
-  { state: RunState; label: string }
+  { state: ShownState; label: string }
 >;
 
 /** A status as a chip, as the panel header and crumb show it. */
@@ -90,7 +90,7 @@ const TRIAGE = {
   ignored: { state: 'cancelled', icon: ViewOffIcon },
   asked: { state: 'waiting', icon: undefined },
   held: { state: 'parked', icon: undefined },
-} as const satisfies Record<TriageKind, { state: RunState; icon: IconSvgElement | undefined }>;
+} as const satisfies Record<TriageKind, { state: ShownState; icon: IconSvgElement | undefined }>;
 
 /** What triage decided for an item, as a small chip; the panel colour under a chip keeps its contrast on a selected row. */
 export const TriageChip = ({ triage }: { triage: Triage }) => {

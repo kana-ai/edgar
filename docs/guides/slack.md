@@ -5,7 +5,7 @@ The `slack` extension lets EDGAR talk with people in Slack. It gives two capabil
 - a **notifier** that posts pull requests ready for review, reviews done, questions, approvals and how a run ended;
 - a **channel** that hears answers (a button, a reply in the thread, or a direct message) and asks (a mention or a direct message), which EDGAR answers in the thread or files as work.
 
-It listens with Socket Mode, so EDGAR needs no public URL.
+It listens with Socket Mode, so EDGAR needs no public URL. An event Slack sends again, such as after a reconnect, is handled once: EDGAR remembers the last 1,000 events it heard.
 
 ## The smallest example
 
@@ -58,11 +58,12 @@ The extension may reach `slack.com` and any single name under it, such as `wss-p
 - A question has one button per answer, at most five, with the recommended answer marked. Any other answer goes in the thread.
 - An approval has **Approve** and **Deny** buttons, tied to one version of what is approved.
 - It tags the people who can act on a question.
+- When Slack cannot look a person up for now, such as on a rate limit or an outage, the message waits and is tried again later, so it tags them once Slack answers. Only a person Slack has no account for, or a lookup Slack refuses for good, is named instead of tagged.
 - Every message and thread reply ends with one line: `EDGAR`, each open pull request of the run that the message does not already list, and a link to the run's page. A question also lists the run's open pull requests under it, and links "answer in EDGAR's web app" to the run's page. The run's page is linked only when `edgard` has `EDGAR_WEB_URL` set ([Environment variables](../reference/environment.md#edgard)).
 - A pull request ready for review starts with "On behalf of @person" when a person asked for the card: whoever assigned it to EDGAR, or asked EDGAR in a comment to take it, else its author; for a card EDGAR filed from Slack, the colleague who asked. It tags them when Slack knows their address, and names them otherwise. The card comment does not repeat it.
 - When EDGAR ends a run because it failed, ran out of time, waited too long or was parked, it says so once: in that run's latest thread when the run posted before, or else in one new message in the `questions` channel with the card's key and title and the same sentence as the card comment.
-- When a member answers a question, from Slack, the web app or a comment on the card, the run's latest thread says "Answered by @person. Picking it back up." once, tagging the person when Slack knows their address and naming them otherwise. An answer from someone who is not a member names nobody.
-- A person who assigns a card to themselves while its run waits on a question takes the card: the run's latest thread says "This has been taken by @person." once, tagging them the same way, and EDGAR cancels the run. A card assigned to EDGAR or to nobody keeps its run waiting. Only a Linear feeder with `assigned: 'me'` notices this today ([Linear](linear.md#what-it-does)).
+- When a member answers a question, from Slack, the web app or a comment on the card, the run's latest thread says "It was taken by @person: <their answer>" once, quoting the answer on one line, cut short past 300 characters, and tagging the person when Slack knows their address and naming them otherwise. An answer from someone who is not a member names nobody.
+- A person who assigns a card to themselves while its run waits on a question takes the card: the run's latest thread says "It was taken by @person." once, tagging them the same way, and EDGAR cancels the run. A card assigned to EDGAR or to nobody keeps its run waiting. Only a Linear feeder with `assigned: 'me'` notices this today ([Linear](linear.md#what-it-does)).
 - Text from someone outside `domains` is passed on as untrusted, and never starts a code change.
 - When Slack drops the connection, EDGAR connects again, waiting longer after each failure, from one second up to five minutes.
 - If listening stops anyway, for example because Slack refuses the app token, EDGAR listens again on its own, waiting 5 seconds and then twice as long after each stop in a row, up to 10 minutes. Each outage sends one `unhealthy` health notice, which email delivers ([Email](email.md)), and the worker's health check warns while it lasts, without failing.
