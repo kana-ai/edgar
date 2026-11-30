@@ -383,7 +383,7 @@ describe('dayRunsOf', () => {
         ? accepted(runPage([]))
         : accepted(page([row(run.runId, 840)], 1, 840)),
     );
-    expect(await dayRunsOf(client, '2026-11-25', 'UTC')).toMatchObject({
+    expect(await dayRunsOf(client, '2026-11-25', 'UTC', clock.now)).toMatchObject({
       ok: false,
       error: { code: 'unavailable' },
     });
@@ -406,7 +406,7 @@ describe('dayRunsOf', () => {
       const ids = new URL(path, 'http://edgard.test').searchParams.get('ids')?.split(',') ?? [];
       return accepted(runPage(ids.map((id) => listItem({ runId: id }))));
     });
-    const day = await dayRunsOf(client, '2026-11-25', 'UTC');
+    const day = await dayRunsOf(client, '2026-11-25', 'UTC', clock.now);
     expect(day.ok ? day.value : []).toHaveLength(150);
     expect(
       asked
