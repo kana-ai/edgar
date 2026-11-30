@@ -4,7 +4,7 @@ The `github` extension connects EDGAR to GitHub with a token, or as a GitHub App
 
 - a **feeder** that reads the issues of up to 25 repositories, as work items;
 - a **tracker** that writes comments, labels, status and the "seen" reaction back to an issue;
-- a **forge** that makes branches, commits and draft pull requests, labels them, reads check runs, reruns them and marks a pull request ready. A GitHub Actions check is rerun through its job, since GitHub lets an app rerequest only its own check runs. An App whose installation has no write on Actions, or on Checks for another app's check, is never asked: EDGAR reads the installation's grants from its token, and pushes one empty commit, "Run the checks again", on the run's own branch, which runs every check of the pull request again. A squash merge drops it. A check that still fails after its reruns goes to the `fixer` agent by name. It also says which commit a merged pull request merged as, whether an open pull request conflicts with its base, and whether one commit holds another. A merge commit, which brings the base branch into a pull request that conflicts with it, is made through the Git Data API with both parents and moves the branch without force.
+- a **forge** that makes branches, commits and draft pull requests, labels them, reads check runs, reruns them and marks a pull request ready. A GitHub Actions check is rerun through its job, since GitHub lets an app rerequest only its own check runs. An App whose installation has no write on Actions, or on Checks for another app's check, is never asked: EDGAR reads the installation's grants from its token, and pushes one empty commit, "Run the checks again", on the run's own branch, which runs every check of the pull request again. A squash merge drops it. When GitHub refuses that commit too, the check counts as having spent its reruns. A check that still fails after its reruns goes to the `fixer` agent by name. Each rerun writes a `github rerun` line to edgard's log: the repository, the check, the path it took (`actions.rerun_job`, `checks.rerequest`, or `refused` when the grants allow neither), the installation's grants on Actions and Checks (`token` for a token), and the failure's code. It also says which commit a merged pull request merged as, whether an open pull request conflicts with its base, and whether one commit holds another. A merge commit, which brings the base branch into a pull request that conflicts with it, is made through the Git Data API with both parents and moves the branch without force.
 
 ## The smallest example
 
@@ -35,12 +35,14 @@ workflow = "card.to-pr"
 
 ## Options
 
-| Option     | Default  | Meaning                                                                                                                                                                                     |
-| ---------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `repos`    | none     | 1 to 25 repositories as `owner/name`, such as `octocat/hello-world`. The feeder reads issues from these. Without it, the feeder reads nothing.                                              |
-| `label`    | none     | Only issues with this label become work items. 1 to 50 characters.                                                                                                                          |
-| `feed`     | `issues` | What the mount's feeder reads: `issues`, or `dependabot` for the repositories' Dependabot alerts. A `dependabot` mount takes no `label`.                                                    |
-| `upstream` | `false`  | On a `dependabot` mount, lets EDGAR dismiss an alert when a team member asks it to. See [Close an alert on a person's word](#close-an-alert-on-a-persons-word). Any other mount refuses it. |
+| Option            | Default  | Meaning                                                                                                                                                                                               |
+| ----------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `repos`           | none     | 1 to 25 repositories as `owner/name`, such as `octocat/hello-world`. The feeder reads issues from these. Without it, the feeder reads nothing.                                                        |
+| `label`           | none     | Only issues with this label become work items. 1 to 50 characters.                                                                                                                                    |
+| `feed`            | `issues` | What the mount's feeder reads: `issues`, `dependabot` for the repositories' Dependabot alerts, or `pulls` for pull requests to review. A `dependabot` mount takes no `label`.                         |
+| `review_label`    | none     | On a `pulls` mount, a pull request with this label asks for a review. 1 to 50 characters.                                                                                                             |
+| `review_requests` | `false`  | On a `pulls` mount, a pull request that asks EDGAR's own account for a review asks for one. A `pulls` mount needs `review_label`, `review_requests = true` or both, and any other mount refuses both. |
+| `upstream`        | `false`  | On a `dependabot` mount, lets EDGAR dismiss an alert when a team member asks it to. See [Close an alert on a person's word](#close-an-alert-on-a-persons-word). Any other mount refuses it.           |
 
 ## Environment
 
@@ -125,6 +127,27 @@ workflow = "card.to-pr"
 - Every alert is a dependency to move. With `batch` on a team feeder, the alerts of one sweep for a project share one run and one pull request; see `batch` in the [configuration reference](../reference/configuration.md#feeders).
 - The token must read Dependabot alerts: on a fine-grained token, the "Dependabot alerts" read permission; on a classic token, the `security_events` scope (`public_repo` is enough for a public repository). Dependabot alerts must be on in the repository's Code security settings. Otherwise each poll fails with `error_github_alerts_denied`.
 - An alert item takes no comments: a run's question on one fails with `error_github_target_invalid`. Name a different `tracker` to have run comments go elsewhere.
+
+## Review people's pull requests
+
+Mount the extension again with `feed = "pulls"`, and point a feeder that runs `pr.review` at that mount:
+
+```ts
+github({ repos: ['acme/api'], feed: 'pulls', review_label: 'edgar-review' }, { id: 'github-reviews' }),
+```
+
+```toml
+[[feeders]]
+mount = "github-reviews"
+workflow = "pr.review"
+tracker = "github-reviews"
+```
+
+- Each pull request that carries `review_label`, or with `review_requests = true` asks EDGAR's own account for a review, is one work item. Its version is the time it last changed, so a new push makes a new version of the same item, and a merged or closed pull request closes it.
+- Only pull requests from a branch of the repository itself are offered. A pull request from a fork is never offered.
+- The feeder reads the 30 pull requests changed last in each repository, one repository per poll, one request each, and one more once to read its own account when `review_requests` is on.
+- A team member's pull request is reviewed and fixed, and the fixes are pushed to its own branch. An outside author's pull request is not reviewed yet. EDGAR never approves or merges a pull request. See [the pr.review workflow](../concepts/workflows.md#the-prreview-workflow).
+- `tracker` set to the same mount posts the run's questions, and why a review stopped, on the pull request too. The review's own comment always goes to the pull request.
 
 ### Close an alert on a person's word
 

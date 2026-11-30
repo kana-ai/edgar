@@ -73,6 +73,7 @@ describe('parseConfiguration', () => {
           guardRoot: '/srv/e/guard',
           cli: ['/srv/e/bun', '/srv/e/current/apps/cli/src/main.ts'],
           proxyPort: 0,
+          registryTunnelPort: 0,
           searchPath: '/usr/local/bin:/usr/bin:/bin',
         },
       },
@@ -88,6 +89,20 @@ describe('parseConfiguration', () => {
     ).toMatchObject({
       ok: true,
       value: { sessions: { searchPath: '/opt/runtimes/bin:/usr/bin' } },
+    });
+    expect(
+      parseConfiguration({
+        ...folders,
+        EDGAR_PROXY_PORT: '4201',
+        EDGAR_REGISTRY_TUNNEL_PORT: '4301',
+      }),
+    ).toMatchObject({
+      ok: true,
+      value: { sessions: { proxyPort: 4201, registryTunnelPort: 4301 } },
+    });
+    expect(parseConfiguration({ ...folders, EDGAR_REGISTRY_TUNNEL_PORT: '70000' })).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_configuration_invalid' }],
     });
     expect(parseConfiguration({ ...folders, EDGAR_SESSION_PATH: 'bin:/usr/bin' })).toMatchObject({
       ok: false,

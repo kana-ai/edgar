@@ -74,18 +74,21 @@ const metricOf = (metric: RunMetric): Metric => {
   return { label: metric.label, value: metric.value, suffix: metric.suffix, tone: metric.tone };
 };
 
-/** The run's meta line: its ticket, where the ticket opens, and the parts after it. */
+/** The run's meta line: its ticket, when it has one, where the ticket opens, and the parts after it. */
 type MetaProps = { ticket: string; ticketHref: string | undefined; parts: readonly MetaPart[] };
 
 const Meta = ({ ticket, ticketHref, parts }: MetaProps) => (
   <p className="m-0 text-meta text-muted">
-    <Ticket id={ticket} href={ticketHref} className="font-sans font-medium text-text" />
-    {parts.map((part) =>
-      typeof part === 'string' ? (
-        ` · ${part}`
+    {ticket === '' ? null : (
+      <Ticket id={ticket} href={ticketHref} className="font-sans font-medium text-text" />
+    )}
+    {parts.map((part, index) => {
+      const gap = ticket === '' && index === 0 ? '' : ' · ';
+      return typeof part === 'string' ? (
+        `${gap}${part}`
       ) : (
         <span key={part.href}>
-          {' · '}
+          {gap}
           <a
             href={part.href}
             {...(part.external === true ? { target: '_blank', rel: 'noreferrer' } : {})}
@@ -94,8 +97,8 @@ const Meta = ({ ticket, ticketHref, parts }: MetaProps) => (
             {part.text}
           </a>
         </span>
-      ),
-    )}
+      );
+    })}
   </p>
 );
 

@@ -444,6 +444,7 @@ export async function holdRun(context: HolderContext, fence: Fence): Promise<voi
     deadline: run.deadline_at,
     random: context.random,
     leaseUntil: () => clock.until,
+    log: context.log,
     ...(context.agents === undefined ? {} : { agents: context.agents }),
     ...(context.runPage === undefined ? {} : { runPage: context.runPage }),
   };

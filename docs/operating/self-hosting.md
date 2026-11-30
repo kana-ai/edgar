@@ -106,6 +106,49 @@ Skip this section if you only run workflows with no agent steps.
 
 5. **Give `edgard work` the session variables.** All six, or none. They go in the unit below.
 
+### Keep agent sessions off local services
+
+A session unit reaches only loopback (`IPAddressAllow=localhost`), but on loopback it reaches every port: the API, the web console, the database, a proxy's admin endpoint and any container port published on `127.0.0.1`. A session runs code an agent wrote, so let the agent users reach only what a session needs: DNS, the worker's model proxy and its registry tunnel. Pin those two ports with `EDGAR_PROXY_PORT` and `EDGAR_REGISTRY_TUNNEL_PORT` in `edgar-work.service`, give each worker its own two, and reject everything else the agent users send on `lo`. Keep the rule in its own file and unit, as for the stack user below, never in `/etc/nftables.conf`. The file replaces the table in one step, so loading it again is safe:
+
+```bash
+uids=$(for n in 1 2 3 4; do id -u "edgar-agent$n"; done | paste -sd, -)
+sudo tee /etc/edgar-agents.nft >/dev/null <<EOF
+table inet edgar_agents {}
+delete table inet edgar_agents
+table inet edgar_agents {
+  chain output {
+    type filter hook output priority 0; policy accept;
+    oifname "lo" meta skuid { $uids } udp dport 53 accept
+    oifname "lo" meta skuid { $uids } tcp dport { 53, 4201, 4301 } accept
+    oifname "lo" meta skuid { $uids } counter reject
+  }
+}
+EOF
+sudo tee /etc/systemd/system/edgar-agents-nft.service >/dev/null <<'EOF'
+[Unit]
+Description=Keep EDGAR agent sessions off local services
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/edgar-agents.nft
+ExecReload=/usr/sbin/nft -f /etc/edgar-agents.nft
+ExecStop=/usr/sbin/nft delete table inet edgar_agents
+
+[Install]
+WantedBy=multi-user.target
+EOF
+sudo systemctl daemon-reload
+sudo systemctl enable --now edgar-agents-nft.service
+```
+
+Then add to the `[Unit]` section of `edgar-work.service` `Requires=edgar-agents-nft.service` and `After=edgar-agents-nft.service`, so no worker starts without the rule, and to its `[Service]` section `Environment=EDGAR_PROXY_PORT=4201` and `Environment=EDGAR_REGISTRY_TUNNEL_PORT=4301`. Each session stops whenever the worker that started it stops or restarts, so no session is left to listen on a worker's port while it is down; this needs systemd 249 or later, and 254 or later is recommended (see [sessions and sandbox](../concepts/sessions-and-sandbox.md)). Change the uids when you add pool users, and add a project's stack ports to the accept line if its sessions use the stack. Check it as a pool user: the API is refused and the counter in `sudo nft list table inet edgar_agents` goes up.
+
+```console
+$ sudo -u edgar-agent1 curl -sS http://127.0.0.1:4100/health
+curl: (7) Failed to connect to 127.0.0.1 port 4100 after 0 ms: Couldn't connect to server
+```
+
 ### Dev stacks
 
 Skip this section unless a project has [`[stack]`](../reference/configuration.md#stack). Stacks run on rootless Docker under a dedicated stack user, `edgar-stack`, never on a rootful Docker daemon and never as root. The helper refuses to run as root, and the sudo rule lets the service user run it only as the stack user.
@@ -311,7 +354,7 @@ With `WatchdogSec`, the worker tells systemd it is alive after each heartbeat th
 
 systemd tells the next start nothing about why the last one stopped, so the last three lines pass it on. After each stop, `ExecStopPost` writes `/var/lib/edgar-work/last-stop`: `EDGAR_WATCHDOG_KILLED` with the invocation id of the killed run when the watchdog killed it, and nothing otherwise. `EnvironmentFile` reads that file before the next start, and `StateDirectory` keeps the folder, owned by the service user. A worker that starts with `EDGAR_WATCHDOG_KILLED` queues one `unhealthy` [health notice](../guides/email.md#health-notices), "A worker of EDGAR <release> was restarted because it stopped answering its watchdog.", and logs `restarted by the watchdog`. The invocation id keys the notice, so it goes out once for each killed run. For a template unit `edgar-work@.service`, name the file with `%i`, such as `last-stop-%i`.
 
-On `systemctl stop` or a deploy, `edgard` stops claiming steps, stops the steps it holds with their agent sessions and checks, puts their runs back in the queue, and exits 0 within 20 seconds; the next process resumes each step once. `TimeoutStopSec=30` gives it that time, and `KillMode=mixed` sends the stop signal to `edgard` alone, so it stops its sessions and checks itself.
+On `systemctl stop` or a deploy, `edgard` stops claiming steps, stops the steps it holds with their agent sessions and checks, puts their runs back in the queue, gives a notice or card write in flight 5 seconds to finish before it is retried later, and exits 0 within 20 seconds; the next process resumes each step once. `TimeoutStopSec=30` gives it that time, and `KillMode=mixed` sends the stop signal to `edgard` alone, so it stops its sessions and checks itself.
 
 The worker count follows `[workers] processes`. Run `bun apps/edgard/src/main.ts workers` to print it. To run several worker processes, make a template unit `edgar-work@.service` and start that many.
 
@@ -336,7 +379,7 @@ curl -s https://edgar.example.com/health
 
 The console in `apps/web` is optional. It reads `EDGAR_API_ORIGIN` (where `edgard serve` listens) and `EDGAR_TIME_ZONE`, and forwards only the IAP header to the API. Build and run it as a Next.js app under the service user, behind the same proxy.
 
-Its sidebar holds Home, Runs, Releases and Chat, then Agents, Integrations, Usage and Settings. Under them, Projects lists the projects you can see; its heading shows or hides them, and the console remembers your choice. Releases shows a project's release notes: each commit seen running in an environment, with the cards it shipped, breaking changes first.
+Its sidebar holds Home, Runs, Releases and Chat, then Agents, Integrations, Usage and Settings. Under them, Projects lists the projects you can see; its heading shows or hides them, and the console remembers your choice. A long project list scrolls on its own, so your account stays at the foot of the sidebar. The account row opens a menu with Settings (⌘,), the appearance and Sign out. Releases shows a project's release notes: each commit seen running in an environment, with the cards it shipped, breaking changes first.
 
 ## 8. Backups
 
@@ -369,6 +412,7 @@ To restore, stop `edgard` and its workers, then load a dump into an empty databa
 - Keep `.env` mode 600 and owned by `edgar`. The pool users must not read it.
 - Never give EDGAR Docker's own socket.
 - Keep `edgard` on loopback. Reach it only through the proxy.
+- Keep agent sessions off the other loopback services ([above](#keep-agent-sessions-off-local-services)).
 - Read [Security model](../concepts/security-model.md) before you open it to your team.
 
 ## Next

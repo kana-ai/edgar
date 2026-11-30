@@ -16,7 +16,7 @@ import { pollFeed, type PollOptions } from '../../src/feeds/poll';
 import type { Routing } from '../../src/feeds/routes';
 import { syncFeeds } from '../../src/feeds/sync';
 import type { Workflow } from '../../src/steps/define';
-import { release, seedProject, seedRun, seedStep, testWorkflow } from '../seed';
+import { placeRun, release, seedProject, seedRun, seedStep, testWorkflow } from '../seed';
 
 /** The workflow a revising comment starts in these tests. */
 const reviseWorkflow = 'card.revise';
@@ -83,9 +83,13 @@ function keysOf(input: unknown): string[] {
 /**
  * The options of one tick over a feeder that answers one page of comments.
  * @param comments The page's comments.
+ * @param flows The workflows the worker runs.
  * @returns The options.
  */
-function options(comments: readonly FeedComment[]): PollOptions {
+function options(
+  comments: readonly FeedComment[],
+  flows: readonly Workflow[] = workflows,
+): PollOptions {
   const page = {
     items: [],
     comments,
@@ -94,7 +98,7 @@ function options(comments: readonly FeedComment[]): PollOptions {
   };
   return {
     feeders: new Map([['cards', { feeder: { poll: async () => ok(page) }, kind: 'cards' }]]),
-    workflows,
+    workflows: flows,
     access: {
       grants: [{ email: 'team@example.com', role: 'operator' }],
       bots: ['edgar@example.com'],
@@ -153,6 +157,7 @@ async function readyRun(
           wake_at: sql<Date>`now() + interval '1 day'`,
         } as const)
       : { park_reason: 'crash_budget' };
+  await placeRun(database(), run, 'running');
   await database()
     .updateTable('runs')
     .set({ status, ticket: 'CARD-1', ...stopped })
@@ -168,6 +173,7 @@ async function readyRun(
  */
 async function endedRun(project: ProjectId): Promise<RunId> {
   const run = await seedRun(database(), project, 'cards:CARD-1');
+  await placeRun(database(), run, 'running');
   await database()
     .updateTable('runs')
     .set({ status: 'succeeded', ticket: 'CARD-1', finished_at: new Date() })
@@ -180,13 +186,18 @@ async function endedRun(project: ProjectId): Promise<RunId> {
  * Polls the project's only feed once, due now.
  * @param project The project.
  * @param comments The page's comments.
+ * @param flows The workflows the worker runs.
  * @returns The tick's started count.
  */
-async function poll(project: ProjectId, comments: readonly FeedComment[]): Promise<number> {
+async function poll(
+  project: ProjectId,
+  comments: readonly FeedComment[],
+  flows: readonly Workflow[] = workflows,
+): Promise<number> {
   await sql`UPDATE cursors SET due_at = now() - interval '1 second' FROM feeds WHERE feeds.id = cursors.feed_id AND feeds.project_id = ${project} AND feeds.archived_at IS NULL`.execute(
     database(),
   );
-  const tick = await pollFeed(database(), options(comments));
+  const tick = await pollFeed(database(), options(comments, flows));
   return tick.ok ? (tick.value?.started ?? -1) : -1;
 }
 
@@ -280,6 +291,20 @@ describe('comments', () => {
     expect(linked).toEqual([{ run_id: runs[0]?.id ?? '' }, { run_id: runs[0]?.id ?? '' }]);
   });
 
+  test("never revises a run of a workflow that is not revisable, such as a review of a person's pull request", async () => {
+    const project = await oneFeed();
+    await readyRun(project, 'parked');
+    const [first, ...rest] = workflows;
+    if (first === undefined) throw new Error('no test workflow');
+    const flows = [{ ...first, revisable: false }, ...rest];
+    const onCard = comment('c4', {
+      on: upstreamId.parse('CARD-1'),
+      onUrl: 'https://tracker.example.com/CARD-1',
+    });
+    await poll(project, [onCard], flows);
+    expect((await startedFor(project)).runs.map((run) => run.trigger_key)).toEqual([]);
+  });
+
   test('revises a run parked after its draft for a comment on its card', async () => {
     const project = await oneFeed();
     await readyRun(project, 'parked');
@@ -315,6 +340,7 @@ describe('comments', () => {
       kind: 'wait',
       status: 'waiting',
     });
+    await placeRun(database(), run, 'running');
     await database()
       .updateTable('runs')
       .set({ status: 'waiting', ticket: 'CARD-1', waiting_on: 'person', wait_signal: 'review' })
@@ -369,6 +395,7 @@ describe('comments', () => {
       kind: 'wait',
       status: 'waiting',
     });
+    await placeRun(database(), run, 'running');
     await database()
       .updateTable('runs')
       .set({ status: 'waiting', ticket: 'CARD-1', waiting_on: 'person', wait_signal: 'review' })
@@ -415,6 +442,7 @@ describe('comments', () => {
           options: JSON.stringify(options),
         })
         .execute();
+      await placeRun(database(), run, 'running');
       await database()
         .updateTable('runs')
         .set({ status: 'waiting', ticket, waiting_on: 'person', wait_signal: 'blocked' })
@@ -468,6 +496,7 @@ describe('comments', () => {
       kind: 'wait',
       status: 'waiting',
     });
+    await placeRun(database(), run, 'running');
     await database()
       .updateTable('runs')
       .set({

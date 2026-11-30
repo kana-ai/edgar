@@ -124,3 +124,29 @@ export function waitBlocksOf(
   ];
   return Object.fromEntries(ids.map((id) => [id, blocks]));
 }
+
+/**
+ * Says in the panel of each step that asked a person what it asked and, once answered, the answer and when; the step that waits on its question now says it through `waitBlocksOf` instead.
+ * @param detail The run.
+ * @param zone The zone clocks are shown in.
+ * @returns The blocks by step id, or undefined when the run asked nothing before.
+ */
+export function askedBlocksOf(detail: OutputOf<'runsGet'>, zone: string): RunPage['blocks'] {
+  const open = detail.question?.questionId;
+  const entries = (detail.asked ?? [])
+    .filter((asked) => asked.stepId !== open)
+    .map((asked): [string, StepBlock[]] => [
+      asked.stepId,
+      [
+        { kind: 'text', lead: 'Asked:', text: askedOf(asked.prompt).text },
+        asked.answer === undefined
+          ? { kind: 'text', text: 'Not answered.', quiet: true }
+          : {
+              kind: 'text',
+              lead: `Answered at ${clockOf(asked.answer.at, zone)}:`,
+              text: asked.answer.text,
+            },
+      ],
+    ]);
+  return entries.length === 0 ? undefined : Object.fromEntries(entries);
+}

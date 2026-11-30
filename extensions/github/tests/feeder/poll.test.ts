@@ -674,6 +674,21 @@ describe('githubFeeder item', () => {
     expect(sent).toHaveLength(2);
   });
 
+  test('reads a long reference made of slashes as no card, in linear time', async () => {
+    const { feeder, sent } = feederWith([]);
+    const read = feeder.item;
+    if (read === undefined) throw new Error('the GitHub feeder reads no card');
+    const results = [
+      await read(`${'!/'.repeat(50_000)}#x`, signal),
+      await read(`${repo}/extra#12`, signal),
+    ];
+    expect(results).toEqual([
+      { ok: true, value: undefined },
+      { ok: true, value: undefined },
+    ]);
+    expect(sent).toHaveLength(0);
+  }, 1_000);
+
   test('passes any other vendor failure of a card read through', async () => {
     const { feeder } = feederWith([await fixture('errors/limited')]);
     expect(await feeder.item?.(`${repo}#12`, signal)).toMatchObject({

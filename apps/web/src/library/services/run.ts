@@ -70,7 +70,7 @@ async function partsOf(
         ['changes', changes],
         ['transcript', transcript],
       ] as const
-    ).flatMap(([tab, part]) => (part.ok ? [] : [tab])),
+    ).flatMap(([tab, part]) => (part.ok ? [] : [{ tab, refusal: part.error }])),
   };
 }
 

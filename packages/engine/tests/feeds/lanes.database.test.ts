@@ -3,7 +3,7 @@ import { err, ok, operationId, type ProviderError, type Tracker } from '@edgar/c
 import { transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { drain } from '../../src/delivery/drain';
-import { owe } from '../../src/delivery/owe';
+import { owe, outwardRedactor } from '../../src/delivery/owe';
 import { owedLane } from '../../src/delivery/owed';
 import { trackerTarget } from '../../src/feeds/lanes';
 import { release } from '../seed';
@@ -107,11 +107,16 @@ async function drainThrough(tracker: Tracker): Promise<void> {
     .set({ ready_at: new Date(Date.now() - 1000) })
     .where('status', '=', 'owed')
     .execute();
-  await drain(database(), owedLane(trackerTarget(new Map([['cards', tracker]])), release), {
-    batch: 50,
-    maxBatches: 1,
-    signal,
-  });
+  await drain(
+    database(),
+    owedLane(trackerTarget(new Map([['cards', tracker]])), release, outwardRedactor([])),
+    {
+      batch: 50,
+      maxBatches: 1,
+      signal,
+      log: () => undefined,
+    },
+  );
 }
 
 /**

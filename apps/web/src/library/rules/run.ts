@@ -1,4 +1,4 @@
-import type { OutputOf, RunState } from '@edgar/contracts';
+import type { OutputOf, Refusal, RunState } from '@edgar/contracts';
 import { formatCents, formatDuration } from '@edgar/ui/data-display';
 import type {
   MetaPart,
@@ -13,9 +13,10 @@ import type {
 import type { LogStage, Turn } from '@edgar/ui/data-display';
 import type { TimelineStage } from '@edgar/ui/timeline';
 import { clockOf } from './format';
+import { refusalCauses } from './outcome';
 import { starterOf, ticketOf } from './runs';
 import { plainTimeline, shownStateOf, stagesOf, stoppedIndexOf } from './summary';
-import { headerStatusOf, heardLabelsOf, waitBlocksOf } from './wait';
+import { askedBlocksOf, headerStatusOf, heardLabelsOf, waitBlocksOf } from './wait';
 
 /** What the run page is built from; a part that did not load is undefined, and its tab is named in `failed`. */
 export type RunParts = {
@@ -27,8 +28,8 @@ export type RunParts = {
   readonly transcript: OutputOf<'runsTranscript'> | undefined;
   /** The step open in the panel, when the address names one and it loaded. */
   readonly step?: OutputOf<'runsStep'> | undefined;
-  /** The tabs whose part was refused, which offer Try again instead of their empty text. */
-  readonly failed?: readonly RunTab[] | undefined;
+  /** The tabs whose part was refused, each with its refusal; they offer Try again instead of their empty text. */
+  readonly failed?: readonly { readonly tab: RunTab; readonly refusal: Refusal }[] | undefined;
 };
 
 /** What the header offers in each state. */
@@ -569,6 +570,7 @@ export function pageOf(parts: RunParts, zone: string): RunPage {
     requests: requestsOf(parts.step, zone),
     blocks: joinedBlocks(
       waitBlocksOf(detail, stages),
+      askedBlocksOf(detail, zone),
       summariesOf(parts.step),
       outputBlocksOf(parts.step),
     ),
@@ -576,7 +578,7 @@ export function pageOf(parts: RunParts, zone: string): RunPage {
     changes: changesOf(parts),
     checks: checksOf(parts.checks),
     transcript: transcriptOf(parts.transcript, zone, detail.runId, parts.timeline, timeline),
-    failed: parts.failed,
+    failed: parts.failed?.map(({ tab, refusal }) => ({ tab, cause: refusalCauses[refusal.code] })),
     queue:
       detail.state === 'pending'
         ? {

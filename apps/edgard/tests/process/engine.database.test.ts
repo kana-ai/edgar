@@ -37,7 +37,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { beat, deliveryOf, startDaemonEngine } from '../../src/process/engine';
+import { beat, deliveryOf, mountHost, startDaemonEngine } from '../../src/process/engine';
 import { createLogger } from '../../src/process/logger';
 
 const release = 'test-release';
@@ -158,6 +158,7 @@ async function engineOn(database: Database, signal: AbortSignal): Promise<Engine
     slots: 2,
     deliver: builtInDelivery,
     owed: builtInOwedTarget,
+    secrets: [],
     signal,
     log: () => undefined,
     retention: async () => ok('forever'),
@@ -518,6 +519,32 @@ function namedNotifier(name: string, posted: string[]): Notifier {
     find: async () => ok('absent'),
   };
 }
+
+describe('mountHost', () => {
+  test('gives each mount its own state on the database, which another worker reads', async () => {
+    const host = mountHost({}, current().database, [], createLogger());
+    expect(await host.state?.('mail').write('sent', ['op-1'], null)).toEqual(ok({ version: 1 }));
+    const other = mountHost({}, current().database, [], createLogger());
+    expect(await other.state?.('mail').read('sent')).toEqual(ok({ value: ['op-1'], version: 1 }));
+    expect(await other.state?.('chat').read('sent')).toEqual(ok(null));
+  });
+
+  test("writes a mount's log lines to the worker's log, at their level", () => {
+    const lines: string[] = [];
+    const logger = createLogger((line) => {
+      lines.push(line);
+    });
+    const host = mountHost({}, current().database, [], logger);
+    host.log?.info('rerun asked', { path: 'actions.rerun_job' });
+    host.log?.warn('send not remembered', { code: 'error_test_unavailable' });
+    host.log?.error('post failed', {});
+    expect(lines.map((line): unknown => JSON.parse(line))).toMatchObject([
+      { level: 'info', message: 'rerun asked', path: 'actions.rerun_job' },
+      { level: 'warn', message: 'send not remembered', code: 'error_test_unavailable' },
+      { level: 'error', message: 'post failed' },
+    ]);
+  });
+});
 
 describe('deliveryOf', () => {
   test('posts a notice to the first notifier and copies it to the others, each copy to its own mount, and skips a copy whose mount is gone', async () => {

@@ -21,7 +21,7 @@ const defined = defineWorkflow({
 });
 const workflow: Workflow = defined.ok
   ? defined.value
-  : { name: 'broken', steps: [], triggers: [], fingerprint: '' };
+  : { name: 'broken', steps: [], triggers: [], revisable: true, fingerprint: '' };
 
 const staged = defineWorkflow({
   name: 'test.staged',

@@ -1,10 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { epoch, runId, stepId, type RunId, type StepId } from '@edgar/core';
+import { epoch, ok, runId, stepId, type RunId, type StepId } from '@edgar/core';
 import { race, freshDatabase, type FreshDatabase } from '@edgar/database/harness';
-import { transaction } from '@edgar/database';
-import { append, commit, type Actor, type Intent } from '../../src/store/guard';
+import { jsonb, transaction } from '@edgar/database';
+import { runMoves, runStatuses, type RunStatus } from '../../src/machine/run';
+import type { StepStatus } from '../../src/machine/step';
+import { cancelRun } from '../../src/store/cancel';
+import { append, commit, type Actor, type Intent, type RunPatch } from '../../src/store/guard';
 import { newLeaseToken, type Fence } from '../../src/store/leases';
-import { claimRun, release, seedProject, seedRun } from '../seed';
+import { claimRun, placeRun, release, seedProject, seedRun, seedStep } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
 
@@ -48,6 +51,116 @@ function start(actor: Actor, run: RunId): Intent<'claimed'> {
  */
 function stepIdOf(value: string): StepId {
   return stepId.parse(value);
+}
+
+const moves: Readonly<Record<RunStatus, readonly RunStatus[]>> = runMoves;
+
+const illegal = runStatuses.flatMap((from) =>
+  runStatuses
+    .filter((to) => to !== from && !moves[from].includes(to))
+    .map((to): readonly [RunStatus, RunStatus] => [from, to]),
+);
+
+const everyMove = runStatuses.flatMap((from) => moves[from].map((to) => `${from}>${to}`));
+
+/** What a run row shows of a move: its state, epoch, journal length, and whether it finished. */
+interface Shown {
+  readonly status: RunStatus;
+  readonly epoch: number;
+  readonly events: number;
+  readonly lines: number;
+  readonly finished: boolean;
+}
+
+/**
+ * Reads what a run row and its journal show.
+ * @param run The run.
+ * @returns The run's state, epoch, event count, journal lines and whether finished_at is set.
+ */
+async function shown(run: RunId): Promise<Shown> {
+  const row = await database()
+    .selectFrom('runs')
+    .select((builder) => [
+      'status',
+      'epoch',
+      'event_count',
+      'finished_at',
+      builder
+        .selectFrom('step_events')
+        .select((count) => count.fn.countAll<string>().as('n'))
+        .whereRef('step_events.run_id', '=', 'runs.id')
+        .as('lines'),
+    ])
+    .where('id', '=', run)
+    .executeTakeFirstOrThrow();
+  return {
+    status: row.status,
+    epoch: row.epoch,
+    events: row.event_count,
+    lines: Number(row.lines),
+    finished: row.finished_at !== null,
+  };
+}
+
+/**
+ * The run columns a move to a state sets, so the row passes the run checks.
+ * @param to The state.
+ * @returns The columns.
+ */
+function shapeOf(to: RunStatus): RunPatch {
+  return {
+    waiting_on: to === 'waiting' ? 'person' : null,
+    park_reason: to === 'parked' ? 'crash_budget' : null,
+    ...(to === 'failed' ? { failure: jsonb({ code: 'error_test_failed', kind: 'internal' }) } : {}),
+  };
+}
+
+/**
+ * Commits a run move as the engine at the run's current epoch; an ending from running also ends a step, a local one that succeeds or a running one that fails.
+ * @param run The run.
+ * @param from The state the run is in.
+ * @param to The state to move to.
+ * @returns The commit's result.
+ */
+async function engineMove(run: RunId, from: RunStatus, to: RunStatus) {
+  const at = await shown(run);
+  const ending = from === 'running' && (to === 'succeeded' || to === 'failed') ? to : undefined;
+  const stepFrom: StepStatus = ending === 'succeeded' ? 'pending' : 'running';
+  const step =
+    ending === undefined
+      ? undefined
+      : {
+          id: await seedStep(database(), {
+            run_id: run,
+            name: crypto.randomUUID(),
+            kind: 'local',
+            status: stepFrom,
+          }),
+          from: stepFrom,
+          to: ending,
+        };
+  return transaction(database(), (open) =>
+    commit(open, {
+      runId: run,
+      actor: { kind: 'engine', id: 'test', epoch: epoch.parse(at.epoch) },
+      release,
+      run: { from, to, set: shapeOf(to) },
+      ...(step === undefined ? {} : { step }),
+      event: { type: 'run_started', data: {} },
+    }),
+  );
+}
+
+/**
+ * The next number of a seeded generator, so a failing sequence repeats.
+ * @param state The generator state, advanced in place.
+ * @returns A number from 0 to 1.
+ */
+function next(state: { value: number }): number {
+  state.value = (state.value + 0x6d2b79f5) | 0;
+  let mixed = Math.imul(state.value ^ (state.value >>> 15), 1 | state.value);
+  mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+  return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
 }
 
 beforeAll(async () => {
@@ -183,5 +296,65 @@ describe('append', () => {
       }),
     );
     expect(result).toEqual({ ok: true, value: { epoch: fence.epoch, n: 3 } });
+  });
+});
+
+describe('commit against the run move table', () => {
+  test.each(illegal)(
+    'refuses the move from %s to %s with error_engine_move_refused and writes nothing',
+    async (from, to) => {
+      const run = await seedRun(database(), await seedProject(database()));
+      await placeRun(database(), run, from);
+      const before = await shown(run);
+      const result = await engineMove(run, from, to);
+      expect(result).toMatchObject({ ok: false, error: { code: 'error_engine_move_refused' } });
+      expect(await shown(run)).toEqual(before);
+    },
+  );
+
+  test('keeps the run row and its journal in step through a seeded sequence of claims, starts, step endings, waits, parks, requeues, cancels, retries and refused moves', async () => {
+    const generator = { value: 20261130 };
+    const seen: string[] = [];
+    let run = await seedRun(database(), await seedProject(database()));
+    for (let move = 0; move < 1200; move += 1) {
+      const before = await shown(run);
+      if (before.finished && next(generator) < 0.5) {
+        run = await seedRun(database(), await seedProject(database()));
+        seen.push('retry');
+        continue;
+      }
+      const choices = next(generator) < 0.7 ? moves[before.status] : runStatuses;
+      const to = choices[Math.floor(next(generator) * choices.length)] ?? 'pending';
+      if (to === before.status) continue;
+      const legal = moves[before.status].includes(to);
+      const result =
+        to === 'claimed' && before.status === 'pending'
+          ? ok(await claimRun(database(), run))
+          : to === 'cancelled' && before.status !== 'running' && legal
+            ? await transaction(database(), (open) =>
+                cancelRun(open, run, { kind: 'member', id: 'someone' }, release),
+              )
+            : await engineMove(run, before.status, to);
+      const after = await shown(run);
+      seen.push(legal ? `${before.status}>${to}` : 'refused');
+      expect({
+        result: result.ok ? 'ok' : result.error.code,
+        status: after.status,
+        epoch: after.epoch - before.epoch,
+        events: after.events - before.events,
+        lines: after.lines,
+        finished: after.finished,
+      }).toEqual({
+        result: legal ? 'ok' : 'error_engine_move_refused',
+        status: legal ? to : before.status,
+        epoch: legal ? 1 : 0,
+        events: legal ? 1 : 0,
+        lines: after.events,
+        finished: legal
+          ? to === 'succeeded' || to === 'failed' || to === 'cancelled'
+          : before.finished,
+      });
+    }
+    expect([...new Set(seen)].toSorted()).toEqual([...everyMove, 'refused', 'retry'].toSorted());
   });
 });

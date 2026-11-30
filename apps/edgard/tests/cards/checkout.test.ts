@@ -363,7 +363,7 @@ describe('the read port', () => {
     ])
       expect(await readOf()(folder, path)).toMatchObject({
         ok: false,
-        error: { code: 'error_checkout_path_refused', retry: 'permanent' },
+        error: { code: 'error_path_outside', retry: 'permanent' },
       });
   });
 });

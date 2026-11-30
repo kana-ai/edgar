@@ -1,5 +1,6 @@
 import { runId, type Problem, type Retry } from '@edgar/core';
-import { transaction, type Database } from '@edgar/database';
+import { read, transaction, type Database, type JsonValue } from '@edgar/database';
+import { sql } from 'kysely';
 import { sendSignal } from '../store/signals';
 
 /** Why a watch could not judge one run this pass: the stage that failed, and the code, operation and retry state of the problem when a call or the database said why. */
@@ -43,14 +44,41 @@ export function faultOf(
 }
 
 /**
- * Counts a run's failed watch passes in a row, from nothing again on a pass that judged it, and keeps why on the run when the count reaches the bound, once per watch, stage and code; the wait goes on.
- * shortcut: a later pass that judges the run does not take the kept reason back, so the run page shows it until the wait ends; keep a recovery signal when a reason outlives its cause.
+ * Marks the run's kept reasons of one watch cleared, and frees their dedupe key so the same reason can be kept again later.
+ * @param database The typed database.
+ * @param run The waiting run.
+ * @param watch Which watch, `pull` or `deploy`.
+ * @returns Nothing, or the fault when the database failed.
+ */
+async function cleared(
+  database: Database,
+  run: string,
+  watch: 'pull' | 'deploy',
+): Promise<WatchFault | undefined> {
+  const done = await read(database, (open) =>
+    open
+      .updateTable('signals')
+      .set({
+        dedupe_key: sql<string>`dedupe_key || ':cleared:' || id::text`,
+        payload: sql<JsonValue>`payload || '{"cleared": true}'::jsonb`,
+      })
+      .where('run_id', '=', run)
+      .where('name', '=', watchTroubleSignal)
+      .where('status', '=', 'kept')
+      .where(sql<boolean>`payload ->> 'watch' = ${watch} AND NOT payload ? 'cleared'`)
+      .execute(),
+  );
+  return done.ok ? undefined : faultOf('trouble', done.error);
+}
+
+/**
+ * Counts a run's failed watch passes in a row, from nothing again on a pass that judged it, and keeps why on the run when the count reaches the bound, once per watch, stage and code; the wait goes on. The first pass that judges the run again clears the kept reason, so the run page no longer shows it.
  * @param database The typed database.
  * @param run The waiting run.
  * @param watch Which watch, `pull` or `deploy`.
  * @param fault Why this pass could not judge it, or undefined when it did.
  * @param options The failed passes in a row by run, kept across passes, and the release that sends; without counts no reason is kept.
- * @returns Nothing, or the fault when keeping the reason failed.
+ * @returns Nothing, or the fault when keeping or clearing the reason failed.
  */
 export async function troubled(
   database: Database,
@@ -62,8 +90,10 @@ export async function troubled(
   const { streaks } = options;
   if (streaks === undefined) return undefined;
   if (fault === undefined) {
-    streaks.delete(run);
-    return undefined;
+    if (streaks.get(run) === 0) return undefined;
+    const failed = await cleared(database, run, watch);
+    if (failed === undefined) streaks.set(run, 0);
+    return failed;
   }
   if (streaks.size >= streakLimit) streaks.clear();
   const count = (streaks.get(run) ?? 0) + 1;

@@ -96,13 +96,13 @@ export function mentioned(text: string, words: readonly string[]): boolean {
 }
 
 /**
- * Names the workflows a comment starts, whose runs a comment never revises.
+ * Names the workflows whose runs a comment never revises: the ones a comment starts, and the ones that are not revisable, such as a review of a person's pull request.
  * @param options The intake's options, with the workflows.
  * @returns The names.
  */
 function triggeredNames(options: CommentOptions): readonly string[] {
   return options.workflows
-    .filter((workflow) => workflow.triggers.length > 0)
+    .filter((workflow) => workflow.triggers.length > 0 || !workflow.revisable)
     .map((workflow) => workflow.name);
 }
 

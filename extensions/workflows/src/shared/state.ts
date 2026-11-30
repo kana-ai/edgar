@@ -373,10 +373,11 @@ export const Committed = Branched.extend({ head: commitId });
 
 const CheckRun = z.strictObject({ id: z.string(), name: z.string(), verdict: checkVerdict });
 
-/** Where the CI stage stands: when it started waiting, reruns spent, the base checks once re-run, the ready decision once made, and the real failure the fixer gets with the end of its log, null when the log could not be read; a state drafted before the start was kept has none, and one drafted before repairs has no failure. */
+/** Where the CI stage stands: when it started waiting, reruns spent, the check runs asked to run again whose newer run has not replaced them yet, the base checks once re-run, the ready decision once made, and the real failure the fixer gets with the end of its log, null when the log could not be read; a state drafted before the start was kept has none, and one drafted before repairs has no failure. */
 const CiProgress = z.strictObject({
   startedAt: z.iso.datetime().nullable().default(null),
   reruns: z.record(z.string(), z.int().min(0)),
+  rerunning: z.array(z.string().max(40)).max(200).default([]),
   base: z.array(CheckRun).nullable(),
   baseRerun: z.boolean(),
   ready: z

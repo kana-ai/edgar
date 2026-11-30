@@ -117,18 +117,32 @@ export async function checks(
   return err(notSent(incomplete, { operation, target: repository, read: true }));
 }
 
+/** What the App's installation was granted on the two permissions a rerun needs, or `token` for a token, whose grants GitHub does not list. */
+interface Grants {
+  readonly actions: string;
+  readonly checks: string;
+}
+
 /**
- * Reads whether the App's installation may rerun an Actions job and rerequest a check run.
- * @param writes The credential's grants.
- * @returns Both grants, or the failure to read them.
+ * Reads what the App's installation was granted on Actions and Checks.
+ * @param context The token and the fetcher.
+ * @returns Both grants, `none` for one it lacks, or the failure to read them.
  */
-async function granted(
-  writes: (permission: string) => Promise<Result<boolean, ProviderError>>,
-): Promise<Result<{ readonly actions: boolean; readonly checks: boolean }, ProviderError>> {
-  const actions = await writes('actions');
-  if (!actions.ok) return actions;
-  const checks = await writes('checks');
-  return checks.ok ? ok({ actions: actions.value, checks: checks.value }) : checks;
+async function grantsOf(context: GithubForgeContext): Promise<Result<Grants, ProviderError>> {
+  const grants = credentialOf(context).grants;
+  if (grants === undefined) return ok({ actions: 'token', checks: 'token' });
+  const listed = await grants();
+  if (!listed.ok) return listed;
+  return ok({ actions: listed.value.actions ?? 'none', checks: listed.value.checks ?? 'none' });
+}
+
+/**
+ * Tells whether a grant lets the App write: a write grant, or a token, which GitHub answers for itself.
+ * @param grant The grant.
+ * @returns Whether a write may be asked.
+ */
+function writes(grant: string): boolean {
+  return grant === 'write' || grant === 'token';
 }
 
 /**
@@ -160,7 +174,7 @@ function newest(runs: readonly CheckRun[]): readonly CheckRun[] {
 }
 
 /**
- * Asks GitHub to run a check again on the same commit: a GitHub Actions check through its job, since the Checks API rerequests only the checks of the app that asks, and any other check through the Checks API.
+ * Asks GitHub to run a check again on the same commit: a GitHub Actions check through its job, since the Checks API rerequests only the checks of the app that asks, and any other check through the Checks API. It logs the path it took, or `refused`, with the installation's grants on Actions and Checks and the failure's code.
  * @param context The token and the fetcher.
  * @param repository The repository as owner/name.
  * @param check The check run's id, which is its job's id for a GitHub Actions check.
@@ -178,11 +192,15 @@ export async function rerun(
     ['check run', check],
   ]);
   if (!named.ok) return named;
-  const writes = credentialOf(context).writes;
-  const grants = writes === undefined ? ok({ actions: true, checks: true }) : await granted(writes);
+  const grants = await grantsOf(context);
   if (!grants.ok) return grants;
-  if (!grants.value.actions && !grants.value.checks)
-    return err(refused(repository, check, 'actions'));
+  const done = (path: string, result: Result<void, ProviderError>) => {
+    const code = result.ok ? null : result.error.code;
+    context.log?.info('github rerun', { repository, check, path, ...grants.value, code });
+    return result;
+  };
+  if (!writes(grants.value.actions) && !writes(grants.value.checks))
+    return done('refused', err(refused(repository, check, 'actions')));
   const owner = await send(
     context,
     {
@@ -196,13 +214,13 @@ export async function rerun(
   );
   if (!owner.ok) return owner;
   const actions = owner.value.app?.slug === 'github-actions';
-  if (actions ? !grants.value.actions : !grants.value.checks)
-    return err(refused(repository, check, actions ? 'actions' : 'checks'));
+  if (!writes(actions ? grants.value.actions : grants.value.checks))
+    return done('refused', err(refused(repository, check, actions ? 'actions' : 'checks')));
   const request = actions
     ? { path: `/repos/${repository}/actions/jobs/${check}/rerun`, operation: 'actions.rerun_job' }
     : { path: `/repos/${repository}/check-runs/${check}/rerequest`, operation: 'checks.rerequest' };
   const sent = await send(context, { method: 'POST', ...request, repository }, z.unknown(), signal);
-  return sent.ok ? ok(undefined) : sent;
+  return done(request.operation, sent.ok ? ok(undefined) : sent);
 }
 
 const Run = z.object({

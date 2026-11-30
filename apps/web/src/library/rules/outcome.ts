@@ -1,4 +1,4 @@
-import type { Outcome, Refusal } from '@edgar/contracts';
+import type { Outcome, Refusal, RefusalCode } from '@edgar/contracts';
 import type { Remote } from '@edgar/ui/screens';
 import type { ConfirmationOutcome } from '@edgar/ui/surfaces';
 
@@ -6,6 +6,19 @@ import type { ConfirmationOutcome } from '@edgar/ui/surfaces';
 export type CardOutcome =
   | { readonly ok: true; readonly value: null }
   | { readonly ok: false; readonly error: string };
+
+/** Why a part of a page did not load, in plain words, by the code its refusal carries. */
+export const refusalCauses = {
+  not_authenticated: 'Your sign-in ran out. Sign in again, then try again.',
+  not_permitted: 'Your role may not read this part of the run.',
+  not_found: 'The server has no record of this part of the run.',
+  invalid_input: 'The server could not read the request for this part.',
+  conflict: 'The run changed while this page loaded.',
+  stale: 'The run changed while this page loaded.',
+  config_invalid: 'The workspace configuration has an error, so this part could not be read.',
+  rate_limited: 'The server is busy. Wait a moment, then try again.',
+  unavailable: 'The server hit an error while reading this part of the run.',
+} as const satisfies Record<RefusalCode, string>;
 
 /**
  * The server's sentence for a refusal: its message, then its fix when it gives one.

@@ -20,6 +20,7 @@ import { endedText } from '../../src/delivery/endings';
 import {
   budgetSignal,
   outcomeUnknownText,
+  replyAgainText,
   type AgentPort,
   type AgentRequest,
   type Answered,
@@ -189,6 +190,7 @@ async function execute(fence: Fence, step: StepId, port: AgentPort): Promise<Ste
     deadline: new Date(Date.now() + 3_600_000),
     random: () => 0.5,
     leaseUntil: () => Date.now() + 30_000,
+    log: () => undefined,
     agents: port,
   };
   const outcome = await executeStep(execution, agentStep, stepRow);
@@ -445,6 +447,7 @@ describe('the agent step', () => {
         deadline: new Date(Date.now() + 3_600_000),
         random: () => 0.5,
         leaseUntil: () => Date.now() + 30_000,
+        log: () => undefined,
         agents: stopping.port,
       },
       agentStep,
@@ -469,6 +472,60 @@ describe('the agent step', () => {
     expect([String(resumed.seen.requests[0]?.sessionId), resumed.seen.requests[0]?.resume]).toEqual(
       [String(stopping.seen.requests[0]?.sessionId), true],
     );
+  });
+
+  test('a resumed session whose turn completes without a reply is asked once more for it in the same conversation, and that reply is the output', async () => {
+    const fence = await runningRun(database);
+    const step = await stepOf(fence);
+    const stopping = fakePort(async function* (_request, _input, signal) {
+      yield { type: 'model.text', text: 'Checking the build.' };
+      await new Promise((resolve) => {
+        if (signal.aborted) resolve(undefined);
+        else signal.addEventListener('abort', resolve, { once: true });
+      });
+      yield { type: 'turn.ended', outcome: 'cancelled' };
+    });
+    const controller = new AbortController();
+    const row = await database
+      .selectFrom('steps')
+      .select(['status', 'attempt', 'input'])
+      .where('id', '=', step)
+      .executeTakeFirstOrThrow();
+    const running = executeStep(
+      {
+        database,
+        fence,
+        release,
+        signal: controller.signal,
+        deadline: new Date(Date.now() + 3_600_000),
+        random: () => 0.5,
+        leaseUntil: () => Date.now() + 30_000,
+        log: () => undefined,
+        agents: stopping.port,
+      },
+      agentStep,
+      { id: step, status: row.status, attempt: row.attempt, callKey: null, input: row.input },
+    );
+    for (let tries = 0; tries < 100 && stopping.seen.messages.length === 0; tries += 1)
+      await Bun.sleep(10);
+    controller.abort(shutdownReason);
+    await running;
+    const quiet = fakePort(async function* (_request, input) {
+      if (input.message === replyAgainText) yield { type: 'model.text', text: 'Verdict: ship.' };
+      yield { type: 'turn.ended', outcome: 'completed' };
+    });
+    expect(await execute(fence, step, quiet.port)).toEqual({ step: 'succeeded', run: 'running' });
+    const output = await database
+      .selectFrom('steps')
+      .select('output')
+      .where('id', '=', step)
+      .executeTakeFirstOrThrow();
+    expect([
+      quiet.seen.requests.length,
+      quiet.seen.requests[0]?.resume,
+      quiet.seen.messages[1],
+    ]).toEqual([1, true, replyAgainText]);
+    expect(output.output).toMatchObject({ text: 'Verdict: ship.' });
   });
 
   test('a session a shutdown stopped before the model said anything opens again as a new session with the task, since the runtime may have kept no conversation to resume', async () => {
@@ -496,6 +553,7 @@ describe('the agent step', () => {
         deadline: new Date(Date.now() + 3_600_000),
         random: () => 0.5,
         leaseUntil: () => Date.now() + 30_000,
+        log: () => undefined,
         agents: silent.port,
       },
       agentStep,
@@ -555,6 +613,7 @@ describe('the agent step', () => {
         deadline: new Date(Date.now() + 3_600_000),
         random: () => 0.5,
         leaseUntil: () => Date.now() + 30_000,
+        log: () => undefined,
         agents: said.port,
       },
       agentStep,

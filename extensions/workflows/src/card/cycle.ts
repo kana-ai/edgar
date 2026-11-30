@@ -37,7 +37,8 @@ import {
 type DraftedState = z.infer<typeof Drafted>;
 
 /**
- * Reads checks of a commit.
+ * Reads checks of a commit; a check run asked to run again counts as still running until a newer run of its check replaces it, since the forge starts the new run a moment after it accepts the rerun.
+ * shortcut: a check app that reruns a check in place, under the same id, waits until `ci_wait_minutes`; tell the runs apart by when they started if such an app shows up.
  * @param forge The forge.
  * @param state The drafted state.
  * @param sha The commit.
@@ -52,7 +53,9 @@ async function finished(
 ): Promise<Result<readonly CheckRun[] | 'pending', CallFailure>> {
   const checks = await forge.checks(state.project.repository, sha, signal);
   if (!checks.ok) return checks;
-  return checks.value.some((check) => check.verdict === 'pending') ? ok('pending') : checks;
+  const rerunning = new Set(state.ci.rerunning);
+  const running = (check: CheckRun) => check.verdict === 'pending' || rerunning.has(check.id);
+  return checks.value.some(running) ? ok('pending') : checks;
 }
 
 /** How long after a push the CI stage waits for a first check before it takes the repository as having no CI, as v1 did. */
@@ -152,6 +155,7 @@ async function based(
   if (!base.ok) return base;
   if (base.value === 'pending') return ok('pending');
   if (state.ci.baseRerun) return ok({ ...state.ci, base: [...base.value] });
+  const asked: string[] = [];
   for (const check of base.value.filter(
     (entry) => failing.has(entry.name) && entry.verdict !== 'passed',
   )) {
@@ -159,41 +163,46 @@ async function based(
     if (!rerun.ok && rerun.error.kind === 'denied')
       return ok({ ...state.ci, baseRerun: true, base: [] });
     if (!rerun.ok) return rerun;
+    asked.push(check.id);
   }
-  return ok({ ...state.ci, baseRerun: true });
+  return ok({ ...state.ci, baseRerun: true, rerunning: [...state.ci.rerunning, ...asked] });
 }
 
 /** The message of the empty commit that runs a pull request's checks again when the forge refuses to rerun them one by one. */
 const rerunMessage = 'Run the checks again';
 
 /**
- * Re-runs head checks and counts each rerun by name. When the forge refuses to rerun a check, as a GitHub App without write on Actions or Checks does, one empty commit on the run's own branch runs every check again, and counts as a rerun of each refused check; a squash merge drops it.
+ * Re-runs head checks and counts each rerun by name. When the forge refuses to rerun a check, as a GitHub App without write on Actions or Checks does, one empty commit on the run's own branch runs every check again, and counts as a rerun of each refused check; a squash merge drops it. When the forge refuses the empty commit too, each refused check spends all its reruns, so its failure counts as real and goes to the fixer by name.
  * shortcut: a lost answer to the empty commit makes the retry find the branch moved, a conflict that ends the run; look the commit up by its message on the branch when that shows up.
  * @param forge The forge.
- * @param state The drafted state.
- * @param ids The checks to rerun, by id.
- * @param head The head's checks, to name them.
+ * @param state The drafted state, with the CI progress so far.
+ * @param checks The checks to rerun, by id, and the head's checks, to name them.
+ * @param maxReruns How many reruns one check gets.
  * @param signal Stops the calls.
- * @returns The reruns spent and the head they run on, or the failure.
+ * @returns The state with the reruns spent and the head they run on, or a failure to try again, or a moved branch.
  */
 async function rerun(
   forge: Forge,
   state: DraftedState,
-  ids: readonly string[],
-  head: readonly CheckRun[],
+  checks: { readonly ids: readonly string[]; readonly head: readonly CheckRun[] },
+  maxReruns: number,
   signal: AbortSignal,
-): Promise<
-  Result<{ readonly reruns: Record<string, number>; readonly head: string }, CallFailure>
-> {
+): Promise<Result<DraftedState, CallFailure>> {
   const reruns = { ...state.ci.reruns };
   const refused: string[] = [];
-  for (const check of head.filter((entry) => ids.includes(entry.id))) {
+  const asked: string[] = [];
+  const rerunning = () => [...state.ci.rerunning, ...asked].slice(-200);
+  const spent = (head: string) =>
+    ok({ ...state, head, ci: { ...state.ci, reruns, rerunning: rerunning() } });
+  for (const check of checks.head.filter((entry) => checks.ids.includes(entry.id))) {
     const done = await forge.rerun(state.project.repository, check.id, signal);
     if (!done.ok && done.error.kind !== 'denied') return done;
-    if (done.ok) reruns[check.name] = (reruns[check.name] ?? 0) + 1;
-    else refused.push(check.name);
+    if (done.ok) {
+      reruns[check.name] = (reruns[check.name] ?? 0) + 1;
+      asked.push(check.id);
+    } else refused.push(check.name);
   }
-  if (refused.length === 0) return ok({ reruns, head: state.head });
+  if (refused.length === 0) return spent(state.head);
   const made = await forge.commit(
     {
       repository: state.project.repository,
@@ -205,9 +214,9 @@ async function rerun(
     },
     signal,
   );
-  if (!made.ok) return made;
-  for (const name of refused) reruns[name] = (reruns[name] ?? 0) + 1;
-  return ok({ reruns, head: made.value.sha });
+  if (!made.ok && (made.error.retry === 'temporary' || made.error.kind === 'conflict')) return made;
+  for (const name of refused) reruns[name] = made.ok ? (reruns[name] ?? 0) + 1 : maxReruns;
+  return spent(made.ok ? made.value.sha : state.head);
 }
 
 /**
@@ -264,13 +273,9 @@ export async function cycled(
     case 'wait':
       return pending(ports, state);
     case 'rerun': {
-      const spent = await rerun(forge.value, state, action.checks, head.value, signal);
-      if (!spent.ok) return spent;
-      return ok({
-        ...state,
-        head: spent.value.head,
-        ci: { ...ci.value, reruns: spent.value.reruns },
-      });
+      const checks = { ids: action.checks, head: head.value };
+      const limit = ports.limits.maxRepairs;
+      return rerun(forge.value, { ...state, ci: ci.value }, checks, limit, signal);
     }
     case 'ready':
       return ok({

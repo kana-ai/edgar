@@ -11,7 +11,7 @@ export type DiffPreviewProps = {
 
 /** The first lines of one changed file, as an approval card shows them. */
 export const DiffPreview = ({ path, added, removed, lines, more }: DiffPreviewProps) => (
-  <figure className="m-0 overflow-hidden rounded-[10px] font-mono text-meta leading-5 ring-[0.5px] ring-line ring-inset">
+  <figure className="m-0 overflow-hidden rounded-[10px] border-[0.5px] border-line font-mono text-meta leading-5">
     <figcaption className="flex h-8 items-center gap-2 border-b border-line px-2.5 text-ink">
       <span className="min-w-0 flex-1 truncate">{path}</span>
       <span className="font-sans font-medium text-add">{`+${added}`}</span>

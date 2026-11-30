@@ -145,7 +145,7 @@ export function createRunsCancel(dependencies: ActionDependencies): Handler<'run
 }
 
 /**
- * Builds the delete handler: an admin of the run's project deletes a finished run at the version they read, with everything it recorded, its usage included; a run still going is refused and kept.
+ * Builds the delete handler: an admin of the run's project deletes a finished run at the version they read, with everything it recorded, its usage included; a run still going, or one that a kept run retries, is refused and kept.
  * @param dependencies The database.
  * @returns The handler.
  */
@@ -157,11 +157,19 @@ export function createRunsDelete(dependencies: ActionDependencies): Handler<'run
     return transaction(database, async (open) => {
       const locked = await lockAt(open, input);
       if (!locked.ok) return locked;
-      const deleted = await sql<{
+      const answer = await sql<{
         deleted: boolean;
-      }>`SELECT delete_finished_run(${input.runId}::uuid) AS deleted`.execute(open);
-      if (deleted.rows[0]?.deleted !== true)
-        return err(problem(errors, 'error_run_not_finished', { run: input.runId }));
+        retries: string[];
+      }>`SELECT deleted, retries FROM delete_finished_run(${input.runId}::uuid)`.execute(open);
+      const { deleted = false, retries = [] } = answer.rows[0] ?? {};
+      if (retries.length > 0)
+        return err(
+          problem(errors, 'error_run_delete_has_retries', {
+            run: input.runId,
+            retries: retries.join(', '),
+          }),
+        );
+      if (!deleted) return err(problem(errors, 'error_run_not_finished', { run: input.runId }));
       return ok({ runId: input.runId });
     });
   };

@@ -1,5 +1,8 @@
 import {
+  describeThrown,
   err,
+  fromPromise,
+  keyedCall,
   ok,
   problem,
   type CallFailure,
@@ -19,6 +22,7 @@ import { backoffSeconds, deliveryRetryPolicy } from '../budget/budget';
 import { errors } from '../error';
 import { append, failureJson } from '../store/guard';
 import { newLeaseToken, tokenHash } from '../store/leases';
+import type { EngineLog } from '../scheduler/holder';
 
 /** The lease a sender holds on one claimed row. */
 export interface DeliveryLease {
@@ -65,6 +69,14 @@ export interface DrainLane<Row extends LeasedRow, Sent = void> {
   ): Promise<Result<Settlement, Problem>>;
 }
 
+/** How one drain pass runs: its batch size, the most batches it takes, the signal that stops it, and what hears of a late answer. */
+export interface DrainOptions {
+  readonly batch: number;
+  readonly maxBatches: number;
+  readonly signal: AbortSignal;
+  readonly log: EngineLog;
+}
+
 /** A lane's table. */
 type LaneName = DrainLane<LeasedRow>['name'];
 
@@ -73,6 +85,12 @@ const deliveryLeaseSeconds = 30;
 
 /** The longest one send may take, well inside the lease it renewed just before. */
 const deliverySendSeconds = 20;
+
+/** How long a send in flight may still take once its drain stops, well inside the hard stop of the process that runs it. */
+const stoppingSendMilliseconds = 5000;
+
+/** How much of what a sender threw its row's failure keeps, so a long message cannot fill the row. */
+const thrownLimit = 200;
 
 /** The failure a row reports when its sender ran out of time or attempts with no answer. */
 export const noAnswer: CallFailure = {
@@ -232,20 +250,76 @@ async function unclaim(
 }
 
 /**
- * Sends one row under a limit inside its lease; a stopping drain lets the send finish, since aborting it would spend the attempt for nothing.
+ * The failure of a row whose sender threw instead of returning a result: permanent, since the throw is a defect of the sender, and kept to its row so the drain and its other rows go on; the send may have landed, so a resend reads it back first.
+ * @param lane The lane.
+ * @param row The row id.
+ * @param thrown What the sender threw.
+ * @returns The failure, with its code and message.
+ */
+function threwFailure(lane: LaneName, row: string, thrown: unknown): CallFailure & Problem {
+  const reason = describeThrown(thrown).slice(0, thrownLimit);
+  return {
+    ...problem(errors, 'error_delivery_threw', { lane, row, reason }),
+    retry: 'permanent',
+    progress: 'bad_answer',
+  };
+}
+
+/**
+ * Sends one row, turning a throw of its sender into that row's failure.
  * @param lane The lane.
  * @param row The claimed row.
- * @returns The send's outcome, or a no-answer failure past the limit.
+ * @param signal Stops the send.
+ * @returns The send's outcome, or its throw as error_delivery_threw.
+ */
+async function contained<Row extends LeasedRow, Sent>(
+  lane: DrainLane<Row, Sent>,
+  row: Row,
+  signal: AbortSignal,
+): Promise<Result<Sent, CallFailure>> {
+  const sent = await fromPromise(
+    () => lane.send(row, signal),
+    (thrown) => threwFailure(lane.name, row.id, thrown),
+  );
+  return sent.ok ? sent.value : sent;
+}
+
+/**
+ * Sends one row under a limit inside its lease, after any earlier send of the row that outlived its own limit has settled; once the drain stops, the send gets a short grace to finish, since aborting it at once would spend the attempt for nothing, and is aborted after it, so the process exits inside its hard stop. An answer that comes after the limit is logged by its row and never applied.
+ * @param lane The lane.
+ * @param row The claimed row.
+ * @param stop The drain's stop signal.
+ * @param log Hears of a late answer.
+ * @returns The send's outcome, or a no-answer failure past the limit or the grace.
  */
 async function bounded<Row extends LeasedRow, Sent>(
   lane: DrainLane<Row, Sent>,
   row: Row,
+  stop: AbortSignal,
+  log: EngineLog,
 ): Promise<Result<Sent, CallFailure>> {
-  const limited = AbortSignal.timeout(deliverySendSeconds * 1000);
-  const stopped = new Promise<Result<Sent, CallFailure>>((resolve) => {
-    limited.addEventListener('abort', () => resolve(err(noAnswer)), { once: true });
-  });
-  return Promise.race([lane.send(row, limited), stopped]);
+  const grace = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stopping = (): void => {
+    timer = setTimeout(() => grace.abort(), stoppingSendMilliseconds);
+  };
+  if (stop.aborted) stopping();
+  else stop.addEventListener('abort', stopping, { once: true });
+  const limited = AbortSignal.any([AbortSignal.timeout(deliverySendSeconds * 1000), grace.signal]);
+  const outcome = await keyedCall(
+    `${lane.name}:${row.id}`,
+    limited,
+    () => contained(lane, row, limited),
+    {
+      outcome: err(noAnswer),
+      late: () => log('warn', 'late answer dropped', { lane: lane.name, row: row.id }),
+      busy: () => log('warn', 'earlier call still unsettled', { lane: lane.name, row: row.id }),
+      afterEarlier: true,
+    },
+  );
+  stop.removeEventListener('abort', stopping);
+  clearTimeout(timer);
+  return outcome;
 }
 
 /**
@@ -253,16 +327,18 @@ async function bounded<Row extends LeasedRow, Sent>(
  * @param database The typed database.
  * @param lane The lane.
  * @param row The claimed row.
+ * @param options The drain's stop signal, and what hears of a late answer.
  * @returns How it settled, undefined when another sender took it, or the database failure.
  */
 async function deliver<Row extends LeasedRow, Sent>(
   database: Database,
   lane: DrainLane<Row, Sent>,
   row: Row,
+  options: DrainOptions,
 ): Promise<Result<Settlement | undefined, DatabaseFailure>> {
   const held = await touch(database, lane.name, row);
   if (!held.ok || !held.value) return held.ok ? ok(undefined) : held;
-  const outcome = await bounded(lane, row);
+  const outcome = await bounded(lane, row, options.signal, options.log);
   const settled = await transaction(database, (open) => lane.settle(open, row, outcome));
   if (!settled.ok) return 'retry' in settled.error ? err(settled.error) : ok(undefined);
   if (settled.value !== 'dead') return settled;
@@ -280,13 +356,13 @@ async function deliver<Row extends LeasedRow, Sent>(
  * Drains a lane: claims a batch, then renews, sends and settles each row in turn until a batch is empty; a stop hands unsent rows back.
  * @param database The typed database.
  * @param lane The lane.
- * @param options The batch size, the most batches one pass takes, and the signal that stops it.
+ * @param options The batch size, the most batches one pass takes, the signal that stops it, and what hears of a late answer.
  * @returns How many rows were delivered and how many went dead, or the database failure that stopped the pass.
  */
 export async function drain<Row extends LeasedRow, Sent>(
   database: Database,
   lane: DrainLane<Row, Sent>,
-  options: { readonly batch: number; readonly maxBatches: number; readonly signal: AbortSignal },
+  options: DrainOptions,
 ): Promise<Result<{ readonly sent: number; readonly dead: number }, DatabaseFailure>> {
   const tally = { sent: 0, dead: 0 };
   for (let batch = 0; batch < options.maxBatches && !options.signal.aborted; batch += 1) {
@@ -306,7 +382,7 @@ export async function drain<Row extends LeasedRow, Sent>(
         return unclaim(database, lane.name, claimed.value.rows.slice(index)).then((released) =>
           released.ok ? ok(tally) : released,
         );
-      const settled = await deliver(database, lane, row);
+      const settled = await deliver(database, lane, row, options);
       if (!settled.ok) return settled;
       tally.sent += settled.value === 'delivered' ? 1 : 0;
       tally.dead += settled.value === 'dead' ? 1 : 0;

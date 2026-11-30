@@ -90,7 +90,9 @@ A mention inside a thread works the same way, in any thread, and EDGAR answers i
 
 Only a colleague may ask: someone whose Slack address is at one of `domains`. Anyone else gets "Sorry - I only answer colleagues in this workspace." and nothing is asked. A colleague must also be an operator or admin of EDGAR, and must have signed in to the web app once; otherwise EDGAR says so in the thread.
 
-Not done yet: saying in the thread that an answer failed (the failure shows in Chat), reading a thread's earlier messages with a mention in it, and editing an answered question in place. Hearing a reply in a question's thread as its answer, and reminding people after `reminderHours`, need a store for the extension's state, which EDGAR does not give extensions yet; a button answer is heard.
+Not done yet: saying in the thread that an answer failed (the failure shows in Chat), reading a thread's earlier messages with a mention in it, and editing an answered question in place.
+
+EDGAR keeps each open question in the mount's own state, in its database, so a reply typed in a question's thread is heard as its answer, as a button answer is, and people are reminded after `reminderHours`.
 
 ## When something fails
 

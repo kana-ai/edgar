@@ -115,16 +115,20 @@ describe('sessionUnit', () => {
     );
   });
 
-  test.each(['IPAddressDeny', 'User', 'ReadOnlyPaths', 'ProtectProc', 'ProcSubset'] as const)(
-    'refuses a host that cannot enforce %s',
-    (property) => {
-      const host = new Set(unitProperties.filter((name) => name !== property));
-      expect(sessionUnit(reviewer, host)).toMatchObject({
-        ok: false,
-        error: { code: 'error_sandbox_unenforceable' },
-      });
-    },
-  );
+  test.each([
+    'IPAddressDeny',
+    'StopPropagatedFrom',
+    'User',
+    'ReadOnlyPaths',
+    'ProtectProc',
+    'ProcSubset',
+  ] as const)('refuses a host that cannot enforce %s', (property) => {
+    const host = new Set(unitProperties.filter((name) => name !== property));
+    expect(sessionUnit(reviewer, host)).toMatchObject({
+      ok: false,
+      error: { code: 'error_sandbox_unenforceable' },
+    });
+  });
 
   test.each([
     { ...reviewer, slot: 'relative/slot' },

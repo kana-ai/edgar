@@ -19,7 +19,7 @@ import { errors } from '../error';
 import { accounts, type Accounts } from '../notifier/people';
 import { changeAsks, readAsks } from './asks';
 import { eventTypeOf, firstSight, pressed, said, type Envelope, type Heard } from './events';
-import { reply } from './reply';
+import { replied, reply } from './reply';
 import { remind, type ReminderContext } from './remind';
 import { backoff, connection, socketUrl } from './socket';
 
@@ -272,6 +272,7 @@ export function slackChannel(context: ChannelContext, clock: Clock = systemClock
       await Promise.all([chain, reminding]);
       return result;
     },
-    reply: (thread, text, signal) => reply(context, thread, text, signal),
+    reply: (thread, text, signal, operationId) => reply(context, thread, text, signal, operationId),
+    replied: (thread, operationId, signal) => replied(context, people, thread, operationId, signal),
   };
 }

@@ -312,6 +312,7 @@ export function usageOf(
     range: `${monthOf(window.today)} · days are ${clock.zone} days`,
     summary: `Updated ${updatedOf(clock)}`,
     runCount: count,
+    totalCents: total,
     budget,
     chart: chartOf(days, window.today, budget.dailyLimitCents),
     notice: heldOf(answers.days.limits),

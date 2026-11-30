@@ -16,7 +16,7 @@ export function exitOnFatal(logger: Logger): (thrown: unknown) => void {
   return fatal;
 }
 
-/** How long a stop may take before the process exits anyway; a stop aborts every held step, so it ends well inside this, and the unit's stop timeout must be longer. */
+/** How long a stop may take before the process exits anyway; a stop aborts every held step and gives a delivery send in flight a short grace, so it ends well inside this, and the unit's stop timeout must be longer. */
 const hardStopMilliseconds = 20_000;
 
 /**

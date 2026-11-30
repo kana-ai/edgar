@@ -163,6 +163,62 @@ describe('runsDelete', () => {
       .execute();
     expect(left).toHaveLength(3);
   });
+
+  test('refuses a run whose retry is kept, naming the retry and deleting nothing', async () => {
+    const parent = await seedRun(database, alpha, failedRun);
+    await seedStep(database, parent, {
+      name: 'plan',
+      seq: 0,
+      stage: 0,
+      status: 'failed',
+      ...finished,
+    });
+    const child = await seedRun(database, alpha, { retry_of: parent, retry_from_stage: 0 });
+    const refused = await remove(
+      routes.runsDelete.input.parse({ runId: parent, expectedVersion: 0 }),
+      admin,
+    );
+    const left = await database
+      .selectFrom('runs')
+      .select(['id', 'retry_of'])
+      .where('id', 'in', [parent, child])
+      .orderBy('retry_of', 'desc')
+      .execute();
+    const steps = await database
+      .selectFrom('steps')
+      .select('id')
+      .where('run_id', '=', parent)
+      .execute();
+    expect(refused.ok ? 'ok' : refused.error.code).toBe('error_run_delete_has_retries');
+    expect(refused.ok ? '' : refused.error.message).toContain(child);
+    expect([left, steps.length]).toEqual([
+      [
+        { id: parent, retry_of: null },
+        { id: child, retry_of: parent },
+      ],
+      1,
+    ]);
+  });
+
+  test('deletes a whole retry chain from its last retry back to its first run', async () => {
+    const parent = await seedRun(database, alpha, failedRun);
+    const child = await seedRun(database, alpha, {
+      ...failedRun,
+      retry_of: parent,
+      retry_from_stage: 0,
+    });
+    const deleted = [
+      await remove(routes.runsDelete.input.parse({ runId: child, expectedVersion: 0 }), admin),
+      await remove(routes.runsDelete.input.parse({ runId: parent, expectedVersion: 0 }), admin),
+    ];
+    const left = await database
+      .selectFrom('runs')
+      .select('id')
+      .where('id', 'in', [parent, child])
+      .execute();
+    expect(deleted.map((result) => result.ok)).toEqual([true, true]);
+    expect(left).toHaveLength(0);
+  });
 });
 
 describe('runsReturn', () => {

@@ -53,11 +53,21 @@ export interface PausesTable {
   readonly resumed_at: Date | null;
 }
 
-/** The tables of migration 0003, and the pauses of 0026. */
+/** The `extension_state` table: each mount's own values by key, with the version a write must name to replace one. */
+export interface ExtensionStateTable {
+  readonly mount_id: string;
+  readonly key: string;
+  readonly value: Json;
+  readonly version: number;
+  readonly updated_at: Generated<Date>;
+}
+
+/** The tables of migration 0003, the pauses of 0026 and the mounts' state of 0034. */
 export interface WorkspaceTables {
   readonly projects: ProjectsTable;
   readonly members: MembersTable;
   readonly config_generations: ConfigGenerationsTable;
   readonly settings_changes: SettingsChangesTable;
   readonly pauses: PausesTable;
+  readonly extension_state: ExtensionStateTable;
 }

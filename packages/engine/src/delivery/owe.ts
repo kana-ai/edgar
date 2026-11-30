@@ -1,15 +1,27 @@
 import type { RunId } from '@edgar/core';
 import { jsonb, type DatabaseTransaction, type JsonValue } from '@edgar/database';
-import { redactor } from '@edgar/runtime';
+import { redactor, type Redact } from '@edgar/runtime';
 import { sql } from 'kysely';
 import { z } from 'zod';
 
 /** Redacts every key shape, such as a GitHub token or a Slack token, from what Edgar writes outward. */
 const keyShapesOnly = redactor([]);
 
+/** The shortest held value a delivery redacts; a shorter one, such as `on` or `1`, would shred ordinary text. */
+const shortestSecret = 8;
+
+/**
+ * Builds the redactor the delivery lanes pass everything through just before it is sent: the held credential values of at least eight characters, then every key shape.
+ * @param secrets The credential values the process holds.
+ * @returns The redactor.
+ */
+export function outwardRedactor(secrets: readonly string[]): Redact {
+  return redactor(secrets.filter((secret) => secret.length >= shortestSecret));
+}
+
 /**
  * Copies what Edgar is about to write outward with every key shape redacted, so neither the outside system nor the database keeps one.
- * shortcut: key shapes only, not the worker's own credential values, which the lanes do not hold; pass those values once delivery knows them.
+ * shortcut: key shapes only, since the credential values are known to the delivery lanes, which redact them just before sending; a stored row keeps such a value until it is purged, so redact here too once the writers know the values.
  * @param value The text or JSON to write.
  * @returns The redacted copy.
  */

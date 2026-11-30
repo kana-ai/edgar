@@ -17,7 +17,7 @@ import { enqueueNotice } from '../../src/delivery/notify';
 import { reap } from '../../src/scheduler/reaper';
 import { executeStep, insertStep } from '../../src/steps/execute';
 import { cancelHeld, type Execution, type StepRow } from '../../src/steps/settle';
-import { newLeaseToken, type Fence } from '../../src/store/leases';
+import { callMarginSeconds, newLeaseToken, type Fence } from '../../src/store/leases';
 import { append } from '../../src/store/guard';
 import { sendSignal } from '../../src/store/signals';
 import {
@@ -64,6 +64,7 @@ function execution(fence: Fence): Execution {
     deadline: new Date(Date.now() + 3_600_000),
     random: () => 0.5,
     leaseUntil: () => Date.now() + 30_000,
+    log: () => undefined,
   };
 }
 
@@ -130,6 +131,21 @@ function fail(): never {
   throw new Error('the step could not be created');
 }
 
+/**
+ * The failure code stored on a run's latest step.
+ * @param fence The holder's fence.
+ * @returns The code, or null.
+ */
+async function failureCode(fence: Fence): Promise<unknown> {
+  const row = await database()
+    .selectFrom('steps')
+    .select(sql<unknown>`failure->>'code'`.as('code'))
+    .where('run_id', '=', fence.runId)
+    .orderBy('seq', 'desc')
+    .executeTakeFirstOrThrow();
+  return row.code;
+}
+
 const noAnswer: CallFailure = {
   kind: 'unavailable',
   retry: 'temporary',
@@ -137,6 +153,132 @@ const noAnswer: CallFailure = {
 };
 
 describe('executeStep', () => {
+  test('fails only its own run when a local step throws, rolling its writes back and keeping error_step_threw', async () => {
+    const fence = await runningRun(database());
+    const broken = defineLocalStep({
+      name: 'broken-local',
+      stage: 0,
+      kind: 'local',
+      input: z.string(),
+      output: z.string(),
+      run: async (context) => {
+        await context.transaction
+          .updateTable('runs')
+          .set({ title: 'Half written' })
+          .where('id', '=', context.runId)
+          .execute();
+        throw new Error('a defect in the step');
+      },
+    });
+    const outcome = await executeStep(execution(fence), broken, await stepOf(fence, broken));
+    expect(outcome).toEqual(ok({ step: 'failed', run: 'failed' }));
+    expect(await failureCode(fence)).toBe('error_step_threw');
+    const run = await database()
+      .selectFrom('runs')
+      .select('title')
+      .where('id', '=', fence.runId)
+      .executeTakeFirstOrThrow();
+    expect(run.title).toBe('Test run');
+  });
+
+  test('fails a local or a remote step that has not started once the run is past its deadline, running neither', async () => {
+    const ran: string[] = [];
+    const local = defineLocalStep({
+      name: 'late-local',
+      stage: 0,
+      kind: 'local',
+      input: z.string(),
+      output: z.string(),
+      run: async () => {
+        ran.push('local');
+        return ok('done');
+      },
+    });
+    const remote = defineRemoteStep({
+      name: 'late-call',
+      stage: 0,
+      kind: 'remote',
+      delivery: 'idempotent',
+      retry: defaultRetryPolicy,
+      input: z.string(),
+      output: z.string(),
+      target: (input) => input,
+      call: async () => {
+        ran.push('remote');
+        return ok('sent');
+      },
+    });
+    for (const definition of [local, remote]) {
+      const fence = await runningRun(database());
+      const late = { ...execution(fence), deadline: new Date(Date.now() - 1000) };
+      const outcome = await executeStep(late, definition, await stepOf(fence, definition));
+      expect(outcome).toEqual(ok({ step: 'failed', run: 'failed' }));
+      expect(await failureCode(fence)).toBe('error_run_deadline_passed');
+    }
+    expect(ran).toEqual([]);
+  });
+
+  test('fails a remote step whose call throws with error_step_threw, instead of the worker', async () => {
+    const fence = await runningRun(database());
+    const broken = defineRemoteStep({
+      name: 'broken-call',
+      stage: 0,
+      kind: 'remote',
+      delivery: 'idempotent',
+      retry: defaultRetryPolicy,
+      input: z.string(),
+      output: z.string(),
+      target: (input) => input,
+      call: () => Promise.reject(new Error('a defect in the call')),
+    });
+    const outcome = await executeStep(execution(fence), broken, await stepOf(fence, broken));
+    expect(outcome).toEqual(ok({ step: 'failed', run: 'failed' }));
+    expect(await failureCode(fence)).toBe('error_step_threw');
+  });
+
+  test('looks up a lookup step whose call threw, since the effect may have landed', async () => {
+    const fence = await runningRun(database());
+    const broken = defineRemoteStep({
+      name: 'broken-send',
+      stage: 0,
+      kind: 'remote',
+      delivery: 'lookup',
+      retry: defaultRetryPolicy,
+      input: z.string(),
+      output: z.string(),
+      target: (input) => input,
+      call: () => {
+        throw new Error('a defect after the send');
+      },
+      lookup: async () => ok('posted'),
+    });
+    const outcome = await executeStep(execution(fence), broken, await stepOf(fence, broken));
+    expect(outcome).toEqual(ok({ step: 'succeeded', run: 'running' }));
+  });
+
+  test('parks the run when the lookup itself throws, as a lookup that fails for good does', async () => {
+    const fence = await runningRun(database());
+    const broken = defineRemoteStep({
+      name: 'broken-lookup',
+      stage: 0,
+      kind: 'remote',
+      delivery: 'lookup',
+      retry: defaultRetryPolicy,
+      input: z.string(),
+      output: z.string(),
+      target: (input) => input,
+      call: async () => err(noAnswer),
+      lookup: () => Promise.reject(new Error('a defect in the lookup')),
+    });
+    const outcome = await executeStep(execution(fence), broken, await stepOf(fence, broken));
+    expect(outcome.ok).toBe(true);
+    const run = await database()
+      .selectFrom('runs')
+      .select('status')
+      .where('id', '=', fence.runId)
+      .executeTakeFirstOrThrow();
+    expect(run.status).toBe('parked');
+  });
   test('commits the intent before the call is made', async () => {
     const fence = await runningRun(database());
     const seen: { status?: string; possiblySent?: boolean } = {};
@@ -754,6 +896,45 @@ describe('executeStep', () => {
       kind: 'unavailable',
       code: 'error_git_failed',
     });
+  });
+
+  test('waits for a call that answered late before its lookup, and only logs the late answer', async () => {
+    const fence = await runningRun(database());
+    const seen = { inFlight: false, landed: false, lookedInFlight: false };
+    const step = defineRemoteStep({
+      name: 'late-answer',
+      stage: 0,
+      kind: 'remote',
+      delivery: 'lookup',
+      retry: defaultRetryPolicy,
+      input: z.string(),
+      output: z.string(),
+      target: (input) => input,
+      call: async () => {
+        seen.inFlight = true;
+        await Bun.sleep(400);
+        seen.inFlight = false;
+        seen.landed = true;
+        return ok('posted');
+      },
+      lookup: async () => {
+        seen.lookedInFlight ||= seen.inFlight;
+        return ok(seen.landed ? 'posted' : 'absent');
+      },
+    });
+    const row = await stepOf(fence, step);
+    const logged: unknown[] = [];
+    const short: Execution = {
+      ...execution(fence),
+      leaseUntil: () => Date.now() + callMarginSeconds * 1000 + 300,
+      log: (_level, _message, fields) => {
+        logged.push(fields);
+      },
+    };
+    const outcome = await executeStep(short, step, row);
+    expect(seen.lookedInFlight).toBe(false);
+    expect(outcome).toEqual(ok({ step: 'succeeded', run: 'running' }));
+    expect(logged).toEqual([{ run: fence.runId, step: 'late-answer', key: row.callKey }]);
   });
 
   test('requeues the run after a temporary lookup failure, with the step left unknown', async () => {

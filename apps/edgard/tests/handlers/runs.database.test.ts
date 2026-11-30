@@ -385,6 +385,19 @@ describe('runsList', () => {
     expect(routes.runsGet.output.parse(shown.value).waitProblem).toMatchObject(reason);
     const other = await get(routes.runsGet.input.parse({ runId: moved }), admin);
     expect(other.ok && other.value.waitProblem).toBeUndefined();
+    const recovered = await waitingOn('deploy.live');
+    await database
+      .insertInto('signals')
+      .values({
+        run_id: recovered,
+        name: 'watch.unchecked',
+        dedupe_key: 'deploy:placement:error_example_unauthenticated:cleared',
+        payload: jsonb({ ...reason, cleared: true }),
+        sent_by: 'deploys',
+      })
+      .execute();
+    const checked = await get(routes.runsGet.input.parse({ runId: recovered }), admin);
+    expect(checked.ok && checked.value.waitProblem).toBeUndefined();
   });
 
   test('refuses a cursor no page gave', async () => {
@@ -455,6 +468,60 @@ describe('run outcomes', () => {
       [merged, 'merged', 'https://github.com/acme/web/pull/2'],
     ]);
   });
+
+  test('shows a retry, and a retry of it, the pull request of the run they retry, until a retry drafts its own', async () => {
+    const sigma = await seedProject(database, 'sigma');
+    const draft = async (run: string, pull: number) =>
+      seedStep(database, run, {
+        name: 'draft',
+        seq: 1,
+        iteration: 1,
+        stage: 0,
+        status: 'succeeded',
+        started_at: at(20),
+        finished_at: at(21),
+        output: { pull: { url: `https://github.com/acme/web/pull/${pull}` } },
+      });
+    const first = await seedRun(database, sigma, { created_at: at(20), ticket: 'OPS-7' });
+    await draft(first, 7);
+    const retry = await seedRun(database, sigma, {
+      created_at: at(22),
+      ticket: 'OPS-7',
+      trigger_key: 'retry:ops-7:1',
+      retry_of: first,
+      retry_from_stage: 3,
+    });
+    const again = await seedRun(database, sigma, {
+      created_at: at(23),
+      ticket: 'OPS-7',
+      trigger_key: 'retry:ops-7:2',
+      retry_of: retry,
+      retry_from_stage: 3,
+    });
+    const redrafted = await seedRun(database, sigma, {
+      created_at: at(24),
+      ticket: 'OPS-7',
+      trigger_key: 'retry:ops-7:3',
+      retry_of: again,
+      retry_from_stage: 0,
+    });
+    await draft(redrafted, 8);
+    const page = await list(routes.runsList.input.parse({ project: 'sigma', limit: 10 }), admin);
+    if (!page.ok) throw new Error(`the list failed: ${page.error.code}`);
+    const shown = await get({ runId: again }, admin);
+    if (!shown.ok) throw new Error(`the run failed: ${shown.error.code}`);
+    expect(
+      routes.runsList.output.parse(page.value).runs.map((run) => [run.runId, run.pullUrl]),
+    ).toEqual([
+      [redrafted, 'https://github.com/acme/web/pull/8'],
+      [again, 'https://github.com/acme/web/pull/7'],
+      [retry, 'https://github.com/acme/web/pull/7'],
+      [first, 'https://github.com/acme/web/pull/7'],
+    ]);
+    expect(routes.runsGet.output.parse(shown.value).pullUrl).toBe(
+      'https://github.com/acme/web/pull/7',
+    );
+  });
 });
 
 describe('runsGet', () => {
@@ -524,6 +591,70 @@ describe('runsGet', () => {
       options,
       recommendation: null,
     });
+  });
+
+  test('lists each question the run asked, oldest first, with the answer a step got', async () => {
+    const project = await seedProject(database, 'questioned');
+    const rounds = await seedRun(database, project, {
+      status: 'waiting',
+      waiting_on: 'person',
+      started_at: at(5),
+    });
+    const first = await seedStep(database, rounds, {
+      name: 'ci-park',
+      seq: 0,
+      stage: 0,
+      kind: 'wait',
+      status: 'succeeded',
+      started_at: at(6),
+      finished_at: at(7),
+    });
+    const second = await seedStep(database, rounds, {
+      name: 'ci-park-2',
+      seq: 1,
+      stage: 0,
+      kind: 'wait',
+      status: 'waiting',
+      started_at: at(8),
+    });
+    await database
+      .insertInto('questions')
+      .values([
+        {
+          run_id: rounds,
+          wait_step: 'ci-park',
+          prompt: 'CI failed. Try one more round?',
+          options: JSON.stringify([{ optionId: 'one_more_round', label: 'One more round' }]),
+          asked_at: at(6),
+        },
+        {
+          run_id: rounds,
+          wait_step: 'ci-park-2',
+          prompt: 'CI failed again. Try round 2?',
+          options: JSON.stringify([]),
+          asked_at: at(8),
+        },
+      ])
+      .execute();
+    await database
+      .insertInto('signals')
+      .values({
+        run_id: rounds,
+        name: 'question.answered',
+        dedupe_key: `question:${first}`,
+        payload: jsonb({ answer: 'one_more_round', text: 'the flake is known' }),
+        sent_by: 'web',
+      })
+      .execute();
+    const found = await get({ runId: rounds }, admin);
+    if (!found.ok) throw new Error(`the read failed: ${found.error.code}`);
+    const asked = routes.runsGet.output.parse(found.value).asked;
+    expect(
+      asked?.map((question) => [question.stepId, question.prompt, question.answer?.text]),
+    ).toEqual([
+      [first, 'CI failed. Try one more round?', 'One more round: the flake is known'],
+      [second, 'CI failed again. Try round 2?', undefined],
+    ]);
   });
 
   test('answers not found for a run in a project the member cannot see, or no run', async () => {

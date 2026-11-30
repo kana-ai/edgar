@@ -32,6 +32,9 @@ import * as cardRequests from '../../migrations/0030_card_requests';
 import * as feedItemStates from '../../migrations/0031_feed_item_states';
 import * as runPriority from '../../migrations/0032_run_priority';
 import * as runDeletes from '../../migrations/0033_run_deletes';
+import * as extensionState from '../../migrations/0034_extension_state';
+import * as runDeleteRetries from '../../migrations/0035_run_delete_retries';
+import * as runMoves from '../../migrations/0036_run_moves';
 
 /** Every migration by name, imported statically so a bundled release carries them. */
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -68,4 +71,7 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0031_feed_item_states': feedItemStates,
   '0032_run_priority': runPriority,
   '0033_run_deletes': runDeletes,
+  '0034_extension_state': extensionState,
+  '0035_run_delete_retries': runDeleteRetries,
+  '0036_run_moves': runMoves,
 };

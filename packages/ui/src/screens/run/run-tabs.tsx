@@ -43,9 +43,10 @@ type LoadedProps = {
   children: ReactNode;
 };
 
-/** The tab's content, or, when its data did not load, the plug figure and Try again. */
+/** The tab's content, or, when its data did not load, the plug figure, why it did not load, and Try again. */
 const Loaded = ({ run, tab, onReload, children }: LoadedProps) => {
-  if (run.failed?.includes(tab) !== true) return children;
+  const failed = run.failed?.find((part) => part.tab === tab);
+  if (failed === undefined) return children;
   const label = TABS.find(([value]) => value === tab)?.[1] ?? tab;
   return (
     <StatePage
@@ -56,7 +57,7 @@ const Loaded = ({ run, tab, onReload, children }: LoadedProps) => {
       title={`${label} didn’t load`}
       action={<Button onClick={onReload}>Try again</Button>}
     >
-      The server didn’t answer. The run keeps going without this page.
+      {`${failed.cause} The run keeps going without this page.`}
     </StatePage>
   );
 };
@@ -70,7 +71,7 @@ type ChangesPanelProps = {
   onSelectFile: (path: string) => void;
 };
 
-/** The changed files, a page at a time, and the diff of the selected one. */
+/** The changed files, a page at a time, and the diff of the selected one; the pager stays under them while the list and the code scroll. */
 const ChangesPanel = ({ changes, selectedFile, onSelectFile }: ChangesPanelProps) => {
   const [shown, pager] = usePaged(changes.files, 'files', 'ps-0 pe-0', 'Pages of changed files');
   const file = selectedFile ?? shown[0]?.path ?? '';
@@ -82,8 +83,9 @@ const ChangesPanel = ({ changes, selectedFile, onSelectFile }: ChangesPanelProps
         onSelect={onSelectFile}
         lines={changes.lines[file] ?? []}
         note={changes.note}
+        className="min-h-0 flex-1"
       />
-      {pager}
+      <div className="shrink-0">{pager}</div>
     </>
   );
 };
@@ -178,7 +180,7 @@ export const RunTabs = ({
         />
       </Loaded>
     </TabPanel>
-    <TabPanel value="changes" className="min-h-0 flex-1 overflow-y-auto">
+    <TabPanel value="changes" className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <Loaded run={run} tab="changes" onReload={onReload}>
         {run.changes === undefined ? (
           <Quiet>No changes yet.</Quiet>

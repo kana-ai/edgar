@@ -16,6 +16,7 @@ import { claimRuns } from '../../src/store/claim';
 import { sendSignal } from '../../src/store/signals';
 import {
   endedNotice,
+  placeRun,
   release,
   seedCardThread,
   seedProject,
@@ -94,6 +95,7 @@ function flow(steps: readonly Step<unknown, unknown>[]): Workflow {
 async function waitingRun(workflow: Workflow): Promise<RunId> {
   const run = await seedRun(database(), await seedProject(database()));
   await seedStep(database(), { run_id: run, name: 'merge', kind: 'wait', status: 'waiting' });
+  await placeRun(database(), run, 'running');
   await database()
     .updateTable('runs')
     .set({
@@ -180,6 +182,7 @@ describe('adoptRuns', () => {
       kind: 'agent',
       status: 'unknown',
     });
+    await placeRun(database(), parked, 'running');
     await database()
       .updateTable('runs')
       .set({
@@ -299,6 +302,7 @@ describe('adoptRuns', () => {
       .set({ workflow: current.name, workflow_fingerprint: current.fingerprint })
       .where('id', '=', fit)
       .execute();
+    await placeRun(database(), done, 'running');
     await database()
       .updateTable('runs')
       .set({

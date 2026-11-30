@@ -87,6 +87,11 @@ describe('usageOf', () => {
     ]);
   });
 
+  test('carries the total the server summed once, even when the rounded rows add up to another figure', () => {
+    const rounded = { ...answers, days: page([row('2026-11-01', 1), row('2026-11-03', 1)], 2, 3) };
+    expect(usageOf(window, rounded, [run], firstPage, clock).data.totalCents).toBe(3);
+  });
+
   test('names each costly run by its ticket, marks a live one as an estimate and one past its budget', () => {
     expect([shown.data.runs, shown.runIds]).toEqual([
       {

@@ -48,6 +48,7 @@ const Variables = z.object({
     .optional(),
   EDGAR_CACHE_ROOT: absolutePath.optional(),
   EDGAR_PROXY_PORT: z.coerce.number().int().min(0).max(65_535).default(0),
+  EDGAR_REGISTRY_TUNNEL_PORT: z.coerce.number().int().min(0).max(65_535).default(0),
   EDGAR_SESSION_PATH: z
     .string()
     .regex(
@@ -72,7 +73,7 @@ export interface Toolchains {
   readonly cacheRoot: string;
 }
 
-/** Where a worker's agent sessions live, the command its guard runs, the model proxy's port, the only PATH sessions see, where the runtime binaries are found, and the toolchain cache when there is one. */
+/** Where a worker's agent sessions live, the command its guard runs, the model proxy's and the registry tunnel's ports, the only PATH sessions see, where the runtime binaries are found, and the toolchain cache when there is one. */
 export interface SessionSettings {
   readonly sessionRoot: string;
   readonly slotsRoot: string;
@@ -81,6 +82,7 @@ export interface SessionSettings {
   readonly guardRoot: string;
   readonly cli: readonly string[];
   readonly proxyPort: number;
+  readonly registryTunnelPort: number;
   readonly searchPath: string;
   readonly toolchains?: Toolchains;
 }
@@ -161,6 +163,7 @@ function sessionsOf(
     guardRoot: EDGAR_GUARD_ROOT,
     cli,
     proxyPort: data.EDGAR_PROXY_PORT,
+    registryTunnelPort: data.EDGAR_REGISTRY_TUNNEL_PORT,
     searchPath: data.EDGAR_SESSION_PATH,
     ...(data.EDGAR_CACHE_ROOT === undefined
       ? {}

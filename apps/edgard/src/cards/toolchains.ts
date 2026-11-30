@@ -1,8 +1,8 @@
 import type { Project } from '@edgar/configuration';
 import { describeThrown, fromPromise, type Problem, type Result, type RunId } from '@edgar/core';
-import { toolchainFolder } from '@edgar/runtime';
-import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
-import { dirname, join, relative, resolve } from 'node:path';
+import { readWithin, toolchainFolder } from '@edgar/runtime';
+import { mkdir, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import type { Toolchains } from '../configuration';
 import type { Logger } from '../process/logger';
 import type { HostEffects } from '../sessions/host';
@@ -184,7 +184,7 @@ async function goModules(slot: string): Promise<readonly string[]> {
 }
 
 /**
- * Reads the files a slot holds by path, skipping the ones it does not hold.
+ * Reads the files a slot holds by path, skipping the ones it does not hold and any reached through a link.
  * @param paths The files, relative to the slot or absolute.
  * @param slot The slot.
  * @returns The texts by name.
@@ -195,8 +195,10 @@ async function textsOf(
 ): Promise<ReadonlyMap<string, string>> {
   const texts = await Promise.all(
     paths.map(async (path) => {
-      const text = await fromPromise(() => readFile(resolve(slot, path), 'utf8'), describeThrown);
-      return text.ok ? [[path, text.value] as const] : [];
+      const read = await readWithin(slot, isAbsolute(path) ? relative(slot, path) : path);
+      return read.ok && read.value !== null
+        ? [[path, new TextDecoder().decode(read.value.bytes)] as const]
+        : [];
     }),
   );
   return new Map(texts.flat());

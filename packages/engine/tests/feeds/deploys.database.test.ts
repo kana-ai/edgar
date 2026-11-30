@@ -201,4 +201,42 @@ describe('watchDeploys', () => {
     ]);
     expect((await stateOf(stuck)).status).toBe('waiting');
   });
+
+  test('clears the kept reason on the first pass that checks the run, and keeps a new one when the watch fails again', async () => {
+    await forgetDeployWaits();
+    const stuck = await waitingOn('5'.repeat(40), '2026-12-10T00:00:00.000Z');
+    const failing = new Map([['ledger', { running: never }]]);
+    const options = {
+      releases: failing,
+      forges: new Map([['github', forge]]),
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      now: () => new Date('2026-12-01T00:00:00Z'),
+      held: new Map<string, boolean>(),
+      streaks: new Map<string, number>(),
+    };
+    const passes = async (count: number, working: boolean) => {
+      for (let pass = 1; pass <= count; pass += 1)
+        await watchDeploys(database(), {
+          ...options,
+          releases: working ? new Map([['ledger', releases]]) : failing,
+        });
+    };
+    const kept = async () =>
+      database()
+        .selectFrom('signals')
+        .select(['payload'])
+        .where('run_id', '=', stuck)
+        .where('name', '=', watchTroubleSignal)
+        .orderBy('created_at')
+        .execute();
+    await passes(troubleBound, false);
+    await passes(1, true);
+    const reason = { watch: 'deploy', stage: 'placement', code: 'error_test_unavailable' };
+    expect(await kept()).toEqual([{ payload: { ...reason, cleared: true } }]);
+    await passes(troubleBound, false);
+    expect(await kept()).toEqual([{ payload: { ...reason, cleared: true } }, { payload: reason }]);
+    expect((await stateOf(stuck)).status).toBe('waiting');
+  });
 });

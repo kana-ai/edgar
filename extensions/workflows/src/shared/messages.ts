@@ -436,13 +436,18 @@ export function pullsReady(input: RunInput, plan: Plan, pull: NoticePull): Queue
  * The Slack notice that a review of a pull request was acted on and the change pushed, as earlier versions said, on behalf of whoever the card is a request of.
  * @param input The revised run's input, whose item is the card.
  * @param pull The pull request the change was pushed to.
+ * @param summary What was done, a revise's own words when left out.
  * @returns The notice.
  */
-export function reviewDone(input: RunInput, pull: NoticePull): QueuedNotice {
+export function reviewDone(
+  input: RunInput,
+  pull: NoticePull,
+  summary = 'Applied the changes asked for in review.',
+): QueuedNotice {
   return {
     kind: 'review_done',
     card: cardOf(input.item),
-    summary: 'Applied the changes asked for in review.',
+    summary,
     behalf: behalfOf(input),
     pulls: [pull],
     risk: undefined,

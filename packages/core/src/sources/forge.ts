@@ -22,12 +22,15 @@ export interface CommitRequest {
   readonly merge?: string;
 }
 
-/** A pull request as the forge reports it; `mergeCommit` is the commit a merge put on the base branch, set only once the forge says it was merged; `mergeable` is whether it merges into its base, unknown while the forge works it out, and absent from a forge that does not say; `private` is whether the repository it goes into is private, absent from a forge that does not say. */
+/** A pull request as the forge reports it; `headRepository` is the "owner/name" of the repository its head branch is in, `author` the stable id of the account that opened it and `base` the branch it goes into, each absent when the forge does not say; `mergeCommit` is the commit a merge put on the base branch, set only once the forge says it was merged; `mergeable` is whether it merges into its base, unknown while the forge works it out, and absent from a forge that does not say; `private` is whether the repository it goes into is private, absent from a forge that does not say. */
 export interface PullRequest {
   readonly number: number;
   readonly url: string;
   readonly head: string;
   readonly headSha: string;
+  readonly headRepository?: string;
+  readonly author?: string;
+  readonly base?: string;
   readonly draft: boolean;
   readonly state: 'open' | 'closed' | 'merged';
   readonly mergeCommit?: string;
@@ -121,6 +124,20 @@ export interface Forge {
     check: string,
     signal: AbortSignal,
   ) => Promise<Result<string, ProviderError>>;
+  /** A commit's parents, first parent first, and its message, so a lost answer to a push can be told from someone else's push; optional, since not every forge can read a commit. */
+  readonly commitOf?: (
+    repository: RepositoryName,
+    sha: string,
+    signal: AbortSignal,
+  ) => Promise<
+    Result<{ readonly parents: readonly string[]; readonly message: string }, ProviderError>
+  >;
+  /** Whether the forge protects a branch, such as against force pushes or with required reviews; optional, since not every forge can tell. */
+  readonly branchProtected?: (
+    repository: RepositoryName,
+    branch: string,
+    signal: AbortSignal,
+  ) => Promise<Result<boolean, ProviderError>>;
   /** Whether `commit` holds `ancestor`, as itself or a descendant; optional, since not every forge can compare commits. */
   readonly contains?: (
     repository: RepositoryName,

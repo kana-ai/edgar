@@ -2,7 +2,9 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { err, ok, type CallFailure, type Result } from '@edgar/core';
 import { race } from '@edgar/database/harness';
 import { transaction } from '@edgar/database';
-import { drain } from '../../src/delivery/drain';
+import { sql } from 'kysely';
+import { drain, noAnswer } from '../../src/delivery/drain';
+import { outwardRedactor } from '../../src/delivery/owe';
 import { enqueue, outboxLane, type OutboxMessage } from '../../src/delivery/outbox';
 import { tokenHash, newLeaseToken } from '../../src/store/leases';
 import { release, seedProject, seedRun } from '../seed';
@@ -27,7 +29,7 @@ afterAll(async () => {
   await fresh.current?.drop();
 });
 
-const delivered = outboxLane(async () => ok(undefined), release);
+const delivered = outboxLane(async () => ok(undefined), release, outwardRedactor([]));
 
 /**
  * Enqueues messages for one subscriber, each its own lane unless a run is given.
@@ -165,11 +167,13 @@ describe('outbox', () => {
           ? err({ kind: 'unavailable', retry: 'temporary', progress: 'sent_without_answer' })
           : ok(undefined),
       release,
+      outwardRedactor([]),
     );
     const tally = await drain(database(), failing, {
       batch: 50,
       maxBatches: 5,
       signal: new AbortController().signal,
+      log: () => undefined,
     });
     const row = await database()
       .selectFrom('outbox')
@@ -187,18 +191,54 @@ describe('outbox', () => {
     expect(events.map((event) => event.type)).toEqual(['run_created', 'delivery_dead']);
   });
 
+  test('fails a row whose sender threw for good, and goes on with the next row', async () => {
+    const prefix = `threw-${crypto.randomUUID()}`;
+    await enqueueAll(`${prefix}-a`, ['a'], { runId: null, maxAttempts: 3 });
+    await enqueueAll(`${prefix}-b`, ['b'], { runId: null, maxAttempts: 3 });
+    const throwing = outboxLane(
+      async (message) => {
+        if (message.subscriber === `${prefix}-a`) throw new Error('sender broke');
+        return ok(undefined);
+      },
+      release,
+      outwardRedactor([]),
+    );
+    const tally = await drain(database(), throwing, {
+      batch: 50,
+      maxBatches: 5,
+      signal: new AbortController().signal,
+      log: () => undefined,
+    });
+    const rows = await database()
+      .selectFrom('outbox')
+      .select(['subscriber', 'status', sql<string | null>`last_failure->>'code'`.as('code')])
+      .where('subscriber', 'in', [`${prefix}-a`, `${prefix}-b`])
+      .orderBy('subscriber')
+      .execute();
+    expect(tally.ok).toBe(true);
+    expect(rows).toEqual([
+      { subscriber: `${prefix}-a`, status: 'dead', code: 'error_delivery_threw' },
+      { subscriber: `${prefix}-b`, status: 'delivered', code: null },
+    ]);
+  });
+
   test('passes the dedupe key to the sender as the idempotency key', async () => {
     const subscriber = `keyed-${crypto.randomUUID()}`;
     await enqueueAll(subscriber, ['key-1'], { runId: null, maxAttempts: 3 });
     const keys: string[] = [];
-    const keyed = outboxLane(async (message) => {
-      keys.push(message.subscriber === subscriber ? message.dedupeKey : 'other');
-      return ok(undefined);
-    }, release);
+    const keyed = outboxLane(
+      async (message) => {
+        keys.push(message.subscriber === subscriber ? message.dedupeKey : 'other');
+        return ok(undefined);
+      },
+      release,
+      outwardRedactor([]),
+    );
     await drain(database(), keyed, {
       batch: 50,
       maxBatches: 5,
       signal: new AbortController().signal,
+      log: () => undefined,
     });
     expect(keys.filter((key) => key !== 'other')).toEqual(['key-1']);
   });
@@ -229,11 +269,20 @@ describe('outbox', () => {
     await enqueueAll(`${prefix}-a`, ['a'], { runId: null, maxAttempts: 3 });
     await enqueueAll(`${prefix}-b`, ['b'], { runId: null, maxAttempts: 3 });
     const controller = new AbortController();
-    const stopping = outboxLane(async () => {
-      controller.abort();
-      return ok(undefined);
-    }, release);
-    await drain(database(), stopping, { batch: 50, maxBatches: 5, signal: controller.signal });
+    const stopping = outboxLane(
+      async () => {
+        controller.abort();
+        return ok(undefined);
+      },
+      release,
+      outwardRedactor([]),
+    );
+    await drain(database(), stopping, {
+      batch: 50,
+      maxBatches: 5,
+      signal: controller.signal,
+      log: () => undefined,
+    });
     const rows = await database()
       .selectFrom('outbox')
       .select(['status', 'attempts'])
@@ -251,8 +300,17 @@ describe('outbox', () => {
     await enqueueAll(subscriber, ['a'], { runId: null, maxAttempts: 3 });
     const controller = new AbortController();
     const seen: boolean[] = [];
-    const stopping = outboxLane(stoppingOn(subscriber, controller, seen), release);
-    await drain(database(), stopping, { batch: 50, maxBatches: 5, signal: controller.signal });
+    const stopping = outboxLane(
+      stoppingOn(subscriber, controller, seen),
+      release,
+      outwardRedactor([]),
+    );
+    await drain(database(), stopping, {
+      batch: 50,
+      maxBatches: 5,
+      signal: controller.signal,
+      log: () => undefined,
+    });
     const rows = await database()
       .selectFrom('outbox')
       .select(['status', 'attempts'])
@@ -260,5 +318,41 @@ describe('outbox', () => {
       .execute();
     expect(seen).toEqual([false]);
     expect(rows).toEqual([{ status: 'delivered', attempts: 1 }]);
+  });
+
+  test('gives a send that never answers only a short grace once the drain stops, then hands its row back', async () => {
+    const subscriber = `silent-${crypto.randomUUID()}`;
+    await enqueueAll(subscriber, ['a'], { runId: null, maxAttempts: 3 });
+    const controller = new AbortController();
+    const seen: boolean[] = [];
+    const silent = outboxLane(
+      async (message, signal) => {
+        if (message.subscriber !== subscriber) return ok(undefined);
+        controller.abort();
+        await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+        seen.push(signal.aborted);
+        return err(noAnswer);
+      },
+      release,
+      outwardRedactor([]),
+    );
+    const drained = drain(database(), silent, {
+      batch: 50,
+      maxBatches: 5,
+      signal: controller.signal,
+      log: () => undefined,
+    });
+    const settled = await Promise.race([
+      drained.then(() => 'settled'),
+      Bun.sleep(8000).then(() => 'hung'),
+    ]);
+    const rows = await database()
+      .selectFrom('outbox')
+      .select(['status', 'attempts', 'lease_token_hash'])
+      .where('subscriber', '=', subscriber)
+      .execute();
+    expect(settled).toBe('settled');
+    expect(seen).toEqual([true]);
+    expect(rows).toEqual([{ status: 'pending', attempts: 1, lease_token_hash: null }]);
   });
 });

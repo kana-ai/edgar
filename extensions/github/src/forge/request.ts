@@ -1,4 +1,12 @@
-import { err, ok, problem, type Fetcher, type ProviderError, type Result } from '@edgar/core';
+import {
+  err,
+  ok,
+  problem,
+  type Fetcher,
+  type Logger,
+  type ProviderError,
+  type Result,
+} from '@edgar/core';
 import { z } from 'zod';
 import { badAnswer, notSent, type Call } from '../client/mapping';
 import { graphql, rest, type RestRequest } from '../client/rest';
@@ -6,10 +14,11 @@ import { credentialOf, type GithubVariables } from '../client/token';
 import { errors } from '../error';
 import { repositoryPattern } from '../feeder/poll';
 
-/** What the GitHub forge is built from: the token and the host's fetcher. */
+/** What the GitHub forge is built from: the token, the host's fetcher and, when the host gives one, its log. */
 export interface GithubForgeContext {
   readonly environment: GithubVariables;
   readonly fetch: Fetcher;
+  readonly log?: Logger;
 }
 
 /** A commit id: 40 lowercase hex digits. */

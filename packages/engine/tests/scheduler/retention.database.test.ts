@@ -7,7 +7,7 @@ import { enqueue } from '../../src/delivery/outbox';
 import { owe } from '../../src/delivery/owe';
 import { errors } from '../../src/error';
 import { purgeExpired, type RetentionDays } from '../../src/scheduler/retention';
-import { seedProject, seedRun, seedStep } from '../seed';
+import { placeRun, seedProject, seedRun, seedStep } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
 
@@ -60,6 +60,7 @@ async function runIn(
   const run = await seedRun(database(), await seedProject(database()));
   const at = sql<Date>`now() - make_interval(days => ${daysAgo})`;
   const finished = status === 'succeeded' || status === 'failed' || status === 'cancelled';
+  await placeRun(database(), run, 'running');
   await database()
     .updateTable('runs')
     .set({

@@ -1,23 +1,11 @@
 import { err, ok, problem, type Problem, type Result } from '@edgar/core';
-import { eventTypes, runStatuses } from '@edgar/database';
+import { eventTypes, runMoves, runStatuses } from '@edgar/database';
 import { errors } from '../error';
 
-export { eventTypes, runStatuses };
+export { eventTypes, runMoves, runStatuses };
 
 /** One run state. */
 export type RunStatus = (typeof runStatuses)[number];
-
-/** The states each run state may move to; finished states move nowhere. */
-export const runMoves = {
-  pending: ['claimed', 'cancelled', 'failed'],
-  claimed: ['running', 'pending', 'cancelled', 'parked'],
-  running: ['waiting', 'pending', 'succeeded', 'failed', 'cancelled', 'parked'],
-  waiting: ['pending', 'failed', 'cancelled'],
-  parked: ['pending', 'cancelled', 'failed'],
-  succeeded: [],
-  failed: [],
-  cancelled: [],
-} as const satisfies Record<RunStatus, readonly RunStatus[]>;
 
 /** The states a run in state `From` may move to. */
 export type RunMoveTo<From extends RunStatus> = (typeof runMoves)[From][number];

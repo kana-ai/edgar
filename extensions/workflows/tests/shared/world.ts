@@ -129,6 +129,9 @@ export interface World {
   parent: unknown;
   logTail: Result<string, ProviderError>;
   rerun: Result<void, ProviderError>;
+  newRunOnRerun: boolean;
+  readonly reran: Map<string, number>;
+  emptyCommit: Result<{ readonly sha: string }, ProviderError> | undefined;
   readonly threads: ThreadReply[];
   readonly replied: Map<string, ThreadReply>;
   limits: RunLimits;
@@ -246,6 +249,9 @@ export function world(): World {
     parent: undefined,
     logTail: ok('error: unused variable x'),
     rerun: ok(undefined),
+    newRunOnRerun: true,
+    reran: new Map(),
+    emptyCommit: undefined,
     threads: [],
     replied: new Map(),
     limits: {
@@ -287,7 +293,21 @@ async function logged<T>(state: World, entry: string, value: T): Promise<Result<
  * @returns The checks.
  */
 function nextChecks(state: World): CheckRun[] {
-  return (state.checks.length > 1 ? state.checks.shift() : state.checks[0]) ?? [];
+  const batch = (state.checks.length > 1 ? state.checks.shift() : state.checks[0]) ?? [];
+  if (!state.newRunOnRerun) return batch;
+  return batch.map((check) => {
+    const times = state.reran.get(check.id) ?? 0;
+    return times === 0 ? check : { ...check, id: `${check.id}~${times}` };
+  });
+}
+
+/**
+ * The check run id a fake id stands for, without the rerun count the fake forge added.
+ * @param id The id the forge answered.
+ * @returns The id in the test's checks.
+ */
+function firstId(id: string): string {
+  return id.split('~')[0] ?? id;
 }
 
 /**
@@ -306,8 +326,12 @@ function forge(state: World): Forge {
     commit: async (request) => {
       state.log.push('forge:commit');
       state.commits.push(request);
-      if (state.commit.ok) state.heads.set(request.branch, state.commit.value.sha);
-      return state.commit;
+      const answer =
+        request.files.length === 0 && state.emptyCommit !== undefined
+          ? state.emptyCommit
+          : state.commit;
+      if (answer.ok) state.heads.set(request.branch, answer.value.sha);
+      return answer;
     },
     pull: async () => err(unexpected),
     findPull: async () => logged(state, 'forge:findPull', state.open),
@@ -328,7 +352,9 @@ function forge(state: World): Forge {
     checks: async (_repository, sha) =>
       logged(state, `forge:checks:${sha === base ? 'base' : 'head'}`, nextChecks(state)),
     rerun: async (_repository, check) => {
-      state.log.push(`forge:rerun:${check}`);
+      const id = firstId(check);
+      state.log.push(`forge:rerun:${id}`);
+      if (state.rerun.ok) state.reran.set(id, (state.reran.get(id) ?? 0) + 1);
       return state.rerun;
     },
     log: async (_repository, check) => {

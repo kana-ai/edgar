@@ -13,7 +13,7 @@ export type FileDiffViewProps = {
 export const FileDiffView = ({ diff, file, className }: FileDiffViewProps) => (
   <figure
     className={cn(
-      'm-0 overflow-hidden rounded-[10px] font-mono text-meta leading-5 ring-1 ring-line ring-inset',
+      'm-0 overflow-hidden rounded-[10px] border border-line font-mono text-meta leading-5',
       className,
     )}
   >

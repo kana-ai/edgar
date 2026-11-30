@@ -153,6 +153,11 @@ export const errors = {
     description: 'Step #{step} returned an output that is not JSON or does not match its schema.',
     fix: 'Fix the step so it returns what its output schema declares.',
   },
+  error_step_threw: {
+    kind: 'internal',
+    description: 'Step #{step} threw instead of returning a result: #{reason}',
+    fix: 'Fix the step so it returns its failures as results. Only this run failed; the worker and its other runs went on.',
+  },
   error_owed_unroutable: {
     kind: 'not_found',
     description:
@@ -179,6 +184,11 @@ export const errors = {
     kind: 'conflict',
     description: 'The #{lane} row #{row} is no longer leased to this sender.',
     fix: 'Nothing to do; another sender owns the row now.',
+  },
+  error_delivery_threw: {
+    kind: 'internal',
+    description: 'The #{lane} sender threw on row #{row} instead of returning a result: #{reason}',
+    fix: 'Fix the sender so it returns its failures as results. Only this row failed; the drain and its other rows went on.',
   },
   error_workflow_name_invalid: {
     kind: 'invalid',
@@ -257,5 +267,15 @@ export const errors = {
     kind: 'rejected',
     description: 'The run passed its deadline at #{deadline}.',
     fix: 'Start a new run with a later deadline.',
+  },
+  error_extension_state_conflict: {
+    kind: 'conflict',
+    description: 'Key #{key} of #{mount} changed since it was read, so the write was not kept.',
+    fix: 'Read the key again and write from its current value and version.',
+  },
+  error_extension_state_invalid: {
+    kind: 'invalid',
+    description: 'Key #{key} of #{mount} was not written: #{reason}.',
+    fix: 'Write a JSON value of at most 1 MiB under a key of 1 to 200 characters.',
   },
 } as const satisfies ErrorCatalog;

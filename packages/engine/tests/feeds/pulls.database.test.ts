@@ -18,7 +18,15 @@ import type { WatchFailure } from '../../src/feeds/faults';
 import { watchPulls } from '../../src/feeds/pulls';
 import { cardClosedSignal, pullSignal, sendSignal } from '../../src/store/signals';
 import { syncFeeds } from '../../src/feeds/sync';
-import { release, runningRun, seedProject, seedRun, seedStep, testWorkflow } from '../seed';
+import {
+  placeRun,
+  release,
+  runningRun,
+  seedProject,
+  seedRun,
+  seedStep,
+  testWorkflow,
+} from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
 
@@ -356,6 +364,7 @@ describe('watchPulls reading comments', () => {
       status: 'waiting',
       input: JSON.stringify({ mount: 'github', repository: 'acme/app', number: 7 }),
     });
+    await placeRun(database(), run, 'running');
     await database()
       .updateTable('runs')
       .set({

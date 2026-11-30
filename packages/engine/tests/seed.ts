@@ -12,6 +12,7 @@ import {
 } from '@edgar/core';
 import { jsonb, transaction, type Database, type StepsTable } from '@edgar/database';
 import { sql, type Insertable, type RawBuilder } from 'kysely';
+import type { RunStatus } from '../src/machine/run';
 import { commit } from '../src/store/guard';
 import type { Fence } from '../src/store/leases';
 import { z } from 'zod';
@@ -106,6 +107,41 @@ export async function seedRun(
   );
   if (!created.ok) throw new Error('seeding a run failed', { cause: created.error });
   return created.value.runId;
+}
+
+/**
+ * Moves an unfinished run to a state by raw writes along the legal path pending, claimed, running, then the state, with the columns each state needs.
+ * @param database The test database.
+ * @param run The unfinished run.
+ * @param status The state to leave it in.
+ * @returns Once the run is in the state.
+ */
+export async function placeRun(database: Database, run: RunId, status: RunStatus): Promise<void> {
+  const row = await database
+    .selectFrom('runs')
+    .select('status')
+    .where('id', '=', run)
+    .executeTakeFirstOrThrow();
+  if (row.status === status) return;
+  const start: readonly RunStatus[] = ['pending', 'claimed', 'running'];
+  const at = start.indexOf(status);
+  const back: readonly RunStatus[] = row.status === 'pending' ? [] : ['pending'];
+  const forward: readonly RunStatus[] =
+    at === -1 ? [...start.slice(1), status] : start.slice(1, at + 1);
+  for (const each of [...back, ...forward]) {
+    const finished = each === 'succeeded' || each === 'failed' || each === 'cancelled';
+    await database
+      .updateTable('runs')
+      .set({
+        status: each,
+        waiting_on: each === 'waiting' ? 'person' : null,
+        park_reason: each === 'parked' ? 'crash_budget' : null,
+        failure: each === 'failed' ? jsonb({ code: 'error_test_failed' }) : null,
+        finished_at: finished ? new Date() : null,
+      })
+      .where('id', '=', run)
+      .execute();
+  }
 }
 
 /**
