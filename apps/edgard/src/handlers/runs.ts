@@ -449,7 +449,7 @@ function phaseOf(
 }
 
 /**
- * Builds the conditions every count of a run list shares: visible projects asked for, starter, ticket, repository and creation time, never a run a Chat message started.
+ * Builds the conditions every count of a run list shares: visible projects asked for, the runs named, starter, ticket, repository and creation time. A run a Chat message started is listed only when it is named.
  * @param where The where-builder.
  * @param filter What the list filters by.
  * @returns The conditions, all of which a run must meet.
@@ -457,11 +457,17 @@ function phaseOf(
 function sharedConditionsOf(where: RunsWhere, filter: ListFilter): Expression<SqlBool>[] {
   const { input, member } = filter;
   const email = input.startedBy === 'me' ? undefined : input.startedBy?.toLowerCase();
+  const ids = input.ids?.split(',');
   return [
     where('project_id', 'in', filter.projects),
-    where.not(
-      where.fn<SqlBool>('starts_with', [where.ref('trigger_key'), where.val(chatTriggerPrefix)]),
-    ),
+    ids === undefined
+      ? where.not(
+          where.fn<SqlBool>('starts_with', [
+            where.ref('trigger_key'),
+            where.val(chatTriggerPrefix),
+          ]),
+        )
+      : where('id', 'in', ids),
     ...(member === undefined ? [] : [where('requested_by', '=', member)]),
     ...(email === undefined
       ? []
