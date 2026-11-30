@@ -506,6 +506,7 @@ Only a run the team started gets a stack: one from a card a team member wrote, o
 - every slot is leased (`error_stack_pool_full`);
 - the host has less free disk or memory than `needs` (`error_stack_room_short`), checked before a new lease;
 - `up` or `health` failed (`error_stack_helper_failed`), with the last line of its output;
+- `up` or `health` still ran after 10 minutes, so EDGAR killed it (`error_stack_helper_timed_out`);
 - the stack did not turn healthy in time (`error_stack_unhealthy`).
 
 The compose file sees two more variables: `EDGAR_STACK_SLOT`, the slot's number, and `EDGAR_STACK_CHECKOUT`, the run's checkout, so a service can build or mount the run's code. The compose project is `edgar-<project>-<slot>`, so its containers, networks and volumes are the slot's own. Publish every port as `"127.0.0.1:${PORT}:<container port>"`, and use no host network: checks and sessions reach only loopback, and the helper takes down a stack that publishes a port anywhere else (`error_stack_ports_public`). Units and sessions never get Docker: the stack runs on rootless Docker under a dedicated stack user, never as root, through the root-owned stack helper, which only `edgard` calls. See [Self-hosting](../operating/self-hosting.md#dev-stacks).

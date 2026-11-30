@@ -186,7 +186,10 @@ export async function runInUnit(
       problem(errors, 'error_session_environment_unwritable', { path, reason: written.error }),
     );
   const started = performance.now();
-  const ran = await Promise.race([context.effects.capture(unit.value.argv), fired(signal)]);
+  const ran = await Promise.race([
+    context.effects.capture(unit.value.argv, undefined, signal),
+    fired(signal),
+  ]);
   const seconds = Math.round((performance.now() - started) / 1000);
   if (ran === 'aborted') {
     await stopUnit(context.effects.run, unit.value.name);

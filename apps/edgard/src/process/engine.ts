@@ -365,6 +365,7 @@ function stacksOf(
     effects: hostEffects,
     room: hostRoom,
     pauseMilliseconds: 5000,
+    callMilliseconds: 10 * 60_000,
     logger: context.logger,
   });
 }
