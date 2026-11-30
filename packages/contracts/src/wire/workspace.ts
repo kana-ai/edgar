@@ -225,6 +225,26 @@ export const ClaimHold = z.strictObject({
 /** Why an Admin holds claims, in their words, if they say. */
 export const HoldInput = z.strictObject({ reason: z.string().trim().min(1).max(500).optional() });
 
+/** A feeder of a project, how many polls in a row failed since it last moved, and its last failure if it has one: the failure's code, and when, for failures recorded since the time was kept. */
+const HealthFeeder = z.strictObject({
+  project: ProjectSlug,
+  mount: z.string(),
+  name: z.string(),
+  failures: z.int().min(0),
+  lastFailure: z.strictObject({ code: z.string().nullable(), at: Instant.nullable() }).nullable(),
+});
+
+/** What an Admin reads to notice trouble without the logs: each feeder's last failure, the messages that died and the writes that failed in the last 24 hours, the runs whose holder's lease expired, the parked runs, whether claims are held, and the free gigabytes of the runs folder when it is set. */
+export const HealthCounters = z.strictObject({
+  feeders: z.array(HealthFeeder).max(200),
+  deadMessages: z.int().min(0),
+  failedWrites: z.int().min(0),
+  stranded: z.int().min(0),
+  parked: z.int().min(0),
+  claimsHeld: z.boolean(),
+  runsFreeGb: z.number().min(0).nullable(),
+});
+
 /** A mount id in `extensions: [...]`, as a feeder names it. */
 const Mount = z
   .string()

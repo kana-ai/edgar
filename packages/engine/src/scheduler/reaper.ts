@@ -181,6 +181,18 @@ function eventOf(target: ReapTarget): 'run_cancelled' | 'run_parked' | 'run_requ
 }
 
 /**
+ * Reads the run leases whose holder let them expire: the stranded runs the reaper moves.
+ * @param reader The typed database.
+ * @returns The query, to select from.
+ */
+export function expiredRunLeases(reader: Database) {
+  return reader
+    .selectFrom('leases')
+    .where('kind', '=', 'run')
+    .where('expires_at', '<', sql<Date>`now()`);
+}
+
+/**
  * One reaper pass: every expired run lease, oldest subject first, each in its own transaction.
  * @param database The typed database.
  * @param options The release, how many leases to take, and the random source.
@@ -191,11 +203,8 @@ export async function reap(
   options: ReapOptions,
 ): Promise<Result<{ readonly reaped: number }, DatabaseFailure>> {
   const expired = await read(database, (reader) =>
-    reader
-      .selectFrom('leases')
+    expiredRunLeases(reader)
       .select(['subject_id', 'epoch'])
-      .where('kind', '=', 'run')
-      .where('expires_at', '<', sql<Date>`now()`)
       .orderBy('subject_id')
       .limit(options.limit)
       .execute(),
