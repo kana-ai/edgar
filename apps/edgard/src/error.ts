@@ -39,7 +39,7 @@ export const errors = {
   error_stack_call_invalid: {
     kind: 'invalid',
     description: 'The stack helper cannot be called with #{field}: #{reason}.',
-    fix: 'Use a project name in lowercase letters, digits and dashes, a slot from 1 to 999, and a lowercase run id.',
+    fix: 'Use a project name in lowercase letters, digits and dashes, a slot from 1 to 999, a lowercase run id, and for capture only a screenshot name, a port from 1 to 65535 and a path that starts with /.',
   },
   error_stack_untrusted: {
     kind: 'denied',
@@ -70,6 +70,12 @@ export const errors = {
     description:
       'The stack helper failed to #{verb} slot #{slot} of project #{project} (exit #{code}): #{output}',
     fix: 'Read the output, fix the compose.yaml of project #{project} or the host, then retry the run.',
+  },
+  error_stack_capture_unreadable: {
+    kind: 'unavailable',
+    description:
+      'The screenshot #{name} of project #{project} could not be read after the stack helper took it: #{reason}',
+    fix: 'Check that the service user can read the capture folder of the stack user, as the self-hosting guide sets it up, then retry the run.',
   },
   error_stack_unhealthy: {
     kind: 'unavailable',

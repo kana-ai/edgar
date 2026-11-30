@@ -242,6 +242,18 @@ export async function readWindow(
   return ok(finish(tally, input));
 }
 
+/**
+ * Writes each kind of line of the evidence as one prompt line: its reference, fingerprint, severity, service, count, time range and sample.
+ * @param evidence The evidence.
+ * @returns The lines, still untrusted.
+ */
+export function evidenceLines(evidence: Pick<Evidence, 'lines'>): readonly string[] {
+  return evidence.lines.map(
+    (line) =>
+      `${line.ref} fingerprint ${line.fingerprint} ${line.severity} ${line.service} seen ${line.seen} from ${line.first} to ${line.last}: ${line.sample}`,
+  );
+}
+
 /** The reply shape the investigator's prompt asks for, word for word. */
 const replyShape =
   '{"summary": string, "findings": [{"fingerprint": string, "title": string, "description": string, "service": string, "severity": "error" | "warning", "evidence": [string], "seen": number}], "gaps": [string]}';
@@ -253,10 +265,7 @@ const replyShape =
  */
 export function windowPrompt(evidence: Evidence): string {
   const { source, since, until } = evidence.input;
-  const lines = evidence.lines.map(
-    (line) =>
-      `${line.ref} fingerprint ${line.fingerprint} ${line.severity} ${line.service} seen ${line.seen} from ${line.first} to ${line.last}: ${line.sample}`,
-  );
+  const lines = evidenceLines(evidence);
   const open = evidence.open.map((incident) => `${incident.fingerprint}: ${incident.title}`);
   const gaps = evidence.gaps.length === 0 ? ['none'] : evidence.gaps;
   return [

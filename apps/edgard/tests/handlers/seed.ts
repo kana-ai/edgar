@@ -200,8 +200,9 @@ export async function seedStep(
   database: Database,
   run: string,
   columns: Pick<StepsTable, 'name' | 'seq' | 'stage'> &
-    Partial<Pick<StepsTable, 'kind' | 'display' | 'started_at' | 'finished_at'>> & {
+    Partial<Pick<StepsTable, 'kind' | 'display' | 'started_at' | 'finished_at' | 'output'>> & {
       readonly status?: z.output<typeof stepRow>['status'];
+      readonly iteration?: number;
     },
 ): Promise<string> {
   const row = await database

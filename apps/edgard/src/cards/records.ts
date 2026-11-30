@@ -313,7 +313,8 @@ const RunCard = z.object({ item: z.object({ url: z.string() }) });
 const RunPull = z.strictObject({ title: z.string(), url: z.string() });
 
 /**
- * Builds the port that lists the other open cards of the run's project that Edgar has card runs for, newest first, at most 50, in the step's own transaction: each card with an unfinished run, which a card closed upstream would have cancelled, by its run's title and the link its run input carries, with the pull request that run opened, if any.
+ * Builds the port that lists the other open cards of the run's project that Edgar has card runs for, newest first, at most 50, in the step's own transaction: each card with an unfinished run that started before this one, by start time and then id, which a card closed upstream would have cancelled, by its run's title and the link its run input carries, with the pull request that run opened, if any.
+ * Only an earlier run counts, so of two runs that triage the same ask filed twice, the later one stands down and the earlier one does the work.
  * shortcut: a card whose runs all ended is left out though it may still be open; read the tracker when triage needs those too.
  * @returns The port.
  */
@@ -333,6 +334,7 @@ export function othersOf(): CardPorts['others'] {
         WHERE r.project_id = own.project_id AND r.workflow = ${cardWorkflow}
           AND r.ticket IS NOT NULL AND r.ticket IS DISTINCT FROM own.ticket
           AND r.status NOT IN ('succeeded', 'failed', 'cancelled')
+          AND (r.created_at, r.id) < (own.created_at, own.id)
         ORDER BY r.ticket, r.created_at DESC
       ) open ORDER BY created_at DESC LIMIT 50`.execute(context.transaction);
     return latest.rows.flatMap((row) => {

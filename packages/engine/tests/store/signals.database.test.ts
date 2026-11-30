@@ -183,7 +183,8 @@ describe('sendSignal', () => {
       .insertInto('members')
       .values({ identity: `test:${email}`, email, display_name: 'Jane Doe' })
       .execute();
-    const signal = { ...answer(answered, 'question:1'), answeredBy: email };
+    const words = `  Option   A,\n\n because ${'it fits '.repeat(60)}`;
+    const signal = { ...answer(answered, 'question:1'), answeredBy: email, answer: words };
     await transaction(database(), (open) => sendSignal(open, signal));
     await transaction(database(), (open) => sendSignal(open, signal));
     await transaction(database(), (open) =>
@@ -195,6 +196,8 @@ describe('sendSignal', () => {
       .where('run_id', 'in', [answered, stranger])
       .where('dedupe_key', 'like', '%:answered:%')
       .execute();
+    const quote = `Option A, because ${'it fits '.repeat(35).trim()}…`;
+    expect(quote.length).toBeLessThanOrEqual(301);
     expect(updates).toEqual([
       {
         run_id: answered,
@@ -202,7 +205,7 @@ describe('sendSignal', () => {
         payload: {
           kind: 'question_update',
           question: `${answered}:question`,
-          update: { kind: 'answered', by: { name: 'Jane Doe', email } },
+          update: { kind: 'answered', by: { name: 'Jane Doe', email }, answer: quote },
         },
       },
     ]);
