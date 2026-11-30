@@ -1,6 +1,7 @@
 import { epoch, projectId, runId, type ProjectId, type WorkerId } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { sql, type RawBuilder } from 'kysely';
+import { underSpendCaps, type SpendCaps } from '../budget/caps';
 import type { Workflow } from '../steps/define';
 import { insertEvent } from './guard';
 import { holdLease, newLeaseToken, type Fence } from './leases';
@@ -12,7 +13,7 @@ export interface StageCap {
   readonly limit: number;
 }
 
-/** One claim pass: who claims, how many slots are free, where the rotation resumes, which workflow shapes this release runs, and the stage cap it keeps, if any. */
+/** One claim pass: who claims, how many slots are free, where the rotation resumes, which workflow shapes this release runs, the stage cap it keeps, if any, and the workspace's money caps, if any. */
 export interface ClaimRequest {
   readonly workerId: WorkerId;
   readonly free: number;
@@ -20,6 +21,7 @@ export interface ClaimRequest {
   readonly workflows: readonly Pick<Workflow, 'name' | 'fingerprint'>[];
   readonly release: string;
   readonly cap?: StageCap | undefined;
+  readonly spend?: SpendCaps | undefined;
 }
 
 /** The lock that serializes capped claims across workers, so two passes never both see a free place under the cap. */
@@ -53,7 +55,7 @@ function underCap(run: string, cap: StageCap | undefined): RawBuilder<boolean> {
 }
 
 /**
- * The claim statement: the first ready run of each project in rotation, picked without locks, then locked with SKIP LOCKED so a claim locks only the runs it returns; a run a cancel was asked for is never claimed, and while an Admin's pause is open neither is a run that never started (epoch 0), so new work waits and work under way carries on. Under a stage cap, a run before the capped stage is passed over once the held runs before it and the ones this pass takes reach the limit.
+ * The claim statement: the first ready run of each project in rotation, picked without locks, then locked with SKIP LOCKED so a claim locks only the runs it returns; a run a cancel was asked for is never claimed, and while an Admin's pause is open, or the spend of the UTC day or month reached its cap, neither is a run that never started (epoch 0), so new work waits and work under way carries on. Under a stage cap, a run before the capped stage is passed over once the held runs before it and the ones this pass takes reach the limit.
  * @param request The claim pass.
  * @returns The statement; each row carries its place in the rotation.
  */
@@ -71,7 +73,7 @@ export function claimStatement(request: ClaimRequest): RawBuilder<ClaimRow> {
       CROSS JOIN LATERAL (
         SELECT r.id, ${underCap('r', request.cap)} AS capped FROM runs r
         WHERE r.project_id = p.id AND r.status = 'pending' AND r.ready_at <= now() AND r.cancel_requested_at IS NULL
-          AND (r.epoch > 0 OR NOT EXISTS (SELECT 1 FROM pauses z WHERE z.resumed_at IS NULL))
+          AND (r.epoch > 0 OR (NOT EXISTS (SELECT 1 FROM pauses z WHERE z.resumed_at IS NULL) AND ${underSpendCaps(request.spend)}))
           AND (r.workflow, r.workflow_fingerprint) IN (SELECT * FROM unnest(${names}::text[], ${fingerprints}::text[]))
           AND NOT (${underCap('r', request.cap)} AND (SELECT n FROM held) >= ${limit})
         ORDER BY (r.epoch > 0) DESC, r.ready_at, r.id
