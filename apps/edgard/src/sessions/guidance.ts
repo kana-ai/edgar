@@ -84,8 +84,66 @@ export async function readGuidance(
   );
 }
 
+/** One fenced block a session's first turn carries: what its fence names it, and its untrusted text. */
+export interface Block {
+  readonly label: string;
+  readonly text: UntrustedText;
+}
+
+/** A section of a session's first turn: its heading, the most bytes of each block, and its blocks. */
+export interface Section {
+  readonly heading: string;
+  readonly limit: number;
+  readonly blocks: readonly Block[];
+}
+
 /**
- * Adds a repository's guidance to a turn, each file fenced and cut to 32 KB, after the turn's context and before its message. The guidance is cut, never the message, so the message and the prefix together stay under one argument's limit, which also keeps the whole command far under its limit; a file with no room left is named in one line instead.
+ * Makes the guidance section of a repository's guidance files.
+ * @param guidance The files.
+ * @returns The section, each file cut to 32 KB.
+ */
+function guidanceSection(guidance: readonly Guidance[]): Section {
+  return {
+    heading,
+    limit: guidanceLimit,
+    blocks: guidance.map((file) => ({ label: `the repository's ${file.name}`, text: file.text })),
+  };
+}
+
+/**
+ * Adds a section to a turn, each block fenced and cut to the section's limit, after the turn's context and before its message. The blocks are cut, never the message, so the message and the prefix together stay under one argument's limit, which also keeps the whole command far under its limit; a block with no room left is named in one line instead.
+ * @param input The turn.
+ * @param section The section.
+ * @param prefixBytes The size of the session's prefix, which some runtimes send in the same argument.
+ * @returns The turn with the section, or the same turn when the section has no block.
+ */
+function sectioned(input: TurnInput, section: Section, prefixBytes: number): TurnInput {
+  if (section.blocks.length === 0) return input;
+  let room =
+    argumentLimit -
+    commandReserve -
+    prefixBytes -
+    byteLength(turnText(input)) -
+    byteLength(section.heading);
+  const blocks: string[] = [];
+  for (const entry of section.blocks) {
+    const maxBytes = Math.min(section.limit, room - fenceReserve);
+    const block =
+      maxBytes < 1024
+        ? `Left out, as it would make this message too long: ${entry.label}.`
+        : fence(entry.text, entry.label, { maxBytes });
+    blocks.push(block);
+    room -= byteLength(block) + 2;
+  }
+  const text = [section.heading, ...blocks].join('\n');
+  return {
+    message: input.message,
+    context: input.context === '' ? text : `${input.context}\n\n${text}`,
+  };
+}
+
+/**
+ * Adds a repository's guidance to a turn, each file fenced and cut to 32 KB, the way {@link sectioned} adds a section.
  * @param input The turn.
  * @param guidance The repository's guidance files.
  * @param prefixBytes The size of the session's prefix, which some runtimes send in the same argument.
@@ -96,27 +154,30 @@ export function guided(
   guidance: readonly Guidance[],
   prefixBytes: number,
 ): TurnInput {
-  if (guidance.length === 0) return input;
-  let room =
-    argumentLimit -
-    commandReserve -
-    prefixBytes -
-    byteLength(turnText(input)) -
-    byteLength(heading);
-  const blocks: string[] = [];
-  for (const file of guidance) {
-    const maxBytes = Math.min(guidanceLimit, room - fenceReserve);
-    const block =
-      maxBytes < 1024
-        ? `The repository's ${file.name} was left out: it would make this message too long.`
-        : fence(file.text, `the repository's ${file.name}`, { maxBytes });
-    blocks.push(block);
-    room -= byteLength(block) + 2;
-  }
-  const section = [heading, ...blocks].join('\n');
+  return sectioned(input, guidanceSection(guidance), prefixBytes);
+}
+
+/**
+ * Wraps a session so its first turn that starts carries a section; a turn cancelled before it started keeps it for the next.
+ * @param session The session.
+ * @param section The section; one with no block for a resumed session, whose conversation already holds it.
+ * @param prefix The session's prefix.
+ * @returns The wrapped session.
+ */
+export function withSection(
+  session: SessionHandle,
+  section: Section,
+  prefix: PromptPrefix,
+): SessionHandle {
+  let pending = section;
   return {
-    message: input.message,
-    context: input.context === '' ? section : `${input.context}\n\n${section}`,
+    id: session.id,
+    turn: (input, signal) => {
+      const sent = sectioned(input, pending, prefix.bytes.byteLength);
+      if (!signal.aborted) pending = { ...pending, blocks: [] };
+      return session.turn(sent, signal);
+    },
+    [Symbol.asyncDispose]: () => session[Symbol.asyncDispose](),
   };
 }
 
@@ -132,14 +193,5 @@ export function withGuidance(
   guidance: readonly Guidance[],
   prefix: PromptPrefix,
 ): SessionHandle {
-  let pending = guidance;
-  return {
-    id: session.id,
-    turn: (input, signal) => {
-      const sent = guided(input, pending, prefix.bytes.byteLength);
-      if (!signal.aborted) pending = [];
-      return session.turn(sent, signal);
-    },
-    [Symbol.asyncDispose]: () => session[Symbol.asyncDispose](),
-  };
+  return withSection(session, guidanceSection(guidance), prefix);
 }
