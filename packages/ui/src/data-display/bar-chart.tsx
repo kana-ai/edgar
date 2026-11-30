@@ -9,6 +9,8 @@ export type Bar = {
   readonly estimate?: number | undefined;
   /** A short note above the bar, e.g. "Limit reached". */
   readonly note?: string | undefined;
+  /** Today's bar, drawn in the run color and named in the legend. */
+  readonly today?: boolean | undefined;
 };
 
 export type AxisLabel = { readonly index: number; readonly label: string };
@@ -48,16 +50,39 @@ export const describeValue = (bar: Bar, format: (value: number) => string): stri
     ? `${format(bar.value)}, ${format(bar.estimate)} of it estimated`
     : format(bar.value);
 
-const Legend = ({ limit }: { limit: boolean }) => (
+/**
+ * Names the marks the plot draws: today's bar, settled and estimated parts when a bar has an estimate, and the limit line.
+ * @param props Which of the marks the plot draws.
+ * @returns The legend.
+ */
+const Legend = ({
+  limit,
+  today,
+  estimate,
+}: {
+  limit: boolean;
+  today: boolean;
+  estimate: boolean;
+}) => (
   <span aria-hidden="true" className="flex gap-3.5 text-meta text-muted">
-    <span className="inline-flex items-center gap-1.5">
-      <i className={cn('h-2 w-2.5 rounded-[2px]', SERIES)} />
-      Settled
-    </span>
-    <span className="inline-flex items-center gap-1.5">
-      <i className={cn('h-2 w-2.5 rounded-[2px]', HATCH)} />
-      Estimate, still running
-    </span>
+    {today ? (
+      <span className="inline-flex items-center gap-1.5">
+        <i className="h-2 w-2.5 rounded-[2px] bg-run" />
+        Today
+      </span>
+    ) : null}
+    {estimate ? (
+      <>
+        <span className="inline-flex items-center gap-1.5">
+          <i className={cn('h-2 w-2.5 rounded-[2px]', SERIES)} />
+          Settled
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <i className={cn('h-2 w-2.5 rounded-[2px]', HATCH)} />
+          Estimate, still running
+        </span>
+      </>
+    ) : null}
     {limit ? (
       <span className="inline-flex items-center gap-1.5">
         <i className="w-2.5 border-t-[1.5px] border-dashed border-ink/62" />
@@ -80,7 +105,7 @@ const Column = ({ bar, max, selected }: { bar: Bar; max: number; selected: boole
     <span
       className={cn(
         'relative w-full rounded-t-[3px] rounded-b-[1px]',
-        selected ? 'bg-ink' : SERIES,
+        selected ? 'bg-ink' : bar.today === true ? 'bg-run' : SERIES,
         bar.estimate === bar.value && 'bg-transparent',
       )}
       style={{ height: bar.value > 0 ? `max(${pct(bar.value, max)}, 1px)` : 0 }}
@@ -113,7 +138,11 @@ export const BarChart = ({
   <figure className={cn('relative m-0 grid grid-cols-[44px_minmax(0,1fr)] gap-x-2', className)}>
     <figcaption className="col-span-2 mb-2 flex justify-between gap-4 text-meta">
       <span className="font-medium text-text">{caption}</span>
-      <Legend limit={limit !== undefined} />
+      <Legend
+        limit={limit !== undefined}
+        today={bars.some((bar) => bar.today === true)}
+        estimate={bars.some((bar) => (bar.estimate ?? 0) > 0)}
+      />
     </figcaption>
     <div aria-hidden="true" className="relative" style={{ height }}>
       {ticks.map((tick) => (

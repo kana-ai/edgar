@@ -87,7 +87,7 @@ import {
 } from './feeds';
 import { spendMilliseconds, watchSpend } from './spend';
 import { workerFloor, type DiskFloor } from './disk';
-import type { Logger } from './logger';
+import { warningsOf, type Logger } from './logger';
 import { askSubscriber, deliverAsk, type AskDelivery } from './asks';
 import { openSocket, repliesWarning, startReplies, type ReplyState } from './replies';
 import { gitOptions, startSessions, type RunningSessions } from './sessions';
@@ -733,7 +733,10 @@ function workflowsOf(
     forges: sources.forges,
     evidence: new Map([...sources.evidence, ...prepared.stacks.evidence]),
     silences: new Set(silencingOf(sources).keys()),
-    git: gitOptions(environment, (target: string, init: RequestInit) => fetch(target, init)),
+    git: {
+      ...gitOptions(environment, (target: string, init: RequestInit) => fetch(target, init)),
+      warn: warningsOf(context.logger),
+    },
     logger: context.logger,
     registryProxyUrl: sessions.registryProxyUrl,
     environments: prepared.environments,

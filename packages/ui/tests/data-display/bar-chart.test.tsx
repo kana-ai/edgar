@@ -54,4 +54,19 @@ describe('BarChart', () => {
     chart({ limit: { value: 15000, label: 'Daily limit $150' } });
     expect(screen.getByText('Daily limit $150')).toBeTruthy();
   });
+
+  test('names today and the estimate in the legend only when a bar has them', () => {
+    const shown = () => [
+      screen.queryByText('Today') !== null,
+      screen.queryByText('Estimate, still running') !== null,
+    ];
+    const { unmount } = chart({ bars: [{ key: 'mon', label: 'Mon', value: 6410, today: true }] });
+    const today = shown();
+    unmount();
+    chart();
+    expect([today, shown()]).toEqual([
+      [true, false],
+      [false, true],
+    ]);
+  });
 });

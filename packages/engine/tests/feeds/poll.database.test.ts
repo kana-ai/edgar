@@ -990,6 +990,21 @@ describe('pollFeed on a feed that batches findings', () => {
       ['cards:d-2', [], true],
     ]);
   });
+
+  test('starts a new batch when the waiting run was claimed and requeued, so a run that began carries no new card', async () => {
+    const project = await oneFeed({ batch });
+    const source = feeder([ok(page([finding('d-1')], 'p-1')), ok(page([finding('d-2')], 'p-2'))]);
+    await pollFeed(database(), options(source.feeder));
+    await sql`UPDATE runs SET epoch = 1, ready_at = now() + interval '1 minute' WHERE project_id = ${project}`.execute(
+      database(),
+    );
+    await due(project);
+    await pollFeed(database(), options(source.feeder));
+    expect((await batchesOf(project)).map((run) => [run.key, run.riders, run.waits])).toEqual([
+      ['cards:d-1', [], true],
+      ['cards:d-2', [], true],
+    ]);
+  });
 });
 
 const fix = '1'.repeat(40);
