@@ -62,6 +62,7 @@ export async function collected(
 ): Promise<Result<z.infer<typeof Vetted>, CallFailure>> {
   if (ports.evidence.size === 0) return ok(state);
   const request: EvidenceRequest = {
+    runId: context.runId,
     repository: state.project.repository,
     checkout: state.slot.path,
     changedPaths: state.rounds.at(-1)?.changedPaths ?? state.plan.paths,

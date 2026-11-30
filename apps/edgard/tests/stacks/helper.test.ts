@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { ok } from '@edgar/core';
 import {
   callHelper,
+  captureRoot,
   environmentText,
   helperArguments,
   stackHelper,
@@ -13,7 +14,7 @@ const run = '0195f0a0-0000-7000-8000-0000000000a1';
 
 describe('helperArguments', () => {
   test('calls the helper through sudo as the stack user with the verb, the project, the slot and the run, and nothing else', () => {
-    for (const verb of stackVerbs)
+    for (const verb of stackVerbs.filter((each) => each !== 'capture'))
       expect(helperArguments(verb, { project: 'web-2', slot: 12, run })).toEqual(
         ok(['sudo', '-n', '-u', stackUser, stackHelper, verb, 'web-2', '12', run]),
       );
@@ -38,6 +39,62 @@ describe('helperArguments', () => {
     const runs = ['', 'run-1', run.toUpperCase(), `${run} `, `${run}/..`, run.replaceAll('-', '')];
     for (const id of runs) {
       const refused = helperArguments('down', { project: 'web', slot: 1, run: id });
+      expect(refused.ok ? undefined : refused.error.code).toBe('error_stack_call_invalid');
+    }
+  });
+});
+
+describe('helperArguments for capture', () => {
+  const target = { project: 'web', slot: 3, run };
+  const shot = { name: 'settings-dark', port: 4000, path: '/settings?theme=dark' };
+
+  test('adds the screenshot, the port and the path after the run, and nothing else', () => {
+    expect(helperArguments('capture', target, shot)).toEqual(
+      ok([
+        'sudo',
+        '-n',
+        '-u',
+        stackUser,
+        stackHelper,
+        'capture',
+        'web',
+        '3',
+        run,
+        'settings-dark',
+        '4000',
+        '/settings?theme=dark',
+      ]),
+    );
+    expect(captureRoot).toBe('/var/lib/edgar-captures');
+  });
+
+  test('refuses capture with no screenshot, and a screenshot with any other verb', () => {
+    for (const refused of [
+      helperArguments('capture', target),
+      helperArguments('up', target, shot),
+      helperArguments('down', target, shot),
+    ])
+      expect(refused.ok ? undefined : refused.error.code).toBe('error_stack_call_invalid');
+  });
+
+  test('refuses a name, a port or a path that could reach anything but a page of the stack on loopback', () => {
+    const wrong = [
+      { ...shot, name: '../home' },
+      { ...shot, name: 'Home' },
+      { ...shot, name: 'home page' },
+      { ...shot, port: 0 },
+      { ...shot, port: 65_536 },
+      { ...shot, port: 80.5 },
+      { ...shot, path: '' },
+      { ...shot, path: 'settings' },
+      { ...shot, path: '@example.com/' },
+      { ...shot, path: '/a b' },
+      { ...shot, path: '/#top' },
+      { ...shot, path: '/\n--screenshot=/etc/passwd' },
+      { ...shot, path: `/${'a'.repeat(200)}` },
+    ];
+    for (const each of wrong) {
+      const refused = helperArguments('capture', target, each);
       expect(refused.ok ? undefined : refused.error.code).toBe('error_stack_call_invalid');
     }
   });
