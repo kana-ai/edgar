@@ -1,9 +1,9 @@
-import { ok, type Forge, type PullRequest } from '@edgar/core';
+import { callKey, ok, type Forge, type PullRequest } from '@edgar/core';
 import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { pullReview } from '../../src/pull/workflow';
 import type { TreeFacts } from '../../src/shared/ports';
-import { base, drive, ports, world, type World } from '../shared/world';
+import { base, drive, made, ports, run, world, type World } from '../shared/world';
 
 /** The head of the pull request under review. */
 const head = 'c'.repeat(40);
@@ -49,12 +49,14 @@ const forbidden = [
  * @param state The world.
  * @param shape Changes what the forge says of the pull request.
  * @param protectedHeads The branches the forge protects.
+ * @param dropped The optional forge calls this forge leaves out.
  * @returns The forge.
  */
 function guarded(
   state: World,
   shape: (pull: PullRequest) => PullRequest,
   protectedHeads: readonly string[],
+  dropped: readonly Optional[],
 ): Forge {
   const inner = ports(state).forges.get('github');
   if (inner === undefined) throw new Error('the world has no forge');
@@ -83,11 +85,40 @@ function guarded(
       state.log.push('forge:pull');
       return ok(shape(pull));
     },
-    branchProtected: async (_repository: string, branch: string) =>
-      ok(protectedHeads.includes(branch)),
+    ...(dropped.includes('branchProtected')
+      ? {}
+      : {
+          branchProtected: async (_repository: string, branch: string) =>
+            ok(protectedHeads.includes(branch)),
+        }),
+    ...(dropped.includes('commitOf')
+      ? {}
+      : { commitOf: async (_repository: string, sha: string) => ok(commitAt(state, sha)) }),
     ...refused,
   };
   return forge;
+}
+
+/** An optional forge call a test forge can leave out. */
+type Optional = 'branchProtected' | 'commitOf';
+
+/** A forge with every optional call. */
+const every: readonly Optional[] = [];
+
+/** A forge that cannot describe a commit. */
+const undescribed: readonly Optional[] = ['commitOf'];
+
+/**
+ * Reads a commit as the forge would: the one the run pushed with its own parents and message, and any other as a person's commit on the head the run checked out.
+ * @param state The world.
+ * @param sha The commit.
+ * @returns Its parents and message.
+ */
+function commitAt(state: World, sha: string): { parents: readonly string[]; message: string } {
+  const pushed = sha === made ? state.commits.at(-1) : undefined;
+  if (pushed === undefined) return { parents: [head], message: 'Move the button again' };
+  const merged = pushed.merge === undefined ? [] : [pushed.merge];
+  return { parents: [pushed.expectedHead, ...merged], message: pushed.message };
 }
 
 /**
@@ -161,14 +192,16 @@ function baseless(pull: PullRequest): PullRequest {
  * @param state The world.
  * @param shape Changes what the forge says of the pull request.
  * @param protectedHeads The branches the forge protects.
+ * @param dropped The optional forge calls the forge leaves out.
  * @returns The workflow.
  */
 function flow(
   state: World,
   shape: (pull: PullRequest) => PullRequest = same,
   protectedHeads: readonly string[] = [],
+  dropped: readonly Optional[] = [],
 ): Workflow {
-  const forges = new Map([['github', guarded(state, shape, protectedHeads)]]);
+  const forges = new Map([['github', guarded(state, shape, protectedHeads, dropped)]]);
   const built = pullReview({ ...ports(state), forges });
   if (!built.ok) throw new Error(built.error.code);
   return built.value;
@@ -311,6 +344,64 @@ describe('pullReview', () => {
       kept.effects.fix = [fixTo('tree-2', clean)];
       expect((await drive(flow(kept), kept, team)).failure).toBeUndefined();
       expect(kept.commits.map(({ branch }) => branch)).toEqual(['move-button']);
+    },
+  );
+
+  test('refuses to check out a pull request when the forge cannot tell whether its head branch is protected', async () => {
+    const state = world();
+    const driven = await drive(flow(state, same, [], ['branchProtected']), state, team);
+    expect(driven.reached).toEqual(['slot']);
+    expect(driven.failure?.code).toBe('error_pull_head_unchecked');
+  });
+
+  test.each(['CODEOWNERS', 'docs/CODEOWNERS', 'tools/edgar.toml', 'tools/edgar.config.ts'])(
+    'refuses a fixer edit of %s, which a review always protects',
+    async (path) => {
+      const changed = ['src/button.ts', path];
+      const state = world();
+      state.tree = { ...state.tree, recorded: changed, changed };
+      state.replies.bounce = upheld;
+      const edited = (each: World) => {
+        each.contents.set(path, 'the fixer wrote this');
+      };
+      const fixed = fixTo('tree-2', clean);
+      state.effects.fix = [(each) => [edited, fixed].forEach((effect) => effect(each))];
+      const driven = await drive(flow(state), state, team);
+      expect(driven.failure?.code).toBe('error_protected_path');
+    },
+  );
+
+  test.each([
+    ['the commit the run pushed', made, every, 'found'],
+    ['the head the run checked out', head, every, 'absent'],
+    ['a commit a person pushed', 'e'.repeat(40), every, 'error_pull_branch_moved'],
+    ['a commit the forge cannot describe', made, undescribed, 'error_pull_branch_moved'],
+  ])(
+    'a lost push answer with the branch at %s is read right',
+    async (_name, at, dropped, expected) => {
+      const state = world();
+      state.replies.bounce = upheld;
+      state.effects.fix = [fixTo('tree-2', clean)];
+      const workflow = flow(state, same, [], dropped);
+      expect((await drive(workflow, state, team)).failure).toBeUndefined();
+      state.heads.set('move-button', at);
+      const step = workflow.steps.find((entry) => entry.name === 'push');
+      if (step?.kind !== 'remote' || step.delivery !== 'lookup')
+        throw new Error('push has no lookup');
+      const key = callKey.parse('d'.repeat(64));
+      const found = await step.lookup(
+        { runId: run, step: 'push' },
+        key,
+        new AbortController().signal,
+      );
+      const read = found.ok
+        ? found.value === 'absent'
+          ? 'absent'
+          : 'found'
+        : 'code' in found.error
+          ? found.error.code
+          : found.error.kind;
+      expect(read).toBe(expected);
     },
   );
 

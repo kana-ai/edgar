@@ -73,7 +73,16 @@ function numberIn(upstreamId: string, repository: RepositoryName): Result<number
 }
 
 /** The paths a review always protects on top of the project's own: the forge's workflows and Edgar's own configuration, which a fixer never changes in a person's pull request. */
-const reviewProtected = ['.github/**', '.edgar/**', 'edgar.toml', 'edgar.config.ts'];
+const reviewProtected = [
+  '.github/**',
+  '.edgar/**',
+  'edgar.toml',
+  '**/edgar.toml',
+  'edgar.config.ts',
+  '**/edgar.config.ts',
+  'CODEOWNERS',
+  '**/CODEOWNERS',
+];
 
 /**
  * Refuses a pull request whose head is not a branch of the project's repository, that the item's author did not open, or that goes into another branch than the project's default one, such as a promotion or a release branch; a forge that names none of them is refused too.
@@ -110,7 +119,7 @@ function ownPull(
 }
 
 /**
- * Refuses a pull request whose head branch the forge protects, so a fix is never pushed onto a long-lived branch; a forge that cannot tell lets it through.
+ * Refuses a pull request whose head branch the forge protects, so a fix is never pushed onto a long-lived branch; a forge that cannot tell is refused too.
  * @param forge The project's forge.
  * @param repository The project's repository.
  * @param pull The pull request as the forge reports it.
@@ -123,13 +132,13 @@ async function openHead(
   pull: PullRequest,
   signal: AbortSignal,
 ): Promise<Result<void, CallFailure>> {
-  if (forge.branchProtected === undefined) return ok(undefined);
+  const facts = { number: pull.number, branch: pull.head };
+  if (forge.branchProtected === undefined)
+    return err(stop(problem(errors, 'error_pull_head_unchecked', facts)));
   const guarded = await forge.branchProtected(repository, pull.head, signal);
   if (!guarded.ok) return guarded;
   if (!guarded.value) return ok(undefined);
-  return err(
-    stop(problem(errors, 'error_pull_head_protected', { number: pull.number, branch: pull.head })),
-  );
+  return err(stop(problem(errors, 'error_pull_head_protected', facts)));
 }
 
 /**
@@ -375,7 +384,16 @@ async function pushTarget(
 }
 
 /**
- * Pushes the fixes of a team member's pull request to its own branch, once, after the credential scan; a review whose first round was clean has none, and pushes nothing.
+ * The trailer that names the run on the commit of its fixes, so a lost answer to the push can be told from someone else's push.
+ * @param runId The run.
+ * @returns The trailer line.
+ */
+function runTrailer(runId: string): string {
+  return `Edgar-Run: ${runId}`;
+}
+
+/**
+ * Pushes the fixes of a team member's pull request to its own branch, once, after the credential scan, with a trailer naming the run; a review whose first round was clean has none, and pushes nothing.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The reviewed state.
@@ -391,15 +409,16 @@ export async function pushedFixes(
   if (state.rounds.length < 2) return ok(state);
   const target = await pushTarget(ports, context, state, signal);
   if (!target.ok) return target;
-  const head = await pushed(ports, target.value, 'Fix what the review found', signal);
+  const message = `Fix what the review found\n\n${runTrailer(context.runId)}`;
+  const head = await pushed(ports, target.value, message, signal);
   return head.ok ? ok(state) : head;
 }
 
 /**
- * Looks up a push of the fixes whose answer was lost: the branch moved off the head the run checked out, or it did not.
+ * Looks up a push of the fixes whose answer was lost: the branch still at the head the run checked out had none, and a branch at a commit on that head that names the run in its trailer had this run's; any other commit, or a forge that cannot read one, is someone else's push and a conflict.
  * @param ports The ports.
  * @param context The step's context.
- * @param signal Stops the read.
+ * @param signal Stops the reads.
  * @returns The state, absent, or the failure.
  */
 export async function fixesFound(
@@ -413,7 +432,21 @@ export async function fixesFound(
   if (!target.ok) return target;
   const found = await pushFound(ports, target.value, signal);
   if (!found.ok) return found;
-  return found.value === 'absent' ? ok('absent') : ok(state.value);
+  if (found.value === 'absent') return ok('absent');
+  const { project } = state.value;
+  const forge = forgeOf(ports, project.mount);
+  if (!forge.ok) return forge;
+  const at = found.value.head;
+  const moved = err(
+    stop(problem(errors, 'error_pull_branch_moved', { branch: target.value.branch, head: at })),
+  );
+  if (forge.value.commitOf === undefined) return moved;
+  const commit = await forge.value.commitOf(project.repository, at, signal);
+  if (!commit.ok) return commit;
+  const ours =
+    commit.value.parents[0] === target.value.onto &&
+    commit.value.message.split('\n').includes(runTrailer(context.runId));
+  return ours ? ok(state.value) : moved;
 }
 
 /**

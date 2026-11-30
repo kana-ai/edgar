@@ -359,6 +359,18 @@ export const errors = {
       'Pull request #{number} comes from #{branch}, a branch the forge protects, so Edgar does not check it out or push to it.',
     fix: 'Open the pull request from a branch of its own, not from a protected one.',
   },
+  error_pull_head_unchecked: {
+    kind: 'denied',
+    description:
+      'The forge cannot tell whether #{branch}, the branch of pull request #{number}, is protected, so Edgar does not check it out or push to it.',
+    fix: 'Mount a forge extension that reads branch protection to review pull requests.',
+  },
+  error_pull_branch_moved: {
+    kind: 'conflict',
+    description:
+      'The branch #{branch} moved to #{head}, which is not the push of this run, so Edgar did not push its fixes.',
+    fix: 'Nothing to do; the next version of the pull request starts a new review from its new head.',
+  },
   error_pull_default_branch: {
     kind: 'denied',
     description:

@@ -1,15 +1,16 @@
-import { err, ok, problem, type CommitRequest, type ProviderError, type Result } from '@edgar/core';
+import { ok, type CommitRequest, type ProviderError, type Result } from '@edgar/core';
 import { z } from 'zod';
-import { badAnswer, notSent } from '../client/mapping';
-import { errors } from '../error';
-import { head } from './refs';
-import { send, Sha, type GithubForgeContext } from './request';
+import { refsUpdateOperation } from '../client/mapping';
+import { query, send, Sha, validNames, type GithubForgeContext } from './request';
 
 const Created = z.object({ sha: Sha });
 
 const Base = z.object({ sha: Sha, tree: z.object({ sha: Sha }) });
 
-const Moved = z.object({ object: z.object({ sha: Sha }) });
+const Described = z.object({
+  message: z.string().max(65_536),
+  parents: z.array(z.object({ sha: Sha })).max(10),
+});
 
 /** One entry of a new tree: a blob at a path, or null to delete the path. */
 interface TreeEntry {
@@ -68,9 +69,20 @@ async function entriesOf(
   return ok(entries);
 }
 
+const RepositoryId = z.object({ repository: z.object({ id: z.string().min(1).max(200) }) });
+
+const Swapped = z.object({ updateRefs: z.object({ clientMutationId: z.string().nullable() }) });
+
+const repositoryQuery = `query ($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { id }
+}`;
+
+const updateRefs = `mutation ($input: UpdateRefsInput!) {
+  updateRefs(input: $input) { clientMutationId }
+}`;
+
 /**
- * Moves the branch to the new commit only while it is still at the expected head: GitHub's ref update without force refuses only a move that is not a fast forward, so a branch the author force-pushed back to an older commit would take the new commit and bring back the commits they removed. The branch is read right before the move, and one at any other commit, or gone, is a conflict and is not moved.
- * shortcut: GitHub's REST ref update has no compare-and-swap, so a push in the moment between the read and the move is not caught here; createCommitOnBranch's expected head closes it for a commit that fits inline and is not a merge.
+ * Moves the branch to the new commit only from the expected head, in one compare-and-swap: GitHub's updateRefs refuses the move when the branch points anywhere else, or when the move is not a fast forward, and both are conflicts.
  * @param context The token and the fetcher.
  * @param request The commit.
  * @param sha The new commit.
@@ -84,31 +96,73 @@ async function moved(
   signal: AbortSignal,
 ): Promise<Result<{ readonly sha: string }, ProviderError>> {
   const { repository, branch, expectedHead } = request;
-  const operation = 'git.refs.update';
-  const current = await head(context, repository, branch, signal);
-  if (!current.ok) return current;
-  const call = { operation, target: repository, read: false };
-  if (current.value !== expectedHead)
-    return err(notSent(problem(errors, 'error_github_conflict', { operation }), call));
-  const updated = await send(
+  const [owner = '', name = ''] = repository.split('/');
+  const found = await query(
     context,
     {
-      method: 'PATCH',
-      path: `/repos/${repository}/git/refs/heads/${branch}`,
-      body: { sha, force: false },
-      operation,
+      operation: 'repository.get',
       repository,
+      document: repositoryQuery,
+      variables: { owner, name },
     },
-    Moved,
+    RepositoryId,
     signal,
   );
-  if (!updated.ok) return updated;
-  if (updated.value.object.sha === sha) return ok({ sha });
-  return err(badAnswer(call, { moved: updated.value.object.sha }));
+  if (!found.ok) return found;
+  const update = {
+    name: `refs/heads/${branch}`,
+    beforeOid: expectedHead,
+    afterOid: sha,
+    force: false,
+  };
+  const input = { repositoryId: found.value.repository.id, refUpdates: [update] };
+  const swapped = await query(
+    context,
+    { operation: refsUpdateOperation, repository, document: updateRefs, variables: { input } },
+    Swapped,
+    signal,
+  );
+  return swapped.ok ? ok({ sha }) : swapped;
 }
 
 /**
- * Commits through the Git Data API: blobs, a tree on the expected head's tree, a commit whose one parent is the expected head, then the branch moved to it without force and only while it is still at the expected head, so a branch that moved meanwhile refuses it as a conflict. A merge commit's tree is built on the merged commit's tree instead, and its parents are the expected head and the merged commit. Every id GitHub returns must be 40 hex digits. shortcut: every file is written with mode 100644, so an executable file rewritten this way loses its executable bit; read the base tree's modes if that ever matters.
+ * Reads a commit's parents, first parent first, and its message.
+ * @param context The token and the fetcher.
+ * @param repository The repository as owner/name.
+ * @param sha The commit.
+ * @param signal Cancels the call.
+ * @returns The parents and the message, or the failure; a missing commit is `error_github_not_found`.
+ */
+export async function commitOf(
+  context: GithubForgeContext,
+  repository: string,
+  sha: string,
+  signal: AbortSignal,
+): Promise<
+  Result<{ readonly parents: readonly string[]; readonly message: string }, ProviderError>
+> {
+  const operation = 'git.commits.get';
+  const named = validNames(operation, [
+    ['repository', repository],
+    ['commit', sha],
+  ]);
+  if (!named.ok) return named;
+  const path = `/repos/${repository}/git/commits/${sha}`;
+  const found = await send(
+    context,
+    { method: 'GET', path, operation, repository },
+    Described,
+    signal,
+  );
+  if (!found.ok) return found;
+  return ok({
+    parents: found.value.parents.map((parent) => parent.sha),
+    message: found.value.message,
+  });
+}
+
+/**
+ * Commits through the Git Data API: blobs, a tree on the expected head's tree, a commit whose one parent is the expected head, then the branch moved to it only from the expected head, in one compare-and-swap, so a branch that moved meanwhile refuses it as a conflict. A merge commit's tree is built on the merged commit's tree instead, and its parents are the expected head and the merged commit. Every id GitHub returns must be 40 hex digits. shortcut: every file is written with mode 100644, so an executable file rewritten this way loses its executable bit; read the base tree's modes if that ever matters.
  * @param context The token and the fetcher.
  * @param request The commit.
  * @param signal Cancels the calls.

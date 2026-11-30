@@ -124,6 +124,14 @@ export interface Forge {
     check: string,
     signal: AbortSignal,
   ) => Promise<Result<string, ProviderError>>;
+  /** A commit's parents, first parent first, and its message, so a lost answer to a push can be told from someone else's push; optional, since not every forge can read a commit. */
+  readonly commitOf?: (
+    repository: RepositoryName,
+    sha: string,
+    signal: AbortSignal,
+  ) => Promise<
+    Result<{ readonly parents: readonly string[]; readonly message: string }, ProviderError>
+  >;
   /** Whether the forge protects a branch, such as against force pushes or with required reviews; optional, since not every forge can tell. */
   readonly branchProtected?: (
     repository: RepositoryName,

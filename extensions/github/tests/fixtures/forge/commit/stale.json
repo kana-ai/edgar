@@ -1,0 +1,18 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4977",
+    "x-ratelimit-reset": "1796018856",
+    "x-ratelimit-resource": "graphql",
+    "x-github-api-version-selected": "2022-11-28"
+  },
+  "body": {
+    "errors": [
+      {
+        "message": "Something went wrong while executing your query on 2026-11-20T10:00:00Z. Please include `0000:00000:0000000:0000000:00000000` when reporting this issue."
+      }
+    ]
+  }
+}
