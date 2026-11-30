@@ -426,3 +426,23 @@ describe('secrets slot', () => {
     expect(defineExtension(base)().secrets).toBeUndefined();
   });
 });
+
+describe('membership slot', () => {
+  test('checks a built membership gate against its port, and leaves the slot empty when none is declared', () => {
+    const whole = defineExtension({
+      ...base,
+      name: 'gate',
+      membership: () => ({ admit: async () => ok(undefined) }),
+    });
+    const hollow = defineExtension({
+      ...base,
+      name: 'blank',
+      membership: () => new Proxy({ admit: async () => ok(undefined) }, { get: () => undefined }),
+    });
+    expect(capabilityProblems(whole(), context)).toEqual([]);
+    expect(capabilityProblems(hollow(), context).map((found) => found.code)).toEqual([
+      'error_capability_invalid',
+    ]);
+    expect(defineExtension(base)().membership).toBeUndefined();
+  });
+});
