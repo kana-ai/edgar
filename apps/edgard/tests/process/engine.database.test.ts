@@ -37,7 +37,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { beat, deliveryOf, mountHost, startDaemonEngine } from '../../src/process/engine';
+import { deliveryOf } from '../../src/process/delivery';
+import { startDaemonEngine } from '../../src/process/engine';
+import { beat } from '../../src/process/heartbeat';
+import { mountHost } from '../../src/process/mounts';
 import { createLogger } from '../../src/process/logger';
 
 const release = 'test-release';
