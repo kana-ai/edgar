@@ -268,6 +268,10 @@ describe('starterOf', () => {
     expect(starterOf('investigate:logs:2026-11-28')).toBe('Scheduled check');
     expect(starterOf('feeder:card-1')).toBe('Feed');
   });
+
+  test('never shows a bare id as who started a run', () => {
+    expect(starterOf('c7d21081-d778-4218-b7e2-f7a8677deb7f')).toBe('EDGAR');
+  });
 });
 
 describe('ticketOf', () => {
