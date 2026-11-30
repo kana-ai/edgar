@@ -6,13 +6,9 @@ import { jsonb, type JsonValue } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
-import {
-  answerPin,
-  createChatAsk,
-  createChatMessages,
-  createChatSend,
-  createChatThreads,
-} from '../../src/handlers/chat';
+import { answerPin, createChatAsk, createChatSend } from '../../src/handlers/chat';
+import { createChatMessages } from '../../src/handlers/messages';
+import { createChatThreads } from '../../src/handlers/threads';
 import type { HandlerContext } from '../../src/http/pipeline';
 import { seedProject, seedRun } from './seed';
 
