@@ -59,7 +59,7 @@ async function textOf(
     case 'declined':
       return ok(declinedText(notice.card, notice.reason));
     case 'ended':
-      return ok(endedText(notice.card, notice.text));
+      return ok(endedText(notice.card, notice.text, notice.context?.run, notice.link));
     case 'ask': {
       const asked = notice.people.slice(0, askPeopleLimit);
       const ids = await mentions(

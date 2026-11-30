@@ -8,11 +8,19 @@ import {
 } from '@edgar/database';
 import { sql, type RawBuilder } from 'kysely';
 import { tellEnded } from '../delivery/endings';
+import type { RunPage } from '../delivery/notify';
 import { errors } from '../error';
 import type { StepKind, StepStatus } from '../machine/step';
 import { waitSignal, type Workflow } from '../steps/define';
 import { unfinishedStep } from '../store/cancel';
 import { commit, failureJson } from '../store/guard';
+
+/** What adopting needs: the release writing, the workflows it runs, and how a failed run's card links its page. */
+interface AdoptOptions<Workflows> {
+  readonly release: string;
+  readonly workflows: Workflows;
+  readonly runPage?: RunPage | undefined;
+}
 
 /** A step row as the compatibility check reads it. */
 export interface RecordedStep {
@@ -90,7 +98,7 @@ async function recordedSteps(
 async function adoptOne(
   open: DatabaseTransaction,
   id: RunId,
-  options: { readonly release: string; readonly workflows: ReadonlyMap<string, Workflow> },
+  options: AdoptOptions<ReadonlyMap<string, Workflow>>,
 ): Promise<Result<'adopted' | 'failed' | 'skipped', Problem>> {
   const run = await open
     .selectFrom('runs')
@@ -133,7 +141,7 @@ async function adoptOne(
     event: { type: 'run_failed', data: failure },
   });
   if (!failed.ok) return failed;
-  await tellEnded(open, id, 'changed');
+  await tellEnded(open, id, 'changed', options.runPage);
   return ok('failed');
 }
 
@@ -176,7 +184,7 @@ function setByThisOrOlder(release: string): RawBuilder<boolean> {
  */
 export async function adoptRuns(
   database: Database,
-  options: { readonly release: string; readonly workflows: readonly Workflow[] },
+  options: AdoptOptions<readonly Workflow[]>,
 ): Promise<Result<AdoptTally, DatabaseFailure>> {
   const names = options.workflows.map((workflow) => workflow.name);
   const fingerprints = options.workflows.map((workflow) => workflow.fingerprint);
@@ -204,7 +212,11 @@ export async function adoptRuns(
     if (!stale.ok) return stale;
     for (const row of stale.value) {
       const outcome = await transaction(database, (open) =>
-        adoptOne(open, runId.parse(row.id), { release: options.release, workflows }),
+        adoptOne(open, runId.parse(row.id), {
+          release: options.release,
+          workflows,
+          runPage: options.runPage,
+        }),
       );
       if (!outcome.ok && 'retry' in outcome.error) return err(outcome.error);
       tally.adopted += outcome.ok && outcome.value === 'adopted' ? 1 : 0;

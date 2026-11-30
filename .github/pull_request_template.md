@@ -10,6 +10,8 @@ Closes #
 
 <!-- The checks you ran and their result. Say what you did not check. -->
 
+Gate: <!-- GATE-GREEN and the full sha of the head every check passed on -->
+
 - [ ] Every commit is signed off (`git commit -s`).
 - [ ] Docs, the package README and skills are updated with the code.
 - [ ] If an AI tool wrote part of this change, I say which part, and I read and checked every line.
