@@ -61,7 +61,7 @@ async function slotOf(target: string): Promise<{
 }
 
 /** A send whose answer was lost, classified as not worth retrying by the target. */
-const lostAnswer: Result<void, CallFailure> = {
+const lostAnswer: Result<undefined, CallFailure> = {
   ok: false,
   error: { kind: 'unavailable', retry: 'permanent', progress: 'sent_without_answer' },
 };
@@ -162,7 +162,7 @@ async function slotsOf(
  */
 function recorder(
   target: string,
-  answers: { readonly find: 'present' | 'absent'; readonly write: Result<void, CallFailure> },
+  answers: { readonly find: 'present' | 'absent'; readonly write: Result<undefined, CallFailure> },
 ): { readonly system: OwedTarget; readonly calls: string[] } {
   const calls: string[] = [];
   const system: OwedTarget = {
@@ -379,7 +379,7 @@ describe('owed writes', () => {
       retry: 'temporary',
       progress: 'refused',
     };
-    const missing: Result<void, CallFailure> = { ok: false, error: notFound };
+    const missing: Result<undefined, CallFailure> = { ok: false, error: notFound };
     const refusing = recorder(target, { find: 'absent', write: missing });
     for (let attempt = 0; attempt < deliveryRetryPolicy.attempts; attempt += 1)
       await drainNow(target, refusing.system);
@@ -406,7 +406,7 @@ describe('owed writes', () => {
   test('resends a failed write under its id and version, reading it back first so a landed one is never sent twice', async () => {
     const target = `issue-${crypto.randomUUID()}`;
     await oweSlot(target, 'done');
-    const refused: Result<void, CallFailure> = {
+    const refused: Result<undefined, CallFailure> = {
       ok: false,
       error: { kind: 'not_found', retry: 'permanent', progress: 'not_sent' },
     };

@@ -6,12 +6,13 @@ import type { RepositoryName } from './forge';
 /** What kind of change a card asks for, as its headline names it. */
 export type ChangeKind = 'bug_fix' | 'improvement' | 'security_fix' | 'performance_fix';
 
-/** The card a notice is about: the short key people know it by, such as ENG-412, when it has one, its link when it has one, its title and where it came from. */
+/** The card a notice is about: the short key people know it by, such as ENG-412, when it has one, its link when it has one, its title, where it came from, and the link of the finding it was filed for, which the source name points to. */
 export interface NoticeCard {
   readonly id: string | undefined;
   readonly url: string | undefined;
   readonly title: string;
   readonly source: string | undefined;
+  readonly sourceUrl?: string;
 }
 
 /** A person a notice names: the extension turns the email into a mention when it can, and shows the name otherwise. */

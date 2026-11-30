@@ -12,19 +12,19 @@ const changeWords = {
 } as const satisfies Record<ChangeKind, string>;
 
 /**
- * The first line: the card's short key linked, then what the change is; a card with no short key links what the change is, and with no card it stands alone.
+ * The first line: the card's short key linked, then what the change is, which is never a link; with no short key, what the change is stands alone.
  * @param card The card, if any.
  * @param what What the change is, already escaped.
  * @returns The headline.
  */
 function headline(card: NoticeCard | undefined, what: string): string {
   const id = card?.id?.trim() ?? '';
-  if (id === '') return what === '' ? '' : link(card?.url, what);
+  if (id === '') return what;
   return [link(card?.url, escaped(id)), what].filter((part) => part !== '').join(' - ');
 }
 
 /**
- * What a ready change is: its kind, its summary and where it came from, as `Bug-fix: summary (source)`.
+ * What a ready change is: its kind, its summary and where it came from, as `Bug-fix: summary (source)`, the source linked to the finding the card was filed for.
  * @param notice The pulls ready notice.
  * @returns The words, escaped.
  */
@@ -33,7 +33,7 @@ function readyLine(notice: Extract<Announced, { readonly kind: 'pulls_ready' }>)
   const kind = notice.change === undefined ? '' : changeWords[notice.change];
   const said = escaped(notice.summary.trim());
   const what = kind !== '' && said !== '' ? `${kind}: ${said}` : kind || said;
-  return `${what}${where === '' ? '' : ` (${where})`}`.trim();
+  return `${what}${where === '' ? '' : ` (${link(notice.card?.sourceUrl, where)})`}`.trim();
 }
 
 /**

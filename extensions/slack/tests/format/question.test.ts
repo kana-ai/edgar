@@ -25,6 +25,21 @@ describe('declinedText', () => {
   });
 });
 
+describe('a card filed for a finding', () => {
+  test('links its source to the finding', () => {
+    const filed: NoticeCard = {
+      id: 'ENG-700',
+      url: 'https://tracker.example.com/issue/ENG-700',
+      title: 'Old lodash',
+      source: 'scanner',
+      sourceUrl: 'https://scanner.example.com/findings/41',
+    };
+    expect(questionText(filed, 'Ok?').split('\n')[0]).toBe(
+      '<https://tracker.example.com/issue/ENG-700|ENG-700> - Old lodash (<https://scanner.example.com/findings/41|scanner>)',
+    );
+  });
+});
+
 describe('a card with no short key', () => {
   test('links its title, never a tracker id', () => {
     const vanta = {

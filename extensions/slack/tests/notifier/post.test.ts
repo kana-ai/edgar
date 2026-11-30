@@ -66,7 +66,7 @@ describe('post', () => {
     ]);
     expect(sent[1]?.body).toEqual({
       channel: 'C0123456789',
-      text: '_On behalf of <@U0ADA00001>:_\nBug-fix: Stop the crash\nEDGAR',
+      text: '_On behalf of <@U0ADA00001>:_\nBug-fix: Stop the crash',
       unfurl_links: false,
       unfurl_media: false,
       metadata: { event_type: 'edgar_notice', event_payload: { op: 'op-1' } },
@@ -78,7 +78,7 @@ describe('post', () => {
     const refused = await post(ready, [await fixture('errors/scope'), await fixture('posted')]);
     for (const { sent } of [missed, refused]) {
       expect(sent[1]?.body).toMatchObject({
-        text: '_On behalf of *Ada Lovelace*:_\nBug-fix: Stop the crash\nEDGAR',
+        text: '_On behalf of *Ada Lovelace*:_\nBug-fix: Stop the crash',
       });
     }
   });
@@ -107,7 +107,7 @@ describe('post', () => {
     expect(result).toEqual({ ok: true, value: { thread } });
     expect(sent[0]?.body).toMatchObject({
       channel: 'C0QUESTION1',
-      text: 'ENG-2 - Justify the merge\n*Needs a person, not code.*\n>Add a justification for the merged pull request.\nEDGAR',
+      text: 'ENG-2 - Justify the merge\n*Needs a person, not code.*\n>Add a justification for the merged pull request.',
     });
   });
 
@@ -122,7 +122,7 @@ describe('post', () => {
     expect(result).toEqual({ ok: true, value: { thread } });
     expect(sent[0]?.body).toMatchObject({
       channel: 'C0QUESTION1',
-      text: 'ENG-3 - Fix the login\nI stopped: the run ran out of time. Retry the run from its page.\nEDGAR',
+      text: 'ENG-3 - Fix the login\nI stopped: the run ran out of time. Retry the run from its page.',
     });
   });
 
@@ -137,7 +137,7 @@ describe('post', () => {
     expect(result).toEqual({ ok: true, value: { thread } });
     expect(sent[0]?.body).toMatchObject({
       channel: 'C0QUESTION1',
-      text: 'ENG-1 - Fix it\n*Requires a human:* May it?\nEDGAR',
+      text: 'ENG-1 - Fix it\n*Requires a human:* May it?',
     });
   });
 
@@ -152,7 +152,7 @@ describe('post', () => {
     expect(result).toEqual({ ok: true, value: { thread } });
     expect(sent[0]?.body).toEqual({
       channel: 'C0QUESTION1',
-      text: 'No longer needed. Now cancelled.\nEDGAR',
+      text: 'No longer needed. Now cancelled.',
       thread_ts: '1795701157.992089',
       unfurl_links: false,
       unfurl_media: false,
@@ -161,8 +161,8 @@ describe('post', () => {
   });
 
   test.each([
-    ['answered', 'It was taken by <@U0ADA00001>.\nEDGAR'],
-    ['taken', 'It was taken by <@U0ADA00001>.\nEDGAR'],
+    ['answered', 'It was taken by <@U0ADA00001>.'],
+    ['taken', 'It was taken by <@U0ADA00001>.'],
   ] as const)(
     'tags the person when the question was %s, looked up by address',
     async (kind, text) => {
@@ -191,7 +191,7 @@ describe('post', () => {
     const posted = answer(200, { ok: true, channel: 'C0QUESTION1', ts: '1795709999.000001' });
     const { sent } = await post(update, [await fixture('lookup'), posted]);
     expect(sent[1]?.body).toMatchObject({
-      text: '*Requires a human again* (<@U0ADA00001>): Still?\nEDGAR',
+      text: '*Requires a human again* (<@U0ADA00001>): Still?',
     });
   });
 
@@ -229,7 +229,7 @@ describe('post', () => {
     expect(posted).toMatchObject([
       {
         body: {
-          text: '*Requires a human again* (Ada): Still?\nEDGAR',
+          text: '*Requires a human again* (Ada): Still?',
           thread_ts: '1795701157.992089',
         },
       },
@@ -353,7 +353,7 @@ function textOf(body: unknown): string {
   return z.object({ text: z.string() }).parse(body).text;
 }
 
-describe('every post ends with who wrote it, the open pull requests and the run', () => {
+describe('every post ends with the open pull requests and the run, and never names EDGAR', () => {
   const run = 'https://edgar.example.com/runs/00000000-0000-4000-8000-000000000412';
   const card: NoticeCard = {
     id: 'ENG-412',
@@ -379,18 +379,14 @@ describe('every post ends with who wrote it, the open pull requests and the run'
     [
       'pulls ready (A7)',
       { kind: 'pulls_ready', change: 'bug_fix', source: undefined, ...announced, context },
-      `EDGAR · <${run}|Run>`,
+      `<${run}|Run>`,
     ],
-    ['review done', { kind: 'review_done', ...announced, context }, `EDGAR · <${run}|Run>`],
-    [
-      'a question (Q1)',
-      { kind: 'question', card, question: 'May it?', context },
-      `EDGAR · <${run}|Run>`,
-    ],
+    ['review done', { kind: 'review_done', ...announced, context }, `<${run}|Run>`],
+    ['a question (Q1)', { kind: 'question', card, question: 'May it?', context }, `<${run}|Run>`],
     [
       'a card only a person can resolve',
       { kind: 'declined', card, reason: 'Justify the merge.', context },
-      `EDGAR · <${pull.url}|acme/web#13> · <${run}|Run>`,
+      `<${pull.url}|acme/web#13> · <${run}|Run>`,
     ],
     [
       'an ask',
@@ -403,7 +399,7 @@ describe('every post ends with who wrote it, the open pull requests and the run'
         thread: undefined,
         context,
       },
-      `EDGAR · <${run}|Run>`,
+      `<${run}|Run>`,
     ],
   ];
 
@@ -426,7 +422,7 @@ describe('every post ends with who wrote it, the open pull requests and the run'
     const posted = answer(200, { ok: true, channel: 'C0QUESTION1', ts: '1795709999.000001' });
     const { sent } = await post(notice, [posted]);
     expect(textOf(sent[0]?.body).split('\n').at(-1)).toBe(
-      `EDGAR · <${pull.url}|acme/web#13> · <${run}|Run>`,
+      `<${pull.url}|acme/web#13> · <${run}|Run>`,
     );
   });
 
@@ -443,7 +439,7 @@ describe('every post ends with who wrote it, the open pull requests and the run'
         '<https://tracker.example.com/issue/ENG-412|ENG-412> - Export fails',
         `*Requires a human:* Should I stop? Reply on the card, or <${run}|answer in EDGAR's web app>.`,
         `• <${pull.url}|acme/web#13>`,
-        `EDGAR · <${run}|Run>`,
+        `<${run}|Run>`,
       ].join('\n'),
     );
   });

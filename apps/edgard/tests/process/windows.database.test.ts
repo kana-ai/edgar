@@ -326,8 +326,9 @@ describe('windowPorts', () => {
       possiblySent: true,
       lease: { epoch: 1, tokenHash: Buffer.alloc(32) },
     };
-    expect(await delivery.write(write, signal)).toEqual(ok(undefined));
-    expect(await delivery.write(write, signal)).toEqual(ok(undefined));
+    const filedCard = ok({ key: 'card-1', url: 'https://example.com/card-1' });
+    expect(await delivery.write(write, signal)).toEqual(filedCard);
+    expect(await delivery.write(write, signal)).toEqual(filedCard);
     expect([...opened.values()].map((each) => [each.labels, each.assign])).toEqual([
       [['incident'], false],
     ]);

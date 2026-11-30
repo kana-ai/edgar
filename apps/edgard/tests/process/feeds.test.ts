@@ -341,7 +341,9 @@ describe('sourcesOf', () => {
     const target = owedTarget(new Map(), new Map([['cards', team]]));
     const card = JSON.stringify({ title: 'Timeouts', body: 'Seen.', labels: ['incident'] });
     const write = { ...owed('cards', 'file'), target: 'run-1:0123456789abcdef', desired: card };
-    expect(await target.write(write, signal)).toEqual(ok(undefined));
+    expect(await target.write(write, signal)).toEqual(
+      ok({ key: 'card-9', url: 'https://example.com/card-9' }),
+    );
     expect(opened).toEqual(['file cards']);
   });
 
