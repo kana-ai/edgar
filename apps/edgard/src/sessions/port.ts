@@ -3,6 +3,7 @@ import {
   modelOf,
   type AgentDefinition,
   type Registry,
+  type RunMode,
   type SkillCatalog,
   type ToolName,
 } from '@edgar/agents';
@@ -743,7 +744,7 @@ async function guidanceFor(
 
 /** A run's mode and the tools the workspace's modes allow it. */
 export interface RunAccess {
-  readonly mode: string;
+  readonly mode: RunMode;
   readonly allowed: readonly ToolName[];
 }
 
@@ -753,7 +754,7 @@ interface Access extends RunAccess {
 }
 
 /**
- * Picks the tools a session gets: a run started from an outside author's text gets only the read tools its agent names, whatever the AGENT.md lists, so that text never drives an edit or a shell.
+ * Picks the tools a session gets: the tools its agent names that its run's mode allows, so a run started from an outside author's text gets only the read tools its agent names, whatever the AGENT.md lists, and that text never drives an edit or a shell.
  * @param dependencies The run's mode lookup.
  * @param request The request.
  * @param definition The agent.
@@ -768,11 +769,7 @@ async function toolsFor(
   if (!access.ok) return err(refused(access.error, 'mode', request.runId));
   const { mode, allowed } = access.value;
   const tools = definition.frontmatter.tools;
-  return ok({
-    mode,
-    allowed,
-    tools: mode === 'feeder_outside' ? effectiveTools(tools, allowed) : tools,
-  });
+  return ok({ mode, allowed, tools: effectiveTools(tools, allowed) });
 }
 
 /**

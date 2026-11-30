@@ -215,20 +215,22 @@ A run reads its knobs once, at its first step, with its [stage settings](#stages
 
 ### [modes]
 
-Optional. The tools each run mode allows, by mode. A run's mode is picked by EDGAR, never by the text it works on: a card from someone on the team runs in `feeder_team`, a card from anyone else in `feeder_outside`. A session gets the tools its agent names that its run's mode allows. Without this table, the six built-in modes keep these tools:
+Optional. The tools each run mode allows, by mode. A run's mode is picked by EDGAR, never by the text it works on: a card or chat from someone on the team runs in `feeder_team`, a card from anyone else in `feeder_outside`, and a scheduled log check in `investigate`. Every session gets only the tools its agent names that its run's mode allows. Without this table, the six built-in modes keep these tools:
 
-| Mode             | Tools                                                                         |
-| ---------------- | ----------------------------------------------------------------------------- |
-| `interactive`    | `fs.edit`, `fs.read`, `fs.search`, `memory.capture`, `memory.recall`, `shell` |
-| `feeder_team`    | `fs.edit`, `fs.read`, `fs.search`, `logs.read`, `memory.recall`, `shell`      |
-| `feeder_outside` | `fs.read`, `fs.search`, `memory.recall`                                       |
-| `reviewer`       | `fs.read`, `fs.search`, `shell.readonly`                                      |
-| `bouncer`        | `fs.read`, `fs.search`, `shell.scratch`                                       |
-| `investigate`    | `logs.read`, `memory.recall`                                                  |
+| Mode             | Tools                                                                                                       |
+| ---------------- | ----------------------------------------------------------------------------------------------------------- |
+| `interactive`    | `fs.edit`, `fs.read`, `fs.search`, `memory.capture`, `memory.recall`, `shell`                               |
+| `feeder_team`    | `fs.edit`, `fs.read`, `fs.search`, `logs.read`, `memory.recall`, `shell`, `shell.readonly`, `shell.scratch` |
+| `feeder_outside` | `fs.read`, `fs.search`, `memory.recall`                                                                     |
+| `reviewer`       | `fs.read`, `fs.search`, `shell.readonly`                                                                    |
+| `bouncer`        | `fs.read`, `fs.search`, `shell.scratch`                                                                     |
+| `investigate`    | `logs.read`, `memory.recall`                                                                                |
 
-A built-in mode this table names takes the tools listed for it instead, and a new name adds a mode. A mode lists at most 16 tools, by the names an `AGENT.md` uses. `feeder_outside` may only read: it may list `fs.read`, `fs.search` and `memory.recall`, and nothing else, so an outside author's text never drives an edit, a shell or the project's logs.
+`feeder_team` holds the read-only and scratch shells because a team run's reviewer, verifier, analyst and bouncer use them.
 
-A worker with agent sessions checks this table when it starts, and does not start when a mode lists a tool that does not exist (`error_mode_tool_unknown`) or gives `feeder_outside` more than reading (`error_mode_outside_write`). A run whose mode is no longer in the table or among the built-in modes opens no session (`error_run_mode_unknown`).
+A mode this table names takes the tools listed for it instead. Only these six names are accepted, since EDGAR starts runs in no other mode. A mode lists at most 16 tools, by the names an `AGENT.md` uses. `feeder_outside` may only read: it may list `fs.read`, `fs.search` and `memory.recall`, and nothing else, so an outside author's text never drives an edit, a shell or the project's logs. Narrowing a mode narrows every agent in its runs: a team run's reviewer loses `shell.readonly` when `feeder_team` no longer lists it.
+
+A worker with agent sessions checks this table when it starts, and does not start when it names another mode (`error_mode_unknown`), lists a tool that does not exist (`error_mode_tool_unknown`) or gives `feeder_outside` more than reading (`error_mode_outside_write`).
 
 ## projects/<name>/edgar.toml
 

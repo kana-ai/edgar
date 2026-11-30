@@ -2,6 +2,11 @@ import type { ErrorCatalog } from '@edgar/core';
 
 /** Every failure the agents package returns, by code. */
 export const errors = {
+  error_mode_unknown: {
+    kind: 'invalid',
+    description: 'edgar.toml: [modes] names #{mode}, which is not a run mode.',
+    fix: 'Name only interactive, feeder_team, feeder_outside, reviewer, bouncer or investigate; EDGAR starts runs in these modes only.',
+  },
   error_mode_tool_unknown: {
     kind: 'invalid',
     description:

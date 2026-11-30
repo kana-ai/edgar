@@ -113,6 +113,7 @@ function rootToml(preset: Preset): string {
     ...(preset.skills === undefined || preset.skills.length === 0
       ? []
       : sectionOf('agents', { skills: preset.skills })),
+    ...(preset.modes === undefined ? [] : sectionOf('modes', preset.modes)),
     ...(preset.workflows === undefined
       ? knobDefaults
       : [...knobLines(preset.workflows).slice(1), '']),

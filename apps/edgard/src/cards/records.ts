@@ -1,3 +1,4 @@
+import { gatesFor } from '@edgar/agents';
 import {
   cardWorkflow,
   knobsOf,
@@ -265,7 +266,9 @@ function factsOf(project: Project, context: RecordsContext): Result<ProjectFacts
     analyze: project.file.project.analyze,
     neighbours: neighboursOf(project, context.projects),
     bugLabels: project.file.project.bug_labels,
-    approvals: [...new Set(project.file.approvals.add)],
+    approvals: [...gatesFor(project.file.approvals)].filter(
+      (gate) => gate === 'push_branch' || gate === 'open_pr',
+    ),
     stages: stagesOf(project),
     knobs: knobs.value,
     private: first.private,

@@ -515,7 +515,7 @@ describe('createAgentPort open', () => {
         definitionSha256: coder.definitionSha256,
       },
       access: 'read-write',
-      tools: ['fs.read', 'fs.edit', 'shell'],
+      tools: ['fs.edit', 'fs.read', 'shell'],
       slot: `/srv/slots/${runId}`,
       project: 'example',
       budget: { sessionCapMicroUsd: 2_500, runCapMicroUsd: null },
@@ -737,8 +737,17 @@ describe('createAgentPort open', () => {
   test("keeps a team run's write tools", async () => {
     const { sessions, trace } = portWith();
     await sessions.port.open(requestFor('coder'), signal);
-    expect(trace.specs[0]?.tools).toEqual(['fs.read', 'fs.edit', 'shell']);
+    expect(trace.specs[0]?.tools).toEqual(['fs.edit', 'fs.read', 'shell']);
     expect(trace.specs[0]?.access).not.toBe('read-only');
+  });
+
+  test('drops a tool the workspace took from the team mode, even when the agent names it', async () => {
+    const { sessions, trace } = portWith(() => ({
+      modeOf: () =>
+        Promise.resolve(ok({ mode: 'feeder_team', allowed: ['fs.edit', 'fs.read', 'fs.search'] })),
+    }));
+    await sessions.port.open(requestFor('coder'), signal);
+    expect(trace.specs[0]?.tools).toEqual(['fs.edit', 'fs.read']);
   });
 
   test('refuses a run whose mode cannot be read, and opens no guard or session', async () => {
@@ -948,10 +957,9 @@ describe('project logs', () => {
     });
   });
 
-  test('reads the logs in a mode the workspace added with logs.read, and none in a team mode it took logs.read from', async () => {
-    const added = await twoTurns('watcher', { mode: 'triage', allowed: ['fs.read', 'logs.read'] });
+  test('reads no logs in a team run whose mode the workspace took logs.read from', async () => {
     const narrowed = await twoTurns('watcher', { mode: 'feeder_team', allowed: ['fs.read'] });
-    expect([added.queries.length, narrowed.queries.length]).toEqual([1, 0]);
+    expect(narrowed.queries).toEqual([]);
   });
 
   test('reads no logs for an agent that does not name logs.read', async () => {
@@ -1225,7 +1233,7 @@ describe('the checkout of the commit a problem was seen on', () => {
     expect(trace.specs[0]).toMatchObject({
       slot: `/srv/slots/${runId}`,
       access: 'read-write',
-      tools: ['fs.read', 'fs.edit', 'shell'],
+      tools: ['fs.edit', 'fs.read', 'shell'],
     });
     expect(trace.git).toEqual([]);
   });

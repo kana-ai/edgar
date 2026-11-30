@@ -41,7 +41,7 @@ export interface PresetExtension {
   readonly source: 'built-in' | 'workspace';
 }
 
-/** What `edgar init` writes: a workspace name, its projects, its extensions and, when set, its access rules, workers, run limits, routing, the workspace scripts folder of its checks, the skills every agent loads and its workflow knobs. */
+/** What `edgar init` writes: a workspace name, its projects, its extensions and, when set, its access rules, workers, run limits, routing, the workspace scripts folder of its checks, the skills every agent loads, its workflow knobs and the tools of its run modes. */
 export interface Preset {
   readonly workspace: string;
   readonly access?: AccessSection;
@@ -51,6 +51,7 @@ export interface Preset {
   readonly checks?: NonNullable<WorkspaceFile['checks']>;
   readonly skills?: readonly string[];
   readonly workflows?: WorkspaceFile['workflows'];
+  readonly modes?: WorkspaceFile['modes'];
   readonly projects: readonly PresetProject[];
   readonly extensions: readonly PresetExtension[];
 }
