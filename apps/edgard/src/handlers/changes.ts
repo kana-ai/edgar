@@ -9,31 +9,11 @@ import type { Handler, HandlerContext } from '../http/pipeline';
 import { shown } from './folder';
 import { findRun } from './runs';
 
-const Finding = z.strictObject({
-  id: z.string().min(1).max(100),
-  path: z.string().min(1).max(500),
-  summary: z.string().min(1).max(1000),
-});
-
-/** What card.to-pr stores of its review rounds and its checkout in a step output; only these fields are checked, strictly, and the rest of the workflow state is dropped. */
+/** What the changes list and diff read of card.to-pr's step output: each round's changed paths and the run's checkout. Only these fields are checked, so a round that gains a field, such as the bouncer's risk, still reads; card.to-pr checks its whole state strictly when it writes it. */
 const RoundsOutput = z.object({
-  rounds: z.array(
-    z.strictObject({
-      round: z.int().min(1),
-      changedPaths: z.array(z.string()),
-      diffLines: z.int().min(0),
-      fingerprint: z.discriminatedUnion('kind', [
-        z.strictObject({ kind: z.literal('computed'), value: z.string() }),
-        z.strictObject({ kind: z.literal('failed') }),
-      ]),
-      upheld: z.array(Finding),
-      dropped: z.array(z.strictObject({ finding: Finding, reason: z.string() })),
-      reReviewed: z.boolean(),
-      unreviewed: z.string().nullable().optional(),
-    }),
-  ),
+  rounds: z.array(z.object({ changedPaths: z.array(z.string()) })),
   slot: z
-    .strictObject({ path: z.string().startsWith('/'), base: z.string().regex(/^[0-9a-f]{40}$/) })
+    .object({ path: z.string().startsWith('/'), base: z.string().regex(/^[0-9a-f]{40}$/) })
     .optional(),
 });
 

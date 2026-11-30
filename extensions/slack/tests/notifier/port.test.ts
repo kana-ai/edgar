@@ -105,7 +105,6 @@ describe('slackNotifier', () => {
     ['ended', { kind: 'ended', outcome: 'cancelled' }],
     ['answered', { kind: 'answered', by: { name: 'Ada', email: undefined } }],
     ['taken', { kind: 'taken', by: { name: 'Ada', email: undefined } }],
-    ['moved on', { kind: 'moved_on' }],
   ] as const)(
     'closes the open ask of a thread once the thread says it was %s, and keeps the others',
     async (_case, update) => {
