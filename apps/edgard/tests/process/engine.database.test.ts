@@ -388,7 +388,9 @@ describe('startDaemonEngine', () => {
     if (!started.ok) throw new Error('the engine did not start', { cause: started.error });
     const check = started.value.check();
     await started.value.stop();
-    const again = await startDaemonEngine(workspace, environment, release, context);
+    const killed = '592f0770dca1469f9bc25faa40fe5430';
+    const watched = { ...context, watchdogKilled: killed };
+    const again = await startDaemonEngine(workspace, environment, release, watched);
     if (!again.ok) throw new Error('the engine did not start again', { cause: again.error });
     await again.value.stop();
     clock = new Date('2099-01-02T10:20:00Z');
@@ -432,6 +434,12 @@ describe('startDaemonEngine', () => {
       )
       .orderBy('id')
       .execute();
+    const restarts = await current()
+      .database.selectFrom('outbox')
+      .select('dedupe_key')
+      .where('dedupe_key', 'like', 'health:watchdog:%')
+      .execute();
+    expect(restarts).toEqual([{ dedupe_key: `health:watchdog:${killed}` }]);
     expect(health).toEqual([
       {
         subscriber: 'notifier',
