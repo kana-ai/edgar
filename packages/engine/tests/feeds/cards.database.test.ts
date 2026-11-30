@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import {
   feedPosition,
+  memberId,
   microUsd,
   ok,
   runId,
@@ -296,5 +297,40 @@ describe('requestCard and serveCards', () => {
     ]);
     expect(codes).toEqual(['error_card_not_found', 'error_card_closed', 'error_card_unsupported']);
     expect((await stateOf(id)).runs).toEqual([]);
+  });
+
+  test("start a card run an Admin asked for on that Admin's behalf, not the card author's", async () => {
+    const id = await project();
+    await database()
+      .insertInto('members')
+      .values([
+        { identity: 'admin-identity', email: 'admin@example.com', display_name: 'Admin' },
+        { identity: 'team-identity', email: 'team@example.com', display_name: 'Team' },
+      ])
+      .onConflict((conflict) => conflict.doNothing())
+      .execute();
+    const admin = await database()
+      .selectFrom('members')
+      .select('id')
+      .where('email', '=', 'admin@example.com')
+      .executeTakeFirstOrThrow();
+    const requested = card('c-4', { requestedBy: { name: 'Team', email: 'team@example.com' } });
+    const asked = await transaction(database(), (open) =>
+      requestCard(open, {
+        projectId: id,
+        project: 'acme',
+        mount: undefined,
+        reference: 'c-4',
+        member: memberId.parse(admin.id),
+      }),
+    );
+    await serveCards(database(), options(feeder([requested]).source));
+    const runs = await database()
+      .selectFrom('runs')
+      .select('requested_by')
+      .where('project_id', '=', id)
+      .execute();
+    expect(asked.ok).toBe(true);
+    expect(runs).toEqual([{ requested_by: admin.id }]);
   });
 });

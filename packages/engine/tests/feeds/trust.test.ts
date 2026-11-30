@@ -7,7 +7,13 @@ import {
   upstreamId,
   type FeedItem,
 } from '@edgar/core';
-import { commentIntake, intake, trustOf, type TrustRules } from '../../src/feeds/trust';
+import {
+  commentIntake,
+  intake,
+  requesterEmails,
+  trustOf,
+  type TrustRules,
+} from '../../src/feeds/trust';
 
 const rules: TrustRules = {
   project: 'web',
@@ -190,5 +196,58 @@ describe('commentIntake', () => {
       commentIntake(comment({ id: '583231', email: undefined }), rules),
       commentIntake(comment({ id: 'u-3', email: 'watcher@example.com' }), rules),
     ]).toEqual(['dropped', 'dropped', 'dropped', 'team', 'outside']);
+  });
+});
+
+describe('requesterEmails', () => {
+  test('names a GitHub requester by the grant that holds their GitHub id, never by the address GitHub shows', () => {
+    const asked = (id: string): FeedItem => ({
+      ...item({ id, email: undefined }),
+      requestedBy: { name: 'Someone', email: 'lead@example.com' },
+    });
+    expect([
+      requesterEmails(asked('583231'), rules),
+      requesterEmails(asked('777'), rules),
+      requesterEmails(asked('424242'), rules),
+    ]).toEqual([['coder@example.com'], [], []]);
+  });
+
+  test('names a requester by their verified address only when they wrote the card, and nobody without a request', () => {
+    const cards: TrustRules = { ...rules, kind: 'linear' };
+    const lead = item({ id: 'u-1', email: 'Lead@example.com' });
+    expect([
+      requesterEmails({ ...lead, requestedBy: { name: 'Lead', email: 'lead@example.com' } }, cards),
+      requesterEmails({ ...lead, requestedBy: { name: 'Ada', email: 'coder@example.com' } }, cards),
+      requesterEmails(lead, cards),
+      requesterEmails(
+        {
+          ...item({ id: 'u-5', email: 'gone@example.com' }),
+          requestedBy: { name: 'Gone', email: 'gone@example.com' },
+        },
+        cards,
+      ),
+    ]).toEqual([['lead@example.com'], [], [], []]);
+  });
+
+  test('names nobody when the author is not on the team: a viewer, or a person whose granted emails mix operator and viewer', () => {
+    const cards: TrustRules = { ...rules, kind: 'linear' };
+    const viewer = {
+      ...item({ id: 'u-3', email: 'watcher@example.com' }),
+      requestedBy: { name: 'Watcher', email: 'watcher@example.com' },
+    };
+    const mixed = {
+      ...item({ id: '583231', email: 'watcher@example.com' }),
+      requestedBy: { name: 'Ada', email: 'coder@example.com' },
+    };
+    expect([requesterEmails(viewer, cards), requesterEmails(mixed, rules)]).toEqual([[], []]);
+  });
+
+  test('names nobody when neither the requester nor the author shows an address', () => {
+    const cards: TrustRules = { ...rules, kind: 'linear' };
+    const blank = {
+      ...item({ id: 'u-1', email: undefined }),
+      requestedBy: { name: 'Lead', email: undefined },
+    };
+    expect(requesterEmails(blank, cards)).toEqual([]);
   });
 });

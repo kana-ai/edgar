@@ -50,7 +50,7 @@ export function machineWritten(item: Pick<FeedItem, 'author'>): boolean {
 }
 
 /**
- * The emails an author is known by: the verified email, and on a GitHub feed the email whose grant holds the author's numeric id; never a display name.
+ * The emails an author is known by: on a GitHub feed the email whose grant holds the author's numeric id, then the verified email; never a display name.
  * @param author The author.
  * @param rules The grants and the feeder's extension.
  * @returns The distinct emails, lowercased.
@@ -62,7 +62,7 @@ function emailsOf(author: Author, rules: TrustRules): readonly string[] {
     github === undefined
       ? undefined
       : rules.grants.find((grant) => grant.github_id === github)?.email;
-  const emails = [author.email?.toLowerCase(), linked];
+  const emails = [linked, author.email?.toLowerCase()];
   return [...new Set(emails.filter((email) => email !== undefined))];
 }
 
@@ -79,6 +79,25 @@ function roleOf(email: string, rules: TrustRules): string | undefined {
     own.find((grant) => grant.project === rules.project) ??
     own.find((grant) => grant.project === undefined);
   return held?.role ?? 'none';
+}
+
+/**
+ * The granted emails of the person whose request an item is, in grant order (GitHub id, then verified email), so their run can use their own keys: only when the item names a requester who is its author, on GitHub always (its feeder names only the author) and elsewhere when the requester's address is the author's verified one; an address the item merely shows, a requester who did not write the card, and an author who is not on the team (a viewer, or a person with one granted email that only views) count for nobody.
+ * @param item The item.
+ * @param rules The grants, the project and the feeder's extension.
+ * @returns The emails, best first; empty when the requester is nobody the workspace granted.
+ */
+export function requesterEmails(
+  item: Pick<FeedItem, 'author' | 'requestedBy'>,
+  rules: TrustRules,
+): readonly string[] {
+  const asked = item.requestedBy;
+  if (asked === undefined) return [];
+  const wrote =
+    rules.kind === 'github' ||
+    (asked.email !== undefined && asked.email.toLowerCase() === item.author.email?.toLowerCase());
+  if (!wrote || authorTrust(item.author, rules) !== 'team') return [];
+  return emailsOf(item.author, rules).filter((email) => roleOf(email, rules) !== undefined);
 }
 
 /**

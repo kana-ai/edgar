@@ -1,5 +1,6 @@
 import {
   err,
+  memberId,
   ok,
   problem,
   projectId,
@@ -105,6 +106,7 @@ const claimedRequest = z.strictObject({
   settings: feedSettings,
   status: z.enum(['active', 'paused']),
   slug: z.string(),
+  requested_by: memberId.nullable(),
 });
 
 type ClaimedRequest = z.output<typeof claimedRequest>;
@@ -263,7 +265,7 @@ async function claimRequest(
       FOR UPDATE OF q SKIP LOCKED
     ) next
     WHERE r.id = next.id AND f.id = r.feed_id AND p.id = f.project_id
-    RETURNING r.id, r.reference, r.feed_id, f.project_id, f.extension, f.name, f.settings, f.status, p.slug`.execute(
+    RETURNING r.id, r.reference, r.feed_id, f.project_id, f.extension, f.name, f.settings, f.status, p.slug, r.requested_by`.execute(
     open,
   );
   return claimed.rows[0];
@@ -329,7 +331,7 @@ async function fetchCard(
 }
 
 /**
- * Serves one claimed card request: a paused feed, a feeder that cannot read one card, a card it cannot find and a failed read settle it with why; a found card starts its run the way a poll does.
+ * Serves one claimed card request: a paused feed, a feeder that cannot read one card, a card it cannot find and a failed read settle it with why; a found card starts its run the way a poll does, on behalf of the member who asked.
  * shortcut: a read that fails for a moment, such as a rate limit, settles the request with that failure, and the person asks again; retry temporary failures here if asks often meet them.
  * @param database The typed database.
  * @param request The claimed request and its feed.
@@ -365,7 +367,7 @@ async function serveRequest(
       ? fetched
       : card === undefined
         ? err(missing)
-        : await startCard(open, feed, card, options);
+        : await startCard(open, feed, card, options, request.requested_by);
     await settle(open, request.id, outcome);
     return ok(!outcome.ok ? 'failed' : outcome.value.started ? 'started' : 'found');
   });
