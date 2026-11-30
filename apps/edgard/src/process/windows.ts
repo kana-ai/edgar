@@ -1,4 +1,4 @@
-import type { OpenIncident, WindowFinding, WindowPorts } from '@edgar/agents';
+import type { OpenIncident, WindowFinding, WindowPorts } from '@edgar/extension-workflows';
 import { repositoryPrivate, type Project } from '@edgar/configuration';
 import {
   err,

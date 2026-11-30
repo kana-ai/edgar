@@ -41,7 +41,8 @@ This skill routes. It holds no procedure of its own beyond finding the right pla
 | `packages/configuration`  | loading `edgar.toml`, `edgar.config.ts` and the environment                                           | `src/workspace/load.ts`, `src/schema/files.ts`                |
 | `packages/database`       | migrations, the pool, transactions, failure mapping, test harness                                     | `migrations/`, `src/transaction/execute.ts`, `src/harness/`   |
 | `packages/engine`         | runs, steps, leases, the scheduler, owed writes, the outbox, feeds, retention                         | `src/machine/`, `src/steps/`, `src/delivery/`                 |
-| `packages/agents`         | agent definitions, skills, run modes, the `card.to-pr` flow, the orchestrator                         | `src/flows/workflow.ts`, `src/policy/modes.ts`                |
+| `packages/agents`         | agent definitions, skills, run modes, the orchestrator                                                | `src/definitions/registry.ts`, `src/policy/modes.ts`          |
+| `extensions/workflows`    | the `card.to-pr`, `card.revise`, `card.answer` and `window.investigate` workflows                     | `src/card/workflow.ts`                                        |
 | `packages/runtime`        | sessions: sandbox, launcher, guard, model proxy, transcripts, push scan                               | `src/sandbox/`, `src/proxy/`, `src/admission/`, `host/`       |
 | `packages/doctor`         | the checks behind `edgar doctor` and `/health`                                                        | `src/checks/`                                                 |
 | `packages/extensions`     | the registry of built-in extensions                                                                   | `src/registry/builtin.ts`                                     |

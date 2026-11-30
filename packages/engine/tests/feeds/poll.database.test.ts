@@ -1436,3 +1436,159 @@ describe('pollFeed on a newer record of a finding a person closed upstream', () 
     expect([...(await closesOf(partly)), ...(await closesOf(unclosable))]).toEqual([]);
   });
 });
+
+/**
+ * Ends every unfinished run of a project, as a run ends.
+ * @param project The project.
+ * @param status How they end.
+ * @returns Once they ended.
+ */
+async function finish(
+  project: ProjectId,
+  status: 'succeeded' | 'failed' | 'cancelled',
+): Promise<void> {
+  await database()
+    .updateTable('runs')
+    .set({
+      status,
+      finished_at: sql<Date>`now()`,
+      ...(status === 'failed' ? { failure: jsonb({ code: 'error_test_failed' }) } : {}),
+    })
+    .where('project_id', '=', project)
+    .where('status', '=', 'pending')
+    .execute();
+}
+
+/**
+ * Polls a project's feed once, due now, with one page.
+ * @param project The project.
+ * @param items The page's items.
+ * @returns How many runs the tick started.
+ */
+async function pollOnce(project: ProjectId, items: readonly FeedItem[]): Promise<number> {
+  await due(project);
+  const tally = await pollFeed(
+    database(),
+    options(feeder([ok(page(items, crypto.randomUUID()))]).feeder),
+  );
+  return tally.ok ? (tally.value?.started ?? -1) : -1;
+}
+
+/**
+ * Reads a project's runs, oldest first, and the run each stored version of its cards went to.
+ * @param project The project.
+ * @returns The trigger key, status and input of each run, and each version's run by trigger key.
+ */
+async function familyOf(project: ProjectId) {
+  const stored = await storedFor(project);
+  const runs = await database()
+    .selectFrom('runs')
+    .select(['id', 'trigger_key', 'status', 'input'])
+    .where('project_id', '=', project)
+    .orderBy('created_at')
+    .execute();
+  const keyOf = new Map(runs.map((run) => [run.id, run.trigger_key]));
+  return {
+    runs: runs.map((run) => [run.trigger_key, run.status]),
+    inputs: runs.map((run) => run.input),
+    versions: stored.items.map((item) => [
+      item.upstream_version,
+      keyOf.get(item.run_id ?? '') ?? null,
+    ]),
+  };
+}
+
+const day = (n: number) => `2099-01-0${n}T00:00:00.000Z`;
+
+describe('pollFeed on a card whose run finished', () => {
+  test('starts the next run of a card reopened after its run ended, numbered after the first', async () => {
+    const project = await oneFeed();
+    await pollOnce(project, [card('c-1')]);
+    await finish(project, 'succeeded');
+    await pollOnce(project, [card('c-1', { state: 'closed', version: day(2) })]);
+    expect(await pollOnce(project, [card('c-1', { version: day(3) })])).toBe(1);
+    const family = await familyOf(project);
+    expect(family.runs).toEqual([
+      ['cards:c-1', 'succeeded'],
+      ['cards:c-1:recurrence:1', 'pending'],
+    ]);
+    expect(family.versions).toEqual([
+      [day(1), 'cards:c-1'],
+      [day(2), null],
+      [day(3), 'cards:c-1:recurrence:1'],
+    ]);
+    expect(family.inputs[1]).not.toHaveProperty('recurrenceOf');
+  });
+
+  test('starts the next run of a card whose text was edited after its run failed', async () => {
+    const project = await oneFeed();
+    await pollOnce(project, [card('c-1')]);
+    await finish(project, 'failed');
+    const edited = card('c-1', { version: day(2), body: untrusted('Please fix the footer too.') });
+    expect(await pollOnce(project, [edited])).toBe(1);
+    expect((await familyOf(project)).runs).toEqual([
+      ['cards:c-1', 'failed'],
+      ['cards:c-1:recurrence:1', 'pending'],
+    ]);
+  });
+
+  test('starts the next run of a card handed to a person and back to Edgar after its run was cancelled', async () => {
+    const project = await oneFeed();
+    await pollOnce(project, [card('c-1', { assignedToEdgar: true })]);
+    await finish(project, 'cancelled');
+    expect(await pollOnce(project, [card('c-1', { version: day(2) })])).toBe(0);
+    expect(await pollOnce(project, [card('c-1', { assignedToEdgar: true, version: day(3) })])).toBe(
+      1,
+    );
+    expect((await familyOf(project)).versions).toEqual([
+      [day(1), 'cards:c-1'],
+      [day(2), 'cards:c-1'],
+      [day(3), 'cards:c-1:recurrence:1'],
+    ]);
+  });
+
+  test('starts nothing for a new version that changes neither text, state nor assignee, such as a label Edgar set, and links it to the finished run', async () => {
+    const project = await oneFeed();
+    await pollOnce(project, [card('c-1')]);
+    await finish(project, 'succeeded');
+    expect(await pollOnce(project, [card('c-1', { version: day(2), labels: ['done'] })])).toBe(0);
+    const family = await familyOf(project);
+    expect(family.runs).toEqual([['cards:c-1', 'succeeded']]);
+    expect(family.versions).toEqual([
+      [day(1), 'cards:c-1'],
+      [day(2), 'cards:c-1'],
+    ]);
+  });
+
+  test('starts nothing for a repeated poll while the next run is live, and links each new version to it', async () => {
+    const project = await oneFeed();
+    await pollOnce(project, [card('c-1')]);
+    await finish(project, 'succeeded');
+    const edited = card('c-1', { version: day(2), body: untrusted('Please fix the footer too.') });
+    await pollOnce(project, [edited]);
+    const later = { ...edited, version: day(3), title: untrusted('Fix the footer') };
+    expect(await pollOnce(project, [edited, later])).toBe(0);
+    const family = await familyOf(project);
+    expect(family.runs).toEqual([
+      ['cards:c-1', 'succeeded'],
+      ['cards:c-1:recurrence:1', 'pending'],
+    ]);
+    expect(family.versions).toEqual([
+      [day(1), 'cards:c-1'],
+      [day(2), 'cards:c-1:recurrence:1'],
+      [day(3), 'cards:c-1:recurrence:1'],
+    ]);
+  });
+
+  test('cancels the next run of a card closed upstream again', async () => {
+    const project = await oneFeed();
+    await pollOnce(project, [card('c-1')]);
+    await finish(project, 'succeeded');
+    await pollOnce(project, [card('c-1', { version: day(2), title: untrusted('Fix the footer') })]);
+    await pollOnce(project, [card('c-1', { state: 'closed', version: day(3) })]);
+    expect((await familyOf(project)).runs).toEqual([
+      ['cards:c-1', 'succeeded'],
+      ['cards:c-1:recurrence:1', 'cancelled'],
+    ]);
+  });
+});

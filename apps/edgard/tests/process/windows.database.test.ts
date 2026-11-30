@@ -1,4 +1,4 @@
-import { windowInvestigate, type WindowFinding } from '@edgar/agents';
+import { windowInvestigate, type WindowFinding } from '@edgar/extension-workflows';
 import { ProjectFile, type Project } from '@edgar/configuration';
 import {
   incidentMarker,

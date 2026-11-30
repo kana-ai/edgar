@@ -1,4 +1,4 @@
-import type { ThreadChannel, ThreadReply } from '@edgar/agents';
+import type { ThreadChannel, ThreadReply } from '@edgar/extension-workflows';
 import {
   askedLine,
   err,

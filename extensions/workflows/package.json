@@ -1,0 +1,33 @@
+{
+  "name": "@edgar/extension-workflows",
+  "private": true,
+  "homepage": "https://github.com/kana-ai/edgar/tree/main/extensions/workflows#readme",
+  "bugs": "https://github.com/kana-ai/edgar/issues",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kana-ai/edgar.git",
+    "directory": "extensions/workflows"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check": "tsrs --noEmit -p tsconfig.json",
+    "test": "bun test --randomize",
+    "test:database": "bun test --randomize --timeout=30000 --path-ignore-patterns='**/node_modules/**' .database.test"
+  },
+  "dependencies": {
+    "@edgar/agents": "workspace:*",
+    "@edgar/core": "workspace:*",
+    "@edgar/engine": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@edgar/database": "workspace:*",
+    "@edgar/typescript-config": "workspace:*",
+    "@types/bun": "catalog:",
+    "kysely": "catalog:"
+  }
+}

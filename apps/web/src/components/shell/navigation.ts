@@ -18,6 +18,8 @@ export function useScreenNav(): ScreenNav {
     projects,
     collapsed,
     onCollapse,
+    projectsOpen,
+    onProjects,
     onSearch,
     theme,
     onTheme,
@@ -38,6 +40,8 @@ export function useScreenNav(): ScreenNav {
       accountDetail,
       running,
       projects,
+      projectsOpen,
+      onProjects,
       onSignOut:
         signOut === undefined
           ? undefined
@@ -53,6 +57,8 @@ export function useScreenNav(): ScreenNav {
       projects,
       collapsed,
       onCollapse,
+      projectsOpen,
+      onProjects,
       onSearch,
       theme,
       onTheme,

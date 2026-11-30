@@ -1,4 +1,5 @@
-import { expect, within } from 'storybook/test';
+import { useState } from 'react';
+import { expect, userEvent, within } from 'storybook/test';
 import { Catalog, type Meta, type StoryObj } from '#storybook/index';
 import {
   Analytics01Icon,
@@ -8,7 +9,7 @@ import {
   Rocket01Icon,
   Settings01Icon,
 } from '#ui/icon/index';
-import { type NavGroup, NavGroupList } from './nav-group';
+import { type NavGroup, NavGroupList, type NavItem } from './nav-group';
 
 const MAIN: NavGroup = {
   label: 'Main',
@@ -45,6 +46,42 @@ const EXTENSION: NavGroup = {
       count: { value: 2, meaning: 'previews building' },
     },
   ],
+};
+
+const PROJECTS: readonly NavItem[] = [
+  {
+    id: 'web-app',
+    label: 'web-app',
+    href: '#web-app',
+    dot: 'run',
+    count: { value: 2, meaning: 'running' },
+  },
+  { id: 'api', label: 'api', href: '#api', dot: 'ok' },
+  { id: 'docs', label: 'docs', href: '#docs', dot: 'wait' },
+];
+
+/**
+ * The Projects group with its heading folding the projects, starting open or shut.
+ * @param props Whether it starts open.
+ * @param props.open Whether the projects show at first.
+ * @returns The group.
+ */
+const FoldingProjects = ({ open }: { open: boolean }) => {
+  const [shown, setShown] = useState(open);
+  return (
+    <NavGroupList
+      group={{
+        label: 'Projects',
+        items: PROJECTS,
+        fold: {
+          open: shown,
+          onToggle: () => {
+            setShown(!shown);
+          },
+        },
+      }}
+    />
+  );
 };
 
 const meta = {
@@ -86,6 +123,52 @@ export const WorkspaceWithHeading: Story = {
 
 export const ExtensionGroup: Story = {
   args: { group: EXTENSION, current: undefined },
+};
+
+/** The Projects group open, as it starts for everyone. */
+export const ProjectsOpen: Story = {
+  render: () => <FoldingProjects open />,
+};
+
+/** The Projects heading shows or hides the projects, by click or by Enter; the chevron turns with it. */
+export const ProjectsToggle: Story = {
+  render: () => <FoldingProjects open />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const heading = canvas.getByRole('button', { name: 'Projects' });
+    await expect(heading).toHaveAttribute('aria-expanded', 'true');
+    await expect(canvas.getByRole('link', { name: /^web-app/ })).toBeVisible();
+    await userEvent.click(heading);
+    await expect(heading).toHaveAttribute('aria-expanded', 'false');
+    await expect(canvas.queryByRole('link', { name: /^web-app/ })).toBeNull();
+    await userEvent.keyboard('{Enter}');
+    await expect(canvas.getByRole('link', { name: 'api' })).toBeVisible();
+  },
+};
+
+/** The Projects group as a person left it shut. */
+export const ProjectsShut: Story = {
+  render: () => <FoldingProjects open={false} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('button', { name: 'Projects' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    await expect(canvas.queryByRole('link', { name: 'api' })).toBeNull();
+  },
+};
+
+/** The Projects group open, in dark. */
+export const ProjectsOpenDark: Story = {
+  render: () => <FoldingProjects open />,
+  globals: { colorScheme: 'dark' },
+};
+
+/** The Projects group shut, in dark. */
+export const ProjectsShutDark: Story = {
+  render: () => <FoldingProjects open={false} />,
+  globals: { colorScheme: 'dark' },
 };
 
 export const AllGroups: Story = {

@@ -68,6 +68,12 @@ export const errors = {
       'Slack knows nobody to ask the question again in its thread, so nothing was posted.',
     fix: 'Nothing to post: put the question to the channel as a new question instead.',
   },
+  error_slack_ask_unrecorded: {
+    kind: 'unavailable',
+    description:
+      'Slack has the post in #{thread}, but Edgar could not record what it changes about the open ask there.',
+    fix: 'Nothing to do: Edgar tries again, finds the post instead of posting again, and records the ask then.',
+  },
   error_slack_reminders_unchecked: {
     kind: 'internal',
     description:

@@ -1,5 +1,5 @@
 import type { Scope } from '@edgar/access';
-import type { ThreadChannel } from '@edgar/agents';
+import type { ThreadChannel } from '@edgar/extension-workflows';
 import { ProjectName } from '@edgar/configuration';
 import type { OutputOf } from '@edgar/contracts';
 import {
@@ -31,7 +31,7 @@ import type { Handler, ParsedOf } from '../http/pipeline';
 import { decodeCursor, encodeCursor, type Position } from './cursor';
 import { runFacts, threadHistory, workspaceFacts } from './facts';
 import { liveProjects, visibleProjects, type Visible } from './projects';
-import { cents, chatTriggerPrefix, failureText, findRun } from './runs';
+import { cents, chatTriggerPrefix, failureText, findRun, originKey, startOf } from './runs';
 
 /**
  * The answer workflow's name, as the comment intake starts it.
@@ -48,7 +48,7 @@ export interface ChatDependencies {
 
 /**
  * The card.answer workflow a chat message's run is pinned to, so a worker that runs card.answer claims it.
- * shortcut: the fingerprint is copied from card.answer's step shape, since @edgar/agents does not export the workflow and the API process holds none; read it from cardAnswer once the agents entry exports it (packages/agents/tests/flows/answer.test.ts guards the copy).
+ * shortcut: the fingerprint is copied from card.answer's step shape, since the API process holds no workflow; read it from cardAnswer of @edgar/extension-workflows once the API process may load it (extensions/workflows/tests/conversation/answer.test.ts guards the copy).
  */
 export const answerPin = {
   name: answerWorkflow,
@@ -184,7 +184,7 @@ async function threadRows(
       .leftJoin('runs', 'runs.id', 'thread.run_id')
       .select(['thread.id', 'thread.updated_at', 'runs.id as run_id', 'runs.ticket'])
       .select(sql<string | null>`runs.input #>> '{item,key}'`.as('ticket_key'))
-      .select(['runs.title', 'runs.status', 'runs.project_id'])
+      .select(['runs.title', 'runs.status', 'runs.project_id', 'runs.trigger_key', originKey])
       .select((builder) =>
         builder
           .selectFrom('chat_messages as message')
@@ -222,11 +222,13 @@ async function threadRows(
   );
 }
 
-/** The run columns a thread row carries, null for the workspace thread; `ticket_key` is the card's short key the run kept, when it kept one. */
+/** The run columns a thread row carries, null for the workspace thread; `ticket_key` is the card's short key the run kept, when it kept one, and `origin_key` the trigger key of its ticket's first run when it is a retry. */
 interface RunColumns {
   readonly run_id: string | null;
   readonly ticket: string | null;
   readonly ticket_key: string | null;
+  readonly trigger_key: string | null;
+  readonly origin_key: string | null;
   readonly title: string | null;
   readonly status: NonNullable<ChatRun>['state'] | null;
   readonly project_id: string | null;
@@ -245,6 +247,7 @@ function runOf(row: RunColumns, visible: Visible): ChatRun {
     runId: row.run_id,
     ticket: (row.ticket ?? '').slice(0, 40),
     ...(row.ticket_key === null ? {} : { ticketKey: row.ticket_key.slice(0, 40) }),
+    ...startOf(row.trigger_key ?? '', row.origin_key),
     title: (row.title ?? '').slice(0, 200),
     state: row.status,
     project,
@@ -273,6 +276,7 @@ async function ownThread(
       .selectFrom('chat_threads as thread')
       .leftJoin('runs', 'runs.id', 'thread.run_id')
       .select(['runs.id as run_id', 'runs.ticket', 'runs.title', 'runs.status', 'runs.project_id'])
+      .select(['runs.trigger_key', originKey])
       .select(sql<string | null>`runs.input #>> '{item,key}'`.as('ticket_key'))
       .where('thread.id', '=', threadId)
       .where('thread.member_id', '=', member)
