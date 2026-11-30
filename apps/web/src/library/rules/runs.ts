@@ -1,5 +1,10 @@
-import type { InputOf, OutputOf, RunListItem } from '@edgar/contracts';
-import { formatCents, type RunListItem as ListRow } from '@edgar/ui/data-display';
+import type { InputOf, OutputOf, RunListItem, RunOutcome, RunState } from '@edgar/contracts';
+import {
+  formatCents,
+  formatDuration,
+  type RunListItem as ListRow,
+  type ShownState,
+} from '@edgar/ui/data-display';
 import type {
   ActiveFilters,
   FilterChoice,
@@ -150,45 +155,168 @@ export function tabOf(value: string | undefined): RunsTab {
 }
 
 /**
- * Maps one run list row to a Home row.
- * @param item The row as edgard sends it.
- * @returns The Home row, with a chip when the run needs a person.
+ * Writes a span of time for a Home row.
+ * @param seconds The span.
+ * @returns "under a minute", "12 min", or "1h 05m" past an hour.
  */
-export function listItemOf(item: RunListItem): ListRow {
+function spanOf(seconds: number): string {
+  if (seconds < 60) return 'under a minute';
+  return seconds < 3600 ? `${Math.floor(seconds / 60)} min` : formatDuration(seconds);
+}
+
+/**
+ * Counts the seconds from a moment to now.
+ * @param instant An ISO time.
+ * @param now The moment the page is drawn.
+ * @returns The seconds, never below zero.
+ */
+function sinceOf(instant: string, now: Date): number {
+  return Math.max(0, (now.getTime() - new Date(instant).getTime()) / 1000);
+}
+
+/**
+ * Reads a pull request's number from its address.
+ * @param url The pull request's page.
+ * @returns "PR #482", or undefined without one.
+ */
+function pullOf(url: string | undefined): string | undefined {
+  const number = url === undefined ? undefined : /\/pull\/(\d+)/.exec(url)?.[1];
+  return number === undefined ? undefined : `PR #${number}`;
+}
+
+/**
+ * Joins the parts of a muted note that are present.
+ * @param parts The parts, some missing.
+ * @returns "PR #482 · revision 2", or undefined when none is present.
+ */
+function noteFrom(parts: readonly (string | undefined)[]): string | undefined {
+  const present = parts.filter((part) => part !== undefined && part !== '');
+  return present.length === 0 ? undefined : present.join(' · ');
+}
+
+/**
+ * Capitalizes a step name or a reason for a row.
+ * @param text The words.
+ * @returns The words with a capital first letter.
+ */
+function capitalOf(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** What a Home row says after its title: the run's step, its note, its bar, its button and its end. */
+type RowWords = Omit<ListRow, 'key' | 'state' | 'ticket' | 'ticketHref' | 'title'>;
+
+/**
+ * Says what a run waits on a person for: a question, a pull request to review, or an approval or a look.
+ * @param item The run.
+ * @param now The moment the page is drawn.
+ * @returns The row's words, with the button that opens the run for it.
+ */
+function waitingOf(item: RunListItem, now: Date): RowWords {
+  const waited = spanOf(sinceOf(item.waitingSince ?? item.createdAt, now));
+  if (item.needs === 'question') {
+    return { what: 'Answer a question', sub: `asked ${waited} ago`, action: 'Answer', end: '' };
+  }
+  if (item.outcome === 'review') {
+    const sub = noteFrom([pullOf(item.pullUrl), waited]);
+    return { what: 'Review the pull request', sub, action: 'Open', end: '' };
+  }
+  const what = item.needs === 'approval' ? 'Approve' : capitalOf(item.detail || 'Take a look');
+  const behalf = item.onBehalf === undefined ? undefined : `for ${item.onBehalf}`;
+  return { what, sub: noteFrom([behalf, `waiting ${waited}`]), action: 'Open', end: '' };
+}
+
+/**
+ * Says what a finished run came to, where it stopped, and when it finished.
+ * @param item The run.
+ * @param zone The zone clocks are shown in.
+ * @returns The row's words, its outcome as a chip.
+ */
+function finishedOf(item: RunListItem, zone: string): RowWords {
+  const status = statusOf(item);
+  const stopped = item.stoppedAt === undefined ? undefined : capitalOf(item.stoppedAt);
+  const what =
+    stopped !== undefined && (status.state === 'failed' || status.state === 'declined')
+      ? `${status.state === 'failed' ? 'Failed' : 'Declined'} at ${stopped}`
+      : status.label;
+  const pull = pullOf(item.pullUrl);
+  const sub = pull === undefined ? item.detail : noteFrom([pull, ticketOf(item).meta]);
+  const end = clockOf(item.finishedAt ?? item.createdAt, zone);
+  return { what, whatState: status.state, sub: sub === '' ? undefined : sub, end };
+}
+
+/**
+ * Says what a run in flight does: its step and stage with a bar, or that it waits for a worker.
+ * @param item The run.
+ * @param now The moment the page is drawn.
+ * @returns The row's words; the end is how long it has run and what it cost, or how long it has queued.
+ */
+function flightOf(item: RunListItem, now: Date): RowWords {
+  if (item.state === 'pending') {
+    return { what: 'Waits for a worker', end: spanOf(sinceOf(item.createdAt, now)) };
+  }
+  const { current, total } = item.stage;
+  const step = capitalOf(item.detail || 'Starting');
   return {
-    key: item.runId,
-    state: item.state,
-    ticket: ticketOf(item).label,
-    ticketHref: ticketOf(item).href,
-    title: item.title,
-    detail: item.detail,
-    chip:
-      item.needs === null
-        ? undefined
-        : { state: 'waiting', label: item.needs === 'question' ? 'Question' : 'Approval' },
-    who: item.who,
-    stage: item.stage,
-    costCents: item.costCents,
-    elapsedSeconds: item.elapsedSeconds,
+    what: total === 0 ? step : `${step} · stage ${current} of ${total}`,
+    progress: total === 0 ? undefined : current / total,
+    end: `${spanOf(item.elapsedSeconds)} · ${formatCents(item.costCents)}`,
   };
 }
 
 /**
- * Maps the first page of each group to Home, the runs that finished today included; the queue counts every queued run, and a group with a next page links to all of them.
+ * Maps one run list row to a Home row: what the run waits for, does or came to.
+ * @param item The row as edgard sends it.
+ * @param now The moment the page is drawn.
+ * @param zone The zone clocks are shown in.
+ * @returns The Home row.
+ */
+export function listItemOf(item: RunListItem, now: Date, zone: string): ListRow {
+  const ticket = ticketOf(item);
+  const words =
+    item.state === 'waiting' || item.state === 'parked'
+      ? waitingOf(item, now)
+      : item.state === 'pending' || item.state === 'claimed' || item.state === 'running'
+        ? flightOf(item, now)
+        : finishedOf(item, zone);
+  return {
+    key: item.runId,
+    state: item.state,
+    ticket: ticket.label,
+    ticketHref: ticket.href,
+    title: item.title,
+    ...words,
+  };
+}
+
+/** The moment Home is drawn and the zone its clocks are shown in. */
+export type HomeClock = { readonly now: Date; readonly zone: string };
+
+/**
+ * Maps the first page of each group to Home, the runs that finished today included; each group counts every run it holds, and a group with a next page links to all of them.
  * @param groups The first page of each group.
  * @param spent What the Finished group says today cost, empty for none.
- * @returns Home's groups, and which of them hold more runs than they show.
+ * @param clock The moment Home is drawn and its zone.
+ * @returns Home's groups, how many runs each holds, and which hold more than they show.
  */
-export function homeOf(groups: HomeGroups, spent: string): HomeData {
+export function homeOf(groups: HomeGroups, spent: string, clock: HomeClock): HomeData {
   const { waiting, running, queued, finished } = groups;
+  const rows = (page: OutputOf<'runsList'>) =>
+    page.runs.map((item) => listItemOf(item, clock.now, clock.zone));
   return {
-    waiting: waiting.runs.map(listItemOf),
-    running: running.runs.map(listItemOf),
+    waiting: rows(waiting),
+    running: rows(running),
     queued: {
-      items: queued.runs.map(listItemOf),
+      items: rows(queued),
       note: queued.total === 0 ? '' : `${queued.total} queued`,
     },
-    finished: { items: finished.runs.map(listItemOf), cost: spent },
+    finished: { items: rows(finished), cost: spent },
+    counts: {
+      waiting: waiting.total,
+      running: running.total,
+      queued: queued.total,
+      finished: finished.total,
+    },
     more: {
       waiting: waiting.nextCursor !== null,
       running: running.nextCursor !== null,
@@ -244,6 +372,30 @@ export function starterOf(who: string): string {
   return source === undefined ? who : sourceOf(source);
 }
 
+/** The chip each run outcome shows: its words, and the state that colors it. */
+const outcomeLooks = {
+  review: { state: 'waiting', label: 'Ready for review' },
+  merged: { state: 'succeeded', label: 'Merged' },
+  closed: { state: 'cancelled', label: 'Closed unmerged' },
+  declined: { state: 'declined', label: 'Declined' },
+  replaced: { state: 'cancelled', label: 'Replaced' },
+} as const satisfies Record<RunOutcome, { state: ShownState; label: string }>;
+
+/** How a run's chip shows it: a state, and the words that replace the state's own. */
+type RunStatus = { readonly state: ShownState; readonly label?: string | undefined };
+
+/**
+ * Reads how a run's chip shows it: what the run came to, when the server knows more than its state, else its state.
+ * @param run The run's state and outcome.
+ * @returns "Merged", "Ready for review", "Declined" and the like, or the state alone.
+ */
+function statusOf(run: {
+  readonly state: RunState;
+  readonly outcome?: RunOutcome | undefined;
+}): RunStatus {
+  return run.outcome === undefined ? { state: run.state } : outcomeLooks[run.outcome];
+}
+
 /** A ticket as a list shows it: its short name, where it opens, and whether the run is a revision or a retry of it. */
 export type TicketLink = {
   readonly label: string;
@@ -254,7 +406,7 @@ export type TicketLink = {
 /** What a ticket is named from, as edgard sends a run. */
 export type TicketFacts = Pick<
   RunListItem,
-  'ticket' | 'ticketKey' | 'ticketUrl' | 'source' | 'revision'
+  'ticket' | 'ticketKey' | 'ticketUrl' | 'source' | 'origin' | 'revision'
 >;
 
 /**
@@ -283,7 +435,7 @@ function noteOf(run: TicketFacts): string | undefined {
 }
 
 /**
- * Names a run's ticket for a list: the card's short key or the GitHub issue, noted "revision 2" or "retry", else what started the run, since a tracker's own id means nothing to a person. It links to the page the tracker stored, else the GitHub issue.
+ * Names a run's ticket for a list: the card's short key or the GitHub issue, noted "revision 2" or "retry", else what started the run, or for a retry what started its ticket's first run, noted "retry", since a tracker's own id means nothing to a person. It links to the page the tracker stored, else the GitHub issue.
  * @param run The run's ticket facts.
  * @returns "ENG-412", "web#13" or "Aikido", with its address and note when it has them.
  */
@@ -293,9 +445,9 @@ export function ticketOf(run: TicketFacts): TicketLink {
   const card = issue?.label ?? run.ticketKey;
   const meta = noteOf(run);
   return {
-    label: card ?? sourceOf(run.source),
+    label: card ?? sourceOf(run.origin ?? run.source),
     ...(href === undefined ? {} : { href }),
-    ...(card === undefined || meta === undefined ? {} : { meta }),
+    ...((card ?? run.origin) === undefined || meta === undefined ? {} : { meta }),
   };
 }
 
@@ -327,7 +479,7 @@ export function rowOf(item: RunListItem, now: Date, zone: string): RunRow {
     ticket: ticketOf(item),
     title: item.title,
     stage: stageWords(item.stage),
-    status: { state: item.state },
+    status: statusOf(item),
     startedBy: starterOf(item.who),
     tookSeconds: started ? item.elapsedSeconds : undefined,
     costCents: started ? item.costCents : undefined,
