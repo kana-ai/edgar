@@ -132,11 +132,11 @@ export const Loading: Story = {
 export const NotFound: Story = {
   name: 'Not found',
   args: {
-    run: { state: 'loaded', result: { ok: false, error: { reason: 'not-found', id: 'R-1999' } } },
+    run: { state: 'loaded', result: { ok: false, error: { reason: 'not-found' } } },
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByRole('heading', { name: 'No run R-1999' })).toBeVisible();
+    await expect(canvas.getByRole('heading', { name: 'No such run' })).toBeVisible();
     await expect(canvas.getByRole('button', { name: 'Open Runs' })).toBeEnabled();
   },
 };

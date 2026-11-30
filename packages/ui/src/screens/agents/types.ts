@@ -59,6 +59,8 @@ export type Round = {
   readonly key: string;
   readonly state: ShownState;
   readonly ticket: string;
+  /** The page of the round's run; with it the ticket is a link. */
+  readonly href?: string | undefined;
   readonly title: string;
   readonly costCents: number;
   /** A round still working shows its cost so far. */
