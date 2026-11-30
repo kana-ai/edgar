@@ -2,7 +2,8 @@ import { callKey, ok, type NoticePull } from '@edgar/core';
 import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { cardRevise, reviseAgents } from '../../src/conversation/revise';
-import { cardToPr, checksSeconds } from '../../src/card/workflow';
+import { cardToPr } from '../../src/card/workflow';
+import { checksSeconds } from '../../src/shared/define';
 import { drive, made, ports, run, threadPorts, world, type World } from '../shared/world';
 
 const card = {

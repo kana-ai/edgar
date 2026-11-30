@@ -26,7 +26,8 @@ export { cardRevise, reviseAgents, type RevisePorts } from './conversation/revis
 export type { ThreadChannel, ThreadInput, ThreadPorts, ThreadReply } from './conversation/thread';
 export { stageLabel } from './card/stages';
 export { commentSlot } from './card/steps';
-export { cardAgents, cardAnswers, cardToPr, cardWorkflow, triageCap } from './card/workflow';
+export { cardAgents, cardAnswers, cardWorkflow, triageCap } from './card/catalog';
+export { cardToPr } from './card/workflow';
 export { stageProblems } from './card/settings';
 export { knobProblems, knobsOf } from './card/knobs';
 export { windowAgents, windowInvestigate } from './investigate/window';

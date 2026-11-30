@@ -1,79 +1,43 @@
-import type { CallFailure, CallKey, Problem, Result } from '@edgar/core';
+import type { CallFailure, Problem, Result } from '@edgar/core';
 import {
-  defaultRetryPolicy,
-  defineAgentStep,
   defineLocalStep,
-  defineRemoteStep,
-  defineWaitStep,
   defineWorkflow,
-  DeployHeard,
-  deploySignal,
-  DeployWatch,
-  PullWatch,
-  pullSignal,
-  type AgentStep,
   type Jump,
   type LocalContext,
-  type LocalStep,
-  type RemoteStep,
-  type StageCap,
   type Step,
-  type StepContext,
-  type WaitStep,
   type Workflow,
 } from '@edgar/engine';
 import { z } from 'zod';
+import { cardAgents, cardAnswers, cardWorkflow } from './catalog';
 import { collected } from './collect';
-import { behind, cycled, ended, merged, opened, readied, rechecked, watched } from './cycle';
-import { deployed } from './deploy';
+import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shared/define';
+import { catchUpSteps, ciSteps, draftSteps, endSteps, mergeSteps, repairSteps } from './delivery';
 import {
-  again,
   answered,
   asked,
   checked,
-  conflicted,
-  confirmed,
   Confirmed,
+  confirmed,
   decided,
   fixed,
-  recycled,
   released,
-  repaired,
-  resolved,
   triaged,
   unblocked,
-  unparked,
-  unstuck,
   vetted,
 } from './loop';
 import type { CardPorts } from '../shared/ports';
 import {
   analyzePrompt,
   bouncePrompt,
-  catchUpPrompt,
   fixPrompt,
   implementPrompt,
   planPrompt,
-  reasked,
-  repairPrompt,
   reviewPrompt,
   triagePrompt,
   vetPrompt,
 } from '../shared/prompts';
 import {
-  branched,
-  branchFound,
-  commitFound,
-  committed,
-  draftFound,
-  drafted,
-  paced,
-  paceSeconds,
-  repaced,
-  repushed,
-  repushFound,
-} from './push';
-import {
+  type ApprovableStage,
   approvalWaits,
   approved,
   bounceGate,
@@ -81,27 +45,17 @@ import {
   reviewGate,
   triageGate,
   vetGate,
-  type ApprovableStage,
 } from './settings';
 import {
   ApproveAnswer,
-  AskAnswer,
   Asking,
   Bounced,
-  Branched,
-  Committed,
-  Drafted,
   Findings,
   Halt,
-  HoldAnswer,
   Implemented,
-  ParkAnswer,
   Planned,
   Proved,
-  PullClosed,
-  PullConflict,
   Refused,
-  RetryAnswer,
   Reviewable,
   Reviewed,
   RunInput,
@@ -109,8 +63,6 @@ import {
   Slotted,
   Triaged,
   Vetted,
-  type Reask,
-  type StageSettings,
 } from '../shared/state';
 import {
   analyzed,
@@ -125,162 +77,6 @@ import {
   slotted,
   verified,
 } from './steps';
-
-/** The name card.to-pr runs under. */
-export const cardWorkflow = 'card.to-pr';
-
-/**
- * The claim cap that keeps at most `triage_concurrency` card runs in triage at once: held runs with no step past stage 0, where triage and its question are.
- * @param limit The most card runs in triage at once.
- * @returns The stage cap the engine claims under.
- */
-export function triageCap(limit: number): StageCap {
-  return { workflow: cardWorkflow, below: 1, limit };
-}
-
-/** The agents card.to-pr runs, by role; each names an AGENT.md in the workspace. */
-export const cardAgents = {
-  triage: 'triage',
-  analyze: 'analyst',
-  plan: 'planner',
-  implement: 'implementer',
-  review: 'reviewer',
-  bounce: 'bouncer',
-  fix: 'fixer',
-  verify: 'verifier',
-  catchUp: 'merger',
-} as const satisfies Record<string, string>;
-
-/** The answer each person wait of card.to-pr reads, by wait step, so an answer is checked before it is kept. */
-export const cardAnswers = {
-  ask: AskAnswer,
-  blocked: RetryAnswer,
-  park: ParkAnswer,
-  hold: HoldAnswer,
-  'ci-park': RetryAnswer,
-  'catch-up-park': RetryAnswer,
-  'approve-implement': ApproveAnswer,
-  'approve-review': ApproveAnswer,
-  'approve-bounce': ApproveAnswer,
-  'approve-vet': ApproveAnswer,
-};
-
-/** How long a run waits for a person to merge or close its pull request, past the run's deadline, so a team member's comments revise it all that time. */
-export const mergeWaitSeconds = 14 * 24 * 60 * 60;
-
-/** How long a run waits for its merged fix to run before the engine gives up; past the longest `wait_days` a project can name, so the deploy watch says it is overdue first. */
-export const deployWaitSeconds = 30 * 24 * 60 * 60;
-
-/** The minutes one turn of a stage may run when its project names none, as the configuration's default stage timeout. */
-const defaultTimeoutMinutes = 240;
-
-/**
- * Builds an agent step whose output is the model's last reply; a reply sent back to it gets its problems after the prompt, and the agent and timeout the project's `[stages]` name for it, as the run's first step kept them, run it in place of the step's own; a stage with no table when the run started keeps the default timeout, so a table added later does not move it.
- * @param name The step name.
- * @param stage The stage.
- * @param agent The agent.
- * @param input The input's schema.
- * @param prompt Builds the prompt from the input.
- * @returns The agent step.
- */
-export function agentStep<
-  I extends {
-    readonly reask?: Reask | undefined;
-    readonly project?: { readonly stages: Readonly<Record<string, StageSettings>> };
-  },
->(
-  name: string,
-  stage: number,
-  agent: string,
-  input: z.ZodType<I>,
-  prompt: (value: I) => string,
-): AgentStep<I, Reply> {
-  return defineAgentStep({
-    name,
-    stage,
-    kind: 'agent',
-    agent,
-    retry: defaultRetryPolicy,
-    input,
-    output: Reply,
-    task: (value) => {
-      const settings = value.project?.stages[name];
-      const kept = settings === undefined ? defaultTimeoutMinutes : settings.timeoutMinutes;
-      const timeoutMinutes = value.project === undefined ? undefined : kept;
-      return {
-        prompt: reasked(name, value.reask, prompt(value)),
-        agent: settings?.agent ?? agent,
-        ...(timeoutMinutes === undefined ? {} : { timeoutMinutes }),
-      };
-    },
-  });
-}
-
-/** How long the steps that ready a checkout or run project checks may take: every setup step or check of a project, each limited to an hour like a CI job, one after another. */
-export const checksSeconds = 4 * 3600;
-
-/**
- * Builds a remote step whose target dedupes on the call key, or whose effect is a read.
- * @param name The step name.
- * @param stage The stage.
- * @param schemas The input and output schemas.
- * @param target Names the outside object from the input.
- * @param call Makes the call; it gets the step's call key, which a send after a lost answer repeats, so it can find what the earlier send made.
- * @param runSeconds How long one call may run, for work that takes minutes; a short call's limit without it.
- * @returns The remote step.
- */
-export function idempotent<I, O>(
-  name: string,
-  stage: number,
-  schemas: { readonly input: z.ZodType<I>; readonly output: z.ZodType<O> },
-  target: (input: I) => string,
-  call: (
-    context: StepContext,
-    input: I,
-    signal: AbortSignal,
-    key: CallKey,
-  ) => Promise<Result<O, CallFailure>>,
-  runSeconds?: number,
-): RemoteStep<I, O> {
-  return defineRemoteStep({
-    name,
-    stage,
-    kind: 'remote',
-    delivery: 'idempotent',
-    ...(runSeconds === undefined ? {} : { runSeconds }),
-    retry: defaultRetryPolicy,
-    ...schemas,
-    target,
-    call: (context, input, key, signal) => call(context, input, signal, key),
-  });
-}
-
-/**
- * Builds a local step that reads an agent's reply with the state stored before it; hidden on the timeline, since the agent's row shows what the reply said.
- * @param name The step name.
- * @param stage The stage.
- * @param output The output schema.
- * @param run Reads the reply.
- * @param jumps The steps it may jump to.
- * @returns The local step.
- */
-export function carry<O, T extends string = never>(
-  name: string,
-  stage: number,
-  output: z.ZodType<O>,
-  run: (context: LocalContext, reply: Reply) => Promise<Result<O | Jump<T, O>, CallFailure>>,
-  jumps: readonly T[] = [],
-): LocalStep<Reply, O, T> {
-  return defineLocalStep({
-    name,
-    stage,
-    kind: 'local',
-    jumps,
-    input: Reply,
-    output,
-    run,
-  });
-}
 
 /**
  * The gate that skips triage when the project turns it off, triage, the check of the commits a decline cites, and the reading of triage's answer.
@@ -431,31 +227,6 @@ export function verifyStep(ports: CardPorts): Step<unknown, unknown> {
     (context, state, signal) => verified(ports, context, state, signal),
     checksSeconds,
   );
-}
-
-/**
- * Builds a wait for a person's answer with no limit, the only way a stuck loop ends.
- * @param name The step name.
- * @param stage The stage.
- * @param input The state the run parks with.
- * @param output The answer's schema.
- * @returns The wait step.
- */
-export function personWait<I, O>(
-  name: string,
-  stage: number,
-  input: z.ZodType<I>,
-  output: z.ZodType<O>,
-): WaitStep<I, O> {
-  return defineWaitStep({
-    name,
-    stage,
-    kind: 'wait',
-    on: 'person',
-    timeoutSeconds: null,
-    input,
-    output,
-  });
 }
 
 /** A stage gate: its stage number, the state it starts from and hands on, the steps it may jump to, and what it decides. */
@@ -664,331 +435,6 @@ function vetSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       (state) => state.slot.path,
       (context, state, signal) => collected(ports, context, state, signal),
     ),
-  ];
-}
-
-/**
- * The count before the draft: under the pull request limits goes on to the draft; over them waits five minutes and counts again.
- * @param ports The ports.
- * @returns The steps.
- */
-function paceSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
-  return [
-    defineLocalStep({
-      name: 'pace',
-      stage: 6,
-      kind: 'local',
-      jumps: ['draft', 'ended'],
-      input: Committed,
-      output: z.union([Committed, Halt]),
-      run: (context, state) => paced(ports, context, state),
-    }),
-    defineWaitStep({
-      name: 'pace-wait',
-      stage: 6,
-      kind: 'wait',
-      on: 'time',
-      timeoutSeconds: paceSeconds,
-      input: Committed,
-      output: z.unknown(),
-    }),
-    defineLocalStep({
-      name: 'pace-again',
-      stage: 6,
-      kind: 'local',
-      jumps: ['pace'],
-      input: z.unknown(),
-      output: Committed,
-      run: (context) => repaced(ports, context),
-    }),
-  ];
-}
-
-/**
- * Branch, commit and draft, each journaled before the call that makes it final and looked up after a lost answer; before the draft, a run over the pull request limit waits and counts again.
- * @param ports The ports.
- * @returns The steps.
- */
-function draftSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
-  const lookup = { kind: 'remote', delivery: 'lookup', retry: defaultRetryPolicy } as const;
-  return [
-    defineRemoteStep({
-      ...lookup,
-      name: 'branch',
-      stage: 6,
-      display: 'commit',
-      input: Vetted,
-      output: Branched,
-      target: (state) => state.project.repository,
-      call: (context, state, _key, signal) => branched(ports, context, state, signal),
-      lookup: (context, _key, signal) => branchFound(ports, context, signal),
-    }),
-    defineRemoteStep({
-      ...lookup,
-      name: 'commit',
-      stage: 6,
-      display: 'commit',
-      input: Branched,
-      output: Committed,
-      target: (state) => state.branch,
-      call: (_context, state, _key, signal) => committed(ports, state, signal),
-      lookup: (context, _key, signal) => commitFound(ports, context, signal),
-    }),
-    ...paceSteps(ports),
-    defineRemoteStep({
-      ...lookup,
-      name: 'draft',
-      stage: 6,
-      input: Committed,
-      output: Drafted,
-      target: (state) => state.branch,
-      call: (_context, state, _key, signal) => drafted(ports, state, signal),
-      lookup: (context, _key, signal) => draftFound(ports, context, signal),
-    }),
-    defineLocalStep({
-      name: 'opened',
-      stage: 6,
-      kind: 'local',
-      show: true,
-      input: Drafted,
-      output: Drafted,
-      run: (context, state) => opened(ports, context, state),
-    }),
-  ];
-}
-
-/**
- * The CI cycles: each rerun is counted, and the third cycle repeats until the reruns `max_repairs` allows are spent or CI decides; a real failure goes on to the fixer, and a decided stage to ready.
- * @param ports The ports.
- * @returns The steps.
- */
-function ciSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
-  const cycle = (name: string) =>
-    idempotent(
-      name,
-      7,
-      { input: Drafted, output: Drafted },
-      (state) => state.head,
-      (context, state, signal, key) => cycled(ports, context, state, signal, key),
-    );
-  return [
-    cycle('ci-1'),
-    cycle('ci-2'),
-    cycle('ci-3'),
-    defineLocalStep({
-      name: 'ci-next',
-      stage: 7,
-      kind: 'local',
-      jumps: ['ci-3', 'ready', 'ci-park'],
-      input: Drafted,
-      output: Drafted,
-      run: (context, state) => recycled(ports, context, state),
-    }),
-  ];
-}
-
-/**
- * The CI repair: the fixer gets the failing check's log, its change runs the project's checks and is pushed, and CI starts over on the new head; past `max_repairs` fixes, or on the fixer's refusal, the run parks on a person with no limit.
- * @param ports The ports.
- * @returns The steps.
- */
-function repairSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
-  return [
-    agentStep('ci-fix', 7, cardAgents.fix, Drafted, repairPrompt),
-    defineLocalStep({
-      name: 'ci-fixed',
-      stage: 7,
-      kind: 'local',
-      show: true,
-      jumps: ['ci-fix', 'ci-park'],
-      input: Reply,
-      output: Drafted,
-      run: (context, reply) => repaired(ports, context, reply),
-    }),
-    idempotent(
-      'ci-verify',
-      7,
-      { input: Drafted, output: Drafted },
-      (state) => state.slot.path,
-      (context, state, signal) => rechecked(ports, context, state, signal),
-      checksSeconds,
-    ),
-    defineRemoteStep({
-      kind: 'remote',
-      delivery: 'lookup',
-      retry: defaultRetryPolicy,
-      name: 'ci-push',
-      stage: 7,
-      display: 'commit',
-      input: Drafted,
-      output: Drafted,
-      target: (state) => state.branch,
-      call: (_context, state, _key, signal) => repushed(ports, state, signal),
-      lookup: (context, _key, signal) => repushFound(ports, context, signal),
-    }),
-    defineLocalStep({
-      name: 'ci-again',
-      stage: 7,
-      kind: 'local',
-      jumps: ['ci-1', 'catch-up-merge', 'catch-up-park'],
-      input: Drafted,
-      output: Drafted,
-      run: (context, state) => again(ports, context, state),
-    }),
-    ...parkSteps(ports),
-  ];
-}
-
-/**
- * The park a CI repair waits on with no limit, and the person's answer.
- * @param ports The ports.
- * @returns The steps.
- */
-function parkSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
-  return [
-    personWait('ci-park', 7, Drafted, cardAnswers['ci-park']),
-    defineLocalStep({
-      name: 'ci-answered',
-      stage: 7,
-      kind: 'local',
-      show: true,
-      jumps: ['ci-fix', 'ended'],
-      input: cardAnswers['ci-park'],
-      output: z.union([Drafted, Halt]),
-      run: (context, answer) => unparked(ports, context, answer),
-    }),
-  ];
-}
-
-/**
- * The catch-up of a ready pull request that conflicts with its base: the base merged into a checkout of its head, never a rebase, the merger for the conflicts git leaves, then the CI repair's checks and push as a merge commit, and CI, ready and the merge wait again; a second failed catch-up parks on a person with no limit.
- * @param ports The ports.
- * @returns The steps.
- */
-function catchUpSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
-  return [
-    idempotent(
-      'catch-up-merge',
-      7,
-      { input: Drafted, output: Drafted },
-      (state) => state.branch,
-      (context, state, signal) => behind(ports, context, state, signal),
-      checksSeconds,
-    ),
-    defineLocalStep({
-      name: 'catch-up-merged',
-      stage: 7,
-      kind: 'local',
-      jumps: ['ci-verify'],
-      input: Drafted,
-      output: Drafted,
-      run: async (_context, state) => conflicted(state),
-    }),
-    agentStep('catch-up', 7, cardAgents.catchUp, Drafted, catchUpPrompt),
-    carry('caught-up', 7, Drafted, (context, reply) => resolved(ports, context, reply), [
-      'ci-verify',
-      'catch-up',
-      'catch-up-merge',
-      'catch-up-park',
-    ]),
-    personWait('catch-up-park', 7, Drafted, cardAnswers['catch-up-park']),
-    defineLocalStep({
-      name: 'catch-up-answered',
-      stage: 7,
-      kind: 'local',
-      show: true,
-      jumps: ['catch-up-merge', 'ended'],
-      input: cardAnswers['catch-up-park'],
-      output: z.union([Drafted, Halt]),
-      run: (context, answer) => unstuck(ports, context, answer),
-    }),
-  ];
-}
-
-/**
- * Ready, and the wait for a person to merge.
- * @param ports The ports.
- * @returns The steps.
- */
-function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
-  return [
-    idempotent(
-      'ready',
-      7,
-      { input: Drafted, output: Drafted },
-      (state) => String(state.pull.number),
-      (context, state, signal) => readied(ports, context, state, signal),
-    ),
-    defineLocalStep({
-      name: 'watch',
-      stage: 8,
-      kind: 'local',
-      show: true,
-      jumps: ['ended'],
-      input: Drafted,
-      output: z.union([PullWatch, Halt]),
-      run: (context, state) => watched(ports, context, state),
-    }),
-    defineWaitStep({
-      name: 'merge',
-      stage: 8,
-      kind: 'wait',
-      on: 'signal',
-      signal: pullSignal,
-      timeoutSeconds: mergeWaitSeconds,
-      outlivesDeadline: true,
-      input: PullWatch,
-      output: z.union([PullClosed, PullConflict]),
-    }),
-  ];
-}
-
-/**
- * The forge's word on the card, and the last step, which ends every run: succeeded on a merge, or stopped with the problem an earlier step handed on after its comment.
- * @param ports The ports.
- * @returns The steps.
- */
-function endSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
-  return [
-    defineLocalStep({
-      name: 'merged',
-      stage: 8,
-      kind: 'local',
-      show: true,
-      jumps: ['ended', 'catch-up-merge'],
-      input: z.union([PullClosed, PullConflict]),
-      output: z.union([DeployWatch, PullClosed, Halt, Drafted]),
-      run: (context, closed) => merged(ports, context, closed),
-    }),
-    defineWaitStep({
-      name: 'deploy',
-      stage: 8,
-      kind: 'wait',
-      on: 'signal',
-      signal: deploySignal,
-      outlivesDeadline: true,
-      timeoutSeconds: deployWaitSeconds,
-      input: DeployWatch,
-      output: DeployHeard,
-    }),
-    defineLocalStep({
-      name: 'deployed',
-      stage: 8,
-      kind: 'local',
-      show: true,
-      input: DeployHeard,
-      output: PullClosed,
-      run: (context, heard) => deployed(ports, context, heard),
-    }),
-    defineLocalStep({
-      name: 'ended',
-      stage: 8,
-      kind: 'local',
-      show: true,
-      input: z.union([Halt, PullClosed]),
-      output: PullClosed,
-      run: async (_context, outcome) => ended(outcome),
-    }),
   ];
 }
 

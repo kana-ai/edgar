@@ -21,7 +21,7 @@ import {
 import type { WindowPorts } from '../shared/ports';
 import { stop } from '../shared/state';
 import { carried, Reply } from '../card/steps';
-import { agentStep } from '../card/workflow';
+import { agentStep } from '../shared/define';
 
 /** The agents window.investigate runs, by role; each names an AGENT.md in the workspace. */
 export const windowAgents = { investigate: 'investigator' } as const satisfies Record<

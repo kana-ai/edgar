@@ -1,0 +1,368 @@
+import {
+  defaultRetryPolicy,
+  defineLocalStep,
+  defineRemoteStep,
+  defineWaitStep,
+  DeployHeard,
+  deploySignal,
+  DeployWatch,
+  pullSignal,
+  PullWatch,
+  type Step,
+} from '@edgar/engine';
+import { z } from 'zod';
+import { cardAgents, cardAnswers, deployWaitSeconds, mergeWaitSeconds } from './catalog';
+import { behind, cycled, ended, merged, opened, readied, rechecked, watched } from './cycle';
+import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shared/define';
+import { deployed } from './deploy';
+import { again, conflicted, recycled, repaired, resolved, unparked, unstuck } from './loop';
+import type { CardPorts } from '../shared/ports';
+import { catchUpPrompt, repairPrompt } from '../shared/prompts';
+import {
+  branched,
+  branchFound,
+  commitFound,
+  committed,
+  drafted,
+  draftFound,
+  paced,
+  paceSeconds,
+  repaced,
+  repushed,
+  repushFound,
+} from './push';
+import {
+  Branched,
+  Committed,
+  Drafted,
+  Halt,
+  PullClosed,
+  PullConflict,
+  Vetted,
+} from '../shared/state';
+import { Reply } from './steps';
+
+/**
+ * The count before the draft: under the pull request limits goes on to the draft; over them waits five minutes and counts again.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function paceSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    defineLocalStep({
+      name: 'pace',
+      stage: 6,
+      kind: 'local',
+      jumps: ['draft', 'ended'],
+      input: Committed,
+      output: z.union([Committed, Halt]),
+      run: (context, state) => paced(ports, context, state),
+    }),
+    defineWaitStep({
+      name: 'pace-wait',
+      stage: 6,
+      kind: 'wait',
+      on: 'time',
+      timeoutSeconds: paceSeconds,
+      input: Committed,
+      output: z.unknown(),
+    }),
+    defineLocalStep({
+      name: 'pace-again',
+      stage: 6,
+      kind: 'local',
+      jumps: ['pace'],
+      input: z.unknown(),
+      output: Committed,
+      run: (context) => repaced(ports, context),
+    }),
+  ];
+}
+
+/**
+ * Branch, commit and draft, each journaled before the call that makes it final and looked up after a lost answer; before the draft, a run over the pull request limit waits and counts again.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+export function draftSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  const lookup = { kind: 'remote', delivery: 'lookup', retry: defaultRetryPolicy } as const;
+  return [
+    defineRemoteStep({
+      ...lookup,
+      name: 'branch',
+      stage: 6,
+      display: 'commit',
+      input: Vetted,
+      output: Branched,
+      target: (state) => state.project.repository,
+      call: (context, state, _key, signal) => branched(ports, context, state, signal),
+      lookup: (context, _key, signal) => branchFound(ports, context, signal),
+    }),
+    defineRemoteStep({
+      ...lookup,
+      name: 'commit',
+      stage: 6,
+      display: 'commit',
+      input: Branched,
+      output: Committed,
+      target: (state) => state.branch,
+      call: (_context, state, _key, signal) => committed(ports, state, signal),
+      lookup: (context, _key, signal) => commitFound(ports, context, signal),
+    }),
+    ...paceSteps(ports),
+    defineRemoteStep({
+      ...lookup,
+      name: 'draft',
+      stage: 6,
+      input: Committed,
+      output: Drafted,
+      target: (state) => state.branch,
+      call: (_context, state, _key, signal) => drafted(ports, state, signal),
+      lookup: (context, _key, signal) => draftFound(ports, context, signal),
+    }),
+    defineLocalStep({
+      name: 'opened',
+      stage: 6,
+      kind: 'local',
+      show: true,
+      input: Drafted,
+      output: Drafted,
+      run: (context, state) => opened(ports, context, state),
+    }),
+  ];
+}
+
+/**
+ * The CI cycles: each rerun is counted, and the third cycle repeats until the reruns `max_repairs` allows are spent or CI decides; a real failure goes on to the fixer, and a decided stage to ready.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+export function ciSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  const cycle = (name: string) =>
+    idempotent(
+      name,
+      7,
+      { input: Drafted, output: Drafted },
+      (state) => state.head,
+      (context, state, signal, key) => cycled(ports, context, state, signal, key),
+    );
+  return [
+    cycle('ci-1'),
+    cycle('ci-2'),
+    cycle('ci-3'),
+    defineLocalStep({
+      name: 'ci-next',
+      stage: 7,
+      kind: 'local',
+      jumps: ['ci-3', 'ready', 'ci-park'],
+      input: Drafted,
+      output: Drafted,
+      run: (context, state) => recycled(ports, context, state),
+    }),
+  ];
+}
+
+/**
+ * The CI repair: the fixer gets the failing check's log, its change runs the project's checks and is pushed, and CI starts over on the new head; past `max_repairs` fixes, or on the fixer's refusal, the run parks on a person with no limit.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+export function repairSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    agentStep('ci-fix', 7, cardAgents.fix, Drafted, repairPrompt),
+    defineLocalStep({
+      name: 'ci-fixed',
+      stage: 7,
+      kind: 'local',
+      show: true,
+      jumps: ['ci-fix', 'ci-park'],
+      input: Reply,
+      output: Drafted,
+      run: (context, reply) => repaired(ports, context, reply),
+    }),
+    idempotent(
+      'ci-verify',
+      7,
+      { input: Drafted, output: Drafted },
+      (state) => state.slot.path,
+      (context, state, signal) => rechecked(ports, context, state, signal),
+      checksSeconds,
+    ),
+    defineRemoteStep({
+      kind: 'remote',
+      delivery: 'lookup',
+      retry: defaultRetryPolicy,
+      name: 'ci-push',
+      stage: 7,
+      display: 'commit',
+      input: Drafted,
+      output: Drafted,
+      target: (state) => state.branch,
+      call: (_context, state, _key, signal) => repushed(ports, state, signal),
+      lookup: (context, _key, signal) => repushFound(ports, context, signal),
+    }),
+    defineLocalStep({
+      name: 'ci-again',
+      stage: 7,
+      kind: 'local',
+      jumps: ['ci-1', 'catch-up-merge', 'catch-up-park'],
+      input: Drafted,
+      output: Drafted,
+      run: (context, state) => again(ports, context, state),
+    }),
+    ...parkSteps(ports),
+  ];
+}
+
+/**
+ * The park a CI repair waits on with no limit, and the person's answer.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function parkSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    personWait('ci-park', 7, Drafted, cardAnswers['ci-park']),
+    defineLocalStep({
+      name: 'ci-answered',
+      stage: 7,
+      kind: 'local',
+      show: true,
+      jumps: ['ci-fix', 'ended'],
+      input: cardAnswers['ci-park'],
+      output: z.union([Drafted, Halt]),
+      run: (context, answer) => unparked(ports, context, answer),
+    }),
+  ];
+}
+
+/**
+ * The catch-up of a ready pull request that conflicts with its base: the base merged into a checkout of its head, never a rebase, the merger for the conflicts git leaves, then the CI repair's checks and push as a merge commit, and CI, ready and the merge wait again; a second failed catch-up parks on a person with no limit.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+export function catchUpSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    idempotent(
+      'catch-up-merge',
+      7,
+      { input: Drafted, output: Drafted },
+      (state) => state.branch,
+      (context, state, signal) => behind(ports, context, state, signal),
+      checksSeconds,
+    ),
+    defineLocalStep({
+      name: 'catch-up-merged',
+      stage: 7,
+      kind: 'local',
+      jumps: ['ci-verify'],
+      input: Drafted,
+      output: Drafted,
+      run: async (_context, state) => conflicted(state),
+    }),
+    agentStep('catch-up', 7, cardAgents.catchUp, Drafted, catchUpPrompt),
+    carry('caught-up', 7, Drafted, (context, reply) => resolved(ports, context, reply), [
+      'ci-verify',
+      'catch-up',
+      'catch-up-merge',
+      'catch-up-park',
+    ]),
+    personWait('catch-up-park', 7, Drafted, cardAnswers['catch-up-park']),
+    defineLocalStep({
+      name: 'catch-up-answered',
+      stage: 7,
+      kind: 'local',
+      show: true,
+      jumps: ['catch-up-merge', 'ended'],
+      input: cardAnswers['catch-up-park'],
+      output: z.union([Drafted, Halt]),
+      run: (context, answer) => unstuck(ports, context, answer),
+    }),
+  ];
+}
+
+/**
+ * Ready, and the wait for a person to merge.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+export function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    idempotent(
+      'ready',
+      7,
+      { input: Drafted, output: Drafted },
+      (state) => String(state.pull.number),
+      (context, state, signal) => readied(ports, context, state, signal),
+    ),
+    defineLocalStep({
+      name: 'watch',
+      stage: 8,
+      kind: 'local',
+      show: true,
+      jumps: ['ended'],
+      input: Drafted,
+      output: z.union([PullWatch, Halt]),
+      run: (context, state) => watched(ports, context, state),
+    }),
+    defineWaitStep({
+      name: 'merge',
+      stage: 8,
+      kind: 'wait',
+      on: 'signal',
+      signal: pullSignal,
+      timeoutSeconds: mergeWaitSeconds,
+      outlivesDeadline: true,
+      input: PullWatch,
+      output: z.union([PullClosed, PullConflict]),
+    }),
+  ];
+}
+
+/**
+ * The forge's word on the card, and the last step, which ends every run: succeeded on a merge, or stopped with the problem an earlier step handed on after its comment.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+export function endSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    defineLocalStep({
+      name: 'merged',
+      stage: 8,
+      kind: 'local',
+      show: true,
+      jumps: ['ended', 'catch-up-merge'],
+      input: z.union([PullClosed, PullConflict]),
+      output: z.union([DeployWatch, PullClosed, Halt, Drafted]),
+      run: (context, closed) => merged(ports, context, closed),
+    }),
+    defineWaitStep({
+      name: 'deploy',
+      stage: 8,
+      kind: 'wait',
+      on: 'signal',
+      signal: deploySignal,
+      outlivesDeadline: true,
+      timeoutSeconds: deployWaitSeconds,
+      input: DeployWatch,
+      output: DeployHeard,
+    }),
+    defineLocalStep({
+      name: 'deployed',
+      stage: 8,
+      kind: 'local',
+      show: true,
+      input: DeployHeard,
+      output: PullClosed,
+      run: (context, heard) => deployed(ports, context, heard),
+    }),
+    defineLocalStep({
+      name: 'ended',
+      stage: 8,
+      kind: 'local',
+      show: true,
+      input: z.union([Halt, PullClosed]),
+      output: PullClosed,
+      run: async (_context, outcome) => ended(outcome),
+    }),
+  ];
+}
