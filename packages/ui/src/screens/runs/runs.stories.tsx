@@ -196,9 +196,11 @@ export const PeopleDidNotLoad: Story = {
     const dialog = await within(document.body).findByRole('dialog', {
       name: 'Filter by started by',
     });
-    await expect(
-      within(dialog).getByText('Other people didn’t load. Reload the page to try again.'),
-    ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        within(dialog).getByText('Other people didn’t load. Reload the page to try again.'),
+      ).toBeVisible(),
+    );
   },
 };
 

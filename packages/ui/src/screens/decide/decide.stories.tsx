@@ -205,7 +205,7 @@ export const StuckWithALog: Story = {
     await expect(
       canvas.getByRole('heading', { name: 'Should I try one more round, or stop?' }),
     ).toBeVisible();
-    await expect(canvas.getByText(/I hit the same problem twice in a row/)).toBeVisible();
+    await expect(canvas.getByText(/My change failed the same way twice in a row/)).toBeVisible();
     const log = canvas.getByLabelText('The last lines of root-tests');
     await expect(within(log).getByText(/cannot find -lstore_index/)).toBeInTheDocument();
     await expect(canvas.queryByText(/```/)).toBeNull();
