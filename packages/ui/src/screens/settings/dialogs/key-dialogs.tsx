@@ -30,22 +30,15 @@ const isKind = (value: string): value is KeyKind => value === 'api_key' || value
 
 export type AddKeyDialogProps = Open & {
   onAdd: (key: NewModelKey) => Outcome;
-  /** Whether the workspace lets a subscription be lent; off hides the switch for a subscription. */
-  lendSubscriptions: boolean;
 };
 
 /** A provider, a kind, the key itself and whether teammates may use it; the value is dropped after each try. */
-export const AddKeyDialog = ({
-  open,
-  onOpenChange,
-  onAdd,
-  lendSubscriptions,
-}: AddKeyDialogProps) => {
+export const AddKeyDialog = ({ open, onOpenChange, onAdd }: AddKeyDialogProps) => {
   const [provider, setProvider] = useState<KeyProvider>('anthropic');
   const [kind, setKind] = useState<KeyKind>('api_key');
   const [value, setValue] = useState('');
   const [chosen, setLent] = useState(false);
-  const lendable = kind === 'api_key' || lendSubscriptions;
+  const lendable = kind === 'api_key';
   const lent = lendable && chosen;
   return (
     <ConfirmationDialog

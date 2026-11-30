@@ -1,6 +1,8 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
+import { up as unlendSubscriptions } from '../../migrations/0040_unlent_subscriptions';
 import { freshDatabase, runStatement } from '../../src/harness';
+import { openMigrationDatabase } from '../../src/migrate/run';
 
 const fresh = await freshDatabase();
 const database = fresh.database;
@@ -66,6 +68,33 @@ describe('the credentials table', () => {
       'sealed',
       'state',
       'updated_at',
+    ]);
+  });
+
+  test('the 0040 migration stops a subscription showing as lent, and keeps a lent API key lent', async () => {
+    const rows = await database
+      .insertInto('credentials')
+      .values([
+        { member_id: member.id, provider: 'anthropic', kind: 'subscription', sealed, lent: true },
+        { member_id: member.id, provider: 'anthropic', kind: 'api_key', sealed, lent: true },
+      ])
+      .returning('id')
+      .execute();
+    await using migration = openMigrationDatabase(fresh.url);
+    await unlendSubscriptions(migration);
+    const after = await database
+      .selectFrom('credentials')
+      .select(['kind', 'lent'])
+      .where(
+        'id',
+        'in',
+        rows.map((row) => row.id),
+      )
+      .orderBy('kind')
+      .execute();
+    expect(after).toEqual([
+      { kind: 'api_key', lent: true },
+      { kind: 'subscription', lent: false },
     ]);
   });
 });

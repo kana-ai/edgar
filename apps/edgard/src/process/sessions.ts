@@ -287,7 +287,6 @@ async function memberKeysOf(
     database: context.database,
     key: key.value,
     seen: new Set(values.value),
-    lendSubscriptions: context.workspace.file.credentials.lend_subscriptions,
   });
 }
 

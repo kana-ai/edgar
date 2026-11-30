@@ -97,7 +97,6 @@ export interface MemberKeys {
   readonly database: Database;
   readonly key: KeyObject;
   readonly seen: Set<string>;
-  readonly lendSubscriptions: boolean;
 }
 
 /** What the worker proxy is built from; without member keys, every session uses the workspace keys. */
@@ -259,7 +258,7 @@ async function register(
 }
 
 /**
- * Builds each session's store: the requester's stored subscriptions (Claude tokens and ChatGPT logins) and, when edgar.toml allows it, those lent, then the workspace's tokens, then the API keys of the requester and those lent, the workspace key last.
+ * Builds each session's store: the requester's stored subscriptions (Claude tokens and ChatGPT logins), then the workspace's tokens, then the API keys of the requester and those lent, the workspace key last.
  * @param dependencies The worker's environment and logger.
  * @param members The member credentials.
  * @param sessions The sessions the proxy knows and the worker's rests.

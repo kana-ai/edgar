@@ -220,14 +220,12 @@ async function rested(): Promise<void> {
  * Builds the store of one session over the test database.
  * @param ids The run and session.
  * @param renewal The upstream a ChatGPT login is renewed through.
- * @param lendSubscriptions Whether edgar.toml lets members lend subscriptions.
  * @returns The store, and the problems it reported.
  */
 function storeOf(
   ids: { readonly runId: string; readonly sessionId: string },
   renewal: (url: string, init: RequestInit) => Promise<Response> = () =>
     Promise.reject(new TypeError('no renewal expected')),
-  lendSubscriptions = false,
 ) {
   const lost: Problem[] = [];
   const store = memberCredentials({
@@ -244,7 +242,6 @@ function storeOf(
           ]
         : [{ kind: 'api_key', value: 'sentinel-openai-workspace' }],
     upstream: renewal,
-    lendSubscriptions,
     renewals: new Map(),
     seen: new Set(),
     rests: new Map(),
@@ -358,38 +355,25 @@ describe('memberCredentials', () => {
     await rested();
   });
 
-  test('with lending of subscriptions on, a teammate serves only with a subscription they lent', async () => {
-    const shut = storeOf(await session(ada), undefined, true);
-    const before = upstream(allLimited);
-    await shut.store.use('api.anthropic.com', before.send, 'request-1');
-    await rested();
+  test('a subscription its owner marked lent still never serves a teammate', async () => {
     await database
       .updateTable('credentials')
       .set({ lent: true })
       .where('id', '=', graceSubscription)
       .execute();
-    const open = storeOf(await session(ada), undefined, true);
-    const after = upstream(allLimited);
-    await open.store.use('api.anthropic.com', after.send, 'request-1');
-    const off = storeOf(await session(ada));
-    const switchedOff = upstream(allLimited);
-    await off.store.use('api.anthropic.com', switchedOff.send, 'request-1');
+    const { store, lost } = storeOf(await session(ada));
+    const sent = upstream(allLimited);
+    await store.use('api.anthropic.com', sent.send, 'request-1');
     await database
       .updateTable('credentials')
       .set({ lent: false })
       .where('id', '=', graceSubscription)
       .execute();
-    expect(before.seen.slice(0, 2)).toEqual([
-      'sentinel-ada-subscription',
-      'sentinel-workspace-token',
-    ]);
-    expect(after.seen.slice(0, 3)).toEqual([
-      'sentinel-ada-subscription',
-      'sentinel-grace-subscription',
-      'sentinel-workspace-token',
-    ]);
-    expect(switchedOff.seen).not.toContain('sentinel-grace-subscription');
-    expect([...shut.lost, ...open.lost, ...off.lost]).toEqual([]);
+    expect([
+      sent.seen.slice(0, 2),
+      sent.seen.includes('sentinel-grace-subscription'),
+      lost,
+    ]).toEqual([['sentinel-ada-subscription', 'sentinel-workspace-token'], false, []]);
     await rested();
   });
 });

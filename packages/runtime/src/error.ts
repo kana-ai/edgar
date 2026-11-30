@@ -133,8 +133,9 @@ export const errors = {
   },
   error_credential_lend_off: {
     kind: 'denied',
-    description: 'This workspace does not let members lend a subscription to teammates.',
-    fix: 'Store the subscription without lending it, or ask an admin to set lend_subscriptions = true under [credentials] in edgar.toml.',
+    description:
+      'A subscription pays only for the runs its owner starts, so it cannot be lent to teammates.',
+    fix: 'Store the subscription without lending it; lend an API key instead.',
   },
   error_credential_login_invalid: {
     kind: 'invalid',

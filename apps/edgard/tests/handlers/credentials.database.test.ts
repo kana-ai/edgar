@@ -62,20 +62,17 @@ const local: HandlerContext = { scope: localScope(), signal: new AbortController
  * @param status The status the provider answers.
  * @param secretKey EDGAR_SECRET_KEY as set, or null when it is not.
  * @param body The body the provider answers.
- * @param lendSubscriptions Whether edgar.toml lets members lend subscriptions.
  * @returns The handlers and the URLs called.
  */
 function handlers(
   status: number,
   secretKey: string | null = Buffer.alloc(32, 5).toString('base64'),
   body = '{}',
-  lendSubscriptions = false,
 ) {
   const calls: string[] = [];
   const dependencies: CredentialsDependencies = {
     database,
     secretKey: secretKey ?? undefined,
-    lendSubscriptions,
     upstream: (url) => {
       calls.push(url);
       return Promise.resolve(new Response(body, { status, headers: { 'retry-after': '60' } }));
@@ -156,7 +153,7 @@ describe('the credential routes', () => {
     ]);
   });
 
-  test("every member lists only their own, an admin too; the host's local socket lists everyone's; each list says whether subscriptions may be lent", async () => {
+  test("every member lists only their own, an admin too; the host's local socket lists everyone's", async () => {
     await added(ada);
     await added(grace);
     const routes = handlers(200);
@@ -169,25 +166,15 @@ describe('the credential routes', () => {
     expect(await owners(grace)).toEqual(['grace@example.com']);
     expect(await owners(amy)).toEqual([]);
     expect(await owners(local)).toEqual(['ada@example.com', 'grace@example.com']);
-    expect(await routes.list({}, ada)).toMatchObject({
-      ok: true,
-      value: { lendSubscriptions: false },
-    });
-    expect(await handlers(200, undefined, '{}', true).list({}, ada)).toMatchObject({
-      ok: true,
-      value: { lendSubscriptions: true },
-    });
   });
 
-  test('a lent subscription is refused before any call unless edgar.toml lets members lend subscriptions; a lent API key is always allowed', async () => {
-    const off = handlers(200);
-    const refused = await off.add({ ...input, lent: true }, ada);
-    const key = await off.add({ ...input, kind: 'api_key', lent: true }, ada);
-    const on = await handlers(200, undefined, '{}', true).add({ ...input, lent: true }, ada);
+  test('a lent subscription is always refused before any call; a lent API key is allowed', async () => {
+    const routes = handlers(200);
+    const refused = await routes.add({ ...input, lent: true }, ada);
+    const key = await routes.add({ ...input, kind: 'api_key', lent: true }, ada);
     expect(refused).toMatchObject({ ok: false, error: { code: 'error_credential_lend_off' } });
-    expect(off.calls).toEqual(['https://api.anthropic.com/v1/messages']);
+    expect(routes.calls).toEqual(['https://api.anthropic.com/v1/messages']);
     expect(key).toMatchObject({ ok: true, value: { kind: 'api_key', lent: true } });
-    expect(on).toMatchObject({ ok: true, value: { kind: 'subscription', lent: true } });
   });
 
   test('add reads a ChatGPT login with no call and stores it; test renews it, and a refused renewal marks it broken', async () => {

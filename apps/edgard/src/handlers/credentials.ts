@@ -21,11 +21,10 @@ import {
 } from '@edgar/runtime';
 import type { Handler } from '../http/pipeline';
 
-/** What the credential handlers need: the database, EDGAR_SECRET_KEY as set, whether edgar.toml lets members lend subscriptions, and the upstream the model proxy sends through. */
+/** What the credential handlers need: the database, EDGAR_SECRET_KEY as set, and the upstream the model proxy sends through. */
 export interface CredentialsDependencies {
   readonly database: Database;
   readonly secretKey: string | undefined;
-  readonly lendSubscriptions: boolean;
   readonly upstream: (url: string, init: RequestInit) => Promise<Response>;
 }
 
@@ -60,29 +59,24 @@ function memberOf(scope: Scope): Result<MemberId, Problem> {
 }
 
 /**
- * Builds the handler that lists credentials without their values, with whether subscriptions may be lent: a member's own, an admin's too, since a key is personal; only the host's local socket lists every member's.
- * @param dependencies The database and the lending switch.
+ * Builds the handler that lists credentials without their values: a member's own, an admin's too, since a key is personal; only the host's local socket lists every member's.
+ * @param dependencies The database.
  * @returns The handler.
  */
 export function createCredentialsList(
-  dependencies: Pick<CredentialsDependencies, 'database' | 'lendSubscriptions'>,
+  dependencies: Pick<CredentialsDependencies, 'database'>,
 ): Handler<'credentialsList'> {
   return async (_input, context) => {
     const owner =
       context.scope.principal.kind === 'local' ? ok(undefined) : memberOf(context.scope);
     if (!owner.ok) return owner;
     const listed = await listCredentials(dependencies.database, owner.value);
-    return listed.ok
-      ? ok({
-          credentials: listed.value.map(shown),
-          lendSubscriptions: dependencies.lendSubscriptions,
-        })
-      : listed;
+    return listed.ok ? ok({ credentials: listed.value.map(shown) }) : listed;
   };
 }
 
 /**
- * Builds the handler that stores one of the caller's credentials after one tiny model call proves it works, or, for a ChatGPT login, after its auth.json is read; a lent subscription is refused unless edgar.toml lets members lend subscriptions, and the value is never returned.
+ * Builds the handler that stores one of the caller's credentials after one tiny model call proves it works, or, for a ChatGPT login, after its auth.json is read; a lent subscription is refused, since a subscription pays only for its owner's runs, and the value is never returned.
  * @param dependencies The database, the sealing key and the upstream.
  * @returns The handler.
  */
@@ -95,7 +89,7 @@ export function createCredentialsAdd(
     const key = sealingKey(dependencies.secretKey);
     if (!key.ok) return key;
     const { provider, kind, value, lent } = input;
-    if (lent && kind === 'subscription' && !dependencies.lendSubscriptions)
+    if (lent && kind === 'subscription')
       return err(problem(runtimeErrors, 'error_credential_lend_off'));
     const checked = await checkCredential(
       dependencies.upstream,

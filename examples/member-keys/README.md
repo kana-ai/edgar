@@ -15,18 +15,17 @@ A team wants Claude subscriptions to pay for its runs, and API keys only as a la
    rm token.txt
    ```
 
-   EDGAR reads the value from stdin, checks it with one tiny model call, and stores it sealed. It never shows the value again. A credential serves only its owner's runs, unless they add `--lent true` to lend it. Lending an API key is always allowed. Lending a subscription needs `lend_subscriptions = true` under `[credentials]` in `edgar.toml`, which is off by default; check your provider's terms before you turn it on.
+   EDGAR reads the value from stdin, checks it with one tiny model call, and stores it sealed. It never shows the value again. A credential serves only its owner's runs, unless they add `--lent true` to lend it. Only an API key can be lent; a subscription pays only for its owner's runs.
 
 ## How a run picks a key
 
 For a run a member started, the model proxy tries, in order:
 
 1. the member's own subscription tokens;
-2. subscription tokens other members lend, oldest first, only when `lend_subscriptions` is on;
-3. the workspace subscription tokens from `.env`;
-4. the member's own API keys;
-5. API keys other members lend, oldest first;
-6. the workspace key from `.env`.
+2. the workspace subscription tokens from `.env`;
+3. the member's own API keys;
+4. API keys other members lend, oldest first;
+5. the workspace key from `.env`.
 
 A run nobody started, such as one a feed started, skips the steps that name the member.
 

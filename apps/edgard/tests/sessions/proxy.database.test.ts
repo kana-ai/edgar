@@ -24,7 +24,6 @@ describe('startModelProxy with member credentials', () => {
         database: fresh.database,
         key: key.value,
         seen: new Set(),
-        lendSubscriptions: false,
       },
       environment: { CLAUDE_CODE_OAUTH_TOKENS: 'sentinel-token-1', ANTHROPIC_API_KEY: realKey },
       spendOf: () => Promise.resolve(ok(0)),

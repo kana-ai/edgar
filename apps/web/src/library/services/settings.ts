@@ -515,17 +515,12 @@ export function testNoteOf(
 /**
  * Builds Settings for someone the settings route refuses: only their own model keys.
  * @param keys Their keys.
- * @param lendSubscriptions Whether the workspace lets a subscription be lent.
  * @param email The signed-in email.
  * @returns The screen's data with Model keys as the one page.
  */
-function keysOnly(
-  keys: readonly ModelKey[],
-  lendSubscriptions: boolean,
-  email: string,
-): SettingsLoad {
+function keysOnly(keys: readonly ModelKey[], email: string): SettingsLoad {
   const nothing: OutputOf<'settings'> = { files: [], report: { ok: true, checks: [] } };
-  const value = { ...settingsOf(nothing, undefined, email, undefined), keys, lendSubscriptions };
+  const value = { ...settingsOf(nothing, undefined, email, undefined), keys };
   return {
     kind: 'loaded',
     settings: { state: 'loaded', result: { ok: true, value } },
@@ -559,7 +554,7 @@ export async function loadSettings(
   if (!settings.ok && refusalStateOf(settings.error) === 'denied') {
     return keys === undefined
       ? { kind: 'refused', refusal: settings.error }
-      : keysOnly(keys, credentials.ok && credentials.value.lendSubscriptions, email);
+      : keysOnly(keys, email);
   }
   const file = settings.ok
     ? settings.value.files.find((entry) => entry.file === 'edgar.toml')
@@ -573,7 +568,6 @@ export async function loadSettings(
             value: {
               ...settingsOf(settings.value, valueOf(members), email, valueOf(doctor)),
               keys,
-              lendSubscriptions: credentials.ok && credentials.value.lendSubscriptions,
               ...(pause.ok ? { pause: pauseOf(pause.value, zone) } : {}),
             },
           }
