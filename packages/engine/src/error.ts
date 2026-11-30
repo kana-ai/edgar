@@ -258,4 +258,14 @@ export const errors = {
     description: 'The run passed its deadline at #{deadline}.',
     fix: 'Start a new run with a later deadline.',
   },
+  error_extension_state_conflict: {
+    kind: 'conflict',
+    description: 'Key #{key} of #{mount} changed since it was read, so the write was not kept.',
+    fix: 'Read the key again and write from its current value and version.',
+  },
+  error_extension_state_invalid: {
+    kind: 'invalid',
+    description: 'Key #{key} of #{mount} was not written: #{reason}.',
+    fix: 'Write a JSON value of at most 1 MiB under a key of 1 to 200 characters.',
+  },
 } as const satisfies ErrorCatalog;
