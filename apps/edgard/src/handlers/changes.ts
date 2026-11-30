@@ -113,20 +113,74 @@ export function diffOf(path: string, lines: readonly DiffLine[]): OutputOf<'runs
   };
 }
 
+/** A changed file's line counts. */
+type Counts = { readonly added: number; readonly removed: number };
+
 /**
- * Builds the handler that lists the files a run's latest review round changed; no line counts are stored, so both are 0.
- * @param dependencies The database.
+ * Reads the output of `git diff --numstat -z --no-renames`: each record is the lines added, the lines removed and the path, ended by a NUL; a binary file counts 0 and 0.
+ * @param text The output.
+ * @returns The counts by path.
+ */
+export function numstatOf(text: string): ReadonlyMap<string, Counts> {
+  const counts = new Map<string, Counts>();
+  for (const record of text.split('\0')) {
+    const match = /^(\d+|-)\t(\d+|-)\t(.+)$/s.exec(record);
+    if (match === null) continue;
+    const [, added = '-', removed = '-', path = ''] = match;
+    counts.set(path, {
+      added: added === '-' ? 0 : Number(added),
+      removed: removed === '-' ? 0 : Number(removed),
+    });
+  }
+  return counts;
+}
+
+/**
+ * Counts the lines each file changed against the run's base, in the run's checkout, from the same git diff the Changes tab shows.
+ * shortcut: every count is 0 once the checkout is gone or git fails, and the list still shows; store the counts with each round if they must outlive the checkout.
+ * @param git The git port.
+ * @param slot The run's checkout, while it is known.
+ * @returns The counts by path; none without a checkout.
+ */
+async function countsOf(
+  git: GitPort,
+  slot: Recorded['slot'],
+): Promise<ReadonlyMap<string, Counts>> {
+  if (slot === undefined || !(await git.exists(slot.path))) return new Map();
+  const ran = await git.run([
+    '-C',
+    slot.path,
+    'diff',
+    '--numstat',
+    '-z',
+    '--no-renames',
+    '--no-color',
+    '--no-ext-diff',
+    '--no-textconv',
+    slot.base,
+  ]);
+  return ran.ok ? numstatOf(ran.value) : new Map();
+}
+
+/**
+ * Builds the handler that lists the files a run's latest review round changed, with the lines each added and removed while the run's checkout is there.
+ * @param dependencies The database, and the git port tests replace.
  * @returns The handler.
  */
 export function createRunsChanges(dependencies: {
   readonly database: Database;
+  readonly git?: GitPort;
 }): Handler<'runsChanges'> {
+  const { database, git = gitPort } = dependencies;
   return async (input, context) => {
-    const found = await recorded(dependencies.database, context, input.runId);
+    const found = await recorded(database, context, input.runId);
     if (!found.ok) return found;
+    const counts = await countsOf(git, found.value.slot);
     return ok({
       truncated: found.value.paths.length > fileLimit,
-      files: found.value.paths.slice(0, fileLimit).map((path) => ({ path, added: 0, removed: 0 })),
+      files: found.value.paths
+        .slice(0, fileLimit)
+        .map((path) => ({ path, ...(counts.get(path) ?? { added: 0, removed: 0 }) })),
     });
   };
 }
