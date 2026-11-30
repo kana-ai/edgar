@@ -1,4 +1,5 @@
 import {
+  cardIdOf,
   err,
   ok,
   problem,
@@ -14,7 +15,7 @@ import { z } from 'zod';
 import { graphql } from '../client/graphql';
 import { badAnswer, notSent } from '../client/mapping';
 import { errors } from '../error';
-import { recordId, type LinearTrackerContext } from './find';
+import type { LinearTrackerContext } from './find';
 
 const filingQuery = `query Filing($id: ID!, $team: String!, $names: [String!]!) {
   viewer { id }
@@ -156,7 +157,7 @@ export async function fileCard(
   card: CardRequest,
   signal: AbortSignal,
 ): Promise<Result<FiledCard, ProviderError>> {
-  const id = recordId(`card:${card.key}`);
+  const id = cardIdOf(card.key);
   const team = context.options?.teams?.[0] ?? '';
   const names = card.labels ?? [];
   const variables = { id, team, names };
