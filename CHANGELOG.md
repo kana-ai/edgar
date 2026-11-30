@@ -83,6 +83,7 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 - An UptimeRobot feeder no longer resolves every open incident when UptimeRobot sends a next page link EDGAR cannot read. It now counts the rest of the list as unread and resolves nothing in that poll, as it does for an incident that does not parse.
 - An email is no longer sent two to ten times when SendGrid answers with a server fault or does not answer. EDGAR now counts a mail that may have gone as sent, so a retry finds it instead of sending it again. A mail SendGrid refused, such as for a rate limit, is still sent again. See [email](docs/guides/email.md).
 - `edgard` now also writes the value of each of the workspace's credential variables, such as a token in `.env` with no known shape, as `[redacted]` in its log lines. Before, only values of a known key shape, `Bearer` values and URL passwords were hidden. See [the security model](docs/concepts/security-model.md#how-secrets-are-kept).
+- The self-hosting guide's dev-stack steps now work on Ubuntu and Google Compute Engine. The metadata rule lets DNS to 169.254.169.254 through, since on some clouds it is also the resolver, and the rule lives in its own file loaded by its own unit, because Ubuntu's `/etc/nftables.conf` starts with `flush ruleset` and would remove Docker's rules. Sub-uids are added only when `useradd` gave none. See [self-hosting](docs/operating/self-hosting.md#dev-stacks).
 
 ### Changed
 
