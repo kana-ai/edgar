@@ -2182,6 +2182,31 @@ describe('CI', () => {
     ).toBeDefined();
   });
 
+  test('a rerun GitHub refuses never fails the run: the check counts as failed for real and goes to the fixer by name', async () => {
+    const state = world();
+    state.rerun = err({
+      ...unreadable,
+      code: 'error_github_denied',
+      kind: 'denied',
+      operation: 'checks.rerequest',
+    });
+    state.checks = [[failedBuild], [failedBuild], [failedBuild]];
+    state.effects['ci-fix'] = [
+      (next) => {
+        next.checks = [[{ ...failedBuild, verdict: 'passed' }]];
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'forge:rerun:1')).toHaveLength(2);
+    expect(state.log).toContain('agent:ci-fix');
+    expect(state.log.indexOf('forge:log:1')).toBeLessThan(state.log.indexOf('agent:ci-fix'));
+    expect(state.stored.get('ready')).toMatchObject({
+      repairs: 1,
+      ci: { ready: { baseFailing: [] } },
+    });
+  });
+
   test('a failing check that passes on a rerun only reruns and never goes to the fixer', async () => {
     const state = world();
     state.checks = [[failedBuild], [{ ...failedBuild, verdict: 'passed' }]];

@@ -4,7 +4,7 @@ The `github` extension connects EDGAR to GitHub with a token, or as a GitHub App
 
 - a **feeder** that reads the issues of up to 25 repositories, as work items;
 - a **tracker** that writes comments, labels, status and the "seen" reaction back to an issue;
-- a **forge** that makes branches, commits and draft pull requests, labels them, reads check runs, reruns them and marks a pull request ready. It also says which commit a merged pull request merged as, whether an open pull request conflicts with its base, and whether one commit holds another. A merge commit, which brings the base branch into a pull request that conflicts with it, is made through the Git Data API with both parents and moves the branch without force.
+- a **forge** that makes branches, commits and draft pull requests, labels them, reads check runs, reruns them and marks a pull request ready. A GitHub Actions check is rerun through its job, since GitHub lets an app rerequest only its own check runs. When GitHub refuses a rerun, the check counts as failed for real and goes to the `fixer` agent by name, and the run goes on. It also says which commit a merged pull request merged as, whether an open pull request conflicts with its base, and whether one commit holds another. A merge commit, which brings the base branch into a pull request that conflicts with it, is made through the Git Data API with both parents and moves the branch without force.
 
 ## The smallest example
 
@@ -69,7 +69,8 @@ An App acts as its own bot account, so EDGAR's comments and pull requests do not
    | Contents          | Read and write | Branches, commits, and Git fetches of private repositories.                        |
    | Pull requests     | Read and write | Draft pull requests and marking them ready.                                        |
    | Issues            | Read and write | The feeder, comments, labels on issues and pull requests, and the "seen" reaction. |
-   | Checks            | Read and write | Reading check runs, and rerunning them.                                            |
+   | Checks            | Read and write | Reading check runs, and rerunning the ones another app runs.                       |
+   | Actions           | Read and write | Rerunning a failed GitHub Actions job.                                             |
    | Commit statuses   | Read           | Reading the status of a commit.                                                    |
    | Metadata          | Read           | Required by GitHub for every App.                                                  |
    | Dependabot alerts | Read           | Only for a mount with `feed = "dependabot"`.                                       |
