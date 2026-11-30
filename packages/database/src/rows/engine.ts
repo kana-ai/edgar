@@ -54,6 +54,7 @@ export const runRow = z.strictObject({
   input: jsonValue,
   failure: jsonValue.nullable(),
   park_reason: z.string().nullable(),
+  priority: integer,
   created_at: timestamp,
   started_at: timestamp.nullable(),
   finished_at: timestamp.nullable(),

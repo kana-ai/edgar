@@ -59,6 +59,7 @@ await database
  * @param outcome How the session ended, or null while open.
  * @param cost Its cost in micro-dollars.
  * @param openedAt When it opened.
+ * @param retried The source of the ticket's first run, when the session's run retries it with no card.
  * @returns The run and session ids.
  */
 async function seedSession(
@@ -66,12 +67,18 @@ async function seedSession(
   outcome: 'completed' | 'failed' | null,
   cost: number,
   openedAt: Date,
+  retried?: string,
 ) {
   const project = await seedProject(database, slug);
+  const ticket = slug.toUpperCase();
+  if (retried !== undefined)
+    await seedRun(database, project, { ticket, trigger_key: `${retried}:${crypto.randomUUID()}` });
   const run = await seedRun(database, project, {
-    ticket: slug.toUpperCase(),
+    ticket,
     title: `Run in ${slug}`,
-    input: { item: { key: `KEY-${slug}` } },
+    ...(retried === undefined
+      ? { trigger_key: `linear:${crypto.randomUUID()}`, input: { item: { key: `KEY-${slug}` } } }
+      : { trigger_key: `retry:${crypto.randomUUID()}` }),
   });
   const step = await seedStep(database, run, { name: 'review', seq: 1, stage: 0 });
   const session = await database
@@ -111,7 +118,13 @@ async function seedSession(
 const now = Date.now();
 const newest = await seedSession('alpha', null, 30_000, new Date(now - 60_000));
 const middle = await seedSession('bravo', 'completed', 20_000, new Date(now - 120_000));
-const oldest = await seedSession('charlie', 'failed', 10_000, new Date(now - 180_000));
+const oldest = await seedSession(
+  'charlie',
+  'failed',
+  10_000,
+  new Date(now - 180_000),
+  'google-cloud-logging',
+);
 await seedSession('hidden', 'completed', 90_000, new Date(now - 30_000));
 
 const viewer = await contextOf('viewer@example.com', {
@@ -147,7 +160,7 @@ describe('agents', () => {
     ]);
   });
 
-  test("pages an agent's sessions newest first: the second page starts after the first and ends the list", async () => {
+  test("pages an agent's sessions newest first, each with what started its run: the second page starts after the first and ends the list", async () => {
     const get = createAgentsGet(dependencies);
     const first = await get(routes.agentsGet.input.parse({ name: 'reviewer', limit: 2 }), viewer);
     if (!first.ok) throw new Error(`the first page failed: ${first.error.code}`);
@@ -161,15 +174,17 @@ describe('agents', () => {
         session.sessionId,
         session.ticket,
         session.ticketKey,
+        session.source,
+        session.origin,
         session.outcome,
         session.costCents,
       ]);
     expect([pick(first.value), pick(second.value), second.value.nextCursor]).toEqual([
       [
-        [newest.session, 'ALPHA', 'KEY-alpha', null, 3],
-        [middle.session, 'BRAVO', 'KEY-bravo', 'completed', 2],
+        [newest.session, 'ALPHA', 'KEY-alpha', 'linear', undefined, null, 3],
+        [middle.session, 'BRAVO', 'KEY-bravo', 'linear', undefined, 'completed', 2],
       ],
-      [[oldest.session, 'CHARLIE', 'KEY-charlie', 'failed', 1]],
+      [[oldest.session, 'CHARLIE', undefined, 'retry', 'google-cloud-logging', 'failed', 1]],
       null,
     ]);
     expect(routes.agentsGet.output.parse(first.value).sessions[0]?.runId).toBe(newest.run);

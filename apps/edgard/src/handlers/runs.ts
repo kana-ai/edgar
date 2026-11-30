@@ -18,7 +18,7 @@ import {
   type stepStatuses,
   type Tables,
 } from '@edgar/database';
-import { pullSignal } from '@edgar/engine';
+import { deploySignal, pullSignal, watchTroubleSignal } from '@edgar/engine';
 import { sql, type Expression, type ExpressionBuilder, type SqlBool } from 'kysely';
 import { z } from 'zod';
 import { errors } from '../error';
@@ -89,6 +89,30 @@ const StoredBehalf = z.object({
 
 /** The first word of a trigger key, such as `linear` in `linear:card-1`, which names what started the run. */
 const sourcePattern = /^([a-z][a-z0-9-]{0,39}):/;
+
+/** The trigger key of the first run of a retried run's ticket, selected beside a run joined as `runs`; null for a run that is no retry. */
+export const originKey = sql<
+  string | null
+>`case when runs.trigger_key like 'retry:%' then (select earliest.trigger_key from runs as earliest where earliest.project_id = runs.project_id and earliest.ticket = runs.ticket order by earliest.created_at, earliest.id limit 1) end`.as(
+  'origin_key',
+);
+
+/**
+ * Says what started a run, and for a retry what started its ticket's first run.
+ * @param triggerKey The run's trigger key.
+ * @param origin The trigger key of its ticket's first run when it is a retry, else null.
+ * @returns The first word of the run's trigger key, empty when it has none, and the origin's when it has one.
+ */
+export function startOf(
+  triggerKey: string,
+  origin: string | null,
+): Pick<RunListItem, 'source' | 'origin'> {
+  const first = origin === null ? undefined : sourcePattern.exec(origin)?.[1];
+  return {
+    source: sourcePattern.exec(triggerKey)?.[1] ?? '',
+    ...(first === undefined ? {} : { origin: first }),
+  };
+}
 
 /** The start of the trigger key of every run a Chat message starts; such a run answers in Chat and is never listed among the work runs. */
 export const chatTriggerPrefix = 'answer:ui:';
@@ -847,6 +871,48 @@ export async function openQuestion(
   return parseRow(OpenQuestion, 'questions', runId, row.value);
 }
 
+/** The watch behind each signal a run can wait on while a watch checks it. */
+const watches: Readonly<Record<string, 'pull' | 'deploy'>> = {
+  [pullSignal]: 'pull',
+  [deploySignal]: 'deploy',
+};
+
+/** The reason a watch kept on a run, as it stores it. */
+const KeptReason = z.object({
+  watch: z.enum(['pull', 'deploy']),
+  stage: z.string().max(40),
+  code: z.string().max(80).optional(),
+});
+
+/**
+ * Reads why the watch a run waits on cannot check it: the newest reason that watch kept on the run, while the run still waits on it.
+ * @param database The typed database.
+ * @param run The run.
+ * @returns The reason, undefined when there is none or the run waits on nothing a watch checks, or the database failure.
+ */
+async function waitProblemOf(
+  database: Database,
+  run: RunRecord,
+): Promise<Result<OutputOf<'runsGet'>['waitProblem'], Problem>> {
+  const watch = run.status === 'waiting' ? watches[run.wait_signal ?? ''] : undefined;
+  if (watch === undefined) return ok(undefined);
+  const row = await read(database, (reader) =>
+    reader
+      .selectFrom('signals')
+      .select(['payload', 'created_at'])
+      .where('run_id', '=', run.id)
+      .where('name', '=', watchTroubleSignal)
+      .where(sql<boolean>`payload ->> 'watch' = ${watch}`)
+      .orderBy('created_at', 'desc')
+      .limit(1)
+      .executeTakeFirst(),
+  );
+  if (!row.ok) return row;
+  const kept = KeptReason.safeParse(row.value?.payload);
+  if (row.value === undefined || !kept.success) return ok(undefined);
+  return ok({ ...kept.data, at: row.value.created_at.toISOString() });
+}
+
 /**
  * Builds the handler that reads one run with its header facts.
  * @param dependencies The database.
@@ -864,6 +930,9 @@ export function createRunsGet(dependencies: RunDependencies): Handler<'runsGet'>
     if (fact === undefined) throw new Error('facts lost the run they were built for');
     const question = await openQuestion(database, found.value.run.id);
     if (!question.ok) return question;
-    return ok(runDetail(fact, new Date(), question.value));
+    const waiting = await waitProblemOf(database, found.value.run);
+    if (!waiting.ok) return waiting;
+    const detail = runDetail(fact, new Date(), question.value);
+    return ok(waiting.value === undefined ? detail : { ...detail, waitProblem: waiting.value });
   };
 }

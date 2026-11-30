@@ -74,7 +74,12 @@ const FrameSidebar = ({
         className="flex-1"
         groups={[
           ...navGroups({ waiting: waitingCount, attention: attentionCount, running: nav.running }),
-          ...projectGroups(nav.projects ?? []),
+          ...projectGroups(
+            nav.projects ?? [],
+            nav.onProjects === undefined
+              ? undefined
+              : { open: nav.projectsOpen ?? true, onToggle: nav.onProjects },
+          ),
           ...extensions,
         ]}
         current={current}

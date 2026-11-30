@@ -172,6 +172,18 @@ export { failureLog } from './feeds/failures';
 export { pollFeed, type PollOptions, type PollTally } from './feeds/poll';
 export { trackerCard } from './feeds/mirror';
 export {
+  cardOutcome,
+  requestCard,
+  serveCards,
+  switchFeeds,
+  type CardAsk,
+  type CardOutcome,
+  type CardTally,
+  type FeedState,
+  type FeedStatus,
+  type FeedTarget,
+} from './feeds/cards';
+export {
   startWindows,
   windowOf,
   windowRun,
@@ -179,6 +191,7 @@ export {
   type WindowSchedule,
 } from './feeds/windows';
 export { PullWatch, watchPulls, type PullTally, type WatchOptions } from './feeds/pulls';
+export { watchTroubleSignal, type WatchFailure } from './feeds/faults';
 export {
   DeployHeard,
   deploySignal,

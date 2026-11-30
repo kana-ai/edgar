@@ -355,6 +355,38 @@ describe('runsList', () => {
     ]);
   });
 
+  test('says why the watch a run waits on cannot check it, and nothing once it waits on something else', async () => {
+    const watched = await seedProject(database, 'watched');
+    const waitingOn = (signal: string) =>
+      seedRun(database, watched, {
+        status: 'waiting',
+        waiting_on: 'signal',
+        wait_signal: signal,
+        wake_at: at(60),
+        started_at: at(1),
+      });
+    const stuck = await waitingOn('deploy.live');
+    const moved = await waitingOn('pull.closed');
+    const reason = { watch: 'deploy', stage: 'placement', code: 'error_example_unauthenticated' };
+    await database
+      .insertInto('signals')
+      .values(
+        [stuck, moved].map((run) => ({
+          run_id: run,
+          name: 'watch.unchecked',
+          dedupe_key: 'deploy:placement:error_example_unauthenticated',
+          payload: jsonb(reason),
+          sent_by: 'deploys',
+        })),
+      )
+      .execute();
+    const shown = await get(routes.runsGet.input.parse({ runId: stuck }), admin);
+    if (!shown.ok) throw new Error(shown.error.code);
+    expect(routes.runsGet.output.parse(shown.value).waitProblem).toMatchObject(reason);
+    const other = await get(routes.runsGet.input.parse({ runId: moved }), admin);
+    expect(other.ok && other.value.waitProblem).toBeUndefined();
+  });
+
   test('refuses a cursor no page gave', async () => {
     const page = await list(routes.runsList.input.parse({ cursor: '42' }), viewer);
     expect(page).toMatchObject({ ok: false, error: { code: 'error_cursor_invalid' } });

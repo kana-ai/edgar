@@ -34,6 +34,8 @@ export function isCancelled(signal: AbortSignal): boolean {
 export interface StepSnapshot {
   readonly delivery: Delivery | null;
   readonly attempt: number;
+  /** The outage requeues the step already had; they spend no attempt but lengthen the next outage's backoff. */
+  readonly requeues: number;
   readonly retry: RetryPolicy;
   readonly deadline: Date;
 }
@@ -50,7 +52,7 @@ export type Decision<Output> =
   | { readonly do: 'cancel' }
   | { readonly do: 'succeed'; readonly output: Output }
   | { readonly do: 'retry'; readonly afterSeconds: number }
-  | { readonly do: 'requeue'; readonly afterSeconds: number }
+  | { readonly do: 'requeue'; readonly afterSeconds: number; readonly failure: CallFailure }
   | { readonly do: 'lookup' }
   | { readonly do: 'fail'; readonly failure: CallFailure };
 
@@ -72,8 +74,11 @@ export function decide<Output>(
   const reached = failure.progress === 'sent_without_answer' || failure.progress === 'bad_answer';
   if (reached && step.delivery === 'lookup') return { do: 'lookup' };
   if (failure.retry !== 'temporary') return { do: 'fail', failure };
+  if (failure.kind === 'unavailable') {
+    const waited = backoffSeconds(step.attempt + step.requeues, step.retry, context.random);
+    return requeue(step, failure, waited, context.now);
+  }
   const afterSeconds = backoffSeconds(step.attempt, step.retry, context.random);
-  if (failure.kind === 'unavailable') return requeue(step, failure, afterSeconds, context.now);
   const attemptsLeft = step.attempt < step.retry.attempts;
   if (attemptsLeft && (!reached || step.delivery === 'idempotent'))
     return { do: 'retry', afterSeconds };
@@ -81,7 +86,7 @@ export function decide<Output>(
 }
 
 /**
- * Requeues the run after an outage without spending an attempt, until the run's deadline.
+ * Requeues the run after an outage without spending an attempt, until the run's deadline; the requeue keeps the outage, so the journal says why the run waits.
  * @param step The step, for its run deadline.
  * @param failure The outage.
  * @param afterSeconds The backoff before the run is ready again.
@@ -96,5 +101,5 @@ function requeue<Output>(
 ): Decision<Output> {
   return now.getTime() + afterSeconds * 1000 >= step.deadline.getTime()
     ? { do: 'fail', failure: { ...failure, retry: 'exhausted' } }
-    : { do: 'requeue', afterSeconds };
+    : { do: 'requeue', afterSeconds, failure };
 }

@@ -7,7 +7,7 @@ import {
   type RevisePorts,
   type RunLimits,
   type ThreadPorts,
-} from '@edgar/agents';
+} from '@edgar/extension-workflows';
 import type { Workspace } from '@edgar/configuration';
 import {
   err,

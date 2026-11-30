@@ -15,7 +15,7 @@ import {
 } from 'react';
 import type { RunHit } from '#web/library/services/shell';
 import { commandGroupsOf } from './commands';
-import { sidebarCookieOf } from './fold';
+import { projectsCookieOf, sidebarCookieOf } from './fold';
 import { followTheme, themeCookieOf } from './theme';
 
 /** What every page's frame shares: the signed-in person, the sidebar's fold, the appearance and the command menu. */
@@ -30,8 +30,11 @@ type Shell = {
   /** The projects the person can see, with their running counts. */
   readonly projects?: readonly SidebarProject[] | undefined;
   readonly collapsed: boolean;
+  /** Whether the sidebar's Projects group shows its projects. */
+  readonly projectsOpen: boolean;
   readonly theme: Theme;
   readonly onCollapse: () => void;
+  readonly onProjects: () => void;
   readonly onSearch: () => void;
   readonly onTheme: (theme: Theme) => void;
 };
@@ -39,8 +42,10 @@ type Shell = {
 const ShellContext = createContext<Shell>({
   accountName: 'Not signed in',
   collapsed: false,
+  projectsOpen: true,
   theme: 'system',
   onCollapse: () => undefined,
+  onProjects: () => undefined,
   onSearch: () => undefined,
   onTheme: () => undefined,
 });
@@ -111,7 +116,7 @@ function useTheme(initial: Theme): readonly [Theme, (theme: Theme) => void] {
 
 /**
  * Holds the frame every page shares: the account, the sidebar's fold and the appearance, each remembered in a cookie, and the command menu on ⌘K or Search.
- * @param props The account and its running counts, the fold and the appearance the cookies remembered, the run search and the page.
+ * @param props The account and its running counts, the fold, the Projects group and the appearance the cookies remembered, the run search and the page.
  * @returns The page inside the shared frame, with the command menu.
  */
 export function ShellProvider(props: {
@@ -121,12 +126,14 @@ export function ShellProvider(props: {
   readonly running?: number | undefined;
   readonly projects?: readonly SidebarProject[] | undefined;
   readonly collapsed: boolean;
+  readonly projectsOpen: boolean;
   readonly theme: Theme;
   readonly searchRuns: SearchRuns;
   readonly children: ReactNode;
 }) {
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(props.collapsed);
+  const [projectsOpen, setProjectsOpen] = useState(props.projectsOpen);
   const [theme, onTheme] = useTheme(props.theme);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -139,11 +146,16 @@ export function ShellProvider(props: {
       running: props.running,
       projects: props.projects,
       collapsed,
+      projectsOpen,
       theme,
       onTheme,
       onCollapse: () => {
         document.cookie = sidebarCookieOf(!collapsed);
         setCollapsed(!collapsed);
+      },
+      onProjects: () => {
+        document.cookie = projectsCookieOf(!projectsOpen);
+        setProjectsOpen(!projectsOpen);
       },
       onSearch: () => {
         setOpen(true);
@@ -156,6 +168,7 @@ export function ShellProvider(props: {
       props.running,
       props.projects,
       collapsed,
+      projectsOpen,
       theme,
       onTheme,
     ],

@@ -2,11 +2,11 @@ import {
   loadProjectSkills,
   loadRegistry,
   runModes,
-  stageProblems,
   type Registry,
   type RunMode,
   type SkillCatalog,
 } from '@edgar/agents';
+import { stageProblems } from '@edgar/extension-workflows';
 import { repositoryPrivate, type Project, type Workspace } from '@edgar/configuration';
 import {
   describeThrown,

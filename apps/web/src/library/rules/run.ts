@@ -15,7 +15,7 @@ import type { TimelineStage } from '@edgar/ui/timeline';
 import { clockOf } from './format';
 import { starterOf, ticketOf } from './runs';
 import { plainTimeline, shownStateOf, stagesOf, stoppedIndexOf } from './summary';
-import { waitBlocksOf } from './wait';
+import { headerStatusOf, heardLabelsOf, waitBlocksOf } from './wait';
 
 /** What the run page is built from; a part that did not load is undefined, and its tab is named in `failed`. */
 export type RunParts = {
@@ -546,14 +546,18 @@ function countsOf(parts: RunParts): RunPage['counts'] {
  */
 export function pageOf(parts: RunParts, zone: string): RunPage {
   const { detail } = parts;
-  const timeline = plainTimeline(detail.workflow, parts.timeline);
+  const timeline = plainTimeline(
+    detail.workflow,
+    parts.timeline,
+    heardLabelsOf(detail, parts.timeline, zone),
+  );
   const stages = timeline?.stages ?? [];
   return {
     id: detail.runId,
     ticket: ticketOf(detail).label,
     ticketHref: ticketOf(detail).href,
     title: detail.title,
-    status: { state: shownStateOf(detail) },
+    status: headerStatusOf(detail, parts.timeline),
     meta: metaOf(detail, zone),
     metrics: metricsOf(parts),
     actions: actionsOf[detail.state],

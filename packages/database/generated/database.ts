@@ -50,6 +50,19 @@ export interface Artifacts {
   step_id: string | null;
 }
 
+export interface CardRequests {
+  due_at: Generated<Timestamp>;
+  failure: Json | null;
+  feed_id: string;
+  id: Generated<string>;
+  reference: string;
+  requested_at: Generated<Timestamp>;
+  requested_by: string | null;
+  run_id: string | null;
+  settled_at: Timestamp | null;
+  started: boolean | null;
+}
+
 export interface ChatMessages {
   answer_run_id: string | null;
   body: string;
@@ -119,12 +132,14 @@ export interface Decisions {
 }
 
 export interface FeedItems {
+  assigned_to_edgar: boolean | null;
   author_id: string;
   body: string;
   feed_id: string;
   id: Generated<string>;
   received_at: Generated<Timestamp>;
   run_id: string | null;
+  state: string | null;
   title: string;
   trust: string;
   upstream_id: string;
@@ -285,6 +300,7 @@ export interface Runs {
   input: Json;
   internal_retries: Generated<number>;
   park_reason: string | null;
+  priority: Generated<number>;
   project_id: string;
   ready_at: Generated<Timestamp>;
   release: string;
@@ -429,6 +445,7 @@ export interface Workers {
 export interface DB {
   agents: Agents;
   artifacts: Artifacts;
+  card_requests: CardRequests;
   chat_messages: ChatMessages;
   chat_threads: ChatThreads;
   config_generations: ConfigGenerations;

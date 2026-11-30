@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import type { SilenceRequest } from '@edgar/agents';
+import type { SilenceRequest } from '@edgar/extension-workflows';
 import { ok, runId as runIdSchema, upstreamId, type RunId } from '@edgar/core';
 import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';

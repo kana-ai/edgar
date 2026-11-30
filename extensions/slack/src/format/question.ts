@@ -187,8 +187,6 @@ export function updateText(
       return `It was taken by ${tagged(update.by, mention)}.`;
     case 'ended':
       return `${update.said === undefined ? endings[update.outcome] : prose(update.said)}${runLink(run, update.link)}`;
-    case 'moved_on':
-      return 'The card was moved on. Picking it back up.';
     default:
       update satisfies never;
       throw new Error('unreachable');

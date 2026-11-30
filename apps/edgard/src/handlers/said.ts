@@ -1,4 +1,4 @@
-import { Plan, TriageAnswer } from '@edgar/agents';
+import { Plan, TriageAnswer } from '@edgar/extension-workflows';
 import type { OutputOf, TimelineStep } from '@edgar/contracts';
 import { fromThrowing } from '@edgar/core';
 import type { stepRow } from '@edgar/database';

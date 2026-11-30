@@ -1,4 +1,4 @@
-import { evidenceLines, readWindow } from '@edgar/agents';
+import { evidenceLines, readWindow } from '@edgar/extension-workflows';
 import { untrusted, type LogSource } from '@edgar/core';
 import type { Block, Section } from './guidance';
 

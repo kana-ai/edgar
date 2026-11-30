@@ -14,6 +14,7 @@ import { owe } from '../delivery/owe';
 import type { Workflow, WorkflowTrigger } from '../steps/define';
 import { createRun, type NewRun } from '../store/runs';
 import { pullSignal, sendSignal } from '../store/signals';
+import { startedBy } from './family';
 import { leadOf, ownerOf, type ProjectFeed, type Routing } from './routes';
 import type { FeedSettings } from './sync';
 import { commentIntake, type TrustRules } from './trust';
@@ -151,7 +152,7 @@ async function revisableRun(
       where.or([
         where.and([
           where('runs.ticket', '=', comment.on),
-          where('runs.trigger_key', '=', `${feed.extension}:${comment.on}`),
+          startedBy('runs.trigger_key', `${feed.extension}:${comment.on}`),
         ]),
         where(pull, '=', comment.onUrl),
       ]),
@@ -245,7 +246,7 @@ async function askingRun(
         where.and([
           where('runs.ticket', '=', comment.on),
           where.or([
-            where('runs.trigger_key', '=', `${feed.extension}:${comment.on}`),
+            startedBy('runs.trigger_key', `${feed.extension}:${comment.on}`),
             sql<boolean>`runs.settings->>'feed' = ${feed.name}`,
           ]),
         ]),

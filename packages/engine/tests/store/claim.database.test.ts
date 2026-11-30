@@ -1,5 +1,14 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { memberId, microUsd, ok, projectId, workerId } from '@edgar/core';
+import {
+  err,
+  memberId,
+  microUsd,
+  ok,
+  projectId,
+  workerId,
+  type ProjectId,
+  type RunId,
+} from '@edgar/core';
 import { transaction } from '@edgar/database';
 import { race } from '@edgar/database/harness';
 import { sql } from 'kysely';
@@ -45,6 +54,41 @@ afterAll(async () => {
  */
 function request(workerId: ClaimRequest['workerId'], free: number): ClaimRequest {
   return { workerId, free, after: null, workflows: [testWorkflow()], release };
+}
+
+/**
+ * Sets the stored priority of a run.
+ * @param run The run.
+ * @param priority The rank, 0 urgent to 3 low.
+ * @returns Once stored.
+ */
+async function prioritize(run: RunId, priority: number): Promise<void> {
+  await database().updateTable('runs').set({ priority }).where('id', '=', run).execute();
+}
+
+/**
+ * Counts the held runs of the test workflow that no step took to stage 1, which a cap below stage 1 counts.
+ * @returns The count.
+ */
+async function heldEarly(): Promise<number> {
+  const held = await database()
+    .selectFrom('runs')
+    .select((row) => row.fn.countAll<number>().as('n'))
+    .where('status', 'in', ['claimed', 'running'])
+    .where('workflow', '=', 'test.flow')
+    .where((row) =>
+      row.not(
+        row.exists(
+          row
+            .selectFrom('steps')
+            .select('steps.id')
+            .whereRef('steps.run_id', '=', 'runs.id')
+            .where('steps.stage', '>=', 1),
+        ),
+      ),
+    )
+    .executeTakeFirstOrThrow();
+  return Number(held.n);
 }
 
 /**
@@ -145,10 +189,11 @@ describe('claimRuns', () => {
     expect(older).not.toBe(resumed);
   });
 
-  test('while new work is paused claims only runs already under way, and the waiting ones once resumed', async () => {
+  test('while new work is paused claims only runs already under way, not even an urgent new one, and the waiting ones once resumed', async () => {
     await quiet();
     const project = await seedProject(database());
     const fresh = await seedRun(database(), project);
+    await prioritize(fresh, 0);
     const resumed = await seedRun(database(), project);
     await database().updateTable('runs').set({ epoch: 2 }).where('id', '=', resumed).execute();
     const member = await database()
@@ -209,6 +254,74 @@ describe('claimRuns', () => {
       expect([ids(started), ids(held), ids(raised)]).toEqual([[under], [resumed], [waiting]]);
     },
   );
+
+  test('claims an urgent run before an older normal one of its project, and a high one before a low one', async () => {
+    await quiet();
+    const project = await seedProject(database());
+    const older = await seedRun(database(), project);
+    const low = await seedRun(database(), project);
+    const high = await seedRun(database(), project);
+    const urgent = await seedRun(database(), project);
+    await Promise.all([prioritize(low, 3), prioritize(high, 1), prioritize(urgent, 0)]);
+    const worker = await seedWorker(database());
+    const order: RunId[] = [];
+    for (let pass = 0; pass < 4; pass += 1) {
+      const claimed = await transaction(database(), async (open) =>
+        ok(await claimRuns(open, request(worker, 1))),
+      );
+      order.push(...(claimed.ok ? claimed.value.map((run) => run.fence.runId) : []));
+    }
+    expect(order).toEqual([urgent, high, older, low]);
+  });
+
+  test('serves the project with the most urgent run first, and keeps the rotation among projects of equal priority', async () => {
+    await quiet();
+    const [first, second, third] = (
+      await Promise.all([seedProject(database()), seedProject(database()), seedProject(database())])
+    )
+      .toSorted()
+      .map((project) => projectId.parse(project));
+    if (first === undefined || second === undefined || third === undefined)
+      throw new Error('three projects were not seeded');
+    await seedRun(database(), first);
+    await seedRun(database(), third);
+    await prioritize(await seedRun(database(), second), 0);
+    const worker = await seedWorker(database());
+    const claim = (after: ProjectId | null) =>
+      transaction(database(), async (open) =>
+        ok(await claimRuns(open, { ...request(worker, 10), after })),
+      );
+    const mixed = await claim(null);
+    for (const project of [first, second, third])
+      await prioritize(await seedRun(database(), project), 1);
+    const equal = await claim(first);
+    const projects = (claimed: typeof mixed) =>
+      claimed.ok ? claimed.value.map((run) => run.projectId) : [];
+    expect(projects(mixed)).toEqual([second, first, third]);
+    expect(projects(equal)).toEqual([second, third, first]);
+  });
+
+  test('keeps the stage cap for urgent runs, taking the most urgent capped run into the free place', async () => {
+    await runningRun(database());
+    await quiet();
+    const held = await heldEarly();
+    const [left, right] = await Promise.all([seedProject(database()), seedProject(database())]);
+    const normal = await seedRun(database(), left);
+    const urgent = await seedRun(database(), right);
+    const waiting = await seedRun(database(), right);
+    await Promise.all([prioritize(urgent, 0), prioritize(waiting, 0)]);
+    const worker = await seedWorker(database());
+    const cap = { workflow: 'test.flow', below: 1, limit: held + 1 };
+    const claim = () =>
+      transaction(database(), async (open) =>
+        ok(await claimRuns(open, { ...request(worker, 10), cap })),
+      );
+    const first = await claim();
+    const full = await claim();
+    expect(first.ok && first.value.map((run) => run.fence.runId)).toEqual([urgent]);
+    expect(full).toEqual({ ok: true, value: [] });
+    expect([normal, waiting]).not.toContain(urgent);
+  });
 
   test('journals run_claimed and leases each claimed run with the hash of its token', async () => {
     await quiet();
@@ -281,23 +394,7 @@ describe('claim plan', () => {
   test('holds no more runs before a capped stage than the cap allows, counting the ones already held', async () => {
     await runningRun(database());
     await quiet();
-    const held = await database()
-      .selectFrom('runs')
-      .select((row) => row.fn.countAll<number>().as('n'))
-      .where('status', 'in', ['claimed', 'running'])
-      .where('workflow', '=', 'test.flow')
-      .where((row) =>
-        row.not(
-          row.exists(
-            row
-              .selectFrom('steps')
-              .select('steps.id')
-              .whereRef('steps.run_id', '=', 'runs.id')
-              .where('steps.stage', '>=', 1),
-          ),
-        ),
-      )
-      .executeTakeFirstOrThrow();
+    const held = await heldEarly();
     const early = await Promise.all(
       [1, 2, 3].map(async () => seedRun(database(), await seedProject(database()))),
     );
@@ -305,7 +402,7 @@ describe('claim plan', () => {
     await seedStep(database(), { run_id: later, name: 'mark', kind: 'local', status: 'pending' });
     await database().updateTable('steps').set({ stage: 1 }).where('run_id', '=', later).execute();
     const worker = await seedWorker(database());
-    const cap = { workflow: 'test.flow', below: 1, limit: Number(held.n) + 2 };
+    const cap = { workflow: 'test.flow', below: 1, limit: held + 2 };
     const claimed = await transaction(database(), async (open) =>
       ok(await claimRuns(open, { ...request(worker, 10), cap })),
     );
@@ -339,6 +436,40 @@ describe('claim plan', () => {
     const ids = claimed.ok ? claimed.value.map((run) => run.fence.runId) : [];
     expect(ids).toContain(later);
     expect(ids).not.toContain(waiting);
+  });
+
+  test('claims through runs_claim_index on 100,000 runs, under the triage cap, reading a bounded number of pages', async () => {
+    const projects = await Promise.all(Array.from({ length: 20 }, () => seedProject(database())));
+    const workflow = testWorkflow();
+    const seen = { plan: '' };
+    const loaded = await transaction(database(), async (open) => {
+      await sql`
+        INSERT INTO runs (project_id, workflow, workflow_fingerprint, release, trigger_key, title,
+          budget_micro_usd, deadline_at, settings, input, status, finished_at, priority, ready_at)
+        SELECT (${projects}::uuid[])[1 + (n / 10) % 20], ${workflow.name}, ${workflow.fingerprint}, ${release},
+          'load-' || n, 'Load run', 1000000, now() + interval '1 hour', '{}', '{}',
+          CASE WHEN n % 10 = 0 THEN 'pending' ELSE 'succeeded' END,
+          CASE WHEN n % 10 = 0 THEN NULL ELSE now() END,
+          (n / 200) % 4, now() - n * interval '1 second'
+        FROM generate_series(1, 100000) n`.execute(open);
+      await sql`ANALYZE runs`.execute(open);
+      const plan = await sql<{ 'QUERY PLAN': string }>`EXPLAIN (ANALYZE, BUFFERS) ${claimStatement({
+        workerId: workerId.parse(crypto.randomUUID()),
+        free: 4,
+        after: null,
+        workflows: [workflow],
+        release,
+        cap: { workflow: workflow.name, below: 1, limit: 1000 },
+      })}`.execute(open);
+      seen.plan = plan.rows.map((row) => row['QUERY PLAN']).join('\n');
+      return err('rolled back');
+    });
+    const buffers = Number(/Buffers: shared hit=(\d+)/.exec(seen.plan)?.[1] ?? Infinity);
+    expect(loaded).toEqual({ ok: false, error: 'rolled back' });
+    expect(seen.plan).toContain('runs_claim_index');
+    expect(seen.plan).toContain('runs_held_index');
+    expect(seen.plan).not.toContain('Seq Scan on runs');
+    expect(buffers).toBeLessThan(2000);
   });
 
   test('reaches runs through runs_claim_index and waits through runs_wake_index', async () => {

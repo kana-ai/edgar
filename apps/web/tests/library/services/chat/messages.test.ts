@@ -76,6 +76,7 @@ describe('threadOf', () => {
       run: {
         runId: other,
         ticket: 'WEB-7',
+        source: 'linear',
         title: 'Fix the login page',
         state: 'running',
         project: 'web',

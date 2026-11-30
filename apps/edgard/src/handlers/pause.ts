@@ -45,7 +45,7 @@ async function shown(database: Database): Promise<OutputOf<'pause'>> {
  * @param scope The request's scope.
  * @returns The member, or null.
  */
-function memberOf(scope: Scope): MemberId | null {
+export function memberOf(scope: Scope): MemberId | null {
   return scope.principal.kind === 'member' ? scope.principal.member : null;
 }
 
