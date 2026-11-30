@@ -1,6 +1,8 @@
-import { err, ok, type CommitRequest, type ProviderError, type Result } from '@edgar/core';
+import { err, ok, problem, type CommitRequest, type ProviderError, type Result } from '@edgar/core';
 import { z } from 'zod';
-import { badAnswer } from '../client/mapping';
+import { badAnswer, notSent } from '../client/mapping';
+import { errors } from '../error';
+import { head } from './refs';
 import { send, Sha, type GithubForgeContext } from './request';
 
 const Created = z.object({ sha: Sha });
@@ -67,7 +69,46 @@ async function entriesOf(
 }
 
 /**
- * Commits through the Git Data API: blobs, a tree on the expected head's tree, a commit whose one parent is the expected head, then the branch moved to it without force, so a branch that moved meanwhile refuses it as a conflict. A merge commit's tree is built on the merged commit's tree instead, and its parents are the expected head and the merged commit. Every id GitHub returns must be 40 hex digits. shortcut: every file is written with mode 100644, so an executable file rewritten this way loses its executable bit; read the base tree's modes if that ever matters.
+ * Moves the branch to the new commit only while it is still at the expected head: GitHub's ref update without force refuses only a move that is not a fast forward, so a branch the author force-pushed back to an older commit would take the new commit and bring back the commits they removed. The branch is read right before the move, and one at any other commit, or gone, is a conflict and is not moved.
+ * shortcut: GitHub's REST ref update has no compare-and-swap, so a push in the moment between the read and the move is not caught here; createCommitOnBranch's expected head closes it for a commit that fits inline and is not a merge.
+ * @param context The token and the fetcher.
+ * @param request The commit.
+ * @param sha The new commit.
+ * @param signal Cancels the calls.
+ * @returns The new commit, or the failure; a branch that moved is `error_github_conflict`.
+ */
+async function moved(
+  context: GithubForgeContext,
+  request: CommitRequest,
+  sha: string,
+  signal: AbortSignal,
+): Promise<Result<{ readonly sha: string }, ProviderError>> {
+  const { repository, branch, expectedHead } = request;
+  const operation = 'git.refs.update';
+  const current = await head(context, repository, branch, signal);
+  if (!current.ok) return current;
+  const call = { operation, target: repository, read: false };
+  if (current.value !== expectedHead)
+    return err(notSent(problem(errors, 'error_github_conflict', { operation }), call));
+  const updated = await send(
+    context,
+    {
+      method: 'PATCH',
+      path: `/repos/${repository}/git/refs/heads/${branch}`,
+      body: { sha, force: false },
+      operation,
+      repository,
+    },
+    Moved,
+    signal,
+  );
+  if (!updated.ok) return updated;
+  if (updated.value.object.sha === sha) return ok({ sha });
+  return err(badAnswer(call, { moved: updated.value.object.sha }));
+}
+
+/**
+ * Commits through the Git Data API: blobs, a tree on the expected head's tree, a commit whose one parent is the expected head, then the branch moved to it without force and only while it is still at the expected head, so a branch that moved meanwhile refuses it as a conflict. A merge commit's tree is built on the merged commit's tree instead, and its parents are the expected head and the merged commit. Every id GitHub returns must be 40 hex digits. shortcut: every file is written with mode 100644, so an executable file rewritten this way loses its executable bit; read the base tree's modes if that ever matters.
  * @param context The token and the fetcher.
  * @param request The commit.
  * @param signal Cancels the calls.
@@ -99,22 +140,5 @@ export async function commitByTree(
   };
   const made = await post(context, request, 'commits', commitBody, signal);
   if (!made.ok) return made;
-  const operation = 'git.refs.update';
-  const moved = await send(
-    context,
-    {
-      method: 'PATCH',
-      path: `/repos/${repository}/git/refs/heads/${request.branch}`,
-      body: { sha: made.value.sha, force: false },
-      operation,
-      repository,
-    },
-    Moved,
-    signal,
-  );
-  if (!moved.ok) return moved;
-  if (moved.value.object.sha === made.value.sha) return ok({ sha: made.value.sha });
-  return err(
-    badAnswer({ operation, target: repository, read: false }, { moved: moved.value.object.sha }),
-  );
+  return moved(context, request, made.value.sha, signal);
 }

@@ -114,6 +114,7 @@ function replySteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 export function pullReview(ports: CardPorts): Result<Workflow, Problem> {
   return defineWorkflow({
     name: pullReviewWorkflow,
+    revisable: false,
     steps: [
       ...openSteps(ports),
       ...roundSteps(ports),

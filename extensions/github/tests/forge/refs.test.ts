@@ -1,6 +1,7 @@
 import { Secret } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
-import { branch, head } from '../../src/forge/refs';
+import { branch, branchProtected, head } from '../../src/forge/refs';
+import { z } from 'zod';
 import { answer, captured, fixture, replay } from '../fixtures/replay';
 
 const token = 'ghp_forge_token_never_logged';
@@ -106,5 +107,42 @@ describe('branch', () => {
       error: { code: 'error_github_name_invalid' },
     });
     expect(sent).toHaveLength(0);
+  });
+});
+
+describe('branchProtected', () => {
+  test('reads whether GitHub protects a branch from its captured answer', async () => {
+    const found = await captured('forge/refs/branch');
+    const body = z.record(z.string(), z.unknown()).parse(found.body);
+    const guarded = contextWith([answer(200, { ...body, protected: true })]);
+    const open = contextWith([await fixture('forge/refs/branch')]);
+    expect(await branchProtected(guarded.context, 'octo/example', 'move-button', signal)).toEqual({
+      ok: true,
+      value: true,
+    });
+    expect(await branchProtected(open.context, 'octo/example', 'move-button', signal)).toEqual({
+      ok: true,
+      value: false,
+    });
+    expect(new URL(open.sent[0]?.url ?? '').pathname).toBe(
+      '/repos/octo/example/branches/move-button',
+    );
+  });
+
+  test('maps a missing branch to a permanent not found', async () => {
+    const { context } = contextWith([await fixture('errors/missing')]);
+    expect(await branchProtected(context, 'octo/example', 'gone', signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_not_found', retry: 'permanent' },
+    });
+  });
+
+  test('refuses a bad branch name without a request', async () => {
+    const { context, sent } = contextWith([]);
+    expect(await branchProtected(context, 'octo/example', 'bad..name', signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_name_invalid' },
+    });
+    expect(sent).toEqual([]);
   });
 });

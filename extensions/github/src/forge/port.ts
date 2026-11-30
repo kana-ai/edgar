@@ -4,7 +4,7 @@ import { comments } from './comments';
 import { commit } from './commit';
 import { contains } from './compare';
 import { editBody, findPull, label, openDraft, pull, ready } from './pulls';
-import { branch, head } from './refs';
+import { branch, branchProtected, head } from './refs';
 import type { GithubForgeContext } from './request';
 
 /**
@@ -25,6 +25,8 @@ export function githubForge(context: GithubForgeContext): Forge {
     checks: (repository, sha, signal) => checks(context, repository, sha, signal),
     rerun: (repository, check, signal) => rerun(context, repository, check, signal),
     log: (repository, check, signal) => log(context, repository, check, signal),
+    branchProtected: (repository, name, signal) =>
+      branchProtected(context, repository, name, signal),
     contains: (repository, ancestor, sha, signal) =>
       contains(context, repository, ancestor, sha, signal),
     ready: (repository, number, signal) => ready(context, repository, number, signal),

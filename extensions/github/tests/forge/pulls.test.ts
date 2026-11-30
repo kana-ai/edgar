@@ -28,6 +28,7 @@ const draft = {
   headSha: '7638417db6d59f3c431d3e1f261cc637155684cd',
   headRepository: 'octo/example',
   author: '1000001',
+  base: 'main',
   draft: true,
   state: 'open',
   mergeable: 'unknown',
@@ -118,6 +119,14 @@ describe('pull', () => {
       false,
       false,
     ]);
+  });
+
+  test('reads the branch the pull request goes into', async () => {
+    const { context } = contextWith([await fixture('forge/pulls/open')]);
+    expect(await pull(context, 'octo/example', 43, signal)).toMatchObject({
+      ok: true,
+      value: { base: 'main' },
+    });
   });
 
   test('maps a missing pull request to a permanent not found', async () => {

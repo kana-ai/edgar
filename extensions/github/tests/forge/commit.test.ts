@@ -125,6 +125,7 @@ describe('commit', () => {
       await fixture('forge/commit/blob'),
       await fixture('forge/commit/tree'),
       await fixture('forge/commit/commit'),
+      await fixture('forge/refs/ref'),
       await fixture('forge/commit/updated'),
     ]);
     const files = [{ path: 'large.bin', contents: large }];
@@ -141,6 +142,7 @@ describe('commit', () => {
       await fixture('forge/commit/blob'),
       await fixture('forge/commit/tree'),
       await fixture('forge/commit/commit'),
+      await fixture('forge/refs/ref'),
       await fixture('forge/commit/updated'),
     ]);
     const merge = '9fb037999f264ba9a7fc6274d15fa3ae2ab98312';

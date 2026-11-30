@@ -347,6 +347,18 @@ export const errors = {
       'Pull request #{number} was not opened by the author the work item names, so Edgar does not check it out or push to it.',
     fix: 'Nothing to do; the next version of the pull request starts a new review under its real author.',
   },
+  error_pull_base_not_default: {
+    kind: 'denied',
+    description:
+      'Pull request #{number} goes into #{base}, not into the default branch #{branch}, so Edgar does not check it out or push to it.',
+    fix: 'Review a pull request into another branch by hand; Edgar reviews only pull requests into #{branch}.',
+  },
+  error_pull_head_protected: {
+    kind: 'denied',
+    description:
+      'Pull request #{number} comes from #{branch}, a branch the forge protects, so Edgar does not check it out or push to it.',
+    fix: 'Open the pull request from a branch of its own, not from a protected one.',
+  },
   error_pull_default_branch: {
     kind: 'denied',
     description:

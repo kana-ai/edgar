@@ -5,6 +5,7 @@ import {
   problem,
   protectedPaths,
   type CallFailure,
+  type Forge,
   type NoticePull,
   type PullRequest,
   type RepositoryName,
@@ -71,24 +72,64 @@ function numberIn(upstreamId: string, repository: RepositoryName): Result<number
   return ok(Number(number));
 }
 
+/** The paths a review always protects on top of the project's own: the forge's workflows and Edgar's own configuration, which a fixer never changes in a person's pull request. */
+const reviewProtected = ['.github/**', '.edgar/**', 'edgar.toml', 'edgar.config.ts'];
+
 /**
- * Refuses a pull request whose head is not a branch of the project's repository, or that the item's author did not open; a forge that names neither is refused too.
+ * Refuses a pull request whose head is not a branch of the project's repository, that the item's author did not open, or that goes into another branch than the project's default one, such as a promotion or a release branch; a forge that names none of them is refused too.
  * @param pull The pull request as the forge reports it.
- * @param repository The project's repository.
+ * @param project The project.
  * @param author The item author's stable id.
  * @returns Nothing, or the stop.
  */
 function ownPull(
   pull: PullRequest,
-  repository: RepositoryName,
+  project: ProjectFacts,
   author: string,
 ): Result<void, CallFailure> {
+  const { repository, defaultBranch } = project;
+  const { number } = pull;
   const head = pull.headRepository ?? 'an unnamed repository';
   if (head.toLowerCase() !== repository.toLowerCase())
-    return err(stop(problem(errors, 'error_pull_fork', { number: pull.number, head, repository })));
+    return err(stop(problem(errors, 'error_pull_fork', { number, head, repository })));
   if (pull.author !== author)
-    return err(stop(problem(errors, 'error_pull_author_mismatch', { number: pull.number })));
+    return err(stop(problem(errors, 'error_pull_author_mismatch', { number })));
+  if (pull.base !== defaultBranch) {
+    const into = pull.base ?? 'an unnamed branch';
+    return err(
+      stop(
+        problem(errors, 'error_pull_base_not_default', {
+          number,
+          base: into,
+          branch: defaultBranch,
+        }),
+      ),
+    );
+  }
   return ok(undefined);
+}
+
+/**
+ * Refuses a pull request whose head branch the forge protects, so a fix is never pushed onto a long-lived branch; a forge that cannot tell lets it through.
+ * @param forge The project's forge.
+ * @param repository The project's repository.
+ * @param pull The pull request as the forge reports it.
+ * @param signal Stops the read.
+ * @returns Nothing, or the stop or the failure to read the branch.
+ */
+async function openHead(
+  forge: Forge,
+  repository: RepositoryName,
+  pull: PullRequest,
+  signal: AbortSignal,
+): Promise<Result<void, CallFailure>> {
+  if (forge.branchProtected === undefined) return ok(undefined);
+  const guarded = await forge.branchProtected(repository, pull.head, signal);
+  if (!guarded.ok) return guarded;
+  if (!guarded.value) return ok(undefined);
+  return err(
+    stop(problem(errors, 'error_pull_head_protected', { number: pull.number, branch: pull.head })),
+  );
 }
 
 /**
@@ -163,17 +204,21 @@ export async function checkedOut(
 ): Promise<Result<z.infer<typeof Opened> | z.infer<typeof Unreviewable>, CallFailure>> {
   const team = teamOnly({ input });
   if (!team.ok) return team;
-  const project = await ports.project(context);
-  if (!project.ok) return project;
-  const { mount, repository, defaultBranch } = project.value;
+  const read = await ports.project(context);
+  if (!read.ok) return read;
+  const guarded = new Set([...read.value.protected, ...reviewProtected]);
+  const project = { ...read.value, protected: [...guarded] };
+  const { mount, repository, defaultBranch } = project;
   const number = numberIn(input.item.upstreamId, repository);
   if (!number.ok) return number;
   const forge = forgeOf(ports, mount);
   if (!forge.ok) return forge;
   const pull = await forge.value.pull(repository, number.value, signal);
   if (!pull.ok) return pull;
-  const own = ownPull(pull.value, repository, input.item.authorId);
+  const own = ownPull(pull.value, project, input.item.authorId);
   if (!own.ok) return own;
+  const open = await openHead(forge.value, repository, pull.value, signal);
+  if (!open.ok) return open;
   const base = await forge.value.head(repository, defaultBranch, signal);
   if (!base.ok) return base;
   if (base.value === undefined)
@@ -181,14 +226,7 @@ export async function checkedOut(
   const commits = { head: pull.value.headSha, base: base.value };
   const merged = await ports.merge(context, repository, commits, signal);
   if (!merged.ok) return merged;
-  return opened(
-    ports,
-    input,
-    project.value,
-    { ...merged.value, base: base.value },
-    pull.value,
-    signal,
-  );
+  return opened(ports, input, project, { ...merged.value, base: base.value }, pull.value, signal);
 }
 
 /**
