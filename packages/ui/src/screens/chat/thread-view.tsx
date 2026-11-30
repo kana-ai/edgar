@@ -14,14 +14,19 @@ export type ChatActions = FooterActions & {
   readonly onOpenThread: (id: string) => void;
   readonly onOpenRun: (run: string) => void;
   readonly onOpenTicket: (ticket: string) => void;
-  readonly onStop: () => void;
-  readonly onRetry: (messageId: string) => void;
-  readonly onAnswer: (optionId: string) => void;
-  readonly onDecideOutside: (decision: 'in' | 'out') => void;
+  /** Stops a reply being written; without it there is no Stop and Esc does nothing. */
+  readonly onStop?: (() => void) | undefined;
+  /** Retries a failed answer; without it a failed answer offers no Retry. */
+  readonly onRetry?: ((messageId: string) => void) | undefined;
+  /** Answers a run's question; without it the question reads only. */
+  readonly onAnswer?: ((optionId: string) => void) | undefined;
+  /** Lets outside work in or keeps it out; without it the card reads only. */
+  readonly onDecideOutside?: ((decision: 'in' | 'out') => void) | undefined;
   readonly onCopy: (code: string) => void;
   readonly onRetryLoad: () => void;
   readonly onReconnect: () => void;
-  readonly onJumpToLatest: () => void;
+  /** Told after Jump to latest scrolled the log, so the app can clear its count. */
+  readonly onJumpToLatest?: (() => void) | undefined;
 };
 
 export type ThreadViewProps = {
@@ -46,23 +51,24 @@ const RUN_EXAMPLES = [
 ];
 
 /** Esc stops a reply that is being written, unless something nearer took the key. */
-const useStopKey = (active: boolean, onStop: () => void) => {
+const useStopKey = (active: boolean, onStop: (() => void) | undefined) => {
   const latest = useRef(onStop);
   useLayoutEffect(() => {
     latest.current = onStop;
   });
+  const listening = active && onStop !== undefined;
   useEffect(() => {
-    if (!active) return undefined;
+    if (!listening) return undefined;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       event.preventDefault();
-      latest.current();
+      latest.current?.();
     };
     document.addEventListener('keydown', onKey);
     return () => {
       document.removeEventListener('keydown', onKey);
     };
-  }, [active]);
+  }, [listening]);
 };
 
 const Messages = ({
@@ -93,13 +99,14 @@ export const ThreadView = (props: ThreadViewProps) => {
   const { row, thread, footer, mentions, canAct, streaming, newBelow, lead, actions } = props;
   const { log, jump } = useMessageLog(newBelow, actions.onJumpToLatest);
   useStopKey(streaming, actions.onStop);
-  const stop = streaming ? (
-    <Pill onClick={actions.onStop}>
-      <Icon icon={SquareIcon} size={14} />
-      Stop
-      <Kbd>Esc</Kbd>
-    </Pill>
-  ) : null;
+  const stop =
+    streaming && actions.onStop !== undefined ? (
+      <Pill onClick={actions.onStop}>
+        <Icon icon={SquareIcon} size={14} />
+        Stop
+        <Kbd>Esc</Kbd>
+      </Pill>
+    ) : null;
   const foot = (
     <ThreadFooter footer={footer} mentions={mentions} above={stop ?? jump} actions={actions} />
   );

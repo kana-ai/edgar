@@ -6,6 +6,11 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "ids": {
+          "type": "string",
+          "maxLength": 3699,
+          "pattern": "^[0-9a-f-]{36}(?:,[0-9a-f-]{36}){0,99}$"
+        },
         "state": {
           "type": "string",
           "enum": [

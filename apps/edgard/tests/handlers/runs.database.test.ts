@@ -247,6 +247,21 @@ describe('runsList', () => {
     ]);
   });
 
+  test('lists only the runs named by id, a Chat run among them', async () => {
+    const named = await seedProject(database, 'named');
+    const first = await seedRun(database, named, { created_at: at(45) });
+    await seedRun(database, named, { created_at: at(46) });
+    const chat = await seedRun(database, named, {
+      created_at: at(47),
+      trigger_key: 'answer:ui:m-2',
+    });
+    const page = await list(routes.runsList.input.parse({ ids: `${first},${chat}` }), admin);
+    expect(page).toMatchObject({
+      ok: true,
+      value: { runs: [{ runId: chat }, { runId: first }], total: 2 },
+    });
+  });
+
   test('counts every run the query matches and what each tab matches without its state or group', async () => {
     const eta = await seedProject(database, 'eta');
     await seedRun(database, eta, { created_at: at(50), status: 'pending' });

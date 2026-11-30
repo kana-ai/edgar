@@ -107,6 +107,27 @@ describe('pageOf', () => {
     ]);
   });
 
+  test('a run declined early opens on the stage it stopped in and counts its stage there', () => {
+    const page = pageOf(
+      {
+        ...parts,
+        detail: detail({
+          state: 'cancelled',
+          failure: 'Edgar declined the card: it repeats OCT-11.',
+          failureCode: 'error_flow_declined',
+          stoppedAt: 'plan',
+          stage: { current: 3, total: 3 },
+        }),
+        timeline: timeline('done'),
+      },
+      'UTC',
+    );
+    expect([
+      Object.keys(page.steps),
+      page.metrics.find((metric) => metric.label === 'Stage'),
+    ]).toMatchObject([['plan'], { value: '1 of 3' }]);
+  });
+
   test('a queued run shows its place in line instead of tabs', () => {
     const page = pageOf({ ...parts, detail: detail({ state: 'pending' }) }, 'UTC');
     expect(page.actions).toEqual(['cancel', 'share']);

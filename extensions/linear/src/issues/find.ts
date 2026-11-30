@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   err,
   fromThrowing,
@@ -10,6 +9,7 @@ import {
   type ProviderError,
   type Result,
   type Secret,
+  uuidOf,
 } from '@edgar/core';
 import { z } from 'zod';
 import { graphql } from '../client/graphql';
@@ -122,9 +122,7 @@ export interface StatusMove {
  * @returns A version 4 UUID, the same for the same operation id.
  */
 export function recordId(operation: string): string {
-  const hex = createHash('sha256').update(operation).digest('hex');
-  const variant = '89ab'.charAt(Number.parseInt(hex.charAt(16), 16) % 4);
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+  return uuidOf(operation);
 }
 
 /**

@@ -182,6 +182,13 @@ describe('homeOf', () => {
 });
 
 describe('rowOf', () => {
+  test('a run that stopped says the stage it stopped at, not its stage count', () => {
+    expect(
+      rowOf(listItem({ state: 'cancelled', outcome: 'declined', stoppedAt: 'triage' }), now, zone)
+        .stage,
+    ).toBe('Stopped at Triage');
+  });
+
   test('a started run shows its stage, time and cost', () => {
     expect(rowOf(listItem(), now, zone)).toMatchObject({
       id: runId,

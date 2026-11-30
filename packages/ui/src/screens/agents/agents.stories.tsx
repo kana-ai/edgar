@@ -97,43 +97,52 @@ const agentProps = (over: Partial<AgentScreenProps> = {}): AgentScreenProps => (
   accountName: 'Ada Park',
   access: 'admin',
   agent: REVIEWER,
-  onEdit: fn<AgentScreenProps['onEdit']>(),
-  onDraftChange: fn<AgentScreenProps['onDraftChange']>(),
-  onCancelEdit: fn<AgentScreenProps['onCancelEdit']>(),
-  onSaveEdit: fn<AgentScreenProps['onSaveEdit']>(),
-  onKeep: fn<AgentScreenProps['onKeep']>(),
+  instructions: {
+    onEdit: fn<() => void>(),
+    onDraftChange: fn<(text: string) => void>(),
+    onCancelEdit: fn<() => void>(),
+    onSaveEdit: fn<() => void>(),
+  },
+  onKeep: fn<() => void>(),
   onRetire: fn(done),
   onMore: fn<AgentScreenProps['onMore']>(),
   onOpenRuns: fn<AgentScreenProps['onOpenRuns']>(),
   onOpenIntegrations: fn<AgentScreenProps['onOpenIntegrations']>(),
-  onRetryRuns: fn<AgentScreenProps['onRetryRuns']>(),
+  onRetryRuns: fn<() => void>(),
   ...over,
 });
 
 /** Keeps the editor's draft and where its save got, as the app would. */
 const AgentFlow = (props: AgentScreenProps) => {
   const [edit, setEdit] = useState(props.edit);
+  const on = props.instructions;
   return (
     <AgentScreen
       {...props}
       edit={edit}
-      onEdit={() => {
-        if (props.agent.kind === 'standing')
-          setEdit({ draft: props.agent.instructions, state: 'ready' });
-        props.onEdit();
-      }}
-      onDraftChange={(draft) => {
-        setEdit({ draft, state: 'ready' });
-        props.onDraftChange(draft);
-      }}
-      onCancelEdit={() => {
-        setEdit(undefined);
-        props.onCancelEdit();
-      }}
-      onSaveEdit={() => {
-        if (edit !== undefined) setEdit({ draft: edit.draft, state: 'saving' });
-        props.onSaveEdit();
-      }}
+      instructions={
+        on === undefined
+          ? undefined
+          : {
+              onEdit: () => {
+                if (props.agent.kind === 'standing')
+                  setEdit({ draft: props.agent.instructions, state: 'ready' });
+                on.onEdit();
+              },
+              onDraftChange: (draft) => {
+                setEdit({ draft, state: 'ready' });
+                on.onDraftChange(draft);
+              },
+              onCancelEdit: () => {
+                setEdit(undefined);
+                on.onCancelEdit();
+              },
+              onSaveEdit: () => {
+                if (edit !== undefined) setEdit({ draft: edit.draft, state: 'saving' });
+                on.onSaveEdit();
+              },
+            }
+      }
     />
   );
 };
@@ -335,10 +344,10 @@ export const AnAgent: Story = {
     await userEvent.click(canvas.getByRole('button', { name: 'All in Runs' }));
     await expect(reviewer.props.onOpenRuns).toHaveBeenCalledTimes(1);
     await userEvent.click(canvas.getByRole('button', { name: 'Edit instructions' }));
-    await expect(reviewer.props.onEdit).toHaveBeenCalledTimes(1);
+    await expect(reviewer.props.instructions?.onEdit).toHaveBeenCalledTimes(1);
     await expect(canvas.getByRole('textbox', { name: 'Reviewer instructions' })).toBeVisible();
     await userEvent.keyboard('{Escape}');
-    await expect(reviewer.props.onCancelEdit).toHaveBeenCalledTimes(1);
+    await expect(reviewer.props.instructions?.onCancelEdit).toHaveBeenCalledTimes(1);
   },
 };
 
@@ -352,9 +361,9 @@ export const EditInstructions: Story = {
     const panel = within(canvas.getByRole('complementary', { name: 'Review the change' }));
     await expect(panel.getByText('+3')).toBeVisible();
     await userEvent.type(canvas.getByRole('textbox', { name: 'Reviewer instructions' }), ' ');
-    await expect(editing.props.onDraftChange).toHaveBeenCalledTimes(1);
+    await expect(editing.props.instructions?.onDraftChange).toHaveBeenCalledTimes(1);
     await userEvent.keyboard('{Meta>}{Enter}{/Meta}');
-    await expect(editing.props.onSaveEdit).toHaveBeenCalledTimes(1);
+    await expect(editing.props.instructions?.onSaveEdit).toHaveBeenCalledTimes(1);
     await waitFor(() =>
       expect(canvas.getByRole('button', { name: /Save/ })).toHaveAttribute('aria-busy', 'true'),
     );
@@ -388,7 +397,7 @@ export const Refused: Story = {
       canvas.getByText(/skill “test-coverge” not found/, { selector: 'pre *' }),
     ).toBeVisible();
     await userEvent.click(canvas.getByRole('button', { name: /Cancel/ }));
-    await expect(refused.props.onCancelEdit).toHaveBeenCalledTimes(1);
+    await expect(refused.props.instructions?.onCancelEdit).toHaveBeenCalledTimes(1);
   },
 };
 

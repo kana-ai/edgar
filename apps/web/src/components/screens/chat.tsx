@@ -64,7 +64,7 @@ function senderOf(
 
 /**
  * Builds what a person can do in Chat; Chat answers questions only, so the run controls of a run thread open the run.
- * shortcut: no screenshots, no stopping a reply and no retry of one answer yet, since card.answer takes text and answers once; send the question again meanwhile.
+ * shortcut: no screenshots, and no Stop, Retry, question answer or outside decision in a thread, so the kit hides them: the chat routes carry no run version for the cancel and retry routes and no question or outside work; send the question again meanwhile, and answer a run's question on Home. Jump to latest scrolls in the kit and needs nothing here.
  * @param props Chat's data.
  * @param onSend The send.
  * @param open Opens a page.
@@ -104,16 +104,11 @@ function actionsOf(
     onOpenTicket: (ticket) => {
       open(`/runs?ticket=${encodeURIComponent(ticket)}`);
     },
-    onStop: () => undefined,
-    onRetry: () => undefined,
-    onAnswer: () => undefined,
-    onDecideOutside: () => undefined,
     onCopy: (code) => {
       copyText(code, 'Copied', say);
     },
     onRetryLoad: refresh,
     onReconnect: refresh,
-    onJumpToLatest: () => undefined,
   };
 }
 

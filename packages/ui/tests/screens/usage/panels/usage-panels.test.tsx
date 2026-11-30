@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { USAGE_NOV_25 } from '#ui/screens/fixtures/index';
-import { DayPanel, HeldPanel } from '#ui/screens/usage/panels/usage-panels';
+import { USAGE, USAGE_NOV_25 } from '#ui/screens/fixtures/index';
+import { DayPanel, HeldPanel, OverrunPanel } from '#ui/screens/usage/panels/usage-panels';
 import type { CostLine } from '#ui/screens/usage/types';
 
 const lines: readonly CostLine[] = Array.from({ length: 60 }, (_unused, i) => ({
@@ -102,5 +102,28 @@ describe('usage side panels', () => {
     expect(screen.getByRole('heading', { name: 'Runs didn’t load' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(opened).toEqual(['2026-11-25']);
+  });
+
+  test('a run at its limit shows only the choices that have a handler', () => {
+    const overrun = USAGE.overrun;
+    if (overrun === undefined) throw new Error('the fixture has a run at its limit');
+    const stopped: string[] = [];
+    const { unmount } = render(
+      <OverrunPanel
+        overrun={overrun}
+        canManage
+        onClose={() => undefined}
+        onStop={(ticket) => {
+          stopped.push(ticket);
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Stop run' }));
+    expect(stopped).toEqual(['API-35']);
+    expect(screen.queryByRole('button', { name: overrun.addLabel })).toBeNull();
+    unmount();
+    render(<OverrunPanel overrun={overrun} canManage onClose={() => undefined} />);
+    expect(screen.queryByRole('button', { name: 'Stop run' })).toBeNull();
+    expect(screen.queryByRole('button', { name: overrun.addLabel })).toBeNull();
   });
 });

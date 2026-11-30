@@ -100,4 +100,53 @@ describe('slackNotifier', () => {
     expect(fake.sent[0]?.body).toMatchObject({ channel: 'C0QUESTION1' });
     expect(memory.entries.size).toBe(0);
   });
+
+  test.each([
+    ['ended', { kind: 'ended', outcome: 'cancelled' }],
+    ['answered', { kind: 'answered', by: { name: 'Ada', email: undefined } }],
+    ['taken', { kind: 'taken', by: { name: 'Ada', email: undefined } }],
+    ['moved on', { kind: 'moved_on' }],
+  ] as const)(
+    'closes the open ask of a thread once the thread says it was %s, and keeps the others',
+    async (_case, update) => {
+      const other = { thread: 'C0QUESTION1:1795700000.000001', kind: 'question', id: 'q-2' };
+      const open = { thread, kind: 'question', id: 'q-1' };
+      const asks = [open, other].map((each) => ({ ...each, people: [], at: 0 }));
+      const memory = memoryState();
+      memory.entries.set('asks', { value: asks, version: 1 });
+      const fake = replay([answer(200, { ok: true })]);
+      const notifier = slackNotifier({
+        options: { questions: 'C0QUESTION1' },
+        environment: { SLACK_BOT_TOKEN: new Secret('xoxb-1') },
+        fetch: fake.fetch,
+        state: memory.state,
+      });
+      const notice: Notice = { kind: 'question_update', thread, update };
+      const result = await notifier.post({ operationId: 'op-9', notice }, AbortSignal.any([]));
+      expect(result).toEqual({ ok: true, value: { thread } });
+      expect(memory.entries.get('asks')?.value).toEqual([asks[1]]);
+    },
+  );
+
+  test('keeps the open ask of a thread when the question is asked again there', async () => {
+    const asks = [{ thread, kind: 'question', id: 'q-1', people: [], at: 0 }];
+    const memory = memoryState();
+    memory.entries.set('asks', { value: asks, version: 1 });
+    const fake = replay([await fixture('lookup'), answer(200, { ok: true })]);
+    const notifier = slackNotifier({
+      options: { questions: 'C0QUESTION1' },
+      environment: { SLACK_BOT_TOKEN: new Secret('xoxb-1') },
+      fetch: fake.fetch,
+      state: memory.state,
+    });
+    const by = { name: 'Ada', email: 'ada@example.com' };
+    const notice: Notice = {
+      kind: 'question_update',
+      thread,
+      update: { kind: 'asked_again', question: 'Still?', by },
+    };
+    const result = await notifier.post({ operationId: 'op-9', notice }, AbortSignal.any([]));
+    expect(result).toEqual({ ok: true, value: { thread } });
+    expect(memory.entries.get('asks')).toEqual({ value: asks, version: 1 });
+  });
 });

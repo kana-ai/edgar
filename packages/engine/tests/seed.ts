@@ -316,15 +316,18 @@ export async function toldOf(database: Database, run: RunId): Promise<Told> {
 const someText: unknown = expect.any(String);
 
 /**
- * The update a run's thread is queued when the run ends, with any sentence and link name.
+ * The update a run's thread is queued when the run ends, with any sentence and link name; a cancel's update carries neither.
  * @param run The run.
  * @param outcome How it ended.
  * @returns The queued notice, as stored.
  */
-export function endedNotice(run: RunId, outcome: 'failed' | 'timed_out'): unknown {
+export function endedNotice(run: RunId, outcome: 'failed' | 'timed_out' | 'cancelled'): unknown {
   return {
     kind: 'question_update',
     question: `${run}:question`,
-    update: { kind: 'ended', outcome, said: someText, link: someText },
+    update:
+      outcome === 'cancelled'
+        ? { kind: 'ended', outcome }
+        : { kind: 'ended', outcome, said: someText, link: someText },
   };
 }

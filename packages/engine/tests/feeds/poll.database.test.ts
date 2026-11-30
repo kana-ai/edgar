@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import {
+  cardIdOf,
   err,
   feedPosition,
   microUsd,
@@ -249,6 +250,45 @@ describe('pollFeed', () => {
     expect(stored.items.map((item) => [item.upstream_id, item.trust, item.run_id])).toEqual(
       stored.runs.map((run, index) => [`c-${index + 1}`, index === 0 ? 'team' : 'outside', run.id]),
     );
+  });
+
+  test("files a machine-written finding as a card on a tracker of another mount, once, and keeps the card's id on its run", async () => {
+    const project = await oneFeed({ tracker: 'board', trust: 'team' });
+    const finding = card('f-1', {
+      author: { id: 'finding:aikido-1', email: undefined },
+      title: untrusted('Old lodash'),
+    });
+    const source = feeder([ok(page([finding, card('c-2')], 'p-1'))]);
+    await pollFeed(database(), options(source.feeder));
+    const stored = await storedFor(project);
+    const id = cardIdOf(`${project}:cards:f-1`);
+    const runs = stored.runs.toSorted((left, right) =>
+      right.trigger_key.localeCompare(left.trigger_key),
+    );
+    expect(runs.map((run) => [run.trigger_key, run.settings])).toEqual([
+      ['cards:f-1', { mode: 'feeder_team', feed: 'cards', tracker: 'board', card: id }],
+      ['cards:c-2', { mode: 'feeder_team', feed: 'cards', tracker: 'board' }],
+    ]);
+    const filed = await database()
+      .selectFrom('owed_writes')
+      .select(['extension', 'target', 'desired', 'run_id'])
+      .where('slot', '=', 'file')
+      .where(
+        'run_id',
+        'in',
+        stored.runs.map((run) => run.id),
+      )
+      .execute();
+    expect(filed.map((row) => [row.extension, row.target, row.run_id])).toEqual([
+      ['board', id, runs[0]?.id ?? null],
+    ]);
+    const desired = z
+      .object({ key: z.string(), title: z.string(), body: z.string() })
+      .parse(JSON.parse(z.string().parse(filed[0]?.desired)));
+    expect(desired).toMatchObject({ key: `${project}:cards:f-1`, title: 'Old lodash' });
+    expect(desired.body).toContain('https://tracker.example.com/f-1');
+    expect(desired.body).toContain('<!-- edgar:');
+    expect(desired.body).not.toContain('Please fix it.');
   });
 
   test("carries an item's comments and links into its run, cleaned and bounded, and none for an item with neither", async () => {
