@@ -14,6 +14,7 @@ import {
 } from '@edgar/core';
 import { createDatabase, defaultSessionLimits, type Database } from '@edgar/database';
 import { databaseURLs, runDoctor } from '@edgar/doctor';
+import { spendCapsOf } from '@edgar/engine';
 import { resolveHostModule } from '@edgar/extensions';
 import { parseConfiguration } from '../configuration';
 import { createHandlers, type HandlerDependencies } from '../handlers';
@@ -73,7 +74,7 @@ export function authenticationsOf(
 }
 
 /**
- * Builds what the settings, doctor, extensions, agent and credential handlers read: the workspace root, its mounts, the doctor run on the same workspace, its agent registry with the skills edgar.toml forces, the key that seals members' credentials, the fetch that tests them, and the cap of one Chat answer from `[limits]`.
+ * Builds what the settings, doctor, extensions, agent and credential handlers read: the workspace root, its mounts, the doctor run on the same workspace, its agent registry with the skills edgar.toml forces, the key that seals members' credentials, the fetch that tests them, the cap of one Chat answer and the money caps of the UTC day and month from `[limits]`.
  * shortcut: the doctor gets the merged workspace variables, so a .env variable reads as coming from the process; pass the process's own variables when startApi takes them.
  * @param workspace The loaded workspace.
  * @param environment The workspace's variables.
@@ -94,6 +95,7 @@ function workspaceDependencies(
   | 'secretKey'
   | 'upstream'
   | 'chatAnswerUsd'
+  | 'spendCaps'
 > {
   const forced = workspace.file.agents.skills;
   return {
@@ -105,6 +107,7 @@ function workspaceDependencies(
     secretKey: environment['EDGAR_SECRET_KEY'],
     upstream: (url, init) => fetch(url, init),
     chatAnswerUsd: workspace.file.limits.chat_answer_usd,
+    spendCaps: spendCapsOf(workspace.file.limits),
   };
 }
 

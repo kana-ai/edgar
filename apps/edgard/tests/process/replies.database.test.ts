@@ -1,7 +1,7 @@
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { createLogger } from '../../src/process/logger';
-import { reportStop } from '../../src/process/replies';
+import { reportHeard, reportStop } from '../../src/process/replies';
 
 const fresh: { current?: FreshDatabase } = {};
 
@@ -34,7 +34,7 @@ describe('reportStop', () => {
     const rows = await database
       .selectFrom('outbox')
       .select(['subscriber', 'dedupe_key', 'payload'])
-      .where('dedupe_key', 'like', 'health:replies:%')
+      .where('dedupe_key', 'like', 'health:replies:0.2.0:%')
       .orderBy('id')
       .execute();
     expect(rows.map((row) => [row.subscriber, row.payload])).toEqual([
@@ -58,5 +58,29 @@ describe('reportStop', () => {
       ],
     ]);
     expect(lines.join('\n')).not.toContain('health notice not queued');
+  });
+});
+
+describe('reportHeard', () => {
+  test('queues a notice that the worker hears Slack again', async () => {
+    const { database } = current();
+    await reportHeard(
+      database,
+      '0.3.0',
+      createLogger(() => undefined),
+    );
+    const rows = await database
+      .selectFrom('outbox')
+      .select('payload')
+      .where('dedupe_key', 'like', 'health:replies:0.3.0:%')
+      .execute();
+    expect(rows.map((row) => row.payload)).toEqual([
+      {
+        kind: 'health',
+        state: 'unhealthy',
+        summary:
+          'A worker of EDGAR 0.3.0 hears Slack again, so answers and asks in Slack go through.',
+      },
+    ]);
   });
 });

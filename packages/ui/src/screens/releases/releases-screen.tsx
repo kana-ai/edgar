@@ -1,4 +1,3 @@
-import type { LoadMoreProps } from '#ui/data-display/index';
 import { StatePage } from '#ui/feedback/index';
 import { Button } from '#ui/button/index';
 import { Figure } from '#ui/screens/figures/index';
@@ -19,8 +18,6 @@ export type ReleasesScreenProps = {
   /** The projects the person can see, offered by the project menu. */
   projects: readonly string[];
   onProjectChange: (project: string) => void;
-  /** The next page of releases, when there is one. */
-  more?: LoadMoreProps | undefined;
   onRetry: () => void;
 };
 
@@ -57,7 +54,7 @@ const ReleasesBody = (props: ReleasesScreenProps) => {
       </StatePage>
     );
   }
-  return <ReleaseList releases={data.releases} more={props.more} />;
+  return <ReleaseList releases={data.releases} />;
 };
 
 /** A project's releases, newest first: each commit with the cards it shipped, breaking changes first. */

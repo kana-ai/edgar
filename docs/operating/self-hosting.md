@@ -114,7 +114,8 @@ Skip this section unless a project has [`[stack]`](../reference/configuration.md
 
    ```bash
    sudo useradd --create-home --shell /usr/sbin/nologin edgar-stack
-   sudo usermod --add-subuids 300000-365535 --add-subgids 300000-365535 edgar-stack
+   grep -q '^edgar-stack:' /etc/subuid || sudo usermod --add-subuids 300000-365535 edgar-stack
+   grep -q '^edgar-stack:' /etc/subgid || sudo usermod --add-subgids 300000-365535 edgar-stack
    sudo loginctl enable-linger edgar-stack
    uid=$(id -u edgar-stack)
    sudo -u edgar-stack XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus \
@@ -143,15 +144,39 @@ Skip this section unless a project has [`[stack]`](../reference/configuration.md
    | `STACK_POOL_SIZE` | The highest slot number any project's `[stack]` pool may use. The helper refuses a slot above it.  |
    | `STACK_USER`      | The stack user. The helper refuses to run as anyone else.                                          |
 
-4. **Keep stack containers away from the cloud metadata address.** A stack runs code from the run's checkout, which an agent wrote, and can reach the internet. Session and check units reach only loopback (`IPAddressDeny=any`), but a container is not a unit. On a cloud VM, the metadata address `169.254.169.254` hands out a token for the VM's service account. Rootless Docker does not use the `DOCKER-USER` chain: a container's outbound connections are opened on the host by the stack user's network process (slirp4netns or pasta), so an nftables rule on the stack user's uid drops them, whichever of the two the daemon uses. Add it to `/etc/nftables.conf` so it survives a reboot:
+4. **Keep stack containers away from the cloud metadata address.** A stack runs code from the run's checkout, which an agent wrote, and can reach the internet. Session and check units reach only loopback (`IPAddressDeny=any`), but a container is not a unit. On a cloud VM, the metadata address `169.254.169.254` hands out a token for the VM's service account. Rootless Docker does not use the `DOCKER-USER` chain: a container's outbound connections are opened on the host by the stack user's network process (slirp4netns or pasta), so an nftables rule on the stack user's uid drops them, whichever of the two the daemon uses. On some clouds, Google Compute Engine among them, the same address is also the VM's DNS resolver, so the rule lets DNS through before it drops the rest. Keep the rule in its own file and load it with its own unit before the stack user's session starts. Do not add it to `/etc/nftables.conf`: on Ubuntu that file starts with `flush ruleset`, which would remove Docker's rules once `nftables.service` runs.
 
    ```bash
-   sudo nft add table inet edgar_stack
-   sudo nft 'add chain inet edgar_stack output { type filter hook output priority 0; policy accept; }'
-   sudo nft add rule inet edgar_stack output meta skuid edgar-stack ip daddr 169.254.169.254 counter drop
+   sudo tee /etc/edgar-stack.nft >/dev/null <<'EOF'
+   table inet edgar_stack {
+     chain output {
+       type filter hook output priority 0; policy accept;
+       meta skuid "edgar-stack" ip daddr 169.254.169.254 udp dport 53 accept
+       meta skuid "edgar-stack" ip daddr 169.254.169.254 tcp dport 53 accept
+       meta skuid "edgar-stack" ip daddr 169.254.169.254 counter drop
+     }
+   }
+   EOF
+   uid=$(id -u edgar-stack)
+   sudo tee /etc/systemd/system/edgar-stack-nft.service >/dev/null <<EOF
+   [Unit]
+   Description=Keep EDGAR's stack user away from the cloud metadata address
+   Before=user@$uid.service
+
+   [Service]
+   Type=oneshot
+   RemainAfterExit=yes
+   ExecStart=/bin/sh -c 'nft delete table inet edgar_stack 2>/dev/null; nft -f /etc/edgar-stack.nft'
+   ExecStop=/usr/sbin/nft delete table inet edgar_stack
+
+   [Install]
+   WantedBy=multi-user.target
+   EOF
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now edgar-stack-nft.service
    ```
 
-   The rule also stops the stack user's own processes from reaching the address, which none of them needs.
+   Check it from a container of a stack: a request to `http://169.254.169.254/` times out, the rule's drop counter (`sudo nft list table inet edgar_stack`) goes up, and DNS still resolves. The rule also stops the stack user's own processes from reaching the address, which none of them needs.
 
 5. **For screenshots, make the capture folder and build the browser.** Skip this step unless a project lists `[[stack.screenshots]]`. The helper writes each run's screenshots to `/var/lib/edgar-captures/<run id>/`, which the stack user owns and the service user's group reads. The browser is a headless Chromium on a supported Alpine pinned by digest, built once on the stack user's rootless Docker:
 
@@ -266,6 +291,9 @@ KillMode=mixed
 TimeoutStopSec=30
 WatchdogSec=10min
 NotifyAccess=all
+StateDirectory=edgar-work
+EnvironmentFile=-/var/lib/edgar-work/last-stop
+ExecStopPost=/bin/sh -c 'if [ "$$SERVICE_RESULT" = watchdog ]; then echo "EDGAR_WATCHDOG_KILLED=$$INVOCATION_ID"; fi > /var/lib/edgar-work/last-stop'
 
 [Install]
 WantedBy=multi-user.target
@@ -277,9 +305,11 @@ sudo systemctl enable --now edgar-work edgar-serve
 journalctl -u edgar-work -f
 ```
 
-`edgard` writes JSON log lines to standard output, so journald keeps them. A value that looks like a token, a key or a URL's password is written as `[redacted]`; see [the security model](../concepts/security-model.md#how-secrets-are-kept). It exits with code 2 when an `EDGAR_` variable is wrong and 1 when a part does not start; `Restart=on-failure` brings it back. Start `edgar-work` first: it runs the migrations.
+`edgard` writes JSON log lines to standard output, so journald keeps them. A value that looks like a token, a key or a URL's password, or that is the value of one of the workspace's credential variables, is written as `[redacted]`; see [the security model](../concepts/security-model.md#how-secrets-are-kept). It exits with code 2 when an `EDGAR_` variable is wrong and 1 when a part does not start; `Restart=on-failure` brings it back. Start `edgar-work` first: it runs the migrations.
 
 With `WatchdogSec`, the worker tells systemd it is alive after each heartbeat that stamps its row, every 30 seconds while every pass is healthy and the database answers. A worker that stays stuck, lagging or cut off from its database for 10 minutes stops telling it, and systemd kills and restarts it. `NotifyAccess=all` lets the `systemd-notify` program the worker runs reach systemd. Without `WatchdogSec`, the worker sends nothing.
+
+systemd tells the next start nothing about why the last one stopped, so the last three lines pass it on. After each stop, `ExecStopPost` writes `/var/lib/edgar-work/last-stop`: `EDGAR_WATCHDOG_KILLED` with the invocation id of the killed run when the watchdog killed it, and nothing otherwise. `EnvironmentFile` reads that file before the next start, and `StateDirectory` keeps the folder, owned by the service user. A worker that starts with `EDGAR_WATCHDOG_KILLED` queues one `unhealthy` [health notice](../guides/email.md#health-notices), "A worker of EDGAR <release> was restarted because it stopped answering its watchdog.", and logs `restarted by the watchdog`. The invocation id keys the notice, so it goes out once for each killed run. For a template unit `edgar-work@.service`, name the file with `%i`, such as `last-stop-%i`.
 
 On `systemctl stop` or a deploy, `edgard` stops claiming steps, stops the steps it holds with their agent sessions and checks, puts their runs back in the queue, and exits 0 within 20 seconds; the next process resumes each step once. `TimeoutStopSec=30` gives it that time, and `KillMode=mixed` sends the stop signal to `edgard` alone, so it stops its sessions and checks itself.
 

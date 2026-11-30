@@ -4,7 +4,7 @@ import type { Gate, Happened, Remote, RunPage } from '@edgar/ui/screens';
 import { gateOf } from '#web/library/rules/decide';
 import { sentenceOf, valueOf } from '#web/library/rules/outcome';
 import { pageOf, turnsOf, type RunParts } from '#web/library/rules/run';
-import { historyOf, type History } from '#web/library/rules/runs';
+import { historyOf, ticketOf, type History } from '#web/library/rules/runs';
 import { summaryOf } from '#web/library/rules/summary';
 
 /** How many changed files the run page fetches lines for at once; a file past them loads its lines when opened. */
@@ -25,7 +25,8 @@ export type RunLoad =
       readonly run: Remote<RunPage, { readonly reason: 'not-found'; readonly id: string }>;
       readonly version: number;
       readonly approval: Approval | undefined;
-      readonly history: History | undefined;
+      /** The ticket's runs, the ticket's name when they did not load, or undefined when the panel is shut. */
+      readonly history: History | { readonly unloaded: string } | undefined;
       readonly turnsCursor: string | null;
     }
   | { readonly kind: 'refused'; readonly refusal: Refusal };
@@ -77,17 +78,17 @@ async function partsOf(
  * Reads every run of the run's ticket, page after page, for the history panel, so its count and total cover them all.
  * @param client The client for this request.
  * @param detail The run.
- * @returns The panel's data, or undefined when a page was refused.
+ * @returns The panel's data, or the ticket's name when a page was refused, so the panel says it did not load.
  */
 async function historyFor(
   client: Client,
   detail: OutputOf<'runsGet'>,
-): Promise<History | undefined> {
+): Promise<History | { readonly unloaded: string }> {
   const runs: OutputOf<'runsList'>['runs'][number][] = [];
   let cursor: string | undefined;
   do {
     const page = await client.call('runsList', { ticket: detail.ticket, cursor, limit: 200 });
-    if (!page.ok) return undefined;
+    if (!page.ok) return { unloaded: ticketOf(detail).label };
     runs.push(...page.value.runs);
     cursor = page.value.nextCursor ?? undefined;
   } while (cursor !== undefined);

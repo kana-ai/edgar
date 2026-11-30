@@ -1,6 +1,7 @@
 import { localEmail } from '@edgar/access';
 import { AccessSection } from '@edgar/configuration';
 import { err, memberId, ok, type Authentication, type Problem } from '@edgar/core';
+import type { OutputOf } from '@edgar/contracts';
 import { describe, expect, it } from 'bun:test';
 import { createPipeline, type Handlers } from '../../src/http/pipeline';
 import { createLimiter } from '../../src/http/rate';
@@ -12,7 +13,13 @@ const accepting: Authentication = async () =>
 const refusing: Authentication = async () =>
   err({ code: 'error_test_signature', kind: 'unauthenticated', message: 'bad key 123', fix: 'x' });
 
-const account = { email: 'one@example.com', role: 'viewer', waitingOnYou: 0 } as const;
+const account: OutputOf<'account'> = {
+  email: 'one@example.com',
+  role: 'viewer',
+  waitingOnYou: 0,
+  running: 0,
+  projects: [],
+};
 
 /**
  * Builds a pipeline for one test and records what it logged.

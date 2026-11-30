@@ -46,9 +46,9 @@ import {
 } from './settings';
 import { createRunsStep, createRunsTimeline } from './timeline';
 import { createRunsTranscript } from './transcript';
-import { createUsage } from './usage';
+import { createUsage, type UsageDependencies } from './usage';
 
-/** What the handlers need: the database, each email's workspace role from `[access]`, the runs folder the run files are read from, the release the action handlers journal, the workspace root and doctor the settings read, the mounted extensions, the agent registry, the key that seals members' provider credentials and the fetch that tests them, the memory store, and the cap of one Chat answer. */
+/** What the handlers need: the database, each email's workspace role from `[access]`, the runs folder the run files are read from, the release the action handlers journal, the workspace root and doctor the settings read, the mounted extensions, the agent registry, the key that seals members' provider credentials and the fetch that tests them, the memory store, the cap of one Chat answer, and the money caps of the UTC day and month. */
 export type HandlerDependencies = AccountDependencies &
   RunFiles &
   ActionDependencies &
@@ -57,7 +57,8 @@ export type HandlerDependencies = AccountDependencies &
   AgentsDependencies &
   CredentialsDependencies &
   MemoryDependencies &
-  ChatDependencies;
+  ChatDependencies &
+  UsageDependencies;
 
 /**
  * Builds the handlers edgard serves.

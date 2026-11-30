@@ -1,0 +1,4 @@
+### Added
+
+- An Admin can turn off the feeders of one mount of a project with `edgar feeds pause <project> <mount>`, and turn them on again with `edgar feeds resume <project> <mount>`, as earlier versions could. A paused feeder is not polled and keeps its place, and one turned on again reads at once what changed while it was off. It stays paused when the server restarts or its settings change.
+- An Admin can start a run for one card now with `edgar run card <project> <card>`, where the card is its id, key or link, as earlier versions could. The project's feeder reads the card and starts its run the way a poll does, so a later poll starts no second run, and a card that has a run already answers with that run's id. A project, card or feeder that does not exist, a closed card and a paused feeder are refused with their codes. The linear and github feeders can read one card; others cannot yet. See [the command line](docs/reference/cli.md).

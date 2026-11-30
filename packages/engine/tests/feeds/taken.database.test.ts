@@ -177,7 +177,7 @@ async function runsOf(project: ProjectId) {
 }
 
 /**
- * Reads the taken updates queued for a project's runs.
+ * Reads the thread updates queued for a project's runs: taken, and how each run ended.
  * @param project The project.
  * @returns Each update's dedupe key and payload.
  */
@@ -187,7 +187,12 @@ async function takenOf(project: ProjectId) {
     .innerJoin('runs', 'runs.id', 'outbox.run_id')
     .select(['outbox.dedupe_key', 'outbox.payload'])
     .where('runs.project_id', '=', project)
-    .where('outbox.dedupe_key', 'like', '%:taken')
+    .where((row) =>
+      row.or([
+        row('outbox.dedupe_key', 'like', '%:taken'),
+        row('outbox.dedupe_key', 'like', '%:ended'),
+      ]),
+    )
     .execute();
 }
 
@@ -197,7 +202,7 @@ const lead: Assignee = {
 };
 
 describe('pollFeed on cards a person took', () => {
-  test('tells the thread a person took the card and cancels its run, once, and leaves the cards still with EDGAR or with nobody alone', async () => {
+  test('tells the thread a person took the card and cancels its run, in one update and not a second that it was cancelled, and leaves the cards still with EDGAR or with nobody alone', async () => {
     const answers = new Map<UpstreamId, Assignee>([
       [upstreamId.parse('c-1'), lead],
       [upstreamId.parse('c-2'), { kind: 'edgar' }],
@@ -233,7 +238,7 @@ describe('pollFeed on cards a person took', () => {
     ]);
     expect(await takenOf(project)).toEqual([
       {
-        dedupe_key: `${taken}:taken`,
+        dedupe_key: `${taken}:ended`,
         payload: {
           kind: 'question_update',
           question: `${taken}:question`,
@@ -245,6 +250,34 @@ describe('pollFeed on cards a person took', () => {
       ['c-1', 'c-2', 'c-3'],
       ['c-2', 'c-3'],
     ]);
+  });
+
+  test("asks about a retry of the feed's own cards only, never a retry of another source's ticket", async () => {
+    const source = feeder(['c-1', 'c-2', 'c-3'], [ok(new Map<UpstreamId, Assignee>())]);
+    const project = await waitingOnPeople(source.feeder);
+    const [first, second, third] = await runsOf(project);
+    await database()
+      .updateTable('runs')
+      .set({
+        ticket: 'c-1',
+        trigger_key: 'retry:c-1',
+        retry_of: first?.id ?? null,
+        retry_from_stage: 0,
+      })
+      .where('id', '=', second?.id ?? '')
+      .execute();
+    await database()
+      .updateTable('runs')
+      .set({
+        ticket: 'alert-9',
+        trigger_key: 'alerts:alert-9',
+        retry_of: first?.id ?? null,
+        retry_from_stage: 0,
+      })
+      .where('id', '=', third?.id ?? '')
+      .execute();
+    await pollFeed(database(), options(source.feeder));
+    expect(source.asked.map((ids) => [...ids].sort())).toEqual([['c-1']]);
   });
 
   test('leaves the run waiting and names the failure in the tally when the tracker cannot tell who has the card', async () => {

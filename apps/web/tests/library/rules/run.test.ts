@@ -213,7 +213,7 @@ describe('pageOf', () => {
 
   test('another workflow keeps the names the server sent', () => {
     const page = pageOf({ ...parts, timeline: cardTimeline }, 'UTC');
-    expect(page.stages.map((stage) => stage.label)).toEqual(['Stage 7', 'Stage 9']);
+    expect(page.stages.map((stage) => stage.label)).toEqual(['Pull request', 'Merge']);
     expect(page.stages[0]?.steps.map((step) => step.label)).toEqual(['draft', 'opened']);
   });
 
