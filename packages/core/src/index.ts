@@ -54,12 +54,16 @@ export {
 } from './concurrency/fanout';
 export { keyedCall, type KeyedOptions } from './concurrency/unsettled';
 export {
+  badAnswerError,
+  notSentError,
+  providerError,
   type CallFailure,
   type MappingRow,
   type Progress,
   type ProviderError,
   type Retry,
   retryAtOf,
+  unansweredError,
 } from './errors/provider';
 export { inside } from './git/inside';
 export { protectedPaths, recordedPaths, type RecordedPaths } from './git/paths';
