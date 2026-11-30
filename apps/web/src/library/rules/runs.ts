@@ -489,7 +489,7 @@ export function whenOf(instant: string, now: Date, zone: string): string {
  * @param item The row as edgard sends it.
  * @param now The moment the page is drawn.
  * @param zone The zone clocks are shown in.
- * @returns The table row; a queued run has no time or cost yet.
+ * @returns The table row, with the pull request the run opened; a queued run has no time or cost yet.
  */
 export function rowOf(item: RunListItem, now: Date, zone: string): RunRow {
   const started = item.state !== 'pending';
@@ -506,6 +506,7 @@ export function rowOf(item: RunListItem, now: Date, zone: string): RunRow {
     startedBy: starterOf(item.who),
     tookSeconds: started ? item.elapsedSeconds : undefined,
     costCents: started ? item.costCents : undefined,
+    pullUrl: item.pullUrl,
   };
 }
 

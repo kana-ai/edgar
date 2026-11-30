@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   type Column,
   formatCents,
@@ -7,6 +8,7 @@ import {
   Table,
   Ticket,
 } from '#ui/data-display/index';
+import { ArrowDown01Icon, ArrowUp01Icon, GitPullRequestIcon, Icon, UserIcon } from '#ui/icon/index';
 import { Pagination } from '#ui/navigation/index';
 
 /** One run in the Runs table. */
@@ -28,6 +30,12 @@ export type RunRow = {
   /** Left out for a run that has not started. */
   readonly tookSeconds?: number | undefined;
   readonly costCents?: number | undefined;
+  /** Who owns the run's card in its tracker: the assignee, or its author when nobody is assigned. */
+  readonly ticketOwner?:
+    | { readonly name: string; readonly role: 'assignee' | 'creator' }
+    | undefined;
+  /** The pull request the run opened. */
+  readonly pullUrl?: string | undefined;
 };
 
 /** Where the table is among its pages. */
@@ -128,6 +136,64 @@ const columns = (narrow: boolean): readonly Column<RunRow>[] => [
   },
 ];
 
+/** Whether a run has anything to show under its row: its ticket's link, its owner or its pull request. */
+const hasFooter = (r: RunRow) =>
+  r.ticket.href !== undefined || r.ticketOwner !== undefined || r.pullUrl !== undefined;
+
+const LINK =
+  'inline-flex items-center gap-1.5 text-muted no-underline hover-fine:hover:text-ink focus-visible:rounded-chip focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus';
+
+/**
+ * The line under an open run: its ticket, who owns the ticket and the pull request it opened.
+ * @param props The run.
+ * @returns The footer's links.
+ */
+const RunFooter = ({ run }: { run: RunRow }) => (
+  <span className="flex h-8 items-center gap-4">
+    {run.ticket.href === undefined ? null : <Ticket id={run.ticket.label} href={run.ticket.href} />}
+    {run.ticketOwner === undefined ? null : (
+      <span className="inline-flex items-center gap-1.5">
+        <Icon icon={UserIcon} size={14} />
+        {`${run.ticketOwner.role === 'assignee' ? 'Assigned to' : 'Created by'} ${run.ticketOwner.name}`}
+      </span>
+    )}
+    {run.pullUrl === undefined ? null : (
+      <a href={run.pullUrl} target="_blank" rel="noreferrer" className={LINK}>
+        <Icon icon={GitPullRequestIcon} size={14} />
+        Pull request
+      </a>
+    )}
+  </span>
+);
+
+/**
+ * The button at a row's end that shows or hides its footer; a run with nothing to show has none.
+ * @param props The run, whether its footer shows and what a press does.
+ * @returns The button, or nothing.
+ */
+const FooterToggle = ({
+  run,
+  open,
+  onToggle,
+}: {
+  run: RunRow;
+  open: boolean;
+  onToggle: (id: string) => void;
+}) =>
+  hasFooter(run) ? (
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-label={`${open ? 'Hide' : 'Show'} the ticket and links of ${run.title}`}
+      onClick={() => {
+        onToggle(run.id);
+      }}
+      className="relative z-1 inline-flex size-6 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent p-0 text-muted outline-none hover-fine:hover:bg-wash hover-fine:hover:text-ink focus-visible:ring-2 focus-visible:ring-focus"
+    >
+      <Icon icon={open ? ArrowUp01Icon : ArrowDown01Icon} size={14} />
+    </button>
+  ) : null;
+
 export type RunsTableProps = {
   rows: readonly RunRow[];
   /** Started by gives way in a narrow window; a phone keeps the title, status and cost. */
@@ -150,24 +216,42 @@ export const RunsTable = ({
   page,
   onPageChange,
   onPageSizeChange,
-}: RunsTableProps) => (
-  <>
-    <div className="min-h-0 flex-1 overflow-y-auto px-2">
-      <Table
-        label="Runs"
-        columns={fit === 'phone' ? phoneColumns : columns(fit === 'narrow')}
-        rows={rows}
-        rowKey={(r) => r.id}
-        onSelect={onOpen}
+}: RunsTableProps) => {
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const toggle = (id: string) => {
+    setOpen((was) => {
+      const next = new Set(was);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  };
+  const footer: Column<RunRow> = {
+    id: 'footer',
+    header: <span className="sr-only">Ticket and links</span>,
+    width: '36px',
+    align: 'end',
+    cell: (r) => <FooterToggle run={r} open={open.has(r.id)} onToggle={toggle} />,
+  };
+  return (
+    <>
+      <div className="min-h-0 flex-1 overflow-y-auto px-2">
+        <Table
+          label="Runs"
+          columns={fit === 'phone' ? phoneColumns : [...columns(fit === 'narrow'), footer]}
+          rows={rows}
+          rowKey={(r) => r.id}
+          onSelect={onOpen}
+          detail={fit === 'phone' ? undefined : { of: (r) => <RunFooter run={r} />, open }}
+        />
+      </div>
+      <Pagination
+        page={page.index}
+        size={page.size}
+        total={page.total}
+        noun={page.total === 1 ? 'run' : 'runs'}
+        onPageChange={onPageChange}
+        onSizeChange={onPageSizeChange}
       />
-    </div>
-    <Pagination
-      page={page.index}
-      size={page.size}
-      total={page.total}
-      noun={page.total === 1 ? 'run' : 'runs'}
-      onPageChange={onPageChange}
-      onSizeChange={onPageSizeChange}
-    />
-  </>
-);
+    </>
+  );
+};
