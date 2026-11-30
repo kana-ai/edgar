@@ -9,7 +9,6 @@ import {
   membersMeta,
   meterOf,
   pageMeta,
-  people,
 } from '#ui/screens/settings/settings-logic';
 import { SETTINGS } from '#ui/screens/fixtures/index';
 import type { Member, Role, SettingsData } from '#ui/screens/settings/types';
@@ -50,8 +49,6 @@ describe('emailsIn', () => {
 
 describe('members', () => {
   test('words counts the way the header does', () => {
-    expect(people(1)).toBe('1 person');
-    expect(people(2)).toBe('2 people');
     expect(membersMeta(MEMBERS, [])).toBe('3 members');
     expect(
       membersMeta(MEMBERS, [

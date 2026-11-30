@@ -197,6 +197,7 @@ describe('githubFeeder', () => {
         labels: ['edgar'],
         url: 'https://github.com/octocat/Hello-World/issues/596',
         state: 'open',
+        owner: { name: 'example-user', role: 'creator' },
       },
       expect.objectContaining({ upstreamId: 'octocat/Hello-World#566', labels: [] }),
     ]);
@@ -385,9 +386,35 @@ describe('githubFeeder', () => {
     expect(await run(feedPosition.parse(text))).toEqual(fresh);
   });
 
+  test('names as the person an issue belongs to a person assigned to it, else its author, never the token account', async () => {
+    const edgar = { id: 42, login: 'edgar-user', type: 'User' };
+    const ada = { id: 99, login: 'ada', type: 'User' };
+    const author = { id: 5, login: 'alan', type: 'User', name: 'Alan Turing', email: null };
+    const bot = { id: 6, login: 'scanner[bot]', type: 'Bot', name: null, email: null };
+    const { feeder } = feederWith([
+      answer(200, [
+        { ...issueAt(7, stamp(0)), user: author, assignees: [edgar, ada] },
+        { ...issueAt(8, stamp(1)), user: author, assignees: [edgar] },
+        { ...issueAt(9, stamp(2)), user: bot, assignees: [] },
+      ]),
+      answer(200, { id: 42 }),
+      noComments(),
+    ]);
+    const result = await feeder.poll(null, signal);
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.items.map((item) => item.owner)).toEqual([
+      { name: 'ada', role: 'assignee' },
+      { name: 'Alan Turing', role: 'creator' },
+      undefined,
+    ]);
+  });
+
   test('flags only the issue assigned to the token account, reading that account once', async () => {
-    const assigned = { ...issueAt(7, stamp(0)), assignees: [{ id: 42 }] };
-    const other = { ...issueAt(8, stamp(1)), assignees: [{ id: 99 }] };
+    const assigned = {
+      ...issueAt(7, stamp(0)),
+      assignees: [{ id: 42, login: 'edgar-user', type: 'User' }],
+    };
+    const other = { ...issueAt(8, stamp(1)), assignees: [{ id: 99, login: 'ada', type: 'User' }] };
     const { feeder, sent } = feederWith([
       answer(200, [assigned, other]),
       answer(200, { id: 42 }),
@@ -416,7 +443,9 @@ describe('githubFeeder', () => {
     });
     const fake = replay([
       answer(201, { token: 'ghs_app', expires_at: '2099-01-01T00:00:00Z' }),
-      answer(200, [{ ...issueAt(7, stamp(0)), assignees: [{ id: 77 }] }]),
+      answer(200, [
+        { ...issueAt(7, stamp(0)), assignees: [{ id: 77, login: 'edgar-app[bot]', type: 'Bot' }] },
+      ]),
       answer(200, { id: 123456, slug: 'edgar-app' }),
       answer(200, { id: 77, login: 'edgar-app[bot]' }),
       noContext(),

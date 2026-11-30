@@ -7,7 +7,7 @@ export type ButtonSize = 'md' | 'lg';
 
 const VARIANTS: Record<ButtonVariant, string> = {
   primary: 'bg-primary text-on-primary hover-fine:hover:bg-primary-hover',
-  secondary: 'bg-panel text-ink shadow-card hover-fine:hover:bg-canvas',
+  secondary: 'bg-wash text-ink hover-fine:hover:bg-selected',
   quiet: 'bg-transparent text-ink hover-fine:hover:bg-wash',
   danger: 'bg-bad text-on-bad hover-fine:hover:opacity-90',
 };

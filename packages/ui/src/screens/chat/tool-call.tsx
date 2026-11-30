@@ -95,7 +95,7 @@ export const ToolCall = ({
     <section
       key={group.title}
       aria-label={group.title}
-      className="flex flex-col rounded-[10px] py-1 shadow-card inset-ring-[0.5px] inset-ring-line"
+      className="flex flex-col rounded-[10px] bg-wash py-1"
     >
       <button
         type="button"

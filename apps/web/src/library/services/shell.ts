@@ -1,10 +1,17 @@
-import { Identifier, type Client, type Outcome, type RunListItem } from '@edgar/contracts';
+import {
+  Identifier,
+  type Client,
+  type Outcome,
+  type Role,
+  type RunListItem,
+} from '@edgar/contracts';
 
 /** What the frame around every screen shows: who is signed in and how much waits on them. */
 export type Shell = {
   readonly waitingCount: number;
   readonly accountName: string;
   readonly email: string;
+  readonly role: Role;
   readonly viewer: boolean;
 };
 
@@ -43,7 +50,13 @@ export async function shellOf(client: Client): Promise<Outcome<Shell>> {
   const { email, role, waitingOnYou } = account.value;
   return {
     ok: true,
-    value: { waitingCount: waitingOnYou, accountName: email, email, viewer: role === 'viewer' },
+    value: {
+      waitingCount: waitingOnYou,
+      accountName: email,
+      email,
+      role,
+      viewer: role === 'viewer',
+    },
   };
 }
 

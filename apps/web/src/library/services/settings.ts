@@ -529,9 +529,10 @@ function keysOnly(keys: readonly ModelKey[], email: string): SettingsLoad {
 }
 
 /**
- * Reads the settings, the first page of members, the first page of the doctor's checks and the model keys for the Settings screen; the settings route is for admins, so anyone else gets only their keys, or the refusal when those fail too.
+ * Reads the settings, the first page of members, the first page of the doctor's checks and the model keys for the Settings screen; the settings route is for admins, so anyone else reads only their keys, or gets the refusal when those fail.
  * @param client The client for this request.
  * @param email The signed-in email.
+ * @param role The signed-in person's workspace role.
  * @param now The moment the page is drawn.
  * @param zone The zone clocks are shown in.
  * @returns The screen's data, the saved file, where each list stands and the pages to list, or the refusal that denies the page.
@@ -539,9 +540,16 @@ function keysOnly(keys: readonly ModelKey[], email: string): SettingsLoad {
 export async function loadSettings(
   client: Client,
   email: string,
+  role: Role,
   now: Date,
   zone: string,
 ): Promise<SettingsLoad> {
+  if (role !== 'admin') {
+    const own = await client.call('credentialsList', {});
+    return own.ok
+      ? keysOnly(keysOf(own.value.credentials, email, now, zone), email)
+      : { kind: 'refused', refusal: own.error };
+  }
   const [settings, members, doctor, credentials, pause] = await Promise.all([
     client.call('settings', {}),
     everyMember(client),

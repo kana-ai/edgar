@@ -87,7 +87,6 @@
   --color-frame-error: var(--edgar-frame-error);
   --color-terminal: var(--edgar-terminal);
 
-  --shadow-card: var(--edgar-shadow-card);
   --shadow-pop: var(--edgar-shadow-pop);
   --shadow-toast: var(--edgar-shadow-toast);
 }

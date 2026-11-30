@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { cn } from '#ui/styling/index';
 import { ruledAt } from './rules';
 
@@ -22,6 +22,8 @@ export type TableProps<Row> = {
   selectedKey?: string | undefined;
   /** Makes each row open by click, Enter or Space, through a button in its primary cell. */
   onSelect?: ((key: string) => void) | undefined;
+  /** A line under each row whose key is open; the row and its line share one wash fill, and the dashed rule after them drops. */
+  detail?: { readonly of: (row: Row) => ReactNode; readonly open: ReadonlySet<string> } | undefined;
   className?: string | undefined;
 };
 
@@ -49,6 +51,7 @@ export const Table = <Row,>({
   rowKey,
   selectedKey,
   onSelect,
+  detail,
   className,
 }: TableProps<Row>) => {
   const selectedIndex = rows.findIndex((row) => rowKey(row) === selectedKey);
@@ -84,43 +87,61 @@ export const Table = <Row,>({
         {rows.map((row, i) => {
           const key = rowKey(row);
           const selected = i === selectedIndex;
+          const open = detail?.open.has(key) === true;
+          const previous = rows[i - 1];
+          const afterOpen = previous !== undefined && detail?.open.has(rowKey(previous)) === true;
+          const ruled = ruledAt(i, selectedIndex) && !afterOpen;
           return (
-            <tr
-              key={key}
-              aria-current={selected || undefined}
-              data-ruled={ruledAt(i, selectedIndex) || undefined}
-              className={cn(
-                'relative h-8.5',
-                selected ? '*:bg-selected' : 'hover-fine:hover:*:bg-hover',
-              )}
-            >
-              {columns.map((col) => (
-                <td
-                  key={col.id}
-                  className={cn(
-                    'truncate first:rounded-s-control last:rounded-e-control',
-                    ruledAt(i, selectedIndex) && CELL_RULE,
-                    cellPad,
-                    ALIGN[col.align ?? 'start'],
-                  )}
-                >
-                  {onSelect !== undefined && col.id === primaryId ? (
-                    <button
-                      type="button"
-                      data-row-target
-                      onClick={() => {
-                        onSelect(key);
-                      }}
-                      className={ROW_TARGET}
-                    >
-                      {col.cell(row)}
-                    </button>
-                  ) : (
-                    col.cell(row)
-                  )}
-                </td>
-              ))}
-            </tr>
+            <Fragment key={key}>
+              <tr
+                aria-current={selected || undefined}
+                data-ruled={ruled || undefined}
+                className={cn(
+                  'relative h-8.5',
+                  selected ? '*:bg-selected' : open ? '*:bg-wash' : 'hover-fine:hover:*:bg-hover',
+                )}
+              >
+                {columns.map((col) => (
+                  <td
+                    key={col.id}
+                    className={cn(
+                      'truncate',
+                      open
+                        ? 'first:rounded-ss-control last:rounded-se-control'
+                        : 'first:rounded-s-control last:rounded-e-control',
+                      ruled && CELL_RULE,
+                      cellPad,
+                      ALIGN[col.align ?? 'start'],
+                    )}
+                  >
+                    {onSelect !== undefined && col.id === primaryId ? (
+                      <button
+                        type="button"
+                        data-row-target
+                        onClick={() => {
+                          onSelect(key);
+                        }}
+                        className={ROW_TARGET}
+                      >
+                        {col.cell(row)}
+                      </button>
+                    ) : (
+                      col.cell(row)
+                    )}
+                  </td>
+                ))}
+              </tr>
+              {open && detail !== undefined ? (
+                <tr className="h-8">
+                  <td
+                    colSpan={columns.length}
+                    className="rounded-b-control bg-wash ps-2.5 pe-2.5 text-meta text-muted"
+                  >
+                    {detail.of(row)}
+                  </td>
+                </tr>
+              ) : null}
+            </Fragment>
           );
         })}
       </tbody>

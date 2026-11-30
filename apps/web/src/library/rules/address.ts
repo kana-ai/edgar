@@ -3,10 +3,11 @@ import type { FilterKey, HomeFilter, HomeMore, RunsTab } from '@edgar/ui/screens
 import type { z } from 'zod';
 import { stageKeys, tabOf, windowKeys, type RunStage, type RunWindow } from './runs';
 
-/** The Runs filters the address holds, each one checked: a project, a starter (`me` or an email), a stage, a repository and a time window. */
+/** The Runs filters the address holds, each one checked: a project, a starter (`me` or an email), the person a run's card belongs to, a stage, a repository and a time window. */
 export type RunsFilters = {
   readonly project?: string | undefined;
   readonly startedBy?: string | undefined;
+  readonly ticketOwner?: string | undefined;
   readonly stage?: RunStage | undefined;
   readonly repository?: string | undefined;
   readonly when?: RunWindow | undefined;
@@ -35,6 +36,7 @@ export const firstPage = { page: 1, size: 10 } as const satisfies Pick<
 const filterKeys = [
   'project',
   'startedBy',
+  'ticketOwner',
   'stage',
   'repository',
   'when',
@@ -101,10 +103,11 @@ function checked<T>(schema: z.ZodType<T>, value: string | undefined): T | undefi
  * @returns The filters.
  */
 function filtersOf(read: (key: FilterKey) => string | undefined): RunsFilters {
-  const { project, startedBy, repository } = RunsQuery.shape;
+  const { project, startedBy, ticketOwner, repository } = RunsQuery.shape;
   return {
     project: checked(project, read('project')),
     startedBy: checked(startedBy, read('startedBy')),
+    ticketOwner: checked(ticketOwner, read('ticketOwner')),
     stage: stageKeys.find((stage) => stage === read('stage')),
     repository: checked(repository, read('repository')),
     when: windowKeys.find((window) => window === read('when')),

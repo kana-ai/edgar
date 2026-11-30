@@ -27,9 +27,9 @@ export default async function Page(props: {
       />
     );
   }
-  const { waitingCount, email } = shell.value;
+  const { waitingCount, email, role } = shell.value;
   const zone = zoneOf(process.env);
-  const settings = await loadSettings(client, email, new Date(), zone);
+  const settings = await loadSettings(client, email, role, new Date(), zone);
   if (settings.kind === 'refused') {
     return (
       <Refused

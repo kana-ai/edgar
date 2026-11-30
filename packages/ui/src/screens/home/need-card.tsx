@@ -33,7 +33,7 @@ export type NeedCardProps = {
   onDeny: () => void;
 };
 
-const CARD = 'flex flex-col gap-2 rounded-[10px] bg-panel py-2.5 ps-3 pe-2.5 shadow-card';
+const CARD = 'flex flex-col gap-2 rounded-[10px] bg-wash py-2.5 ps-3 pe-2.5';
 const HEAD = 'flex items-center gap-2 text-meta text-muted';
 
 export const NeedCard = ({ need, canAct, onAnswer, onApprove, onDeny }: NeedCardProps) => {

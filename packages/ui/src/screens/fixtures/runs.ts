@@ -243,6 +243,7 @@ export const RUN_ROWS: readonly RunRow[] = [
       210,
     ),
     ticket: { label: 'API-27', meta: 'revision 2' },
+    ticketOwner: { name: 'Mei Chen', role: 'assignee' },
   },
   row(
     'R-2485',
@@ -255,17 +256,21 @@ export const RUN_ROWS: readonly RunRow[] = [
     m(48),
     560,
   ),
-  row(
-    'R-2484',
-    '08:40',
-    'PLAT-405',
-    'Upgrade the payments SDK',
-    '6. Merge',
-    { state: 'waiting' },
-    'Linear',
-    m(32),
-    640,
-  ),
+  {
+    ...row(
+      'R-2484',
+      '08:40',
+      'PLAT-405',
+      'Upgrade the payments SDK',
+      '6. Merge',
+      { state: 'waiting' },
+      'Linear',
+      m(32),
+      640,
+    ),
+    ticketOwner: { name: 'Hana Sato', role: 'creator' },
+    pullUrl: 'https://github.com/acme/platform/pull/409',
+  },
   row(
     'R-2483',
     '08:31',
@@ -451,6 +456,7 @@ export const RUNS_CHOICES: FilterChoices = {
     { value: 'lena@example.com', label: 'lena@example.com' },
     { value: 'sam@example.com', label: 'sam@example.com' },
   ],
+  ticketOwner: ['Hana Sato', 'Mei Chen'].map((name) => ({ value: name, label: name })),
   stage: [
     { value: 'waiting', label: 'Waiting on a person' },
     { value: 'running', label: 'Running' },

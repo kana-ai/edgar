@@ -155,6 +155,18 @@ describe('runsList', () => {
     ).toEqual([[today, at(30).toISOString()]]);
   });
 
+  test('lists only the runs whose card belongs to the person named', async () => {
+    const owned = await seedProject(database, 'owned');
+    const owner = (name: string) => ({ item: { owner: { name, role: 'assignee' } } });
+    const ana = await seedRun(database, owned, { created_at: at(20), input: owner('Ana Ruiz') });
+    await seedRun(database, owned, { created_at: at(21), input: owner('Alan') });
+    await seedRun(database, owned, { created_at: at(22) });
+    expect(await idsOf({ project: 'owned', ticketOwner: 'Ana Ruiz' }, admin)).toEqual({
+      ids: [ana],
+      nextCursor: null,
+    });
+  });
+
   test('lists only the runs the signed-in member started', async () => {
     const delta = await seedProject(database, 'delta');
     const member = await database

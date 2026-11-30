@@ -15,6 +15,7 @@ import {
   type Priority,
   type ProviderError,
   type Result,
+  type TicketOwner,
 } from '@edgar/core';
 import { z } from 'zod';
 import { badAnswer, type Call } from '../client/mapping';
@@ -92,7 +93,7 @@ const Issue = z.object({
   labels: z.array(z.object({ name: z.string().max(200) })).max(100),
   pull_request: z.object({}).optional(),
   assignees: z
-    .array(z.object({ id: z.int() }))
+    .array(z.object({ id: z.int(), login: z.string().max(100), type: z.string().max(40) }))
     .max(100)
     .optional(),
 });
@@ -298,6 +299,23 @@ function requested(issue: Issue): Pick<FeedItem, 'requestedBy'> {
 }
 
 /**
+ * Names the person an issue belongs to: its first assignee who is a person and not the token's own account, by login, else the person who opened it, by the name GitHub gives or else the login; nobody when a bot opened it and no person holds it.
+ * @param issue The issue.
+ * @param viewer The id of the account the token belongs to, read only when the page has an assigned issue.
+ * @returns The item's owner, or nothing.
+ */
+function ownedBy(issue: Issue, viewer: number | undefined): { readonly owner?: TicketOwner } {
+  const assignee = (issue.assignees ?? []).find(
+    (each) => each.type === 'User' && each.id !== viewer,
+  );
+  if (assignee !== undefined) return { owner: { name: assignee.login, role: 'assignee' } };
+  const user = issue.user;
+  if (user === null || user.type !== 'User') return {};
+  const name = user.name?.trim() ?? '';
+  return { owner: { name: name === '' ? user.login : name, role: 'creator' } };
+}
+
+/**
  * Maps one GitHub issue to a feed item, with its text untrusted, its link built on github.com, and its priority from a label `priority:urgent`, `priority:high` or `priority:low`, the most urgent one when it has several.
  * @param repo The repository.
  * @param issue The issue.
@@ -316,6 +334,7 @@ function toItem(repo: string, issue: Issue, viewer: number | undefined): FeedIte
     version: issue.updated_at,
     author: { id: issue.user === null ? 'unknown' : String(issue.user.id), email: undefined },
     ...requested(issue),
+    ...ownedBy(issue, viewer),
     title: untrusted(issue.title),
     body: untrusted(issue.body ?? ''),
     labels: issue.labels.map((label) => label.name),

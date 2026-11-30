@@ -202,6 +202,22 @@ describe('rowOf', () => {
     });
   });
 
+  test('carries the pull request a run opened to its footer, and none when it opened none', () => {
+    const pull = 'https://github.com/acme/web/pull/7';
+    expect([
+      rowOf(listItem({ pullUrl: pull }), now, zone).pullUrl,
+      rowOf(listItem(), now, zone).pullUrl,
+    ]).toEqual([pull, undefined]);
+  });
+
+  test("carries whom the run's card belongs to, and nobody when edgard names nobody", () => {
+    const owner = { name: 'Mei Chen', role: 'assignee' } as const;
+    expect([
+      rowOf(listItem({ ticketOwner: owner }), now, zone).ticketOwner,
+      rowOf(listItem(), now, zone).ticketOwner,
+    ]).toEqual([owner, undefined]);
+  });
+
   test('every run shows when it started, never a dash', () => {
     expect(rowOf(listItem(), now, zone).started).toBe('10:40');
     expect(rowOf(listItem({ state: 'pending', startedAt: null }), now, zone).started).toBe('10:40');
@@ -400,6 +416,7 @@ describe('filters', () => {
           ticket: '',
           project: 'payments',
           startedBy: 'lena@example.com',
+          ticketOwner: 'Mei Chen',
           stage: 'running',
           repository: 'acme/web',
           when: '24h',
@@ -412,6 +429,7 @@ describe('filters', () => {
       state: 'failed',
       phase: 'running',
       startedBy: 'lena@example.com',
+      ticketOwner: 'Mei Chen',
       project: 'payments',
       repository: 'acme/web',
       since: '2026-11-27T10:00:00.000Z',
@@ -440,16 +458,21 @@ describe('filters', () => {
       startedBy: 'lena@example.com',
       project: 'payments',
     });
+    expect(labelsOf({ ticketOwner: 'Mei Chen' })).toEqual({ ticketOwner: 'Mei Chen' });
   });
 
-  test('pickers offer the visible projects, the members, the repositories of forge tickets and the values set', () => {
+  test('pickers offer the visible projects, the members, the repositories of forge tickets, the ticket owners and the values set', () => {
     const page = RunPage.parse({
-      ...pageOf([listItem({ ticket: 'acme/web#12' }), listItem({ ticket: 'OCT-12' })]),
+      ...pageOf([
+        listItem({ ticket: 'acme/web#12', ticketOwner: { name: 'Mei Chen', role: 'assignee' } }),
+        listItem({ ticket: 'OCT-12', ticketOwner: { name: 'Mei Chen', role: 'creator' } }),
+      ]),
       projects: ['payments'],
     });
     const choices = choicesOf(page, ['lena@example.com'], {
       project: 'archive',
       repository: 'acme/api',
+      ticketOwner: 'Hana Sato',
     });
     expect(choices.project.map((choice) => choice.value)).toEqual(['payments', 'archive']);
     expect(choices.startedBy).toEqual([
@@ -457,6 +480,10 @@ describe('filters', () => {
       { value: 'lena@example.com', label: 'lena@example.com' },
     ]);
     expect(choices.repository.map((choice) => choice.value)).toEqual(['acme/web', 'acme/api']);
+    expect(choices.ticketOwner).toEqual([
+      { value: 'Mei Chen', label: 'Mei Chen' },
+      { value: 'Hana Sato', label: 'Hana Sato' },
+    ]);
     expect(choices.stage).toHaveLength(4);
     expect(choices.when.map((choice) => choice.label)).toEqual([
       'Last 24 hours',
