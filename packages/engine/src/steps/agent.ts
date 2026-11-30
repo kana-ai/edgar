@@ -124,6 +124,12 @@ interface Resumed {
   readonly kept: boolean;
 }
 
+/** A resumed session whose conversation the runtime no longer has, and the step row it left running, so a new session takes the task. */
+interface Lost {
+  readonly lost: SessionId;
+  readonly row: StepRow;
+}
+
 /** How a turn ended, with the text of the model's last reply. */
 interface Ended {
   readonly outcome: TurnOutcome;
@@ -662,7 +668,7 @@ function sessionRequest(
  * Opens the step's session under its hard cap, starts or reopens its row, answers the calls a crash cut off, plays one turn and settles the step; a turn a shutdown or a lost lease stopped records nothing, so its session stays open and the next holder resumes it.
  * @param execution The execution.
  * @param step The definition, the step row, the port, the task's prompt and agent, the remaining money, the session to resume, and the silent session a new one replaces.
- * @returns Where the step and run ended up, or a refusal or database failure.
+ * @returns Where the step and run ended up, the session whose conversation the runtime lost on its resume, with the running step row, or a refusal or database failure.
  */
 async function runSession(
   execution: Execution,
@@ -676,7 +682,7 @@ async function runSession(
     readonly resumed: Resumed | undefined;
     readonly replaces: SessionId | undefined;
   },
-): Promise<Result<StepOutcome, Problem>> {
+): Promise<Result<StepOutcome | Lost, Problem>> {
   const { definition, row, resumed, remaining } = step;
   const { database, fence } = execution;
   const id = resumed?.id ?? sessionIdSchema.parse(crypto.randomUUID());
@@ -705,6 +711,8 @@ async function runSession(
   const ended = await playTurn(target, handle, message, execution.signal);
   if (!ended.ok) return ended;
   if (interruption(execution.signal) === 'hand_back') return err(leaseLost(fence));
+  if (resumed !== undefined && ended.value.failure?.code === 'error_runtime_conversation_lost')
+    return ok({ lost: id, row: started.value });
   return await transaction(database, (open) =>
     settleTurn(
       open,
@@ -716,7 +724,7 @@ async function runSession(
 }
 
 /**
- * Runs an agent step through the runtime port: the budget is checked first and the remaining money is the session's hard cap; usage is recorded under the fence as the proxy meters it; a crash leaves the step running and the next run resumes the session, unless a stop cancelled its every turn before the model said anything, when a new session takes the task, since the runtime may have kept no conversation to resume; the step's output is `{ text }`, the model's last reply.
+ * Runs an agent step through the runtime port: the budget is checked first and the remaining money is the session's hard cap; usage is recorded under the fence as the proxy meters it; a crash leaves the step running and the next run resumes the session, unless a stop cancelled its every turn before the model said anything, or the runtime answers the resume that it no longer has the conversation, when a new session takes the task; the step's output is `{ text }`, the model's last reply.
  * @param execution The execution; it must carry the runtime port.
  * @param definition The step definition.
  * @param row The step row, pending or running.
@@ -743,15 +751,27 @@ export async function runAgent(
   const resumed = await resumedSession(execution.database, row.id);
   if (!resumed.ok) return resumed;
   const silent = resumed.value?.kept === false ? resumed.value.id : undefined;
-  const task = definition.task(input.data);
-  return runSession(execution, {
-    definition,
+  const made = definition.task(input.data);
+  const task = { definition, port, prompt: made.prompt, agent: made.agent ?? definition.agent };
+  const played = await runSession(execution, {
+    ...task,
     row,
-    port,
-    prompt: task.prompt,
-    agent: task.agent ?? definition.agent,
     remaining: gate.value.remaining,
     resumed: silent === undefined ? resumed.value : undefined,
     replaces: silent,
   });
+  if (!played.ok) return played;
+  if (!('lost' in played.value)) return ok(played.value);
+  const { lost, row: running } = played.value;
+  const again = await runSession(execution, {
+    ...task,
+    row: running,
+    remaining: gate.value.remaining,
+    resumed: undefined,
+    replaces: lost,
+  });
+  if (!again.ok) return again;
+  if ('lost' in again.value)
+    throw new Error(`a new session of step ${row.id} cannot lose a conversation it never resumed`);
+  return ok(again.value);
 }

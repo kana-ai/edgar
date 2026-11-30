@@ -66,6 +66,7 @@ export {
   checkVersion,
   classifyText,
   compareVersions,
+  conversationLost,
   failedOutcome,
   guardUnreachable,
   proxyRows,
