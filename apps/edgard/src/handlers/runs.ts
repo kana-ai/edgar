@@ -25,6 +25,7 @@ import { errors } from '../error';
 import type { Handler } from '../http/pipeline';
 import { decodeCursor, encodeCursor, type Position } from './cursor';
 import { canSee, visibleProjects, type Visible } from './projects';
+import { askedQuestions } from './questions';
 
 /** A parsed `runs` row. */
 export type RunRecord = z.output<typeof runRow>;
@@ -930,7 +931,7 @@ async function waitProblemOf(
 }
 
 /**
- * Builds the handler that reads one run with its header facts.
+ * Builds the handler that reads one run with its header facts, its open question and every question it asked.
  * @param dependencies The database.
  * @returns The handler.
  */
@@ -948,7 +949,13 @@ export function createRunsGet(dependencies: RunDependencies): Handler<'runsGet'>
     if (!question.ok) return question;
     const waiting = await waitProblemOf(database, found.value.run);
     if (!waiting.ok) return waiting;
+    const asked = await askedQuestions(database, found.value.run.id);
+    if (!asked.ok) return asked;
     const detail = runDetail(fact, new Date(), question.value);
-    return ok(waiting.value === undefined ? detail : { ...detail, waitProblem: waiting.value });
+    return ok({
+      ...detail,
+      ...(waiting.value === undefined ? {} : { waitProblem: waiting.value }),
+      ...(asked.value.length === 0 ? {} : { asked: asked.value }),
+    });
   };
 }

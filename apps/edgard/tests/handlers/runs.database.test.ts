@@ -580,6 +580,70 @@ describe('runsGet', () => {
     });
   });
 
+  test('lists each question the run asked, oldest first, with the answer a step got', async () => {
+    const project = await seedProject(database, 'questioned');
+    const rounds = await seedRun(database, project, {
+      status: 'waiting',
+      waiting_on: 'person',
+      started_at: at(5),
+    });
+    const first = await seedStep(database, rounds, {
+      name: 'ci-park',
+      seq: 0,
+      stage: 0,
+      kind: 'wait',
+      status: 'succeeded',
+      started_at: at(6),
+      finished_at: at(7),
+    });
+    const second = await seedStep(database, rounds, {
+      name: 'ci-park-2',
+      seq: 1,
+      stage: 0,
+      kind: 'wait',
+      status: 'waiting',
+      started_at: at(8),
+    });
+    await database
+      .insertInto('questions')
+      .values([
+        {
+          run_id: rounds,
+          wait_step: 'ci-park',
+          prompt: 'CI failed. Try one more round?',
+          options: JSON.stringify([{ optionId: 'one_more_round', label: 'One more round' }]),
+          asked_at: at(6),
+        },
+        {
+          run_id: rounds,
+          wait_step: 'ci-park-2',
+          prompt: 'CI failed again. Try round 2?',
+          options: JSON.stringify([]),
+          asked_at: at(8),
+        },
+      ])
+      .execute();
+    await database
+      .insertInto('signals')
+      .values({
+        run_id: rounds,
+        name: 'question.answered',
+        dedupe_key: `question:${first}`,
+        payload: jsonb({ answer: 'one_more_round', text: 'the flake is known' }),
+        sent_by: 'web',
+      })
+      .execute();
+    const found = await get({ runId: rounds }, admin);
+    if (!found.ok) throw new Error(`the read failed: ${found.error.code}`);
+    const asked = routes.runsGet.output.parse(found.value).asked;
+    expect(
+      asked?.map((question) => [question.stepId, question.prompt, question.answer?.text]),
+    ).toEqual([
+      [first, 'CI failed. Try one more round?', 'One more round: the flake is known'],
+      [second, 'CI failed again. Try round 2?', undefined],
+    ]);
+  });
+
   test('answers not found for a run in a project the member cannot see, or no run', async () => {
     expect([
       await get({ runId: hidden }, viewer),

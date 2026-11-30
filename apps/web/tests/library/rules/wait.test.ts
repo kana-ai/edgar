@@ -1,6 +1,6 @@
 import type { TimelineStage } from '@edgar/ui/timeline';
 import { describe, expect, test } from 'bun:test';
-import { waitBlocksOf } from '#web/library/rules/wait';
+import { askedBlocksOf, waitBlocksOf } from '#web/library/rules/wait';
 import { approvalId, detail, questionId } from '#tests/fixtures/runs';
 
 const stages: readonly TimelineStage[] = [
@@ -54,5 +54,46 @@ describe('waitBlocksOf', () => {
 
   test('a run that waits on no one adds nothing', () => {
     expect(waitBlocksOf(detail(), stages)).toBeUndefined();
+  });
+});
+
+describe('askedBlocksOf', () => {
+  const first = '00000000-0000-4000-8000-000000000011';
+  const stopped = '00000000-0000-4000-8000-000000000012';
+  const asked = [
+    {
+      stepId: first,
+      prompt: 'CI failed. Should I try one more round?',
+      askedAt: '2026-01-01T10:00:00.000Z',
+      answer: { text: 'One more round: the flake is known', at: '2026-01-01T10:05:00.000Z' },
+    },
+    {
+      stepId: stopped,
+      prompt: 'CI failed again. Stop?',
+      askedAt: '2026-01-01T11:00:00.000Z',
+    },
+    { stepId: questionId, prompt: question.prompt, askedAt: '2026-01-01T12:00:00.000Z' },
+  ];
+
+  test('each step that asked says what it asked and the answer it got, or that none came', () => {
+    const blocks = askedBlocksOf(detail({ state: 'waiting', question, asked }), 'UTC');
+    expect(blocks).toEqual({
+      [first]: [
+        { kind: 'text', lead: 'Asked:', text: 'Should I try one more round?' },
+        {
+          kind: 'text',
+          lead: 'Answered at 10:05:',
+          text: 'One more round: the flake is known',
+        },
+      ],
+      [stopped]: [
+        { kind: 'text', lead: 'Asked:', text: 'Stop?' },
+        { kind: 'text', text: 'Not answered.', quiet: true },
+      ],
+    });
+  });
+
+  test('a run that asked nothing adds no blocks', () => {
+    expect(askedBlocksOf(detail({ state: 'running' }), 'UTC')).toBeUndefined();
   });
 });
