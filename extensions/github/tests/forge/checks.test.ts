@@ -77,6 +77,42 @@ describe('checks', () => {
     });
   });
 
+  test('keeps only the newest run of a check, so a cancelled run a newer one replaced does not fail the commit', async () => {
+    const { context } = contextWith([
+      answer(200, {
+        total_count: 3,
+        check_runs: [
+          { id: 9, name: 'package_versions', status: 'completed', conclusion: 'success' },
+          { id: 8, name: 'build', status: 'completed', conclusion: 'success' },
+          { id: 7, name: 'package_versions', status: 'completed', conclusion: 'cancelled' },
+        ],
+      }),
+    ]);
+    expect(await checks(context, 'octo/example', sha, signal)).toEqual({
+      ok: true,
+      value: [
+        { id: '9', name: 'package_versions', verdict: 'passed' },
+        { id: '8', name: 'build', verdict: 'passed' },
+      ],
+    });
+  });
+
+  test('a newer failing run of a check outweighs an older passing one', async () => {
+    const { context } = contextWith([
+      answer(200, {
+        total_count: 2,
+        check_runs: [
+          { id: 5, name: 'test', status: 'completed', conclusion: 'success' },
+          { id: 6, name: 'test', status: 'completed', conclusion: 'failure' },
+        ],
+      }),
+    ]);
+    expect(await checks(context, 'octo/example', sha, signal)).toEqual({
+      ok: true,
+      value: [{ id: '6', name: 'test', verdict: 'failed' }],
+    });
+  });
+
   test('reads every page until the total is reached', async () => {
     const run = (id: number) => ({
       id,
