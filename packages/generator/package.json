@@ -26,6 +26,7 @@
   "devDependencies": {
     "@edgar/agents": "workspace:*",
     "@edgar/doctor": "workspace:*",
+    "@edgar/extension-workflows": "workspace:*",
     "@edgar/typescript-config": "workspace:*",
     "@types/bun": "catalog:"
   }

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import type { RunInput } from '@edgar/agents';
+import type { RunInput } from '@edgar/extension-workflows';
 import { ProjectFile } from '@edgar/configuration';
 import { ok, runId, upstreamId, type RunId } from '@edgar/core';
 import { jsonb, transaction } from '@edgar/database';

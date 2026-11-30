@@ -1,5 +1,5 @@
 import type { Scope } from '@edgar/access';
-import type { ThreadChannel } from '@edgar/agents';
+import type { ThreadChannel } from '@edgar/extension-workflows';
 import { ProjectName } from '@edgar/configuration';
 import type { OutputOf } from '@edgar/contracts';
 import {
@@ -48,7 +48,7 @@ export interface ChatDependencies {
 
 /**
  * The card.answer workflow a chat message's run is pinned to, so a worker that runs card.answer claims it.
- * shortcut: the fingerprint is copied from card.answer's step shape, since @edgar/agents does not export the workflow and the API process holds none; read it from cardAnswer once the agents entry exports it (packages/agents/tests/flows/answer.test.ts guards the copy).
+ * shortcut: the fingerprint is copied from card.answer's step shape, since the API process holds no workflow; read it from cardAnswer of @edgar/extension-workflows once the API process may load it (extensions/workflows/tests/conversation/answer.test.ts guards the copy).
  */
 export const answerPin = {
   name: answerWorkflow,

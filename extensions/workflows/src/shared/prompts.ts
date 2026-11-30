@@ -1,0 +1,497 @@
+import { fence, untrusted } from '@edgar/core';
+import type { z } from 'zod';
+import { cutAtWord } from './messages';
+import { factName } from '../verdicts/triage';
+import { siblingsOf } from '../card/parts';
+import type { RoundFacts } from '../verdicts/review';
+import { advisoryText, failsOnBaseText } from '../verdicts/verify';
+import {
+  diffLimit,
+  reaskReplyLimit,
+  type Drafted,
+  type Findings,
+  type Planned,
+  type Reask,
+  type Reviewable,
+  type Reviewed,
+  type Seen,
+  type Slotted,
+  type Triaged,
+} from './state';
+
+/** v1's voice rules, for every prompt whose text reaches people. */
+export const voice =
+  'Text people read (a title, a summary, a reason) speaks as Edgar in the first person: "I". Never call yourself an agent, a role or "the automated engineer". Keep it short and plain, readable by someone who does not write code, with no internal ids.';
+
+/**
+ * Fences the card's title and body for a prompt, and after it each other card of its batch, which the same change fixes.
+ * @param state Any state with the card's run input.
+ * @returns The fenced cards.
+ */
+export function card(state: Pick<z.infer<typeof Seen>, 'input'>): string {
+  const { item, riders } = state.input;
+  const own = fence(untrusted(`${item.title}\n\n${item.body}`), 'the card');
+  if (riders.length === 0) return own;
+  return [
+    own,
+    `The same change also fixes these ${riders.length} other cards of the same kind; plan, change and test the code for every one of them.`,
+    ...riders.map((rider) => fence(untrusted(`${rider.title}\n\n${rider.body}`), 'another card')),
+  ].join('\n\n');
+}
+
+/** What the last refusal means to a prompt after the change got past it. */
+const earlierRefusal =
+  'An earlier attempt was refused before the change passed its checks, for this reason:';
+
+/** How much of an earlier stage's own words a later prompt carries, in characters. */
+const earlierLimit = 600;
+
+/**
+ * Fences what people wrote on the card besides its body, for triage and the plan: each of its newest comments, and its attachment and linked-card links.
+ * @param state Any state with the card's run input.
+ * @returns The note and the fenced comments and links, or nothing when the card has neither.
+ */
+function discussion(state: Pick<z.infer<typeof Seen>, 'input'>): string[] {
+  const { comments = [], links = [] } = state.input.item;
+  return [
+    ...(comments.length === 0
+      ? []
+      : [
+          `The card's ${comments.length} newest comments, newest first:`,
+          ...comments.map((text) => fence(untrusted(text), 'a comment on the card')),
+        ]),
+    ...(links.length === 0
+      ? []
+      : [
+          "The card's attachments and linked cards, as links; nothing was downloaded:",
+          fence(untrusted(links.join('\n')), "the card's links"),
+        ]),
+  ];
+}
+
+/**
+ * Fences the project's other open cards Edgar has runs for, each with the pull request its run opened, so a duplicate of one is spotted.
+ * @param state Any state with the other cards.
+ * @param ask What the step does with a card that duplicates one of them.
+ * @returns The note and the fenced cards, or nothing when there are none.
+ */
+function otherCards(state: Pick<z.infer<typeof Seen>, 'others'>, ask: string): string[] {
+  if (state.others.length === 0) return [];
+  const lines = state.others.map(
+    ({ title, url, pull }) =>
+      `- ${title} (${url})${pull === undefined ? '' : `; Edgar's pull request: ${pull.title} (${pull.url})`}`,
+  );
+  return [
+    `Other open cards of this project that Edgar already has runs for (${state.others.length}), each with the pull request Edgar opened for it, if any. ${ask}`,
+    fence(untrusted(lines.join('\n')), 'the other open cards', { maxBytes: 32_768 }),
+  ];
+}
+
+/**
+ * Fences what the analyst found, for the agents after it.
+ * @param state A triaged state.
+ * @returns The note and the fenced analysis, or nothing when no analyst ran.
+ */
+function analysed(state: z.infer<typeof Triaged>): readonly string[] {
+  const { analysis } = state;
+  if (analysis === undefined) return [];
+  const where = analysis.locations.map((entry) => `- ${entry.path}:${entry.line} ${entry.why}`);
+  return [
+    'Before the plan, the analyst looked for the root cause; check it against the code, since it can be wrong.',
+    fence(
+      untrusted(
+        [`Cause: ${analysis.cause}`, 'Where:', ...where, `Evidence: ${analysis.evidence}`].join(
+          '\n',
+        ),
+      ),
+      'the analysis',
+    ),
+  ];
+}
+
+/**
+ * The analyze prompt: find the root cause, read-only, before anyone plans a change.
+ * @param state The triaged state.
+ * @returns The prompt.
+ */
+export function analyzePrompt(state: z.infer<typeof Triaged>): string {
+  return [
+    'Find the root cause of what this card asks about before anyone plans a change. Read the code and run read-only commands; change nothing.',
+    fence(untrusted(state.reason), "triage's reason"),
+    voice,
+    'Reply with one JSON object: {"cause": string, "locations": [{"path": repository path, "line": number, "why": string}], "evidence": string}. "cause" says in plain words why the problem happens; "locations" names at most 20 places in the code, each with why it matters; "evidence" is what you read or ran that shows it. Keep cause and evidence to 2,000 characters each.',
+    card(state),
+  ].join('\n\n');
+}
+
+/**
+ * Fences triage's reason, cut short, and the plan for a prompt, since both are model text read from the card.
+ * @param state A planned state.
+ * @returns The fenced reason and plan.
+ */
+function planned(state: z.infer<typeof Slotted>): string {
+  const lines = [
+    `Why triage chose to work: ${cutAtWord(state.reason, earlierLimit)}`,
+    `Plan: ${state.plan.summary}`,
+    `Expected paths: ${state.plan.paths.join(', ')}`,
+    `Tests to add: ${state.plan.tests.join('; ') || 'none'}`,
+    ...siblingLines(state),
+  ];
+  return fence(untrusted(lines.join('\n')), 'the triage and the plan');
+}
+
+/**
+ * Says which other repositories a change across repositories also changes, each in its own run and pull request, so this one changes only its own.
+ * @param state A planned state.
+ * @returns The line, or nothing for a change in one repository.
+ */
+function siblingLines(state: z.infer<typeof Planned>): string[] {
+  const others = siblingsOf(state);
+  return others.length === 0
+    ? []
+    : [
+        `This is one part of a change across repositories. The other parts change ${others.join(', ')}, each in its own run and pull request; change only this repository.`,
+      ];
+}
+
+/**
+ * Lists the workspace's other projects for the plan, so a change that also needs code in another repository names it as a part.
+ * @param state The triaged state.
+ * @returns The note and the list, or nothing when the workspace has one project.
+ */
+function neighbourLines(state: z.infer<typeof Triaged>): string[] {
+  const { neighbours } = state.project;
+  if (neighbours.length === 0) return [];
+  return [
+    `This workspace has other projects, each with its own repository:\n${neighbours.map((neighbour) => `- ${neighbour.project}: ${neighbour.repository}`).join('\n')}`,
+    'When the change cannot work without code in one of them too, add "parts": [{"project": string, "paths": [paths in that repository], "summary": string}] with at most 3 of those projects, and keep "paths" and "summary" for this repository. Each part gets its own run and pull request on this card, linked to this one. Leave "parts" out when this repository is enough.',
+  ];
+}
+
+/**
+ * Fences the implementer's last refusal, cut short, when there was one.
+ * @param state A slotted state.
+ * @param lead The sentence that says what the refusal means to this prompt.
+ * @returns The sentence and the fenced refusal, or nothing before any refusal.
+ */
+function refused(state: z.infer<typeof Slotted>, lead: string): string[] {
+  const refusal = state.failures.at(-1);
+  if (refusal === undefined) return [];
+  return [lead, fence(untrusted(cutAtWord(refusal.message, earlierLimit)), 'the last refusal')];
+}
+
+/**
+ * Fences the instructions people gave with their answers.
+ * @param instructions The instructions, oldest first.
+ * @returns The note and the fenced instructions, or nothing when no one gave any.
+ */
+function instructed(instructions: readonly string[]): string[] {
+  if (instructions.length === 0) return [];
+  return [
+    'A person answered a question about this card with these instructions, oldest first; follow them within the card.',
+    fence(untrusted(instructions.join('\n\n')), 'the person'),
+  ];
+}
+
+/**
+ * Fences the earlier review rounds with the bouncer's drop reasons, so a dropped finding is not raised again without new evidence.
+ * @param rounds The review rounds so far.
+ * @returns The note and the fenced rounds, or nothing before the first round.
+ */
+function history(rounds: readonly RoundFacts[]): string[] {
+  if (rounds.length === 0) return [];
+  const lines = rounds.flatMap((round) => [
+    `Round ${round.round}:`,
+    ...round.upheld.map((finding) => `- upheld ${finding.id} ${finding.path}: ${finding.summary}`),
+    ...round.dropped.map(
+      ({ finding, reason }) =>
+        `- dropped ${finding.id} ${finding.path}: ${finding.summary} Why: ${reason}`,
+    ),
+  ]);
+  return [
+    'Earlier review rounds: upheld findings went to the fixer, and dropped ones could not be reproduced. Do not raise a dropped finding again unless you have new evidence.',
+    fence(untrusted(lines.join('\n')), 'earlier review rounds'),
+  ];
+}
+
+/**
+ * Adds to an agent step's prompt what was wrong with its last reply, when that reply was sent back to this step.
+ * @param step The agent step.
+ * @param reask The reply sent back, if any.
+ * @param prompt The step's prompt.
+ * @returns The prompt, followed by the problems and the last reply when they are this step's.
+ */
+export function reasked(step: string, reask: Reask | undefined, prompt: string): string {
+  if (reask?.step !== step) return prompt;
+  return [
+    prompt,
+    'Your last reply did not match the format asked for above. These are its problems, each with where it is:',
+    fence(untrusted(reask.problems.map((entry) => `- ${entry}`).join('\n')), 'the problems'),
+    'Reply again with the whole answer, as one JSON object in the same format, with each problem fixed. Your last reply, for reference:',
+    fence(untrusted(reask.reply || 'The reply was empty.'), 'your last reply', {
+      maxBytes: reaskReplyLimit * 3,
+    }),
+  ].join('\n\n');
+}
+
+/**
+ * Tells an agent that Edgar fixed this card before and it was seen again on a build that holds that fix, so the earlier fix did not hold.
+ * @param input The run input.
+ * @returns The note, or none for a first run.
+ */
+function recurrenceNote(input: z.infer<typeof Seen>['input']): readonly string[] {
+  if (input.recurrenceOf === undefined) return [];
+  const { seenAt, seenCommit } = input.item;
+  const when = seenAt === undefined ? '' : ` at ${seenAt}`;
+  const build = seenCommit === undefined ? 'a build' : `build ${seenCommit}`;
+  return [
+    `Edgar fixed this card before, in run ${input.recurrenceOf}, and it was seen again${when} on ${build}, which holds that fix: the earlier fix did not hold. Find out why before you decide, and treat it as a new cause rather than the same change again.`,
+  ];
+}
+
+/**
+ * The triage prompt; a recurrence says the earlier fix did not hold.
+ * @param state The seen state.
+ * @returns The prompt.
+ */
+export function triagePrompt(state: z.infer<typeof Seen>): string {
+  return [
+    ...recurrenceNote(state.input),
+    'This card was assigned to Edgar, so Edgar works on it: "work" is the default, and no person is asked first. Decide "nothing" only when the card asks for no code change at all, and "person" when no code change can resolve it and a person must act instead, such as recording a justification or changing a setting outside the code. Say why, and for "person" say what the person must do.',
+    voice,
+    'Reply with one JSON object: {"decision": "work" | "nothing" | "person", "reason": string, "facts": []}. When you decide "nothing" because the change is already made, list in "facts" each commit that made it, as {"kind": "commit", "repository": "owner/name", "sha": its full 40-character id}. Edgar checks that each is on the default branch, and works the card when one is not, or when a decline rests on a fact it cannot check. A reply that cannot be read counts as "person".',
+    card(state),
+    ...discussion(state),
+    ...otherCards(
+      state,
+      'When this card asks for the same change as one of them, or the pull request Edgar opened for one of them already makes it, decide "nothing" and name that card and its link in the reason.',
+    ),
+  ].join('\n\n');
+}
+
+/**
+ * Triage's reason, followed by the facts it cited, when it cited any.
+ * @param state The triaged state.
+ * @returns The reason and the facts.
+ */
+function triageReason(state: z.infer<typeof Triaged>): string {
+  const { facts = [] } = state;
+  if (facts.length === 0) return state.reason;
+  return `${state.reason}\n\nFacts triage cited:\n${facts.map((fact) => `- ${factName(fact)}`).join('\n')}`;
+}
+
+/**
+ * The plan prompt; after the implementer sent a plan back, it carries that plan and the reason.
+ * @param state The triaged state.
+ * @returns The prompt.
+ */
+export function planPrompt(state: z.infer<typeof Triaged>): string {
+  const { replan } = state;
+  return [
+    'Triage chose to work on this card, for this reason:',
+    fence(untrusted(triageReason(state)), 'triage'),
+    ...analysed(state),
+    ...(replan === null
+      ? []
+      : [
+          'Your last plan turned out wrong while it was implemented; plan again with this in mind.',
+          fence(
+            untrusted(`Plan: ${replan.previous}\nWhy it was wrong: ${replan.reason}`),
+            'the last plan',
+          ),
+          ...instructed(replan.instructions),
+        ]),
+    'Plan the change. The title is imperative, at most 72 characters, with no type prefix. riskReason says in one sentence why the risk is what it is. Set breaking to true only when people who use the project must change what they do, and then say in migration what they change.',
+    voice,
+    'Reply with one JSON object: {"title": string, "type": "bug-fix" | "improvement" | "security-fix" | "performance-fix", "paths": [repository paths], "tests": [tests to add], "risk": "low" | "medium" | "high", "riskReason": string, "summary": string, "breaking": boolean, "migration"?: string}. If the card should get no code change after all, reply {"decline": string} with the reason instead.',
+    ...neighbourLines(state),
+    card(state),
+    ...discussion(state),
+    ...otherCards(
+      state,
+      'Plan only what this card needs beyond them, and decline when one of them already makes the change.',
+    ),
+  ].join('\n\n');
+}
+
+/**
+ * The implement prompt.
+ * @param state The slotted state.
+ * @returns The prompt.
+ */
+export function implementPrompt(state: z.infer<typeof Slotted>): string {
+  return [
+    'Implement the plan in the checkout. A bug fix adds a test that fails before the fix.',
+    planned(state),
+    ...analysed(state),
+    ...refused(state, 'Your last attempt was refused; fix that first.'),
+    ...instructed(state.instructions),
+    voice,
+    'Reply with one JSON object: {"test": {"name": string, "run": shell command} | null, "notDone": [string], "commitMessage": string, "notes": string, "proofSkipped": string}, naming the new test. "notDone" lists each part of the plan you did not finish, or is []; anything listed sends the work back to you. "commitMessage" is one line of at most 72 characters for the commit, and "notes" what a reviewer of the pull request should know; leave either out when you have nothing to say. "proofSkipped" says in one sentence why no test can fail before the change, such as a refactor or a new option; leave it out when your test fails on the base commit. If the plan is wrong and cannot be implemented as it stands, change nothing and reply {"replan": string} with the reason instead.',
+    card(state),
+  ].join('\n\n');
+}
+
+/**
+ * The review prompt, with the card, the plan, the change's diff and the earlier rounds; the diff is there so a reviewer that cannot run a shell still reads the change.
+ * @param state The verified state with the diff.
+ * @returns The prompt.
+ */
+export function reviewPrompt(state: z.infer<typeof Reviewable>): string {
+  const { text, cut } = state.diff;
+  return [
+    'Review the change against its base commit: its diff is below, and the checkout holds the rest. Do not edit anything.',
+    planned(state),
+    ...analysed(state),
+    ...(cut ? ['The diff is cut at a line; read the rest in the checkout.'] : []),
+    fence(untrusted(text || 'The diff is empty.'), 'the diff', { maxBytes: diffLimit * 3 }),
+    ...history(state.rounds),
+    ...refused(state, earlierRefusal),
+    ...instructed(state.instructions),
+    'Reply with one JSON object: {"findings": [{"id": string, "path": string, "summary": string}]}. If you could not read the change, reply {"unreviewed": string} saying what stopped you instead; never report that as a finding.',
+    card(state),
+  ].join('\n\n');
+}
+
+/**
+ * The bounce prompt, with the card, the plan, the reviewer's findings and the earlier rounds.
+ * @param state The state with the reviewer's findings.
+ * @returns The prompt.
+ */
+export function bouncePrompt(state: z.infer<typeof Findings>): string {
+  const findings = state.findings.map(
+    (finding) => `- ${finding.id} ${finding.path}: ${finding.summary}`,
+  );
+  return [
+    'Reproduce each finding in a throwaway copy before you uphold it. Do not edit the checkout.',
+    planned(state),
+    fence(untrusted(findings.join('\n') || 'No findings.'), 'the reviewer'),
+    ...history(state.rounds),
+    'Rate the risk of the change as it will ship once the upheld findings are fixed: how likely merging it gives the people who own the code something they do not want, or breaks something. Say why in riskReason, in one sentence.',
+    'Reply with one JSON object: {"upheld": [ids], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, "summary": string}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding above in upheld or dropped. Put in "own" each blocking problem you found yourself and reproduced, or leave it [].',
+    card(state),
+  ].join('\n\n');
+}
+
+/**
+ * The fix prompt, built from the findings the bouncer upheld in the last round.
+ * @param state The reviewed state.
+ * @returns The prompt.
+ */
+export function fixPrompt(state: z.infer<typeof Reviewed>): string {
+  const findings = (state.rounds.at(-1)?.upheld ?? []).map(
+    (finding) => `- ${finding.id} ${finding.path}: ${finding.summary}`,
+  );
+  return [
+    'Fix each upheld review finding in the checkout. Change only what the findings need, inside the plan.',
+    planned(state),
+    fence(untrusted(findings.join('\n')), 'the reviewer'),
+    ...refused(state, earlierRefusal),
+    ...instructed(state.instructions),
+    voice,
+    'Reply with one JSON object: {"changed": string} saying what you changed, or {"refusal": string} with the reason when a finding cannot or should not be fixed; a refusal goes to a person.',
+  ].join('\n\n');
+}
+
+/**
+ * The CI fix prompt, built from the checks that failed for real and the end of the first one's log, both fenced since the forge reports them.
+ * @param state The drafted state with the failure.
+ * @returns The prompt.
+ */
+export function repairPrompt(state: z.infer<typeof Drafted>): string {
+  const failing = state.ci.failing;
+  const check = failing?.check ?? 'unknown';
+  const log =
+    failing === null || failing.tail === null
+      ? `Failing: ${check}\n\nIts log could not be read.`
+      : `Failing: ${check}\n\n${failing.tail}`;
+  return [
+    'CI failed on your pull request. Fix what makes it fail in the checkout. Change only what the failure needs, inside the plan. Edit files only: do not commit or push.',
+    planned(state),
+    fence(untrusted(log), 'the failing CI checks'),
+    ...instructed(state.instructions),
+    voice,
+    'Reply with one JSON object: {"changed": string} saying what you changed, or {"refusal": string} with the reason when the failure cannot or should not be fixed in this change; a refusal goes to a person.',
+    card(state),
+  ].join('\n\n');
+}
+
+/**
+ * The catch-up prompt: the base branch moved on and the pull request no longer merges into it, so git merged the base into the checkout and left conflict markers in the files it names, fenced since they come from the repository.
+ * @param state The drafted state with the catch-up under way.
+ * @returns The prompt.
+ */
+export function catchUpPrompt(state: z.infer<typeof Drafted>): string {
+  const files = state.catchUp.conflicts.map((path) => `- ${path}`).join('\n');
+  return [
+    `The base branch ${state.project.defaultBranch} moved on, and your pull request no longer merges into it. Git merged ${state.project.defaultBranch} into the checkout and left conflict markers in the files below. Resolve each conflict so the result keeps what both sides meant: the base branch's change and yours. Remove every conflict marker, and change nothing else. Edit files only: do not commit, push, merge or rebase.`,
+    planned(state),
+    fence(untrusted(files), 'the files with conflicts'),
+    ...instructed(state.instructions),
+    voice,
+    'Reply with one JSON object: {"resolved": string} saying how you resolved the conflicts, or {"refusal": string} with the reason when they cannot be resolved without a person; a refusal goes to a person.',
+    card(state),
+  ].join('\n\n');
+}
+
+/**
+ * Says what the implementer's test showed on the base commit, as the base proof recorded it.
+ * @param state The reviewed state, with the test and the proof.
+ * @returns The line.
+ */
+function baseLine(state: z.infer<typeof Reviewed>): string {
+  if (state.test === null) return 'The implementer named no new test.';
+  const named = `The implementer's test: ${state.test.name} (${state.test.run}).`;
+  return state.proof === 'fails_on_base'
+    ? `${named} It failed on the base commit, as a test of the fault must.`
+    : `${named} It was not run on the base commit, since the card is not a bug.`;
+}
+
+/**
+ * Fences the risk the bouncer gave the change as it will ship, in the last review round, so the verifier weighs it.
+ * @param state The reviewed state.
+ * @returns The note and the fenced risk, or nothing when no bouncer rated the last round.
+ */
+function bouncerRisk(state: z.infer<typeof Reviewed>): string[] {
+  const risk = state.rounds.at(-1)?.risk;
+  if (risk === undefined) return [];
+  return [
+    'The bouncer rated the risk of the change as it will ship, after the last review round:',
+    fence(untrusted(`${risk.level}: ${risk.reason}`), 'the bouncer'),
+  ];
+}
+
+/**
+ * The verify prompt, with the card, the plan, the diff stat, each check with its command and verdict, the implementer's test with its base result, the bouncer's risk, and, with no CI, the rule to hold code no check reaches.
+ * @param state The reviewed state.
+ * @returns The prompt.
+ */
+export function vetPrompt(state: z.infer<typeof Reviewed>): string {
+  const round = state.rounds.at(-1);
+  const commands = new Map(state.project.checks.map((check) => [check.name, check.run]));
+  const checks = state.verify.checks.map(
+    (check) =>
+      `- ${check.name} (\`${commands.get(check.name) ?? 'command unknown'}\`): ${check.verdict}${check.failsOnBase === true ? `, and ${failsOnBaseText}` : ''}${check.advisory === true ? `, ${advisoryText}` : ''}`,
+  );
+  return [
+    'Read the change in the checkout against its base commit and list what no check proved. Do not edit anything.',
+    planned(state),
+    `Diff: ${round?.diffLines ?? 0} lines across ${round?.changedPaths.join(', ') || 'no paths'}.`,
+    ['Checks:', ...(checks.length === 0 ? ['The project lists no checks.'] : checks)].join('\n'),
+    baseLine(state),
+    ...bouncerRisk(state),
+    ...refused(state, earlierRefusal),
+    ...instructed(state.instructions),
+    "A changed path whose tests no check's command runs is untested: read each command to see which directories and modules it reaches, and list every changed path outside them.",
+    'Choose "hold" only when a person should decide before a pull request opens: a high risk no check covered, or an untested path that could lose or expose data. Otherwise choose "ship"; what is untested still goes into the pull request. With "hold", also write "question": the one question a person must answer to decide, in plain words, and "recommendation": "ship" or "stop", the answer you would give.',
+    ...(state.project.ci === 'none'
+      ? [
+          'This repository has no CI, so these checks are all that runs before a merge: choose "hold" when a changed file holds code that no check\'s command reaches.',
+        ]
+      : []),
+    'Write "changed" for the pull request: what the diff does, in plain sentences, from the diff you read and never from the plan; leave out anything the plan meant to do that the diff does not.',
+    voice,
+    'Reply with one JSON object: {"untested": [{"what": string, "why": string}], "risk": "low" | "medium" | "high", "riskReason": string, "verdict": "ship" | "hold", "changed": string of at most 2000 characters, "question"?: string of at most 300 characters, "recommendation"?: "ship" | "stop"}.',
+    card(state),
+  ].join('\n\n');
+}

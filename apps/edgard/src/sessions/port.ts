@@ -1,5 +1,4 @@
 import {
-  cardAgents,
   effectiveTools,
   modelOf,
   type AgentDefinition,
@@ -8,6 +7,7 @@ import {
   type SkillCatalog,
   type ToolName,
 } from '@edgar/agents';
+import { cardAgents } from '@edgar/extension-workflows';
 import {
   err,
   ok,

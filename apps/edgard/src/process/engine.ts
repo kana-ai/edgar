@@ -1,4 +1,4 @@
-import { triageCap, windowInvestigate } from '@edgar/agents';
+import { triageCap, windowInvestigate } from '@edgar/extension-workflows';
 import {
   loadConfiguration,
   loadWorkspace,
