@@ -136,7 +136,15 @@ const WaitProblem = z.strictObject({
   at: Instant,
 });
 
-/** One run with what the run page header needs; `failureCode` is the code of the problem that ended it, such as `error_flow_declined` when Edgar declined the card. */
+/** A question a run asked at one of its steps, keyed by that step, with the answer once one came: the person's words, else the label of the option they chose. */
+export const AskedQuestion = z.strictObject({
+  stepId: Identifier,
+  prompt: z.string().max(2000),
+  askedAt: Instant,
+  answer: z.strictObject({ text: z.string().max(4000), at: Instant }).optional(),
+});
+
+/** One run with what the run page header needs; `failureCode` is the code of the problem that ended it, such as `error_flow_declined` when Edgar declined the card, and `asked` every question it asked, oldest first. */
 export const RunDetail = z.strictObject({
   ...RunListItem.shape,
   workflow: z.string().max(120),
@@ -150,6 +158,7 @@ export const RunDetail = z.strictObject({
   question: OpenQuestion.nullable(),
   approval: OpenApproval.nullable(),
   waitProblem: WaitProblem.optional(),
+  asked: z.array(AskedQuestion).max(50).optional(),
 });
 
 /** A run to retry from a stage; the new run is returned. */

@@ -50,6 +50,7 @@ export {
 export { ReleaseNote, Releases, ReleasesQuery } from './wire/releases';
 export {
   AnswerInput,
+  AskedQuestion,
   CancelInput,
   DecisionInput,
   OpenApproval,
