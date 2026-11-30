@@ -139,6 +139,7 @@ async function work(
     sessions: configuration.sessions,
     web: configuration.web,
     publicAddress: configuration.publicAddress,
+    watchdogKilled: configuration.watchdogKilled,
   });
   if (!engine.ok) return err({ part: 'engine', details: engine.error.map((entry) => entry.code) });
   const check = engine.value.check();

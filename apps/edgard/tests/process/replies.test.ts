@@ -1,6 +1,7 @@
 import { AccessSection } from '@edgar/configuration';
 import {
   err,
+  fromPromise,
   memberId,
   ok,
   problem,
@@ -189,25 +190,8 @@ describe('replyHandler', () => {
     ]);
   });
 
-  test('refuses approvals and replies under its own posts, and never rejects when the route throws', async () => {
+  test('refuses approvals and replies under its own posts', async () => {
     const { handler, calls } = harness();
-    const thrower = replyHandler(
-      {
-        access,
-        memberOf: async () => {
-          throw new Error('a bug');
-        },
-        answer: async () => ok({ runId: run, version: 1 }),
-        ask: async () => err(problem(errors, 'error_chat_member_only')),
-        asks: {
-          mayAsk: () => true,
-          reply: async () => undefined,
-          logger: createLogger(() => undefined),
-        },
-        logger: createLogger(() => undefined),
-      },
-      new AbortController().signal,
-    );
     const who = actor('ana@example.com');
     const outcomes = [
       await handler({
@@ -226,10 +210,45 @@ describe('replyHandler', () => {
         id: 't',
         opens: false,
       }),
-      await thrower(answer(who)),
     ];
-    expect(outcomes).toEqual(['refused', 'refused', 'refused']);
+    expect(outcomes).toEqual(['refused', 'refused']);
     expect(calls).toEqual([]);
+  });
+
+  test('rejects with what an answer or an ask threw, since a throw is a bug', async () => {
+    const bug = new Error('a bug');
+    const thrower = replyHandler(
+      {
+        access,
+        memberOf: async () => {
+          throw bug;
+        },
+        answer: async () => ok({ runId: run, version: 1 }),
+        ask: async () => err(problem(errors, 'error_chat_member_only')),
+        asks: {
+          mayAsk: () => true,
+          reply: async () => undefined,
+          logger: createLogger(() => undefined),
+        },
+        logger: createLogger(() => undefined),
+      },
+      new AbortController().signal,
+    );
+    const who = actor('ana@example.com');
+    const ask: ChannelEvent = {
+      kind: 'message',
+      text: untrusted('<@U0EDGAR> fix the build'),
+      actor: who,
+      thread: 't',
+      id: 't',
+      opens: true,
+    };
+    const isBug = (thrown: unknown): boolean => thrown === bug;
+    expect(await fromPromise(() => thrower(answer(who)), isBug)).toEqual({
+      ok: false,
+      error: true,
+    });
+    expect(await fromPromise(() => thrower(ask), isBug)).toEqual({ ok: false, error: true });
   });
 });
 

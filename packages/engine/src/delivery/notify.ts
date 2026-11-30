@@ -7,6 +7,7 @@ import {
   type HealthState,
   type Notice,
   type NoticeContext,
+  type NoticePerson,
   type Notifier,
   type QuestionUpdate,
   type Result,
@@ -48,6 +49,9 @@ export type QueuedNotice =
       readonly context?: NoticeContext;
     }
   | (Omit<Extract<Notice, { readonly kind: 'ask' }>, 'thread'> & { readonly follows: string });
+
+/** A question a run asks a person. */
+export type AskedNotice = Extract<QueuedNotice, { readonly kind: 'question' }>;
 
 /** Builds the link to a run's page in the web console, or undefined when the console's address is unknown. */
 export type RunPage = (run: RunId) => string | undefined;
@@ -243,6 +247,57 @@ export async function followThread(
     runId: run,
     dedupeKey,
     notice: { kind: 'question_update', question, update },
+  });
+}
+
+/** An answer a run's thread heard, as its outbox row keeps it. */
+const AnsweredRow = z.object({ update: z.object({ kind: z.literal('answered'), by: person }) });
+
+/**
+ * Finds who last answered in a run's thread, from the answers its outbox kept.
+ * @param open The caller's transaction.
+ * @param run The run.
+ * @returns The person, or undefined when nobody answered there.
+ */
+async function lastAnswerer(
+  open: DatabaseTransaction,
+  run: RunId,
+): Promise<NoticePerson | undefined> {
+  const rows = await open
+    .selectFrom('outbox')
+    .select('payload')
+    .where('subscriber', '=', notifierSubscriber)
+    .where('run_id', '=', run)
+    .orderBy('created_at', 'desc')
+    .orderBy('id', 'desc')
+    .execute();
+  return rows.map((row) => AnsweredRow.safeParse(row.payload)).find((read) => read.success)?.data
+    .update.by;
+}
+
+/**
+ * Queues a run's question: into its thread, naming whoever answered there last, once a person answered in it, as earlier versions did, so the people who know the card hear it; posted on its own otherwise.
+ * @param open The caller's transaction.
+ * @param queued The run, the question's dedupe key and the question.
+ * @returns Once the question is queued.
+ */
+export async function enqueueQuestion(
+  open: DatabaseTransaction,
+  queued: { readonly runId: RunId; readonly dedupeKey: string; readonly notice: AskedNotice },
+): Promise<void> {
+  const thread = await postedQuestion(open, queued.runId);
+  const by = thread === undefined ? undefined : await lastAnswerer(open, queued.runId);
+  if (thread === undefined || by === undefined) return enqueueNotice(open, queued);
+  const { context } = queued.notice;
+  await enqueueNotice(open, {
+    runId: queued.runId,
+    dedupeKey: queued.dedupeKey,
+    notice: {
+      kind: 'question_update',
+      question: thread,
+      update: { kind: 'asked_again', question: queued.notice.question, by },
+      ...(context === undefined ? {} : { context }),
+    },
   });
 }
 

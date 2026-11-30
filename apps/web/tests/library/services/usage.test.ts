@@ -1,7 +1,7 @@
 import type { OutputOf } from '@edgar/contracts';
 import { describe, expect, test } from 'bun:test';
 import { csvOf, dayRunsOf, loadUsage, usageOf, windowOf } from '#web/library/services/usage';
-import { accepted, detail, refused, routedClient } from '#tests/fixtures/runs';
+import { accepted, detail, listItem, refused, routedClient, runPage } from '#tests/fixtures/runs';
 
 /**
  * Builds one usage row.
@@ -216,8 +216,9 @@ describe('loadUsage', () => {
     const empty = page([], 0, 0);
     const { client, asked } = routedClient((path) => {
       const query = new URL(path, 'http://edgard.test').searchParams;
-      if (path.startsWith('/v1/runs/')) {
-        return accepted(detail({ runId: path.slice('/v1/runs/'.length) }));
+      if (path.startsWith('/v1/runs?')) {
+        const ids = query.get('ids')?.split(',') ?? [];
+        return accepted(runPage(ids.map((id) => listItem({ runId: id }))));
       }
       if (query.get('by') !== 'run') return accepted(empty);
       const rows = query.has('cursor') ? keys.slice(200) : keys.slice(0, 200);
@@ -235,9 +236,9 @@ describe('loadUsage', () => {
       page: 11,
       size: 20,
     });
-    const read = asked.filter((path) => path.startsWith('/v1/runs/'));
+    const read = asked.filter((path) => path.startsWith('/v1/runs'));
     expect([read, load.usage]).toMatchObject([
-      keys.slice(200, 215).map((key) => `/v1/runs/${key}`),
+      [`/v1/runs?${new URLSearchParams({ ids: keys.slice(200, 215).join(','), limit: '15' })}`],
       {
         state: 'loaded',
         result: { ok: true, value: { runs: { page: { index: 11, size: 20, total: 215 } } } },
@@ -261,7 +262,16 @@ describe('loadUsage', () => {
 describe('loadUsage, every row from the source', () => {
   test('says Usage is unavailable when a run on the page does not load, instead of dropping its row', async () => {
     const { client } = routedClient((path) => {
-      if (path.startsWith('/v1/runs/')) return refused;
+      if (path.startsWith('/v1/runs?')) return refused;
+      return accepted(page([row(run.runId, 10)], 1, 10));
+    });
+    const load = await loadUsage(client, new Date('2026-11-03T12:00:00Z'), 'UTC', firstPage);
+    expect(load.usage).toEqual({ state: 'loaded', result: { ok: false, error: 'unavailable' } });
+  });
+
+  test('says Usage is unavailable when the run list leaves out a run on the page', async () => {
+    const { client } = routedClient((path) => {
+      if (path.startsWith('/v1/runs?')) return accepted(runPage([]));
       return accepted(page([row(run.runId, 10)], 1, 10));
     });
     const load = await loadUsage(client, new Date('2026-11-03T12:00:00Z'), 'UTC', firstPage);
@@ -272,7 +282,7 @@ describe('loadUsage, every row from the source', () => {
     const steps = Array.from({ length: 230 }, (_unused, index) => `step-${index}`);
     const { client } = routedClient((path) => {
       const query = new URL(path, 'http://edgard.test').searchParams;
-      if (path.startsWith('/v1/runs/')) return accepted(run);
+      if (path.startsWith('/v1/runs?')) return accepted(runPage([listItem({ runId: run.runId })]));
       if (query.get('by') !== 'step') return accepted(page([], 0, 0));
       const rows = query.has('cursor') ? steps.slice(200) : steps.slice(0, 200);
       return accepted({
@@ -297,7 +307,9 @@ describe('loadUsage, every row from the source', () => {
 describe('dayRunsOf', () => {
   test('reads every run of one day in the zone, costliest first, with who started it', async () => {
     const { client, asked } = routedClient((path) =>
-      path.startsWith('/v1/runs/') ? accepted(run) : accepted(page([row(run.runId, 840)], 1, 840)),
+      path.startsWith('/v1/runs?')
+        ? accepted(runPage([listItem({ runId: run.runId, title: run.title })]))
+        : accepted(page([row(run.runId, 840)], 1, 840)),
     );
     const day = await dayRunsOf(client, '2026-11-25', 'Europe/Paris');
     const query = new URL(asked[0] ?? '', 'http://edgard.test').searchParams;
@@ -313,11 +325,49 @@ describe('dayRunsOf', () => {
     });
   });
 
-  test('is refused when one run of the day does not load, instead of dropping its row', async () => {
+  test('is refused when the runs of the day do not load, instead of dropping their rows', async () => {
     const { client } = routedClient((path) =>
-      path.startsWith('/v1/runs/') ? refused : accepted(page([row(run.runId, 840)], 1, 840)),
+      path.startsWith('/v1/runs?') ? refused : accepted(page([row(run.runId, 840)], 1, 840)),
     );
     expect(await dayRunsOf(client, '2026-11-25', 'UTC')).toMatchObject({ ok: false });
+  });
+
+  test('is refused when the run list leaves out a run of the day', async () => {
+    const { client } = routedClient((path) =>
+      path.startsWith('/v1/runs?')
+        ? accepted(runPage([]))
+        : accepted(page([row(run.runId, 840)], 1, 840)),
+    );
+    expect(await dayRunsOf(client, '2026-11-25', 'UTC')).toMatchObject({
+      ok: false,
+      error: { code: 'unavailable' },
+    });
+  });
+
+  test('reads the runs of a busy day 100 at a time', async () => {
+    const keys = Array.from(
+      { length: 150 },
+      (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+    );
+    const { client, asked } = routedClient((path) => {
+      if (!path.startsWith('/v1/runs?'))
+        return accepted(
+          page(
+            keys.map((key) => row(key, 10)),
+            150,
+            1500,
+          ),
+        );
+      const ids = new URL(path, 'http://edgard.test').searchParams.get('ids')?.split(',') ?? [];
+      return accepted(runPage(ids.map((id) => listItem({ runId: id }))));
+    });
+    const day = await dayRunsOf(client, '2026-11-25', 'UTC');
+    expect(day.ok ? day.value : []).toHaveLength(150);
+    expect(
+      asked
+        .filter((path) => path.startsWith('/v1/runs?'))
+        .map((path) => new URL(path, 'http://edgard.test').searchParams.get('limit')),
+    ).toEqual(['100', '50']);
   });
 });
 

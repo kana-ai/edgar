@@ -32,11 +32,13 @@ export type QuestionCardProps = {
   answered?: string | undefined;
   /** Viewers read the question; only operators answer. */
   canAct: boolean;
-  onAnswer: (id: string) => void;
+  /** Sends the answer; without it the question reads only, as for a viewer. */
+  onAnswer?: ((id: string) => void) | undefined;
 };
 
 /** The run's question in its thread: the same answers as Home, 1–3 pick, Enter sends. */
 export const QuestionCard = ({ question, answered, canAct, onAnswer }: QuestionCardProps) => {
+  const answer = canAct ? onAnswer : undefined;
   const [selected, setSelected] = useState(
     () => question.options.find((option) => option.recommended === true)?.id,
   );
@@ -52,14 +54,15 @@ export const QuestionCard = ({ question, answered, canAct, onAnswer }: QuestionC
       if (
         event.key === 'Enter' &&
         !(event.target instanceof HTMLButtonElement) &&
-        pick !== undefined
+        pick !== undefined &&
+        answer !== undefined
       ) {
-        onAnswer(pick.id);
+        answer(pick.id);
         return true;
       }
       return false;
     },
-    canAct && answered === undefined,
+    answer !== undefined && answered === undefined,
   );
 
   return (
@@ -70,7 +73,7 @@ export const QuestionCard = ({ question, answered, canAct, onAnswer }: QuestionC
           <div className="[&>[role=radiogroup]]:mt-0">
             <AnswerOptions options={question.options} selected={selected} onSelect={setSelected} />
           </div>
-          {canAct ? (
+          {answer === undefined ? null : (
             <div className="flex items-center gap-3">
               <p className="m-0 flex-1 text-meta text-muted">
                 The same question as on Home. Answering here answers it there and writes it to{' '}
@@ -81,14 +84,14 @@ export const QuestionCard = ({ question, answered, canAct, onAnswer }: QuestionC
                   size="lg"
                   variant="primary"
                   onClick={() => {
-                    onAnswer(pick.id);
+                    answer(pick.id);
                   }}
                 >
                   {`Send ${pick.title}`} <KeyCap onPrimary>↵</KeyCap>
                 </Button>
               )}
             </div>
-          ) : null}
+          )}
         </>
       ) : (
         <output className="flex flex-col gap-3 rounded-[12px] p-4 shadow-card inset-ring-[0.5px] inset-ring-line">
@@ -115,19 +118,22 @@ export type OutsideCardProps = {
   text: string;
   decided?: 'in' | 'out' | undefined;
   canAct: boolean;
-  onDecide: (decision: 'in' | 'out') => void;
+  /** Lets the work in or keeps it out; without it the card reads only, as for a viewer. */
+  onDecide?: ((decision: 'in' | 'out') => void) | undefined;
 };
 
 /** Work asked from outside the team waits here until an operator lets it in. */
 export const OutsideCard = ({ asked, text, decided, canAct, onDecide }: OutsideCardProps) => {
+  const decide = canAct ? onDecide : undefined;
   usePageKeys(
     (event) => {
-      if (event.key === 'Escape') onDecide('out');
-      else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) onDecide('in');
+      if (decide === undefined) return false;
+      if (event.key === 'Escape') decide('out');
+      else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) decide('in');
       else return false;
       return true;
     },
-    canAct && decided === undefined,
+    decide !== undefined && decided === undefined,
   );
 
   return (
@@ -144,12 +150,12 @@ export const OutsideCard = ({ asked, text, decided, canAct, onDecide }: OutsideC
         <span>{decided === undefined ? `asked ${asked}` : 'by you, just now'}</span>
       </div>
       <p className="m-0 text-body text-ink">{text}</p>
-      {canAct && decided === undefined ? (
+      {decide !== undefined && decided === undefined ? (
         <div className="flex justify-end gap-2">
           <Button
             size="lg"
             onClick={() => {
-              onDecide('out');
+              decide('out');
             }}
           >
             Keep it out <KeyCap>Esc</KeyCap>
@@ -158,7 +164,7 @@ export const OutsideCard = ({ asked, text, decided, canAct, onDecide }: OutsideC
             size="lg"
             variant="primary"
             onClick={() => {
-              onDecide('in');
+              decide('in');
             }}
           >
             Let it in <KeyCap onPrimary>⌘↵</KeyCap>

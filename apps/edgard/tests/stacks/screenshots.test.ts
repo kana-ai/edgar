@@ -37,6 +37,7 @@ function worldOf(): { readonly world: World; readonly context: ScreenshotContext
     readable: true,
   };
   const context: ScreenshotContext = {
+    callMilliseconds: 60_000,
     effects: {
       capture: async (argv) => {
         world.calls.push(argv.slice(5).join(' '));
@@ -98,9 +99,9 @@ describe('screenshotEvidence', () => {
     const watched: ScreenshotContext = {
       ...context,
       effects: {
-        capture: async (argv, input) => {
+        capture: async (argv, input, signal) => {
           argvs.push(argv);
-          return context.effects.capture(argv, input);
+          return context.effects.capture(argv, input, signal);
         },
       },
     };

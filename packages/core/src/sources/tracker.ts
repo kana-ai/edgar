@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { ProviderError } from '../errors/provider';
 import { fromThrowing } from '../result/capture';
 import type { Result } from '../result/value';
-import type { UpstreamId } from './feeder';
+import { upstreamId, type UpstreamId } from './feeder';
 
 /** What an owed write sets upstream: a comment, the status, the labels, one group of Edgar's own labels that leaves every other label alone, the "seen" reaction, or the assignee, which only ever becomes Edgar's own account. */
 export type Slot =
@@ -134,9 +134,29 @@ export interface Tracker {
 }
 
 /**
- * Reads the card a `file` write files from its desired value, a JSON object, under the key every try of the write repeats.
+ * Derives a version 4 UUID from text, the same for the same text.
+ * @param text The text.
+ * @returns The UUID.
+ */
+export function uuidOf(text: string): string {
+  const hex = createHash('sha256').update(text).digest('hex');
+  const variant = '89ab'.charAt(Number.parseInt(hex.charAt(16), 16) % 4);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/**
+ * Gives the id a tracker that chooses its cards' ids, as Linear does, files a card under, so the card can be written to before it is filed.
+ * @param key The card's key.
+ * @returns The card's upstream id.
+ */
+export function cardIdOf(key: string): UpstreamId {
+  return upstreamId.parse(uuidOf(`card:${key}`));
+}
+
+/**
+ * Reads the card a `file` write files from its desired value, a JSON object, under the key it names, else the key every try of the write repeats.
  * @param desired The owed write's desired value.
- * @param key The key the card is filed under.
+ * @param key The key the card is filed under when it names none.
  * @returns The card, or undefined when the value is not one.
  */
 export function cardRequestOf(desired: string, key: string): CardRequest | undefined {
@@ -145,7 +165,7 @@ export function cardRequestOf(desired: string, key: string): CardRequest | undef
     () => undefined,
   );
   const value = json.ok && typeof json.value === 'object' && json.value !== null ? json.value : {};
-  const parsed = CardRequest.safeParse({ ...value, key });
+  const parsed = CardRequest.safeParse({ key, ...value });
   return parsed.success ? parsed.data : undefined;
 }
 

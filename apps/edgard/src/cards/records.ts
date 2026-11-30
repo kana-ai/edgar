@@ -20,9 +20,11 @@ import { jsonb, transaction, type Database, type DatabaseTransaction } from '@ed
 import {
   cardStage,
   enqueueNotice,
+  enqueueQuestion,
   feedStatuses,
   owe,
   PullWatch,
+  trackerCard,
   type CardStage,
   type LocalContext,
   type StepContext,
@@ -368,20 +370,20 @@ export function askOf(): CardPorts['ask'] {
 }
 
 /**
- * Builds the port that queues a notice for people in the step's own transaction, keyed by run so a replayed step queues it once.
+ * Builds the port that queues a notice for people in the step's own transaction, keyed by run so a replayed step queues it once; a question goes into the run's thread once a person answered there.
  * @returns The port.
  */
 export function notifyOf(): CardPorts['notify'] {
-  return (context, notice, key) =>
-    enqueueNotice(context.transaction, {
-      runId: context.runId,
-      dedupeKey: `${context.runId}:${key}`,
-      notice,
-    });
+  return (context, notice, key) => {
+    const queued = { runId: context.runId, dedupeKey: `${context.runId}:${key}` };
+    return notice.kind === 'question'
+      ? enqueueQuestion(context.transaction, { ...queued, notice })
+      : enqueueNotice(context.transaction, { ...queued, notice });
+  };
 }
 
 /**
- * Builds the port that owes a tracker write in the step's own transaction, to the tracker the run's feed names, or for a write to the source, to the mount of the feed the run came from, whatever its tracker; a run whose feed writes back nowhere, or that came from no feed, owes nothing there. A status for the source names a stage, and owes the state the feed's `statuses` names for it, or nothing when the feed names none. The engine derives the write's operation id from its row and version, so the flow's own id and time are not kept.
+ * Builds the port that owes a tracker write in the step's own transaction, to the tracker the run's feed names, on the card Edgar filed there for the run when it filed one, or for a write to the source, to the mount of the feed the run came from, whatever its tracker; a run whose feed writes back nowhere, or that came from no feed, owes nothing there. A status for the source names a stage, and owes the state the feed's `statuses` names for it, or nothing when the feed names none. The engine derives the write's operation id from its row and version, so the flow's own id and time are not kept.
  * @returns The port.
  */
 export function oweOf(): CardPorts['owe'] {
@@ -404,14 +406,18 @@ export function oweOf(): CardPorts['owe'] {
             .orderBy('created_at', 'desc')
             .executeTakeFirst()
         : undefined;
-    const extension = to === 'source' ? source?.extension : settings.data.tracker;
-    if (extension === undefined || extension === 'none') return;
+    const card =
+      to === 'source'
+        ? source === undefined
+          ? undefined
+          : { extension: source.extension, target: write.target }
+        : trackerCard(run.settings, write.target);
+    if (card === undefined || card.extension === 'none') return;
     const moves = to === 'source' && write.slot === 'status';
     const desired = moves ? statusMove(source?.settings, write.desired) : write.desired;
     if (desired === undefined) return;
     await owe(context.transaction, {
-      extension,
-      target: write.target,
+      ...card,
       slot: write.slot,
       desired,
       runId: context.runId,

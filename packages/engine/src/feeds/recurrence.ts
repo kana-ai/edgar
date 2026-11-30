@@ -21,6 +21,7 @@ import { z } from 'zod';
 import { owe } from '../delivery/owe';
 import { clean, clipBytes } from './comments';
 import { DeployWatch, holds } from './deploys';
+import { trackerCard } from './mirror';
 
 /** What intake asks about a new sighting of a card whose run succeeded with a fix: the releases and forges by mount, and the compare answers already known, shared with the deploy watch since whether one commit holds another never changes. */
 export interface FixChecks {
@@ -80,7 +81,6 @@ const questionLimit = 20;
 const fullCommit = /^[0-9a-f]{40}$/;
 const recurrenceNumber = /:recurrence:(\d+)$/;
 const seenTime = z.iso.datetime({ offset: true });
-const RunTracker = z.object({ tracker: z.string().min(1) });
 
 /** What a release provider's failure says on a card, by its kind, so no vendor text reaches the card. */
 const providerSays = {
@@ -217,12 +217,7 @@ async function fixedRunOf(
     .execute();
   const watch = waits.map((wait) => DeployWatch.safeParse(wait.input)).find((read) => read.success);
   if (watch === undefined || !watch.success) return undefined;
-  const tracker = RunTracker.safeParse(latest.settings);
-  const extension = tracker.success ? tracker.data.tracker : 'none';
-  const card =
-    extension === 'none' || latest.ticket === null
-      ? undefined
-      : { extension, target: latest.ticket };
+  const card = trackerCard(latest.settings, latest.ticket);
   const used = runs.map((run) => Number(recurrenceNumber.exec(run.trigger_key)?.[1] ?? 0));
   return {
     fixed: { id: runId.parse(latest.id), card, watch: watch.data },

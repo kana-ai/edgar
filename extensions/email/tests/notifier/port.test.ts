@@ -192,6 +192,21 @@ describe('emailNotifier', () => {
     },
   );
 
+  test('fails for good when a mail that may have gone cannot be remembered, so no retry sends it twice', async () => {
+    const memory = memoryState();
+    const state: ExtensionState = { read: memory.state.read, write: async () => failed };
+    const notifier = emailNotifier(contextOf(replay([answer(500, null)]).fetch, state));
+    const delivery = { operationId: 'op-unkept', notice: question };
+    expect(await notifier.post(delivery, signal)).toMatchObject({
+      ok: false,
+      error: {
+        code: 'error_email_send_unrecorded',
+        retry: 'permanent',
+        progress: 'sent_without_answer',
+      },
+    });
+  });
+
   test('remembers nothing when SendGrid rate-limits the mail, so a retry sends it', async () => {
     const memory = memoryState();
     const notifier = emailNotifier(

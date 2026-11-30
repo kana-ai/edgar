@@ -48,6 +48,12 @@ export const errors = {
       'SendGrid answered #{operation} with status #{status}, which Edgar does not classify.',
     fix: 'Report it with the logged cause so the mapping table can learn it.',
   },
+  error_email_send_unrecorded: {
+    kind: 'unavailable',
+    description:
+      'SendGrid may have sent a mail, and Edgar could not record it, so it does not send the mail again.',
+    fix: 'Check that edgard can reach its database. If the mail did not arrive, the notice is lost; its run page still shows what it said.',
+  },
   error_email_state_unreadable: {
     kind: 'unavailable',
     description: 'Edgar could not read which notices the email mount already sent.',

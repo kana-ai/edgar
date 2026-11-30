@@ -494,7 +494,10 @@ export function rowOf(item: RunListItem, now: Date, zone: string): RunRow {
     started: whenOf(item.createdAt, now, zone),
     ticket: ticketOf(item),
     title: item.title,
-    stage: stageWords(item.stage),
+    stage:
+      item.stoppedAt === undefined
+        ? stageWords(item.stage)
+        : `Stopped at ${capitalOf(item.stoppedAt)}`,
     status: statusOf(item),
     startedBy: starterOf(item.who),
     tookSeconds: started ? item.elapsedSeconds : undefined,
@@ -527,7 +530,7 @@ export function runsOf(
 }
 
 /** The run history panel's data, without its close handler. */
-export type History = Omit<HistoryPanelProps, 'onClose'>;
+export type History = Omit<HistoryPanelProps, 'onClose' | 'failed'>;
 
 /**
  * Maps every run of one ticket to the history panel beside the run page; each run is named by its revision, or else when it started, and links to its page.

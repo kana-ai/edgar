@@ -118,4 +118,12 @@ export type InstructionsEdit = {
   readonly problem?: CodeProblem | undefined;
 };
 
+/** What an Admin does with a standing agent's instructions: open the editor, change the draft, cancel, save. */
+export type InstructionsActions = {
+  readonly onEdit: () => void;
+  readonly onDraftChange: (text: string) => void;
+  readonly onCancelEdit: () => void;
+  readonly onSaveEdit: () => void;
+};
+
 export type Access = 'admin' | 'operator' | 'viewer';

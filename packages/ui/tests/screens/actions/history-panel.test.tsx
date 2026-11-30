@@ -42,4 +42,26 @@ describe('HistoryPanel', () => {
     expect(screen.getByText('No runs of this ticket are left to show.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Next page' })).toBeNull();
   });
+
+  test('runs that did not load say so and offer Try again in place of the list', () => {
+    let tried = 0;
+    render(
+      <HistoryPanel
+        ticket="API-29"
+        title="History"
+        note=""
+        runs={[]}
+        failed={{
+          onRetry: () => {
+            tried += 1;
+          },
+        }}
+        onClose={() => undefined}
+      />,
+    );
+    expect(screen.getByRole('heading', { name: 'History didn’t load' })).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Runs of this ticket' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(tried).toBe(1);
+  });
 });

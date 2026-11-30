@@ -81,6 +81,25 @@ async function changeKey<T>(
 }
 
 /**
+ * Turns a mail that may have gone, but whose operation id could not be kept, into a failure no retry repeats: a retry would find no record and send the mail a second time.
+ * @param sent SendGrid's failure, which did not say whether it sent the mail.
+ * @param failure The state's problem.
+ * @returns `error_email_send_unrecorded`, permanent, with the state's problem as its cause.
+ */
+export function unrecorded(sent: ProviderError, failure: Problem): ProviderError {
+  return {
+    ...problem(errors, 'error_email_send_unrecorded'),
+    retry: 'permanent',
+    progress: sent.progress,
+    provider: 'edgar',
+    operation: 'state.write',
+    vendorCode: failure.code,
+    target: sent.target,
+    cause: failure,
+  };
+}
+
+/**
  * Turns a state read that failed into the notifier's failure: temporary while the state is unavailable.
  * @param failure The state's problem.
  * @returns `error_email_state_unreadable` with the state's problem as its cause.

@@ -25,7 +25,8 @@ export type RunLoad =
       readonly run: Remote<RunPage, { readonly reason: 'not-found' }>;
       readonly version: number;
       readonly approval: Approval | undefined;
-      readonly history: History | undefined;
+      /** The ticket's runs, the ticket's name when they did not load, or undefined when the panel is shut. */
+      readonly history: History | { readonly unloaded: string } | undefined;
       readonly turnsCursor: string | null;
     }
   | { readonly kind: 'refused'; readonly refusal: Refusal };
@@ -79,19 +80,19 @@ async function partsOf(
  * @param detail The run.
  * @param now The moment the page is drawn.
  * @param zone The zone clocks are shown in.
- * @returns The panel's data, or undefined when a page was refused.
+ * @returns The panel's data, or the run's name when a page was refused, so the panel says it did not load.
  */
 async function historyFor(
   client: Client,
   detail: OutputOf<'runsGet'>,
   now: Date,
   zone: string,
-): Promise<History | undefined> {
+): Promise<History | { readonly unloaded: string }> {
   const runs: OutputOf<'runsList'>['runs'][number][] = [];
   let cursor: string | undefined;
   do {
     const page = await client.call('runsList', { ticket: detail.ticket, cursor, limit: 200 });
-    if (!page.ok) return undefined;
+    if (!page.ok) return { unloaded: runNameOf(detail) };
     runs.push(...page.value.runs);
     cursor = page.value.nextCursor ?? undefined;
   } while (cursor !== undefined);
