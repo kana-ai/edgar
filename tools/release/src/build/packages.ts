@@ -57,6 +57,7 @@ async function manifestsOf(root: string): Promise<Result<readonly Found[], Probl
  * @param root The repository root.
  * @param output The folder the tarballs are written to.
  * @param folder The package's folder.
+ * @param source The package's name in the repository, which names the tarball.
  * @param manifest The packed manifest.
  * @returns The tarball's path, or the first problem.
  */
@@ -64,9 +65,10 @@ async function packOne(
   root: string,
   output: string,
   folder: string,
+  source: string,
   manifest: PackedManifest,
 ): Promise<Result<string, Problem>> {
-  const tarball = join(output, packageTarballName(manifest.name, manifest.version));
+  const tarball = join(output, packageTarballName(source, manifest.version));
   const stage = tarball.replace(/\.tgz$/, '');
   const into = join(stage, 'package');
   const staged = await io(`stage ${folder}`, async () => {
@@ -92,7 +94,7 @@ async function packOne(
 }
 
 /**
- * Packs core and every extension that installs from the release alone, as tarballs a workspace installs by their release URL.
+ * Packs core and every extension that installs from the release alone, as the tarballs the release attaches and publishes to npm.
  * @param root The repository root.
  * @param release The release the tarballs belong to.
  * @returns The tarballs' paths, or the first problem.
@@ -129,7 +131,7 @@ export async function buildPackages(
   )) {
     const written = packedManifest(manifest, release, catalog.data.workspaces.catalog, packed);
     if (!written.ok) return written;
-    const tarball = await packOne(root, output, folder, written.value);
+    const tarball = await packOne(root, output, folder, manifest.name, written.value);
     if (!tarball.ok) return tarball;
     tarballs.push(tarball.value);
   }
