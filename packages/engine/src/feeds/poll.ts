@@ -478,6 +478,9 @@ function requestedOf(item: StoredItem) {
   return { requestedBy: { name, ...(email === undefined ? {} : { email }) } };
 }
 
+/** The card a feeder run carries in its input, so a workflow's input schema can be checked against every key the feed may store. */
+export type RunItem = ReturnType<typeof itemInput>;
+
 /**
  * The item as a run carries it, its text plain stored text, with its short key, whose request it is, comments and links when the feeder gave them, so a run of an item with none carries the shape it had before they existed.
  * @param item The item, its text clipped.
