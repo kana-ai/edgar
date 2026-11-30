@@ -228,4 +228,26 @@ describe('requesterEmails', () => {
       ),
     ]).toEqual([['lead@example.com'], [], [], []]);
   });
+
+  test('names nobody when the author is not on the team: a viewer, or a person whose granted emails mix operator and viewer', () => {
+    const cards: TrustRules = { ...rules, kind: 'linear' };
+    const viewer = {
+      ...item({ id: 'u-3', email: 'watcher@example.com' }),
+      requestedBy: { name: 'Watcher', email: 'watcher@example.com' },
+    };
+    const mixed = {
+      ...item({ id: '583231', email: 'watcher@example.com' }),
+      requestedBy: { name: 'Ada', email: 'coder@example.com' },
+    };
+    expect([requesterEmails(viewer, cards), requesterEmails(mixed, rules)]).toEqual([[], []]);
+  });
+
+  test('names nobody when neither the requester nor the author shows an address', () => {
+    const cards: TrustRules = { ...rules, kind: 'linear' };
+    const blank = {
+      ...item({ id: 'u-1', email: undefined }),
+      requestedBy: { name: 'Lead', email: undefined },
+    };
+    expect(requesterEmails(blank, cards)).toEqual([]);
+  });
 });

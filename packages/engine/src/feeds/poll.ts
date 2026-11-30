@@ -696,6 +696,7 @@ export type CardFeed = Pick<
  * @param feed The feed the card comes from.
  * @param raw The card as the feeder read it.
  * @param options The workflows, release, budget and deadline.
+ * @param requester The member who asked for the card, whose run it is; null when nobody is known, and then the card's author is, as on a poll.
  * @returns The run and whether it started now, or error_card_own, error_card_closed or error_feed_item_invalid.
  */
 export async function startCard(
@@ -703,6 +704,7 @@ export async function startCard(
   feed: CardFeed,
   raw: FeedItem,
   options: PollOptions,
+  requester: MemberId | null,
 ): Promise<Result<{ readonly runId: RunId; readonly started: boolean }, Problem>> {
   const card = clean(raw.upstreamId);
   const misfit = misfitOf(raw);
@@ -713,7 +715,7 @@ export async function startCard(
   if (raw.state !== 'open') return err(problem(errors, 'error_card_closed', { card }));
   const item = cleanedOf(raw);
   await insertItem(open, feed, item, trust);
-  const run = await startRun(open, runOf(feed, item, trust, options, undefined));
+  const run = await startRun(open, runOf(feed, item, trust, options, undefined), requester);
   await open
     .updateTable('feed_items')
     .set({ run_id: run.runId })
@@ -827,7 +829,7 @@ async function runFor(
 /**
  * Finds the member a run is on behalf of, so it uses their own keys: the first of the requester's granted emails that a member who is not archived signed in with.
  * @param open The page's transaction.
- * @param emails The requester's granted emails, best first.
+ * @param emails The requester's granted emails, best first, lowercase as grants and members hold them.
  * @returns The member, or null for nobody.
  */
 async function requesterOf(
@@ -838,10 +840,10 @@ async function requesterOf(
   const rows = await open
     .selectFrom('members')
     .select(['id', 'email'])
-    .where(sql<string>`lower(email)`, 'in', emails)
+    .where('email', 'in', emails)
     .where('archived_at', 'is', null)
     .execute();
-  const found = emails.flatMap((email) => rows.filter((row) => row.email.toLowerCase() === email));
+  const found = emails.flatMap((email) => rows.filter((row) => row.email === email));
   return found[0] === undefined ? null : memberId.parse(found[0].id);
 }
 
@@ -849,10 +851,15 @@ async function requesterOf(
  * Creates a run on behalf of its requester when they are a member, and owes the filing of its card on its feed's tracker when it files one.
  * @param open The page's transaction.
  * @param planned The run, the card it files and the requester's granted emails.
+ * @param requester The member who asked for the run, such as an Admin who asked for a card; null to find the requester from the item.
  * @returns The created run.
  */
-async function startRun(open: DatabaseTransaction, planned: PlannedRun): Promise<CreatedRun> {
-  const requestedBy = await requesterOf(open, planned.asked);
+async function startRun(
+  open: DatabaseTransaction,
+  planned: PlannedRun,
+  requester: MemberId | null = null,
+): Promise<CreatedRun> {
+  const requestedBy = requester ?? (await requesterOf(open, planned.asked));
   const run = await createRun(open, { ...planned.run, requestedBy });
   const { mirror } = planned;
   if (run.created && mirror !== undefined)

@@ -82,7 +82,7 @@ function roleOf(email: string, rules: TrustRules): string | undefined {
 }
 
 /**
- * The granted emails of the person whose request an item is, in grant order (GitHub id, then verified email), so their run can use their own keys: only when the item names a requester who is its author, on GitHub always (its feeder names only the author) and elsewhere when the requester's address is the author's verified one; an address the item merely shows, a requester who did not write the card, and an email whose role is none count for nobody.
+ * The granted emails of the person whose request an item is, in grant order (GitHub id, then verified email), so their run can use their own keys: only when the item names a requester who is its author, on GitHub always (its feeder names only the author) and elsewhere when the requester's address is the author's verified one; an address the item merely shows, a requester who did not write the card, and an author who is not on the team (a viewer, or a person with one granted email that only views) count for nobody.
  * @param item The item.
  * @param rules The grants, the project and the feeder's extension.
  * @returns The emails, best first; empty when the requester is nobody the workspace granted.
@@ -94,11 +94,10 @@ export function requesterEmails(
   const asked = item.requestedBy;
   if (asked === undefined) return [];
   const wrote =
-    rules.kind === 'github' || asked.email?.toLowerCase() === item.author.email?.toLowerCase();
-  if (!wrote) return [];
-  return emailsOf(item.author, rules).filter(
-    (email) => (roleOf(email, rules) ?? 'none') !== 'none',
-  );
+    rules.kind === 'github' ||
+    (asked.email !== undefined && asked.email.toLowerCase() === item.author.email?.toLowerCase());
+  if (!wrote || authorTrust(item.author, rules) !== 'team') return [];
+  return emailsOf(item.author, rules).filter((email) => roleOf(email, rules) !== undefined);
 }
 
 /**
