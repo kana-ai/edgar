@@ -66,12 +66,19 @@ export interface Channel {
     signal: AbortSignal,
     connected?: () => void,
   ) => Promise<Result<void, ProviderError>>;
-  /** Posts plain text under a thread an event named. */
+  /** Posts plain text under a thread an event named; an `operation`, when given, rides along on the post so `replied` can find it again. */
   readonly reply: (
     thread: string,
     text: string,
     signal: AbortSignal,
+    operation?: string,
   ) => Promise<Result<void, ProviderError>>;
+  /** Tells whether Edgar's own reply carrying this operation is already in the thread, so a reply sent again after its answer was lost is not posted twice; a channel without it cannot read its replies back. */
+  readonly replied?: (
+    thread: string,
+    operation: string,
+    signal: AbortSignal,
+  ) => Promise<Result<boolean, ProviderError>>;
 }
 
 const askedPrefix = 'Asked in chat by ';
