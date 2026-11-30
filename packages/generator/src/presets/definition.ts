@@ -1,6 +1,6 @@
 import type { AccessSection, ProjectFile, WorkspaceFile } from '@edgar/configuration';
 
-/** A repository a project works on; without a branch it uses the default branch, without ci it has CI, its labels go on every pull request opened there, private lets those pull requests link the card, and sign_off signs each commit off. */
+/** A repository a project works on; without a branch it uses the default branch, without ci it has CI, its labels go on every pull request opened there, private lets those pull requests link the card, sign_off signs each commit off, and forge names the mount it is pushed through when the workspace mounts two forges. */
 export interface PresetRepository {
   readonly url: string;
   readonly branch?: string;
@@ -8,6 +8,7 @@ export interface PresetRepository {
   readonly labels?: readonly string[];
   readonly private?: boolean;
   readonly sign_off?: boolean;
+  readonly forge?: string;
 }
 
 /** A project `edgar init` writes, with the protected paths, analysis checkout, bug labels, feeders, setup steps, checks, routing aliases, log investigations, releases, stage timeouts, added approvals, slot environment and dev stack its edgar.toml carries; none unless set. */

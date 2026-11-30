@@ -158,6 +158,7 @@ const PresetFile = z
             labels: ProjectFile.shape.repositories.element.shape.labels,
             private: ProjectFile.shape.repositories.element.shape.private,
             sign_off: ProjectFile.shape.repositories.element.shape.sign_off,
+            forge: ProjectFile.shape.repositories.element.shape.forge,
             feeders: ProjectFile.shape.feeders,
             setup: ProjectFile.shape.setup,
             checks: ProjectFile.shape.checks,
@@ -265,7 +266,7 @@ function mountEntry(mount: PresetMount): PresetExtension {
 }
 
 /**
- * Reads the projects of a parsed preset file, carrying a project's branch, ci, labels, private and sign_off to each of its repositories.
+ * Reads the projects of a parsed preset file, carrying a project's branch, ci, labels, private, sign_off and forge to each of its repositories.
  * @param projects The parsed projects.
  * @returns The preset projects.
  */
@@ -282,6 +283,7 @@ function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] 
       labels,
       private: linksCard,
       sign_off,
+      forge,
       feeders,
       setup,
       checks,
@@ -304,6 +306,7 @@ function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] 
         ...(labels.length === 0 ? {} : { labels }),
         ...(linksCard ? { private: true } : {}),
         ...(sign_off ? { sign_off: true } : {}),
+        ...(forge === undefined ? {} : { forge }),
       })),
       feeders,
       setup,
