@@ -139,20 +139,32 @@ function tagged(person: NoticePerson, mention: string | undefined): string {
 }
 
 /**
- * Writes how a run that never opened a thread ended: its card, then the sentence its card comment says.
+ * Names a run's page link, when the run has a page and its ending named the link.
+ * @param run The run's page, if known.
+ * @param name The link's name, if any.
+ * @returns The link on a line of its own, or nothing.
+ */
+function runLink(run: string | undefined, name: string | undefined): string {
+  return run === undefined || name === undefined ? '' : `\n${link(run, escaped(name))}`;
+}
+
+/**
+ * Writes how a run that never opened a thread ended: its card, the sentence its card comment says, and its run page by name.
  * @param card The run's card.
  * @param text What the card comment says.
+ * @param run The run's page, if known.
+ * @param name The run page link's name, if any.
  * @returns The message text.
  */
-export function endedText(card: NoticeCard, text: string): string {
-  return `${headline(card)}\n${prose(text)}`;
+export function endedText(card: NoticeCard, text: string, run?: string, name?: string): string {
+  return `${headline(card)}\n${prose(text)}${runLink(run, name)}`;
 }
 
 /**
  * Writes what became of a question, said in its thread.
  * @param update What became of it.
  * @param mention The Slack user id of the person the update names, when Slack knows them: whoever answered before for a question asked again, else whoever answered or took it.
- * @param run The run's page, if known, which a question asked again links where to answer to.
+ * @param run The run's page, if known, which a question asked again links where to answer to, and an ending links by the name it gave.
  * @returns The reply text, or undefined for a question asked again of nobody Slack knows.
  */
 export function updateText(
@@ -170,7 +182,7 @@ export function updateText(
     case 'taken':
       return `This has been taken by ${tagged(update.by, mention)}.`;
     case 'ended':
-      return endings[update.outcome];
+      return `${update.said === undefined ? endings[update.outcome] : prose(update.said)}${runLink(run, update.link)}`;
     case 'moved_on':
       return 'The card was moved on. Picking it back up.';
     default:

@@ -67,7 +67,7 @@ function updateLine(update: QuestionUpdate): string {
     case 'taken':
       return `Taken by ${personName(update.by)}.`;
     case 'ended':
-      return endings[update.outcome];
+      return update.said ?? endings[update.outcome];
     case 'moved_on':
       return 'The card was moved on. Picking it back up.';
     default:
@@ -116,6 +116,18 @@ function contentOf(notice: Notice): Content {
 }
 
 /**
+ * Names a notice's run page link: by the card and step an ending named, or else as the run page.
+ * @param notice The notice.
+ * @returns The link's name.
+ */
+function runLinkName(notice: Notice): string {
+  if (notice.kind === 'ended') return notice.link ?? 'Run page';
+  if (notice.kind === 'question_update' && notice.update.kind === 'ended')
+    return notice.update.link ?? 'Run page';
+  return 'Run page';
+}
+
+/**
  * Lists a notice's links: its card, each pull request once in merge order, then the run's page; only web links are kept.
  * @param notice The notice.
  * @returns The links.
@@ -131,7 +143,7 @@ function linksOf(notice: Notice): readonly MailLink[] {
       label: `${pull.repository}#${pull.number}: ${pull.title}`,
       url: webLink(pull.url),
     })),
-    { label: 'Run page', url: webLink(notice.context?.run) },
+    { label: runLinkName(notice), url: webLink(notice.context?.run) },
   ];
   return links.flatMap(({ label, url }) => (url === undefined ? [] : [{ label, url }]));
 }

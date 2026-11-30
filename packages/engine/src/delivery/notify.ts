@@ -47,7 +47,7 @@ export type QueuedNotice =
     };
 
 /** Builds the link to a run's page in the web console, or undefined when the console's address is unknown. */
-type RunPage = (run: RunId) => string | undefined;
+export type RunPage = (run: RunId) => string | undefined;
 
 /**
  * Keeps a parsed value as it is, so an optional field comes out as a key that may hold undefined.
@@ -97,6 +97,8 @@ const update = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('ended'),
     outcome: z.enum(['closed', 'cancelled', 'duplicate', 'deleted', 'failed', 'timed_out']),
+    said: z.string().optional().transform(same),
+    link: z.string().optional().transform(same),
   }),
   z.strictObject({ kind: z.literal('moved_on') }),
 ]);
@@ -114,7 +116,13 @@ const queuedNotice: z.ZodType<QueuedNotice> = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('review_done'), ...announced, context }),
   z.strictObject({ kind: z.literal('question'), card, question: z.string(), context }),
   z.strictObject({ kind: z.literal('declined'), card, reason: z.string(), context }),
-  z.strictObject({ kind: z.literal('ended'), card, text: z.string(), context }),
+  z.strictObject({
+    kind: z.literal('ended'),
+    card,
+    text: z.string(),
+    link: z.string().optional().transform(same),
+    context,
+  }),
   z.strictObject({
     kind: z.literal('question_update'),
     question: z.string(),
