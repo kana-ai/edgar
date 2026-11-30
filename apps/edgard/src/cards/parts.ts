@@ -1,4 +1,4 @@
-import type { CardPorts, PartPull } from '@edgar/agents';
+import type { CardPorts, PartPull } from '@edgar/extension-workflows';
 import type { Project } from '@edgar/configuration';
 import { err, memberId, microUsd, ok, problem, projectId, runId } from '@edgar/core';
 import { transaction, type Database } from '@edgar/database';

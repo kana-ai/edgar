@@ -4,18 +4,18 @@ This page gives you the model in five minutes: the words, the path of a work ite
 
 ## The words
 
-| Word          | What it is                                                                         | Where it lives                                   |
-| ------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------ |
-| **Workspace** | The folder that holds your settings. One EDGAR serves one workspace.               | `edgar.toml`, `edgar.config.ts`, `.env`          |
-| **Project**   | One product in the workspace: its repositories, feeders and checks.                | `projects/<name>/edgar.toml`                     |
-| **Work item** | A tracker card, an issue, a scanner finding or an incident.                        | Your tracker or your logs                        |
-| **Feeder**    | The part of an extension that reads new work items from one source.                | An extension, named in `[[feeders]]`             |
-| **Run**       | One work item going through one workflow.                                          | The `runs` table in Postgres                     |
-| **Workflow**  | The list of steps a run goes through, such as `card.to-pr`.                        | Code, in `packages/agents` and `packages/engine` |
-| **Step**      | One unit of work in a workflow. It is local, remote, agent or wait.                | Code                                             |
-| **Agent**     | A permanent agent with its instructions, model and runtime.                        | `agents/<name>/AGENT.md`                         |
-| **Session**   | One sandboxed run of a coding agent, for one agent step.                           | A systemd unit on the worker                     |
-| **Extension** | A package that adds a feeder, a tracker, a forge, a runtime or other capabilities. | Mounted in `edgar.config.ts`                     |
+| Word          | What it is                                                                         | Where it lives                                        |
+| ------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| **Workspace** | The folder that holds your settings. One EDGAR serves one workspace.               | `edgar.toml`, `edgar.config.ts`, `.env`               |
+| **Project**   | One product in the workspace: its repositories, feeders and checks.                | `projects/<name>/edgar.toml`                          |
+| **Work item** | A tracker card, an issue, a scanner finding or an incident.                        | Your tracker or your logs                             |
+| **Feeder**    | The part of an extension that reads new work items from one source.                | An extension, named in `[[feeders]]`                  |
+| **Run**       | One work item going through one workflow.                                          | The `runs` table in Postgres                          |
+| **Workflow**  | The list of steps a run goes through, such as `card.to-pr`.                        | Code, in `extensions/workflows` and `packages/engine` |
+| **Step**      | One unit of work in a workflow. It is local, remote, agent or wait.                | Code                                                  |
+| **Agent**     | A permanent agent with its instructions, model and runtime.                        | `agents/<name>/AGENT.md`                              |
+| **Session**   | One sandboxed run of a coding agent, for one agent step.                           | A systemd unit on the worker                          |
+| **Extension** | A package that adds a feeder, a tracker, a forge, a runtime or other capabilities. | Mounted in `edgar.config.ts`                          |
 
 The [glossary](../reference/glossary.md) defines every other term.
 

@@ -1,4 +1,4 @@
-import { commentSlot } from '@edgar/agents';
+import { commentSlot } from '@edgar/extension-workflows';
 import { routes } from '@edgar/contracts';
 import { jsonb } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';

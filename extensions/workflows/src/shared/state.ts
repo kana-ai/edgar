@@ -1,0 +1,539 @@
+import {
+  EvidenceImageName,
+  evidenceSectionLimit,
+  runId,
+  upstreamId,
+  type CallFailure,
+  type ErrorKind,
+  type Problem,
+} from '@edgar/core';
+import { PullWatch } from '@edgar/engine';
+import { z } from 'zod';
+import { FactRef } from '@edgar/agents';
+import { Plan, type Json } from '../card/plan';
+
+const json: z.ZodType<Json> = z.json();
+
+/** A full commit id. */
+export const commitId = z.string().regex(/^[0-9a-f]{40}$/);
+
+/** A check's verdict. */
+export const checkVerdict = z.enum(['passed', 'failed', 'pending', 'unavailable']);
+
+/** The card a feeder run carries, as the engine's poll builds it, with where and when it was seen, and what stays the same across its sightings, when it is a sighting.; `comments` are its newest comments, newest first, and `links` its attachment and linked-card links, each absent on a card with none and on a run stored before they existed. */
+const CardItem = z.strictObject({
+  upstreamId,
+  key: z.string().min(1).max(100).exactOptional(),
+  version: z.string(),
+  authorId: z.string(),
+  requestedBy: z
+    .strictObject({ name: z.string().min(1).max(200), email: z.string().max(320).exactOptional() })
+    .exactOptional(),
+  title: z.string(),
+  body: z.string(),
+  labels: z.array(z.string()),
+  url: z.string(),
+  state: z.enum(['open', 'closed', 'merged']),
+  seenAt: z.iso.datetime({ offset: true }).exactOptional(),
+  seenCommit: commitId.exactOptional(),
+  environment: z.string().min(1).max(100).exactOptional(),
+  fingerprint: z.string().min(1).max(200).exactOptional(),
+  comments: z.array(z.string()).max(50).exactOptional(),
+  links: z.array(z.string()).max(50).exactOptional(),
+});
+
+/** A run that is one part of a change across repositories: the run that planned the change, triage's reason, this repository's plan, and the repositories of the other parts. */
+const PartOf = z.strictObject({
+  of: runId,
+  reason: z.string(),
+  plan: Plan,
+  siblings: z.array(PullWatch.shape.repository).min(1).max(3),
+});
+
+/** The input a card.to-pr run starts with; `base` replays the run from an older commit when given, and `riders` are the other findings of a batch the same change fixes, none for a run stored before batches; `recurrenceOf` names the run whose fix did not hold, when the card was seen again on a build that holds it; `part` is set on a run that is one part of a change another run planned. */
+export const RunInput = z.strictObject({
+  trust: z.enum(['team', 'outside']),
+  item: CardItem,
+  riders: z.array(CardItem).max(19).default([]),
+  base: commitId.nullable().default(null),
+  recurrenceOf: runId.exactOptional(),
+  part: PartOf.exactOptional(),
+});
+/** The input a card.to-pr run starts with. */
+export type RunInput = z.infer<typeof RunInput>;
+
+/** One stage's settings as a run keeps them from the project's `[stages]`: the agent that runs it in place of the workflow's own, whether a person approves before it starts, and whether it runs at all. */
+export const StageSettings = z.strictObject({
+  agent: z.string().min(1).max(40).exactOptional(),
+  approval: z.enum(['none', 'before']).default('none'),
+  enabled: z.boolean().default(true),
+});
+/** One stage's settings as a run keeps them. */
+export type StageSettings = z.infer<typeof StageSettings>;
+
+/** What the workflow needs to know about the run's project: its forge, repository, checks, CI, whether its commits are signed off, the labels its pull requests get, the path globs a change to which waits for a person, the labels that mark a card a bug, the gates a person clears before the branch, whether its repository is private, so its pull requests may link the card, non-secret configuration, the workspace's other projects with their repositories, which a change may also need, where its releases are read when it waits for a merged fix to run, and its stage settings, which the first step keeps for the whole run; a state stored before sign-off, labels, protected paths, privacy or stage settings existed reads as not signed off, unlabeled, protecting nothing, public and running every stage as the workflow does. */
+export const ProjectFacts = z.strictObject({
+  mount: z.string().min(1),
+  repository: PullWatch.shape.repository,
+  defaultBranch: z.string().min(1),
+  checks: z.array(
+    z.strictObject({
+      name: z.string().min(1),
+      run: z.string().min(1),
+      required: z.boolean().optional(),
+      timeoutSeconds: z.int().positive().optional(),
+      paths: z.array(z.string().min(1)).max(20).optional(),
+      cwd: z.string().min(1).optional(),
+    }),
+  ),
+  ci: z.enum(['expected', 'none']),
+  signOff: z.boolean().default(false),
+  labels: z.array(z.string().min(1).max(50)).max(10).default([]),
+  protected: z.array(z.string().min(1).max(200)).max(50).default([]),
+  bugLabels: z.array(z.string().min(1).max(50)).max(10).default(['bug']),
+  approvals: z
+    .array(z.enum(['push_branch', 'open_pr']))
+    .max(2)
+    .default([]),
+  private: z.boolean().default(false),
+  configuration: json,
+  analyze: z.boolean().default(false),
+  neighbours: z
+    .array(z.strictObject({ project: z.string().min(1), repository: PullWatch.shape.repository }))
+    .max(50)
+    .default([]),
+  releases: z
+    .strictObject({
+      mount: z.string().min(1),
+      service: z.string().min(1),
+      environment: z.string().min(1),
+      waitDays: z.int().min(1),
+    })
+    .optional(),
+  stages: z.record(z.string().min(1).max(40), StageSettings).default({}),
+});
+/** What the workflow needs to know about the run's project. */
+export type ProjectFacts = z.infer<typeof ProjectFacts>;
+
+/** How much of an agent's unreadable reply is kept to show it again, in characters. */
+export const reaskReplyLimit = 20_000;
+
+/** An agent's reply that did not match its schema, sent back to its step once: the step, each problem with its path, and the reply, cut to the limit; the state carries it, so a restart still counts the attempt. */
+export const Reask = z.strictObject({
+  step: z.string().min(1),
+  problems: z.array(z.string().min(1).max(300)).min(1).max(20),
+  reply: z.string().max(reaskReplyLimit),
+});
+/** An agent's reply that did not match its schema, sent back to its step once. */
+export type Reask = z.infer<typeof Reask>;
+
+/** The optional field every state an agent step reads carries for its one second try. */
+export const reask = Reask.optional();
+
+/** Another open card of the project that Edgar has a run for: its title, untrusted, its link, and the title and link of the pull request its run opened, absent before one opened and on a card read before pull requests were listed. */
+const OtherCard = z.strictObject({
+  title: z.string(),
+  url: z.string(),
+  pull: z.strictObject({ title: z.string(), url: z.string() }).exactOptional(),
+});
+/** Another open card of the project that Edgar has a run for. */
+export type OtherCard = z.infer<typeof OtherCard>;
+
+/** After the card was marked seen: the run input, the project, and the project's other open cards Edgar has runs for, so triage can spot a duplicate; a state stored before they were read has none. */
+export const Seen = z.strictObject({
+  input: RunInput,
+  project: ProjectFacts,
+  others: z.array(OtherCard).max(50).default([]),
+  reask,
+});
+
+/** A run's checkout: its folder and the commit it was made at. */
+export const slotFacts = z.strictObject({ path: z.string().min(1), base: commitId });
+
+/** Which person wait each question so far was for, oldest first, so a repeat of a wait's question goes under the first one's notice. */
+const asked = z.array(
+  z.enum([
+    'blocked',
+    'park',
+    'hold',
+    'ci-park',
+    'catch-up-park',
+    'approve-implement',
+    'approve-review',
+    'approve-bounce',
+    'approve-vet',
+  ]),
+);
+
+/** The instructions people gave with their answers, oldest first, for every later round; a state stored before they existed reads as none. */
+const instructions = z.array(z.string()).default([]);
+
+/** Why the implementer sent the plan back, the plan it found wrong, and the checkout and questions the next attempt keeps. */
+const Replan = z.strictObject({
+  reason: z.string().min(1),
+  previous: z.string(),
+  slot: slotFacts,
+  asked,
+  instructions,
+});
+
+/** What the analyst found before the plan: why the problem happens, where in the code, and what shows it. */
+export const Analysis = z.strictObject({
+  cause: z.string().min(1).max(2000),
+  locations: z
+    .array(
+      z.strictObject({
+        path: z.string().min(1).max(500),
+        line: z.int().min(1),
+        why: z.string().min(1).max(500),
+      }),
+    )
+    .max(20),
+  evidence: z.string().min(1).max(2000),
+});
+/** What the analyst found before the plan. */
+export type Analysis = z.infer<typeof Analysis>;
+
+/** After triage decided to work; `replan` is set when the implementer sent the plan back, which happens once; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage. */
+export const Triaged = Seen.extend({
+  reason: z.string(),
+  replan: Replan.nullable(),
+  analysis: Analysis.optional(),
+  facts: z.array(FactRef).max(20).exactOptional(),
+});
+
+/** After triage asked a person first: its reason, which ends with the question. */
+export const Asking = Seen.extend({ question: z.string() });
+
+/** After the plan was saved and the input and configuration frozen. */
+export const Planned = Triaged.extend({
+  plan: Plan,
+  frozen: z.strictObject({ input: json, configuration: json, digest: z.string() }),
+});
+
+/** One review finding: its id, the file and what is wrong. */
+export const Finding = z.strictObject({
+  id: z.string().min(1).max(100),
+  path: z.string().min(1).max(500),
+  summary: z.string().min(1).max(1000),
+});
+
+/** The bouncer's risk of the change as it will ship once the upheld findings are fixed, with its reason. */
+export const BouncerRisk = z.strictObject({
+  level: z.enum(['low', 'medium', 'high']),
+  reason: z.string().min(1).max(1000),
+});
+
+const RoundFacts = z.strictObject({
+  round: z.int().min(1),
+  changedPaths: z.array(z.string()),
+  diffLines: z.int().min(0),
+  fingerprint: z.discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('computed'), value: z.string() }),
+    z.strictObject({ kind: z.literal('failed') }),
+  ]),
+  upheld: z.array(Finding),
+  dropped: z.array(z.strictObject({ finding: Finding, reason: z.string() })),
+  reReviewed: z.boolean(),
+  unreviewed: z.string().nullable().default(null),
+  risk: BouncerRisk.exactOptional(),
+});
+
+/** A refusal the implementer can act on: the problem's code, its sentence, and for work left undone how many parts were listed, which refusals stored before it was kept lack. */
+const Failure = z.strictObject({
+  code: z.string().min(1),
+  message: z.string(),
+  undone: z.int().min(1).max(20).optional(),
+});
+
+/** The commit message, the notes for the pull request and why no test fails on the base commit, as the implementer's last reply gave them; a state stored before they existed reads as none. */
+const work = z
+  .strictObject({
+    commitMessage: z.string().min(1).max(72).nullable(),
+    notes: z.string().min(1).max(2000).nullable(),
+    proofSkipped: z.string().min(1).max(300).nullable().default(null),
+  })
+  .default({ commitMessage: null, notes: null, proofSkipped: null });
+
+/** No commit message, notes or reason yet. */
+export const noWork = { commitMessage: null, notes: null, proofSkipped: null } as const;
+
+/** After the run's checkout was made at its base commit, with the loops' history: the implementer's refusals and the review rounds, and what its last reply said for the commit and the pull request. */
+export const Slotted = Planned.extend({
+  slot: slotFacts,
+  failures: z.array(Failure),
+  rounds: z.array(RoundFacts),
+  asked,
+  instructions,
+  work,
+});
+
+/** After the implementer named the test it added, or none. */
+export const Implemented = Slotted.extend({
+  test: z.strictObject({ name: z.string().min(1), run: z.string().min(1) }).nullable(),
+});
+
+/** After the bug's test was shown to fail on the base commit, or the card is not a bug; the implementer's test stays for the verifier. */
+export const Proved = Implemented.extend({ proof: z.enum(['fails_on_base', 'not_a_bug']) });
+
+/** The redacted end of a failed check's output, at most 60 lines and 8 KiB, and how many seconds the check ran, which outputs stored before durations were kept lack. */
+const CheckOutput = z.strictObject({
+  check: z.string(),
+  tail: z.string().max(8192),
+  seconds: z.int().nonnegative().optional(),
+});
+
+/** One check's verdict, exit code and seconds, and whether it fails the same way on the base commit or is advisory. */
+const CheckResult = z.strictObject({
+  name: z.string(),
+  verdict: checkVerdict,
+  exitCode: z.int().nullable(),
+  failsOnBase: z.literal(true).optional(),
+  advisory: z.literal(true).optional(),
+  seconds: z.int().nonnegative().optional(),
+});
+
+/** After the base proof or Edgar's checks refused the change, with the refusal for the implementer, the end of each failed check's output, and each check's result when the checks refused it; a refusal stored before outputs or results were kept has none. */
+export const Refused = Slotted.extend({
+  refusal: Failure,
+  outputs: z.array(CheckOutput).max(20).default([]),
+  verify: z.strictObject({ verdict: checkVerdict, checks: z.array(CheckResult) }).optional(),
+});
+
+/** After Edgar's own checks passed, or the project lists none. */
+const Verified = Proved.extend({
+  verify: z.strictObject({
+    verdict: z.enum(['passed', 'no_checks']),
+    checks: z.array(CheckResult),
+  }),
+});
+
+/** How much of the change's diff the reviewer's prompt carries, in characters. */
+export const diffLimit = 60_000;
+
+/** After the checks, with the change's diff against the base for the reviewer, cut at a line within the limit. */
+export const Reviewable = Verified.extend({
+  diff: z.strictObject({ text: z.string().max(diffLimit), cut: z.boolean() }),
+});
+
+/** After the reviewer listed its findings. */
+export const Findings = Verified.extend({ findings: z.array(Finding).max(50) });
+
+/** After the bouncer upheld the findings it reproduced and dropped the rest, with a reason each, and rated the risk of the change as it will ship; `unreviewed` is why the reviewer could not read the change, which no bouncer sees, drops or rates, and a round stored before the risk has none. */
+export const Bounced = Findings.extend({
+  upheld: z.array(Finding),
+  dropped: z.array(z.strictObject({ finding: Finding, reason: z.string().min(1) })),
+  unreviewed: z.string().nullable(),
+  risk: BouncerRisk.exactOptional(),
+});
+
+/** After a review round was recorded. */
+export const Reviewed = Verified.extend({ rounds: z.array(RoundFacts).min(1) });
+
+/** The options of a change the verifier held. */
+export const HoldOption = z.enum(['ship', 'stop']);
+
+/** What the verifier answers: what no check proved, the risk with its reason, whether the change may go to a pull request without a person first, what the diff does in its words, and for a hold the question a person must answer with the answer it recommends; a reply from before those last fields has none. */
+export const Vetting = z.strictObject({
+  untested: z
+    .array(z.strictObject({ what: z.string().min(1).max(300), why: z.string().min(1).max(1000) }))
+    .max(50),
+  risk: z.enum(['low', 'medium', 'high']),
+  riskReason: z.string().min(1).max(1000),
+  verdict: z.enum(['ship', 'hold']),
+  changed: z.string().trim().min(1).max(2000).optional(),
+  question: z.string().trim().min(1).max(300).optional(),
+  recommendation: HoldOption.optional(),
+});
+
+/** What one evidence provider gave the run, by its mount: the markdown section for the pull request body with the names of its files kept in the run's folder and the public name of each image among them, or the code of the failure that leaves only a note; an entry from before public names has none. */
+export const EvidenceEntry = z.union([
+  z.strictObject({
+    mount: z.string().min(1).max(64),
+    section: z.string().max(evidenceSectionLimit),
+    files: z.array(z.string().min(1).max(100)).max(20),
+    images: z.record(z.string().min(1).max(100), EvidenceImageName).exactOptional(),
+  }),
+  z.strictObject({ mount: z.string().min(1).max(64), failure: z.string().min(1).max(100) }),
+]);
+/** What one evidence provider gave the run. */
+export type EvidenceEntry = z.infer<typeof EvidenceEntry>;
+
+/** After the verifier read the change, with what the evidence providers gave once it was collected; a state from before evidence, or a workspace that mounts no provider, has none. */
+export const Vetted = Reviewed.extend({
+  vetting: Vetting,
+  evidence: z.array(EvidenceEntry).max(32).exactOptional(),
+});
+
+/** After the run's branch was created at the base commit. */
+export const Branched = Vetted.extend({ branch: z.string().min(1) });
+
+/** After the recorded paths were committed on the branch. */
+export const Committed = Branched.extend({ head: commitId });
+
+const CheckRun = z.strictObject({ id: z.string(), name: z.string(), verdict: checkVerdict });
+
+/** Where the CI stage stands: when it started waiting, reruns spent, the base checks once re-run, the ready decision once made, and the real failure the fixer gets with the end of its log, null when the log could not be read; a state drafted before the start was kept has none, and one drafted before repairs has no failure. */
+const CiProgress = z.strictObject({
+  startedAt: z.iso.datetime().nullable().default(null),
+  reruns: z.record(z.string(), z.int().min(0)),
+  base: z.array(CheckRun).nullable(),
+  baseRerun: z.boolean(),
+  ready: z
+    .strictObject({
+      kind: z.literal('ready'),
+      basis: z.enum(['forge', 'edgar_verify']),
+      flaky: z.array(z.string()),
+      baseFailing: z.array(z.string()),
+    })
+    .nullable(),
+  stopped: z
+    .strictObject({
+      reason: z.enum(['real_failures', 'unverified', 'timed_out']),
+      checks: z.array(z.string()),
+    })
+    .nullable(),
+  failing: z
+    .strictObject({ check: z.string(), tail: z.string().max(8192).nullable() })
+    .nullable()
+    .default(null),
+});
+
+/** No catch-up begun or failed, and none under way. */
+export const noCatchUp = { count: 0, failures: 0, merging: null, conflicts: [], failure: null };
+
+/** The catch-ups of a pull request that conflicted with its base: how many began and failed, and for the one under way the base commit it merges, the paths git could not merge, and why it failed, if it did; a state drafted before catch-ups has none. */
+const CatchUp = z
+  .strictObject({
+    count: z.int().min(0),
+    failures: z.int().min(0),
+    merging: commitId.nullable(),
+    conflicts: z.array(z.string().min(1)).max(1000),
+    failure: z.string().max(2000).nullable(),
+  })
+  .default(noCatchUp);
+
+/** After the draft pull request was opened, whether the forge said its repository is private, false for a state stored before it did, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, and its catch-ups with the base. */
+export const Drafted = Committed.extend({
+  pull: z.strictObject({
+    number: z.int().min(1),
+    url: z.string(),
+    private: z.boolean().default(false),
+  }),
+  ci: CiProgress,
+  repairs: z.int().min(0).default(0),
+  catchUp: CatchUp,
+});
+
+/** A person's instruction for the next round, given beside an option or alone. */
+const instruction = z.string().trim().min(1).max(4000);
+
+/**
+ * An answer that picks one of a wait's options, with an optional instruction beside it.
+ * @param options The wait's options.
+ * @returns The answer's schema.
+ */
+function picked<T extends z.ZodType<string>>(options: T) {
+  return z.strictObject({ answer: options, text: instruction.optional() });
+}
+
+/**
+ * An instruction with no option, read as the wait's choice to go on; a stop always needs its option.
+ * @param go The option an instruction alone stands for.
+ * @returns The answer's schema, which fills in the option.
+ */
+function instructed<A extends string>(go: A) {
+  return z.strictObject({ text: instruction }).transform(({ text }) => ({ answer: go, text }));
+}
+
+/** The options of a parked review loop. */
+export const ParkOption = z.enum(['one_more_round', 'ship', 'stop']);
+
+/** What a person answers a parked review loop: one of its options with an optional instruction, or an instruction alone, which means one more round. */
+export const ParkAnswer = z.union([picked(ParkOption), instructed(ParkOption.enum.one_more_round)]);
+
+/** What a person answers a change the verifier held: open the pull request as it is, or stop, with an optional note; it has no choice to go on, so an instruction alone is refused. */
+export const HoldAnswer = picked(HoldOption);
+
+/** The options of a parked implementer. */
+export const RetryOption = z.enum(['one_more_round', 'stop']);
+
+/** What a person answers a parked implementer: one more attempt or stop with an optional instruction, or an instruction alone, which means one more attempt. */
+export const RetryAnswer = z.union([
+  picked(RetryOption),
+  instructed(RetryOption.enum.one_more_round),
+]);
+
+/** The options of a stage a person approves before it starts. */
+export const ApproveOption = z.enum(['go', 'stop']);
+
+/** What a person answers before a stage the project asks approval for: go or stop with an optional instruction, or an instruction alone, which means go with it. */
+export const ApproveAnswer = z.union([picked(ApproveOption), instructed(ApproveOption.enum.go)]);
+
+/** The options of a question triage asked. */
+export const AskOption = z.enum(['work', 'stop']);
+
+/** What a person answers triage's question: work or stop with an optional instruction, or an instruction alone, which means work with it. */
+export const AskAnswer = z.union([picked(AskOption), instructed(AskOption.enum.work)]);
+
+/** What the merge wait ends with: the forge's word on the pull request, and the commit a merge put on the base branch when the forge names it. */
+export const PullClosed = z.object({
+  number: z.int(),
+  state: z.enum(['merged', 'closed']),
+  url: z.string(),
+  mergeCommit: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/)
+    .optional(),
+});
+
+/** What the merge wait ends with when the pull request conflicts with its base: its number, link and the head the forge read. */
+export const PullConflict = z.strictObject({
+  number: z.int(),
+  state: z.literal('conflicting'),
+  url: z.string(),
+  head: commitId,
+});
+
+const errorKinds = [
+  'invalid',
+  'rejected',
+  'unauthenticated',
+  'denied',
+  'not_found',
+  'conflict',
+  'rate_limited',
+  'unavailable',
+  'internal',
+] as const satisfies readonly ErrorKind[];
+
+/** A run that told the card why it ends and now stops with the problem; the step that owed the comment hands it to the last step, since a failing step's writes roll back. */
+export const Halt = z.strictObject({
+  halt: z.strictObject({
+    code: z.templateLiteral(['error_', z.string()]),
+    kind: z.enum(errorKinds),
+    message: z.string(),
+    fix: z.string(),
+  }),
+});
+
+/** A failure that ends the run: the problem a person reads, never retried. */
+export type Stop = Problem & CallFailure;
+
+/**
+ * Ends the run with a problem, permanently.
+ * @param found The problem.
+ * @returns The failure the engine records.
+ */
+export function stop(found: Problem): Stop {
+  return { ...found, retry: 'permanent', progress: 'not_sent' };
+}
+
+/**
+ * Asks the engine to run the step again later without spending an attempt, until the run's deadline.
+ * @param found The problem that says what is awaited.
+ * @returns The failure the engine requeues.
+ */
+export function later(found: Problem): Problem & CallFailure {
+  return { ...found, kind: 'unavailable', retry: 'temporary', progress: 'not_sent' };
+}

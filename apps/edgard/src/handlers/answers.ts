@@ -1,4 +1,4 @@
-import { cardAnswers } from '@edgar/agents';
+import { cardAnswers } from '@edgar/extension-workflows';
 import type { OpenQuestion } from '@edgar/contracts';
 import { err, ok, problem, runId, type Problem, type Result } from '@edgar/core';
 import { read, type DatabaseTransaction, type JsonValue } from '@edgar/database';

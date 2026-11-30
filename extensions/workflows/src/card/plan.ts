@@ -1,0 +1,138 @@
+import { err, ok, problem, type Problem, type Problems, type Result } from '@edgar/core';
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import { errors } from '@edgar/agents';
+
+const repositoryPath = z
+  .string()
+  .min(1)
+  .max(500)
+  .refine(
+    (path) => path.split('/').every((part) => part !== '..' && part !== '.git' && part !== ''),
+    'a path is relative to the repository root, with no empty, .. or .git segment',
+  );
+
+/** The kinds of change v1 named on its board, which a plan picks one of. */
+const changeTypes = ['bug-fix', 'improvement', 'security-fix', 'performance-fix'] as const;
+
+/** One more part of a change, in the repository of another project of the workspace: the project, the paths there and what changes there. */
+export const PlanPart = z.strictObject({
+  project: z.string().min(1).max(100),
+  paths: z.array(repositoryPath).min(1).max(200),
+  summary: z.string().min(1).max(4000),
+});
+/** One more part of a change, in another project's repository. */
+export type PlanPart = z.infer<typeof PlanPart>;
+
+/** The saved plan: the pull request's title, the kind of change, the paths it expects to touch, the tests to add, the risk with its reason, a summary, for release notes whether it breaks existing use and what a user does to move to it, and the parts of the change in other projects' repositories, when it spans several; a plan stored before those has none. */
+export const Plan = z.strictObject({
+  title: z.string().min(1).max(200),
+  type: z.enum(changeTypes),
+  paths: z.array(repositoryPath).min(1).max(200),
+  tests: z.array(z.string().min(1).max(300)).max(50),
+  risk: z.enum(['low', 'medium', 'high']),
+  riskReason: z.string().min(1).max(500),
+  summary: z.string().min(1).max(4000),
+  breaking: z.boolean().exactOptional(),
+  migration: z.string().min(1).max(2000).exactOptional(),
+  parts: z.array(PlanPart).min(1).max(3).exactOptional(),
+});
+/** The saved plan. */
+export type Plan = z.infer<typeof Plan>;
+
+/** What a planner answers instead of a plan when the card should get no code change: the reason people read. */
+export const PlanDecline = z.strictObject({ decline: z.string().min(1).max(1000) });
+
+/** A value JSON holds as it is. */
+export type Json =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly Json[]
+  | { readonly [key: string]: Json };
+
+/** What a plan freezes: the parsed card input and the non-secret configuration. */
+export type FrozenInputs = {
+  readonly input: Json;
+  readonly configuration: Json;
+};
+
+/** The frozen inputs and the sha256 of their canonical JSON. */
+export type Frozen = FrozenInputs & { readonly digest: string };
+
+/**
+ * Parses a model's plan.
+ * @param value The plan, already decoded from JSON.
+ * @returns The plan, or one problem per schema issue.
+ */
+export function parsePlan(value: unknown): Result<Plan, Problems> {
+  const parsed = Plan.safeParse(value);
+  if (parsed.success) return ok(parsed.data);
+  return err(
+    parsed.error.issues.map((issue) =>
+      problem(errors, 'error_plan_invalid', {
+        where: issue.path.length === 0 ? 'the top level' : issue.path.map(String).join('.'),
+        reason: issue.message,
+      }),
+    ),
+  );
+}
+
+/**
+ * Tells a list from an object.
+ * @param value A JSON list or object.
+ * @returns Whether it is a list.
+ */
+function isList(value: Json): value is readonly Json[] {
+  return Array.isArray(value);
+}
+
+/**
+ * Writes JSON with object keys sorted by code unit, so equal values give equal text.
+ * @param value The value; a number JSON cannot hold is a bug and throws.
+ * @returns The canonical JSON text.
+ */
+function canonical(value: Json): string {
+  if (typeof value === 'number' && !Number.isFinite(value))
+    throw new RangeError('JSON cannot hold a number that is not finite');
+  if (typeof value !== 'object' || value === null) return JSON.stringify(value);
+  if (isList(value)) return `[${value.map(canonical).join(',')}]`;
+  const entries = Object.entries(value).toSorted(([left], [right]) =>
+    left < right ? -1 : left > right ? 1 : 0,
+  );
+  return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonical(entry)}`).join(',')}}`;
+}
+
+/**
+ * Hashes the inputs a plan froze.
+ * @param inputs The card input and non-secret configuration.
+ * @returns The sha256 of their canonical JSON, in hex.
+ */
+function digestOf(inputs: FrozenInputs): string {
+  const value = { input: inputs.input, configuration: inputs.configuration };
+  return createHash('sha256').update(canonical(value)).digest('hex');
+}
+
+/**
+ * Freezes the parsed card input and the non-secret configuration under one digest.
+ * @param input The parsed card input.
+ * @param configuration The non-secret configuration the run depends on.
+ * @returns A copy of both and their digest.
+ */
+export function freeze(input: Json, configuration: Json): Frozen {
+  const inputs = { input: structuredClone(input), configuration: structuredClone(configuration) };
+  return { ...inputs, digest: digestOf(inputs) };
+}
+
+/**
+ * Checks that the inputs a later stage sees are the ones the plan froze.
+ * @param frozen What the plan froze.
+ * @param current The card input and configuration as the later stage sees them.
+ * @returns Nothing when they match, or a conflict that stops the run.
+ */
+export function verifyFrozen(frozen: Frozen, current: FrozenInputs): Result<void, Problem> {
+  const found = digestOf(current);
+  if (found === frozen.digest) return ok(undefined);
+  return err(problem(errors, 'error_plan_drifted', { expected: frozen.digest, found }));
+}

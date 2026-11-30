@@ -5,14 +5,14 @@ import {
   loadWorkspace,
   parseTomlFile,
 } from '@edgar/configuration';
+import { loadRegistry } from '@edgar/agents';
 import {
   answerAgents,
   cardAgents,
-  loadRegistry,
   reviseAgents,
   TriageAnswer,
   windowAgents,
-} from '@edgar/agents';
+} from '@edgar/extension-workflows';
 import { checkAgents } from '@edgar/doctor';
 import { resolveHostModule } from '@edgar/extensions';
 import { afterAll, describe, expect, test } from 'bun:test';
