@@ -52,13 +52,14 @@ const PullEndWord = z.enum(['merged', 'closed']);
 /** A parsed pull request end. */
 type PullEnd = z.output<typeof PullEndWord>;
 
-/** What one run row is built from; `steps` are in their run order, `card` is the card another run of the ticket named, `revision` which revision of its ticket the run is, `pullUrl` the pull request it opened, `pullEnd` what became of that pull request, and `replaced` whether a newer revision of its ticket started after it. */
+/** What one run row is built from; `steps` are in their run order, `card` is the card another run of the ticket named, `origin` for a retry the source of its ticket's first run, `revision` which revision of its ticket the run is, `pullUrl` the pull request it opened, `pullEnd` what became of that pull request, and `replaced` whether a newer revision of its ticket started after it. */
 export interface RunFacts {
   readonly run: RunRecord;
   readonly project: string;
   readonly requester: string | null;
   readonly steps: readonly StepBrief[];
   readonly card?: CardFacts;
+  readonly origin?: string;
   readonly revision?: number;
   readonly pullUrl?: string;
   readonly pullEnd?: PullEnd;
@@ -182,6 +183,7 @@ export function listItem(facts: RunFacts, now: Date): RunListItem {
     ...(url === undefined ? {} : { ticketUrl: url }),
     ...(key === undefined ? {} : { ticketKey: key.slice(0, 40) }),
     source: sourcePattern.exec(run.trigger_key)?.[1] ?? '',
+    ...(facts.origin === undefined ? {} : { origin: facts.origin }),
     ...(facts.revision === undefined ? {} : { revision: facts.revision }),
     ...endingOf(facts, current),
   };
@@ -274,9 +276,10 @@ function parseRuns(rows: readonly { readonly id: string }[]): Result<RunRecord[]
   return ok(runs);
 }
 
-/** What the runs of a page share with the other runs of their tickets: cards by project and ticket, revision numbers by run id, and when the newest revision of each ticket was created. */
+/** What the runs of a page share with the other runs of their tickets: cards and the source of the first run by project and ticket, revision numbers by run id, and when the newest revision of each ticket was created. */
 interface TicketFacts {
   readonly cards: ReadonlyMap<string, CardFacts>;
+  readonly origins: ReadonlyMap<string, string>;
   readonly revisions: ReadonlyMap<string, number>;
   readonly newest: ReadonlyMap<string, Date>;
 }
@@ -289,7 +292,8 @@ interface TicketFacts {
  */
 async function ticketsOf(reader: Database, runs: readonly RunRecord[]): Promise<TicketFacts> {
   const tickets = [...new Set(runs.flatMap((run) => run.ticket ?? []))];
-  if (tickets.length === 0) return { cards: new Map(), revisions: new Map(), newest: new Map() };
+  if (tickets.length === 0)
+    return { cards: new Map(), origins: new Map(), revisions: new Map(), newest: new Map() };
   const projects = [...new Set(runs.map((run) => run.project_id))];
   const cards = await reader
     .selectFrom('runs')
@@ -320,9 +324,41 @@ async function ticketsOf(reader: Database, runs: readonly RunRecord[]): Promise<
     .execute();
   return {
     cards: new Map(cards.map((card) => [`${card.project_id} ${card.ticket}`, cardOf(card)])),
+    origins: await originsOf(reader, projects, tickets),
     revisions: new Map(revisions.map((row) => [row.id, row.revision])),
     newest: new Map(revisions.map((row) => [`${row.project_id} ${row.ticket}`, row.created_at])),
   };
+}
+
+/**
+ * Reads what started the first run of each ticket, so a retry is named by the source it repeats.
+ * @param reader The typed database.
+ * @param projects The projects of the runs.
+ * @param tickets The tickets of the runs.
+ * @returns The first word of the trigger key of each ticket's first run, by project and ticket.
+ */
+async function originsOf(
+  reader: Database,
+  projects: readonly string[],
+  tickets: readonly string[],
+): Promise<ReadonlyMap<string, string>> {
+  const firsts = await reader
+    .selectFrom('runs')
+    .distinctOn(['project_id', 'ticket'])
+    .select(['project_id', 'ticket', 'trigger_key'])
+    .where('project_id', 'in', projects)
+    .where('ticket', 'in', tickets)
+    .orderBy('project_id')
+    .orderBy('ticket')
+    .orderBy('created_at')
+    .orderBy('id')
+    .execute();
+  return new Map(
+    firsts.flatMap((row) => {
+      const source = sourcePattern.exec(row.trigger_key)?.[1];
+      return source === undefined ? [] : [[`${row.project_id} ${row.ticket}`, source] as const];
+    }),
+  );
 }
 
 /**
@@ -391,7 +427,7 @@ async function pullsOf(reader: Database, runIds: readonly string[]): Promise<Pul
  * @param run The run.
  * @param tickets What the page's tickets share.
  * @param pulls The page's pull requests and what became of them.
- * @returns The card, revision, pull request and its end, each only when known, and whether a newer revision started after the run.
+ * @returns The card, a retry's origin, revision, pull request and its end, each only when known, and whether a newer revision started after the run.
  */
 function sharedOf(run: RunRecord, tickets: TicketFacts, pulls: PullFacts) {
   const ticket = `${run.project_id} ${run.ticket}`;
@@ -400,8 +436,10 @@ function sharedOf(run: RunRecord, tickets: TicketFacts, pulls: PullFacts) {
   const pullUrl = pulls.urls.get(run.id);
   const pullEnd = pulls.ends.get(run.id);
   const latest = tickets.newest.get(ticket);
+  const origin = run.trigger_key.startsWith('retry:') ? tickets.origins.get(ticket) : undefined;
   return {
     ...(card === undefined ? {} : { card }),
+    ...(origin === undefined ? {} : { origin }),
     ...(revision === undefined ? {} : { revision }),
     ...(pullUrl === undefined ? {} : { pullUrl }),
     ...(pullEnd === undefined ? {} : { pullEnd }),

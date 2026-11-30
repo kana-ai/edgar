@@ -33,6 +33,7 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 
 ### Fixed
 
+- The Runs list now names a retried run with no card key by what started its ticket's first run, such as Cloud Logging or Aikido, noted "retry". Before, its Ticket column said only "Retry". The run list's rows now carry an optional `origin` for a retry.
 - Two cards filed for the same ask, such as one question posted twice, no longer both stand down for each other at triage, leaving the work undone. A card now treats another card as already being worked only when that card's run started first, so the earlier run does the work and the later one stands down.
 - Agent sessions start again. Since host commands got a time limit, EDGAR read every finished command, such as the version check of an agent's program, as killed at that limit, so each agent step failed at once saying its program was not installed. EDGAR now counts a command as killed only when a signal stopped it.
 - A question asked in Chat or in Slack without naming a project is no longer charged to an archived project, where it waited for good because no worker takes a run of an archived project. EDGAR now picks among the projects that are not archived.

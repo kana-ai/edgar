@@ -254,7 +254,7 @@ export type TicketLink = {
 /** What a ticket is named from, as edgard sends a run. */
 export type TicketFacts = Pick<
   RunListItem,
-  'ticket' | 'ticketKey' | 'ticketUrl' | 'source' | 'revision'
+  'ticket' | 'ticketKey' | 'ticketUrl' | 'source' | 'origin' | 'revision'
 >;
 
 /**
@@ -283,7 +283,7 @@ function noteOf(run: TicketFacts): string | undefined {
 }
 
 /**
- * Names a run's ticket for a list: the card's short key or the GitHub issue, noted "revision 2" or "retry", else what started the run, since a tracker's own id means nothing to a person. It links to the page the tracker stored, else the GitHub issue.
+ * Names a run's ticket for a list: the card's short key or the GitHub issue, noted "revision 2" or "retry", else what started the run, or for a retry what started its ticket's first run, noted "retry", since a tracker's own id means nothing to a person. It links to the page the tracker stored, else the GitHub issue.
  * @param run The run's ticket facts.
  * @returns "ENG-412", "web#13" or "Aikido", with its address and note when it has them.
  */
@@ -293,9 +293,9 @@ export function ticketOf(run: TicketFacts): TicketLink {
   const card = issue?.label ?? run.ticketKey;
   const meta = noteOf(run);
   return {
-    label: card ?? sourceOf(run.source),
+    label: card ?? sourceOf(run.origin ?? run.source),
     ...(href === undefined ? {} : { href }),
-    ...(card === undefined || meta === undefined ? {} : { meta }),
+    ...((card ?? run.origin) === undefined || meta === undefined ? {} : { meta }),
   };
 }
 
