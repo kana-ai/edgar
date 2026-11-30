@@ -20,10 +20,10 @@ A workspace is a folder that holds your settings. Create one outside the reposit
 bun run edgar init "$HOME/edgar-workspace"
 ```
 
-You should see a list of fifteen files:
+You should see a list of twenty-one files:
 
 ```text
-Created the starter workspace in /home/you/edgar-workspace (15 files):
+Created the starter workspace in /home/you/edgar-workspace (21 files):
   edgar.toml
   edgar.config.ts
   .env.example
@@ -32,11 +32,17 @@ Created the starter workspace in /home/you/edgar-workspace (15 files):
   README.md
   agents/orchestrator/AGENT.md
   agents/triage/AGENT.md
+  agents/analyst/AGENT.md
   agents/planner/AGENT.md
   agents/implementer/AGENT.md
   agents/reviewer/AGENT.md
   agents/bouncer/AGENT.md
   agents/fixer/AGENT.md
+  agents/merger/AGENT.md
+  agents/verifier/AGENT.md
+  agents/reviser/AGENT.md
+  agents/answerer/AGENT.md
+  agents/investigator/AGENT.md
   skills/workspace-rules/SKILL.md
   projects/example/edgar.toml
 ```
@@ -62,6 +68,9 @@ EDGAR_DATABASE_URL=postgres://edgar:<a generated password>@127.0.0.1:54329/edgar
 EDGAR_DATABASE_PASSWORD=<the same generated password>
 EDGAR_APPLICATION_DATABASE_URL=postgres://edgar_application:<another generated password>@127.0.0.1:54329/edgar
 GITHUB_TOKEN=
+GITHUB_APP_ID=
+GITHUB_APP_INSTALLATION_ID=
+GITHUB_APP_PRIVATE_KEY=
 LINEAR_API_KEY=
 CLAUDE_CODE_OAUTH_TOKEN=
 CLAUDE_CODE_OAUTH_TOKENS=
@@ -107,12 +116,13 @@ The doctor checks your files, your extensions, your variables and the database. 
   pass  extensions            none mounted
   ...
   pass  database              Postgres 18; vector 0.8.6, pg_search 0.27.0
+  skip  model prices          skipped until edgard applies the migrations, on its first start
   pass  application database  the server signs in with its own role, not the owner
 
 All checks passed.
 ```
 
-It also warns that the project has no `[[checks]]`, and that `.env` sets `GITHUB_TOKEN` and other tokens that nothing reads. Both are fine for the demo.
+It also warns that the project has no `[[checks]]`, and that `.env` sets `GITHUB_TOKEN` and other tokens that nothing reads. Both are fine for the demo. It skips `model prices` until `edgard` creates the database tables in step 6; run it again after that to check them.
 
 ## 6. Start edgard
 
