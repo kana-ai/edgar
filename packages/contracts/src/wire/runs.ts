@@ -28,7 +28,7 @@ export const RunOutcome = z.enum(['review', 'merged', 'closed', 'declined', 'rep
 /** A parsed run outcome. */
 export type RunOutcome = z.output<typeof RunOutcome>;
 
-/** One row of a run list; `ticket` is the tracker's id that filters and the ticket's other runs go by, `ticketKey` the short name people know the card by, such as ENG-412, when the run or another run of its ticket kept one, `ticketUrl` the ticket's page in its tracker, when one of them stored it, `source` what started the run, the first word of its trigger key (`linear`, `revise`, `retry`), `origin` for a retry the source of its ticket's first run, such as `google-cloud-logging`, `revision` which revision of its ticket the run is, from 1, `outcome` what the run came to, when that says more than its state, `stoppedAt` the step a failed run stopped at, `waitingSince` when a wait on a person began, `onBehalf` the person whose request the card is, and `pullUrl` the pull request the run opened, once it opened one. */
+/** One row of a run list; `ticket` is the tracker's id that filters and the ticket's other runs go by, `ticketKey` the short name people know the card by, such as ENG-412, when the run or another run of its ticket kept one, `ticketUrl` the ticket's page in its tracker, when one of them stored it, `source` what started the run, the first word of its trigger key (`linear`, `revise`, `retry`), `origin` for a retry the source of its ticket's first run, such as `google-cloud-logging`, `revision` which revision of its ticket the run is, from 1, `outcome` what the run came to, when that says more than its state, `stoppedAt` the step a failed run stopped at, `waitingSince` when a wait on a person began, `onBehalf` the person whose request the card is, `ticketOwner` the person the card belongs to in its tracker, its assignee or else its creator, and `pullUrl` the pull request the run opened, once it opened one. */
 export const RunListItem = z.strictObject({
   runId: Identifier,
   version: Version,
@@ -55,6 +55,9 @@ export const RunListItem = z.strictObject({
   stoppedAt: z.string().max(120).optional(),
   waitingSince: Instant.optional(),
   onBehalf: z.string().min(1).max(200).optional(),
+  ticketOwner: z
+    .strictObject({ name: z.string().min(1).max(200), role: z.enum(['assignee', 'creator']) })
+    .optional(),
   pullUrl: WebLink.optional(),
 });
 
@@ -70,7 +73,7 @@ const RunIds = z
   .max(3_699)
   .regex(/^[0-9a-f-]{36}(?:,[0-9a-f-]{36}){0,99}$/i);
 
-/** The filters and page of a run list: `ids` keeps only the runs named, chat runs included, `startedBy` keeps the runs the signed-in member (`me`) or the member with that email started, `repository` the runs whose ticket names that repository (`owner/name#12`), `search` the runs whose ticket, card key or title holds that text in any case, `since` the runs created at or after that time, and `offset` skips that many runs, so a page can be reached by its number. */
+/** The filters and page of a run list: `ids` keeps only the runs named, chat runs included, `startedBy` keeps the runs the signed-in member (`me`) or the member with that email started, `repository` the runs whose ticket names that repository (`owner/name#12`), `search` the runs whose ticket, card key or title holds that text in any case, `ticketOwner` the runs whose card belongs to the person of that name, `since` the runs created at or after that time, and `offset` skips that many runs, so a page can be reached by its number. */
 export const RunsQuery = z.strictObject({
   ids: RunIds.optional(),
   state: RunState.optional(),
@@ -79,6 +82,7 @@ export const RunsQuery = z.strictObject({
   project: ProjectSlug.optional(),
   ticket: z.string().max(40).optional(),
   search: z.string().trim().min(1).max(100).optional(),
+  ticketOwner: z.string().trim().min(1).max(200).optional(),
   repository: Repository.optional(),
   since: Instant.optional(),
   finishedSince: Instant.optional(),

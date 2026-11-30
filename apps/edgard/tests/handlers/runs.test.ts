@@ -273,6 +273,14 @@ describe('outcome', () => {
       [asked, blank, runRecord()].map((run) => listItem({ ...base, run }, now).onBehalf),
     ).toEqual(['Lena Ortiz', undefined, undefined]);
   });
+
+  test('names the person the card belongs to, when the run kept a name', () => {
+    const held = runRecord({ input: { item: { owner: { name: 'Ana Ruiz', role: 'assignee' } } } });
+    const blank = runRecord({ input: { item: { owner: { name: ' ', role: 'creator' } } } });
+    expect(
+      [held, blank, runRecord()].map((run) => listItem({ ...base, run }, now).ticketOwner),
+    ).toEqual([{ name: 'Ana Ruiz', role: 'assignee' }, undefined, undefined]);
+  });
 });
 
 describe('helpers', () => {
