@@ -10,6 +10,7 @@ import { callCapSeconds, callMarginSeconds, leaseLost } from '../store/leases';
 import type { RemoteStep } from './define';
 import {
   backOff,
+  outageRequeues,
   cancelHeld,
   commitBase,
   failStep,
@@ -144,7 +145,7 @@ export async function runRemote(
 }
 
 /**
- * Commits what `decide` chose for a call's outcome; a send that never left first clears `possibly_sent`, and a holder whose lease went writes nothing.
+ * Commits what `decide` chose for a call's outcome, deciding in the outcome transaction since an outage's backoff reads the step's earlier requeues; a send that never left first clears `possibly_sent`, and a holder whose lease went writes nothing.
  * @param execution The execution.
  * @param definition The step definition.
  * @param row The step row at its current attempt.
@@ -160,17 +161,19 @@ async function settleCall(
   outcome: Result<unknown, CallFailure>,
 ): Promise<Result<StepOutcome, Problem>> {
   if (interruption(execution.signal) === 'hand_back') return err(leaseLost(execution.fence));
-  const decision = decide(
-    {
-      delivery: definition.delivery,
-      attempt: row.attempt,
-      retry: definition.retry,
-      deadline: execution.deadline,
-    },
-    outcome,
-    { signal: execution.signal, now: new Date(), random: execution.random },
-  );
   const settled = await transaction(execution.database, async (open) => {
+    const requeues = outcome.ok ? 0 : await outageRequeues(open, execution.fence.runId, row.id);
+    const decision = decide(
+      {
+        delivery: definition.delivery,
+        attempt: row.attempt,
+        requeues,
+        retry: definition.retry,
+        deadline: execution.deadline,
+      },
+      outcome,
+      { signal: execution.signal, now: new Date(), random: execution.random },
+    );
     if (!outcome.ok && outcome.error.progress === 'not_sent') {
       const unsent = await commit(open, {
         ...commitBase(execution),
@@ -184,9 +187,11 @@ async function settleCall(
         .where('id', '=', row.id)
         .execute();
     }
-    return apply(open, execution, definition, row, decision);
+    const applied = await apply(open, execution, definition, row, decision);
+    return applied.ok ? ok({ outcome: applied.value, lookup: decision.do === 'lookup' }) : applied;
   });
-  if (!settled.ok || decision.do !== 'lookup') return settled;
+  if (!settled.ok) return settled;
+  if (!settled.value.lookup) return ok(settled.value.outcome);
   return resolveUnknown(execution, definition, { ...row, status: 'unknown' }, key, false);
 }
 
@@ -395,6 +400,7 @@ async function lookupFailed(
     .where('run_id', '=', execution.fence.runId)
     .where('type', '=', 'run_requeued')
     .where(sql<string>`data->>'step'`, '=', row.id)
+    .where(sql<string | null>`data->>'lookup'`, 'is not', null)
     .executeTakeFirstOrThrow();
   const afterSeconds = backoffSeconds(earlier.tries + 1, definition.retry, execution.random);
   const requeue =
