@@ -162,6 +162,18 @@ export { trackerMounts, trackerTarget } from './feeds/lanes';
 export { failureLog } from './feeds/failures';
 export { pollFeed, type PollOptions, type PollTally } from './feeds/poll';
 export {
+  cardOutcome,
+  requestCard,
+  serveCards,
+  switchFeeds,
+  type CardAsk,
+  type CardOutcome,
+  type CardTally,
+  type FeedState,
+  type FeedStatus,
+  type FeedTarget,
+} from './feeds/cards';
+export {
   startWindows,
   windowOf,
   windowRun,

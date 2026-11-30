@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Instant, Limit, ProjectSlug, Role } from './fields';
+import { Identifier, Instant, Limit, ProjectSlug, Role } from './fields';
 
 /** Who is signed in, their role, and how many runs wait on them. */
 export const Account = z.strictObject({
@@ -195,3 +195,35 @@ export const Pause = z.strictObject({
 
 /** Why an Admin pauses new work, in their words. */
 export const PauseInput = z.strictObject({ reason: z.string().trim().min(1).max(500) });
+
+/** A mount id in `extensions: [...]`, as a feeder names it. */
+const Mount = z
+  .string()
+  .max(63)
+  .regex(/^[a-z0-9][a-z0-9-]*$/);
+
+/** The feeders of one mount of a project, to turn off or on: the project's slug and the mount's id. */
+export const FeedTarget = z.strictObject({ projectId: ProjectSlug, mountId: Mount });
+
+/** The feeders of one mount of a project after an Admin turned them off or on: each by name, and whether it is polled. */
+export const FeedSwitch = z.strictObject({
+  project: ProjectSlug,
+  mount: z.string(),
+  feeds: z
+    .array(z.strictObject({ name: z.string(), status: z.enum(['active', 'paused']) }))
+    .max(100),
+});
+
+/** One card to start a run for: its project's slug, the card's id, key or link, and the mount it comes from when the project has feeders on several. */
+export const CardRunInput = z.strictObject({
+  projectId: ProjectSlug,
+  cardId: z.string().trim().min(1).max(2048),
+  mount: Mount.optional(),
+});
+
+/** What came of asking for a run of one card: the request, and the run it started or found once a worker read the card, with whether it started it; both null while the card waits for a worker. */
+export const CardRun = z.strictObject({
+  request: Identifier,
+  runId: Identifier.nullable(),
+  started: z.boolean().nullable(),
+});

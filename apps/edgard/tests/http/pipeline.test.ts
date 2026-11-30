@@ -128,6 +128,53 @@ describe('the API pipeline', () => {
     expect(ran).toBe(false);
   });
 
+  it('refuses turning a feeder off or on and starting a card run to a viewer before any handler runs', async () => {
+    const ran: string[] = [];
+    const unused: Problem = { code: 'error_test_unused', kind: 'internal', message: 'm', fix: 'f' };
+    const refuse = (name: string) => async () => {
+      ran.push(name);
+      return err(unused);
+    };
+    const { pipeline } = setup({
+      handlers: {
+        feedsPause: refuse('feedsPause'),
+        feedsResume: refuse('feedsResume'),
+        cardsRun: refuse('cardsRun'),
+      },
+    });
+    const link = encodeURIComponent('https://tracker.example.com/acme/issue/ENG-412');
+    const answers = [
+      await send(pipeline, '/v1/projects/acme/feeds/linear/pauses', { method: 'POST', body: '{}' }),
+      await send(pipeline, '/v1/projects/acme/feeds/linear/resumptions', {
+        method: 'POST',
+        body: '{}',
+      }),
+      await send(pipeline, `/v1/projects/acme/cards/${link}/runs`, { method: 'POST', body: '{}' }),
+    ];
+    expect(answers.map((answer) => answer.status)).toEqual([403, 403, 403]);
+    for (const answer of answers)
+      expect(answer.body).toMatchObject({ error: { code: 'not_permitted' } });
+    expect(ran).toEqual([]);
+  });
+
+  it("hands an admin's card run its card link decoded from the path", async () => {
+    const seen: unknown[] = [];
+    const { pipeline } = setup({
+      role: 'admin',
+      handlers: {
+        cardsRun: async (input) => {
+          seen.push(input);
+          return ok({ request: runId, runId: null, started: null });
+        },
+      },
+    });
+    const link = 'https://tracker.example.com/acme/issue/ENG-412';
+    const path = `/v1/projects/acme/cards/${encodeURIComponent(link)}/runs`;
+    const answer = await send(pipeline, path, { method: 'POST', body: '{"mount":"linear"}' });
+    expect(answer.status).toBe(200);
+    expect(seen).toEqual([{ projectId: 'acme', cardId: link, mount: 'linear' }]);
+  });
+
   it('refuses input outside the strict schema with invalid_input naming the field', async () => {
     const answer = await send(setup().pipeline, '/v1/account?extra=1');
     expect(answer.status).toBe(400);
