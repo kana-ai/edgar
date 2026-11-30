@@ -142,13 +142,17 @@ describe('post', () => {
   });
 
   test("replies to an update under the question, and returns the question's thread", async () => {
-    const update: Notice = { kind: 'question_update', thread, update: { kind: 'moved_on' } };
+    const update: Notice = {
+      kind: 'question_update',
+      thread,
+      update: { kind: 'ended', outcome: 'cancelled' },
+    };
     const posted = answer(200, { ok: true, channel: 'C0QUESTION1', ts: '1795709999.000001' });
     const { result, sent } = await post(update, [posted]);
     expect(result).toEqual({ ok: true, value: { thread } });
     expect(sent[0]?.body).toEqual({
       channel: 'C0QUESTION1',
-      text: 'The card was moved on. Picking it back up.\nEDGAR',
+      text: 'No longer needed. Now cancelled.\nEDGAR',
       thread_ts: '1795701157.992089',
       unfurl_links: false,
       unfurl_media: false,
@@ -256,7 +260,11 @@ describe('post', () => {
     'X0QUESTION1:1795701157.992089',
     `${thread}:x`,
   ])('refuses the update thread %s before sending anything', async (bad) => {
-    const update: Notice = { kind: 'question_update', thread: bad, update: { kind: 'moved_on' } };
+    const update: Notice = {
+      kind: 'question_update',
+      thread: bad,
+      update: { kind: 'ended', outcome: 'cancelled' },
+    };
     const { result, sent } = await post(update, []);
     expect(result).toMatchObject({
       ok: false,
@@ -411,7 +419,6 @@ describe('every post ends with who wrote it, the open pull requests and the run'
   );
 
   test.each([
-    ['moved on (Q6)', { kind: 'moved_on' }],
     ['answered (Q4)', { kind: 'answered', by: { name: 'Ada', email: undefined } }],
     ['ended', { kind: 'ended', outcome: 'closed' }],
   ] as const)('a thread reply when %s carries the line too', async (_case, update) => {

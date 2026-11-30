@@ -157,7 +157,7 @@ describe('the notifier subscriber', () => {
     const update: QueuedNotice = {
       kind: 'question_update',
       question: 'question-1',
-      update: { kind: 'moved_on' },
+      update: { kind: 'ended', outcome: 'cancelled' },
       context: { pulls: [pull] },
     };
     const run = await queue([
@@ -174,7 +174,7 @@ describe('the notifier subscriber', () => {
       {
         kind: 'question_update',
         thread: 'thread-1',
-        update: { kind: 'moved_on' },
+        update: { kind: 'ended', outcome: 'cancelled' },
         context: { pulls: [pull], run: page },
       },
     ]);
@@ -232,14 +232,22 @@ describe('the notifier subscriber', () => {
       ['question-1', question],
       [
         'update-1',
-        { kind: 'question_update', question: 'question-1', update: { kind: 'moved_on' } },
+        {
+          kind: 'question_update',
+          question: 'question-1',
+          update: { kind: 'ended', outcome: 'cancelled' },
+        },
       ],
     ]);
     const fake = fakeNotifier();
     expect(await drainNotices(fake.notifier)).toEqual(ok({ sent: 2, dead: 0 }));
     expect(fake.posts.map((post) => post.notice)).toEqual([
       question,
-      { kind: 'question_update', thread: 'thread-1', update: { kind: 'moved_on' } },
+      {
+        kind: 'question_update',
+        thread: 'thread-1',
+        update: { kind: 'ended', outcome: 'cancelled' },
+      },
     ]);
     expect((await rows()).map((row) => row.thread)).toEqual(['thread-1', 'thread-1']);
   });
@@ -285,7 +293,11 @@ describe('the notifier subscriber', () => {
       ['question-1', question],
       [
         'update-1',
-        { kind: 'question_update', question: 'question-1', update: { kind: 'moved_on' } },
+        {
+          kind: 'question_update',
+          question: 'question-1',
+          update: { kind: 'ended', outcome: 'cancelled' },
+        },
       ],
     ]);
     const drained = await drainNotices(undefined);
@@ -462,7 +474,11 @@ describe('notifier mounts after the first', () => {
       ['question-1', question],
       [
         'update-1',
-        { kind: 'question_update', question: 'question-1', update: { kind: 'moved_on' } },
+        {
+          kind: 'question_update',
+          question: 'question-1',
+          update: { kind: 'ended', outcome: 'cancelled' },
+        },
       ],
     ]);
     const [first, mail] = [fakeNotifier(), fakeNotifier()];
