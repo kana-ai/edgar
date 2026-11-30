@@ -4,6 +4,7 @@ import {
   FetchRefused,
   defineExtension,
   feedPosition,
+  memorySecrets,
   ok,
   type CapabilityContext,
   type ExtensionState,
@@ -50,6 +51,7 @@ function contextOf(
     readonly state?: (mountId: string) => ExtensionState;
     readonly log?: CapabilityContext<unknown, unknown>['log'];
     readonly failures?: (mountId: string) => LogSource;
+    readonly secrets?: ReturnType<typeof memorySecrets>;
   },
 ): CapabilityContext<unknown, unknown> {
   seen.context = undefined;
@@ -122,6 +124,25 @@ describe('the capability context', () => {
         progress: 'not_sent',
       },
     });
+  });
+
+  test('reads secrets from the host store, and from the host environment when there is none', async () => {
+    const signal = new AbortController().signal;
+    const given = contextOf('reader', { secrets: memorySecrets({ ACME_TOKEN: 'saved' }) });
+    seen.context = undefined;
+    reader({}, { id: 'bare' }).feeder?.({
+      environment: { EDGAR_SECRET_ACME_TOKEN: 'set' },
+      fetch: answer,
+    });
+    const bare = seen.context;
+    const read = async (context: CapabilityContext<unknown, unknown> | undefined) => {
+      const found = await context?.secrets.read('ACME_TOKEN', signal);
+      return [context?.secrets.provider, found?.ok === true ? found.value.reveal() : undefined];
+    };
+    expect([await read(given), await read(bare)]).toEqual([
+      ['memory', 'saved'],
+      ['environment', 'set'],
+    ]);
   });
 
   test('writes log lines through the host logger, and drops them when there is none', () => {

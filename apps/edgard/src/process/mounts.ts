@@ -2,6 +2,7 @@ import { loadConfiguration, type Workspace } from '@edgar/configuration';
 import {
   err,
   ok,
+  workspaceSecrets,
   type Environment,
   type ExtensionMount,
   type MountContext,
@@ -95,6 +96,20 @@ export function mountHost(
 }
 
 /**
+ * Gives the host context the workspace's one secret store, as `workspaceSecrets` picks it.
+ * @param mounts The mounted extensions.
+ * @param context The host context, without a secret store.
+ * @returns The context every mount is built with, or why the workspace cannot have one store.
+ */
+export function withSecrets(
+  mounts: readonly ExtensionMount[],
+  context: MountContext,
+): Result<MountContext, Problems> {
+  const secrets = workspaceSecrets(mounts, context);
+  return secrets.ok ? ok({ ...context, secrets: secrets.value.store }) : err([secrets.error]);
+}
+
+/**
  * Builds the feed sources from the mounts and syncs the permanent agents and the feeds before the engine claims anything.
  * @param workspace The loaded workspace.
  * @param environment The workspace's variables.
@@ -114,8 +129,12 @@ export async function prepare(
 ): Promise<Result<Prepared, Problems>> {
   const mounts = await context.load(workspace.root, environment);
   if (!mounts.ok) return mounts;
-  const host = mountHost(environment, database, mounts.value, context.logger);
-  const sources = sourcesOf(mounts.value, host, workspace.projects);
+  const host = withSecrets(
+    mounts.value,
+    mountHost(environment, database, mounts.value, context.logger),
+  );
+  if (!host.ok) return host;
+  const sources = sourcesOf(mounts.value, host.value, workspace.projects);
   if (!sources.ok) return sources;
   if (sources.value.refused.length > 0)
     context.logger.log('warn', 'team trackers take comments only', {

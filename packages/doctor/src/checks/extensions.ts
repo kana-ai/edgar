@@ -3,7 +3,7 @@ import {
   type LoadedExtension,
   type ResolveHostModule,
 } from '@edgar/configuration';
-import type { Environment, ExtensionMount } from '@edgar/core';
+import { guardedFetch, workspaceSecrets, type Environment, type ExtensionMount } from '@edgar/core';
 import { failures, pass, skip, type Check } from '../report/check';
 
 /** Loads a workspace's code configuration; replaced in tests. */
@@ -15,6 +15,23 @@ export interface ExtensionsCheck {
   readonly extensions: readonly LoadedExtension[];
   readonly mounts?: readonly ExtensionMount[];
   readonly forges?: readonly string[];
+}
+
+/**
+ * Names the secret store edgard gives every mount, as `workspaceSecrets` picks it; two providers fail, since edgard then refuses to start.
+ * @param mounts The mounted extensions.
+ * @param environment The workspace's variables.
+ * @returns One check, tagged with the provider's mount when there is one.
+ */
+export function checkSecrets(
+  mounts: readonly Pick<ExtensionMount, 'mountId' | 'secrets'>[],
+  environment: Environment,
+): readonly Check[] {
+  const picked = workspaceSecrets(mounts, { environment, fetch: guardedFetch([], fetch) });
+  if (!picked.ok) return failures('secrets', [picked.error]);
+  const { store, mount } = picked.value;
+  if (mount === undefined) return [pass('secrets', store.provider)];
+  return [{ ...pass('secrets', `${store.provider} from mount ${mount}`), mount }];
 }
 
 /**
@@ -45,5 +62,6 @@ export async function checkExtensions(
     mount.forge === undefined ? [] : [mount.mountId],
   );
   const { extensions, mounts } = loaded.value;
-  return { checks: [pass('extensions', detail)], extensions, mounts, forges };
+  const checks = [pass('extensions', detail), ...checkSecrets(mounts, environment)];
+  return { checks, extensions, mounts, forges };
 }
