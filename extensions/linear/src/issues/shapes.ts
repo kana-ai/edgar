@@ -30,7 +30,7 @@ export const issueFields = `
       state { type }
       priority
       creator { id email name }
-      assignee { id email }
+      assignee { id email name }
       labels(first: 50) { nodes { name } }`;
 
 /** A person as Linear names one: an id, an address and, when it gives one, a name. */
@@ -54,7 +54,7 @@ export const Issue = z.object({
   state: z.object({ type: z.string().max(50) }),
   priority: z.number().optional(),
   creator: Person.nullable(),
-  assignee: z.object({ id: z.string().min(1).max(100), email: z.string().max(320) }).nullable(),
+  assignee: Person.nullable(),
   labels: z.object({ nodes: z.array(z.object({ name: z.string().max(200) })).max(50) }),
 });
 

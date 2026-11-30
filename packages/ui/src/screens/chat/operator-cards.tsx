@@ -94,7 +94,7 @@ export const QuestionCard = ({ question, answered, canAct, onAnswer }: QuestionC
           )}
         </>
       ) : (
-        <output className="flex flex-col gap-3 rounded-[12px] p-4 shadow-card inset-ring-[0.5px] inset-ring-line">
+        <output className="flex flex-col gap-3 rounded-[12px] bg-wash p-4">
           <span className="flex items-center gap-2.5 text-body text-muted">
             <span className="inline-flex size-5 items-center justify-center rounded-full bg-ok-soft text-ok">
               <Icon icon={Tick02Icon} size={14} className="size-3" />
@@ -137,7 +137,7 @@ export const OutsideCard = ({ asked, text, decided, canAct, onDecide }: OutsideC
   );
 
   return (
-    <div className="flex flex-col gap-2 rounded-[10px] bg-panel py-2.5 ps-3 pe-2.5 shadow-card inset-ring-[0.5px] inset-ring-line">
+    <div className="flex flex-col gap-2 rounded-[10px] bg-wash py-2.5 ps-3 pe-2.5">
       <div className="flex items-center gap-2 text-meta text-muted">
         {decided === undefined ? (
           <StatusChip state="waiting" label="Needs an operator" />

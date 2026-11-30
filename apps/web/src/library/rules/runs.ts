@@ -73,6 +73,7 @@ export function queryOf(address: RunsAddress, now: Date): InputOf<'runsList'> | 
     ...tab,
     phase: tab.phase ?? address.stage,
     startedBy: address.startedBy,
+    ticketOwner: address.ticketOwner,
     project: address.project,
     repository: address.repository,
     since: since === undefined ? undefined : new Date(since).toISOString(),
@@ -88,10 +89,11 @@ export function queryOf(address: RunsAddress, now: Date): InputOf<'runsList'> | 
  * @returns The words of each set filter; an unset one is absent.
  */
 export function labelsOf(filters: RunsFilters): ActiveFilters {
-  const { project, startedBy, stage, repository, when } = filters;
+  const { project, startedBy, ticketOwner, stage, repository, when } = filters;
   return {
     ...(project === undefined ? {} : { project }),
     ...(startedBy === undefined ? {} : { startedBy: startedBy === 'me' ? 'Me' : startedBy }),
+    ...(ticketOwner === undefined ? {} : { ticketOwner }),
     ...(stage === undefined ? {} : { stage: stageLabels[stage] }),
     ...(repository === undefined ? {} : { repository }),
     ...(when === undefined ? {} : { when: windows[when].label }),
@@ -109,7 +111,7 @@ function repositoryOf(ticket: string): string | undefined {
 
 /**
  * Lists what each filter's picker offers; a value set in the address is always offered.
- * shortcut: repositories come from the forge tickets of the runs on this page; list a project's repositories once the API sends them.
+ * shortcut: repositories come from the forge tickets of the runs on this page, and ticket owners from the owners of those runs; list them all once the API sends them.
  * @param page The page edgard sent, or undefined when none was read.
  * @param members The emails of the members the person can see.
  * @param filters The filters from the address.
@@ -130,6 +132,7 @@ export function choicesOf(
       { value: 'me', label: 'Me' },
       ...plain(members, filters.startedBy === 'me' ? undefined : filters.startedBy),
     ],
+    ticketOwner: plain(page?.runs.map((run) => run.ticketOwner?.name) ?? [], filters.ticketOwner),
     stage: stageKeys.map((stage) => ({ value: stage, label: stageLabels[stage] })),
     repository: plain(page?.runs.map((run) => repositoryOf(run.ticket)) ?? [], filters.repository),
     when: windowKeys.map((window) => ({ value: window, label: windows[window].label })),
@@ -489,7 +492,7 @@ export function whenOf(instant: string, now: Date, zone: string): string {
  * @param item The row as edgard sends it.
  * @param now The moment the page is drawn.
  * @param zone The zone clocks are shown in.
- * @returns The table row; a queued run has no time or cost yet.
+ * @returns The table row, with who owns its card and the pull request it opened; a queued run has no time or cost yet.
  */
 export function rowOf(item: RunListItem, now: Date, zone: string): RunRow {
   const started = item.state !== 'pending';
@@ -506,6 +509,8 @@ export function rowOf(item: RunListItem, now: Date, zone: string): RunRow {
     startedBy: starterOf(item.who),
     tookSeconds: started ? item.elapsedSeconds : undefined,
     costCents: started ? item.costCents : undefined,
+    ticketOwner: item.ticketOwner,
+    pullUrl: item.pullUrl,
   };
 }
 

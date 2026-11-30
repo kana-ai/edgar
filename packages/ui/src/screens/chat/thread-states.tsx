@@ -41,7 +41,7 @@ export const FirstVisit = ({
     title={start.title}
     action={
       <div className="flex flex-col items-center">
-        <ul className="m-0 flex w-100 list-none flex-col rounded-[12px] p-1 shadow-card inset-ring-[0.5px] inset-ring-line">
+        <ul className="m-0 flex w-100 list-none flex-col rounded-[12px] bg-wash p-1">
           {examples.map((example, i) => (
             <li
               key={example}

@@ -109,11 +109,22 @@ function requestedOf(item: StoredItem) {
   return { requestedBy: { name, ...(email === undefined ? {} : { email }) } };
 }
 
+/**
+ * The person the item belongs to, as a run carries it: their name cleaned and bounded, and nobody when no name is left.
+ * @param item The item.
+ * @returns The run's owner, or nothing.
+ */
+function ownerOf(item: StoredItem) {
+  if (item.owner === undefined) return {};
+  const name = clipBytes(clean(item.owner.name), 200);
+  return name.trim() === '' ? {} : { owner: { name, role: item.owner.role } };
+}
+
 /** The card a feeder run carries in its input, so a workflow's input schema can be checked against every key the feed may store. */
 export type RunItem = ReturnType<typeof itemInput>;
 
 /**
- * The item as a run carries it, its text plain stored text, with its short key, whose request it is, comments and links when the feeder gave them, so a run of an item with none carries the shape it had before they existed.
+ * The item as a run carries it, its text plain stored text, with its short key, whose request it is, whom it belongs to, comments and links when the feeder gave them, so a run of an item with none carries the shape it had before they existed.
  * @param item The item, its text clipped.
  * @returns The run's copy of the item.
  */
@@ -130,6 +141,7 @@ export function itemInput(item: StoredItem) {
     state: item.state,
     ...seenOf(item),
     ...requestedOf(item),
+    ...ownerOf(item),
     ...(item.findings === undefined || item.findings.length === 0
       ? {}
       : { findings: [...item.findings] }),

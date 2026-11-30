@@ -373,6 +373,31 @@ export const Members: Story = {
     await userEvent.type(canvas.getByRole('textbox', { name: 'Search members' }), 'lena');
     await expect(canvas.queryByText('Sam Ortiz')).toBeNull();
     await expect(canvas.getByText('Lena Roy')).toBeVisible();
+    await userEvent.clear(canvas.getByRole('textbox', { name: 'Search members' }));
+    await expect(canvas.queryByRole('heading', { name: 'Roles' })).toBeNull();
+  },
+};
+
+export const MembersByRole: Story = {
+  name: 'Members filtered by role, and the invitations',
+  args: { page: 'members' },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(within(canvas.getByRole('table')).queryByText('noor@acme.dev')).toBeNull();
+    await userEvent.click(canvas.getByRole('tab', { name: /^Invitations/ }));
+    await expect(canvas.getByRole('textbox', { name: 'Search invitations' })).toBeVisible();
+    await expect(within(canvas.getByRole('table')).getByText('noor@acme.dev')).toBeVisible();
+    await expect(within(canvas.getByRole('table')).queryByText('Ada Park')).toBeNull();
+    await userEvent.click(canvas.getByRole('tab', { name: /^Members/ }));
+    await userEvent.click(canvas.getByRole('button', { name: /^Role/ }));
+    const panel = body(canvasElement);
+    await userEvent.click(await panel.findByRole('combobox', { name: 'Role' }));
+    await userEvent.click(await panel.findByRole('option', { name: 'Admin' }));
+    await userEvent.click(panel.getByRole('button', { name: 'Apply' }));
+    const table = within(canvas.getByRole('table'));
+    await waitFor(() => expect(table.queryByText('Sam Ortiz')).toBeNull());
+    await expect(table.getByText('Ada Park')).toBeVisible();
+    await expect(table.queryByText('Theo Grant')).toBeNull();
   },
 };
 
@@ -555,6 +580,10 @@ export const KeysAdmin: Story = {
   args: { page: 'keys', settings: loaded(SETTINGS_KEYS_ADMIN) },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
+    const nav = within(canvas.getByRole('navigation', { name: 'Settings' }));
+    await expect(nav.getByText('Your account')).toBeVisible();
+    await expect(nav.getByText(/^Workspace/)).toBeVisible();
+    await expect(nav.getByText('Admin', { exact: true })).toBeVisible();
     await expect(canvas.getByText('API key · sam@acme.dev')).toBeVisible();
     await expect(canvas.queryByRole('button', { name: 'Test: Anthropic API key' })).toBeNull();
     await expect(
@@ -578,6 +607,8 @@ export const KeysViewer: Story = {
     await expect(nav.getAllByRole('button').map((button) => button.textContent)).toEqual([
       'Model keys',
     ]);
+    await expect(nav.getByText('Your account')).toBeVisible();
+    await expect(nav.queryByText(/^Workspace/)).toBeNull();
     await expect(canvas.queryByText(/Only Admins can change settings/)).toBeNull();
     await expect(canvas.getByRole('button', { name: 'Add a model key' })).toBeVisible();
   },

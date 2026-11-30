@@ -40,7 +40,8 @@ const TYPE = [
 ] as const;
 
 const RADII = ['chip', 'control', 'card', 'tray', 'pill'] as const;
-const SHADOWS = ['card', 'pop', 'toast'] as const;
+/** Only popups and toasts float; nothing at rest has a shadow. */
+const SHADOWS = ['pop', 'toast'] as const;
 
 export const Colors: StoryObj = {
   render: () => (
@@ -52,7 +53,7 @@ export const Colors: StoryObj = {
             {names.map((name) => (
               <figure key={name} className="m-0 flex flex-col gap-1.5">
                 <span
-                  className="h-12 rounded-control shadow-card"
+                  className="h-12 rounded-control inset-ring-[0.5px] inset-ring-line"
                   style={{ background: `var(--color-${name})` }}
                 />
                 <figcaption className="font-mono text-meta text-muted">{name}</figcaption>
@@ -84,10 +85,7 @@ export const RadiusAndShadow: StoryObj = {
       <div className="flex flex-wrap gap-4">
         {RADII.map((name) => (
           <figure key={name} className="m-0 flex flex-col items-center gap-1.5">
-            <span
-              className="size-16 bg-panel shadow-card"
-              style={{ borderRadius: `var(--radius-${name})` }}
-            />
+            <span className="size-16 bg-wash" style={{ borderRadius: `var(--radius-${name})` }} />
             <figcaption className="font-mono text-meta text-muted">{name}</figcaption>
           </figure>
         ))}

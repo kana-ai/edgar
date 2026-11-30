@@ -13,6 +13,6 @@ export const Switch = ({ className, ...props }: SwitchProps) => (
     )}
     {...props}
   >
-    <BaseSwitch.Thumb className="size-4 rounded-pill bg-panel shadow-card transition-transform duration-140 ease-arrive motion-reduce:transition-none data-[checked]:translate-x-4" />
+    <BaseSwitch.Thumb className="size-4 rounded-pill bg-panel transition-transform duration-140 ease-arrive motion-reduce:transition-none data-[checked]:translate-x-4" />
   </BaseSwitch.Root>
 );

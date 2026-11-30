@@ -32,6 +32,13 @@ const StoredBehalf = z.object({
   item: z.object({ requestedBy: z.object({ name: z.string().trim().min(1) }) }),
 });
 
+/** The part of a run's input that names the person its card belongs to. */
+const StoredOwner = z.object({
+  item: z.object({
+    owner: z.object({ name: z.string().trim().min(1), role: z.enum(['assignee', 'creator']) }),
+  }),
+});
+
 /**
  * Builds one run list row; the ticket links to the page the feeder stored for it, when that is an https address, and is named by the card's short key when the run kept one. A run that kept neither, such as a retry or a revision, takes them from its card. Stages show one-based. `version` is the run's `event_count`, which every guarded write raises, so actions compare it. The total counts the stages that have steps, since steps are written as the run reaches them. A person wait needs a question; no table holds approvals yet, so none is ever needed.
  * @param facts The run and what it needs of its project, requester and steps.
@@ -90,7 +97,7 @@ export function outcomeOf(facts: RunFacts): RunOutcome | undefined {
 }
 
 /**
- * Builds what a row says about how a run ended or waits: its outcome, the step a failed or declined run stopped at, when a wait on a person began, whose request the card is and the pull request the run opened.
+ * Builds what a row says about how a run ended or waits: its outcome, the step a failed or declined run stopped at, when a wait on a person began, whose request the card is, whom the card belongs to and the pull request the run opened.
  * @param facts The run and what is known of its pull request and ticket.
  * @param current The step the run is at.
  * @returns The fields, each only when it is known.
@@ -99,6 +106,7 @@ function endingOf(facts: RunFacts, current: StepBrief | undefined) {
   const { run } = facts;
   const outcome = outcomeOf(facts);
   const behalf = StoredBehalf.safeParse(run.input);
+  const owner = StoredOwner.safeParse(run.input);
   const stopped = run.status === 'failed' || outcome === 'declined';
   const onPerson =
     run.status === 'waiting' &&
@@ -110,6 +118,11 @@ function endingOf(facts: RunFacts, current: StepBrief | undefined) {
     ...(stopped && current !== undefined ? { stoppedAt: current.name.slice(0, 120) } : {}),
     ...(since === undefined || since === null ? {} : { waitingSince: since.toISOString() }),
     ...(behalf.success ? { onBehalf: behalf.data.item.requestedBy.name.slice(0, 200) } : {}),
+    ...(owner.success
+      ? {
+          ticketOwner: { ...owner.data.item.owner, name: owner.data.item.owner.name.slice(0, 200) },
+        }
+      : {}),
     ...(facts.pullUrl === undefined ? {} : { pullUrl: facts.pullUrl }),
   };
 }
