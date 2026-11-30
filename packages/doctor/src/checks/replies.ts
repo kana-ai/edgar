@@ -1,6 +1,7 @@
 import type { LoadedExtension } from '@edgar/configuration';
-import type { Environment } from '@edgar/core';
-import { pass, type Check } from '../report/check';
+import { problem, type Environment } from '@edgar/core';
+import { errors } from '../error';
+import { pass, warning, type Check } from '../report/check';
 
 /**
  * Says whether a worker hears replies in Slack: on when a Slack mount has its app token, a warning when it has none. Socket Mode splits events across every connection of one Slack app, so the token must be this install's own app.
@@ -16,11 +17,7 @@ export function checkReplies(
   if (slack === undefined) return [];
   const line: Check =
     (environment['SLACK_APP_TOKEN'] ?? '') === ''
-      ? {
-          name: 'slack replies',
-          status: 'warn',
-          detail: "off until SLACK_APP_TOKEN for v2's own Slack app is set",
-        }
+      ? warning('slack replies', problem(errors, 'error_slack_replies_off'))
       : pass('slack replies', 'on: a worker listens for answers in Slack');
   return [{ ...line, mount: slack.mountId }];
 }

@@ -12,7 +12,7 @@ There are two kinds of commands:
 | Code | Meaning                                                                                                   |
 | ---- | --------------------------------------------------------------------------------------------------------- |
 | 0    | It worked.                                                                                                |
-| 1    | It failed, or the API refused the request. The problem and its fix are on stderr.                         |
+| 1    | It failed, or the API refused the request. The problem, its fix and its code are on stderr.               |
 | 2    | The command line is wrong. The usage is on stderr. For `edgar guard`, 2 also means "block the tool call". |
 | 130  | You stopped an API command with Ctrl-C.                                                                   |
 
@@ -38,7 +38,7 @@ Creates a workspace in `<folder>`.
 edgar doctor [folder]
 ```
 
-Checks a workspace (the current folder by default) and prints one line per check: `pass`, `WARN`, `FAIL` or `skip`. Each warning and failure has a fix. It checks:
+Checks a workspace (the current folder by default) and prints one line per check: `pass`, `WARN`, `FAIL` or `skip`. Each warning and failure has a fix and a code, which the [error reference](errors.md) lists. It checks:
 
 - the workspace files and each project, and warns about a project with no `[[checks]]`;
 - that the folder `[checks] scripts` names is a real folder of the workspace, when it is set;
