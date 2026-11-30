@@ -498,6 +498,7 @@ export function rowOf(item: RunListItem, now: Date, zone: string): RunRow {
   const started = item.state !== 'pending';
   return {
     id: item.runId,
+    version: item.version,
     started: whenOf(item.createdAt, now, zone),
     ticket: ticketOf(item),
     title: item.title,
@@ -511,6 +512,7 @@ export function rowOf(item: RunListItem, now: Date, zone: string): RunRow {
     costCents: started ? item.costCents : undefined,
     ticketOwner: item.ticketOwner,
     pullUrl: item.pullUrl,
+    needs: item.needs ?? undefined,
   };
 }
 
