@@ -382,14 +382,14 @@ const outcomeLooks = {
 } as const satisfies Record<RunOutcome, { state: ShownState; label: string }>;
 
 /** How a run's chip shows it: a state, and the words that replace the state's own. */
-type RunStatus = { readonly state: ShownState; readonly label?: string | undefined };
+export type RunStatus = { readonly state: ShownState; readonly label?: string | undefined };
 
 /**
  * Reads how a run's chip shows it: what the run came to, when the server knows more than its state, else its state.
  * @param run The run's state and outcome.
  * @returns "Merged", "Ready for review", "Declined" and the like, or the state alone.
  */
-function statusOf(run: {
+export function statusOf(run: {
   readonly state: RunState;
   readonly outcome?: RunOutcome | undefined;
 }): RunStatus {

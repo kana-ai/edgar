@@ -125,13 +125,13 @@ export const ThisMonthDark: Story = {
   globals: { colorScheme: 'dark' },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(canvas.getByRole('tab', { name: 'By stage' }));
+    await userEvent.click(canvas.getByRole('tab', { name: /^By stage/ }));
     await expect(args.onTabChange).toHaveBeenCalledWith('stage');
     await expect(canvas.getByText('1–7 of 7 stages')).toBeVisible();
-    await expect(canvas.getByText('$1.8K in all, the same ledger as By run')).toBeVisible();
-    await userEvent.click(canvas.getByRole('tab', { name: 'By day' }));
+    await expect(canvas.getByText('$1.8K in all, the same ledger as Runs')).toBeVisible();
+    await userEvent.click(canvas.getByRole('tab', { name: /^Days\s*27$/ }));
     await expect(canvas.getByText('1–20 of 27 days')).toBeVisible();
-    await userEvent.click(canvas.getByRole('tab', { name: 'By run' }));
+    await userEvent.click(canvas.getByRole('tab', { name: /^Runs\s*214$/ }));
     await userEvent.click(canvas.getByRole('button', { name: 'Page 2' }));
     await expect(args.onRunsPage).toHaveBeenCalledWith(2, 20);
     await userEvent.click(canvas.getByRole('button', { name: 'Rebuild the search index job' }));
@@ -147,7 +147,7 @@ export const NearLimit: Story = {
     const canvas = within(canvasElement);
     await expect(canvas.getByText('Today is close to its limit.')).toBeVisible();
     await expect(canvas.getByText('92% · $4.10 of it estimated')).toBeVisible();
-    await expect(canvas.getByText('Top 8 of 221 runs')).toBeVisible();
+    await expect(canvas.getByRole('tab', { name: /^Runs\s*221$/ })).toBeVisible();
   },
 };
 
@@ -180,9 +180,7 @@ export const OverRun: Story = {
     await expect(args.onStopRun).toHaveBeenCalledWith('API-35');
     await userEvent.click(panel.getByRole('button', { name: 'Add $6, carry on' }));
     await expect(args.onAddToRun).toHaveBeenCalledWith('API-35');
-    await waitFor(() =>
-      expect(canvas.queryByRole('columnheader', { name: 'Started by' })).toBeNull(),
-    );
+    await waitFor(() => expect(canvas.queryByRole('columnheader', { name: 'Project' })).toBeNull());
     await userEvent.click(canvasElement.ownerDocument.body);
   },
 };
@@ -250,9 +248,8 @@ export const ByModel: Story = {
   globals: { colorScheme: 'dark' },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(canvas.getByRole('tab', { name: 'By model' }));
+    await userEvent.click(canvas.getByRole('tab', { name: /^Models\s*4$/ }));
     await expect(args.onTabChange).toHaveBeenCalledWith('model');
-    await expect(canvas.getByText('4 models')).toBeVisible();
     await expect(canvas.getByRole('cell', { name: 'GPT-5 Codex' })).toBeVisible();
   },
 };
@@ -335,9 +332,7 @@ export const NarrowWindow: Story = {
   ],
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await waitFor(() =>
-      expect(canvas.queryByRole('columnheader', { name: 'Started by' })).toBeNull(),
-    );
+    await waitFor(() => expect(canvas.queryByRole('columnheader', { name: 'Project' })).toBeNull());
     await expect(canvas.getByRole('columnheader', { name: 'Cost' })).toBeVisible();
   },
 };
