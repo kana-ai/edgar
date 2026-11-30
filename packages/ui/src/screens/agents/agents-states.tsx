@@ -36,7 +36,7 @@ export const AgentsFailed = ({ onRetry }: { onRetry: () => void }) => (
     className="pt-27.5"
     figure={<Figure name="plug" label="A plug pulled from its socket" />}
     title="Agents didn’t load"
-    action={<Button onClick={onRetry}>Try again</Button>}
+    action={<Button onClick={onRetry}>Retry</Button>}
   >
     The server didn’t answer. Runs keep going with the agents they have.
   </StatePage>

@@ -277,7 +277,7 @@ export const LoadFailed: Story = {
   globals: { colorScheme: 'dark' },
   args: { runs: { state: 'loaded', result: { ok: false, error: 'unavailable' } } },
   play: async ({ args, canvasElement }) => {
-    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Try again' }));
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Retry' }));
     await expect(args.onRetry).toHaveBeenCalledOnce();
   },
 };
