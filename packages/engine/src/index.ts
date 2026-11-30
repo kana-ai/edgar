@@ -22,15 +22,9 @@ export {
   type RetentionDays,
   type RetentionOptions,
 } from './scheduler/retention';
-export {
-  BudgetAnswer,
-  budgetSignal,
-  outcomeUnknownText,
-  type AgentPort,
-  type AgentRequest,
-  type Answered,
-  type OpenedSession,
-} from './steps/agent';
+export { BudgetAnswer, budgetSignal } from './steps/budget';
+export type { AgentPort, AgentRequest, Answered, OpenedSession } from './steps/port';
+export { outcomeUnknownText } from './steps/resume';
 export { decide, type Decision, type DecideContext, type StepSnapshot } from './machine/decide';
 export { recover, type Recovery, type RecoveryInput } from './machine/recover';
 export {

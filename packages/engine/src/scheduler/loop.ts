@@ -19,7 +19,7 @@ import { outboxLane, type OutboxMessage, type OutboxSent } from '../delivery/out
 import { outwardRedactor } from '../delivery/owe';
 import { owedLane, type OwedTarget } from '../delivery/owed';
 import type { SpendCaps } from '../budget/caps';
-import type { AgentPort } from '../steps/agent';
+import type { AgentPort } from '../steps/port';
 import type { Workflow } from '../steps/define';
 import { claimRuns, type StageCap } from '../store/claim';
 import { adoptRuns } from './adopt';
