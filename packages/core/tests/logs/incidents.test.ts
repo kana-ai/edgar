@@ -347,7 +347,7 @@ describe('incidentFeeder', () => {
       source: 'google-cloud-logging',
       service: 'gce_instance',
     };
-    const { feeder } = feederOf([page([entry])], {
+    const { feeder } = feederOf([page([entry], { complete: false }), page([])], {
       source: 'google-cloud-logging',
       name: 'Cloud Logging',
       link,
@@ -365,7 +365,7 @@ describe('incidentFeeder', () => {
     const quiet = await feeder.poll(read.value.next, signal);
     if (!quiet.ok) throw new Error(quiet.error.code);
     const titles = [...read.value.items, ...quiet.value.items].map((each) => each.title);
-    expect(titles).toContain(untrusted('Cloud Logging · incident resolved'));
+    expect(titles).toContain(untrusted('Cloud Logging · nightly_sync: resolved'));
     for (const title of titles) expect(title).not.toMatch(/<|[0-9a-f]{8}|\d{6}/);
   });
 
