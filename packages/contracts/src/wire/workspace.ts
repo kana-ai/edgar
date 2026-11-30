@@ -155,7 +155,13 @@ export const UsageQuery = z
     message: 'the window is 92 days at most',
   });
 
-/** A page of spend and tokens per group, in whole cents, with how many runs spent in it and on which runtimes and steps; `count` and `totalCents` cover the whole window, and `nextCursor` is null on the last page. */
+/** One money cap of the workspace over the current UTC day or month, in whole cents: the cap, null when none is set, and what every project spent in the window so far. */
+const SpendWindow = z.strictObject({
+  capCents: z.number().int().min(0).nullable(),
+  spentCents: z.number().int().min(0),
+});
+
+/** A page of spend and tokens per group, in whole cents, with how many runs spent in it and on which runtimes and steps; `count` and `totalCents` cover the whole window, and `nextCursor` is null on the last page. `limits` holds the workspace's daily and monthly money caps and whether runs that never started wait for them; it is absent when the reader does not see every project. */
 export const Usage = z.strictObject({
   rows: z
     .array(
@@ -174,6 +180,9 @@ export const Usage = z.strictObject({
   count: z.number().int().min(0),
   totalCents: z.number().int().min(0),
   nextCursor: z.string().max(400).nullable(),
+  limits: z
+    .strictObject({ daily: SpendWindow, monthly: SpendWindow, held: z.boolean() })
+    .optional(),
 });
 
 /** One pause of new work: who paused it, when and why, and who resumed it when, if anyone has. */
