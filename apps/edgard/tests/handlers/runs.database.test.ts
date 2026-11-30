@@ -198,6 +198,30 @@ describe('runsList', () => {
     ]).toEqual([[byAda], [], [byAda], [linear, otherRepository]]);
   });
 
+  test('searches part of the ticket, the card key or the title in any case, and matches % as itself', async () => {
+    const searched = await seedProject(database, 'searched');
+    const issue = await seedRun(database, searched, { created_at: at(50), ticket: 'acme/web#412' });
+    const card = await seedRun(database, searched, {
+      created_at: at(51),
+      ticket: '00000000-0000-4000-8000-000000000999',
+      input: { item: { key: 'ENG-77' } },
+    });
+    const titled = await seedRun(database, searched, {
+      created_at: at(52),
+      title: 'Cut 100% of the retries',
+    });
+    const query = async (search: string) =>
+      (await idsOf({ project: 'searched', search }, admin)).ids;
+    expect([
+      await query('web#41'),
+      await query('eng-7'),
+      await query('RETRIES'),
+      await query('100%'),
+      await query('0%'),
+      await query('_'),
+    ]).toEqual([[issue], [card], [titled], [titled], [titled], []]);
+  });
+
   test('never lists a run a Chat message started, nor counts it, yet reads it by id', async () => {
     const chats = await seedProject(database, 'chat');
     const about = { ticket: 'acme/web#20' };
@@ -221,6 +245,21 @@ describe('runsList', () => {
       },
       { ok: true, value: { runId: chat, ticket: about.ticket } },
     ]);
+  });
+
+  test('lists only the runs named by id, a Chat run among them', async () => {
+    const named = await seedProject(database, 'named');
+    const first = await seedRun(database, named, { created_at: at(45) });
+    await seedRun(database, named, { created_at: at(46) });
+    const chat = await seedRun(database, named, {
+      created_at: at(47),
+      trigger_key: 'answer:ui:m-2',
+    });
+    const page = await list(routes.runsList.input.parse({ ids: `${first},${chat}` }), admin);
+    expect(page).toMatchObject({
+      ok: true,
+      value: { runs: [{ runId: chat }, { runId: first }], total: 2 },
+    });
   });
 
   test('counts every run the query matches and what each tab matches without its state or group', async () => {

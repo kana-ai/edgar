@@ -583,7 +583,7 @@ export function phaseOf(
 }
 
 /**
- * Builds the conditions every count of a run list shares: visible projects asked for, starter, ticket, repository and creation time, never a run a Chat message started.
+ * Builds the conditions every count of a run list shares: visible projects asked for, the runs named, starter, ticket, repository and creation time. A run a Chat message started is listed only when it is named.
  * @param where The where-builder.
  * @param filter What the list filters by.
  * @returns The conditions, all of which a run must meet.
@@ -591,11 +591,17 @@ export function phaseOf(
 function sharedConditionsOf(where: RunsWhere, filter: ListFilter): Expression<SqlBool>[] {
   const { input, member } = filter;
   const email = input.startedBy === 'me' ? undefined : input.startedBy?.toLowerCase();
+  const ids = input.ids?.split(',');
   return [
     where('project_id', 'in', filter.projects),
-    where.not(
-      where.fn<SqlBool>('starts_with', [where.ref('trigger_key'), where.val(chatTriggerPrefix)]),
-    ),
+    ids === undefined
+      ? where.not(
+          where.fn<SqlBool>('starts_with', [
+            where.ref('trigger_key'),
+            where.val(chatTriggerPrefix),
+          ]),
+        )
+      : where('id', 'in', ids),
     ...(member === undefined ? [] : [where('requested_by', '=', member)]),
     ...(email === undefined
       ? []
@@ -607,6 +613,7 @@ function sharedConditionsOf(where: RunsWhere, filter: ListFilter): Expression<Sq
           ),
         ]),
     ...(input.ticket === undefined ? [] : [where('ticket', '=', input.ticket)]),
+    ...(input.search === undefined ? [] : [searchOf(where, input.search)]),
     ...(input.repository === undefined
       ? []
       : [
@@ -620,6 +627,21 @@ function sharedConditionsOf(where: RunsWhere, filter: ListFilter): Expression<Sq
       ? []
       : [where('finished_at', '>=', new Date(input.finishedSince))]),
   ];
+}
+
+/**
+ * Builds the condition of a search: the ticket, the card's short key or the title holds the text, in any case; `%`, `_` and `\` in the text match themselves.
+ * @param where The where-builder.
+ * @param text The text searched for.
+ * @returns The condition.
+ */
+function searchOf(where: RunsWhere, text: string): Expression<SqlBool> {
+  const pattern = `%${text.replaceAll(/[\\%_]/g, (char) => `\\${char}`)}%`;
+  return where.or([
+    where('ticket', 'ilike', pattern),
+    where('title', 'ilike', pattern),
+    where(sql<string>`input #>> '{item,key}'`, 'ilike', pattern),
+  ]);
 }
 
 /**

@@ -65,7 +65,7 @@ function usePanel() {
 
 /**
  * Usage wired to the router: the tab, the open panel and the export live here, a run opens its Run page.
- * shortcut: the window is this month across every project, since the usage route takes no project; add a project filter when it does. edgar.toml sets no spending limit (its [limits] cap attempts, rounds, CI and pull requests, not money), so the screen has no limit to raise; a run waiting under the pull request limit shows on its Run page, not here.
+ * shortcut: the window is this month across every project, since the usage route takes no project; add a project filter when it does. edgar.toml sets no spending limit (its [limits] cap attempts, rounds, CI and pull requests, not money), so the screen has no limit to raise and offers no Add to run; a run waiting under the pull request limit shows on its Run page, not here. Stop run is not offered here either, since the usage route carries no run version for the cancel route; Stop stays on the Run page.
  * @param props Usage's data.
  * @returns The Usage screen.
  */
@@ -110,8 +110,6 @@ export function UsageView(props: UsageViewProps) {
       onRunsPage={(page, size) => {
         router.push(usageHref({ page, size: sizeOf(String(size)) }));
       }}
-      onStopRun={() => undefined}
-      onAddToRun={() => undefined}
       onRaiseLimit={() => {
         router.push('/settings');
       }}

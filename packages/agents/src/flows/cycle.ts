@@ -149,32 +149,34 @@ async function based(
     (entry) => failing.has(entry.name) && entry.verdict !== 'passed',
   )) {
     const rerun = await forge.rerun(state.project.repository, check.id, signal);
+    if (!rerun.ok && rerun.error.kind === 'denied')
+      return ok({ ...state.ci, baseRerun: true, base: [] });
     if (!rerun.ok) return rerun;
   }
   return ok({ ...state.ci, baseRerun: true });
 }
 
 /**
- * Re-runs head checks and counts each rerun by name.
+ * Re-runs head checks and counts each rerun by name; a check the forge refuses to rerun spends all its reruns, so its failure counts as real and goes to the fixer by name.
  * @param forge The forge.
  * @param state The drafted state.
- * @param ids The checks to rerun.
- * @param head The head's checks, to name them.
+ * @param checks The checks to rerun, by id, and the head's checks, to name them.
+ * @param maxReruns How many reruns one check gets.
  * @param signal Stops the calls.
  * @returns The reruns spent, or the failure.
  */
 async function rerun(
   forge: Forge,
   state: DraftedState,
-  ids: readonly string[],
-  head: readonly CheckRun[],
+  checks: { readonly ids: readonly string[]; readonly head: readonly CheckRun[] },
+  maxReruns: number,
   signal: AbortSignal,
 ): Promise<Result<Record<string, number>, CallFailure>> {
   const reruns = { ...state.ci.reruns };
-  for (const check of head.filter((entry) => ids.includes(entry.id))) {
+  for (const check of checks.head.filter((entry) => checks.ids.includes(entry.id))) {
     const done = await forge.rerun(state.project.repository, check.id, signal);
-    if (!done.ok) return done;
-    reruns[check.name] = (reruns[check.name] ?? 0) + 1;
+    if (!done.ok && done.error.kind !== 'denied') return done;
+    reruns[check.name] = done.ok ? (reruns[check.name] ?? 0) + 1 : maxReruns;
   }
   return ok(reruns);
 }
@@ -233,7 +235,13 @@ export async function cycled(
     case 'wait':
       return pending(ports, state);
     case 'rerun': {
-      const spent = await rerun(forge.value, state, action.checks, head.value, signal);
+      const spent = await rerun(
+        forge.value,
+        state,
+        { ids: action.checks, head: head.value },
+        ports.limits.maxRepairs,
+        signal,
+      );
       return spent.ok ? ok({ ...state, ci: { ...ci.value, reruns: spent.value } }) : spent;
     }
     case 'ready':

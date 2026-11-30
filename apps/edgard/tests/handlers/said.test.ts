@@ -297,6 +297,14 @@ describe('noteOf', () => {
     expect(noteOf(local('ready', none, none))).toEqual({ text: 'No CI', tone: 'muted' });
   });
 
+  test('a stage gate that jumped past its stage says the project turned it off, and one that started it says nothing', () => {
+    const skipped = { ...local('stage-bounce', null), jump_to: 'round' };
+    const started = { ...local('stage-bounce', null), jump_to: 'bounce' };
+    const triage = { ...local('stage-triage', null), jump_to: null };
+    expect(noteOf(skipped)).toEqual({ text: 'Skipped: turned off', tone: 'muted' });
+    expect([noteOf(started), noteOf(triage)]).toEqual([undefined, undefined]);
+  });
+
   test('a step with nothing to correct has no note', () => {
     expect(noteOf(agent('plan', { decline: 'No.' }))).toBeUndefined();
     expect(noteOf(local('base', null))).toBeUndefined();

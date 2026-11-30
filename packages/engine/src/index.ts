@@ -87,8 +87,10 @@ export {
   deliverNotice,
   enqueueHealth,
   enqueueNotice,
+  enqueueQuestion,
   extraNotifierSubscriber,
   notifierSubscriber,
+  type AskedNotice,
   type QueuedNotice,
 } from './delivery/notify';
 export {
@@ -112,7 +114,7 @@ export {
   type OwedWrite,
   type ResentWrite,
 } from './delivery/owed';
-export { adoptable, type RecordedRun, type RecordedStep } from './scheduler/adopt';
+export { adoptable, adoptRuns, type RecordedRun, type RecordedStep } from './scheduler/adopt';
 export { reap, type ReapOptions } from './scheduler/reaper';
 export {
   notifyWake,

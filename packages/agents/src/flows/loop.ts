@@ -34,6 +34,7 @@ import type { AskedQuestion, CardPorts, QuestionOption } from './ports';
 import { forgeOf, touchedProtected } from './push';
 import { nextRound, parkQuestion, parkRecommendation, reviewLimits } from './review';
 import {
+  ApproveOption,
   AskOption,
   Asking,
   Drafted,
@@ -64,8 +65,12 @@ const answerLabels = {
   one_more_round: 'One more round',
   ship: 'Ship as it is',
   work: 'Work on it',
+  go: 'Go on',
   stop: 'Stop',
-} satisfies Record<z.infer<typeof ParkOption> | z.infer<typeof AskOption>, string>;
+} satisfies Record<
+  z.infer<typeof ParkOption> | z.infer<typeof AskOption> | z.infer<typeof ApproveOption>,
+  string
+>;
 
 /** What the fixer answers: what it changed, or why it will not fix a finding. */
 const FixAnswer = z.union([
@@ -85,7 +90,7 @@ const VetReply = z.discriminatedUnion('verdict', [
 
 /** The question a person wait shows: the wait, its text, its answers, and the answer Edgar recommends, which the text also says. */
 interface Question {
-  readonly waitStep: 'blocked' | 'park' | 'hold' | 'ci-park' | 'catch-up-park';
+  readonly waitStep: z.infer<typeof Slotted>['asked'][number];
   readonly prompt: string;
   readonly options: readonly QuestionOption[];
   readonly recommendation?: keyof typeof answerLabels;
@@ -109,7 +114,9 @@ function advised(
  * @param answers The enum values of the wait's answer.
  * @returns The options a person picks from.
  */
-function optionsOf(answers: readonly (keyof typeof answerLabels)[]): readonly QuestionOption[] {
+export function optionsOf(
+  answers: readonly (keyof typeof answerLabels)[],
+): readonly QuestionOption[] {
   return answers.map((answer) => ({ optionId: answer, label: answerLabels[answer] }));
 }
 
@@ -150,7 +157,7 @@ export async function raise(
  * @param text The instruction, if the person gave one.
  * @returns The state with the instruction added.
  */
-function heard<S extends z.infer<typeof Slotted>>(state: S, text: string | undefined): S {
+export function heard<S extends z.infer<typeof Slotted>>(state: S, text: string | undefined): S {
   return text === undefined ? state : { ...state, instructions: [...state.instructions, text] };
 }
 
@@ -162,7 +169,7 @@ function heard<S extends z.infer<typeof Slotted>>(state: S, text: string | undef
  * @param question The wait it is for, its text and its options.
  * @returns The state with the question counted.
  */
-async function ask<S extends z.infer<typeof Slotted>>(
+export async function ask<S extends z.infer<typeof Slotted>>(
   ports: CardPorts,
   context: LocalContext,
   state: S,
@@ -176,7 +183,7 @@ async function ask<S extends z.infer<typeof Slotted>>(
 }
 
 /**
- * Decides after verify: a check whose program is missing tells the card and ends the run, since no code change can fix it; a verified change goes to review, unless no check ran at all, neither the project's nor a CI's, which parks on a person before any branch, as the CI stage would refuse it after; a refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows; both park on a person.
+ * Decides after verify: a check whose program is missing tells the card and ends the run, since no code change can fix it; a verified change goes to review's stage settings, unless no check ran at all, neither the project's nor a CI's, which parks on a person before any branch, as the CI stage would refuse it after; a refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows; both park on a person.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The verified or refused state.
@@ -190,7 +197,7 @@ export async function checked(
   Result<
     | z.infer<typeof Slotted>
     | Jump<
-        'review' | 'implement' | 'ended',
+        'stage-review' | 'implement' | 'ended',
         z.infer<typeof Reviewable> | z.infer<typeof Slotted> | z.infer<typeof Halt>
       >,
     CallFailure
@@ -198,7 +205,7 @@ export async function checked(
 > {
   if (!('refusal' in state)) {
     if (state.verify.verdict === 'passed' || state.project.ci !== 'none')
-      return ok(new Jump('review', state));
+      return ok(new Jump('stage-review', state));
     const { proof: _proof, test: _test, verify: _verify, diff: _diff, ...slotted } = state;
     const options = optionsOf(RetryOption.options);
     const advice = advised(uncheckedQuestion, 'stop');
@@ -250,7 +257,7 @@ function stalled(
 }
 
 /**
- * Decides after a review round with nextRound: blocking findings go on to the fixer, clean jumps to the verifier, and a stuck loop owes its question and parks on a person.
+ * Decides after a review round with nextRound: blocking findings go on to the fixer, clean jumps to the verifier's stage settings, and a stuck loop owes its question and parks on a person.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The reviewed state.
@@ -261,12 +268,15 @@ export async function decided(
   context: LocalContext,
   state: z.infer<typeof Reviewed>,
 ): Promise<
-  Result<z.infer<typeof Reviewed> | Jump<'vet' | 'park', z.infer<typeof Reviewed>>, CallFailure>
+  Result<
+    z.infer<typeof Reviewed> | Jump<'stage-vet' | 'park', z.infer<typeof Reviewed>>,
+    CallFailure
+  >
 > {
   const limits = { ...reviewLimits, passes: ports.limits.reviewPasses };
   const next = nextRound(state.rounds, limits, state.plan.paths);
   if (next.continue) return ok(state);
-  if (next.stop.kind === 'clean') return ok(new Jump('vet', state));
+  if (next.stop.kind === 'clean') return ok(new Jump('stage-vet', state));
   const question = parkQuestion(next.stop, state.rounds.at(-1)?.upheld ?? []).question;
   const advice = advised(question, parkRecommendation(next.stop, state.rounds));
   const options = optionsOf(ParkOption.options);
@@ -405,11 +415,26 @@ export async function vetted(
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: vetting, state } = read.value;
-  const next = { ...state, vetting };
+  return ok(await cleared(ports, context, { ...state, vetting }));
+}
+
+/**
+ * Decides what a vetted change needs before the branch: it goes on to the evidence when the verifier ships it, it touches no protected path and the project asks no approval; otherwise it owes one plain question with the answer Edgar recommends and parks on a person.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the question joins.
+ * @param next The vetted state.
+ * @returns The jump to the evidence, or the state for the hold wait.
+ */
+export async function cleared(
+  ports: CardPorts,
+  context: LocalContext,
+  next: z.infer<typeof Vetted> & { readonly vetting: z.infer<typeof VetReply> },
+): Promise<z.infer<typeof Vetted> | Jump<'evidence', z.infer<typeof Vetted>>> {
+  const { vetting } = next;
   const touched = touchedProtected(next);
   const approval = next.project.approvals.length > 0;
   if (vetting.verdict === 'ship' && touched.length === 0 && !approval)
-    return ok(new Jump('evidence', next));
+    return new Jump('evidence', next);
   const reason =
     touched.length === 0
       ? vetting.riskReason
@@ -419,7 +444,7 @@ export async function vetted(
       ? advised(holdQuestion(reason, vetting.question), vetting.recommendation)
       : advised(touched.length === 0 ? approvalQuestion : holdQuestion(reason), 'ship');
   const options = optionsOf(HoldOption.options);
-  return ok(await ask(ports, context, next, { waitStep: 'hold', options, ...advice }));
+  return ask(ports, context, next, { waitStep: 'hold', options, ...advice });
 }
 
 /**
@@ -505,7 +530,7 @@ export async function confirmed(
  * @param project The run's project.
  * @returns The step.
  */
-function afterTriage(project: ProjectFacts): 'analyze' | 'plan' {
+export function afterTriage(project: ProjectFacts): 'analyze' | 'plan' {
   return project.analyze ? 'analyze' : 'plan';
 }
 

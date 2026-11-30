@@ -1,4 +1,4 @@
-import { callKey, ok } from '@edgar/core';
+import { callKey, ok, type NoticePull } from '@edgar/core';
 import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { cardRevise, reviseAgents } from '../../src/flows/revise';
@@ -43,6 +43,14 @@ const doneReply = JSON.stringify({
   noticed: [{ what: 'An unused import', where: 'src/form.ts' }],
   question: null,
 });
+
+/** The revised pull request as a notice names it. */
+const pull: NoticePull = {
+  repository: 'octo/example',
+  number: 7,
+  url: 'https://example.com/octo/example/pull/7',
+  title: 'Submit the form once per click',
+};
 
 /**
  * Builds a world whose card.to-pr run opened its pull request, ready for a comment on it.
@@ -115,6 +123,34 @@ describe('cardRevise', () => {
         '- An unused import (src/form.ts).',
       ].join('\n'),
     });
+  });
+
+  test('announces the review done once the change is pushed, and not when nothing was pushed', async () => {
+    const state = await revisable();
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(state.notified.filter((each) => each.notice.kind === 'review_done')).toMatchObject([
+      {
+        key: 'review_done:c-1',
+        notice: {
+          kind: 'review_done',
+          summary: 'Applied the changes asked for in review.',
+          pulls: [pull],
+        },
+      },
+    ]);
+    const announced = state.notified.find((each) => each.notice.kind === 'review_done')?.notice;
+    expect(announced?.kind === 'review_done' ? announced.pulls : undefined).toEqual([pull]);
+    const unchanged = await revisable();
+    unchanged.replies.revise = JSON.stringify({
+      done: [],
+      answered: [{ comment: 'c-1', answer: 'It already is.' }],
+      refused: [],
+      noticed: [],
+      question: null,
+    });
+    await drive(flow(unchanged), unchanged, comment);
+    expect(unchanged.notified.map((each) => each.notice.kind)).not.toContain('review_done');
   });
 
   test('pushes once on replay: the lookup finds the push a lost answer left and commits nothing more', async () => {
@@ -251,9 +287,8 @@ describe('cardRevise', () => {
       `octo/example#12 comment:question:${run}:question:1`,
     ]);
     expect(state.notified.map((entry) => entry.key)).toEqual(['question:question']);
-    expect(state.notified[0]?.notice).toMatchObject({
-      context: { pulls: [{ repository: 'octo/example', number: 7 }] },
-    });
+    const asked = state.notified[0]?.notice;
+    expect(asked?.kind === 'question' ? asked.context?.pulls : undefined).toEqual([pull]);
     const again = await revisable();
     again.replies.revise = state.replies.revise;
     again.effects.revise = [

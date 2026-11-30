@@ -115,12 +115,14 @@ export async function checks(
   return err(notSent(incomplete, { operation, target: repository, read: true }));
 }
 
+const Owner = z.object({ app: z.object({ slug: z.string().max(200) }).nullable() });
+
 /**
- * Asks GitHub to run a check again on the same commit.
+ * Asks GitHub to run a check again on the same commit: a GitHub Actions check through its job, since the Checks API rerequests only the checks of the app that asks, and any other check through the Checks API.
  * @param context The token and the fetcher.
  * @param repository The repository as owner/name.
- * @param check The check run's id.
- * @param signal Cancels the call.
+ * @param check The check run's id, which is its job's id for a GitHub Actions check.
+ * @param signal Cancels the calls.
  * @returns Nothing, or the failure.
  */
 export async function rerun(
@@ -129,19 +131,28 @@ export async function rerun(
   check: string,
   signal: AbortSignal,
 ): Promise<Result<void, ProviderError>> {
-  const operation = 'checks.rerequest';
-  const named = validNames(operation, [
+  const named = validNames('checks.rerequest', [
     ['repository', repository],
     ['check run', check],
   ]);
   if (!named.ok) return named;
-  const path = `/repos/${repository}/check-runs/${check}/rerequest`;
-  const sent = await send(
+  const owner = await send(
     context,
-    { method: 'POST', path, operation, repository },
-    z.unknown(),
+    {
+      method: 'GET',
+      path: `/repos/${repository}/check-runs/${check}`,
+      operation: 'checks.get',
+      repository,
+    },
+    Owner,
     signal,
   );
+  if (!owner.ok) return owner;
+  const actions = owner.value.app?.slug === 'github-actions';
+  const request = actions
+    ? { path: `/repos/${repository}/actions/jobs/${check}/rerun`, operation: 'actions.rerun_job' }
+    : { path: `/repos/${repository}/check-runs/${check}/rerequest`, operation: 'checks.rerequest' };
+  const sent = await send(context, { method: 'POST', ...request, repository }, z.unknown(), signal);
   return sent.ok ? ok(undefined) : sent;
 }
 

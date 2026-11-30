@@ -2,6 +2,7 @@ import {
   loadProjectSkills,
   loadRegistry,
   runModes,
+  stageProblems,
   type Registry,
   type RunMode,
   type SkillCatalog,
@@ -352,7 +353,27 @@ async function hostOf(
 }
 
 /**
- * Loads the agents and the shared skills, then each project's own skills, which may not take a shared skill's name.
+ * Checks every project's `[stages]` against the stages card.to-pr lets a project change and the agents the registry loaded.
+ * @param projects The workspace's projects.
+ * @param agents The names of the loaded agents.
+ * @returns Every problem found, none when each project's stages are sound.
+ */
+export function projectStageProblems(
+  projects: readonly {
+    readonly file: {
+      readonly project: { readonly name: string };
+      readonly stages: Parameters<typeof stageProblems>[1];
+    };
+  }[],
+  agents: ReadonlySet<string>,
+): Problems {
+  return projects.flatMap((project) =>
+    stageProblems(project.file.project.name, project.file.stages, agents),
+  );
+}
+
+/**
+ * Loads the agents and the shared skills, then each project's own skills, which may not take a shared skill's name; a project whose `[stages]` turn off a stage every run needs, ask an approval no stage can wait for, or name an agent the registry did not load stops the start.
  * @param workspace The workspace.
  * @returns The registry and the skills by project, or every problem found.
  */
@@ -366,6 +387,9 @@ async function catalogsOf(
 > {
   const registry = await loadRegistry(workspace.root, { forced: workspace.file.agents.skills });
   if (!registry.ok) return registry;
+  const agents = new Set(registry.value.agents.map((agent) => agent.frontmatter.name));
+  const stages = projectStageProblems(workspace.projects, agents);
+  if (stages.length > 0) return err(stages);
   const projects = workspace.projects.map((project) => ({
     name: project.file.project.name,
     folder: project.folder,
