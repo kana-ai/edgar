@@ -23,6 +23,8 @@ describe('inside', () => {
     ['an absolute path', '/etc/passwd'],
     ['a drive path', 'C:/Windows/system.ini'],
     ['a drive path behind ./', './C:/Windows/system.ini'],
+    ['a drive path that climbs back', 'C:/../etc/passwd'],
+    ['a climb hidden by a backslash in a name', 'a\\b/../../outside.txt'],
     ['a parent escape', '../outside.txt'],
     ['an escape after normalising', 'src/../../outside.txt'],
     ['a backslash escape', 'src\\..\\..\\outside.txt'],
@@ -44,13 +46,20 @@ describe('inside', () => {
   });
 });
 
+describe('normalised', () => {
+  test('keeps a backslash as part of a name, as Linux reads it', () => {
+    expect(normalised(root, 'certs/x\\y')).toBe('certs/x\\y');
+    expect(normalised(root, './a\\b')).toBe('a\\b');
+  });
+});
+
 describe('normalised, for any path built from risky segments', () => {
   const segment = fc.constantFrom('..', '.', '', '.git', '.GiT. ', 'a', 'b c', 'C:', '\\', '\0');
   const path = fc
     .tuple(fc.array(segment, { maxLength: 8 }), fc.constantFrom('/', '\\'))
     .map(([segments, separator]) => segments.join(separator));
 
-  test('returns undefined or a relative path that stays inside and out of .git', () => {
+  test('returns undefined or a relative path that stays inside and out of .git, read either way', () => {
     fc.assert(
       fc.property(path, (candidate) => {
         const kept = normalised(root, candidate);
@@ -62,6 +71,7 @@ describe('normalised, for any path built from risky segments', () => {
           expect(part).not.toBe('..');
           expect(part).not.toMatch(/^\.git[. ]*$/i);
         }
+        expect(normalised(root, kept.replaceAll('\\', '/'))).toBeDefined();
       }),
     );
   });

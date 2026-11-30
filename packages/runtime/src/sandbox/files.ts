@@ -2,7 +2,7 @@ import {
   describeThrown,
   err,
   fromPromise,
-  inside,
+  normalised,
   ok,
   problem,
   type Problem,
@@ -63,7 +63,7 @@ function unreadableOf(path: string, reason: string): Result<never, Problem> {
 }
 
 /**
- * Finds where a path lands under the real location of its folder, refusing one that leaves the folder or touches .git by its words alone.
+ * Finds where a path lands under the real location of its folder, refusing one that leaves the folder or touches .git by its words alone; the path is placed by its checked, normalised words, so a link as the folder cannot move it outside.
  * @param root The folder.
  * @param path The path, relative to the folder.
  * @returns The folder's real location and the absolute path under it, or the failure.
@@ -72,10 +72,11 @@ async function located(
   root: string,
   path: string,
 ): Promise<Result<{ readonly base: string; readonly full: string }, Problem>> {
-  if (!inside(root, path)) return outsideOf(path);
+  const kept = normalised(root, path);
+  if (kept === undefined) return outsideOf(path);
   const base = await fromPromise(() => realpath(root), thrownOf);
   if (!base.ok) return unreadableOf(path, base.error.reason);
-  return ok({ base: base.value, full: resolve(base.value, path) });
+  return ok({ base: base.value, full: resolve(base.value, kept) });
 }
 
 /**

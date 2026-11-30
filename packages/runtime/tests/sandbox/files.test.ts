@@ -24,12 +24,22 @@ await symlink(join(slot, 'src', 'kept.ts'), join(slot, 'alias.ts'));
 await symlink(outside, join(slot, 'away'));
 await symlink(join(slot, 'src'), join(slot, 'source'));
 await link(join(outside, 'secret.env'), join(slot, 'hard.env'));
+const beside = join(root, 'beside');
+await mkdir(beside);
+await writeFile(join(beside, 'plain.env'), 'TOKEN=2\n');
+await mkdir(join(root, 'links'));
+await symlink(slot, join(root, 'links', 'beside'));
+const linkedRoot = join(root, 'links', 'beside');
 
 afterAll(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
 describe('readWithin', () => {
+  test('places a path by its checked words, so a root that is a link cannot be climbed out of', async () => {
+    expect(await readWithin(linkedRoot, '../beside/plain.env')).toEqual({ ok: true, value: null });
+  });
+
   test('reads a regular file whole', async () => {
     expect(await readWithin(slot, 'src/kept.ts')).toEqual({
       ok: true,
@@ -102,6 +112,17 @@ describe('readWithin', () => {
 });
 
 describe('writeWithin', () => {
+  test('writes under the real root, never beside a root that is a link', async () => {
+    const written = await writeWithin(
+      linkedRoot,
+      '../beside/dropped.txt',
+      new TextEncoder().encode('x'),
+    );
+    expect(written).toEqual({ ok: true, value: undefined });
+    expect(await readdir(beside)).toEqual(['plain.env']);
+    expect(await readFile(join(slot, 'dropped.txt'), 'utf8')).toBe('x');
+  });
+
   test('writes a file and the folders on its way', async () => {
     expect(
       await writeWithin(slot, 'tests/deep/new.test.ts', new TextEncoder().encode('x')),

@@ -67,7 +67,7 @@ export {
   retryAtOf,
   unansweredError,
 } from './errors/provider';
-export { inside } from './git/inside';
+export { inside, normalised } from './git/inside';
 export { protectedPaths, recordedPaths, type RecordedPaths } from './git/paths';
 export type { Brand } from './ids/brand';
 export {
