@@ -68,6 +68,8 @@ A run survives a restart. Its steps are recorded in the database, so a new worke
 
 A new version can change a workflow's steps. When a worker starts, and every 10 seconds after, it checks every pending, waiting or parked run whose workflow changed. If every step the run already recorded still exists with the same kind and stage, and a waiting run still waits on the same signal, the run carries on under the new steps, and its timeline shows a `run_resumed` line naming the old and new workflow fingerprints. Otherwise the run fails with `error_run_workflow_changed`; retry it to start again from its last stage. The worker logs `in-flight runs adopted` with both counts. The same check covers a run handed back after the new worker started and a retry of a run from before the update, which starts with the old steps. A worker takes only runs its own release or an older one created or last carried over, by when each release's first worker started. During a rolling update, a worker still on the older release leaves the runs of the newer one alone, and so does a worker that meets a release it has never seen. A newer release that has no running worker that beat in the last 10 minutes, as after a rollback, counts as gone, and its runs are carried over.
 
+A new version can also drop or rename a workflow. Its pending, waiting and parked runs then have no worker to carry them, so a worker that runs agent steps logs `runs stranded` when it starts, with each such workflow, its count and its first run ids. Start a worker of a release that still runs it, or stop each run with `edgar runs stop`.
+
 ## If something goes wrong
 
 - Read the last log lines: `edgard` names the failing part and its error codes.

@@ -145,12 +145,12 @@ describe('the root edgar.toml', () => {
     );
   });
 
-  test('carries a project branch, feeders with their statuses, setup steps and checks into a project edgar.toml that parses back to the same values', () => {
+  test('carries a project branch, feeders with their statuses and silence, setup steps and checks into a project edgar.toml that parses back to the same values', () => {
     const text = [
       '[workspace]\nname = "team"\nextensions = ["github"]\n',
       '[[projects]]\nname = "api"\nbranch = "release"',
       'repositories = ["https://github.com/example/api", "https://github.com/example/web"]',
-      'feeders = [{ mount = "linear", workflow = "card.to-pr", tracker = "linear", poll_seconds = 120, name = "cards", statuses = { working = "In Progress", review = "In \\"Review\\"" } }]',
+      'feeders = [{ mount = "linear", workflow = "card.to-pr", tracker = "linear", poll_seconds = 120, silent_after_days = 30, name = "cards", statuses = { working = "In Progress", review = "In \\"Review\\"" } }]',
       'setup = [{ name = "native", run = "set -eu\\nmake lib" }]',
       'checks = [{ name = "unit-tests", run = \'bun test "src" \\\\ --bail\' }]\n',
     ].join('\n');
@@ -172,6 +172,7 @@ describe('the root edgar.toml', () => {
             mount: 'linear',
             name: 'cards',
             poll_seconds: 120,
+            silent_after_days: 30,
             workflow: 'card.to-pr',
             tracker: 'linear',
             trust: 'authors',

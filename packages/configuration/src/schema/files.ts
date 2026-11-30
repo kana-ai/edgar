@@ -291,6 +291,11 @@ const feeder = z
       .min(1, 'name at least one handle or word, or leave mentions out for @edgar')
       .max(10, 'name at most 10 handles or words')
       .optional(),
+    silent_after_days: z
+      .int('set silent_after_days to a whole number of days')
+      .min(1, 'wait at least 1 day; set silent_after_days to 1 or more')
+      .max(365, 'wait at most a year; set silent_after_days to 365 or less')
+      .optional(),
     statuses: FeederStatuses.optional(),
     batch: FeederBatch.optional(),
   })
