@@ -1,6 +1,7 @@
 import {
   err,
   fromPromise,
+  keyedCall,
   ok,
   type CallFailure,
   type CallKey,
@@ -69,23 +70,17 @@ function callOnce(
   input: unknown,
   key: CallKey,
 ): Promise<Result<unknown, CallFailure> | undefined> {
-  return bounded(execution, runSecondsOf(definition), (signal) =>
+  const call = {
+    step: definition.name,
+    key,
+    runSeconds: runSecondsOf(definition),
+    afterEarlier: definition.delivery === 'lookup',
+  };
+  return bounded(execution, call, (signal) =>
     contained(definition.name, 'sent_without_answer', () =>
       definition.call({ runId: execution.fence.runId, step: definition.name }, input, key, signal),
     ),
   );
-}
-
-/**
- * Resolves with a no-answer failure once the signal aborts.
- * @param signal The call's signal.
- * @returns The failure a call that ran out of time or was cancelled reports.
- */
-function aborted(signal: AbortSignal): Promise<Result<never, CallFailure>> {
-  return new Promise((resolve) => {
-    if (signal.aborted) resolve(err(noAnswer));
-    signal.addEventListener('abort', () => resolve(err(noAnswer)), { once: true });
-  });
 }
 
 /**
@@ -109,25 +104,38 @@ function runSecondsOf(definition: Remote): number | undefined {
   return definition.delivery === 'idempotent' ? definition.runSeconds : undefined;
 }
 
+/** The step a call or lookup belongs to, its call key, the limit it declares, if any, and whether it waits for an earlier call under its key that outlived its limit; an idempotent step sends again at once, which its key makes safe. */
+interface BoundedCall {
+  readonly step: string;
+  readonly key: CallKey;
+  readonly runSeconds: number | undefined;
+  readonly afterEarlier: boolean;
+}
+
 /**
- * Runs a call or a lookup under the run's signal and its limit; never starts one once the lease is nearly out.
+ * Runs a call or a lookup under the run's signal and its limit, for a lookup step only after any earlier call under the same key that outlived its own limit has settled; never starts one once the lease is nearly out. An answer that comes after the limit is logged by its key and never applied.
  * @param execution The execution.
- * @param runSeconds The step's own limit, if it declares one.
+ * @param call The step, its call key, its own limit, and whether it waits for an earlier call.
  * @param run The call, given the signal it must honour.
  * @returns Its outcome, a no-answer failure past the limit, or undefined when the lease is too close to its end to start.
  */
 async function bounded<T>(
   execution: Execution,
-  runSeconds: number | undefined,
+  call: BoundedCall,
   run: (signal: AbortSignal) => Promise<Result<T, CallFailure>>,
 ): Promise<Result<T, CallFailure> | undefined> {
   const remaining = execution.leaseUntil() - callMarginSeconds * 1000 - Date.now();
   if (remaining <= 0) return undefined;
   const signal = AbortSignal.any([
     execution.signal,
-    AbortSignal.timeout(callLimit(remaining, runSeconds)),
+    AbortSignal.timeout(callLimit(remaining, call.runSeconds)),
   ]);
-  return Promise.race([run(signal), aborted(signal)]);
+  const fields = { run: execution.fence.runId, step: call.step, key: call.key };
+  return keyedCall(call.key, signal, () => run(signal), {
+    outcome: err(noAnswer),
+    late: () => execution.log('warn', 'late answer dropped', fields),
+    afterEarlier: call.afterEarlier,
+  });
 }
 
 /**
@@ -351,7 +359,8 @@ async function resolveUnknown(
       ? runRemote(execution, definition, { ...row, status: 'running' }, 'rerun_same_key')
       : resent;
   }
-  const found = await bounded(execution, undefined, (signal) =>
+  const lookup = { step: definition.name, key, runSeconds: undefined, afterEarlier: true };
+  const found = await bounded(execution, lookup, (signal) =>
     contained(definition.name, 'not_sent', () =>
       definition.lookup({ runId: execution.fence.runId, step: definition.name }, key, signal),
     ),

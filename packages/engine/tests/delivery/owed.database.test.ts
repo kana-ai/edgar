@@ -82,6 +82,7 @@ async function drainNow(target: string, system: OwedTarget): Promise<void> {
     batch: 50,
     maxBatches: 1,
     signal: new AbortController().signal,
+    log: () => undefined,
   });
 }
 
@@ -120,6 +121,7 @@ async function drainOnce(system: OwedTarget): Promise<void> {
     batch: 50,
     maxBatches: 1,
     signal: new AbortController().signal,
+    log: () => undefined,
   });
 }
 
@@ -254,6 +256,7 @@ describe('owed writes', () => {
       batch: 50,
       maxBatches: 1,
       signal,
+      log: () => undefined,
     });
     await database()
       .updateTable('owed_writes')
@@ -264,6 +267,7 @@ describe('owed writes', () => {
       batch: 50,
       maxBatches: 1,
       signal,
+      log: () => undefined,
     });
     expect(lost.calls.filter((call) => call !== 'other')).toEqual(['write:"done"']);
     expect(landed.calls.filter((call) => call !== 'other')).toEqual(['find']);

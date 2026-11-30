@@ -114,6 +114,7 @@ async function drainThrough(tracker: Tracker): Promise<void> {
       batch: 50,
       maxBatches: 1,
       signal,
+      log: () => undefined,
     },
   );
 }
