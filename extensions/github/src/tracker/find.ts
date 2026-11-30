@@ -221,6 +221,7 @@ async function findComment(
 
 /**
  * Reads back the "seen" reaction: present when the token's user has an eyes reaction on the issue.
+ * shortcut: reads the first 100 eyes reactions only, so on a busier issue it may answer absent and the reaction is sent again, which GitHub takes as a no-op; page on if that ever costs real calls.
  * @param context The token and the fetcher.
  * @param write The owed write.
  * @param address The issue.

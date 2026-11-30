@@ -1,0 +1,125 @@
+import {
+  describeThrown,
+  err,
+  fromPromise,
+  ok,
+  problem,
+  type EvidenceProvider,
+  type EvidenceRequest,
+  type ProviderError,
+  type Result,
+  type RunEvidence,
+  type RunId,
+} from '@edgar/core';
+import type { DatabaseFailure } from '@edgar/database';
+import { join } from 'node:path';
+import type { RunVariables } from '../cards/environments';
+import { errors } from '../error';
+import {
+  callHelper,
+  captureRoot,
+  helperFailed,
+  stackFailure,
+  type HelperContext,
+  type StackTarget,
+} from './helper';
+import type { StackLease } from './leases';
+import { stackVariables, type StackSection } from './template';
+
+/** The mount id the screenshots of the stacks give their evidence under. */
+export const screenshotMount = 'stack-screenshots';
+
+/** What the screenshots of a worker's stacks need: the host's capture, the lease a run holds, and a reader of the files the helper wrote. */
+export interface ScreenshotContext extends HelperContext {
+  readonly held: (run: RunId) => Promise<Result<StackLease | undefined, DatabaseFailure>>;
+  readonly read: (path: string) => Promise<Result<Uint8Array, string>>;
+}
+
+/** One `[[stack.screenshots]]` entry. */
+type Screenshot = StackSection['screenshots'][number];
+
+/**
+ * Reads a file the helper's capture wrote.
+ * @param path The file.
+ * @returns Its bytes, or why it cannot be read.
+ */
+export function readCapture(path: string): Promise<Result<Uint8Array, string>> {
+  return fromPromise(() => Bun.file(path).bytes(), describeThrown);
+}
+
+/**
+ * Takes one screenshot of a run's stack and reads the image the helper wrote.
+ * @param context The screenshots' context.
+ * @param target The project, slot and run.
+ * @param variables The stack's variables, which hold the screenshot's port.
+ * @param shot The screenshot.
+ * @returns The image as an evidence file, `error_stack_helper_failed`, `error_stack_capture_unreadable`, or why the helper cannot be called.
+ */
+async function shotOf(
+  context: ScreenshotContext,
+  target: StackTarget,
+  variables: RunVariables,
+  shot: Screenshot,
+): Promise<Result<RunEvidence['files'][number], ProviderError>> {
+  const port = Number(variables[shot.port_variable]);
+  const taken = await callHelper(context, 'capture', target, variables, { ...shot, port });
+  if (!taken.ok) return taken;
+  if (taken.value.code !== 0) return err(helperFailed('capture', target, taken.value));
+  const name = `${shot.name}.png`;
+  const bytes = await context.read(join(captureRoot, target.run, name));
+  if (bytes.ok) return ok({ name, contents: bytes.value });
+  const { project } = target;
+  const found = problem(errors, 'error_stack_capture_unreadable', {
+    name,
+    project,
+    reason: bytes.error,
+  });
+  return err(stackFailure(found, 'capture', 'permanent', 'bad_answer'));
+}
+
+/**
+ * Takes the screenshots of a run's stack once it is healthy, and shows them as a section that refers to each image as `evidence:<name>.png`. A run that holds no lease, such as one an outside author started, or whose project takes no screenshots, shows nothing.
+ * @param stacks The `[stack]` of each project, by name.
+ * @param context The screenshots' context.
+ * @param request The run asking.
+ * @returns The evidence, or the first failure.
+ */
+async function screenshotsOf(
+  stacks: ReadonlyMap<string, StackSection>,
+  context: ScreenshotContext,
+  request: EvidenceRequest,
+): Promise<Result<RunEvidence, ProviderError>> {
+  const held = await context.held(request.runId);
+  if (!held.ok)
+    return err(stackFailure(held.error, 'capture', held.error.retry, held.error.progress));
+  const stack = held.value === undefined ? undefined : stacks.get(held.value.project);
+  if (held.value === undefined || stack === undefined || stack.screenshots.length === 0)
+    return ok({ section: '', files: [] });
+  const target = { project: held.value.project, slot: held.value.slot, run: request.runId };
+  const variables = stackVariables(stack, target.slot);
+  const health = await callHelper(context, 'health', target, variables);
+  if (!health.ok) return health;
+  if (health.value.code !== 0) return err(helperFailed('health', target, health.value));
+  const files: RunEvidence['files'] = [];
+  for (const shot of stack.screenshots) {
+    const taken = await shotOf(context, target, variables, shot);
+    if (!taken.ok) return taken;
+    files.push(taken.value);
+  }
+  const images = stack.screenshots.map((shot) => `![${shot.name}](evidence:${shot.name}.png)`);
+  return ok({ section: ['### Screenshots', '', ...images].join('\n'), files });
+}
+
+/**
+ * Builds the evidence provider that takes the screenshots each project's `[stack]` lists.
+ * shortcut: one failed screenshot drops them all and leaves its code in the body; keep the others if a stack often fails one page.
+ * @param stacks The `[stack]` of each project, by name.
+ * @param context The screenshots' context.
+ * @returns The provider.
+ */
+export function screenshotEvidence(
+  stacks: ReadonlyMap<string, StackSection>,
+  context: ScreenshotContext,
+): EvidenceProvider {
+  return { collect: (request) => screenshotsOf(stacks, context, request) };
+}
