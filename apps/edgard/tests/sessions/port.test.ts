@@ -404,7 +404,12 @@ function portWith(
       },
     },
     host: {
-      facts: { systemd: 999, controllers: new Set(['cgroup2', 'memory', 'pids']), agentUser: true },
+      facts: {
+        systemd: 999,
+        controllers: new Set(['cgroup2', 'memory', 'pids']),
+        agentUser: true,
+        workerUnit: 'edgar-work.service',
+      },
       sessionRoot: '/srv/sessions',
       searchPath: '/usr/bin:/bin',
       registryProxyUrl: 'http://127.0.0.1:7002',
