@@ -456,6 +456,7 @@ export const RUNS_CHOICES: FilterChoices = {
     { value: 'lena@example.com', label: 'lena@example.com' },
     { value: 'sam@example.com', label: 'sam@example.com' },
   ],
+  ticketOwner: ['Hana Sato', 'Mei Chen'].map((name) => ({ value: name, label: name })),
   stage: [
     { value: 'waiting', label: 'Waiting on a person' },
     { value: 'running', label: 'Running' },
