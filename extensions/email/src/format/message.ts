@@ -63,9 +63,11 @@ function updateLine(update: QuestionUpdate): string {
     case 'asked_again':
       return `Asked again: ${update.question}`;
     case 'answered':
-      return `Answered by ${personName(update.by)}. Picking it back up.`;
+      return update.answer === undefined
+        ? `It was taken by ${personName(update.by)}.`
+        : `It was taken by ${personName(update.by)}: ${update.answer}`;
     case 'taken':
-      return `Taken by ${personName(update.by)}.`;
+      return `It was taken by ${personName(update.by)}.`;
     case 'ended':
       return endings[update.outcome];
     case 'moved_on':
