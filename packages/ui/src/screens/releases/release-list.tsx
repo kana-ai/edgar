@@ -1,13 +1,12 @@
 import {
   DASHED_RULE,
-  LoadMore,
-  type LoadMoreProps,
   PropertyList,
   type Property,
   ShowMore,
   StatusChip,
   Ticket,
 } from '#ui/data-display/index';
+import { usePaged } from '#ui/navigation/index';
 import { cn } from '#ui/styling/index';
 import type { Release, ReleaseNoteRow } from './types';
 
@@ -88,16 +87,17 @@ const ReleaseSection = ({ release }: { release: Release }) => (
 
 export type ReleaseListProps = {
   releases: readonly Release[];
-  /** The next page of releases, when there is one. */
-  more?: LoadMoreProps | undefined;
 };
 
-/** Every release loaded, newest first, then Load more while there are older ones. */
-export const ReleaseList = ({ releases, more }: ReleaseListProps) => (
-  <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 pb-6">
-    {releases.map((release) => (
-      <ReleaseSection key={release.key} release={release} />
-    ))}
-    {more === undefined ? null : <LoadMore {...more} />}
-  </div>
-);
+/** The project's releases, newest first, a page at a time. */
+export const ReleaseList = ({ releases }: ReleaseListProps) => {
+  const [shown, pager] = usePaged(releases, 'releases', 'ps-0 pe-0', 'Pages of releases');
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 pb-6">
+      {shown.map((release) => (
+        <ReleaseSection key={release.key} release={release} />
+      ))}
+      {pager}
+    </div>
+  );
+};
