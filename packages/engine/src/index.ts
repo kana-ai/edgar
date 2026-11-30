@@ -115,7 +115,7 @@ export {
   type ResentWrite,
 } from './delivery/owed';
 export { adoptable, adoptRuns, type RecordedRun, type RecordedStep } from './scheduler/adopt';
-export { reap, type ReapOptions } from './scheduler/reaper';
+export { expiredRunLeases, reap, type ReapOptions } from './scheduler/reaper';
 export {
   notifyWake,
   openWaker,
