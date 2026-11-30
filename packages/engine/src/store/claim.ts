@@ -27,6 +27,9 @@ export interface ClaimRequest {
 /** The lock that serializes capped claims across workers, so two passes never both see a free place under the cap. */
 const capLock = 4_100_001;
 
+/** The lock between claim passes and a claim hold: every pass takes it shared, a hold takes it alone. */
+export const holdLock = 4_100_002;
+
 /** A run this worker now holds, with the fence its writes carry. */
 export interface ClaimedRun {
   readonly projectId: ProjectId;
@@ -101,7 +104,7 @@ export function claimStatement(request: ClaimRequest): RawBuilder<ClaimRow> {
 }
 
 /**
- * Claims up to `free` ready runs, one per project per pass, by priority and in rotation at equal priority, resumed runs first within a project, and leases each; a pass under a stage cap waits for any other capped pass first.
+ * Claims up to `free` ready runs, one per project per pass, by priority and in rotation at equal priority, resumed runs first within a project, and leases each; a pass under a stage cap waits for any other capped pass first. Each pass first takes {@link holdLock} shared, so a claim hold waits for it and it waits for a hold being made; it takes the hold lock before the cap lock, always in that order, and a hold takes only the hold lock, so the two never deadlock.
  * @param transaction The claim's transaction.
  * @param request The claim pass.
  * @returns The claimed runs in claim order; the last one's project is where the next pass resumes.
@@ -111,6 +114,7 @@ export async function claimRuns(
   request: ClaimRequest,
 ): Promise<readonly ClaimedRun[]> {
   if (request.free < 1 || request.workflows.length === 0) return [];
+  await sql`SELECT pg_advisory_xact_lock_shared(${holdLock})`.execute(transaction);
   if (request.cap !== undefined)
     await sql`SELECT pg_advisory_xact_lock(${capLock})`.execute(transaction);
   const claimed = await claimStatement(request).execute(transaction);

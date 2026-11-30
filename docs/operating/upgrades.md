@@ -30,7 +30,7 @@ There is no upgrade command yet. Today you upgrade a running EDGAR by hand, from
    bun run edgar claims status
    ```
 
-   From now on no worker claims a run. Runs already claimed or running carry on until they stop or wait. Read the status again until it shows 0 runs claimed or running, then go on. The hold is kept in the database, so restarted workers keep it too.
+   From now on no worker claims a run. Runs already claimed or running carry on until they stop or wait. Read the status again until it shows 0 runs claimed or running, then go on. A long agent turn keeps the count above 0 until it ends. The hold is kept in the database, so restarted workers keep it too. If the hold answers `error_claims_busy`, claim passes under way did not end in time; run it again.
 
 7. **Restart the worker first.** It applies new migrations as the owner on start. Several workers wait for each other on a database lock, so only one migrates.
 

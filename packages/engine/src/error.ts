@@ -220,6 +220,11 @@ export const errors = {
     description: 'Claims are held already.',
     fix: 'Release the hold that is open first, or keep it: no worker claims a run while it is on.',
   },
+  error_claims_busy: {
+    kind: 'unavailable',
+    description: 'Claim passes under way did not end within 4 seconds, so claims are not held.',
+    fix: 'Try again in a moment.',
+  },
   error_claims_not_held: {
     kind: 'not_found',
     description: 'Claims are not held, so there is nothing to release.',

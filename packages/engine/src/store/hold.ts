@@ -1,7 +1,16 @@
-import { err, ok, problem, type MemberId, type Problem, type Result } from '@edgar/core';
-import type { Database, DatabaseTransaction } from '@edgar/database';
+import {
+  err,
+  fromPromise,
+  ok,
+  problem,
+  type MemberId,
+  type Problem,
+  type Result,
+} from '@edgar/core';
+import { mapDatabaseFailure, type Database, type DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
 import { errors } from '../error';
+import { holdLock } from './claim';
 
 /** The open claim hold: who held claims, when, and why if they said. */
 export interface HoldRecord {
@@ -19,19 +28,45 @@ export interface HoldState {
 /** The name shown for a hold made through the server's own command line, which no member signs. */
 const serverName = 'the server';
 
+/** How long a hold waits for the claim passes under way before it gives up: past the pool's lock wait, inside its statement timeout. */
+const holdWait = '4s';
+
 /**
- * Holds claims: from now on no worker claims any run, until someone releases the hold. The table lock waits for every claim pass that read the holds before this one and is still open, and makes later passes wait for this one, so once the hold is in, no pass can claim against an older read.
+ * Takes the hold lock alone, waiting at most {@link holdWait} for the claim passes that hold it shared.
+ * @param open The action's transaction.
+ * @returns Nothing once held, error_claims_busy when the passes under way did not end in time, or the database failure.
+ */
+async function takeHoldLock(open: DatabaseTransaction): Promise<Result<void, Problem>> {
+  await sql`SET LOCAL lock_timeout = ${sql.lit(holdWait)}`.execute(open);
+  const locked = await fromPromise(
+    () => sql`SELECT pg_advisory_xact_lock(${holdLock})`.execute(open),
+    (thrown) => thrown,
+  );
+  if (locked.ok) return ok(undefined);
+  const failure = mapDatabaseFailure(locked.error, 'statement');
+  if (failure === undefined)
+    throw new Error('the hold lock failed with a value the driver did not throw', {
+      cause: locked.error,
+    });
+  return err(
+    failure.code === 'error_database_lock_timeout' ? problem(errors, 'error_claims_busy') : failure,
+  );
+}
+
+/**
+ * Holds claims: from now on no worker claims any run, until someone releases the hold. The hold lock waits for every claim pass still open, and makes later passes wait for this one, so once the hold is in, no pass can claim against an older read; status reads take no lock, so they never wait behind a hold.
  * @param open The action's transaction.
  * @param member Who holds, or null for the server's own command line.
  * @param reason Why, in their words, if they said.
- * @returns Nothing, or error_claims_held when claims are held already.
+ * @returns Nothing, error_claims_held when claims are held already, or error_claims_busy when the claim passes under way did not end in time.
  */
 export async function holdClaims(
   open: DatabaseTransaction,
   member: MemberId | null,
   reason: string | null,
 ): Promise<Result<void, Problem>> {
-  await sql`LOCK TABLE claim_holds IN ACCESS EXCLUSIVE MODE`.execute(open);
+  const locked = await takeHoldLock(open);
+  if (!locked.ok) return locked;
   const inserted = await sql<{ id: string }>`
     INSERT INTO claim_holds (held_by, reason) VALUES (${member}, ${reason})
     ON CONFLICT ((true)) WHERE released_at IS NULL DO NOTHING

@@ -115,6 +115,7 @@ describe('the migrations', () => {
         'card_requests',
         'chat_messages',
         'chat_threads',
+        'claim_holds',
         'credential_usage',
         'credentials',
         'pauses',

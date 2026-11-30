@@ -20,9 +20,9 @@ export async function up(database: Kysely<unknown>): Promise<void> {
       CONSTRAINT claim_holds_reason_check CHECK (reason IS NULL OR char_length(reason) BETWEEN 1 AND 500),
       CONSTRAINT claim_holds_released_check CHECK (released_at IS NOT NULL OR released_by IS NULL)
     );
-    CREATE UNIQUE INDEX claim_holds_open_key ON claim_holds ((true)) WHERE released_at IS NULL`.execute(
-    database,
-  );
+    CREATE UNIQUE INDEX claim_holds_open_key ON claim_holds ((true)) WHERE released_at IS NULL;
+    REVOKE UPDATE ON claim_holds FROM edgar_application;
+    GRANT UPDATE (released_by, released_at) ON claim_holds TO edgar_application`.execute(database);
 }
 
 /**
