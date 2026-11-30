@@ -87,7 +87,7 @@ describe('usage side panels', () => {
     expect(screen.queryByRole('listitem')).toBeNull();
   });
 
-  test('runs that did not load say so, and Try again opens the same day', () => {
+  test('runs that did not load say so, and Retry opens the same day', () => {
     const opened: string[] = [];
     render(
       <DayPanel
@@ -100,7 +100,7 @@ describe('usage side panels', () => {
       />,
     );
     expect(screen.getByRole('heading', { name: 'Runs didn’t load' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(opened).toEqual(['2026-11-25']);
   });
 });
