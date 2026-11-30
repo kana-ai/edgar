@@ -339,6 +339,14 @@ export interface Runs {
   workflow_fingerprint: string;
 }
 
+export interface Schedules {
+  due_at: Generated<Timestamp>;
+  failures: Generated<number>;
+  last_code: string | null;
+  mount_id: string;
+  updated_at: Generated<Timestamp>;
+}
+
 export interface SessionEvents {
   at: Generated<Timestamp>;
   data: Json;
@@ -485,6 +493,7 @@ export interface DB {
   projects: Projects;
   questions: Questions;
   runs: Runs;
+  schedules: Schedules;
   session_events: SessionEvents;
   sessions: Sessions;
   settings_changes: SettingsChanges;

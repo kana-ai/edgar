@@ -58,6 +58,30 @@ export function checkMembership(
 }
 
 /**
+ * Names each mount with a schedule and its period; a schedule that cannot be built fails, since edgard then refuses to start.
+ * @param mounts The mounted extensions.
+ * @param environment The workspace's variables.
+ * @returns One check per schedule that cannot be built, or one that names them.
+ */
+export function checkSchedules(
+  mounts: readonly Pick<ExtensionMount, 'mountId' | 'schedule'>[],
+  environment: Environment,
+): readonly Check[] {
+  const context = { environment, fetch: guardedFetch([], fetch) };
+  const built = mounts.flatMap((mount) => {
+    const schedule = mount.schedule?.(context);
+    return schedule === undefined ? [] : [{ mountId: mount.mountId, schedule }];
+  });
+  const problems = built.flatMap(({ schedule }) => (schedule.ok ? [] : [schedule.error]));
+  if (problems.length > 0) return failures('schedules', problems);
+  const named = built.flatMap(({ mountId, schedule }) =>
+    schedule.ok ? [`${mountId} every ${schedule.value.everyMinutes} minutes`] : [],
+  );
+  if (named.length === 0) return [pass('schedules', 'no extension schedules work')];
+  return [pass('schedules', named.join(', '))];
+}
+
+/**
  * Checks a workspace's `edgar.config.ts` and the extensions it mounts.
  * @param root The workspace root.
  * @param environment The workspace's variables.
@@ -89,6 +113,7 @@ export async function checkExtensions(
     pass('extensions', detail),
     ...checkSecrets(mounts, environment),
     ...checkMembership(mounts, environment),
+    ...checkSchedules(mounts, environment),
   ];
   return { checks, extensions, mounts, forges };
 }

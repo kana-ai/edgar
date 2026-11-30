@@ -1,0 +1,3 @@
+### Added
+
+- Extensions can run work every few minutes through a `schedule` capability: `everyMinutes`, from 1 to 1440, and `run(signal)`. edgard claims a due schedule in the database, so one worker runs it at a time however many workers there are, gives each run a signal that aborts after a minute or the period when shorter, and keeps each failure's code with the failed runs in a row until a run succeeds. An extension no longer needs a timer on the host for such work. `edgar doctor` names each mount with a schedule and its period on its `schedules` line. See [extensions](docs/concepts/extensions.md#schedules).
