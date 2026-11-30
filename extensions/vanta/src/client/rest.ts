@@ -48,10 +48,13 @@ const Failure = z.object({
   error_description: z.string().max(4000).optional(),
 });
 
+/** GitHub's refusal body, which carries words and no code. */
+const Said = z.object({ message: z.string().max(4000) });
+
 const vendorShape = /^[a-z_]{1,64}$/;
 
 /**
- * Reads the OAuth error code of a failed answer; a sentence in its place is never taken as a code.
+ * Reads the OAuth error code of a failed answer; a sentence in its place is never taken as a code, and GitHub's message, which has no code, is kept as the error.
  * @param json The failed answer's body.
  * @returns The vendor code, if any, and the error as a cause.
  */
@@ -60,7 +63,10 @@ function vendorOf(json: unknown): {
   readonly error: unknown;
 } {
   const parsed = Failure.safeParse(json);
-  if (!parsed.success) return { vendorCode: undefined, error: undefined };
+  if (!parsed.success) {
+    const said = Said.safeParse(json);
+    return { vendorCode: undefined, error: said.success ? said.data : undefined };
+  }
   const code = parsed.data.error;
   return { vendorCode: vendorShape.test(code) ? code : undefined, error: parsed.data };
 }
