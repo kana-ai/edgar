@@ -168,13 +168,13 @@ To write your own, read [Writing an extension](docs/guides/writing-an-extension.
 
 ## Status
 
-No version has been published yet. When a maintainer pushes a version tag, [CI](docs/operating/releasing.md) builds Linux tarballs with checksums and build provenance and publishes them as a [GitHub Release](https://github.com/kana-ai/edgar/releases).
+When a maintainer pushes a version tag, [CI](docs/operating/releasing.md) builds Linux tarballs with checksums and build provenance and publishes them as a [GitHub Release](https://github.com/kana-ai/edgar/releases). It also publishes the SDK and the extensions to npm as `@kana-ai/edgar-*`.
 
 **Works today:** `edgar init` and `edgar doctor`; the server (`edgard`), with its API, its MCP endpoint and the engine, in one process or as separate `serve` and `work` processes; workflows that survive restarts, with retries, leases, waits and an outbox; the `card.to-pr` workflow on a worker that has the session settings; agent sessions in a sandbox, with a guard and a model proxy that counts spend; a command for every API route; the web app; and every extension in the table above.
 
 **Not yet:**
 
-- Setup and upgrade commands, npm packages and a container image.
+- Setup and upgrade commands and a container image.
 
 ## Documentation
 

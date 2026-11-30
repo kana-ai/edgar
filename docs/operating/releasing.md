@@ -1,37 +1,39 @@
 # Releasing
 
-A release is a Git tag such as `v0.1.0`. When a maintainer pushes the tag, the release jobs of the [CI workflow](../../.github/workflows/ci.yml) run the checks, build EDGAR and publish a GitHub Release. No version has been published yet.
+A release is a Git tag such as `v0.1.0`. When a maintainer pushes the tag, the release jobs of the [CI workflow](../../.github/workflows/ci.yml) run the checks, build EDGAR, publish a GitHub Release and publish the SDK and the extensions to npm.
 
 ## What a release holds
 
-| File                                   | What it is                                                                                                                      |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `edgar-<version>-linux-x64.tgz`        | EDGAR for Linux on x64. Built by `bun run release` on an x64 runner.                                                            |
-| `edgar-<version>-linux-arm64.tgz`      | The same for Linux on arm64, built on an arm64 runner, since the web server ships native modules of the machine that builds it. |
-| `edgar-core-<version>.tgz`             | The extension SDK, `@edgar/core`, as TypeScript sources for Bun. Packed by `bun run release packages`.                          |
-| `edgar-extension-<name>-<version>.tgz` | Each built-in extension that installs from the release alone, such as `@edgar/extension-linear`.                                |
-| `SHA256SUMS`                           | The SHA-256 checksum of each tarball.                                                                                           |
-| Build provenance                       | A signed attestation for each tarball that says which workflow run and commit built it. GitHub stores it with the repository.   |
-| Release notes                          | The section of [CHANGELOG.md](../../CHANGELOG.md) for that version.                                                             |
+| File                                   | What it is                                                                                                                                           |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `edgar-<version>-linux-x64.tgz`        | EDGAR for Linux on x64. Built by `bun run release` on an x64 runner.                                                                                 |
+| `edgar-<version>-linux-arm64.tgz`      | The same for Linux on arm64, built on an arm64 runner, since the web server ships native modules of the machine that builds it.                      |
+| `edgar-core-<version>.tgz`             | The extension SDK, `@edgar/core`, as TypeScript sources for Bun. Packed by `bun run release packages` and published to npm as `@kana-ai/edgar-core`. |
+| `edgar-extension-<name>-<version>.tgz` | Each built-in extension that installs from the release alone, such as `@edgar/extension-linear`.                                                     |
+| `SHA256SUMS`                           | The SHA-256 checksum of each tarball.                                                                                                                |
+| Build provenance                       | A signed attestation for each tarball that says which workflow run and commit built it. GitHub stores it with the repository.                        |
+| Release notes                          | The section of [CHANGELOG.md](../../CHANGELOG.md) for that version.                                                                                  |
 
 Each tarball holds `bin/edgar` and `bin/edgard` (compiled with `bun build --compile`, so they need no Bun on the machine), `web/` (the standalone web server), `host/` (the sandbox launcher files), `skills/` (EDGAR's own skills) and `VERSION` (the commit it was built from).
 
-Every package in this repository is marked `private`, so a release publishes nothing to npm. The package tarballs are installed from the release instead. There is no container image yet.
+Every package in this repository is marked `private`, so it never publishes from the repository itself. The release packs the SDK and the extensions and publishes those tarballs to npm under the scope of the repository's owner, `@kana-ai`: `@edgar/core` as `@kana-ai/edgar-core`, `@edgar/extension-linear` as `@kana-ai/edgar-extension-linear`, and so on, each with [npm provenance](https://docs.npmjs.com/generating-provenance-statements) that names the workflow run and commit. There is no container image yet.
 
-## Use the SDK from a release
+## Use the SDK from npm
 
-A workspace that writes its own extensions installs the SDK and the extensions it builds on from the release that its EDGAR runs:
+A workspace that writes its own extensions installs the SDK and the extensions it builds on, at the version its EDGAR runs, under their `@edgar/*` names with an npm alias:
 
 ```json
 {
   "dependencies": {
-    "@edgar/core": "https://github.com/kana-ai/edgar/releases/download/v0.1.0/edgar-core-0.1.0.tgz",
-    "@edgar/extension-github": "https://github.com/kana-ai/edgar/releases/download/v0.1.0/edgar-extension-github-0.1.0.tgz"
+    "@edgar/core": "npm:@kana-ai/edgar-core@0.2.0",
+    "@edgar/extension-github": "npm:@kana-ai/edgar-extension-github@0.2.0"
   }
 }
 ```
 
-Bun records each tarball's checksum in `bun.lock`. Each packed `package.json` has the tag's version, pins its dependencies to the versions this release was tested with, and names its `@edgar/*` dependencies by their tarball in the same release. The tarballs hold TypeScript sources, for type checks and unit tests in Bun; add `@types/bun` to the workspace's development dependencies for the Bun and Node types they use. When EDGAR loads the workspace, it resolves every `@edgar/*` import to its own copy, so an extension always runs against the EDGAR that loads it. Use the same version as the EDGAR you run.
+The alias keeps every import `@edgar/*`. Each published `package.json` has the tag's version, pins its dependencies to the versions this release was tested with, and names its `@edgar/*` dependencies by the same alias at the same version. The packages hold TypeScript sources, for type checks and unit tests in Bun; add `@types/bun` to the workspace's development dependencies for the Bun and Node types they use. When EDGAR loads the workspace, it resolves every `@edgar/*` import to its own copy, so an extension always runs against the EDGAR that loads it. Use the same version as the EDGAR you run.
+
+`v0.1.0` came out before npm publishing: install it from its release instead, such as `"@edgar/core": "https://github.com/kana-ai/edgar/releases/download/v0.1.0/edgar-core-0.1.0.tgz"`.
 
 The packed set is `@edgar/core` and every built-in extension whose `@edgar/*` dependencies are packed too: the ones a workspace can import, as [Extensions](../concepts/extensions.md#extensions-that-ship-with-edgar) lists them. The agent adapters `claude-code`, `claude-sdk` and `codex` build on the server's runtime, so they are not packed.
 
@@ -50,7 +52,7 @@ The packed set is `@edgar/core` and every built-in extension whose `@edgar/*` de
    ```
 
 5. **Watch the workflow.** It reads the notes, runs the CI checks and the audit job, builds both tarballs, and packs the SDK and the extensions.
-6. **Approve the publish job.** The job that publishes runs in the `release` environment, which waits for a maintainer to approve it. Approve it once the build jobs passed for the tag you pushed. It then writes `SHA256SUMS`, attests the tarballs and publishes the release.
+6. **Approve the publish jobs.** The jobs that publish run in the `release` environment, which waits for a maintainer to approve them. Approve them once the build jobs passed for the tag you pushed. The first writes `SHA256SUMS`, attests the tarballs and publishes the release. The second publishes the SDK and the extensions to npm through [trusted publishing](https://docs.npmjs.com/trusted-publishers), with no stored token: each `@kana-ai/edgar-*` package on npm trusts the `ci.yml` workflow of this repository in the `release` environment. npm lets a package trust a workflow only once it exists, so before the first release that packs a new extension, a maintainer publishes it once by hand and adds the trusted publisher. A package version already on npm is skipped, so the job can be run again after a failure.
 
 When the workflow fails, fix the cause on `main` and cut the next patch version. Do not move a tag that was pushed. With immutable releases turned on in the repository settings, a published release, its assets and its tag cannot be changed.
 

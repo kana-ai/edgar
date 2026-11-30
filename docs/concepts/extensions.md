@@ -137,4 +137,4 @@ The same extension can be mounted twice with different ids. A project's `[[feede
 
 "Built in" means the package is in `packages/extensions/src/registry/builtin.ts`. A workspace can import a built-in extension without installing it.
 
-To write your own, read [Writing an extension](../guides/writing-an-extension.md). To type-check and test it in your workspace's own repository, install the SDK from the release your EDGAR runs, as [Releasing](../operating/releasing.md#use-the-sdk-from-a-release) shows.
+To write your own, read [Writing an extension](../guides/writing-an-extension.md). To type-check and test it in your workspace's own repository, install the SDK from npm at the version your EDGAR runs, as [Releasing](../operating/releasing.md#use-the-sdk-from-npm) shows.
