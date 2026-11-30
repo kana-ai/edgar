@@ -8,7 +8,15 @@ import { reap, reapLease } from '../../src/scheduler/reaper';
 import { cancelRun } from '../../src/store/cancel';
 import { commit } from '../../src/store/guard';
 import { releaseLease, renewLease, type Fence } from '../../src/store/leases';
-import { endedNotice, release, runningRun, seedCardThread, toldOf } from '../seed';
+import {
+  endedNotice,
+  release,
+  runningRun,
+  seedCardThread,
+  seedProject,
+  seedRun,
+  toldOf,
+} from '../seed';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 
 const fresh: { current?: FreshDatabase } = {};
@@ -249,5 +257,25 @@ describe('reapLease', () => {
     expect((await toldOf(database(), fence.runId)).notices).toEqual([
       endedNotice(fence.runId, 'cancelled'),
     ]);
+  });
+});
+
+describe('reap', () => {
+  test('cancels a pending run whose cancel was asked while it was held, and tells its thread', async () => {
+    const run = await seedRun(database(), await seedProject(database()));
+    await seedCardThread(database(), run);
+    await database()
+      .updateTable('runs')
+      .set({ cancel_requested_at: sql<Date>`now()` })
+      .where('id', '=', run)
+      .execute();
+    expect(await reap(database(), options)).toMatchObject({ ok: true });
+    const row = await database()
+      .selectFrom('runs')
+      .select('status')
+      .where('id', '=', run)
+      .executeTakeFirstOrThrow();
+    expect(row.status).toBe('cancelled');
+    expect((await toldOf(database(), run)).notices).toEqual([endedNotice(run, 'cancelled')]);
   });
 });

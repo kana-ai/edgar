@@ -15,8 +15,9 @@ export function formatReport(doctor: DoctorReport): string {
   const lines = [`Edgar doctor: ${doctor.root}`, ''];
   for (const check of doctor.checks) {
     lines.push(`  ${labels[check.status]}  ${check.name.padEnd(width)}  ${check.detail}`);
-    if (check.fix !== undefined)
-      lines.push(`  ${' '.repeat(4)}  ${' '.repeat(width)}  fix: ${check.fix}`);
+    const indent = `  ${' '.repeat(4)}  ${' '.repeat(width)}  `;
+    if (check.fix !== undefined) lines.push(`${indent}fix: ${check.fix}`);
+    if (check.code !== undefined) lines.push(`${indent}code: ${check.code}`);
   }
   const failed = doctor.checks.filter((check) => check.status === 'fail').length;
   lines.push(

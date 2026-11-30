@@ -220,7 +220,7 @@ export function timelineOf(
 }
 
 /**
- * Says who paid for one request: no stored key means the workspace key; a stored key is the requester's own, or lent by another member.
+ * Says who paid for one request: no stored key means the workspace key; a stored key is the requester's own, or another member's, lent before EDGAR stopped lending.
  * @param row The request.
  * @param requester The member who started the run, or null.
  * @returns Who paid, with the paying member's email.

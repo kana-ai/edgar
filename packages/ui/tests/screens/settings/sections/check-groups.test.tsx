@@ -11,10 +11,10 @@ describe('CheckGroups', () => {
     }));
     render(<CheckGroups checks={lines} />);
     fireEvent.click(screen.getByRole('button', { name: 'Show 25, Projects' }));
-    expect(screen.getByText('1–20 of 25 lines')).toBeInTheDocument();
-    expect(screen.queryByText('project-21 has no [[checks]]')).toBeNull();
+    expect(screen.getByText('1–10 of 25 lines')).toBeInTheDocument();
+    expect(screen.queryByText('project-11 has no [[checks]]')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-    expect(screen.getByText('project-21 has no [[checks]]')).toBeInTheDocument();
+    expect(screen.getByText('project-11 has no [[checks]]')).toBeInTheDocument();
   });
 });
 

@@ -258,7 +258,7 @@ async function register(
 }
 
 /**
- * Builds each session's store: the requester's stored subscriptions (Claude tokens and ChatGPT logins), then the workspace's tokens, then the API keys of the requester and those lent, the workspace key last.
+ * Builds each session's store: the requester's stored subscriptions (Claude tokens and ChatGPT logins), then the workspace's tokens, then the requester's API keys, the workspace key last.
  * @param dependencies The worker's environment and logger.
  * @param members The member credentials.
  * @param sessions The sessions the proxy knows and the worker's rests.

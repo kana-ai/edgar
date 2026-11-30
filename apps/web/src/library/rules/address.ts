@@ -12,8 +12,8 @@ export type RunsFilters = {
   readonly when?: RunWindow | undefined;
 };
 
-/** The page sizes a list offers; a page of 20 rows is the default. */
-const pageSizes = [20, 50, 100] as const;
+/** The page sizes a list offers; a page of 10 rows is the default. */
+const pageSizes = [10, 20, 50] as const;
 
 /** A page size a list offers. */
 export type PageSize = (typeof pageSizes)[number];
@@ -27,7 +27,7 @@ export type RunsAddress = RunsFilters & {
 };
 
 /** The page a new tab, filter or search starts from. */
-export const firstPage = { page: 1, size: 20 } as const satisfies Pick<
+export const firstPage = { page: 1, size: 10 } as const satisfies Pick<
   RunsAddress,
   'page' | 'size'
 >;

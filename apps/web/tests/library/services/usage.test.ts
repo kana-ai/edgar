@@ -45,7 +45,7 @@ function page(
 
 const window = windowOf(new Date('2026-11-03T12:00:00Z'), 'UTC');
 const run = detail({ state: 'running', costCents: 1500, budgetCents: 1200 });
-const firstPage = { page: 1, size: 20 } as const;
+const firstPage = { page: 1, size: 10 } as const;
 const clock = { now: new Date('2026-11-28T12:00:00Z'), zone: 'UTC' };
 
 describe('windowOf', () => {
@@ -113,7 +113,7 @@ describe('usageOf', () => {
             overLimit: true,
           },
         ],
-        page: { index: 1, size: 20, total: 1 },
+        page: { index: 1, size: 10, total: 1 },
       },
       { [run.ticket]: run.runId },
     ]);

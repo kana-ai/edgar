@@ -104,7 +104,6 @@ export interface Credentials {
   id: Generated<string>;
   kind: string;
   last_checked_at: Timestamp | null;
-  lent: Generated<boolean>;
   limited_until: Timestamp | null;
   member_id: string;
   provider: string;

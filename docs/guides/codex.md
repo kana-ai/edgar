@@ -35,8 +35,8 @@ The session never sees a real credential. EDGAR's model proxy holds every creden
 
 EDGAR points Codex at the proxy with its own model provider entry, so Codex reads the session token as its key. Codex sends the same request whatever the credential, and the proxy picks where it goes. It tries the OpenAI credentials in this order, each at most once per request:
 
-1. ChatGPT logins that members stored: the one of the member who started the run first, then the others, oldest first. A request on a ChatGPT login goes to the ChatGPT backend that serves Codex on a ChatGPT plan.
-2. The stored API keys of the member who started the run, then the API keys other members lend. These go to the OpenAI API.
+1. The ChatGPT login of the member who started the run. A request on a ChatGPT login goes to the ChatGPT backend that serves Codex on a ChatGPT plan.
+2. The stored API keys of the member who started the run. These go to the OpenAI API.
 3. `OPENAI_API_KEY`, last.
 
 A rate limit (HTTP 429) or a refusal (HTTP 401) moves the request to the next credential, as described in [Environment: model providers](../reference/environment.md#model-providers).

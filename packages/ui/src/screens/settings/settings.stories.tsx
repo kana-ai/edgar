@@ -447,7 +447,7 @@ export const Keys: Story = {
   args: { page: 'keys' },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByText('Subscription · lent to teammates')).toBeVisible();
+    await expect(canvas.getByText('Subscription', { exact: true })).toBeVisible();
     await expect(canvas.getByText('Works · checked 10:02')).toBeVisible();
     await userEvent.click(canvas.getByRole('button', { name: 'Test: OpenAI API key' }));
     await expect(args.onTestKey).toHaveBeenCalledWith('cred_openai');
@@ -518,13 +518,12 @@ export const AddKey: Story = {
     await expect(field).toHaveAttribute('type', 'password');
     await expect(field).toHaveAttribute('autocomplete', 'off');
     await userEvent.type(field, 'sk-test-12345678');
-    await userEvent.click(dialog.getByRole('switch', { name: 'Lend to teammates' }));
+    await expect(dialog.queryByRole('switch', { name: 'Lend to teammates' })).toBeNull();
     await userEvent.click(dialog.getByRole('button', { name: 'Check and add' }));
     await expect(args.onAddKey).toHaveBeenCalledWith({
       provider: 'openai',
       kind: 'api_key',
       value: 'sk-test-12345678',
-      lent: true,
     });
     await waitFor(() => expect(body(canvasElement).queryByRole('alertdialog')).toBeNull());
   },
@@ -556,7 +555,7 @@ export const KeysAdmin: Story = {
   args: { page: 'keys', settings: loaded(SETTINGS_KEYS_ADMIN) },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByText('API key · sam@acme.dev · lent to teammates')).toBeVisible();
+    await expect(canvas.getByText('API key · sam@acme.dev')).toBeVisible();
     await expect(canvas.queryByRole('button', { name: 'Test: Anthropic API key' })).toBeNull();
     await expect(
       canvas.getByRole('button', { name: 'Test: Anthropic subscription' }),
@@ -628,7 +627,11 @@ export const Checks: Story = {
     const checks = within(within(canvasElement).getByRole('region', { name: 'Checks' }));
     await expect(checks.getByText('12 to look at')).toBeVisible();
     await userEvent.click(checks.getByRole('button', { name: 'Show 12, Projects' }));
-    await expect(checks.getByText('1–12 of 12 lines')).toBeVisible();
+    await expect(checks.getByText('1–10 of 12 lines')).toBeVisible();
+    await expect(checks.getByText(/projects\/billing/)).toBeVisible();
+    await expect(checks.queryByText(/projects\/admin/)).toBeNull();
+    await userEvent.click(checks.getByRole('button', { name: 'Next page' }));
+    await expect(checks.getByText('11–12 of 12 lines')).toBeVisible();
     await expect(checks.getByText(/projects\/admin/)).toBeVisible();
     await expect(checks.getByText('6 passed · 2 skipped')).toBeVisible();
     await expect(checks.queryByText(/EDGAR_URL not set/)).toBeNull();

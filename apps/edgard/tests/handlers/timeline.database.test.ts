@@ -36,10 +36,9 @@ async function seedMember(name: string): Promise<string> {
 /**
  * Stores a sealed provider key for a member; the bytes are filler, never a real key.
  * @param member The member id.
- * @param lent Whether other members may use it.
  * @returns The credential id.
  */
-async function seedCredential(member: string, lent: boolean): Promise<string> {
+async function seedCredential(member: string): Promise<string> {
   const row = await database
     .insertInto('credentials')
     .values({
@@ -47,7 +46,6 @@ async function seedCredential(member: string, lent: boolean): Promise<string> {
       provider: 'anthropic',
       kind: 'api_key',
       sealed: Buffer.alloc(29),
-      lent,
     })
     .returning('id')
     .executeTakeFirstOrThrow();
@@ -145,8 +143,8 @@ const reviewSession = await database
   .executeTakeFirstOrThrow();
 const payers = {
   'request-a': undefined,
-  'request-b': await seedCredential(ada, false),
-  'request-c': await seedCredential(grace, true),
+  'request-b': await seedCredential(ada),
+  'request-c': await seedCredential(grace),
 } as const;
 for (const [index, [key, credential]] of Object.entries(payers).entries()) {
   await database

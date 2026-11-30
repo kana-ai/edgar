@@ -67,6 +67,19 @@ describe('checkPrices', () => {
     ).toMatchObject([{ name: 'model prices', status: 'fail', code: 'error_database_unavailable' }]);
   });
 
+  test('skips until edgard first migrates a new database, which has no prices yet', async () => {
+    const unmigrated = () => Promise.resolve(ok(undefined));
+    expect(
+      await checkPrices(workspace, [agent('planner', 'sonnet')], environment, unmigrated),
+    ).toEqual([
+      {
+        name: 'model prices',
+        status: 'skip',
+        detail: 'skipped until edgard applies the migrations, on its first start',
+      },
+    ]);
+  });
+
   test.each([
     ['the workspace did not load', undefined, [agent('planner', 'sonnet')], environment],
     ['the agents did not load', workspace, undefined, environment],

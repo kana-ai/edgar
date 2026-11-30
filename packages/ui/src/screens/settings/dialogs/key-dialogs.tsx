@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Field, Input, Select, type SelectOption, Switch } from '#ui/field/index';
+import { Field, Input, Select, type SelectOption } from '#ui/field/index';
 import { keyName, PROVIDER_NAMES } from '#ui/screens/settings/settings-logic';
 import type { KeyKind, KeyProvider, ModelKey, NewModelKey } from '#ui/screens/settings/types';
 import { ConfirmationDialog, type ConfirmationOutcome } from '#ui/surfaces/index';
@@ -32,14 +32,11 @@ export type AddKeyDialogProps = Open & {
   onAdd: (key: NewModelKey) => Outcome;
 };
 
-/** A provider, a kind, the key itself and whether teammates may use it; the value is dropped after each try. */
+/** A provider, a kind and the key itself; the key pays only for runs its owner starts, and the value is dropped after each try. */
 export const AddKeyDialog = ({ open, onOpenChange, onAdd }: AddKeyDialogProps) => {
   const [provider, setProvider] = useState<KeyProvider>('anthropic');
   const [kind, setKind] = useState<KeyKind>('api_key');
   const [value, setValue] = useState('');
-  const [chosen, setLent] = useState(false);
-  const lendable = kind === 'api_key';
-  const lent = lendable && chosen;
   return (
     <ConfirmationDialog
       open={open}
@@ -53,7 +50,7 @@ export const AddKeyDialog = ({ open, onOpenChange, onAdd }: AddKeyDialogProps) =
         setValue('');
         return typed === ''
           ? { ok: false, message: 'Paste the key first.' }
-          : onAdd({ provider, kind, value: typed, lent });
+          : onAdd({ provider, kind, value: typed });
       }}
     >
       <div className="grid grid-cols-2 gap-3">
@@ -98,23 +95,7 @@ export const AddKeyDialog = ({ open, onOpenChange, onAdd }: AddKeyDialogProps) =
           }}
         />
       </Field.Root>
-      {lendable ? (
-        <div className="flex items-center justify-between gap-4">
-          <span>
-            <span className="block text-meta font-medium text-ink">Lend to teammates</span>
-            <span className="block text-meta text-muted">Their runs may use it too.</span>
-          </span>
-          <Switch
-            aria-label="Lend to teammates"
-            checked={lent}
-            onCheckedChange={(next) => {
-              setLent(next);
-            }}
-          />
-        </div>
-      ) : (
-        <p className="m-0 text-meta text-muted">A subscription pays only for runs you start.</p>
-      )}
+      <p className="m-0 text-meta text-muted">The key pays only for runs you start.</p>
     </ConfirmationDialog>
   );
 };
@@ -135,7 +116,7 @@ export const RemoveKeyDialog = ({
     open={open}
     onOpenChange={onOpenChange}
     title={`Remove the ${keyName(modelKey)}?`}
-    description={`${modelKey.lent ? 'Your runs and your teammates’ runs' : 'Your runs'} stop using it at once. Revoke it in the ${PROVIDER_NAMES[modelKey.provider]} console too; EDGAR can’t do that for you.`}
+    description={`Your runs stop using it at once. Revoke it in the ${PROVIDER_NAMES[modelKey.provider]} console too; EDGAR can’t do that for you.`}
     confirmLabel="Remove key"
     tone="danger"
     onConfirm={() => onRemove(modelKey.id)}

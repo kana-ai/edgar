@@ -365,10 +365,10 @@ export const ManyRunsOfATicket: Story = {
   ),
   play: async ({ canvasElement }) => {
     const panel = within(canvasElement).getByRole('complementary', { name: 'Runs of API-29' });
-    await expect(within(panel).getAllByRole('listitem')).toHaveLength(20);
-    await expect(within(panel).getByText('1–20 of 60 runs')).toBeVisible();
+    await expect(within(panel).getAllByRole('listitem')).toHaveLength(10);
+    await expect(within(panel).getByText('1–10 of 60 runs')).toBeVisible();
     await userEvent.click(within(panel).getByRole('button', { name: 'Next page' }));
-    await expect(within(panel).getAllByRole('listitem')).toHaveLength(20);
-    await expect(within(panel).getByText('21–40 of 60 runs')).toBeVisible();
+    await expect(within(panel).getAllByRole('listitem')).toHaveLength(10);
+    await expect(within(panel).getByText('11–20 of 60 runs')).toBeVisible();
   },
 };

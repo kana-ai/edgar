@@ -61,7 +61,7 @@ async function selectedOf(
 }
 
 /** How many runs each Home group shows before its link to all of them. */
-const groupLimit = 20;
+const groupLimit = 10;
 
 /**
  * Reads the first page of each group: everyone's, or only the runs the signed-in person started, in one project or every one; the finished group holds the runs that finished since midnight.
