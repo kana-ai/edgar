@@ -524,7 +524,7 @@ async function pollPage(
 
 const issueLink =
   /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/issues\/([1-9][0-9]{0,9})(?:[/?#]|$)/;
-const issueKey = /^([^#\s]+\/[^#\s]+)#([1-9][0-9]{0,9})$/;
+const issueKey = /^([^#\s/]+\/[^#\s/]+)#([1-9][0-9]{0,9})$/;
 
 /**
  * Reads one issue of the configured repositories as the feed reads it, with its context, by its link on github.com or as owner/name#number; a pull request, an issue of another repository and one GitHub does not have are no card.
