@@ -16,8 +16,10 @@ import {
   deliverNotice,
   enqueueHealth,
   enqueueNotice,
+  enqueueQuestion,
   extraNotifierSubscriber,
   notifierSubscriber,
+  type AskedNotice,
   type QueuedNotice,
 } from '../../src/delivery/notify';
 import { enqueue, outboxLane } from '../../src/delivery/outbox';
@@ -450,5 +452,55 @@ describe('notifier mounts after the first', () => {
       { subscriber: 'notifier', dedupe_key: 'question-1', status: 'dead', attempts: 2 },
       { subscriber: 'notifier:mail', dedupe_key: 'question-1', status: 'delivered', attempts: 1 },
     ]);
+  });
+});
+
+describe('a question asked again', () => {
+  const lena = { name: 'Lena', email: 'lena@example.com' };
+  const again: AskedNotice = {
+    kind: 'question',
+    card: { id: 'card-1', url: undefined, title: 'Fix the login', source: undefined },
+    question: 'Should the new sessions expire?',
+  };
+
+  /**
+   * Queues a second question for a run that already posted its first, after the answers given.
+   * @param answers The answers the first question's thread heard.
+   * @returns What the notifier posted.
+   */
+  async function askAgainAfter(answers: readonly (typeof lena)[]) {
+    const run = await queue([['question-1', question]]);
+    const fake = fakeNotifier();
+    await drainNotices(fake.notifier);
+    await transaction(database(), async (open) => {
+      for (const [index, by] of answers.entries())
+        await enqueueNotice(open, {
+          runId: run,
+          dedupeKey: `answered-${index}`,
+          notice: {
+            kind: 'question_update',
+            question: 'question-1',
+            update: { kind: 'answered', by },
+          },
+        });
+      await enqueueQuestion(open, { runId: run, dedupeKey: 'question-2', notice: again });
+      return ok(undefined);
+    });
+    await drainNotices(fake.notifier);
+    return fake.posts.map((post) => post.notice);
+  }
+
+  test('goes into the thread of the first, naming whoever answered last', async () => {
+    const posts = await askAgainAfter([{ name: 'Sam', email: 'sam@example.com' }, lena]);
+    expect(posts.at(-1)).toEqual({
+      kind: 'question_update',
+      thread: 'thread-1',
+      update: { kind: 'asked_again', question: 'Should the new sessions expire?', by: lena },
+    });
+  });
+
+  test('is posted on its own while nobody answered in the thread', async () => {
+    const posts = await askAgainAfter([]);
+    expect(posts.at(-1)).toEqual(again);
   });
 });

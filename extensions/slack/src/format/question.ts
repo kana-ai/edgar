@@ -153,7 +153,7 @@ export function endedText(card: NoticeCard, text: string): string {
  * @param update What became of it.
  * @param mention The Slack user id of the person the update names, when Slack knows them: whoever answered before for a question asked again, else whoever answered or took it.
  * @param run The run's page, if known, which a question asked again links where to answer to.
- * @returns The reply text, or undefined for a question asked again of nobody Slack knows.
+ * @returns The reply text, or undefined for a question asked again of nobody; a person Slack does not know is named in plain text.
  */
 export function updateText(
   update: QuestionUpdate,
@@ -161,10 +161,12 @@ export function updateText(
   run?: string,
 ): string | undefined {
   switch (update.kind) {
-    case 'asked_again':
-      return mention === undefined
+    case 'asked_again': {
+      const who = update.by === undefined ? mention && `<@${mention}>` : tagged(update.by, mention);
+      return who === undefined
         ? undefined
-        : `*Requires a human again* (<@${mention}>): ${asked(update.question, run)}`;
+        : `*Requires a human again* (${who}): ${asked(update.question, run)}`;
+    }
     case 'answered':
       return update.answer === undefined
         ? `It was taken by ${tagged(update.by, mention)}.`

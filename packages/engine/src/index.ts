@@ -87,8 +87,10 @@ export {
   deliverNotice,
   enqueueHealth,
   enqueueNotice,
+  enqueueQuestion,
   extraNotifierSubscriber,
   notifierSubscriber,
+  type AskedNotice,
   type QueuedNotice,
 } from './delivery/notify';
 export {
