@@ -18,16 +18,11 @@ import type {
 } from '@edgar/ui/screens';
 import { diffLines } from '@edgar/ui/screens';
 import { clockOf, dayOf, startedOf } from '#web/library/rules/format';
+import { everyPage } from '#web/library/api/pages';
 import { refusalStateOf, remoteOf, sentenceOf, valueOf } from '#web/library/rules/outcome';
 
-/** One page of a list as a route answers it: its rows, and the cursor of the page after it, null on the last page. */
-export type ListPage<Row> = { readonly rows: readonly Row[]; readonly nextCursor: string | null };
-
-/** Where a list stands after its first page: the cursor of the next page, and how many rows the whole list holds. */
-export type PageMark = { readonly nextCursor: string | null; readonly count: number };
-
 /** One member as the members route answers it. */
-export type MemberRow = OutputOf<'members'>['members'][number];
+type MemberRow = OutputOf<'members'>['members'][number];
 
 /** One check as the doctor route answers it. */
 type CheckRow = OutputOf<'doctor'>['checks'][number];
@@ -78,8 +73,6 @@ export type SettingsLoad =
       readonly kind: 'loaded';
       readonly settings: Remote<SettingsData, 'unavailable'>;
       readonly saved: SavedSettings | undefined;
-      readonly members: PageMark;
-      readonly checks: PageMark;
       readonly pages: ShownPages;
     };
 
@@ -205,17 +198,6 @@ function emptyLimit(key: string, label: string): Limit {
   return { key, label, help: '', limitCents: 0, spentCents: 0, spentLabel: '', share: false };
 }
 
-/**
- * Says how much of a list is shown.
- * @param shown The rows shown.
- * @param count The rows of the whole list.
- * @param noun What the rows are, in the plural.
- * @returns "50 of 120 members".
- */
-export function pageNote(shown: number, count: number, noun: string): string {
-  return `${shown} of ${count} ${noun}`;
-}
-
 const checkStates = {
   pass: 'ok',
   skip: 'skip',
@@ -228,7 +210,7 @@ const checkStates = {
  * @param checks The checks of a page.
  * @returns The rows.
  */
-export function checkRowsOf(checks: readonly CheckRow[]): readonly DoctorCheck[] {
+function checkRowsOf(checks: readonly CheckRow[]): readonly DoctorCheck[] {
   return checks.map((check) => ({
     name: check.detail,
     state: checkStates[check.status],
@@ -237,21 +219,6 @@ export function checkRowsOf(checks: readonly CheckRow[]): readonly DoctorCheck[]
       ? { output: { error: check.fix } }
       : {}),
   }));
-}
-
-/**
- * Maps a page of members with the grants of edgar.toml, for a page loaded after the first.
- * @param rows The members of the page.
- * @param email The signed-in email.
- * @param content edgar.toml as saved.
- * @returns The rows.
- */
-export function memberRowsOf(
-  rows: readonly MemberRow[],
-  email: string,
-  content: string,
-): readonly Member[] {
-  return membersOf(rows, email, grantsIn(content.split('\n')));
 }
 
 /**
@@ -291,7 +258,6 @@ function membersOf(
 
 /**
  * Lists the workspace grants of edgar.toml for emails that have not signed in yet, as open invites.
- * shortcut: only the first page of members is known here, so a grant of a member on a later page also reads as an invite; ask the server for the grants without a member when workspaces outgrow one page.
  * @param members The members, when they loaded.
  * @param grants The grants of edgar.toml.
  * @returns The invites.
@@ -366,9 +332,9 @@ function filesOf(settings: OutputOf<'settings'>): readonly SettingsFile[] {
  * Maps the settings route and the members onto the Settings screen; model keys are added apart, by keysOf.
  * shortcut: budgets and reminders have no route, so their data is empty and the kit does not list those pages; time zone, working hours and the server version are in no route, so General hides them.
  * @param settings The settings route's answer.
- * @param members The first page of members, when it loaded.
+ * @param members Every member, when they loaded.
  * @param email The signed-in email.
- * @param doctor The first page of the doctor's checks, when it loaded.
+ * @param doctor Every check of the doctor, when they loaded.
  * @returns What the Settings screen shows.
  */
 export function settingsOf(
@@ -444,14 +410,37 @@ export function pauseOf(pause: OutputOf<'pause'>, zone: string): PauseData {
 }
 
 /**
- * Reads where a list stands from its first page.
- * @param page The first page's answer.
- * @returns Its next cursor and count, or the end of an empty list when it failed.
+ * Reads every member, a page after another, so Members pages them in place and knows each grant's member.
+ * @param client The client for this request.
+ * @returns Every member as one answer, or the refusal.
  */
-function markOf(page: Outcome<PageMark>): PageMark {
-  return page.ok
-    ? { nextCursor: page.value.nextCursor, count: page.value.count }
-    : { nextCursor: null, count: 0 };
+async function everyMember(client: Client): Promise<Outcome<OutputOf<'members'>>> {
+  const pages = await everyPage(async (cursor) =>
+    client.call('members', { limit: 200, ...(cursor === undefined ? {} : { cursor }) }),
+  );
+  if (!pages.ok) return pages;
+  const [first] = pages.value;
+  return {
+    ok: true,
+    value: { ...first, members: pages.value.flatMap((page) => page.members), nextCursor: null },
+  };
+}
+
+/**
+ * Runs the doctor and reads every one of its checks, a page after another.
+ * @param client The client for this request.
+ * @returns Every check as one answer, or the refusal.
+ */
+async function everyCheck(client: Client): Promise<Outcome<OutputOf<'doctor'>>> {
+  const pages = await everyPage(async (cursor) =>
+    client.call('doctor', { limit: 200, ...(cursor === undefined ? {} : { cursor }) }),
+  );
+  if (!pages.ok) return pages;
+  const [first] = pages.value;
+  return {
+    ok: true,
+    value: { ...first, checks: pages.value.flatMap((page) => page.checks), nextCursor: null },
+  };
 }
 
 /**
@@ -523,9 +512,6 @@ export function testNoteOf(
   }
 }
 
-/** A list that loaded nothing past its first page. */
-const noMore: PageMark = { nextCursor: null, count: 0 };
-
 /**
  * Builds Settings for someone the settings route refuses: only their own model keys.
  * @param keys Their keys.
@@ -539,8 +525,6 @@ function keysOnly(keys: readonly ModelKey[], email: string): SettingsLoad {
     kind: 'loaded',
     settings: { state: 'loaded', result: { ok: true, value } },
     saved: undefined,
-    members: noMore,
-    checks: noMore,
     pages: memberPages,
   };
 }
@@ -561,8 +545,8 @@ export async function loadSettings(
 ): Promise<SettingsLoad> {
   const [settings, members, doctor, credentials, pause] = await Promise.all([
     client.call('settings', {}),
-    client.call('members', { limit: 20 }),
-    client.call('doctor', { limit: 20 }),
+    everyMember(client),
+    everyCheck(client),
     client.call('credentialsList', {}),
     client.call('pause', {}),
   ]);
@@ -590,8 +574,6 @@ export async function loadSettings(
         : settings,
     ),
     saved: file === undefined ? undefined : { content: file.content, sha256: file.sha256 },
-    members: markOf(members),
-    checks: markOf(doctor),
     pages: adminPages,
   };
 }

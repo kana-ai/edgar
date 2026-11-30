@@ -120,7 +120,10 @@ describe('client', () => {
       token: 'token-1',
       fetch: answering(
         200,
-        { ok: true, value: { email: 'a@b.co', role: 'viewer', waitingOnYou: 0 } },
+        {
+          ok: true,
+          value: { email: 'a@b.co', role: 'viewer', waitingOnYou: 0, running: 0, projects: [] },
+        },
         seen,
       ),
     });

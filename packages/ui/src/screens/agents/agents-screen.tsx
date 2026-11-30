@@ -8,7 +8,7 @@ import { matchAgents } from './agents-logic';
 import { AgentsSearch } from './agents-search';
 import { AgentsFailed, AgentsNoMatch, AgentsNone, AgentsSkeleton } from './agents-states';
 import { AgentsTable } from './agents-table';
-import { type MemoryMore, MemoryList } from './memory/memory-list';
+import { MemoryList } from './memory/memory-list';
 import { MemoryPanel } from './memory/memory-panel';
 import { MemoryIntro, MemoryNoMatch, MemoryRefused } from './memory/memory-states';
 import { ProposeDialog } from './memory/propose-dialog';
@@ -29,7 +29,6 @@ export type AgentsScreenProps = {
   agents: Remote<AgentsData, 'unavailable'>;
   /** The last memory search: undefined before one, loading while it runs, the server's sentence when refused. */
   memory: Remote<MemoryResults, string> | undefined;
-  memoryMore?: MemoryMore | undefined;
   onSearchMemory: (query: string) => void;
   /** The projects a memory can be proposed in; with none, or for a viewer, Propose stays hidden. */
   projects: readonly string[];
@@ -92,14 +91,7 @@ const MemoryBody = ({
       />
     );
   }
-  return (
-    <MemoryList
-      results={results}
-      more={props.memoryMore}
-      selectedId={selectedId}
-      onSelect={onSelect}
-    />
-  );
+  return <MemoryList results={results} selectedId={selectedId} onSelect={onSelect} />;
 };
 
 const HeaderEnd = (props: AgentsScreenProps & { onPropose: () => void }) => (

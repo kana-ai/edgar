@@ -1,5 +1,5 @@
+import { Button } from '#ui/button/index';
 import { cn } from '#ui/styling/index';
-import { formatCents, formatDuration } from './format';
 import { DASHED_RULE, ruledAt } from './rules';
 import { type ShownState, StatusChip, StatusIcon } from './status';
 import { ROW_TARGET } from './table';
@@ -13,14 +13,18 @@ export type RunListItem = {
   /** Where the ticket opens in its tracker, in a new tab, above the row's own click. */
   ticketHref?: string | undefined;
   title: string;
-  /** The second column: the question, the stage, or why it stopped. */
-  detail: string;
-  /** Shown only on rows that need a person, e.g. { state: 'waiting', label: 'Question' }. */
-  chip?: { state: ShownState; label?: string | undefined } | undefined;
-  who: string;
-  stage: { current: number; total: number };
-  costCents: number;
-  elapsedSeconds: number;
+  /** What the run does, waits for or came to: "Answer a question", "Implement · stage 4 of 9", "Merged". */
+  what?: string | undefined;
+  /** Draws `what` as a chip in this state, as for a finished run's outcome; the state's own word when `what` is left out. */
+  whatState?: ShownState | undefined;
+  /** The muted words after it: "waiting 12 min", "PR #482 · revision 2", why a run stopped. */
+  sub?: string | undefined;
+  /** How far a running run is through its stages, from 0 to 1. */
+  progress?: number | undefined;
+  /** Names a button that opens the run for what the person does there: "Answer", "Open". */
+  action?: string | undefined;
+  /** The right edge: "31 min · $1.80", "8 min", "17:58". */
+  end: string;
 };
 
 export type RunListProps = {
@@ -32,7 +36,7 @@ export type RunListProps = {
   className?: string | undefined;
 };
 
-/** The Home rows: one line per run, dashed rules between rows only; the title is the row's button, stretched over the row, so a linked ticket sits above it as its own link. */
+/** The Home rows: one line per run, with what it does or came to, a muted note, a progress bar while it runs, a button named for the next step and a time at the end; the title is the row's button, stretched over the row, so a linked ticket and the action sit above it. */
 export const RunList = ({ label, items, selectedKey, onSelect, className }: RunListProps) => {
   const selectedIndex = items.findIndex((item) => item.key === selectedKey);
   return (
@@ -59,19 +63,36 @@ export const RunList = ({ label, items, selectedKey, onSelect, className }: RunL
           >
             {item.title}
           </button>
-          <span className="min-w-0 flex-1 truncate text-muted">{item.detail}</span>
-          {item.chip !== undefined && (
-            <StatusChip state={item.chip.state} label={item.chip.label} />
+          {item.whatState === undefined ? (
+            <span className="shrink-0 font-medium text-ink">{item.what}</span>
+          ) : (
+            <StatusChip state={item.whatState} label={item.what} className="shrink-0" />
           )}
-          <span className="w-21 shrink-0 truncate text-meta text-muted">{item.who}</span>
-          <span className="w-7 shrink-0 text-end text-meta text-muted">
-            {item.stage.current}/{item.stage.total}
-          </span>
-          <span className="w-13 shrink-0 text-end text-meta text-muted">
-            {formatCents(item.costCents)}
-          </span>
-          <span className="w-14 shrink-0 text-end text-meta whitespace-nowrap text-muted">
-            {formatDuration(item.elapsedSeconds)}
+          <span className="min-w-0 flex-1 truncate text-meta text-muted">{item.sub}</span>
+          {item.progress === undefined ? null : (
+            <span
+              aria-hidden="true"
+              className="h-1 w-24 shrink-0 overflow-hidden rounded-full bg-wash"
+            >
+              <i
+                className="block h-full rounded-full bg-run"
+                style={{ width: `${Math.min(Math.max(item.progress, 0), 1) * 100}%` }}
+              />
+            </span>
+          )}
+          {item.action === undefined ? null : (
+            <Button
+              aria-label={`${item.action} ${item.title}`}
+              onClick={() => {
+                onSelect(item.key);
+              }}
+              className="z-1"
+            >
+              {item.action}
+            </Button>
+          )}
+          <span className="w-24 shrink-0 text-end text-meta whitespace-nowrap text-muted">
+            {item.end}
           </span>
         </li>
       ))}

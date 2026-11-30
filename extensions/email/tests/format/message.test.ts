@@ -46,6 +46,21 @@ describe('mailOf', () => {
     expect(mail.html).toContain(`<li><a href="${pull.url}">acme/web#13: Stop the crash</a></li>`);
   });
 
+  test.each(['pulls_ready', 'review_done'] as const)(
+    'says on whose behalf %s was done, by name, never by address',
+    (kind) => {
+      const behalf = { name: 'ada@example.com', email: 'ada@example.com' };
+      const shared = { card, summary: 'Stop the crash', behalf, pulls: [], risk: undefined };
+      const notice: Notice =
+        kind === 'pulls_ready'
+          ? { kind, ...shared, change: undefined, source: undefined }
+          : { kind, ...shared };
+      expect(mailOf(notice).text).toStartWith(
+        'ENG-1 - Fix the login\n\nOn behalf of ada.\n\nStop the crash\n\n',
+      );
+    },
+  );
+
   test.each([
     [
       {
@@ -170,5 +185,26 @@ describe('mailOf', () => {
     });
     expect(mail.subject).not.toContain('\n');
     expect(mail.subject.length).toBeLessThanOrEqual(151);
+  });
+});
+
+describe('the run page link of an ending', () => {
+  test('names the run page by the card and step the ending gave, and says where the run stopped', () => {
+    const mail = mailOf({
+      kind: 'question_update',
+      thread: 'op-1',
+      update: {
+        kind: 'ended',
+        outcome: 'failed',
+        said: 'I stopped at the Triage step. The program claude could not be checked.',
+        link: 'Open run ENG-412 · Triage',
+      },
+      context: { run: 'https://edgar.example.com/runs/1' },
+    });
+    expect(mail.text).toContain(
+      'I stopped at the Triage step. The program claude could not be checked.',
+    );
+    expect(mail.text).toContain('Open run ENG-412 · Triage');
+    expect(mail.text).not.toContain('Run page');
   });
 });

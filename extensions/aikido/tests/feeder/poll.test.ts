@@ -102,6 +102,7 @@ describe('aikidoFeeder', () => {
           severity_score: 95,
           actionable_at: 1795100000,
         }),
+        issue({ id: 3001, group_id: 47, affected_package: null, cve_id: null }),
         issue({
           id: 2001,
           group_id: 31,
@@ -118,7 +119,11 @@ describe('aikidoFeeder', () => {
       `/api/public/v1/issues/export?format=json&filter_status=open&per_page=${pageSize}&page=0`,
     ]);
     if (!result.ok) throw new Error(result.error.code);
-    const [first, second] = result.value.items;
+    const [first, unnamed, second] = result.value.items;
+    expect(unnamed).toMatchObject({
+      upstreamId: '47',
+      title: 'high open_source: an issue Aikido found',
+    });
     expect(first).toMatchObject({
       upstreamId: '24',
       version: new Date(1795100000 * 1000).toISOString(),
@@ -137,7 +142,7 @@ describe('aikidoFeeder', () => {
     expect(second).toMatchObject({ upstreamId: '31', title: 'high sast: SQL injection' });
     expect(second?.batch).toBeUndefined();
     expect(second?.body).toContain('- acme/api src/db.ts:42');
-    expect(JSON.parse(result.value.next)).toEqual({ open: [24, 31] });
+    expect(JSON.parse(result.value.next)).toEqual({ open: [24, 47, 31] });
     expect(result.value.complete).toBe(true);
   });
 
@@ -199,7 +204,11 @@ describe('aikidoFeeder', () => {
       labels: ['security', 'critical', 'open_source', 'svc:web'],
     });
     expect(web?.body).not.toContain('acme/api');
-    expect(plain).toMatchObject({ upstreamId: '24', state: 'closed' });
+    expect(plain).toMatchObject({
+      upstreamId: '24',
+      state: 'closed',
+      title: 'An Aikido issue is no longer open',
+    });
     expect(JSON.parse(result.value.next)).toEqual({ open: [], split: ['24:api', '24:web'] });
   });
 

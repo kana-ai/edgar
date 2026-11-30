@@ -266,6 +266,9 @@ KillMode=mixed
 TimeoutStopSec=30
 WatchdogSec=10min
 NotifyAccess=all
+StateDirectory=edgar-work
+EnvironmentFile=-/var/lib/edgar-work/last-stop
+ExecStopPost=/bin/sh -c 'if [ "$$SERVICE_RESULT" = watchdog ]; then echo "EDGAR_WATCHDOG_KILLED=$$INVOCATION_ID"; fi > /var/lib/edgar-work/last-stop'
 
 [Install]
 WantedBy=multi-user.target
@@ -277,9 +280,11 @@ sudo systemctl enable --now edgar-work edgar-serve
 journalctl -u edgar-work -f
 ```
 
-`edgard` writes JSON log lines to standard output, so journald keeps them. A value that looks like a token, a key or a URL's password is written as `[redacted]`; see [the security model](../concepts/security-model.md#how-secrets-are-kept). It exits with code 2 when an `EDGAR_` variable is wrong and 1 when a part does not start; `Restart=on-failure` brings it back. Start `edgar-work` first: it runs the migrations.
+`edgard` writes JSON log lines to standard output, so journald keeps them. A value that looks like a token, a key or a URL's password, or that is the value of one of the workspace's credential variables, is written as `[redacted]`; see [the security model](../concepts/security-model.md#how-secrets-are-kept). It exits with code 2 when an `EDGAR_` variable is wrong and 1 when a part does not start; `Restart=on-failure` brings it back. Start `edgar-work` first: it runs the migrations.
 
 With `WatchdogSec`, the worker tells systemd it is alive after each heartbeat that stamps its row, every 30 seconds while every pass is healthy and the database answers. A worker that stays stuck, lagging or cut off from its database for 10 minutes stops telling it, and systemd kills and restarts it. `NotifyAccess=all` lets the `systemd-notify` program the worker runs reach systemd. Without `WatchdogSec`, the worker sends nothing.
+
+systemd tells the next start nothing about why the last one stopped, so the last three lines pass it on. After each stop, `ExecStopPost` writes `/var/lib/edgar-work/last-stop`: `EDGAR_WATCHDOG_KILLED` with the invocation id of the killed run when the watchdog killed it, and nothing otherwise. `EnvironmentFile` reads that file before the next start, and `StateDirectory` keeps the folder, owned by the service user. A worker that starts with `EDGAR_WATCHDOG_KILLED` queues one `unhealthy` [health notice](../guides/email.md#health-notices), "A worker of EDGAR <release> was restarted because it stopped answering its watchdog.", and logs `restarted by the watchdog`. The invocation id keys the notice, so it goes out once for each killed run. For a template unit `edgar-work@.service`, name the file with `%i`, such as `last-stop-%i`.
 
 On `systemctl stop` or a deploy, `edgard` stops claiming steps, stops the steps it holds with their agent sessions and checks, puts their runs back in the queue, and exits 0 within 20 seconds; the next process resumes each step once. `TimeoutStopSec=30` gives it that time, and `KillMode=mixed` sends the stop signal to `edgard` alone, so it stops its sessions and checks itself.
 

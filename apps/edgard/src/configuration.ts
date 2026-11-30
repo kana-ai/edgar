@@ -61,6 +61,10 @@ const Variables = z.object({
     .default('development'),
   EDGAR_WEB_URL: EdgarAddress.transform((address) => address.replace(/\/+$/, '')).optional(),
   EDGAR_PUBLIC_URL: EdgarAddress.transform((address) => address.replace(/\/+$/, '')).optional(),
+  EDGAR_WATCHDOG_KILLED: z
+    .string()
+    .regex(/^[0-9a-f]{32}$/, "use the 32-character invocation id systemd gives a unit's run")
+    .optional(),
 });
 
 /** Where Edgar keeps the tools and modules it installs for projects. */
@@ -91,6 +95,8 @@ export interface Configuration {
   readonly sessions: SessionSettings | undefined;
   readonly web: string | undefined;
   readonly publicAddress: string | undefined;
+  /** The systemd invocation id of the worker the watchdog last killed, which the unit writes for the next start. */
+  readonly watchdogKilled: string | undefined;
 }
 
 /**
@@ -195,6 +201,7 @@ export function parseConfiguration(
       sessions: sessions.value,
       web: parsed.data.EDGAR_WEB_URL,
       publicAddress: parsed.data.EDGAR_PUBLIC_URL,
+      watchdogKilled: parsed.data.EDGAR_WATCHDOG_KILLED,
     }),
   );
 }

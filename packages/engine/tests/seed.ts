@@ -1,3 +1,4 @@
+import { expect } from 'bun:test';
 import {
   microUsd,
   ok,
@@ -9,13 +10,7 @@ import {
   type StepId,
   type WorkerId,
 } from '@edgar/core';
-import {
-  jsonb,
-  transaction,
-  type Database,
-  type JsonValue,
-  type StepsTable,
-} from '@edgar/database';
+import { jsonb, transaction, type Database, type StepsTable } from '@edgar/database';
 import { sql, type Insertable, type RawBuilder } from 'kysely';
 import { commit } from '../src/store/guard';
 import type { Fence } from '../src/store/leases';
@@ -289,7 +284,7 @@ export async function seedCardThread(database: Database, run: RunId): Promise<vo
 /** What a run told about how it ended: the version of each comment owed in its ended slot, and each ended update queued for its thread. */
 export interface Told {
   readonly comments: readonly number[];
-  readonly notices: readonly JsonValue[];
+  readonly notices: readonly unknown[];
 }
 
 /**
@@ -317,16 +312,22 @@ export async function toldOf(database: Database, run: RunId): Promise<Told> {
   };
 }
 
+/** Matches any text, for the sentence and link name an ending carries. */
+const someText: unknown = expect.any(String);
+
 /**
- * The update a run's thread is queued when the run ends.
+ * The update a run's thread is queued when the run ends, with any sentence and link name; a cancel's update carries neither.
  * @param run The run.
  * @param outcome How it ended.
  * @returns The queued notice, as stored.
  */
-export function endedNotice(run: RunId, outcome: 'failed' | 'timed_out'): JsonValue {
+export function endedNotice(run: RunId, outcome: 'failed' | 'timed_out' | 'cancelled'): unknown {
   return {
     kind: 'question_update',
     question: `${run}:question`,
-    update: { kind: 'ended', outcome },
+    update:
+      outcome === 'cancelled'
+        ? { kind: 'ended', outcome }
+        : { kind: 'ended', outcome, said: someText, link: someText },
   };
 }

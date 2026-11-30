@@ -33,6 +33,13 @@ describe('defineRuntime', () => {
     ]).toEqual(['codex', undefined]);
   });
 
+  test('keeps the oldest version the runtime supports, so the doctor can compare it', () => {
+    expect([
+      defineRuntime({ ...adapter, minimumVersion: '0.172.0' }).minimumVersion,
+      defineRuntime(adapter).minimumVersion,
+    ]).toEqual(['0.172.0', undefined]);
+  });
+
   test.each([
     ['the plain object it was given', adapter],
     ['a look-alike copy', { ...defineRuntime(adapter) }],

@@ -12,30 +12,17 @@ const editing: Editing = {
 };
 
 describe('GeneralSection', () => {
-  test('lists the checks of this page, with Load more only when there is a next page', () => {
+  test('lists every check, with no Load more', () => {
     const data = {
       name: 'demo',
       lastCheck: '1 of 2 passed',
       checks: [{ name: 'EDGAR_HOST is set', state: 'ok' }],
     } as const;
-    const { rerender } = render(
-      <GeneralSection
-        data={data}
-        editing={editing}
-        onOpenFiles={() => undefined}
-        checksMore={{ note: '1 of 2 checks', onLoad: () => undefined }}
-      />,
-    );
-    const first = [
+    render(<GeneralSection data={data} editing={editing} onOpenFiles={() => undefined} />);
+    expect([
       screen.getByText('EDGAR_HOST is set').textContent,
-      screen.queryByRole('button', { name: 'Load more' }) !== null,
-    ];
-    rerender(<GeneralSection data={data} editing={editing} onOpenFiles={() => undefined} />);
-    expect([...first, screen.queryByRole('button', { name: 'Load more' })]).toEqual([
-      'EDGAR_HOST is set',
-      true,
-      null,
-    ]);
+      screen.queryByRole('button', { name: 'Load more' }),
+    ]).toEqual(['EDGAR_HOST is set', null]);
   });
 
   test('shows the name rule as a quiet hint, then the problem under the field in its place', () => {
