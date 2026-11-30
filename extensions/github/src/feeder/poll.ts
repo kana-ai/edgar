@@ -513,8 +513,45 @@ async function pollPage(
   return ok({ items: items.value, comments, next: resume, complete });
 }
 
+const issueLink =
+  /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/issues\/([1-9][0-9]{0,9})(?:[/?#]|$)/;
+const issueKey = /^([^#\s]+\/[^#\s]+)#([1-9][0-9]{0,9})$/;
+
 /**
- * Builds the GitHub feeder: issues of the configured repositories, pull requests dropped, one page per poll, each open issue with its newest comments and the links of the issues and pull requests linking to it; an issue assigned to Edgar's own account, the token's user or the App's bot, is flagged as assigned to Edgar.
+ * Reads one issue of the configured repositories as the feed reads it, with its context, by its link on github.com or as owner/name#number; a pull request, an issue of another repository and one GitHub does not have are no card.
+ * @param context The repositories, the token and the fetcher.
+ * @param viewerOf Reads the token's account id, once per feeder.
+ * @param reference The card's link or key.
+ * @param signal Cancels the calls.
+ * @returns The feed item, undefined when there is no such card, or the classified failure.
+ */
+async function readCard(
+  context: GithubFeedContext,
+  viewerOf: (signal: AbortSignal) => Promise<Result<number, ProviderError>>,
+  reference: string,
+  signal: AbortSignal,
+): Promise<Result<FeedItem | undefined, ProviderError>> {
+  const trimmed = reference.trim();
+  const parts = issueLink.exec(trimmed) ?? issueKey.exec(trimmed);
+  const named = parts?.[1]?.toLowerCase();
+  const repo = (context.options.repos ?? []).find((each) => each.toLowerCase() === named);
+  if (repo === undefined || parts === null) return ok(undefined);
+  const call: Call = { operation: 'issues.get', target: repo, read: true };
+  const path = `/repos/${repo}/issues/${parts[2] ?? ''}`;
+  const token = credentialOf(context);
+  const answer = await rest({ ...call, method: 'GET', fetch: context.fetch, token, path }, signal);
+  if (!answer.ok) return answer.error.code === 'error_github_not_found' ? ok(undefined) : answer;
+  const issue = Issue.safeParse(answer.value.body);
+  if (!issue.success) return err(badAnswer(call, issue.error.issues));
+  if (issue.data.pull_request !== undefined) return ok(undefined);
+  const viewer = (issue.data.assignees ?? []).length > 0 ? await viewerOf(signal) : undefined;
+  if (viewer !== undefined && !viewer.ok) return viewer;
+  const items = await itemsOf(context, repo, [issue.data], viewer?.value, signal);
+  return items.ok ? ok(items.value[0]) : items;
+}
+
+/**
+ * Builds the GitHub feeder: issues of the configured repositories, pull requests dropped, one page per poll, each open issue with its newest comments and the links of the issues and pull requests linking to it; an issue assigned to Edgar's own account, the token's user or the App's bot, is flagged as assigned to Edgar; it also reads one issue of those repositories by its link or key.
  * @param context The options, the token and the host's fetcher.
  * @returns The feeder.
  */
@@ -536,5 +573,8 @@ export function githubFeeder(context: GithubFeedContext): Feeder {
     viewer = parsed.data.id;
     return ok(viewer);
   };
-  return { poll: (position, signal) => pollPage(context, viewerOf, position, signal) };
+  return {
+    poll: (position, signal) => pollPage(context, viewerOf, position, signal),
+    item: (reference, signal) => readCard(context, viewerOf, reference, signal),
+  };
 }

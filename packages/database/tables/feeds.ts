@@ -56,10 +56,25 @@ export interface DecisionsTable {
   readonly updated_at: Generated<Date>;
 }
 
-/** The tables of migration 0008, with decisions from 0025. */
+/** The `card_requests` table: an Admin's ask for a run of one card of a feed, by its id or link, and the run it started or found, or why none started. */
+export interface CardRequestsTable {
+  readonly id: Generated<string>;
+  readonly feed_id: string;
+  readonly reference: string;
+  readonly requested_by: string | null;
+  readonly requested_at: Generated<Date>;
+  readonly due_at: Generated<Date>;
+  readonly run_id: string | null;
+  readonly started: boolean | null;
+  readonly failure: Json | null;
+  readonly settled_at: Date | null;
+}
+
+/** The tables of migration 0008, with decisions from 0025 and card requests from 0030. */
 export interface FeedTables {
   readonly feeds: FeedsTable;
   readonly cursors: CursorsTable;
   readonly feed_items: FeedItemsTable;
   readonly decisions: DecisionsTable;
+  readonly card_requests: CardRequestsTable;
 }
