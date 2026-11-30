@@ -172,6 +172,8 @@ export type SettingsData = {
   readonly invites: readonly Invite[];
   /** Model keys; left out when they did not load. */
   readonly keys?: readonly ModelKey[] | undefined;
+  /** Whether the workspace lets a member lend a subscription; an API key may always be lent. */
+  readonly lendSubscriptions?: boolean | undefined;
   readonly pause: PauseData;
   readonly files: readonly SettingsFile[];
   /** "Last written 10:14 by Ada Park, in Settings". */

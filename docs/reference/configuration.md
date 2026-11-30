@@ -60,6 +60,9 @@ review_passes = 3
 large_diff_lines = 200
 min_free_disk_gb = 2
 
+[credentials]
+lend_subscriptions = false
+
 [agents]
 skills = ["standards"]
 
@@ -158,6 +161,14 @@ Limits on what a card run and a Chat answer do. Every key is optional, and an un
 | `min_free_disk_gb`   | 0 to 10000          | `2`     | The free disk, in gigabytes, below which a worker starts no new run. EDGAR looks at most once a minute at the workspace folder and, on a worker with sessions, `EDGAR_SLOTS_ROOT`, `EDGAR_RUNS_ROOT` and `EDGAR_CACHE_ROOT`. Runs already going finish. While it is low, the worker's health check warns and logs `disk low`, and each time it goes low EDGAR queues one `unhealthy` health notice. 0 turns the floor off.                                                                                                                                                                                                                             |
 | `daily_usd`          | above 0, to 1000000 | none    | The most the workspace may spend on models in a UTC day, in dollars, over every project, Chat answers included. Once the day's spend reaches it, no new run starts, a Chat answer's included: it waits, and starts on its own the next UTC day, or after a restart with the cap raised. Runs already going carry on, so the day can end a little over the cap. A worker looks once a minute, and the first look that finds a cap reached sends one `unhealthy` [health notice](../guides/email.md#health-notices) for that day, or that month for `monthly_usd`, saying what was spent and until when new runs wait. Absent, the day has no money cap. |
 | `monthly_usd`        | above 0, to 1000000 | none    | The same over a UTC calendar month. The Usage route reads both caps, what each window spent and whether new runs wait, as `limits`, for a reader who sees every project. The Usage page shows them beside the day and the month, draws the daily cap on its chart, and says when new runs wait.                                                                                                                                                                                                                                                                                                                                                        |
+
+### [credentials]
+
+How members' stored model credentials may serve teammates. Optional, and an unknown key is refused. Edgar reads it when it starts, so a change applies after a restart.
+
+| Key                  | Type    | Default | Meaning                                                                                                                                                                                                                                                                                                           |
+| -------------------- | ------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lend_subscriptions` | boolean | `false` | Whether a member may lend a stored subscription (a Claude token or a ChatGPT login) to teammates' runs. Off, a subscription pays only for the runs its owner starts, and lending one is refused with `error_credential_lend_off`. API keys may always be lent. Check your provider's terms before you turn it on. |
 
 ### [agents]
 

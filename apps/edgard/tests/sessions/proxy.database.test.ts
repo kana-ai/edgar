@@ -20,7 +20,12 @@ describe('startModelProxy with member credentials', () => {
     const served: ProxyOptions[] = [];
     const sent: string[] = [];
     const proxy = startModelProxy({
-      members: { database: fresh.database, key: key.value, seen: new Set() },
+      members: {
+        database: fresh.database,
+        key: key.value,
+        seen: new Set(),
+        lendSubscriptions: false,
+      },
       environment: { CLAUDE_CODE_OAUTH_TOKENS: 'sentinel-token-1', ANTHROPIC_API_KEY: realKey },
       spendOf: () => Promise.resolve(ok(0)),
       upstream: (_url, init) => {
