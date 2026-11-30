@@ -4,9 +4,18 @@ import {
   problem,
   type Environment,
   type ExtensionMount,
+  type Problem,
   type Result,
 } from '@edgar/core';
-import { defaultSessionPath, launcher, readCommand, redactor, runtimeOf } from '@edgar/runtime';
+import {
+  checkVersion,
+  defaultSessionPath,
+  launcher,
+  readCommand,
+  redactor,
+  runtimeOf,
+  type RuntimeAdapter,
+} from '@edgar/runtime';
 import { constants } from 'node:fs';
 import { access } from 'node:fs/promises';
 import { errors } from '../error';
@@ -58,28 +67,47 @@ async function checkLauncher(probes: HostProbes): Promise<readonly Check[]> {
 }
 
 /**
- * Runs a runtime's program with `--version` on the session PATH.
+ * Builds the failing check of a mount's runtime program.
  * @param mount The mount that provides the runtime.
- * @param binary The program.
+ * @param found What went wrong.
+ * @returns The failing check, tagged with the mount.
+ */
+function binaryFailure(mount: string, found: Problem): readonly Check[] {
+  return failures('runtime binary', [found]).map((check) => ({ ...check, mount }));
+}
+
+/**
+ * Runs a runtime's program with `--version` on the session PATH, and compares the version with the oldest one the runtime supports, when it states one.
+ * @param mount The mount that provides the runtime.
+ * @param adapter The runtime.
+ * @param binary The runtime's program.
  * @param path The session PATH.
  * @param probes The probes.
- * @returns The check, with the version or the command and the end of its stderr.
+ * @returns The check: the version, or the command and the end of its stderr, or the version found and the minimum.
  */
 async function checkBinary(
   mount: string,
+  adapter: RuntimeAdapter,
   binary: string,
   path: string,
   probes: HostProbes,
 ): Promise<readonly Check[]> {
   const read = await probes.read([binary, '--version'], { PATH: path });
-  if (read.ok) {
-    const version = evidence(read.value.trim().split('\n')[0] ?? '');
-    return [{ ...pass('runtime binary', `${binary}: ${version}`), mount }];
+  if (!read.ok) {
+    const details = { command: `${binary} --version`, path, binary, reason: evidence(read.error) };
+    return binaryFailure(mount, problem(errors, 'error_runtime_binary_unrunnable', details));
   }
-  const details = { command: `${binary} --version`, path, binary, reason: evidence(read.error) };
-  return failures('runtime binary', [
-    problem(errors, 'error_runtime_binary_unrunnable', details),
-  ]).map((check) => ({ ...check, mount }));
+  const minimum = adapter.minimumVersion;
+  if (minimum !== undefined) {
+    const supported = checkVersion(adapter.name, binary, read.value, minimum);
+    if (!supported.ok) {
+      const found = evidence(supported.error.vendorCode ?? '');
+      const details = { binary, path, found, runtime: adapter.name, minimum };
+      return binaryFailure(mount, problem(errors, 'error_runtime_version_too_old', details));
+    }
+  }
+  const version = evidence(read.value.trim().split('\n')[0] ?? '');
+  return [{ ...pass('runtime binary', `${binary}: ${version}`), mount }];
 }
 
 /**
@@ -103,7 +131,9 @@ export async function checkHost(
   for (const mount of mounts) {
     const adapter = runtimeOf(mount.runtime);
     if (adapter.ok && adapter.value.binary !== undefined)
-      checks.push(...(await checkBinary(mount.mountId, adapter.value.binary, path, probes)));
+      checks.push(
+        ...(await checkBinary(mount.mountId, adapter.value, adapter.value.binary, path, probes)),
+      );
   }
   return checks;
 }
