@@ -77,4 +77,12 @@ describe('without limits', () => {
       true,
     ]);
   });
+
+  test('says nothing of a limit the reader cannot see', () => {
+    const hidden: Budget = { ...open, limitsHidden: true };
+    expect([todayNote(hidden), todayNote({ ...hidden, todayEstimateCents: 0 })]).toEqual([
+      '$3.25 still running',
+      '',
+    ]);
+  });
 });

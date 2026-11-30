@@ -11,6 +11,7 @@ import type {
   StageCost,
   UsageChart,
   UsageData,
+  UsageNotice,
 } from '@edgar/ui/screens';
 import type { UsagePaging } from '#web/library/rules/address';
 import { dayOf } from '#web/library/rules/format';
@@ -127,12 +128,14 @@ function daysOf(window: UsageWindow, days: Page): readonly DayCost[] {
 }
 
 /**
- * Draws the spend per day with a round top and a tick halfway.
+ * Draws the spend per day with a round top and a tick halfway, and the daily limit as a line when one is set.
  * @param days The days of the window.
- * @returns The chart; no limit line, since the workspace sets no daily limit.
+ * @param today The day the window ends on.
+ * @param dailyCap The daily limit in cents, or null without one.
+ * @returns The chart.
  */
-function chartOf(days: readonly DayCost[], today: string): UsageChart {
-  const highest = Math.max(100, ...days.map((day) => day.cents));
+function chartOf(days: readonly DayCost[], today: string, dailyCap: number | null): UsageChart {
+  const highest = Math.max(100, dailyCap ?? 0, ...days.map((day) => day.cents));
   const step = 10 ** Math.floor(Math.log10(highest));
   const max = Math.ceil(highest / step) * step;
   return {
@@ -146,7 +149,7 @@ function chartOf(days: readonly DayCost[], today: string): UsageChart {
     axis: days.flatMap((day, index) => (index % 7 === 0 ? [{ index, label: day.label }] : [])),
     max,
     ticks: [0, max / 2, max],
-    limit: false,
+    limit: dailyCap !== null,
     drill: true,
   };
 }
@@ -210,27 +213,48 @@ function runsOf(
 }
 
 /**
- * Carries today and the month into the budget row. edgar.toml sets no daily, monthly or per-run money limit (its [limits] cap attempts, rounds, CI and pull requests), so every limit is null and the row says none is set; a run's own cap shows on its row and its Run page.
+ * Carries today and the month into the budget row, beside the workspace's daily and monthly limits from edgar.toml. A reader who does not see every project gets no limits, and the row says nothing of them. A run's own cap shows on its row and its Run page. shortcut: the share sets the day and the month in the display zone against caps the engine counts in UTC, so near midnight it can differ from what the engine enforces; read `spentCents` once a page shows the caps apart.
  * @param window The window.
  * @param days The days of the window.
  * @param total The month's spend.
+ * @param limits The workspace's limits, absent for a reader who does not see every project.
  * @returns The budget.
  */
-function budgetOf(window: UsageWindow, days: readonly DayCost[], total: number): Budget {
+function budgetOf(
+  window: UsageWindow,
+  days: readonly DayCost[],
+  total: number,
+  limits: Page['limits'],
+): Budget {
   const [year, month] = [Number(window.today.slice(0, 4)), Number(window.today.slice(5, 7))];
   const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
   return {
     todayCents: days.at(-1)?.cents ?? 0,
     todayEstimateCents: 0,
     monthCents: total,
-    dailyLimitCents: null,
-    monthlyLimitCents: null,
+    dailyLimitCents: limits?.daily.capCents ?? null,
+    monthlyLimitCents: limits?.monthly.capCents ?? null,
     runLimitCents: null,
+    ...(limits === undefined ? { limitsHidden: true } : {}),
     dayOfMonth: days.length,
     daysInMonth,
     monthEnd: short.format(
       noonOf(`${window.today.slice(0, 8)}${String(daysInMonth).padStart(2, '0')}`),
     ),
+  };
+}
+
+/**
+ * Says that new runs wait because the workspace reached a spend limit.
+ * @param limits The workspace's limits, absent for a reader who does not see every project.
+ * @returns The notice, or undefined while no run waits for a limit.
+ */
+function heldOf(limits: Page['limits']): UsageNotice | undefined {
+  if (limits?.held !== true) return undefined;
+  return {
+    tone: 'wait',
+    lead: 'New runs wait.',
+    text: 'The workspace reached its spend limit. Runs that have not started begin when the day or month turns, or once the limit is raised.',
   };
 }
 
@@ -283,12 +307,14 @@ export function usageOf(
   const { stages, models } = breakdownOf(answers);
   const total = answers.days.totalCents;
   const count = answers.runs.count;
+  const budget = budgetOf(window, days, total, answers.days.limits);
   const data: UsageData = {
     range: `${monthOf(window.today)} · days are ${clock.zone} days`,
     summary: `Updated ${updatedOf(clock)}`,
     runCount: count,
-    budget: budgetOf(window, days, total),
-    chart: chartOf(days, window.today),
+    budget,
+    chart: chartOf(days, window.today, budget.dailyLimitCents),
+    notice: heldOf(answers.days.limits),
     meta: {
       run: String(count),
       day: String(days.length),

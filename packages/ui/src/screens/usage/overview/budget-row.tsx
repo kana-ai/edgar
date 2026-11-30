@@ -5,7 +5,7 @@ import type { Budget } from '#ui/screens/usage/types';
 
 export type BudgetRowProps = {
   budget: Budget;
-  /** An Admin gets the way to Settings, once a limit is set; everyone else reads where limits change. */
+  /** An Admin gets the way to Settings, once a limit is set; everyone else reads that limits are set in edgar.toml. */
   canChange: boolean;
   runCount: number;
   onOpenRun: (ticket: string) => void;
@@ -64,7 +64,7 @@ export const BudgetRow = ({ budget: b, canChange, runCount, onOpenRun }: BudgetR
             Change in Settings
           </a>
         ) : (
-          <span>Admins change limits in Settings</span>
+          <span>Limits are set in edgar.toml</span>
         )}
       </div>
       <div className="grid grid-cols-3 gap-x-8">

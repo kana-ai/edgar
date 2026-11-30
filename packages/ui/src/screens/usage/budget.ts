@@ -23,14 +23,14 @@ export const todayTone = (b: Budget): MeterTone => {
   return b.todayCents >= limit * WARN_AT ? 'warn' : 'normal';
 };
 
-/** "27% · $3.25 of it estimated", "$1.84 over: working stages finished", "Nothing spent yet", "No daily limit · $3.25 still running". */
+/** "27% · $3.25 of it estimated", "$1.84 over: working stages finished", "Nothing spent yet", "No daily limit · $3.25 still running", or nothing of a limit the reader cannot see. */
 export const todayNote = (b: Budget): string => {
   const limit = b.dailyLimitCents;
   if (b.todayCents === 0) return 'Nothing spent yet';
   if (limit === null) {
-    return b.todayEstimateCents === 0
-      ? 'No daily limit'
-      : `No daily limit · ${formatCents(b.todayEstimateCents)} still running`;
+    const running = `${formatCents(b.todayEstimateCents)} still running`;
+    if (b.limitsHidden === true) return b.todayEstimateCents === 0 ? '' : running;
+    return b.todayEstimateCents === 0 ? 'No daily limit' : `No daily limit · ${running}`;
   }
   if (b.todayCents > limit) {
     return `${formatCents(b.todayCents - limit)} over: working stages finished`;

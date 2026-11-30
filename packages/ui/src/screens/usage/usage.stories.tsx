@@ -259,7 +259,7 @@ export const ViewerByStage: Story = {
   args: { accountName: 'Theo Grant', canChangeLimits: false, tab: 'stage' },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByText('Admins change limits in Settings')).toBeVisible();
+    await expect(canvas.getByText('Limits are set in edgar.toml')).toBeVisible();
     await expect(canvas.queryByRole('link', { name: 'Change in Settings' })).toBeNull();
     await expect(canvas.getByText('6 stages and Chat')).toBeVisible();
   },
