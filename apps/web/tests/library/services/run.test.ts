@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { Changes } from '@edgar/contracts';
+import { refusalCauses } from '#web/library/rules/outcome';
 import { loadDiff, loadRun, loadTurns } from '#web/library/services/run';
 import {
   accepted,
@@ -58,14 +59,33 @@ describe('loadRun', () => {
 });
 
 describe('loadRun when a part fails', () => {
-  test('marks the tab whose part was refused as failed, not empty', async () => {
-    const { client } = routedClient((path) =>
-      path === `${base}/checks` ? refused : runPage(path),
-    );
+  test('marks each refused tab failed with the cause its own refusal code names', async () => {
+    const internal = {
+      body: {
+        ok: false,
+        error: { code: 'unavailable', message: 'Edgar hit an internal error.', errorId: 'e-1' },
+      },
+      status: 500,
+    };
+    const { client } = routedClient((path) => {
+      if (path === `${base}/checks`) return refused;
+      if (path === `${base}/changes`) return internal;
+      return runPage(path);
+    });
     const load = await loadRun(client, runId, false, undefined, now, 'UTC');
     expect(load).toMatchObject({
       kind: 'page',
-      run: { result: { ok: true, value: { failed: ['checks'] } } },
+      run: {
+        result: {
+          ok: true,
+          value: {
+            failed: [
+              { tab: 'checks', cause: refusalCauses.not_permitted },
+              { tab: 'changes', cause: refusalCauses.unavailable },
+            ],
+          },
+        },
+      },
     });
   });
 });
