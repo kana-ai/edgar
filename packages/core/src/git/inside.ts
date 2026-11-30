@@ -18,10 +18,11 @@ function namesGit(segment: string): boolean {
 export function normalised(root: string, path: string): string | undefined {
   const unified = path.replaceAll('\\', '/');
   if (unified.length === 0 || unified.includes('\0')) return undefined;
-  if (posix.isAbsolute(unified) || /^[A-Za-z]:/.test(unified)) return undefined;
+  if (posix.isAbsolute(unified)) return undefined;
   const base = posix.resolve('/', root);
   const relative = posix.relative(base, posix.resolve(base, unified));
   if (relative === '' || relative === '..' || relative.startsWith('../')) return undefined;
+  if (/^[A-Za-z]:/.test(relative)) return undefined;
   return relative.split('/').some(namesGit) ? undefined : relative;
 }
 

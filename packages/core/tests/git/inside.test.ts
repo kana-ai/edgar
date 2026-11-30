@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { inside } from '../../src/git/inside';
+import fc from 'fast-check';
+import { inside, normalised } from '../../src/git/inside';
 
 const root = '/work/checkout';
 
@@ -21,6 +22,7 @@ describe('inside', () => {
     ['the root after normalising', 'src/..'],
     ['an absolute path', '/etc/passwd'],
     ['a drive path', 'C:/Windows/system.ini'],
+    ['a drive path behind ./', './C:/Windows/system.ini'],
     ['a parent escape', '../outside.txt'],
     ['an escape after normalising', 'src/../../outside.txt'],
     ['a backslash escape', 'src\\..\\..\\outside.txt'],
@@ -39,5 +41,45 @@ describe('inside', () => {
     const started = performance.now();
     expect(inside(root, `docs/${' . '.repeat(100_000)}x`)).toBe(true);
     expect(performance.now() - started).toBeLessThan(500);
+  });
+});
+
+describe('normalised, for any path built from risky segments', () => {
+  const segment = fc.constantFrom('..', '.', '', '.git', '.GiT. ', 'a', 'b c', 'C:', '\\', '\0');
+  const path = fc
+    .tuple(fc.array(segment, { maxLength: 8 }), fc.constantFrom('/', '\\'))
+    .map(([segments, separator]) => segments.join(separator));
+
+  test('returns undefined or a relative path that stays inside and out of .git', () => {
+    fc.assert(
+      fc.property(path, (candidate) => {
+        const kept = normalised(root, candidate);
+        if (kept === undefined) return;
+        expect(kept.length).toBeGreaterThan(0);
+        expect(kept).not.toMatch(/^([/]|[A-Za-z]:)/);
+        expect(kept.includes('\0')).toBe(false);
+        for (const part of kept.split('/')) {
+          expect(part).not.toBe('..');
+          expect(part).not.toMatch(/^\.git[. ]*$/i);
+        }
+      }),
+    );
+  });
+
+  test('gives the same path when read again', () => {
+    fc.assert(
+      fc.property(path, (candidate) => {
+        const kept = normalised(root, candidate);
+        if (kept !== undefined) expect(normalised(root, kept)).toBe(kept);
+      }),
+    );
+  });
+
+  test('refuses any path that first climbs above the checkout', () => {
+    fc.assert(
+      fc.property(path, (candidate) => {
+        expect(normalised(root, `../../../${candidate}`)).toBeUndefined();
+      }),
+    );
   });
 });
