@@ -1,4 +1,4 @@
-import type { DotTone, NavGroup, Theme } from '#ui/navigation/index';
+import type { NavGroup, Theme } from '#ui/navigation/index';
 import {
   Analytics01Icon,
   BubbleChatIcon,
@@ -39,16 +39,7 @@ export type ScreenNav = {
   readonly accountDetail?: string | undefined;
   /** Runs running across the projects the person can see; 0 or left out hides the Runs count. */
   readonly running?: number | undefined;
-  /** The projects the person can see, each opening its runs, with its running count. */
-  readonly projects?: readonly SidebarProject[] | undefined;
-  /** Whether the Projects group shows its projects; open when left out. */
-  readonly projectsOpen?: boolean | undefined;
-  /** Shows or hides the projects; left out, the Projects heading is not a button. */
-  readonly onProjects?: (() => void) | undefined;
 };
-
-/** One project in the sidebar: its name and how many of its runs are running. */
-export type SidebarProject = { readonly name: string; readonly running: number };
 
 export const HREF = {
   home: '/',
@@ -125,32 +116,3 @@ export const navGroups = ({
     ],
   },
 ];
-
-/** The dots of the projects, in turn. */
-const DOTS: readonly [DotTone, ...DotTone[]] = ['run', 'ok', 'wait'];
-
-/**
- * The Projects group: each project opens the runs of that project, with a dot of its own and its running count.
- * @param projects The projects the person can see.
- * @param fold Whether the group shows its projects and what toggles it; left out, they always show.
- * @returns The group, or none when there is no project.
- */
-export const projectGroups = (
-  projects: readonly SidebarProject[],
-  fold?: NavGroup['fold'],
-): readonly NavGroup[] =>
-  projects.length === 0
-    ? []
-    : [
-        {
-          label: 'Projects',
-          fold,
-          items: projects.map((project, index) => ({
-            id: `project:${project.name}`,
-            label: project.name,
-            href: `${HREF.runs}?${new URLSearchParams({ project: project.name }).toString()}`,
-            dot: DOTS[index % DOTS.length] ?? DOTS[0],
-            count: project.running > 0 ? { value: project.running, meaning: 'running' } : undefined,
-          })),
-        },
-      ];

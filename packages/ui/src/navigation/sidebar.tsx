@@ -8,7 +8,7 @@ import { Tooltip, TooltipGroup } from './tooltip';
 import { Wordmark } from './wordmark';
 
 export type SidebarProps = {
-  /** Work, Build and Workspace, then Projects, then one group per extension under its name. */
+  /** Work, Build and Workspace, then one group per extension under its name. */
   groups: readonly NavGroup[];
   /** The id of the item for the page on screen. */
   current?: string | undefined;

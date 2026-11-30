@@ -127,68 +127,33 @@ export const Desktop: Story = {
   },
 };
 
-const MANY = storyNav({
-  onNavigate: fn<(href: string) => void>().mockName('onNavigate'),
-  projects: Array.from({ length: 30 }, (_, i) => ({
-    name: `project-${String(i + 1).padStart(2, '0')}`,
-    running: i % 4 === 0 ? 1 : 0,
-  })),
-  projectsOpen: true,
-  onProjects: fn<() => void>().mockName('onProjects'),
-});
+const NAV = storyNav({ onNavigate: fn<(href: string) => void>().mockName('onNavigate') });
 
-/**
- * Checks that the account row sits inside the window, the page itself does not scroll, and the project list scrolls when it is open.
- * @param canvasElement The story's root.
- * @param open Whether the project list is open.
- */
-const footInView = async (canvasElement: HTMLElement, open: boolean) => {
-  const canvas = within(canvasElement);
-  const account = canvas.getByRole('button', { name: /^Account menu/ });
-  await expect(account.getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
-  await expect(canvasElement.ownerDocument.documentElement.scrollHeight).toBeLessThanOrEqual(
-    window.innerHeight,
-  );
-  const list = canvas.queryByLabelText('Projects list');
-  if (!open) {
-    await expect(list).toBeNull();
-    return;
-  }
-  await expect(list).not.toBeNull();
-  if (list === null) return;
-  await expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
-  const top = account.getBoundingClientRect().top;
-  const start = list.scrollTop;
-  list.scrollTop = list.scrollHeight;
-  await waitFor(() => expect(list.scrollTop).toBeGreaterThan(start));
-  await expect(account.getBoundingClientRect().top).toBe(top);
-  list.scrollTop = start;
-};
-
-/** Thirty projects, open: only the project list scrolls, and the account row stays at the foot; the project on screen is scrolled into view. */
-export const ManyProjects: Story = {
-  name: 'Thirty projects, open',
-  args: { nav: MANY, current: 'project:project-24' },
+/** The sidebar as the canvas draws it: Work, Build and Workspace under their names, no Projects list, and the account row at the foot with the page not scrolling. */
+export const Groups: Story = {
+  name: 'Work, Build and Workspace, account at the foot',
+  args: { nav: NAV },
   play: async ({ canvasElement }) => {
-    await footInView(canvasElement, true);
-  },
-};
-
-/** Thirty projects, folded: the heading alone, the account row at the foot. */
-export const ManyProjectsFolded: Story = {
-  name: 'Thirty projects, folded',
-  args: { nav: { ...MANY, projectsOpen: false } },
-  play: async ({ canvasElement }) => {
-    await footInView(canvasElement, false);
-  },
-};
-
-/** Thirty projects on the rail: the dots scroll and the account icon stays at the foot. */
-export const ManyProjectsRail: Story = {
-  name: 'Thirty projects, rail',
-  args: { nav: { ...MANY, collapsed: true } },
-  play: async ({ canvasElement }) => {
-    await footInView(canvasElement, true);
+    const canvas = within(canvasElement);
+    const sidebar = canvas.getByRole('complementary', { name: 'Sidebar' });
+    for (const [group, links] of [
+      ['Work', ['Home', 'Runs', 'Chat']],
+      ['Build', ['Agents', 'Integrations', 'Releases']],
+      ['Workspace', ['Usage', 'Settings']],
+    ] as const) {
+      const list = within(sidebar).getByRole('navigation', { name: group });
+      await expect(
+        within(list)
+          .getAllByRole('link')
+          .map((link) => link.textContent),
+      ).toStrictEqual(links.map((name) => expect.stringContaining(name)));
+    }
+    await expect(within(sidebar).queryByText('Projects')).toBeNull();
+    const account = canvas.getByRole('button', { name: /^Account menu/ });
+    await expect(account.getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
+    await expect(canvasElement.ownerDocument.documentElement.scrollHeight).toBeLessThanOrEqual(
+      window.innerHeight,
+    );
   },
 };
 
@@ -196,7 +161,7 @@ export const ManyProjectsRail: Story = {
 export const AccountMenuOpen: Story = {
   name: 'Account menu, dark',
   globals: { colorScheme: 'dark' },
-  args: { nav: MANY },
+  args: { nav: NAV },
   play: async ({ canvasElement }) => {
     await userEvent.click(within(canvasElement).getByRole('button', { name: /^Account menu/ }));
     const page = within(canvasElement.ownerDocument.body);
