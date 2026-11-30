@@ -29,7 +29,7 @@ const ReleasesBody = (props: ReleasesScreenProps) => {
       <StatePage
         figure={<Figure name="plug" label="A plug pulled from its socket" />}
         title="Releases didn’t load"
-        action={<Button onClick={props.onRetry}>Try again</Button>}
+        action={<Button onClick={props.onRetry}>Retry</Button>}
       >
         The server didn’t answer. Release notes are kept; nothing is lost.
       </StatePage>
