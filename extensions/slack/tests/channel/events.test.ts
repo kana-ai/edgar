@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { untrusted, type ChatActor } from '@edgar/core';
 import type { OpenAsk } from '../../src/channel/asks';
-import { pressed, said } from '../../src/channel/events';
+import { firstSight, pressed, said } from '../../src/channel/events';
 import { frame } from '../fixtures/socket';
 
 const actor: ChatActor = { id: 'U0ADA00001', email: 'ada@example.com', trust: 'team' };
@@ -154,5 +154,25 @@ describe('said', () => {
     expect(
       said({ event: { ...event, type: 'app_mention' } }, 'U0BOT00001', [])?.event(actor),
     ).toMatchObject({ kind: 'message' });
+  });
+});
+
+describe('firstSight', () => {
+  test('knows an event by its event id and anything else by its envelope id, forgetting the oldest past 1000', () => {
+    const fresh = firstSight();
+    const event = (envelope: string, id: string) => ({
+      type: 'events_api',
+      envelope_id: envelope,
+      payload: { event_id: id },
+    });
+    expect(fresh(event('env-1', 'Ev1'))).toBe(true);
+    expect(fresh(event('env-2', 'Ev1'))).toBe(false);
+    expect(fresh({ type: 'interactive', envelope_id: 'env-3' })).toBe(true);
+    expect(fresh({ type: 'interactive', envelope_id: 'env-3' })).toBe(false);
+    expect(fresh({ type: 'interactive' })).toBe(true);
+    expect(fresh({ type: 'interactive' })).toBe(true);
+    for (let index = 0; index < 999; index += 1) fresh(event(`env-x${index}`, `Ev-x${index}`));
+    expect(fresh(event('env-4', 'Ev1'))).toBe(true);
+    expect(fresh({ type: 'interactive', envelope_id: 'env-3' })).toBe(true);
   });
 });

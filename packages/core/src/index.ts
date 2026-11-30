@@ -54,6 +54,7 @@ export {
   type Progress,
   type ProviderError,
   type Retry,
+  retryAtOf,
 } from './errors/provider';
 export { inside } from './git/inside';
 export { protectedPaths, recordedPaths, type RecordedPaths } from './git/paths';

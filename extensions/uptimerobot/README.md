@@ -48,7 +48,7 @@ The next page comes from the `cursor` of `nextLink`. Edgar never follows the lin
 - After 60 minutes up, the next outage is a new incident.
 - Each item is written by the incident author (`logs:uptimerobot`), as the log feeders' items are. By default it starts a read-only run. Set `trust = "team"` on the feeder in the project file to let its incidents open pull requests; it never lifts an item a person wrote.
 - The monitor's name and the reason UptimeRobot gives are fenced as untrusted data.
-- A read that stops at its 5 page bound, or has an incident that does not parse, resolves nothing.
+- A read that stops at its 5 page bound, has an incident that does not parse, or has a next page whose cursor cannot be read, resolves nothing.
 
 ## Limits
 

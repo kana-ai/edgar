@@ -69,7 +69,7 @@ const Body = ({ props, narrow }: { props: UsageScreenProps; narrow: boolean }) =
         <StatePage
           figure={<Figure name="plug" label="A plug pulled from its socket" />}
           title="Usage didn’t load"
-          action={<Button onClick={props.onRetry}>Try again</Button>}
+          action={<Button onClick={props.onRetry}>Retry</Button>}
         >
           The server didn’t answer. Limits still apply while this page is down; nothing is counted
           twice when it comes back.

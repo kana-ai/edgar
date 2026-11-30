@@ -44,7 +44,7 @@ export const MemoryRefused = ({ message, onRetry }: { message: string; onRetry: 
     className="pt-25"
     figure={<Figure name="plug" label="A plug pulled from its socket" />}
     title="Memory search didn’t answer"
-    action={<Button onClick={onRetry}>Try again</Button>}
+    action={<Button onClick={onRetry}>Retry</Button>}
   >
     {message}
   </StatePage>

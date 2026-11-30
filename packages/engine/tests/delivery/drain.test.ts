@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { err, ok, type CallFailure, type Progress, type Retry } from '@edgar/core';
-import { settlementOf } from '../../src/delivery/drain';
+import { retryDelaySeconds, settlementOf } from '../../src/delivery/drain';
 
 /**
  * Builds a failed send.
@@ -41,5 +41,38 @@ describe('settlementOf', () => {
 
   test('gives up a retryable send once its attempts are spent', () => {
     expect(settlementOf(failed('temporary', 'not_sent'), 10, 10)).toBe('dead');
+  });
+});
+
+describe('retryDelaySeconds', () => {
+  const most = () => 1;
+  const now = Date.parse('2026-11-29T12:00:00Z');
+
+  /**
+   * Builds a rate limit the vendor said lasts some seconds.
+   * @param seconds How long the vendor asked to wait.
+   * @returns The failed outcome.
+   */
+  function limited(seconds: number) {
+    const failure: CallFailure = {
+      kind: 'rate_limited',
+      retry: 'temporary',
+      progress: 'refused',
+      retryAt: new Date(now + seconds * 1000),
+    };
+    return err(failure);
+  }
+
+  test('backs off on its own when the vendor gave no time', () => {
+    expect(retryDelaySeconds(failed('temporary', 'refused'), 1, most, now)).toBe(10);
+  });
+
+  test.each([
+    ['as long as the vendor asked when that is longer', 1800, 1800],
+    ['an hour when the vendor asked for longer', 86_400, 3600],
+    ['the backoff when the vendor asked for less', 1, 10],
+    ['the backoff when the vendor time has passed', -60, 10],
+  ])('waits %s', (_case, seconds, wait) => {
+    expect(retryDelaySeconds(limited(seconds), 1, most, now)).toBe(wait);
   });
 });

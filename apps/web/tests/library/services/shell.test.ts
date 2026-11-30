@@ -78,7 +78,7 @@ describe('accountOf', () => {
 describe('findRuns', () => {
   test('finds nothing and asks nothing for blank text', async () => {
     const { client, asked } = fakeClient(refusal, 401);
-    expect(await findRuns(client, '   ')).toEqual([]);
+    expect(await findRuns(client, '   ')).toEqual({ ok: true, value: [] });
     expect(asked).toEqual([]);
   });
 
@@ -86,15 +86,18 @@ describe('findRuns', () => {
     const { client, asked } = fakeClient({ ok: true, value: detail() });
     const found = await findRuns(client, ` ${runId} `);
     expect(asked).toEqual([`/v1/runs/${runId}`]);
-    expect(found).toEqual([
-      {
-        runId,
-        ticket: 'OCT-12',
-        ticketKey: 'OCT-12',
-        source: 'linear',
-        title: 'Add the export button',
-      },
-    ]);
+    expect(found).toEqual({
+      ok: true,
+      value: [
+        {
+          runId,
+          ticket: 'OCT-12',
+          ticketKey: 'OCT-12',
+          source: 'linear',
+          title: 'Add the export button',
+        },
+      ],
+    });
   });
 
   test('lists the runs of a ticket as typed and in capitals, each run once', async () => {
@@ -107,19 +110,37 @@ describe('findRuns', () => {
       '/v1/runs?ticket=OCT-12&limit=10',
       '/v1/runs?ticket=oct-12&limit=10',
     ]);
-    expect(found).toEqual([
-      {
-        runId,
-        ticket: 'OCT-12',
-        ticketKey: 'OCT-12',
-        source: 'linear',
-        title: 'Add the export button',
-      },
-    ]);
+    expect(found).toEqual({
+      ok: true,
+      value: [
+        {
+          runId,
+          ticket: 'OCT-12',
+          ticketKey: 'OCT-12',
+          source: 'linear',
+          title: 'Add the export button',
+        },
+      ],
+    });
   });
 
-  test('a refused search finds nothing', async () => {
+  test('passes a refused search on, so the menu never reads it as no runs', async () => {
     const { client } = fakeClient(refusal, 401);
-    expect(await findRuns(client, 'OCT-12')).toEqual([]);
+    expect(await findRuns(client, 'OCT-12')).toMatchObject({
+      ok: false,
+      error: { code: 'not_authenticated' },
+    });
+    expect(await findRuns(client, runId)).toMatchObject({
+      ok: false,
+      error: { code: 'not_authenticated' },
+    });
+  });
+
+  test('a run id no run has finds nothing', async () => {
+    const { client } = fakeClient(
+      { ok: false, error: { code: 'not_found', message: 'No such run.' } },
+      404,
+    );
+    expect(await findRuns(client, runId)).toEqual({ ok: true, value: [] });
   });
 });

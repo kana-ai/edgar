@@ -274,6 +274,18 @@ describe('uptimeFeeder', () => {
     });
   });
 
+  test('resolves nothing when the next page cursor cannot be read', async () => {
+    const cut = {
+      nextLink: 'https://api.uptimerobot.com/v3/incidents?cursor=not%20a%20cursor',
+      data: [],
+    };
+    const { result, queries } = await poll([cut], [[800123456, opened, 0, 1]]);
+    if (!result.ok) throw new Error(result.error.code);
+    expect(queries).toHaveLength(1);
+    expect(result.value.items).toEqual([]);
+    expect(followed(result.value.next)).toEqual([[800123456, opened, 0, 1]]);
+  });
+
   test('maps a page of the wrong shape to a bad answer', async () => {
     const { result } = await poll([{ items: [] }]);
     expect(result).toMatchObject({ ok: false, error: { code: 'error_uptimerobot_bad_answer' } });
