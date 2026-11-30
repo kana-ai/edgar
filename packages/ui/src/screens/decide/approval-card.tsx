@@ -126,7 +126,7 @@ export const ApprovalCard = ({ gate, result, onApprove, onDeny }: ApprovalCardPr
   if (result !== undefined) {
     return (
       <div className="rounded-[20px] bg-wash p-1">
-        <div className="flex items-start gap-3 rounded-tray bg-panel p-4 shadow-card">
+        <div className="flex items-start gap-3 rounded-tray bg-panel p-4">
           <span className="inline-flex size-5.5 shrink-0 items-center justify-center rounded-full bg-ok-soft text-ok">
             <Icon icon={Tick02Icon} size={14} className="size-[13px]" />
           </span>
@@ -145,7 +145,7 @@ export const ApprovalCard = ({ gate, result, onApprove, onDeny }: ApprovalCardPr
 
   return (
     <div className="rounded-[20px] bg-wash p-1">
-      <div className="flex flex-col rounded-tray bg-panel p-4 shadow-card">
+      <div className="flex flex-col rounded-tray bg-panel p-4">
         <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3">
           <span className="inline-flex size-8 items-center justify-center rounded-[9px] text-ink inset-ring inset-ring-line">
             <Icon icon={GATE_ICON[gate.kind]} />

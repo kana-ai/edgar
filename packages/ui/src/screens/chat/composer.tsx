@@ -74,7 +74,7 @@ const inputLook = (tray: boolean, disabled: boolean) =>
     tray ? 'rounded-[12px]' : 'rounded-[14px]',
     disabled
       ? 'bg-canvas inset-ring-[0.5px] inset-ring-line'
-      : 'bg-panel shadow-card inset-ring-[0.5px] inset-ring-faint focus-within:inset-ring-1 focus-within:inset-ring-focus focus-within:ring-3 focus-within:ring-focus/18',
+      : 'bg-panel inset-ring-[0.5px] inset-ring-faint focus-within:inset-ring-1 focus-within:inset-ring-focus focus-within:ring-3 focus-within:ring-focus/18',
   );
 
 /** Where you write: ⌘↵ sends, # mentions a ticket or run (sending while the menu is open tags the highlighted one), a picked mention is one token, and the run's line sits on top. */

@@ -64,7 +64,7 @@ const History = ({ summary }: { summary: RunSummary }) => (
     {summary.decided === undefined ? null : (
       <div>
         <h3 className="m-0 mb-1.5 text-meta font-medium text-muted">Decided</h3>
-        <div className="flex gap-2.5 rounded-[10px] px-3 py-2.5 shadow-card">
+        <div className="flex gap-2.5 rounded-[10px] bg-wash px-3 py-2.5">
           <Icon icon={CheckmarkCircle02Icon} size={14} className="mt-[3px] text-ok" />
           <p className="m-0 text-body text-ink">
             {summary.decided.question}
