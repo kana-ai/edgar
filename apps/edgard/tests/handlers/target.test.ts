@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { namedProject } from '../../src/handlers/chat';
+import { namedProject } from '../../src/handlers/target';
 
 describe('namedProject', () => {
   const slugs = ['web', 'api-gateway'];

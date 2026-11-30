@@ -11,12 +11,7 @@ import {
 import { createAgentsGet, createAgentsList, type AgentsDependencies } from './agents';
 import { createQuestionsAnswer } from './answers';
 import { createRunsChanges, createRunsDiff } from './changes';
-import {
-  createChatMessages,
-  createChatSend,
-  createChatThreads,
-  type ChatDependencies,
-} from './chat';
+import { createChatSend, type ChatDependencies } from './chat';
 import { createRunsChecks } from './checks';
 import {
   createCredentialsAdd,
@@ -39,6 +34,7 @@ import {
   createMemoriesSearch,
   type MemoryDependencies,
 } from './memories';
+import { createChatMessages } from './messages';
 import { createReleases } from './releases';
 import { createRunsGet, createRunsList } from './runs';
 import {
@@ -47,6 +43,7 @@ import {
   createSettingsPreview,
   type SettingsDependencies,
 } from './settings';
+import { createChatThreads } from './threads';
 import { createRunsStep, createRunsTimeline } from './timeline';
 import { createRunsTranscript } from './transcript';
 import { createUsage, type UsageDependencies } from './usage';
