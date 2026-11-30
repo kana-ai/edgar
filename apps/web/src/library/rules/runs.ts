@@ -208,6 +208,15 @@ function stageWords(stage: RunListItem['stage']): string {
   return stage.current === 0 ? 'Not started' : `Stage ${stage.current} of ${stage.total}`;
 }
 
+/**
+ * Capitalizes a step name for a row.
+ * @param text The step name.
+ * @returns The name with a capital first letter.
+ */
+function capitalOf(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 /** What a run started by a feed or a schedule shows in Started by and, when it has no card, in Ticket, by the source its trigger key names. */
 const sources = new Map([
   ['github', 'GitHub issue'],
@@ -326,7 +335,10 @@ export function rowOf(item: RunListItem, now: Date, zone: string): RunRow {
     started: whenOf(item.createdAt, now, zone),
     ticket: ticketOf(item),
     title: item.title,
-    stage: stageWords(item.stage),
+    stage:
+      item.stoppedAt === undefined
+        ? stageWords(item.stage)
+        : `Stopped at ${capitalOf(item.stoppedAt)}`,
     status: { state: item.state },
     startedBy: starterOf(item.who),
     tookSeconds: started ? item.elapsedSeconds : undefined,

@@ -151,6 +151,31 @@ const needNote = {
   approval: 'Needs an approval',
 } as const satisfies Record<'question' | 'approval', string>;
 
+/** A stage with its steps, as the timeline names them. */
+type NamedStage = {
+  readonly label: string;
+  readonly steps: readonly { readonly label: string }[];
+};
+
+/**
+ * Finds the stage a failed or declined run stopped in, by the step the server says it stopped at, since its stage count still reads the last stage.
+ * @param detail The run.
+ * @param stages The timeline's stages.
+ * @returns The stage's index, or -1 when the run did not stop or no stage holds that step.
+ */
+export function stoppedIndexOf(
+  detail: Pick<OutputOf<'runsGet'>, 'stoppedAt'>,
+  stages: readonly NamedStage[],
+): number {
+  const step = detail.stoppedAt?.toLowerCase();
+  if (step === undefined) return -1;
+  return stages.findIndex(
+    (stage) =>
+      stage.label.toLowerCase() === step ||
+      stage.steps.some((row) => row.label.toLowerCase() === step),
+  );
+}
+
 /**
  * Lists the stages and finds the one the run is on: the first that is not done, else the last.
  * @param detail The run.
@@ -163,10 +188,11 @@ export function stagesOf(
 ): StageProgress {
   const stages = timeline?.stages ?? [];
   const open = stages.findIndex((stage) => stage.state !== 'done');
+  const stopped = stoppedIndexOf(detail, stages);
   const waits = detail.state === 'waiting' || detail.needs !== null;
   return {
     names: stages.map((stage) => stage.label),
-    current: open === -1 ? Math.max(stages.length - 1, 0) : open,
+    current: stopped !== -1 ? stopped : open === -1 ? Math.max(stages.length - 1, 0) : open,
     tone: waits ? 'wait' : 'run',
     note: detail.needs === null ? undefined : needNote[detail.needs],
   };
