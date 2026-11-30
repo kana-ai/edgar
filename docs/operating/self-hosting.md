@@ -106,6 +106,49 @@ Skip this section if you only run workflows with no agent steps.
 
 5. **Give `edgard work` the session variables.** All six, or none. They go in the unit below.
 
+### Keep agent sessions off local services
+
+A session unit reaches only loopback (`IPAddressAllow=localhost`), but on loopback it reaches every port: the API, the web console, the database, a proxy's admin endpoint and any container port published on `127.0.0.1`. A session runs code an agent wrote, so let the agent users reach only what a session needs: DNS, the worker's model proxy and its registry tunnel. Pin those two ports with `EDGAR_PROXY_PORT` and `EDGAR_REGISTRY_TUNNEL_PORT` in `edgar-work.service`, give each worker its own two, and reject everything else the agent users send on `lo`. Keep the rule in its own file and unit, as for the stack user below, never in `/etc/nftables.conf`. The file replaces the table in one step, so loading it again is safe:
+
+```bash
+uids=$(for n in 1 2 3 4; do id -u "edgar-agent$n"; done | paste -sd, -)
+sudo tee /etc/edgar-agents.nft >/dev/null <<EOF
+table inet edgar_agents {}
+delete table inet edgar_agents
+table inet edgar_agents {
+  chain output {
+    type filter hook output priority 0; policy accept;
+    oifname "lo" meta skuid { $uids } udp dport 53 accept
+    oifname "lo" meta skuid { $uids } tcp dport { 53, 4201, 4301 } accept
+    oifname "lo" meta skuid { $uids } counter reject
+  }
+}
+EOF
+sudo tee /etc/systemd/system/edgar-agents-nft.service >/dev/null <<'EOF'
+[Unit]
+Description=Keep EDGAR agent sessions off local services
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/edgar-agents.nft
+ExecReload=/usr/sbin/nft -f /etc/edgar-agents.nft
+ExecStop=/usr/sbin/nft delete table inet edgar_agents
+
+[Install]
+WantedBy=multi-user.target
+EOF
+sudo systemctl daemon-reload
+sudo systemctl enable --now edgar-agents-nft.service
+```
+
+Then add to the `[Unit]` section of `edgar-work.service` `Requires=edgar-agents-nft.service` and `After=edgar-agents-nft.service`, so no worker starts without the rule, and to its `[Service]` section `Environment=EDGAR_PROXY_PORT=4201` and `Environment=EDGAR_REGISTRY_TUNNEL_PORT=4301`. Change the uids when you add pool users, and add a project's stack ports to the accept line if its sessions use the stack. Check it as a pool user: the API is refused and the counter in `sudo nft list table inet edgar_agents` goes up.
+
+```console
+$ sudo -u edgar-agent1 curl -sS http://127.0.0.1:4100/health
+curl: (7) Failed to connect to 127.0.0.1 port 4100 after 0 ms: Couldn't connect to server
+```
+
 ### Dev stacks
 
 Skip this section unless a project has [`[stack]`](../reference/configuration.md#stack). Stacks run on rootless Docker under a dedicated stack user, `edgar-stack`, never on a rootful Docker daemon and never as root. The helper refuses to run as root, and the sudo rule lets the service user run it only as the stack user.
@@ -369,6 +412,7 @@ To restore, stop `edgard` and its workers, then load a dump into an empty databa
 - Keep `.env` mode 600 and owned by `edgar`. The pool users must not read it.
 - Never give EDGAR Docker's own socket.
 - Keep `edgard` on loopback. Reach it only through the proxy.
+- Keep agent sessions off the other loopback services ([above](#keep-agent-sessions-off-local-services)).
 - Read [Security model](../concepts/security-model.md) before you open it to your team.
 
 ## Next

@@ -33,6 +33,7 @@ const context: CardContext = {
     guardRoot: '/srv/guard',
     cli: ['/usr/local/bin/edgar'],
     proxyPort: 0,
+    registryTunnelPort: 0,
     searchPath: '/usr/bin:/bin',
   },
   forges: new Map<string, Forge>(),
