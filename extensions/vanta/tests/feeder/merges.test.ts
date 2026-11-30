@@ -117,6 +117,29 @@ describe('internalMerges', () => {
     expect(result).toEqual(ok(new Set()));
   });
 
+  test.each([
+    ['on every repository', 'all', 'acme', 1],
+    ['on chosen repositories', 'selected', 'acme', 0],
+    ['for another owner', 'all', 'other', 0],
+  ])('reads an App installation %s as seeing them all or not, when GitHub hides the private count', async (_case, selection, login, taken) => {
+    const fake = github({
+      '/orgs/acme': { login: 'acme', public_repos: 0, total_private_repos: null },
+      '/installation/repositories': {
+        total_count: 5,
+        repository_selection: selection,
+        repositories: [{ owner: { login } }],
+      },
+      '/search/issues': {
+        total_count: 1,
+        incomplete_results: false,
+        items: [found('acme/tools', 12, 'Fix it')],
+      },
+      '/repos/acme/tools/pulls/12/reviews': [],
+    });
+    const result = await internalMerges(fake.reader, repositories, [pull('e-1', 'Fix it')], signal);
+    expect(result).toEqual(ok(new Set(taken === 1 ? ['e-1'] : [])));
+  });
+
   test('takes no title when the token may not see every repository of the owner, nor more failing items than merges', async () => {
     const hidden = github({
       '/orgs/acme': { login: 'acme', public_repos: 3 },
