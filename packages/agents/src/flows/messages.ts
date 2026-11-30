@@ -1,4 +1,10 @@
-import { answerWhere, type ChangeKind, type NoticeCard, type NoticePull } from '@edgar/core';
+import {
+  answerWhere,
+  type ChangeKind,
+  type NoticeCard,
+  type NoticePerson,
+  type NoticePull,
+} from '@edgar/core';
 import type { QueuedNotice } from '@edgar/engine';
 import type { Plan } from './plan';
 import type { QuestionOption } from './ports';
@@ -407,13 +413,37 @@ export function pullsReady(input: RunInput, plan: Plan, pull: NoticePull): Queue
     change: changes[plan.type],
     summary: pull.title,
     source: undefined,
-    behalf:
-      input.item.requestedBy === undefined
-        ? undefined
-        : { name: input.item.requestedBy.name, email: input.item.requestedBy.email },
+    behalf: behalfOf(input),
     pulls: [pull],
     risk: { level: levels[plan.risk], reasons: [plan.riskReason], notices: [] },
   };
+}
+
+/**
+ * The Slack notice that a review of a pull request was acted on and the change pushed, as earlier versions said, on behalf of whoever the card is a request of.
+ * @param input The revised run's input, whose item is the card.
+ * @param pull The pull request the change was pushed to.
+ * @returns The notice.
+ */
+export function reviewDone(input: RunInput, pull: NoticePull): QueuedNotice {
+  return {
+    kind: 'review_done',
+    card: cardOf(input.item),
+    summary: 'Applied the changes asked for in review.',
+    behalf: behalfOf(input),
+    pulls: [pull],
+    risk: undefined,
+  };
+}
+
+/**
+ * Names the person whose request a card is, when the feeder named one.
+ * @param input The run input.
+ * @returns The person, or undefined.
+ */
+function behalfOf(input: RunInput): NoticePerson | undefined {
+  const asker = input.item.requestedBy;
+  return asker === undefined ? undefined : { name: asker.name, email: asker.email };
 }
 
 /**

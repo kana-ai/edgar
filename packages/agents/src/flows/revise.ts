@@ -7,6 +7,7 @@ import {
   type CallFailure,
   type CheckRun,
   type Forge,
+  type NoticePull,
   type Problem,
   type RepositoryName,
   type Result,
@@ -26,7 +27,7 @@ import { z } from 'zod';
 import { errors } from '../error';
 import { pullTitle } from './body';
 import { raise } from './loop';
-import { pullLink, reviseQuestion, revisedText, type RevisedOutcome } from './messages';
+import { pullLink, reviewDone, reviseQuestion, revisedText, type RevisedOutcome } from './messages';
 import { Plan } from './plan';
 import { card, voice } from './prompts';
 import { forgeOf, pushed, pushFound } from './push';
@@ -275,9 +276,7 @@ async function revised(
   if (question !== null) {
     const prompt = reviseQuestion(question);
     const count = state.talk.length + 1;
-    const { repository } = state.project;
-    const pull = { repository, ...state.pull, title: pullTitle(state.plan) };
-    const asked = { waitStep: 'question', prompt, options: [], count, pulls: [pull] };
+    const asked = { waitStep: 'question', prompt, options: [], count, pulls: [noticePull(state)] };
     await raise(ports, context, state.card.item, asked);
     return ok({ ...state, pending: question });
   }
@@ -367,7 +366,7 @@ async function commitFound(
 }
 
 /**
- * Owes the reply in the comment's thread, once per comment id; edits the checks refused hand their problem to the last step.
+ * Owes the reply in the comment's thread, once per comment id, and once the change is pushed announces the review done to the requests channel; edits the checks refused hand their problem to the last step.
  * @param ports The ports.
  * @param context The step's context, whose transaction the reply joins.
  * @param state The revised state.
@@ -386,9 +385,23 @@ async function replied(
         ? { kind: 'unchanged' }
         : { kind: 'failed', checks: failing.map((check) => check.name) };
   await replyTo(ports, context, state.input, revisedText(state.said, outcome));
+  if (outcome.kind === 'pushed') {
+    const notice = reviewDone(state.card, noticePull(state));
+    await ports.notify(context, notice, `review_done:${state.input.commentId}`);
+  }
   if (outcome.kind !== 'failed') return ok(state);
   const checks = failing.map((check) => `${check.name} (${check.verdict})`).join(', ');
   return ok({ halt: problem(errors, 'error_verify_failed', { checks }) });
+}
+
+/**
+ * The revised pull request as a notice names it, without the facts only the flow keeps, which a notice refuses.
+ * @param state The revised run's state.
+ * @returns The pull request for a notice.
+ */
+function noticePull(state: z.infer<typeof Taken>): NoticePull {
+  const { number, url } = state.pull;
+  return { repository: state.project.repository, number, url, title: pullTitle(state.plan) };
 }
 
 /**
