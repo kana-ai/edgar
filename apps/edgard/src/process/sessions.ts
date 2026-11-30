@@ -416,7 +416,7 @@ export async function startSessions(
   const started = await modelProxyOf(settings, context, send);
   if (!started.ok) return err([started.error]);
   const proxy = started.value;
-  const tunnel = startTunnel(registryTunnel, 0);
+  const tunnel = startTunnel(registryTunnel, settings.registryTunnelPort);
   const registryProxyUrl = `http://127.0.0.1:${tunnel.port}`;
   const folders = { slots: settings.slotsRoot, mirrors: settings.mirrorsRoot };
   const git = gitPortFor(gitOptions(environment, send));

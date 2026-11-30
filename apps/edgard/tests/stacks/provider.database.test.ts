@@ -29,6 +29,7 @@ const everything: HostFacts = {
   systemd: 999,
   controllers: new Set(['cgroup2', 'memory', 'pids']),
   agentUser: true,
+  workerUnit: 'edgar-work.service',
 };
 
 /**
