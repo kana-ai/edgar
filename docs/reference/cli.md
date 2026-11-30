@@ -45,6 +45,7 @@ Checks a workspace (the current folder by default) and prints one line per check
 - the agents in `agents/` and the skills in `skills/`;
 - `edgar.config.ts`: each extension's options, its variables and its capabilities;
 - `secrets`: which secret store the workspace uses, `environment` or the provider and the mount that gives it; two mounts with a store fail with `error_secret_providers_many`;
+- `membership`: the mounts whose `membership` gate decides who becomes a member, or that anyone who signs in does; a gate that cannot be built fails;
 - each variable EDGAR or an extension reads (it never prints a value), and warns when `.env` can be read by others or sets variables nothing reads;
 - who `google-iap` lets in, when it is mounted;
 - the database: the server version and the `vector` and `pg_search` extensions;

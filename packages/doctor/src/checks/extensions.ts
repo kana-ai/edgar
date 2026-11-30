@@ -3,7 +3,13 @@ import {
   type LoadedExtension,
   type ResolveHostModule,
 } from '@edgar/configuration';
-import { guardedFetch, workspaceSecrets, type Environment, type ExtensionMount } from '@edgar/core';
+import {
+  guardedFetch,
+  workspaceMembership,
+  workspaceSecrets,
+  type Environment,
+  type ExtensionMount,
+} from '@edgar/core';
 import { failures, pass, skip, type Check } from '../report/check';
 
 /** Loads a workspace's code configuration; replaced in tests. */
@@ -35,6 +41,23 @@ export function checkSecrets(
 }
 
 /**
+ * Names the mounts that decide who may become a member, as `workspaceMembership` builds them; a gate that cannot be built fails, since edgard then refuses to start.
+ * @param mounts The mounted extensions.
+ * @param environment The workspace's variables.
+ * @returns One check.
+ */
+export function checkMembership(
+  mounts: readonly Pick<ExtensionMount, 'mountId' | 'membership'>[],
+  environment: Environment,
+): readonly Check[] {
+  const built = workspaceMembership(mounts, { environment, fetch: guardedFetch([], fetch) });
+  if (!built.ok) return failures('membership', built.error);
+  const gates = mounts.flatMap((mount) => (mount.membership === undefined ? [] : [mount.mountId]));
+  if (gates.length === 0) return [pass('membership', 'anyone who signs in becomes a member')];
+  return [pass('membership', `${gates.join(', ')} decide who becomes a member`)];
+}
+
+/**
  * Checks a workspace's `edgar.config.ts` and the extensions it mounts.
  * @param root The workspace root.
  * @param environment The workspace's variables.
@@ -62,6 +85,10 @@ export async function checkExtensions(
     mount.forge === undefined ? [] : [mount.mountId],
   );
   const { extensions, mounts } = loaded.value;
-  const checks = [pass('extensions', detail), ...checkSecrets(mounts, environment)];
+  const checks = [
+    pass('extensions', detail),
+    ...checkSecrets(mounts, environment),
+    ...checkMembership(mounts, environment),
+  ];
   return { checks, extensions, mounts, forges };
 }
