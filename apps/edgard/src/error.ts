@@ -71,6 +71,12 @@ export const errors = {
       'The stack helper failed to #{verb} slot #{slot} of project #{project} (exit #{code}): #{output}',
     fix: 'Read the output, fix the compose.yaml of project #{project} or the host, then retry the run.',
   },
+  error_stack_helper_timed_out: {
+    kind: 'unavailable',
+    description:
+      'The stack helper did not #{verb} slot #{slot} of project #{project} within #{minutes} minutes, so it was killed.',
+    fix: 'Find what holds the #{verb} of the compose.yaml of project #{project}, such as a slow image build, then retry the run.',
+  },
   error_stack_capture_unreadable: {
     kind: 'unavailable',
     description:

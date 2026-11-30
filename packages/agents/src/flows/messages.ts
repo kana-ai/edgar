@@ -440,8 +440,7 @@ export function declinedNotice(input: RunInput, reason: string): QueuedNotice {
 }
 
 /**
- * The Slack notice for a question: every question for a wait is posted to the channel, since a reply in the first one's thread that names nobody reaches nobody.
- * shortcut: the flow does not know who answered the last question, so a repeat is never a thread reply naming them; upgrade when answers carry their author (plan W6.5).
+ * The notice for a question; the engine puts a question into the run's thread instead, naming whoever answered there, once a person answered in it.
  * @param item The card the question is about.
  * @param waitStep The wait the question is for.
  * @param count How many questions for that wait were asked, this one included.

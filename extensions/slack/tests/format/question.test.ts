@@ -145,6 +145,11 @@ describe('updateText (Q3-Q6)', () => {
     );
   });
 
+  test('names whoever answered by name when Slack does not know them', () => {
+    const update: QuestionUpdate = { kind: 'asked_again', question: 'Still?', by: ada };
+    expect(updateText(update, undefined)).toBe('*Requires a human again* (Ada Lovelace): Still?');
+  });
+
   test('says nothing when nobody Slack knows can be asked again', () => {
     const update: QuestionUpdate = { kind: 'asked_again', question: 'Still?', by: undefined };
     expect(updateText(update, undefined)).toBeUndefined();
