@@ -57,6 +57,19 @@ describe('loadRun', () => {
   });
 });
 
+describe('loadRun when a part fails', () => {
+  test('marks the tab whose part was refused as failed, not empty', async () => {
+    const { client } = routedClient((path) =>
+      path === `${base}/checks` ? refused : runPage(path),
+    );
+    const load = await loadRun(client, runId, false, undefined, now, 'UTC');
+    expect(load).toMatchObject({
+      kind: 'page',
+      run: { result: { ok: true, value: { failed: ['checks'] } } },
+    });
+  });
+});
+
 describe('loadRun with its history', () => {
   test('counts and adds up every run of the ticket, past the first page', async () => {
     const run = (id: string, costCents: number) =>

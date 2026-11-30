@@ -570,7 +570,7 @@ export const MemorySearchRefused: Story = {
       canvas.getByRole('heading', { name: 'Memory search didn’t answer' }),
     ).toBeVisible();
     await expect(canvas.getByText('You may not read this.')).toBeVisible();
-    await userEvent.click(canvas.getByRole('button', { name: 'Try again' }));
+    await userEvent.click(canvas.getByRole('button', { name: 'Retry' }));
     await expect(searchRefused.props.onSearchMemory).toHaveBeenCalledWith('staging');
   },
 };
@@ -686,7 +686,7 @@ export const LoadFailed: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(canvas.getByRole('heading', { name: 'Agents didn’t load' })).toBeVisible();
-    await userEvent.click(canvas.getByRole('button', { name: 'Try again' }));
+    await userEvent.click(canvas.getByRole('button', { name: 'Retry' }));
     await expect(loadFailed.props.onRetry).toHaveBeenCalledTimes(1);
   },
 };

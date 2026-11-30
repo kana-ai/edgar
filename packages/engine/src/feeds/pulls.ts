@@ -16,7 +16,8 @@ import {
 } from '@edgar/database';
 import { sql } from 'kysely';
 import { z } from 'zod';
-import { pullSignal, sendSignal } from '../store/signals';
+import { owe } from '../delivery/owe';
+import { cardClosedSignal, pullSignal, sendSignal } from '../store/signals';
 import { storeComments, type CommentFeed, type CommentOptions } from './comments';
 import { feedSettings } from './sync';
 
@@ -200,6 +201,49 @@ async function heard(
   return stored.ok;
 }
 
+/** What an open pull request is told once its card closed upstream. */
+const cardClosedText =
+  'The card this pull request was opened for was closed upstream. I left the pull request open, since the change may still be wanted: check that it is still needed before you merge it, or close it.';
+
+/**
+ * Owes an open pull request one comment that its card closed upstream, once a poll kept that signal on its run; a merged or closed pull request never comes here, so a merge that closed the card says nothing.
+ * @param database The typed database.
+ * @param row The waiting run.
+ * @param watch The pull request it watches.
+ * @returns False when the read or the write failed.
+ */
+async function toldClosed(
+  database: Database,
+  row: WaitingRow,
+  watch: z.output<typeof PullWatch>,
+): Promise<boolean> {
+  const run = runId.parse(row.runId);
+  const write = {
+    extension: watch.mount,
+    target: `${watch.repository}#${watch.number}`,
+    slot: `comment:card_closed:${run}`,
+  };
+  const told = await transaction(database, async (open) => {
+    const kept = await open
+      .selectFrom('signals')
+      .select('id')
+      .where('run_id', '=', run)
+      .where('name', '=', cardClosedSignal)
+      .executeTakeFirst();
+    const owed = await open
+      .selectFrom('owed_writes')
+      .select('id')
+      .where('extension', '=', write.extension)
+      .where('target', '=', write.target)
+      .where('slot', '=', write.slot)
+      .executeTakeFirst();
+    if (kept !== undefined && owed === undefined)
+      await owe(open, { ...write, desired: cardClosedText, runId: run });
+    return ok(undefined);
+  });
+  return told.ok;
+}
+
 /**
  * Reads one watched pull request and signals its run once the forge says it was merged, closed or conflicts with its base.
  * @param database The typed database.
@@ -218,8 +262,10 @@ async function watchOne(
   const pull = await forge.pull(watch.data.repository, watch.data.number, options.signal);
   if (!pull.ok) return 'failed';
   const word = wordOf(pull.value);
-  if (word === undefined)
+  if (word === undefined) {
+    if (!(await toldClosed(database, row, watch.data))) return 'failed';
     return (await heard(database, row, watch.data, forge, options)) ? 'open' : 'failed';
+  }
   const sent = await transaction(database, (open) =>
     sendSignal(open, {
       runId: runId.parse(row.runId),

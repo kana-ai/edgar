@@ -670,7 +670,7 @@ export const ThreadDidntLoad: Story = {
     actions: actions(),
   },
   play: async ({ args, canvasElement }) => {
-    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Try again' }));
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Retry' }));
     await expect(args.actions.onRetryLoad).toHaveBeenCalledOnce();
     await userEvent.click(document.body);
   },

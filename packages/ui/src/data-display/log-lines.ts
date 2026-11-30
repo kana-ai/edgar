@@ -1,5 +1,5 @@
 import { hasAnsi, stripAnsi } from './log-ansi';
-import type { RunState } from './status';
+import type { ShownState } from './status';
 import { prettyJson } from './transcript-text';
 
 export type Turn = {
@@ -23,7 +23,7 @@ export type Turn = {
 /** What the log knows of a stage beyond its turns: its name to show, how far it got and how long it took. */
 export type LogStage = {
   readonly label?: string | undefined;
-  readonly state: RunState;
+  readonly state: ShownState;
   readonly took?: string | undefined;
 };
 
@@ -62,7 +62,7 @@ export type StageGroup = {
   readonly name: string;
   readonly slug: string;
   readonly label: string;
-  readonly state: RunState | undefined;
+  readonly state: ShownState | undefined;
   readonly took: string | undefined;
   readonly lines: readonly (LogLine | ToolLine)[];
 };
@@ -85,7 +85,8 @@ const STATE_WORDS = {
   failed: 'failed',
   cancelled: 'stopped',
   parked: 'parked',
-} as const satisfies Record<RunState, string>;
+  declined: 'declined',
+} as const satisfies Record<ShownState, string>;
 
 /**
  * The key a stage's open state is kept under.

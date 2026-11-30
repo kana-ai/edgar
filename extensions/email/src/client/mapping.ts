@@ -1,5 +1,6 @@
 import {
   problem,
+  retryAtOf,
   type MappingRow,
   type Problem,
   type Progress,
@@ -18,6 +19,7 @@ export interface Call {
 /** A failed answer: its status and its JSON body, when it had one. */
 export interface Answer {
   readonly status: number;
+  readonly headers: Headers;
   readonly body: unknown;
 }
 
@@ -76,6 +78,7 @@ function provider(
     readonly progress: Progress;
     readonly vendorCode: string | undefined;
     readonly cause: unknown;
+    readonly retryAt?: Date | undefined;
   },
 ): ProviderError {
   return {
@@ -99,6 +102,18 @@ function keyOf(status: number): string {
 }
 
 /**
+ * Reads when SendGrid's rate limit resets: Retry-After, then its reset time in Unix seconds.
+ * @param headers The answer's headers.
+ * @returns The reset time, or undefined when SendGrid gave none.
+ */
+function resetOf(headers: Headers): Date | undefined {
+  const after = retryAtOf(headers, Date.now());
+  if (after !== undefined) return after;
+  const at = Number(headers.get('x-ratelimit-reset') ?? Number.NaN);
+  return Number.isFinite(at) && at > 0 ? new Date(at * 1000) : undefined;
+}
+
+/**
  * Classifies a failed SendGrid answer; anything unclassified is the named unexpected fallback, permanent.
  * @param call The call that failed.
  * @param answer The status and body.
@@ -117,7 +132,14 @@ export function sendgridFailure(call: Call, answer: Answer): ProviderError {
     return provider(found, call, { retry: 'permanent', progress: 'bad_answer', vendorCode, cause });
   }
   const found = problem(errors, row.code, { operation: call.operation });
-  return provider(found, call, { retry: row.retry, progress: row.progress, vendorCode, cause });
+  const retryAt = resetOf(answer.headers);
+  return provider(found, call, {
+    retry: row.retry,
+    progress: row.progress,
+    vendorCode,
+    cause,
+    retryAt,
+  });
 }
 
 /**

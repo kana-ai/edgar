@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { generateKeyPairSync } from 'node:crypto';
-import { gitOptions } from '../../src/process/sessions';
+import type { LogSource } from '@edgar/core';
+import { gitOptions, projectLogs } from '../../src/process/sessions';
 
 const { privateKey } = generateKeyPairSync('rsa', {
   modulusLength: 2048,
@@ -54,5 +55,28 @@ describe('gitOptions', () => {
     expect(gitOptions({}, unused)).toEqual({});
     const both = { GITHUB_TOKEN: 'ghp_token', GITHUB_APP_ID: '1' };
     expect(await tokenOf(gitOptions(both, unused))).toBeUndefined();
+  });
+});
+
+describe('projectLogs', () => {
+  const source: LogSource = { read: () => Promise.reject(new Error('unused')) };
+  const investigate = [
+    { source: 'docker', tracker: 'linear' },
+    { source: 'uptime', tracker: 'linear' },
+  ];
+  const projects = [
+    { file: { project: { name: 'shop' }, repositories: [{ private: true }], investigate } },
+    { file: { project: { name: 'site' }, repositories: [{ private: true }], investigate: [] } },
+    { file: { project: { name: 'blog' }, repositories: [{ private: false }], investigate } },
+  ];
+
+  test("gives a project the sources its [[investigate]] entries read that have a logs slot, and no other project's", () => {
+    const logs = projectLogs(projects, new Map([['docker', source]]));
+    expect(logs('shop')).toEqual([{ source: 'docker', tracker: 'linear', logs: source }]);
+    expect([logs('site'), logs('gone')]).toEqual([[], []]);
+  });
+
+  test('gives a public project no log source, so its public pull request never shows a log line', () => {
+    expect(projectLogs(projects, new Map([['docker', source]]))('blog')).toEqual([]);
   });
 });

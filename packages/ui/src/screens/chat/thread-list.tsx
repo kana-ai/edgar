@@ -117,7 +117,7 @@ const Body = ({ threads, selected, query, onQueryChange, onOpen, onRetry }: Thre
         className={SECTION_STATE}
         figure={<Figure name="plug" label="A plug pulled from its socket" />}
         title="Threads didn’t load"
-        action={<Button onClick={onRetry}>Try again</Button>}
+        action={<Button onClick={onRetry}>Retry</Button>}
       >
         The server didn’t answer. Runs keep going.
       </StatePage>

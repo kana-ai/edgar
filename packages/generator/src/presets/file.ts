@@ -146,27 +146,36 @@ const PresetFile = z
     options: z.partialRecord(z.enum(builtInNames), z.record(z.string(), z.unknown())).default({}),
     projects: z
       .array(
-        z.strictObject({
-          name: ProjectName,
-          protected: ProjectFile.shape.project.shape.protected,
-          analyze: ProjectFile.shape.project.shape.analyze,
-          bug_labels: ProjectFile.shape.project.shape.bug_labels.unwrap().optional(),
-          repositories: z.array(z.url({ protocol: /^https$/, error: 'use an https URL' })).min(1),
-          branch: ProjectFile.shape.repositories.element.shape.branch,
-          ci: ProjectFile.shape.repositories.element.shape.ci,
-          labels: ProjectFile.shape.repositories.element.shape.labels,
-          private: ProjectFile.shape.repositories.element.shape.private,
-          sign_off: ProjectFile.shape.repositories.element.shape.sign_off,
-          feeders: ProjectFile.shape.feeders,
-          setup: ProjectFile.shape.setup,
-          checks: ProjectFile.shape.checks,
-          routing: ProjectFile.shape.routing,
-          investigate: ProjectFile.shape.investigate,
-          releases: ProjectFile.shape.releases,
-          stages: ProjectFile.shape.stages,
-          approvals: ProjectFile.shape.approvals,
-          slot_environment: ProjectFile.shape.slot_environment,
-        }),
+        z
+          .strictObject({
+            name: ProjectName,
+            protected: ProjectFile.shape.project.shape.protected,
+            analyze: ProjectFile.shape.project.shape.analyze,
+            bug_labels: ProjectFile.shape.project.shape.bug_labels.unwrap().optional(),
+            repositories: z.array(z.url({ protocol: /^https$/, error: 'use an https URL' })).min(1),
+            branch: ProjectFile.shape.repositories.element.shape.branch,
+            ci: ProjectFile.shape.repositories.element.shape.ci,
+            labels: ProjectFile.shape.repositories.element.shape.labels,
+            private: ProjectFile.shape.repositories.element.shape.private,
+            sign_off: ProjectFile.shape.repositories.element.shape.sign_off,
+            feeders: ProjectFile.shape.feeders,
+            setup: ProjectFile.shape.setup,
+            checks: ProjectFile.shape.checks,
+            routing: ProjectFile.shape.routing,
+            investigate: ProjectFile.shape.investigate,
+            releases: ProjectFile.shape.releases,
+            stages: ProjectFile.shape.stages,
+            approvals: ProjectFile.shape.approvals,
+            slot_environment: ProjectFile.shape.slot_environment,
+            stack: ProjectFile.shape.stack,
+          })
+          .refine(
+            (project) => project.stack === undefined || project.slot_environment === undefined,
+            {
+              message: 'give a project stack or slot_environment, not both',
+              path: ['stack'],
+            },
+          ),
       )
       .default([]),
   })
@@ -282,6 +291,7 @@ function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] 
       stages,
       approvals,
       slot_environment,
+      stack,
     }) => ({
       name,
       ...(globs.length === 0 ? {} : { protected: globs }),
@@ -304,6 +314,7 @@ function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] 
       ...(Object.keys(stages).length === 0 ? {} : { stages }),
       ...(approvals.add.length === 0 ? {} : { approvals }),
       ...(slot_environment === undefined ? {} : { slot_environment }),
+      ...(stack === undefined ? {} : { stack }),
     }),
   );
 }
