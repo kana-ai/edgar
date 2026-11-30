@@ -26,7 +26,7 @@ export function shownStateOf(detail: OutputOf<'runsGet'>): ShownState {
 }
 
 /** The workflow whose steps the page names in plain words. */
-const cardWorkflow = 'card.to-pr';
+export const cardWorkflow = 'card.to-pr';
 
 /** card.to-pr's steps in plain words, by the step names the server sends. */
 const cardSteps: ReadonlyMap<string, string> = new Map([
@@ -100,6 +100,8 @@ const cardSteps: ReadonlyMap<string, string> = new Map([
   ['watch', 'Watching the pull request'],
   ['merge', 'Waiting for a merge'],
   ['merged', 'Told the card how the pull request closed'],
+  ['deploy', 'Waiting for the deploy'],
+  ['deployed', 'Told the card how the deploy went'],
   ['ended', 'Ended the run and told the card why'],
 ]);
 
@@ -138,11 +140,13 @@ function roundLabels(
  * Names the steps of a card.to-pr timeline in plain words, and gives every workflow's repeated steps their round; stage labels stay as the server sent them, which names each stage as its workflow declares it, or by its number on an older server.
  * @param workflow The run's workflow.
  * @param timeline The run's timeline, when it loaded.
+ * @param heard What each finished wait heard, by step id, which replaces its name.
  * @returns The timeline to show.
  */
 export function plainTimeline(
   workflow: string,
   timeline: OutputOf<'runsTimeline'> | undefined,
+  heard: ReadonlyMap<string, string> = new Map(),
 ): OutputOf<'runsTimeline'> | undefined {
   if (timeline === undefined) return timeline;
   const labels = roundLabels(
@@ -153,7 +157,10 @@ export function plainTimeline(
     ...timeline,
     stages: timeline.stages.map((stage) => ({
       ...stage,
-      steps: stage.steps.map((step) => ({ ...step, label: labels.get(step.id) ?? step.label })),
+      steps: stage.steps.map((step) => ({
+        ...step,
+        label: heard.get(step.id) ?? labels.get(step.id) ?? step.label,
+      })),
     })),
   };
 }
