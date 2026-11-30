@@ -455,6 +455,60 @@ describe('run outcomes', () => {
       [merged, 'merged', 'https://github.com/acme/web/pull/2'],
     ]);
   });
+
+  test('shows a retry, and a retry of it, the pull request of the run they retry, until a retry drafts its own', async () => {
+    const sigma = await seedProject(database, 'sigma');
+    const draft = async (run: string, pull: number) =>
+      seedStep(database, run, {
+        name: 'draft',
+        seq: 1,
+        iteration: 1,
+        stage: 0,
+        status: 'succeeded',
+        started_at: at(20),
+        finished_at: at(21),
+        output: { pull: { url: `https://github.com/acme/web/pull/${pull}` } },
+      });
+    const first = await seedRun(database, sigma, { created_at: at(20), ticket: 'OPS-7' });
+    await draft(first, 7);
+    const retry = await seedRun(database, sigma, {
+      created_at: at(22),
+      ticket: 'OPS-7',
+      trigger_key: 'retry:ops-7:1',
+      retry_of: first,
+      retry_from_stage: 3,
+    });
+    const again = await seedRun(database, sigma, {
+      created_at: at(23),
+      ticket: 'OPS-7',
+      trigger_key: 'retry:ops-7:2',
+      retry_of: retry,
+      retry_from_stage: 3,
+    });
+    const redrafted = await seedRun(database, sigma, {
+      created_at: at(24),
+      ticket: 'OPS-7',
+      trigger_key: 'retry:ops-7:3',
+      retry_of: again,
+      retry_from_stage: 0,
+    });
+    await draft(redrafted, 8);
+    const page = await list(routes.runsList.input.parse({ project: 'sigma', limit: 10 }), admin);
+    if (!page.ok) throw new Error(`the list failed: ${page.error.code}`);
+    const shown = await get({ runId: again }, admin);
+    if (!shown.ok) throw new Error(`the run failed: ${shown.error.code}`);
+    expect(
+      routes.runsList.output.parse(page.value).runs.map((run) => [run.runId, run.pullUrl]),
+    ).toEqual([
+      [redrafted, 'https://github.com/acme/web/pull/8'],
+      [again, 'https://github.com/acme/web/pull/7'],
+      [retry, 'https://github.com/acme/web/pull/7'],
+      [first, 'https://github.com/acme/web/pull/7'],
+    ]);
+    expect(routes.runsGet.output.parse(shown.value).pullUrl).toBe(
+      'https://github.com/acme/web/pull/7',
+    );
+  });
 });
 
 describe('runsGet', () => {
