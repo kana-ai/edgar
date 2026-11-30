@@ -129,6 +129,7 @@ export interface World {
   parent: unknown;
   logTail: Result<string, ProviderError>;
   rerun: Result<void, ProviderError>;
+  emptyCommit: Result<{ readonly sha: string }, ProviderError> | undefined;
   readonly threads: ThreadReply[];
   readonly replied: Map<string, ThreadReply>;
   limits: RunLimits;
@@ -246,6 +247,7 @@ export function world(): World {
     parent: undefined,
     logTail: ok('error: unused variable x'),
     rerun: ok(undefined),
+    emptyCommit: undefined,
     threads: [],
     replied: new Map(),
     limits: {
@@ -306,8 +308,12 @@ function forge(state: World): Forge {
     commit: async (request) => {
       state.log.push('forge:commit');
       state.commits.push(request);
-      if (state.commit.ok) state.heads.set(request.branch, state.commit.value.sha);
-      return state.commit;
+      const answer =
+        request.files.length === 0 && state.emptyCommit !== undefined
+          ? state.emptyCommit
+          : state.commit;
+      if (answer.ok) state.heads.set(request.branch, answer.value.sha);
+      return answer;
     },
     pull: async () => err(unexpected),
     findPull: async () => logged(state, 'forge:findPull', state.open),
