@@ -6,7 +6,7 @@ import { cn } from '#ui/styling/index';
 import { pageCount, pageItems, rangeOf } from './pages';
 
 /** The page sizes a list offers when the caller names none. */
-const SIZES = [20, 50, 100] as const;
+const SIZES = [10, 20, 50] as const;
 
 /** Where a list is among its pages, and how to move. */
 export type PaginationProps = {
@@ -151,7 +151,7 @@ export const usePaged = <Row,>(
   label?: string,
 ): readonly [readonly Row[], ReactNode] => {
   const [page, setPage] = useState(1);
-  const [size, setSize] = useState(20);
+  const [size, setSize] = useState(10);
   const current = Math.min(page, pageCount(rows.length, size));
   const pager = (
     <Pagination

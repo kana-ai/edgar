@@ -19,13 +19,13 @@ describe('HistoryPanel', () => {
       />,
     );
     const list = screen.getByRole('list', { name: 'Runs of this ticket' });
-    expect(within(list).getAllByRole('listitem')).toHaveLength(20);
-    expect(screen.getByText('1–20 of 60 runs')).toBeInTheDocument();
+    expect(within(list).getAllByRole('listitem')).toHaveLength(10);
+    expect(screen.getByText('1–10 of 60 runs')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-    expect(within(list).getAllByRole('listitem')).toHaveLength(20);
-    expect(within(list).getByRole('link', { name: 'revision 40' })).toHaveAttribute(
+    expect(within(list).getAllByRole('listitem')).toHaveLength(10);
+    expect(within(list).getByRole('link', { name: 'revision 50' })).toHaveAttribute(
       'href',
-      '/runs/R-20',
+      '/runs/R-10',
     );
   });
 

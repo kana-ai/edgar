@@ -277,8 +277,8 @@ export async function captureMemory(
 }
 
 /**
- * Reads one agent with its newest 20 sessions for its page.
- * shortcut: the kit's rounds list has no pager, so the newest 20 sessions are shown and All in Runs leads on; page through once the list takes a Load more.
+ * Reads one agent with its newest 50 sessions for its page, which shows them 10 at a time.
+ * shortcut: the page pages through the newest 50 sessions only and All in Runs leads on past them; read further pages from the API once the list pages on the server.
  * @param client The client for this request.
  * @param name The agent's name from the address.
  * @param now The moment the page is drawn.
@@ -291,7 +291,7 @@ export async function loadAgent(
   now: Date,
   zone: string,
 ): Promise<AgentLoad> {
-  const detail = await client.call('agentsGet', { name, limit: 20 });
+  const detail = await client.call('agentsGet', { name, limit: 50 });
   if (!detail.ok) return { kind: 'refused', refusal: detail.error };
   return { kind: 'loaded', agent: agentPageOf(detail.value, now, zone) };
 }

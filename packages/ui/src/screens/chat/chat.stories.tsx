@@ -835,9 +835,9 @@ export const RunNothingAsked: Story = {
   },
 };
 
-/** Twenty finished run threads that moved on one day. */
+/** Ten finished run threads that moved on one day. */
 const manyRows = (label: string): readonly ThreadRow[] =>
-  Array.from({ length: 20 }, (_unused, i) => ({
+  Array.from({ length: 10 }, (_unused, i) => ({
     ticket: `${label.slice(0, 3).toUpperCase()}-${i + 1}`,
     run: `R-${label}-${i + 1}`,
     state: 'succeeded',
@@ -852,15 +852,18 @@ export const ManyThreads: Story = {
   args: {
     threads: threads({
       ...CHAT_THREADS,
-      days: ['Today', 'Yesterday', 'Mon'].map((label) => ({ label, rows: manyRows(label) })),
+      days: ['Today', 'Yesterday', 'Mon', 'Sun', 'Sat', 'Fri'].map((label) => ({
+        label,
+        rows: manyRows(label),
+      })),
     }),
     actions: actions(),
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByText('1–20 of 60 threads')).toBeVisible();
+    await expect(canvas.getByText('1–10 of 60 threads')).toBeVisible();
     await userEvent.click(canvas.getByRole('button', { name: 'Next page' }));
-    await expect(canvas.getByText('21–40 of 60 threads')).toBeVisible();
+    await expect(canvas.getByText('11–20 of 60 threads')).toBeVisible();
     await expect(canvas.queryByRole('list', { name: 'Today' })).toBeNull();
   },
 };

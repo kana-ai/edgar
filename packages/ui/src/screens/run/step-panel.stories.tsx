@@ -44,7 +44,7 @@ export const LongPlan: Story = {
     const table = await within(panel).findByRole('table', { name: 'Model requests' });
     await expect(within(table).getByText('60 requests')).toBeVisible();
     await userEvent.click(within(panel).getByRole('button', { name: 'Next page' }));
-    await expect(within(panel).getByText('21–40 of 60 requests')).toBeVisible();
+    await expect(within(panel).getByText('11–20 of 60 requests')).toBeVisible();
   },
 };
 

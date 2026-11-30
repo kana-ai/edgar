@@ -37,12 +37,12 @@ describe('StepRequests', () => {
   test('more requests than a page shows one page and a pager, totals them all, and Next page moves on', () => {
     render(<StepRequests requests={Array.from({ length: 20 }, () => STEP_REQUESTS).flat()} />);
     const table = screen.getByRole('table', { name: 'Model requests' });
-    expect(within(table).getAllByRole('row')).toHaveLength(22);
+    expect(within(table).getAllByRole('row')).toHaveLength(12);
     expect(within(table).getByText('60 requests')).toBeInTheDocument();
-    expect(screen.getByText('1–20 of 60 requests')).toBeInTheDocument();
+    expect(screen.getByText('1–10 of 60 requests')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-    expect(within(table).getAllByRole('row')).toHaveLength(22);
-    expect(screen.getByText('21–40 of 60 requests')).toBeInTheDocument();
+    expect(within(table).getAllByRole('row')).toHaveLength(12);
+    expect(screen.getByText('11–20 of 60 requests')).toBeInTheDocument();
   });
 
   test('costs read down to a hundredth of a cent', () => {

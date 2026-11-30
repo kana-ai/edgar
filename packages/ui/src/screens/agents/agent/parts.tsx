@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { File01Icon, Icon, ZapIcon } from '#ui/icon/index';
 import { cn } from '#ui/styling/index';
 import { CodeWell, KindTile, RunHistory } from '#ui/data-display/index';
+import { usePaged } from '#ui/navigation/index';
 import type { CommandLine } from '#ui/screens/config-edit/index';
 import type { AgentPage, MetaPart, Round, Skill } from '#ui/screens/agents/types';
 
@@ -124,7 +125,7 @@ export const Columns = ({ left, right }: { left: ReactNode; right: ReactNode }) 
   </div>
 );
 
-/** Recent rounds or runs, with the way into Runs. */
+/** Recent rounds or runs a page at a time, with the way into Runs. */
 export const Rounds = ({
   label,
   rounds,
@@ -133,32 +134,36 @@ export const Rounds = ({
   label: string;
   rounds: readonly Round[];
   onOpenRuns: () => void;
-}) => (
-  <Labeled
-    label={label}
-    end={
-      <button
-        type="button"
-        onClick={onOpenRuns}
-        className="cursor-pointer rounded-[4px] border-0 bg-transparent p-0 text-meta text-muted outline-none hover-fine:hover:text-ink focus-visible:ring-2 focus-visible:ring-focus"
-      >
-        All in Runs
-      </button>
-    }
-  >
-    <RunHistory
+}) => {
+  const [shown, pager] = usePaged(rounds, 'runs', 'ps-0 pe-0', `Pages of ${label}`);
+  return (
+    <Labeled
       label={label}
-      className="-mt-1.5"
-      runs={rounds.map((round) => ({
-        key: round.key,
-        id: round.ticket,
-        href: round.href,
-        state: round.state,
-        title: round.title,
-        costCents: round.costCents,
-        detail: round.detail,
-        approximate: round.approximate,
-      }))}
-    />
-  </Labeled>
-);
+      end={
+        <button
+          type="button"
+          onClick={onOpenRuns}
+          className="cursor-pointer rounded-[4px] border-0 bg-transparent p-0 text-meta text-muted outline-none hover-fine:hover:text-ink focus-visible:ring-2 focus-visible:ring-focus"
+        >
+          All in Runs
+        </button>
+      }
+    >
+      <RunHistory
+        label={label}
+        className="-mt-1.5"
+        runs={shown.map((round) => ({
+          key: round.key,
+          id: round.ticket,
+          href: round.href,
+          state: round.state,
+          title: round.title,
+          costCents: round.costCents,
+          detail: round.detail,
+          approximate: round.approximate,
+        }))}
+      />
+      {rounds.length === 0 ? null : pager}
+    </Labeled>
+  );
+};

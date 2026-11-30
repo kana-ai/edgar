@@ -82,9 +82,9 @@ export const ManyPagesDark: Story = {
     await userEvent.click(canvas.getByRole('button', { name: 'Next page' }));
     await expect(args.onPageChange).toHaveBeenCalledWith(7);
     await userEvent.click(canvas.getByRole('combobox', { name: 'Rows per page' }));
-    await userEvent.click(await within(document.body).findByRole('option', { name: '100' }));
-    await expect(args.onSizeChange).toHaveBeenCalledWith(100);
-    await expect(canvas.getByText('1–100 of 312 runs')).toBeVisible();
+    await userEvent.click(await within(document.body).findByRole('option', { name: '50' }));
+    await expect(args.onSizeChange).toHaveBeenCalledWith(50);
+    await expect(canvas.getByText('1–50 of 312 runs')).toBeVisible();
     await waitFor(() => expect(within(document.body).queryByRole('listbox')).toBeNull());
   },
 };

@@ -41,7 +41,7 @@ describe('StepPanel tabs', () => {
     await waitFor(() => {
       expect(screen.getByRole('table', { name: 'Model requests' })).toBeInTheDocument();
     });
-    expect(screen.getByText('1–20 of 60 requests')).toBeInTheDocument();
+    expect(screen.getByText('1–10 of 60 requests')).toBeInTheDocument();
     expect(screen.queryByText('Ran on')).toBeNull();
   });
 

@@ -29,15 +29,15 @@ describe('usage side panels', () => {
   test('more held runs than a page show one page and a pager that moves to the next', () => {
     render(<HeldPanel lines={lines} onClose={() => undefined} />);
     const panel = screen.getByRole('complementary', { name: 'Held by the daily limit' });
-    expect(within(panel).getAllByRole('listitem')).toHaveLength(20);
-    expect(within(panel).getByText('1–20 of 60 runs')).toBeInTheDocument();
+    expect(within(panel).getAllByRole('listitem')).toHaveLength(10);
+    expect(within(panel).getByText('1–10 of 60 runs')).toBeInTheDocument();
     expect(
       within(panel).getByRole('navigation', { name: 'Pages of the panel’s runs' }),
     ).toBeInTheDocument();
     fireEvent.click(within(panel).getByRole('button', { name: 'Next page' }));
-    expect(within(panel).getAllByRole('listitem')).toHaveLength(20);
-    expect(within(panel).getByText('21–40 of 60 runs')).toBeInTheDocument();
-    expect(within(panel).getByText('Run 20')).toBeInTheDocument();
+    expect(within(panel).getAllByRole('listitem')).toHaveLength(10);
+    expect(within(panel).getByText('11–20 of 60 runs')).toBeInTheDocument();
+    expect(within(panel).getByText('Run 10')).toBeInTheDocument();
   });
 
   test('more runs on a day than a page show one page, the day total of all, and a pager', () => {
@@ -50,10 +50,10 @@ describe('usage side panels', () => {
       />,
     );
     const panel = screen.getByRole('complementary', { name: 'Wednesday, Nov 25' });
-    expect(within(panel).getAllByRole('listitem')).toHaveLength(20);
+    expect(within(panel).getAllByRole('listitem')).toHaveLength(10);
     expect(within(panel).getByText('60 runs')).toBeInTheDocument();
     fireEvent.click(within(panel).getByRole('button', { name: 'Next page' }));
-    expect(within(panel).getByText('21–40 of 60 runs')).toBeInTheDocument();
+    expect(within(panel).getByText('11–20 of 60 runs')).toBeInTheDocument();
   });
 
   test('a short list keeps the pager on its one page, and an empty one shows none', () => {
