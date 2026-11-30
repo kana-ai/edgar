@@ -60,6 +60,29 @@ describe('RunInput', () => {
     ).toBe('a1b2c3d4e5f60718');
     expect([read(''), read('x'.repeat(201)), read('x'.repeat(200))]).toEqual([false, false, true]);
   });
+
+  test('carries the finding keys a scanner card holds, as the feed stores them, and refuses too many or too long', () => {
+    const item = {
+      upstreamId: '30023719',
+      version: '2026-11-30T08:46:15.000Z',
+      authorId: 'finding:aikido',
+      title: 'medium sast: Potential file inclusion',
+      body: 'Issue group.',
+      labels: ['security', 'medium'],
+      url: 'https://app.example.com/issues/30023719',
+      state: 'open',
+    };
+    const read = (findings: readonly string[]) =>
+      RunInput.safeParse({ trust: 'team', item: { ...item, findings } }).success;
+    expect(
+      RunInput.parse({ trust: 'team', item: { ...item, findings: ['30023719'] } }).item.findings,
+    ).toEqual(['30023719']);
+    expect([
+      read(Array.from({ length: 101 }, (_, index) => String(index))),
+      read(['x'.repeat(501)]),
+      read(Array.from({ length: 100 }, () => 'x'.repeat(500))),
+    ]).toEqual([false, false, true]);
+  });
 });
 
 describe('Slotted', () => {
