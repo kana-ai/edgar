@@ -4,4 +4,4 @@
 
 ### Changed
 
-- Every session now gets only the tools its agent names that its run's mode allows. Before, only a run from an outside author was limited. `feeder_team` now also allows `shell.readonly` and `shell.scratch`, which a team run's reviewer, verifier, analyst and bouncer use, so the shipped agents keep every tool they had.
+- Every session now gets only the tools its agent names that its run's mode allows. Before, only a run from an outside author was limited. `feeder_team` now also allows `shell.readonly` and `shell.scratch`, which a team run's reviewer, verifier, analyst and bouncer use, so the shipped agents keep every tool they had. A workspace `AGENT.md` that names a tool its run's mode lacks now loses that tool in that run, such as `memory.capture` in a `feeder_team` run.

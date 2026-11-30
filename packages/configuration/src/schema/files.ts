@@ -184,9 +184,14 @@ const WorkflowKnobs = z.record(
   ),
 );
 
-/** `[modes]`: the tools each run mode allows, by mode, such as `reviewer = ["fs.read", "shell.readonly"]`; a built-in mode it names takes these tools, and a new name adds a mode. The worker checks every tool name at start. */
+/** `[modes]`: the tools each run mode allows, by mode, such as `reviewer = ["fs.read", "shell.readonly"]`; a mode it names takes these tools. Only the six built-in mode names are accepted; the worker checks every name and tool at start. */
 const ModesSection = z.record(
-  z.string().regex(/^[a-z][a-z0-9_]{0,39}$/, 'use a mode name such as reviewer or triage'),
+  z
+    .string()
+    .regex(
+      /^[a-z][a-z0-9_]{0,39}$/,
+      'use a built-in mode name: interactive, feeder_team, feeder_outside, reviewer, bouncer or investigate',
+    ),
   z.array(z.string().min(1).max(40), 'list the tools of a mode, such as ["fs.read"]').max(16),
 );
 

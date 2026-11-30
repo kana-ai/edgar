@@ -97,9 +97,8 @@ export const errors = {
   },
   error_run_mode_unknown: {
     kind: 'internal',
-    description:
-      'Run #{run} has no mode this release or the [modes] of edgar.toml knows, so none of its sessions start.',
-    fix: 'Put the mode back under [modes] in edgar.toml, or stop the run and start the card again, which stores its mode afresh.',
+    description: 'Run #{run} has no mode this release knows, so none of its sessions start.',
+    fix: 'Stop the run and start the card again, which stores its mode afresh.',
   },
   error_run_not_found: {
     kind: 'not_found',
