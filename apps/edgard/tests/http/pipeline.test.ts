@@ -187,6 +187,34 @@ describe('the API pipeline', () => {
     ]);
   });
 
+  it('answers the health counters to an admin and refuses them to a viewer before any handler runs', async () => {
+    const ran: string[] = [];
+    const counters: OutputOf<'health'> = {
+      feeders: [],
+      deadMessages: 0,
+      failedWrites: 0,
+      stranded: 0,
+      parked: 0,
+      claimsHeld: false,
+      runsFreeGb: null,
+    };
+    const handlers = {
+      health: async () => {
+        ran.push('health');
+        return ok(counters);
+      },
+    };
+    const viewer = await send(setup({ handlers }).pipeline, '/v1/health');
+    const admin = await send(setup({ role: 'admin', handlers }).pipeline, '/v1/health');
+    expect([viewer.status, viewer.body, admin.status, admin.body, ran]).toMatchObject([
+      403,
+      { error: { code: 'not_permitted' } },
+      200,
+      { ok: true, value: counters },
+      ['health'],
+    ]);
+  });
+
   it("hands an admin's card run its card link decoded from the path", async () => {
     const seen: unknown[] = [];
     const { pipeline } = setup({

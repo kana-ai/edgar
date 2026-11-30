@@ -243,25 +243,32 @@ describe('outbox', () => {
     expect(keys.filter((key) => key !== 'other')).toEqual(['key-1']);
   });
 
-  test('marks a message dead at claim when its sender lapsed during the last attempt', async () => {
+  test('marks a message dead at claim when its sender lapsed during the last attempt, dated now', async () => {
     const subscriber = `crashed-${crypto.randomUUID()}`;
     const run = await seedRun(database(), await seedProject(database()));
     await enqueueAll(subscriber, ['crash'], { runId: run, maxAttempts: 1 });
     const first = await claimFor(subscriber, 50);
     await database()
       .updateTable('outbox')
-      .set({ lease_expires_at: new Date(Date.now() - 1000) })
+      .set({
+        lease_expires_at: new Date(Date.now() - 1000),
+        ready_at: new Date(Date.now() - 2 * 86_400_000),
+      })
       .where('subscriber', '=', subscriber)
       .execute();
     const second = await claimFor(subscriber, 50);
     const row = await database()
       .selectFrom('outbox')
-      .select(['status', 'attempts'])
+      .select([
+        'status',
+        'attempts',
+        sql<boolean>`ready_at > now() - interval '1 minute'`.as('now'),
+      ])
       .where('subscriber', '=', subscriber)
       .executeTakeFirstOrThrow();
     expect(first).toHaveLength(1);
     expect(second).toEqual([]);
-    expect(row).toEqual({ status: 'dead', attempts: 1 });
+    expect(row).toEqual({ status: 'dead', attempts: 1, now: true });
   });
 
   test('hands unsent rows back when the drain stops, without spending their attempt', async () => {

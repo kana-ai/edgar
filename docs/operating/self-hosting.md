@@ -375,6 +375,8 @@ Check it:
 curl -s https://edgar.example.com/health
 ```
 
+`/health` answers anyone with only whether every check passes. An Admin reads more with `edgar health`, or `GET /v1/health` signed in: each feeder's last failure with its code and time, the notices that died and the card write-backs that failed in the last 24 hours, the runs whose worker's lease expired and that nobody holds yet, the parked runs, whether claims are held, and the free disk of the runs folder. Anyone else is refused with `not_permitted`.
+
 ## 7. The web console
 
 The console in `apps/web` is optional. It reads `EDGAR_API_ORIGIN` (where `edgard serve` listens) and `EDGAR_TIME_ZONE`, and forwards only the IAP header to the API. Build and run it as a Next.js app under the service user, behind the same proxy.
