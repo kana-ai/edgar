@@ -65,6 +65,7 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 - The Vanta extension now waits out GitHub's secondary rate limit instead of giving up the read as denied, and its GitHub failures keep the status GitHub answered.
 - A post or write that a vendor rate-limited now waits as long as the vendor asked before it is sent again. Before, it backed off from 5 seconds to 10 minutes whatever GitHub, Linear, Slack or SendGrid said, so a long limit used up its attempts and the post was lost. The wait is at most an hour. See [workflows](docs/concepts/workflows.md).
 - An UptimeRobot feeder no longer resolves every open incident when UptimeRobot sends a next page link EDGAR cannot read. It now counts the rest of the list as unread and resolves nothing in that poll, as it does for an incident that does not parse.
+- An email is no longer sent two to ten times when SendGrid answers with a server fault or does not answer. EDGAR now counts a mail that may have gone as sent, so a retry finds it instead of sending it again. A mail SendGrid refused, such as for a rate limit, is still sent again. See [email](docs/guides/email.md).
 
 ## [0.1.0] - 2026-11-29
 
