@@ -15,7 +15,7 @@ export const AnswerOptions = ({ options, selected, onSelect }: AnswerOptionsProp
     <div
       role="radiogroup"
       aria-label="Answers"
-      className="mt-7 flex flex-col rounded-[12px] p-1 shadow-card inset-ring-[0.5px] inset-ring-line"
+      className="mt-7 flex flex-col rounded-[12px] bg-wash p-1"
     >
       {options.map((option, i) => {
         const on = option.id === selected;

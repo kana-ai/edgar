@@ -15,7 +15,7 @@ export const Kbd = ({
 }) => (
   <kbd
     className={cn(
-      'inline-flex h-5 min-w-5 items-center justify-center rounded-chip px-[5px] font-sans text-[11px] leading-none font-medium text-text shadow-[inset_0_0_0_0.5px_var(--color-faint)]',
+      'inline-flex h-5 min-w-5 items-center justify-center rounded-chip px-[5px] font-sans text-[11px] leading-none font-medium text-text bg-selected',
       className,
     )}
   >
