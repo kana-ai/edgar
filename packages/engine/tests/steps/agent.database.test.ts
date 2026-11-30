@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { ok, type StepId } from '@edgar/core';
+import { ok, type ProviderError, type StepId } from '@edgar/core';
 import { transaction } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import {
@@ -517,6 +517,88 @@ describe('the agent step', () => {
       new Map([
         [first, ['closed', 'cancelled']],
         [second, ['closed', 'completed']],
+      ]),
+    );
+  });
+
+  test('a resumed session whose conversation the runtime no longer has opens again as a new session with the task', async () => {
+    const fence = await runningRun(database);
+    const step = await stepOf(fence);
+    const said = fakePort(async function* (_request, _input, signal) {
+      yield { type: 'model.text', text: 'Looking.' };
+      await new Promise((resolve) => {
+        if (signal.aborted) resolve(undefined);
+        else signal.addEventListener('abort', resolve, { once: true });
+      });
+      yield { type: 'turn.ended', outcome: 'cancelled' };
+    });
+    const controller = new AbortController();
+    const row = await database
+      .selectFrom('steps')
+      .select(['status', 'attempt', 'input'])
+      .where('id', '=', step)
+      .executeTakeFirstOrThrow();
+    const running = executeStep(
+      {
+        database,
+        fence,
+        release,
+        signal: controller.signal,
+        deadline: new Date(Date.now() + 3_600_000),
+        random: () => 0.5,
+        leaseUntil: () => Date.now() + 30_000,
+        agents: said.port,
+      },
+      agentStep,
+      { id: step, status: row.status, attempt: row.attempt, callKey: null, input: row.input },
+    );
+    for (let tries = 0; tries < 100 && said.seen.messages.length === 0; tries += 1)
+      await Bun.sleep(10);
+    await Bun.sleep(20);
+    controller.abort(shutdownReason);
+    await running;
+    const lost: ProviderError = {
+      code: 'error_runtime_conversation_lost',
+      kind: 'not_found',
+      message: 'claude-code no longer has the conversation of the session it was asked to resume.',
+      fix: 'Nothing to do: the step starts a new session with its task.',
+      retry: 'permanent',
+      progress: 'refused',
+      provider: 'claude-code',
+      operation: 'turn',
+      vendorCode: undefined,
+      target: undefined,
+      cause: undefined,
+    };
+    const again = fakePort(async function* (request) {
+      if (request.resume) {
+        yield { type: 'turn.ended', outcome: 'failed', failure: lost };
+        return;
+      }
+      yield { type: 'model.text', text: 'Finished.' };
+      yield { type: 'turn.ended', outcome: 'completed' };
+    });
+    expect(await execute(fence, step, again.port)).toEqual({ step: 'succeeded', run: 'running' });
+    const first = String(said.seen.requests[0]?.sessionId);
+    const [resumed, fresh] = again.seen.requests;
+    expect([
+      String(resumed?.sessionId) === first,
+      resumed?.resume,
+      String(fresh?.sessionId) === first,
+      fresh?.resume,
+      again.seen.messages[1],
+    ]).toEqual([true, true, false, false, said.seen.messages[0]]);
+    const sessions = await database
+      .selectFrom('sessions')
+      .select(['id', 'status', 'outcome'])
+      .where('step_id', '=', step)
+      .execute();
+    expect(
+      new Map(sessions.map((session) => [session.id, [session.status, session.outcome]])),
+    ).toEqual(
+      new Map([
+        [first, ['closed', 'cancelled']],
+        [String(fresh?.sessionId), ['closed', 'completed']],
       ]),
     );
   });

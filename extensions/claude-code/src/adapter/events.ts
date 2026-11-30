@@ -1,6 +1,7 @@
 import { fromThrowing } from '@edgar/core';
 import {
   claudeReadOnly,
+  conversationLost,
   guardToolOf,
   inputSha256,
   type LineRead,
@@ -35,6 +36,7 @@ const line = z.union([
     is_error: z.boolean(),
     result: z.string().optional(),
     api_error_type: z.string().nullish(),
+    errors: z.array(z.string().max(2_000)).max(50).optional(),
   }),
 ]);
 
@@ -116,6 +118,8 @@ export function readClaudeMessage(value: unknown, shellTool: string): LineRead {
     return { events: [], ended: { outcome: 'completed' } };
   if (data.subtype === 'error_max_turns')
     return { events: [], ended: { outcome: 'output_incomplete' } };
+  if ((data.errors ?? []).some((said) => said.startsWith('No conversation found')))
+    return { events: [], ended: { outcome: 'failed', failure: conversationLost('claude-code') } };
   return {
     events: [],
     ended: {
