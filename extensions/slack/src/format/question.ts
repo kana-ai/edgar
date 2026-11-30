@@ -178,9 +178,11 @@ export function updateText(
         ? undefined
         : `*Requires a human again* (<@${mention}>): ${asked(update.question, run)}`;
     case 'answered':
-      return `Answered by ${tagged(update.by, mention)}. Picking it back up.`;
+      return update.answer === undefined
+        ? `It was taken by ${tagged(update.by, mention)}.`
+        : `It was taken by ${tagged(update.by, mention)}: ${escaped(update.answer)}`;
     case 'taken':
-      return `This has been taken by ${tagged(update.by, mention)}.`;
+      return `It was taken by ${tagged(update.by, mention)}.`;
     case 'ended':
       return `${update.said === undefined ? endings[update.outcome] : prose(update.said)}${runLink(run, update.link)}`;
     case 'moved_on':

@@ -90,10 +90,14 @@ describe('mailOf', () => {
       {
         kind: 'question_update',
         thread: 'op-1',
-        update: { kind: 'answered', by: { name: 'ada@example.com', email: undefined } },
+        update: {
+          kind: 'answered',
+          by: { name: 'ada@example.com', email: undefined },
+          answer: 'Option A',
+        },
       },
       'Update on a question',
-      'Answered by ada. Picking it back up.',
+      'It was taken by ada: Option A',
     ],
     [
       { kind: 'question_update', thread: 'op-1', update: { kind: 'ended', outcome: 'timed_out' } },

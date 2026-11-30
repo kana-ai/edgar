@@ -92,7 +92,11 @@ const update = z.discriminatedUnion('kind', [
     question: z.string(),
     by: person.optional().transform(same),
   }),
-  z.strictObject({ kind: z.literal('answered'), by: person }),
+  z.strictObject({
+    kind: z.literal('answered'),
+    by: person,
+    answer: z.string().max(400).optional().transform(same),
+  }),
   z.strictObject({ kind: z.literal('taken'), by: person }),
   z.strictObject({
     kind: z.literal('ended'),
