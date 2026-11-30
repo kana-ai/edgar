@@ -8,15 +8,15 @@ import {
   type Problem,
   type Result,
 } from '@edgar/core';
-import { constants, lstatSync, type Stats } from 'node:fs';
+import { constants, type Stats } from 'node:fs';
 import { lstat, mkdir, open, readlink, realpath, type FileHandle } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { errors } from '../error';
 
-/** A file read inside a folder: its first bytes, at most the limit asked for, and its whole size. */
+/** A file read inside a folder: its first bytes, at most the limit asked for, and whether it holds more. */
 export interface FileWithin {
   readonly bytes: Uint8Array;
-  readonly size: number;
+  readonly truncated: boolean;
 }
 
 /** What a failed file call threw: its system code, when it has one, and its message. */
@@ -98,18 +98,21 @@ async function opened(
 }
 
 /**
- * Tells whether an open file is a regular file at exactly the path checked, with no link anywhere on its way; the kernel names the open file, so a folder swapped for a link around the open is seen.
- * shortcut: where /proc is missing the open file is compared with the path's file by device and inode, which a link swapped in at that moment can pass; hosts that run sessions have /proc.
+ * Tells whether an open file is a regular file with one name, at exactly the path checked, with no link anywhere on its way; on Linux the kernel names the open file, so a folder swapped for a link around the open is seen, and a file it cannot name is refused.
+ * shortcut: off Linux the open file is compared with the path's file by device and inode, which a link swapped in at that moment can pass; edgard runs sessions on Linux only.
  * @param handle The open file.
  * @param full The absolute path it was opened at.
  * @returns The file's facts, or undefined when it is not a regular file at that path.
  */
 async function checked(handle: FileHandle, full: string): Promise<Stats | undefined> {
   const held = await handle.stat();
-  if (!held.isFile()) return undefined;
-  const named = await fromPromise(() => readlink(`/proc/self/fd/${String(handle.fd)}`), thrownOf);
-  if (named.ok) return named.value === full ? held : undefined;
-  const [found, real] = await Promise.all([lstat(full), realpath(full)]);
+  if (!held.isFile() || held.nlink !== 1) return undefined;
+  if (process.platform === 'linux') {
+    const named = await fromPromise(() => readlink(`/proc/self/fd/${String(handle.fd)}`), thrownOf);
+    return named.ok && named.value === full ? held : undefined;
+  }
+  const real = await realpath(full);
+  const found = await lstat(full);
   return real === full && found.dev === held.dev && found.ino === held.ino ? held : undefined;
 }
 
@@ -118,7 +121,7 @@ async function checked(handle: FileHandle, full: string): Promise<Stats | undefi
  * @param handle The open file.
  * @param full The absolute path it was opened at.
  * @param limit The most bytes read.
- * @returns The bytes and the size, or undefined when the file is not the regular file at that path.
+ * @returns The bytes and whether the file holds more than the limit, or undefined when the file is not the regular file at that path.
  */
 async function contentsOf(
   handle: FileHandle,
@@ -127,11 +130,14 @@ async function contentsOf(
 ): Promise<FileWithin | undefined> {
   const held = await checked(handle, full);
   if (held === undefined) return undefined;
-  if (held.size <= limit)
-    return { bytes: new Uint8Array(await handle.readFile()), size: held.size };
-  const buffer = new Uint8Array(limit);
-  const { bytesRead } = await handle.read(buffer, 0, limit, 0);
-  return { bytes: buffer.subarray(0, bytesRead), size: held.size };
+  if (limit === Number.POSITIVE_INFINITY)
+    return { bytes: new Uint8Array(await handle.readFile()), truncated: false };
+  const kept = Math.min(held.size, limit);
+  const buffer = new Uint8Array(kept + 1);
+  let filled = 0;
+  for (let read = -1; read !== 0 && filled < buffer.length; filled += read)
+    read = (await handle.read(buffer, filled, buffer.length - filled, filled)).bytesRead;
+  return { bytes: buffer.slice(0, Math.min(filled, kept)), truncated: filled > kept };
 }
 
 /**
@@ -139,7 +145,7 @@ async function contentsOf(
  * @param root The folder.
  * @param path The path, relative to the folder.
  * @param limit The most bytes read; the whole file without it.
- * @returns The bytes and the whole size, null when nothing is there, `error_path_outside` for a path that leaves the folder, a link or anything but a regular file, or `error_path_unreadable`.
+ * @returns The bytes and whether the file holds more, null when nothing is there, `error_path_outside` for a path that leaves the folder, a link or anything but a regular file, or `error_path_unreadable`.
  */
 export async function readWithin(
   root: string,
@@ -161,19 +167,21 @@ export async function readWithin(
  * Makes the folders on a path's way that do not exist yet, one at a time, refusing a part that is a link or a file.
  * @param base The folder's real location.
  * @param full The absolute path of the file.
- * @returns Whether every folder on the way is a real folder now.
+ * @returns Whether every folder on the way is a real folder now, or what a folder call threw.
  */
-async function foldersTo(base: string, full: string): Promise<boolean> {
-  let folder = base;
-  for (const name of relative(base, dirname(full))
+async function foldersTo(base: string, full: string): Promise<Result<boolean, Thrown>> {
+  const names = relative(base, dirname(full))
     .split(sep)
-    .filter((part) => part !== '')) {
-    folder = join(folder, name);
-    const found = lstatSync(folder, { throwIfNoEntry: false });
-    if (found === undefined) await mkdir(folder);
-    else if (!found.isDirectory()) return false;
+    .filter((part) => part !== '');
+  for (const [index] of names.entries()) {
+    const folder = join(base, ...names.slice(0, index + 1));
+    const found = await fromPromise(() => lstat(folder), thrownOf);
+    if (found.ok && !found.value.isDirectory()) return ok(false);
+    if (!found.ok && found.error.code !== 'ENOENT') return found;
+    const made = found.ok ? found : await fromPromise(() => mkdir(folder), thrownOf);
+    if (!made.ok) return made;
   }
-  return true;
+  return ok(true);
 }
 
 /**
@@ -191,7 +199,7 @@ export async function writeWithin(
   const where = await located(root, path);
   if (!where.ok) return where;
   const { base, full } = where.value;
-  const ways = await fromPromise(() => foldersTo(base, full), thrownOf);
+  const ways = await foldersTo(base, full);
   if (!ways.ok) return unreadableOf(path, ways.error.reason);
   if (!ways.value) return outsideOf(path);
   const found = await opened(full, path, writeFlags);

@@ -36,7 +36,7 @@ export function shown(text: string, limit: number): RunFile {
  * @param runId The run, a checked uuid.
  * @param path The file's path inside the run folder.
  * @param limit The most bytes read.
- * @returns The file's start and whole size, undefined when it does not exist, or why it cannot be read.
+ * @returns The file's start and whether it goes on, undefined when it does not exist, or why it cannot be read.
  */
 async function runFileOf(
   files: RunFiles,
@@ -69,7 +69,7 @@ export async function readRunBytes(
 ): Promise<Result<Uint8Array | undefined, Problem>> {
   const found = await runFileOf(files, runId, path, limit);
   if (!found.ok) return found;
-  return ok(found.value === undefined || found.value.size > limit ? undefined : found.value.bytes);
+  return ok(found.value === undefined || found.value.truncated ? undefined : found.value.bytes);
 }
 
 /**
@@ -89,5 +89,5 @@ export async function readRunFile(
   const found = await runFileOf(files, runId, path, limit);
   if (!found.ok || found.value === undefined) return found.ok ? ok(undefined) : found;
   const text = new TextDecoder().decode(found.value.bytes);
-  return ok({ text, truncated: found.value.size > limit });
+  return ok({ text, truncated: found.value.truncated });
 }
