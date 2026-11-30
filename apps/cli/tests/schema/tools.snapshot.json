@@ -56,6 +56,11 @@
           "minLength": 1,
           "maxLength": 100
         },
+        "ticketOwner": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
         "repository": {
           "type": "string",
           "maxLength": 140,

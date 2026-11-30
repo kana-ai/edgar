@@ -65,7 +65,7 @@ export function phaseOf(
 }
 
 /**
- * Builds the conditions every count of a run list shares: visible projects asked for, the runs named, starter, ticket, repository and creation time. A run a Chat message started is listed only when it is named.
+ * Builds the conditions every count of a run list shares: visible projects asked for, the runs named, starter, ticket, search, the card's owner, repository and creation time. A run a Chat message started is listed only when it is named.
  * @param where The where-builder.
  * @param filter What the list filters by.
  * @returns The conditions, all of which a run must meet.
@@ -96,6 +96,9 @@ function sharedConditionsOf(where: RunsWhere, filter: ListFilter): Expression<Sq
         ]),
     ...(input.ticket === undefined ? [] : [where('ticket', '=', input.ticket)]),
     ...(input.search === undefined ? [] : [searchOf(where, input.search)]),
+    ...(input.ticketOwner === undefined
+      ? []
+      : [where(sql<string>`input #>> '{item,owner,name}'`, '=', input.ticketOwner)]),
     ...(input.repository === undefined
       ? []
       : [
