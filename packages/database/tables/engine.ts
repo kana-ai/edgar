@@ -75,6 +75,7 @@ export const eventTypes = [
   'signal_consumed',
   'budget_stop',
   'delivery_dead',
+  'run_crashed',
 ] as const;
 
 /** Who caused a journal event. */

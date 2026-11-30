@@ -1,4 +1,4 @@
-import { epoch, err, ok, problem, runId, type Problem, type Result } from '@edgar/core';
+import { epoch, err, ok, problem, runId, type Problem, type Result, type RunId } from '@edgar/core';
 import {
   read,
   transaction,
@@ -36,17 +36,21 @@ export interface ExpiredLease {
 }
 
 /**
- * Chooses where a run with a dead holder goes: cancelled when asked, parked when its crash budget is spent, otherwise back to the queue.
- * @param run Whether a cancel was requested and how many internal retries the run spent.
+ * Chooses where a run with a dead holder goes: cancelled when asked, parked when the crash is charged to it and its crash budget is spent, otherwise back to the queue.
+ * @param run Whether a cancel was requested, how many internal retries the run spent, and whether this crash is charged to it.
  * @param random A source of numbers from 0 up to 1, for the backoff.
  * @returns The target state.
  */
 export function reapTarget(
-  run: { readonly cancelRequested: boolean; readonly internalRetries: number },
+  run: {
+    readonly cancelRequested: boolean;
+    readonly internalRetries: number;
+    readonly charged: boolean;
+  },
   random: () => number,
 ): ReapTarget {
   if (run.cancelRequested) return { to: 'cancelled' };
-  if (run.internalRetries >= internalRetryBudget) return { to: 'parked' };
+  if (run.charged && run.internalRetries >= internalRetryBudget) return { to: 'parked' };
   return {
     to: 'pending',
     afterSeconds: Math.max(
@@ -57,7 +61,27 @@ export function reapTarget(
 }
 
 /**
- * Reaps one expired lease: moves its run under an epoch bump, then deletes the lease only if it is still expired.
+ * Whether a crash is charged to a run whose holder died: when its worker marked it crashed, or marked no run at all, as when the process was killed; a run its worker did not mark while marking another was only beside the run that crashed.
+ * @param open The lease's own transaction.
+ * @param id The run.
+ * @param leaseEpoch The epoch the dead holder held it at.
+ * @returns True when the crash spends the run's crash budget.
+ */
+async function charged(open: DatabaseTransaction, id: RunId, leaseEpoch: number): Promise<boolean> {
+  const found = await sql<{ readonly charged: boolean }>`
+    SELECT EXISTS (
+        SELECT 1 FROM step_events
+        WHERE run_id = ${id} AND epoch = ${leaseEpoch} AND type = 'run_crashed'
+      ) OR NOT EXISTS (
+        SELECT 1 FROM step_events e JOIN leases l ON e.data->>'worker' = l.worker_id::text
+        WHERE l.kind = 'run' AND l.subject_id = ${id} AND l.epoch = ${leaseEpoch}
+          AND e.type = 'run_crashed' AND e.at > now() - interval '1 day'
+      ) AS charged`.execute(open);
+  return found.rows[0]?.charged ?? true;
+}
+
+/**
+ * Reaps one expired lease: moves its run under an epoch bump, then deletes the lease only if it is still expired; the crash spends the run's crash budget only when it is charged to it.
  * @param open The lease's own transaction.
  * @param lease The expired lease.
  * @param options The release and random source.
@@ -76,20 +100,26 @@ export async function reapLease(
     .forUpdate()
     .executeTakeFirstOrThrow();
   if (run.status === 'claimed' || run.status === 'running') {
+    const charge = await charged(open, id, lease.epoch);
     const target = reapTarget(
-      { cancelRequested: run.cancel_requested_at !== null, internalRetries: run.internal_retries },
+      {
+        cancelRequested: run.cancel_requested_at !== null,
+        internalRetries: run.internal_retries,
+        charged: charge,
+      },
       options.random,
     );
+    const spent = run.internal_retries + (charge ? 1 : 0);
     const step = target.to === 'cancelled' ? await unfinishedStep(open, id) : undefined;
     const moved = await commit(open, {
       runId: id,
       actor: { kind: 'engine', id: 'reaper', epoch: epoch.parse(run.epoch) },
       release: options.release,
-      run: { from: run.status, to: target.to, set: patchOf(target, run.internal_retries) },
+      run: { from: run.status, to: target.to, set: patchOf(target, spent) },
       ...(step === undefined ? {} : { step: { ...step, to: 'cancelled' } }),
       event: {
         type: eventOf(target),
-        data: { leaseEpoch: lease.epoch, internalRetries: run.internal_retries },
+        data: { leaseEpoch: lease.epoch, internalRetries: run.internal_retries, charged: charge },
       },
     });
     if (!moved.ok) return moved;
@@ -111,10 +141,10 @@ export async function reapLease(
 /**
  * The run columns a reap sets beside the state.
  * @param target Where the run goes.
- * @param internalRetries The retries spent before this crash.
+ * @param spent The retries spent, this crash included when it is charged.
  * @returns The patch.
  */
-function patchOf(target: ReapTarget, internalRetries: number): RunPatch {
+function patchOf(target: ReapTarget, spent: number): RunPatch {
   switch (target.to) {
     case 'cancelled':
       return {};
@@ -122,7 +152,7 @@ function patchOf(target: ReapTarget, internalRetries: number): RunPatch {
       return { park_reason: 'crash_budget' };
     case 'pending':
       return {
-        internal_retries: internalRetries + 1,
+        internal_retries: spent,
         ready_at: sql<Date>`now() + make_interval(secs => ${target.afterSeconds})`,
       };
     default:

@@ -1,4 +1,12 @@
-import { callKey, ok, stepId, type Problem, type Result } from '@edgar/core';
+import {
+  callKey,
+  describeThrown,
+  fromPromise,
+  ok,
+  stepId,
+  type Problem,
+  type Result,
+} from '@edgar/core';
 import {
   jsonb,
   read,
@@ -68,6 +76,32 @@ interface HeldRun {
   readonly input: JsonValue;
   readonly fromStage: number;
   readonly steps: readonly StoredStep[];
+}
+
+/** How long a holder that hit a bug waits for its crash mark before the bug ends the process. */
+const markMilliseconds = 5_000;
+
+/**
+ * Marks the held run crashed in its journal, with the worker that held it, so the reaper charges the crash to this run alone; best effort, since the process is about to exit, and a mark that fails leaves every run of the worker charged.
+ * @param context The shared holder context.
+ * @param fence The holder's fence.
+ * @returns Once marked, or once the mark failed and was logged.
+ */
+async function markCrashed(context: HolderContext, fence: Fence): Promise<void> {
+  const marked = await transaction(
+    context.database,
+    (open) =>
+      commit(open, {
+        runId: fence.runId,
+        actor: { kind: 'holder', fence },
+        release: context.release,
+        run: { from: 'running' },
+        event: { type: 'run_crashed', data: { worker: fence.workerId } },
+      }),
+    { signal: AbortSignal.timeout(markMilliseconds) },
+  );
+  if (!marked.ok)
+    context.log('warn', 'crash not marked', { run: fence.runId, code: marked.error.code });
 }
 
 /** How long a holder waits before it tries again after the database failed it. */
@@ -418,7 +452,7 @@ async function startHeld(context: HolderContext, fence: Fence) {
 }
 
 /**
- * Holds one claimed run: starts it, renews its lease, and walks its steps until it leaves running; a shutdown aborts the running step with the shutdown reason, which records nothing, and the run goes back to the queue.
+ * Holds one claimed run: starts it, renews its lease, and walks its steps until it leaves running; a shutdown aborts the running step with the shutdown reason, which records nothing, and the run goes back to the queue. A bug that throws marks the run crashed first, then ends the holder with the bug, which ends the process.
  * @param context The shared holder context.
  * @param fence The fence the claim returned.
  * @returns Once the holder let go of the run.
@@ -448,9 +482,18 @@ export async function holdRun(context: HolderContext, fence: Fence): Promise<voi
     ...(context.agents === undefined ? {} : { agents: context.agents }),
     ...(context.runPage === undefined ? {} : { runPage: context.runPage }),
   };
-  const reason = await walk(context, execution).finally(() => {
+  const walked = await fromPromise(
+    async () => walk(context, execution),
+    (thrown) => thrown,
+  ).finally(() => {
     stopped.abort();
   });
+  if (!walked.ok) {
+    await markCrashed(context, fence);
+    throw new Error(`the holder of run ${fence.runId} hit a bug: ${describeThrown(walked.error)}`, {
+      cause: walked.error,
+    });
+  }
   await leasing;
-  context.log('info', 'run released', { run: fence.runId, reason });
+  context.log('info', 'run released', { run: fence.runId, reason: walked.value });
 }
