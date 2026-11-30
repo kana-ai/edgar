@@ -598,8 +598,11 @@ export async function behind(
   return ok({ ...state, head: head.value, slot: { path, base: base.value }, catchUp });
 }
 
+/** The halts that end a run declined, not failed: a card Edgar would not work, and an outside author's card it only answered. */
+const declinedCodes: ReadonlySet<string> = new Set(['error_flow_declined', 'error_flow_read_only']);
+
 /**
- * The last step: a merged pull request ends the run succeeded, a card triage or the planner declined ends it cancelled with the reason, and any other halt ends it with its problem after its comment was owed.
+ * The last step: a merged pull request ends the run succeeded, a card triage or the planner declined, or an outside author's card answered read-only, ends it cancelled with the reason, and any other halt ends it with its problem after its comment was owed.
  * @param outcome The forge's word, or the halt an earlier step handed on.
  * @returns The forge's word, the cancel, or the stop.
  */
@@ -607,6 +610,6 @@ export function ended(
   outcome: z.infer<typeof PullClosed> | z.infer<typeof Halt>,
 ): Result<z.infer<typeof PullClosed> | Cancel, CallFailure> {
   if (!('halt' in outcome)) return ok(outcome);
-  if (outcome.halt.code === 'error_flow_declined') return ok(new Cancel(outcome.halt));
+  if (declinedCodes.has(outcome.halt.code)) return ok(new Cancel(outcome.halt));
   return err(stop(outcome.halt));
 }
