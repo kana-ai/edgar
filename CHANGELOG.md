@@ -33,6 +33,7 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 
 ### Fixed
 
+- A Codex reviewer whose worker restarted mid-turn, for example during a deploy, no longer fails its run. EDGAR asked Codex to resume the session, which Codex cannot, so the step failed for good with `error_runtime_resume_unsupported`. Such a session now opens again from the start, with the repository's guidance, and the step sends its task again. See [sessions and sandbox](docs/concepts/sessions-and-sandbox.md).
 - Two cards filed for the same ask, such as one question posted twice, no longer both stand down for each other at triage, leaving the work undone. A card now treats another card as already being worked only when that card's run started first, so the earlier run does the work and the later one stands down.
 - Agent sessions start again. Since host commands got a time limit, EDGAR read every finished command, such as the version check of an agent's program, as killed at that limit, so each agent step failed at once saying its program was not installed. EDGAR now counts a command as killed only when a signal stopped it.
 - A question asked in Chat or in Slack without naming a project is no longer charged to an archived project, where it waited for good because no worker takes a run of an archived project. EDGAR now picks among the projects that are not archived.
@@ -73,6 +74,11 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 - A post or write that a vendor rate-limited now waits as long as the vendor asked before it is sent again. Before, it backed off from 5 seconds to 10 minutes whatever GitHub, Linear, Slack or SendGrid said, so a long limit used up its attempts and the post was lost. The wait is at most an hour. See [workflows](docs/concepts/workflows.md).
 - An UptimeRobot feeder no longer resolves every open incident when UptimeRobot sends a next page link EDGAR cannot read. It now counts the rest of the list as unread and resolves nothing in that poll, as it does for an incident that does not parse.
 - An email is no longer sent two to ten times when SendGrid answers with a server fault or does not answer. EDGAR now counts a mail that may have gone as sent, so a retry finds it instead of sending it again. A mail SendGrid refused, such as for a rate limit, is still sent again. See [email](docs/guides/email.md).
+- `edgard` now also writes the value of each of the workspace's credential variables, such as a token in `.env` with no known shape, as `[redacted]` in its log lines. Before, only values of a known key shape, `Bearer` values and URL passwords were hidden. See [the security model](docs/concepts/security-model.md#how-secrets-are-kept).
+
+### Changed
+
+- The server now names each stage of a run's timeline as its workflow declares it, such as Plan or Review for `card.to-pr`, and Evidence, Investigate and File for `window.investigate`. Before, only `card.to-pr` stages had names, and the web app kept them; every other workflow's stages read "Stage 1", "Stage 2". The web app now shows the name the server sends, so an older server still shows stages by their number. See [workflows](docs/concepts/workflows.md).
 
 ## [0.1.0] - 2026-11-29
 
