@@ -8,7 +8,7 @@ import {
   type Slots,
 } from '@edgar/runtime';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -414,6 +414,28 @@ describe('the base proof port', () => {
     });
     expect(asked.log.some((line) => line.startsWith('run '))).toBe(false);
     expect(asked.log.at(-1)?.startsWith('remove ')).toBe(true);
+  });
+
+  test('refuses to copy a test file through a folder the base commit holds as a link, and writes nothing outside', async () => {
+    await mkdir(join(slot.path, 'tests'), { recursive: true });
+    await writeFile(join(slot.path, 'tests', 'fix.test.ts'), "test('fix', () => {});\n");
+    const away = join(root, 'away');
+    await mkdir(away, { recursive: true });
+    const made = contextWith();
+    const slots: Slots = {
+      ...made.context.checkout.slots,
+      create: async (runId, repository, at) => {
+        const created = await made.context.checkout.slots.create(runId, repository, at);
+        if (created.ok) await symlink(away, join(created.value.path, 'tests'));
+        return created;
+      },
+    };
+    const context = { ...made.context, checkout: { ...made.context.checkout, slots } };
+    expect(await onBaseOf(context)(slot, check, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_path_outside' },
+    });
+    expect(await readdir(away)).toEqual([]);
   });
 
   test('refuses a slot that is not a run checkout', async () => {

@@ -224,6 +224,7 @@ export {
   type SlotHandle,
   type Slots,
 } from './sandbox/slots';
+export { readWithin, writeWithin, type FileWithin } from './sandbox/files';
 export { writeEvent, type TranscriptTarget } from './transcript/events';
 export { keyShapes, redactedMark, redactor, type KeyRule, type Redact } from './transcript/redact';
 export { spillLimit, spillOutput, type Kept, type Spilled } from './transcript/spill';
