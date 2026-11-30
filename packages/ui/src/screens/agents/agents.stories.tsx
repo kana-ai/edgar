@@ -525,25 +525,6 @@ export const MemoryDegraded: Story = {
   },
 };
 
-const onLoadMore = fn<() => void>();
-const more = list({
-  tab: 'memory',
-  query: 'staging database',
-  memory: ok(MEMORY_RESULTS),
-  memoryMore: { busy: false, onLoad: onLoadMore },
-});
-export const MemoryLoadMore: Story = {
-  name: 'Memory, more to load',
-  globals: { colorScheme: 'dark' },
-  render: more.render,
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await expect(canvas.getByText('3+ found for “staging database”, best first')).toBeVisible();
-    await userEvent.click(canvas.getByRole('button', { name: 'Load more' }));
-    await expect(onLoadMore).toHaveBeenCalledTimes(1);
-  },
-};
-
 const searching = list({ tab: 'memory', query: 'staging', memory: { state: 'loading' } });
 export const MemorySearching: Story = {
   name: 'Memory, searching',

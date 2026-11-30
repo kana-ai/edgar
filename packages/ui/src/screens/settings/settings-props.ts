@@ -1,5 +1,4 @@
 import type { ConfigChange, ConflictSide } from '#ui/screens/config-edit/index';
-import type { LoadMoreProps } from '#ui/data-display/index';
 import type { Remote, ScreenNav } from '#ui/screens/frame/index';
 import type { ConfirmationOutcome } from '#ui/surfaces/index';
 import type { NewModelKey, Role, SettingsData, SettingsPage } from './types';
@@ -63,8 +62,4 @@ export type SettingsScreenProps = {
   initialDialog?: SettingsDialog | undefined;
   /** Opens your own role list, as when you try to step down. */
   openOwnRole?: boolean | undefined;
-  /** The next page of members, when there is one. */
-  membersMore?: LoadMoreProps | undefined;
-  /** The next page of General's checks, when there is one. */
-  checksMore?: LoadMoreProps | undefined;
 };

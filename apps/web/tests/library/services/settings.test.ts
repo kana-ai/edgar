@@ -10,8 +10,6 @@ import {
   keysOf,
   loadSettings,
   memberPages,
-  memberRowsOf,
-  pageNote,
   pageOf,
   pauseOf,
   problemOf,
@@ -266,27 +264,6 @@ describe('settingProblemOf', () => {
       settingProblemOf('workspace.name', 'acme'),
       settingProblemOf('workspace.time_zone', 'ACME'),
     ]).toEqual([rule, rule, undefined, undefined]);
-  });
-});
-
-describe('pageNote', () => {
-  test('says how much of a list is shown', () => {
-    expect([pageNote(50, 120, 'members'), pageNote(1, 1, 'checks')]).toEqual([
-      '50 of 120 members',
-      '1 of 1 checks',
-    ]);
-  });
-});
-
-describe('memberRowsOf', () => {
-  test('maps a later page of members with the grants of edgar.toml', () => {
-    expect(
-      memberRowsOf(
-        [{ email: 'cy@example.com', role: 'viewer', lastSeenAt: null }],
-        'ada@example.com',
-        content,
-      ).map((member) => [member.email, member.role, member.you]),
-    ).toEqual([['cy@example.com', 'operator', false]]);
   });
 });
 
@@ -559,6 +536,47 @@ describe('loadSettings', () => {
       pages: adminPages,
       settings: { state: 'loaded', result: { ok: true, value: { keys: [{ mine: true }] } } },
     });
+  });
+
+  test('reads every page of members and checks, so a later page is not left out', async () => {
+    const { client } = routedClient((path) => {
+      const later = path.includes('cursor=');
+      if (path.startsWith('/v1/members')) {
+        return accepted(
+          later
+            ? {
+                members: [{ email: 'eve@example.com', role: 'viewer', lastSeenAt: null }],
+                count: 4,
+                nextCursor: null,
+              }
+            : { ...members, count: 4, nextCursor: '000001' },
+        );
+      }
+      if (path.startsWith('/v1/doctor')) {
+        return accepted(
+          later
+            ? {
+                ...doctor,
+                checks: [{ name: 'proxy', status: 'pass', detail: 'ready' }],
+                nextCursor: null,
+              }
+            : doctor,
+        );
+      }
+      return answer(accepted(settings), accepted({ credentials: [] }))(path);
+    });
+    const load = await loadSettings(client, 'ada@example.com', now, 'UTC');
+    const data =
+      load.kind === 'loaded' && load.settings.state === 'loaded' && load.settings.result.ok
+        ? load.settings.result.value
+        : undefined;
+    expect([
+      data?.members.map((member) => member.email),
+      data?.general.checks?.map((check) => check.name),
+    ]).toEqual([
+      ['ada@example.com', 'bo@example.com', 'eve@example.com'],
+      ['EDGAR_SOCKET not set', 'unset', 'ready'],
+    ]);
   });
 
   test('leaves the keys out for an admin when the credentials route refuses', async () => {

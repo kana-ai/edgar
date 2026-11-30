@@ -269,6 +269,7 @@ describe('mayAsk', () => {
 function care(controller: AbortController, pauses: number) {
   const lines: string[] = [];
   const unwell: (string | undefined)[] = [];
+  const well: string[] = [];
   const waited: number[] = [];
   const state: ReplyState = { stopped: false, code: undefined };
   const cared: ReplyCare = {
@@ -279,12 +280,15 @@ function care(controller: AbortController, pauses: number) {
     unwell: async (code) => {
       unwell.push(code);
     },
+    well: async () => {
+      well.push('heard again');
+    },
     pause: async (milliseconds) => {
       waited.push(milliseconds);
       if (waited.length >= pauses) controller.abort();
     },
   };
-  return { cared, lines, unwell, waited, state };
+  return { cared, lines, unwell, well, waited, state };
 }
 
 describe('hearReplies', () => {
@@ -354,6 +358,33 @@ describe('hearReplies', () => {
     expect(unwell).toEqual([undefined]);
     expect(lines.filter((line) => line.includes('slack replies stopped'))).toHaveLength(2);
     expect(lines.join('\n')).not.toContain('xapp-secret');
+  });
+
+  test('stays stopped until a listen connects again, then says once that it hears Slack again', async () => {
+    const controller = new AbortController();
+    const { cared, unwell, well, state } = care(controller, 5);
+    const seen: boolean[] = [];
+    let listens = 0;
+    const channel: Channel = {
+      listen: async (_handler, _signal, connected) => {
+        listens += 1;
+        if (listens === 1) return err(stopped);
+        seen.push(state.stopped);
+        connected?.();
+        seen.push(state.stopped);
+        connected?.();
+        controller.abort();
+        return ok(undefined);
+      },
+      reply: async () => ok(undefined),
+    };
+    await hearReplies(channel, async () => 'refused', controller.signal, cared);
+    expect([seen, unwell, well]).toEqual([
+      [true, false],
+      ['error_question_closed'],
+      ['heard again'],
+    ]);
+    expect(state).toEqual({ stopped: false, code: undefined });
   });
 
   test('waits at most ten minutes between listens', async () => {

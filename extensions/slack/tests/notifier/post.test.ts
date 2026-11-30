@@ -73,16 +73,28 @@ describe('post', () => {
     });
   });
 
-  test('names whoever asked in bold when the lookup finds nobody or fails', async () => {
+  test('names whoever asked in bold when Slack knows nobody at the address or refuses the lookup for good', async () => {
     const missed = await post(ready, [await fixture('nobody'), await fixture('posted')]);
-    const failed = await post(ready, [new TypeError('network down'), await fixture('posted')]);
     const refused = await post(ready, [await fixture('errors/scope'), await fixture('posted')]);
-    for (const { sent } of [missed, failed, refused]) {
+    for (const { sent } of [missed, refused]) {
       expect(sent[1]?.body).toMatchObject({
         text: '_On behalf of *Ada Lovelace*:_\nBug-fix: Stop the crash\nEDGAR',
       });
     }
   });
+
+  test.each([
+    ['the network fails', new TypeError('network down'), 'error_slack_unavailable'],
+    ['Slack rate limits it', 'errors/ratelimited', 'error_slack_rate_limited'],
+  ])(
+    'posts nothing and fails for now when the lookup of whoever asked fails because %s',
+    async (_case, failure, code) => {
+      const first = typeof failure === 'string' ? await fixture(failure) : failure;
+      const { result, sent } = await post(ready, [first, await fixture('posted')]);
+      expect(result).toMatchObject({ ok: false, error: { code, retry: 'temporary' } });
+      expect(sent).toHaveLength(1);
+    },
+  );
 
   test('posts a card only a person can resolve to the questions channel', async () => {
     const declined: Notice = {
@@ -145,8 +157,8 @@ describe('post', () => {
   });
 
   test.each([
-    ['answered', 'Answered by <@U0ADA00001>. Picking it back up.\nEDGAR'],
-    ['taken', 'This has been taken by <@U0ADA00001>.\nEDGAR'],
+    ['answered', 'It was taken by <@U0ADA00001>.\nEDGAR'],
+    ['taken', 'It was taken by <@U0ADA00001>.\nEDGAR'],
   ] as const)(
     'tags the person when the question was %s, looked up by address',
     async (kind, text) => {
@@ -177,6 +189,24 @@ describe('post', () => {
     expect(sent[1]?.body).toMatchObject({
       text: '*Requires a human again* (<@U0ADA00001>): Still?\nEDGAR',
     });
+  });
+
+  test('fails for now, instead of finding nobody to ask, when the lookup of whoever answered fails', async () => {
+    const update: Notice = {
+      kind: 'question_update',
+      thread,
+      update: {
+        kind: 'asked_again',
+        question: 'Still?',
+        by: { name: 'Ada', email: 'ada@example.com' },
+      },
+    };
+    const { result, sent } = await post(update, [await fixture('errors/internal')]);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: 'error_slack_unavailable', retry: 'temporary' },
+    });
+    expect(sent).toHaveLength(1);
   });
 
   test.each([

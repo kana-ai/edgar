@@ -1,17 +1,25 @@
 import { ok } from '@edgar/core';
 import { fileURLToPath } from 'node:url';
 import { buildRelease } from './build/assemble';
+import { releaseChangelog } from './build/changelog';
 import { buildPackages } from './build/packages';
 import { targetOf } from './plan/layout';
 import { releaseOf } from './plan/manifest';
 
 /**
- * Builds the release tarball of this checkout, or with `packages` the package tarballs of the release TAG names, and prints each path, or the problem and its fix.
+ * Builds the release tarball of this checkout, with `packages` the package tarballs of the release TAG names, or with `changelog <version>` the changelog of that version, and prints each path, or the problem and its fix.
  * @returns The exit code.
  */
 async function main(): Promise<number> {
   const root = fileURLToPath(new URL('../../../', import.meta.url));
-  const built = process.argv[2] === 'packages' ? await packagesOf(root) : await binariesOf(root);
+  const [mode, version] = process.argv.slice(2);
+  const today = new Date().toISOString().slice(0, 10);
+  const built =
+    mode === 'packages'
+      ? await packagesOf(root)
+      : mode === 'changelog'
+        ? await releaseChangelog(root, version ?? '', today)
+        : await binariesOf(root);
   if (!built.ok) {
     console.error(`${built.error.message}\nfix: ${built.error.fix}`);
     return 1;

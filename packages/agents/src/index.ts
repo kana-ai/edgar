@@ -46,11 +46,14 @@ export {
 export { answerAgents, cardAnswer, type AnswerPorts, type SilenceRequest } from './flows/answer';
 export { cardRevise, reviseAgents, type RevisePorts } from './flows/revise';
 export type { ThreadChannel, ThreadInput, ThreadPorts, ThreadReply } from './flows/thread';
+export { stageLabel } from './flows/stages';
 export { commentSlot } from './flows/steps';
 export { cardAgents, cardAnswers, cardToPr, cardWorkflow, triageCap } from './flows/workflow';
 export { windowAgents, windowInvestigate } from './flows/window';
 export {
+  evidenceLines,
   EvidenceRef,
+  readWindow,
   WindowReport,
   type OpenIncident,
   type WindowFinding,

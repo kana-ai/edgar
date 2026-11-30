@@ -1,3 +1,4 @@
+import { expect } from 'bun:test';
 import {
   microUsd,
   ok,
@@ -9,14 +10,8 @@ import {
   type StepId,
   type WorkerId,
 } from '@edgar/core';
-import {
-  jsonb,
-  transaction,
-  type Database,
-  type JsonValue,
-  type StepsTable,
-} from '@edgar/database';
-import { sql, type Insertable } from 'kysely';
+import { jsonb, transaction, type Database, type StepsTable } from '@edgar/database';
+import { sql, type Insertable, type RawBuilder } from 'kysely';
 import { commit } from '../src/store/guard';
 import type { Fence } from '../src/store/leases';
 import { z } from 'zod';
@@ -208,6 +203,58 @@ export async function runningRun(database: Database): Promise<Fence> {
 }
 
 /**
+ * Records one model request's spend at a time, on a run of its own that is held back a day so no claim takes it.
+ * @param database The test database.
+ * @param cost The micro-dollars spent.
+ * @param at When it was recorded.
+ * @returns Once recorded.
+ */
+export async function seedSpend(
+  database: Database,
+  cost: number,
+  at: RawBuilder<Date>,
+): Promise<void> {
+  const project = await seedProject(database);
+  const run = await seedRun(database, project);
+  await database
+    .updateTable('runs')
+    .set({ ready_at: sql<Date>`now() + interval '1 day'` })
+    .where('id', '=', run)
+    .execute();
+  const step = await seedStep(database, { run_id: run, name: 'implement', kind: 'agent' });
+  const session = await database
+    .insertInto('sessions')
+    .values({
+      run_id: run,
+      step_id: step,
+      runtime: 'edgar',
+      model: 'test-model',
+      prefix_sha256: Buffer.alloc(32),
+      definition_sha256: Buffer.alloc(32),
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  await database
+    .insertInto('usage')
+    .values({
+      session_id: session.id,
+      request_key: crypto.randomUUID(),
+      run_id: run,
+      project_id: project,
+      model: 'test-model',
+      input_tokens: 0,
+      output_tokens: 0,
+      cache_read_tokens: 0,
+      cache_write_tokens: 0,
+      price_id: sql<string>`(SELECT id FROM prices ORDER BY id LIMIT 1)`,
+      cost_micro_usd: cost,
+      complete: true,
+      recorded_at: at,
+    })
+    .execute();
+}
+
+/**
  * Puts a run on a card in a tracker, with a notice already posted to a thread, so its ending has a card and a thread to tell.
  * @param database The test database.
  * @param run The run.
@@ -237,7 +284,7 @@ export async function seedCardThread(database: Database, run: RunId): Promise<vo
 /** What a run told about how it ended: the version of each comment owed in its ended slot, and each ended update queued for its thread. */
 export interface Told {
   readonly comments: readonly number[];
-  readonly notices: readonly JsonValue[];
+  readonly notices: readonly unknown[];
 }
 
 /**
@@ -265,16 +312,19 @@ export async function toldOf(database: Database, run: RunId): Promise<Told> {
   };
 }
 
+/** Matches any text, for the sentence and link name an ending carries. */
+const someText: unknown = expect.any(String);
+
 /**
- * The update a run's thread is queued when the run ends.
+ * The update a run's thread is queued when the run ends, with any sentence and link name.
  * @param run The run.
  * @param outcome How it ended.
  * @returns The queued notice, as stored.
  */
-export function endedNotice(run: RunId, outcome: 'failed' | 'timed_out'): JsonValue {
+export function endedNotice(run: RunId, outcome: 'failed' | 'timed_out'): unknown {
   return {
     kind: 'question_update',
     question: `${run}:question`,
-    update: { kind: 'ended', outcome },
+    update: { kind: 'ended', outcome, said: someText, link: someText },
   };
 }

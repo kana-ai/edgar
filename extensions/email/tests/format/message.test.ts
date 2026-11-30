@@ -105,10 +105,14 @@ describe('mailOf', () => {
       {
         kind: 'question_update',
         thread: 'op-1',
-        update: { kind: 'answered', by: { name: 'ada@example.com', email: undefined } },
+        update: {
+          kind: 'answered',
+          by: { name: 'ada@example.com', email: undefined },
+          answer: 'Option A',
+        },
       },
       'Update on a question',
-      'Answered by ada. Picking it back up.',
+      'It was taken by ada: Option A',
     ],
     [
       { kind: 'question_update', thread: 'op-1', update: { kind: 'ended', outcome: 'timed_out' } },
@@ -181,5 +185,26 @@ describe('mailOf', () => {
     });
     expect(mail.subject).not.toContain('\n');
     expect(mail.subject.length).toBeLessThanOrEqual(151);
+  });
+});
+
+describe('the run page link of an ending', () => {
+  test('names the run page by the card and step the ending gave, and says where the run stopped', () => {
+    const mail = mailOf({
+      kind: 'question_update',
+      thread: 'op-1',
+      update: {
+        kind: 'ended',
+        outcome: 'failed',
+        said: 'I stopped at the Triage step. The program claude could not be checked.',
+        link: 'Open run ENG-412 · Triage',
+      },
+      context: { run: 'https://edgar.example.com/runs/1' },
+    });
+    expect(mail.text).toContain(
+      'I stopped at the Triage step. The program claude could not be checked.',
+    );
+    expect(mail.text).toContain('Open run ENG-412 · Triage');
+    expect(mail.text).not.toContain('Run page');
   });
 });

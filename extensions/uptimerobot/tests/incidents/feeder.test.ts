@@ -182,7 +182,12 @@ describe('uptimeFeeder', () => {
     const { result } = await poll([page([])], [[800123456, opened, 0, 1]]);
     if (!result.ok) throw new Error(result.error.code);
     expect(result.value.items).toMatchObject([
-      { upstreamId: `800123456-${opened}`, state: 'closed', version: new Date(now).toISOString() },
+      {
+        upstreamId: `800123456-${opened}`,
+        state: 'closed',
+        version: new Date(now).toISOString(),
+        title: 'A monitor on UptimeRobot is back up',
+      },
     ]);
     expect(followed(result.value.next)).toEqual([[800123456, opened, now / 1000, 1]]);
   });
@@ -272,6 +277,18 @@ describe('uptimeFeeder', () => {
       ok: false,
       error: { code: 'error_uptimerobot_rate_limited', retry: 'temporary' },
     });
+  });
+
+  test('resolves nothing when the next page cursor cannot be read', async () => {
+    const cut = {
+      nextLink: 'https://api.uptimerobot.com/v3/incidents?cursor=not%20a%20cursor',
+      data: [],
+    };
+    const { result, queries } = await poll([cut], [[800123456, opened, 0, 1]]);
+    if (!result.ok) throw new Error(result.error.code);
+    expect(queries).toHaveLength(1);
+    expect(result.value.items).toEqual([]);
+    expect(followed(result.value.next)).toEqual([[800123456, opened, 0, 1]]);
   });
 
   test('maps a page of the wrong shape to a bad answer', async () => {

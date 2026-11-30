@@ -9,17 +9,24 @@
 # Usage: edgar-stack-run up <project> <slot> <run-id>
 #        edgar-stack-run health <project> <slot> <run-id>
 #        edgar-stack-run down <project> <slot> <run-id>
+#        edgar-stack-run capture <project> <slot> <run-id> <name> <port> <path>
 # up starts the stack in the background, then takes it down again and exits 65 when a container
 # publishes a port beyond 127.0.0.1 or uses the host's network. health exits 0 when every service runs, healthy when
 # it has a health check, or has exited 0, and 75 while one is not there yet. down removes the
-# stack's containers, networks and volumes.
+# stack's containers, networks and volumes, and the run's screenshots. capture opens
+# http://127.0.0.1:<port><path> in the headless browser of the local image edgar-capture:1, built
+# from edgar-capture.Dockerfile, only for a port a container of the stack publishes on 127.0.0.1,
+# with every other host refused, and writes <name>.png to /var/lib/edgar-captures/<run-id>/, which
+# the service user's group reads. It exits 78 while that image is not built.
 set -euo pipefail
 
 readonly config=/etc/edgar-sessions.conf
 readonly uuid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 readonly name='^[a-z0-9][a-z0-9-]{0,62}$'
 # Every verb the helper runs, each by its verb_<name> function. A new verb joins this list.
-readonly verbs=(up health down)
+readonly verbs=(up health down capture)
+readonly capture_root=/var/lib/edgar-captures
+readonly browser=edgar-capture:1
 
 refuse() {
   printf 'edgar-stack-run: %s\n' "$1" >&2
@@ -96,10 +103,50 @@ verb_health() {
 
 verb_down() {
   compose down --volumes --remove-orphans
+  if [[ -d $capture_root/$run && ! -L $capture_root/$run ]]; then rm -rf -- "${capture_root:?}/$run"; fi
 }
 
-(($# == 4)) || refuse 'usage: edgar-stack-run <verb> <project> <slot> <run-id>'
-verb=$1 project=$2 slot=$3 run=$4
+# Prints yes when a container of the stack publishes the port on 127.0.0.1.
+stack_publishes() {
+  local id ports entry entries
+  while IFS= read -r id; do
+    ports=$(docker_of_stack inspect --format '{{range .NetworkSettings.Ports}}{{range .}}{{.HostIp}}:{{.HostPort}},{{end}}{{end}}' "$id")
+    IFS=',' read -ra entries <<<"$ports"
+    for entry in "${entries[@]}"; do
+      if [[ $entry == "127.0.0.1:$1" ]]; then printf 'yes'; return 0; fi
+    done
+  done < <(docker_of_stack ps --quiet --filter "label=com.docker.compose.project=$project_name")
+}
+
+verb_capture() {
+  local folder
+  [[ $(stack_publishes "$shot_port") == yes ]] || refuse "no container of the stack publishes port $shot_port on 127.0.0.1"
+  if ! docker_of_stack image inspect "$browser" >/dev/null 2>&1; then
+    printf 'edgar-stack-run: the image %s is missing; build it once as %s from packages/runtime/host/edgar-capture.Dockerfile\n' "$browser" "$stack_user" >&2
+    exit 78
+  fi
+  owned_by "$capture_root" "$capture_root" "$uid" 2750
+  folder=$capture_root/$run
+  [[ -d $folder && ! -L $folder ]] || mkdir -m 2750 -- "$folder"
+  owned_by "$folder" 'the capture folder of the run' "$uid" 2750
+  box=edgar-capture-$run-$shot
+  trap 'rm -f -- "$private"; docker_of_stack rm --force "$box" >/dev/null 2>&1 || :' EXIT
+  docker_of_stack create --pull never --name "$box" --network host --cap-drop ALL --security-opt no-new-privileges \
+    --memory 1g --pids-limit 512 --shm-size 256m --entrypoint chromium-browser "$browser" \
+    --headless --no-sandbox --disable-gpu --hide-scrollbars --window-size=1280,800 --virtual-time-budget=10000 \
+    --host-resolver-rules='MAP * ~NOTFOUND, EXCLUDE 127.0.0.1' --proxy-server=http://127.0.0.1:9 \
+    --screenshot=/tmp/shot.png "http://127.0.0.1:$shot_port$shot_path" >/dev/null
+  timeout 120 env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$home" DOCKER_HOST="$docker_host" docker start --attach "$box" >/dev/null 2>&1 || :
+  docker_of_stack cp "$box:/tmp/shot.png" "$folder/$shot.png.part" || refuse "the browser took no screenshot of port $shot_port"
+  [[ $(head -c 8 -- "$folder/$shot.png.part" | od -An -tx1 | tr -d ' \n') == 89504e470d0a1a0a ]] || refuse 'the screenshot is not a png'
+  chmod 0640 -- "$folder/$shot.png.part"
+  mv -f -- "$folder/$shot.png.part" "$folder/$shot.png"
+  docker_of_stack rm --force "$box" >/dev/null
+}
+
+(($# == 4)) || [[ $# == 7 && $1 == capture ]] || refuse 'usage: edgar-stack-run <verb> <project> <slot> <run-id> [<name> <port> <path>]'
+[[ $1 != capture || $# == 7 ]] || refuse 'capture names a screenshot, a port and a path'
+verb=$1 project=$2 slot=$3 run=$4 shot=${5:-} shot_port=${6:-} shot_path=${7:-}
 known=''
 for each in "${verbs[@]}"; do
   if [[ $verb == "$each" ]]; then known=yes; fi
@@ -108,6 +155,12 @@ done
 [[ $project =~ $name ]] || refuse 'the project is not a project name'
 [[ $slot =~ ^[1-9][0-9]{0,2}$ ]] || refuse 'the slot is not a number from 1 to 999'
 [[ $run =~ $uuid ]] || refuse 'the run id is not a lowercase uuid'
+if [[ $verb == capture ]]; then
+  [[ $shot =~ $name ]] || refuse 'the screenshot is not a screenshot name'
+  [[ $shot_port =~ ^[1-9][0-9]{0,4}$ ]] || refuse 'the port is not a number from 1 to 65535'
+  ((shot_port <= 65535)) || refuse 'the port is not a number from 1 to 65535'
+  [[ $shot_path =~ ^/[A-Za-z0-9._~/%?=\&+-]{0,199}$ ]] || refuse 'the path is not a plain path that starts with /'
+fi
 
 uid=$(id -u)
 ((uid != 0)) || refuse 'it never runs as root; run it as the stack user'
