@@ -11,7 +11,17 @@ import { useShell } from './provider';
  */
 export function useScreenNav(): ScreenNav {
   const router = useRouter();
-  const { accountDetail, signOut, collapsed, onCollapse, onSearch, theme, onTheme } = useShell();
+  const {
+    accountDetail,
+    signOut,
+    running,
+    projects,
+    collapsed,
+    onCollapse,
+    onSearch,
+    theme,
+    onTheme,
+  } = useShell();
   return useMemo(
     () => ({
       onNavigate: (href: string) => {
@@ -26,6 +36,8 @@ export function useScreenNav(): ScreenNav {
       onCollapse,
       collapsed,
       accountDetail,
+      running,
+      projects,
       onSignOut:
         signOut === undefined
           ? undefined
@@ -33,7 +45,18 @@ export function useScreenNav(): ScreenNav {
               window.location.assign(signOut);
             },
     }),
-    [router, accountDetail, signOut, collapsed, onCollapse, onSearch, theme, onTheme],
+    [
+      router,
+      accountDetail,
+      signOut,
+      running,
+      projects,
+      collapsed,
+      onCollapse,
+      onSearch,
+      theme,
+      onTheme,
+    ],
   );
 }
 

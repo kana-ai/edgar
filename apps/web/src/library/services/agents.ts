@@ -10,6 +10,7 @@ import type {
   StandingAgent,
 } from '@edgar/ui/screens';
 import type { ConfirmationOutcome } from '@edgar/ui/surfaces';
+import { everyPage } from '#web/library/api/pages';
 import { startedOf } from '#web/library/rules/format';
 import { runNameOf } from '#web/library/rules/runs';
 import { confirmationOf, remoteOf, sentenceOf } from '#web/library/rules/outcome';
@@ -24,17 +25,11 @@ export type AgentsLoad = {
   readonly projects: readonly string[];
 };
 
-/** One page of a memory search, and the cursor of the next page, null on the last. */
-export type MemoryPage = { readonly results: MemoryResults; readonly nextCursor: string | null };
-
-/** The memory tab's last search, and the cursor of its next page. */
-export type Searched = {
-  readonly memory: Remote<MemoryResults, string>;
-  readonly next: string | null;
-};
+/** The memory tab's last search, or the server's sentence when it was refused. */
+export type Searched = Remote<MemoryResults, string>;
 
 /** The most memories one search page reads. */
-const memoryLimit = 20;
+const memoryLimit = 200;
 
 /** The most agent pages read for one screen: 2,000 agents. */
 const agentPages = 10;
@@ -209,49 +204,47 @@ export async function loadAgents(client: Client, now: Date, zone: string): Promi
 }
 
 /**
- * Searches the accepted memory of every project the person sees, one page at a time.
+ * Searches the accepted memory of every project the person sees, reading every page, so the tab pages the results in place.
  * @param client The client for this request.
  * @param query The words, trimmed.
- * @param cursor The cursor the page before gave, or undefined for the first page.
- * @returns The page of results best first, or the server's refusal.
+ * @returns Every result best first, or the server's refusal.
  */
-export async function readMemory(
-  client: Client,
-  query: string,
-  cursor: string | undefined,
-): Promise<Answer<MemoryPage>> {
-  const found = await client.call('memoriesSearch', {
-    q: query,
-    limit: memoryLimit,
-    ...(cursor === undefined ? {} : { cursor }),
+export async function readMemory(client: Client, query: string): Promise<Answer<MemoryResults>> {
+  const pages = await everyPage(async (cursor) =>
+    client.call('memoriesSearch', {
+      q: query,
+      limit: memoryLimit,
+      ...(cursor === undefined ? {} : { cursor }),
+    }),
+  );
+  if (!pages.ok) return pages;
+  const resultsOf = (page: OutputOf<'memoriesSearch'>): MemoryResults => ({
+    query,
+    entries: page.memories.map((memory) => ({
+      id: memory.memoryId,
+      content: memory.content,
+      kind: memory.kind,
+      project: memory.scope,
+      score: memory.score,
+    })),
+    degraded: page.degraded,
   });
-  if (!found.ok) return found;
-  const { memories, nextCursor, degraded } = found.value;
-  const entries = memories.map((memory) => ({
-    id: memory.memoryId,
-    content: memory.content,
-    kind: memory.kind,
-    project: memory.scope,
-    score: memory.score,
-  }));
-  return { ok: true, value: { results: { query, entries, degraded }, nextCursor } };
+  const [first, ...rest] = pages.value;
+  return { ok: true, value: rest.map(resultsOf).reduce(withPage, resultsOf(first)) };
 }
 
 /**
- * Turns a first search page into what the memory tab shows.
- * @param page The page, or the refusal.
- * @returns The results and the next cursor, or the server's sentence with no next page.
+ * Turns a search into what the memory tab shows.
+ * @param found The results, or the refusal.
+ * @returns The results, or the server's sentence.
  */
-export function searchedOf(page: Answer<MemoryPage>): Searched {
-  return page.ok
-    ? {
-        memory: { state: 'loaded', result: { ok: true, value: page.value.results } },
-        next: page.value.nextCursor,
-      }
-    : {
-        memory: { state: 'loaded', result: { ok: false, error: sentenceOf(page.error) } },
-        next: null,
-      };
+export function searchedOf(found: Answer<MemoryResults>): Searched {
+  return {
+    state: 'loaded',
+    result: found.ok
+      ? { ok: true, value: found.value }
+      : { ok: false, error: sentenceOf(found.error) },
+  };
 }
 
 /**

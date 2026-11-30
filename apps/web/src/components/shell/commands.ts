@@ -10,9 +10,11 @@ import type { RunHit } from '#web/library/services/shell';
  * @returns The groups, with no Runs group when none was found.
  */
 export function commandGroupsOf(runs: readonly RunHit[]): readonly CommandGroup[] {
-  const pages: readonly CommandItem[] = navGroups({ waiting: 0 })
-    .flatMap((group) => group.items)
-    .map(({ href, label, icon }) => ({ id: href, label, icon }));
+  const pages: readonly CommandItem[] = navGroups({ waiting: 0 }).flatMap((group) =>
+    group.items.flatMap((item) =>
+      'icon' in item ? [{ id: item.href, label: item.label, icon: item.icon }] : [],
+    ),
+  );
   const found: readonly CommandItem[] = runs.map((run) => ({
     id: `/runs/${encodeURIComponent(run.runId)}`,
     label: run.title,

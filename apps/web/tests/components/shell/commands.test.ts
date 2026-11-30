@@ -6,11 +6,11 @@ import { runId } from '#tests/fixtures/runs';
 const pages = [
   '/',
   '/runs',
-  '/releases',
   '/chat',
   '/agents',
-  '/integrations',
   '/usage',
+  '/integrations',
+  '/releases',
   '/settings',
 ];
 
@@ -22,11 +22,11 @@ describe('commandGroupsOf', () => {
     expect(groups[0]?.items.map((item) => item.label)).toEqual([
       'Home',
       'Runs',
-      'Releases',
       'Chat',
       'Agents',
-      'Integrations',
       'Usage',
+      'Integrations',
+      'Releases',
       'Settings',
     ]);
   });

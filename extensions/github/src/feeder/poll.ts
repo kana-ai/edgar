@@ -77,7 +77,15 @@ const Issue = z.object({
   body: z.string().max(1_048_576).nullable(),
   state: z.string().max(20),
   updated_at: z.iso.datetime(),
-  user: z.object({ id: z.int() }).nullable(),
+  user: z
+    .object({
+      id: z.int(),
+      login: z.string().max(100),
+      type: z.string().max(40),
+      name: z.string().max(200).nullish(),
+      email: z.string().max(320).nullish(),
+    })
+    .nullable(),
   labels: z.array(z.object({ name: z.string().max(200) })).max(100),
   pull_request: z.object({}).optional(),
   assignees: z
@@ -271,11 +279,24 @@ function advance(
 }
 
 /**
+ * Names whose request an issue is: its author when a person opened it, by the name GitHub gives or else the login, with the address GitHub gives, if any; nobody for a bot, such as Edgar's own App, or an issue with no author.
+ * shortcut: an issue the token's own user account opened still names that account, since Edgar opens no GitHub issues itself; leave that account out when it does.
+ * @param issue The issue.
+ * @returns The item's requestedBy, or nothing.
+ */
+function requested(issue: Issue): Pick<FeedItem, 'requestedBy'> {
+  const user = issue.user;
+  if (user === null || user.type !== 'User') return {};
+  const name = user.name?.trim() ?? '';
+  return { requestedBy: { name: name === '' ? user.login : name, email: user.email ?? undefined } };
+}
+
+/**
  * Maps one GitHub issue to a feed item, with its text untrusted and its link built on github.com.
  * @param repo The repository.
  * @param issue The issue.
  * @param viewer The id of the account the token belongs to, read only when the page has an assigned issue.
- * @returns The feed item, flagged when it is assigned to that account.
+ * @returns The feed item, flagged when it is assigned to that account, naming whose request it is when a person opened it.
  */
 function toItem(repo: string, issue: Issue, viewer: number | undefined): FeedItem {
   const assigned =
@@ -286,6 +307,7 @@ function toItem(repo: string, issue: Issue, viewer: number | undefined): FeedIte
     key: `${repo}#${issue.number}`,
     version: issue.updated_at,
     author: { id: issue.user === null ? 'unknown' : String(issue.user.id), email: undefined },
+    ...requested(issue),
     title: untrusted(issue.title),
     body: untrusted(issue.body ?? ''),
     labels: issue.labels.map((label) => label.name),

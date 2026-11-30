@@ -8,11 +8,9 @@ const ROW: RunListItem = {
   state: 'running',
   ticket: 'PLAT-409',
   title: 'Add an audit log export',
-  detail: 'Review, round 2',
-  who: 'Ada Park',
-  stage: { current: 4, total: 6 },
-  costCents: 405,
-  elapsedSeconds: 1260,
+  what: 'Review · stage 4 of 6',
+  progress: 4 / 6,
+  end: '21 min · $4.05',
 };
 
 describe('RunGroups', () => {
@@ -48,6 +46,25 @@ describe('RunGroups', () => {
     );
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Running1');
     expect(screen.queryByRole('button', { name: 'See all in Runs' })).toBeNull();
+  });
+
+  test('a group counts the runs its source holds, not the rows it shows', () => {
+    render(
+      <RunGroups
+        groups={[
+          {
+            id: 'finished',
+            label: 'Finished today',
+            items: [ROW],
+            count: 6,
+            startsOpen: true,
+            onSeeAll: () => undefined,
+          },
+        ]}
+        onSelect={() => undefined}
+      />,
+    );
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Finished today6');
   });
 
   test('a folded group hides its link with its rows', () => {
