@@ -10,7 +10,8 @@ import {
 import { z } from 'zod';
 import type { CardPorts } from '../shared/ports';
 import { Halt, Proved, Refused, Reviewable, Reviewed, RunInput, stop } from '../shared/state';
-import { checksSeconds, fixSteps, idempotent, roundSteps, verifyStep } from '../card/workflow';
+import { fixSteps, roundSteps, verifyStep } from '../card/workflow';
+import { checksSeconds, idempotent } from '../shared/define';
 import {
   checkedOut,
   fixesFound,

@@ -1,5 +1,5 @@
 import { pullReviewWorkflow } from '../pull/workflow';
-import { cardWorkflow } from './workflow';
+import { cardWorkflow } from './catalog';
 
 /** Each workflow's stages in plain words, by workflow name, in stage order from zero; the one place the server and the web read them from. */
 const stageLabels: ReadonlyMap<string, readonly string[]> = new Map([

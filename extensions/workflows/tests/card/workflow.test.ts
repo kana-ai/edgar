@@ -21,13 +21,9 @@ import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
 import { approvalQuestion, questionComment, recommended } from '../../src/shared/messages';
 import { Drafted, Seen, Triaged } from '../../src/shared/state';
-import {
-  cardAgents,
-  cardToPr,
-  checksSeconds,
-  deployWaitSeconds,
-  mergeWaitSeconds,
-} from '../../src/card/workflow';
+import { cardAgents, deployWaitSeconds, mergeWaitSeconds } from '../../src/card/catalog';
+import { cardToPr } from '../../src/card/workflow';
+import { checksSeconds } from '../../src/shared/define';
 import type { TreeFacts } from '../../src/shared/ports';
 import { base, drive, made, ports, run, world, type World } from '../shared/world';
 

@@ -50,7 +50,7 @@ import {
 import { carried, reread, teamOnly, type Reply } from '../card/steps';
 import { fencedComment, replyTo, ThreadInput, type ThreadPorts } from './thread';
 import { runChecks } from '../verdicts/verify';
-import { agentStep, carry, checksSeconds, idempotent, personWait } from '../card/workflow';
+import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shared/define';
 
 /** The agent card.revise runs; it names an AGENT.md in the workspace. */
 export const reviseAgents = { revise: 'reviser' } as const satisfies Record<string, string>;

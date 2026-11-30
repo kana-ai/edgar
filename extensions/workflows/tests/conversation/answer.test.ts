@@ -2,7 +2,7 @@ import { fence, untrusted, upstreamId, type SilenceReason } from '@edgar/core';
 import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { cardAnswer, type AnswerPorts, type SilenceRequest } from '../../src/conversation/answer';
-import { checksSeconds } from '../../src/card/workflow';
+import { checksSeconds } from '../../src/shared/define';
 import { base, drive, threadPorts, world, type World } from '../shared/world';
 
 const question = {
