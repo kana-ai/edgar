@@ -256,6 +256,7 @@ export function usageOf(
     range: 'This month',
     summary: `${formatCents(total)} · ${count} ${count === 1 ? 'run' : 'runs'}`,
     runCount: count,
+    totalCents: total,
     budget: budgetOf(window, days, total),
     chart: chartOf(days),
     meta: {

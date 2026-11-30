@@ -131,6 +131,14 @@ export interface Decisions {
   updated_at: Generated<Timestamp>;
 }
 
+export interface ExtensionState {
+  key: string;
+  mount_id: string;
+  updated_at: Generated<Timestamp>;
+  value: Json;
+  version: number;
+}
+
 export interface FeedItems {
   assigned_to_edgar: boolean | null;
   author_id: string;
@@ -453,6 +461,7 @@ export interface DB {
   credentials: Credentials;
   cursors: Cursors;
   decisions: Decisions;
+  extension_state: ExtensionState;
   feed_items: FeedItems;
   feeds: Feeds;
   leases: Leases;

@@ -24,9 +24,6 @@ export const Share = ({ cents, max }: { cents: number; max: number }) => (
 export const maxOf = (rows: readonly { cents: number }[]): number =>
   Math.max(1, ...rows.map((r) => r.cents));
 
-export const sumOf = (rows: readonly { cents: number }[]): number =>
-  rows.reduce((total, r) => total + r.cents, 0);
-
 export const Foot = ({ children }: { children: ReactNode }) => (
   <p className="m-0 mt-1.5 ps-5 text-meta text-muted">{children}</p>
 );

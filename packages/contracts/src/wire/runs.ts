@@ -182,6 +182,12 @@ export const CancelInput = z.strictObject({
   reason: z.string().max(500).optional(),
 });
 
+/** A finished run to delete, at the version the person read. */
+export const DeleteInput = z.strictObject({ runId: Identifier, expectedVersion: Version });
+
+/** The run a delete removed. */
+export const RunDeleted = z.strictObject({ runId: Identifier });
+
 /** An answer to a question: an option, an instruction, or an option with an instruction beside it. */
 export const AnswerInput = z
   .strictObject({
