@@ -94,7 +94,7 @@ const Body = (props: IntegrationsScreenProps) => {
         <StatePage
           figure={<Figure name="plug" label="A plug pulled from its socket" />}
           title="Integrations didn’t load"
-          action={<Button onClick={props.onRetry}>Try again</Button>}
+          action={<Button onClick={props.onRetry}>Retry</Button>}
         >
           The server didn’t answer. Extensions keep working, and edgar doctor still checks them from
           the CLI.

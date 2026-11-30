@@ -17,6 +17,7 @@ import { sql } from 'kysely';
 import { drain } from '../delivery/drain';
 import { outboxLane, type OutboxMessage, type OutboxSent } from '../delivery/outbox';
 import { owedLane, type OwedTarget } from '../delivery/owed';
+import type { SpendCaps } from '../budget/caps';
 import type { AgentPort } from '../steps/agent';
 import type { Workflow } from '../steps/define';
 import { claimRuns, type StageCap } from '../store/claim';
@@ -47,6 +48,8 @@ export interface EngineOptions {
   readonly cap?: StageCap;
   /** Whether this worker has room to start runs, such as free disk; without it, it always has. */
   readonly room?: () => boolean;
+  /** The workspace's money caps of the UTC day and month; once one is reached, runs that never started wait. */
+  readonly spend?: SpendCaps;
 }
 
 /** A running engine: its worker, the passes that have not succeeded lately, and the promise that settles once it stopped. */
@@ -168,6 +171,7 @@ async function claimLoop(
               workflows: options.workflows,
               release: options.release,
               cap: options.cap,
+              spend: options.spend,
             })
           : [],
       ),

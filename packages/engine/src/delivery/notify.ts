@@ -92,7 +92,11 @@ const update = z.discriminatedUnion('kind', [
     question: z.string(),
     by: person.optional().transform(same),
   }),
-  z.strictObject({ kind: z.literal('answered'), by: person }),
+  z.strictObject({
+    kind: z.literal('answered'),
+    by: person,
+    answer: z.string().max(400).optional().transform(same),
+  }),
   z.strictObject({ kind: z.literal('taken'), by: person }),
   z.strictObject({
     kind: z.literal('ended'),
@@ -219,13 +223,25 @@ export async function followThread(
 
 const kinded = z.looseObject({ kind: z.string() });
 
+/** When this process started, in milliseconds. */
+const startedAt = Date.now();
+
 /**
- * Why a row holds no notice this release can read: one with a kind may come from a newer release during an update, so it is tried again later, when a newer worker may post it; one with no kind never becomes a notice.
+ * Whether an outbox row was written before this process started, read from the time its uuidv7 id begins with.
+ * @param id The row's id.
+ * @returns True for a row older than this process, false for a newer one or an id with no time.
+ */
+function writtenBeforeStart(id: string): boolean {
+  return Number.parseInt(id.replaceAll('-', '').slice(0, 12), 16) < startedAt;
+}
+
+/**
+ * Why a row holds no notice this release can read: one with a kind written since this worker started may come from a newer release during an update, so it is tried again later, when a newer worker may post it; one with no kind, or one written before this worker started, which no newer release wrote, never becomes a notice. shortcut: an older release's worker that restarts during an update gives up on a newer release's row written before that restart; read the releases' first starts when that matters.
  * @param message The claimed outbox message.
  * @returns error_notice_unknown, retried with the usual backoff until its attempts run out, or error_notice_invalid, given up at once.
  */
 function unreadable(message: OutboxMessage): CallFailure {
-  if (!kinded.safeParse(message.payload).success)
+  if (!kinded.safeParse(message.payload).success || writtenBeforeStart(message.id))
     return unsendable(problem(errors, 'error_notice_invalid', { row: message.id }));
   const failure = problem(errors, 'error_notice_unknown', { row: message.id });
   return { ...failure, retry: 'temporary', progress: 'not_sent' };

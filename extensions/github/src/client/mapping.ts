@@ -1,5 +1,6 @@
 import {
   problem,
+  retryAtOf,
   type MappingRow,
   type Problem,
   type Progress,
@@ -147,6 +148,7 @@ function provider(
     readonly progress: Progress;
     readonly vendorCode: string | undefined;
     readonly cause: unknown;
+    readonly retryAt?: Date | undefined;
   },
 ): ProviderError {
   return { ...found, ...facts, provider: 'github', operation: call.operation, target: call.target };
@@ -199,17 +201,18 @@ function keyOf(call: Call, answer: Answer, messages: readonly (string | undefine
 }
 
 /**
- * Reads when a rate limit resets from GitHub's headers.
+ * Reads when a rate limit resets from GitHub's headers: Retry-After, then the wait given, then the reset time.
  * @param headers The answer's headers.
  * @param wait The seconds to wait when GitHub sends no Retry-After, or NaN for none.
- * @returns The reset time in ISO form, or words saying it is unknown.
+ * @returns The reset time, or undefined when GitHub gave none.
  */
-function resetOf(headers: Headers, wait: number): string {
-  const after = Number(headers.get('retry-after') ?? wait);
-  if (Number.isFinite(after) && after >= 0)
-    return new Date(Date.now() + after * 1000).toISOString();
+function resetOf(headers: Headers, wait: number): Date | undefined {
+  const now = Date.now();
+  const after = retryAtOf(headers, now);
+  if (after !== undefined) return after;
+  if (Number.isFinite(wait)) return new Date(now + wait * 1000);
   const at = Number(headers.get('x-ratelimit-reset') ?? Number.NaN);
-  return Number.isFinite(at) && at > 0 ? new Date(at * 1000).toISOString() : 'an unknown time';
+  return Number.isFinite(at) && at > 0 ? new Date(at * 1000) : undefined;
 }
 
 /**
@@ -319,18 +322,20 @@ function classified(
     });
   }
   const unsafe = row.retry === 'temporary' && !call.read && row.progress !== 'refused';
+  const retryAt = resetOf(
+    facts.headers,
+    key === '403:secondary_rate_limited' ? secondaryWaitSeconds : Number.NaN,
+  );
   const found = problem(errors, row.code, {
     operation: call.operation,
-    reset: resetOf(
-      facts.headers,
-      key === '403:secondary_rate_limited' ? secondaryWaitSeconds : Number.NaN,
-    ),
+    reset: retryAt?.toISOString() ?? 'an unknown time',
   });
   return provider(withSaid(found, facts.said), call, {
     retry: unsafe ? 'permanent' : row.retry,
     progress: row.progress,
     vendorCode,
     cause,
+    retryAt,
   });
 }
 

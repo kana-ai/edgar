@@ -12,6 +12,9 @@ export type FilterChoice = { readonly value: string; readonly label: string };
 /** What each filter's picker offers. */
 export type FilterChoices = Readonly<Record<FilterKey, readonly FilterChoice[]>>;
 
+/** A line under a filter's picker, such as why it offers less than it should. */
+export type FilterNotes = Readonly<Partial<Record<FilterKey, string>>>;
+
 const FILTERS = [
   ['project', 'Project', 'Choose a project'],
   ['startedBy', 'Started by', 'Choose a person'],
@@ -23,6 +26,8 @@ const FILTERS = [
 export type FilterBarProps = {
   filters: ActiveFilters;
   choices: FilterChoices;
+  /** A line under some filters' pickers, such as that their choices did not load. */
+  notes?: FilterNotes | undefined;
   /** Sets one filter to a value its picker offered. */
   onFilter: (key: FilterKey, value: string) => void;
   onClear: (key: FilterKey) => void;
@@ -39,12 +44,13 @@ type RunFilterProps = {
   /** The words of the value set, if any. */
   value: string | undefined;
   choices: readonly FilterChoice[];
+  note: string | undefined;
   onFilter: FilterBarProps['onFilter'];
   onClear: FilterBarProps['onClear'];
 };
 
 /**
- * One filter's pill: its panel starts from the value set, and Apply sets the value picked.
+ * One filter's pill: its panel starts from the value set, and Apply sets the value picked. A note, when there is one, sits under the picker.
  * @param props The filter, its words, its choices and its handlers.
  * @returns The pill.
  */
@@ -54,6 +60,7 @@ const RunFilter = ({
   placeholder,
   value,
   choices,
+  note,
   onFilter,
   onClear,
 }: RunFilterProps) => {
@@ -85,6 +92,7 @@ const RunFilter = ({
           placeholder={placeholder}
         />
       )}
+      {note === undefined ? null : <p className="m-0 mt-2 text-meta text-muted">{note}</p>}
     </FilterChip>
   );
 };
@@ -97,6 +105,7 @@ const RunFilter = ({
 export const FilterBar = ({
   filters,
   choices,
+  notes,
   onFilter,
   onClear,
   onClearAll,
@@ -116,6 +125,7 @@ export const FilterBar = ({
         placeholder={placeholder}
         value={filters[key]}
         choices={choices[key]}
+        note={notes?.[key]}
         onFilter={onFilter}
         onClear={onClear}
       />

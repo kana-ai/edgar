@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { ProviderError } from '../errors/provider';
+import type { RunId } from '../ids/schemas';
 import type { Result } from '../result/value';
 import type { RepositoryName } from './forge';
 
@@ -37,10 +38,11 @@ export const EvidenceImageName = z
   .regex(/^[0-9a-f]{32}\.(?:png|jpg|webp)$/, 'use a public image name');
 
 /**
- * What a provider is asked about: the repository and its checkout after the checks passed, the paths the change touched, the run's variables, and the signal that stops the work.
+ * What a provider is asked about: the run, the repository and its checkout after the checks passed, the paths the change touched, the run's variables, and the signal that stops the work.
  * shortcut: `variables` is empty until a slot can carry its own environment; fill it from the slot once that exists.
  */
 export interface EvidenceRequest {
+  readonly runId: RunId;
   readonly repository: RepositoryName;
   readonly checkout: string;
   readonly changedPaths: readonly string[];

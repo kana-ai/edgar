@@ -71,25 +71,28 @@ export async function accountOf(client: Client, incoming: Pick<Headers, 'get'>):
 }
 
 /**
- * Finds runs for the command menu: one run by its id, or the runs of a ticket as typed and in capitals.
- * shortcut: a ticket matches only whole, and a refusal finds nothing; search part of a ticket or a title once runsList takes free text.
+ * Finds runs for the command menu: one run by its id, or the runs of a ticket as typed and in capitals. A run id no run has finds nothing; any other refusal is passed on, so the menu never reads a failed search as no runs.
+ * shortcut: a ticket matches only whole; search part of a ticket or a title once runsList takes free text.
  * @param client The client for this request.
  * @param query The typed text.
- * @returns The runs found, each once.
+ * @returns The runs found, each once, or why edgard refused.
  */
-export async function findRuns(client: Client, query: string): Promise<readonly RunHit[]> {
+export async function findRuns(client: Client, query: string): Promise<Outcome<readonly RunHit[]>> {
   const wanted = query.trim();
-  if (wanted === '') return [];
+  if (wanted === '') return { ok: true, value: [] };
   if (Identifier.safeParse(wanted).success) {
     const run = await client.call('runsGet', { runId: wanted });
-    return run.ok ? [hitOf(run.value)] : [];
+    if (run.ok) return { ok: true, value: [hitOf(run.value)] };
+    return run.error.code === 'not_found' ? { ok: true, value: [] } : run;
   }
   const tickets = [...new Set([wanted, wanted.toUpperCase()])];
   const pages = await Promise.all(
     tickets.map(async (ticket) => client.call('runsList', { ticket, limit: 10 })),
   );
+  const refused = pages.find((page) => !page.ok);
+  if (refused !== undefined && !refused.ok) return refused;
   const runs = pages.flatMap((page) => (page.ok ? page.value.runs : []));
-  return [...new Map(runs.map((run) => [run.runId, hitOf(run)])).values()];
+  return { ok: true, value: [...new Map(runs.map((run) => [run.runId, hitOf(run)])).values()] };
 }
 
 /**

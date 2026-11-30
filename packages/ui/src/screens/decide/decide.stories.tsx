@@ -70,6 +70,7 @@ const Approval = ({ page, step, ...panel }: ApprovalStoryProps) => {
       onStepAction={fn<RunScreenProps['onStepAction']>()}
       onCopy={fn<RunScreenProps['onCopy']>()}
       onDownloadTranscript={fn<RunScreenProps['onDownloadTranscript']>()}
+      onReload={fn<RunScreenProps['onReload']>()}
     />
   );
 };
