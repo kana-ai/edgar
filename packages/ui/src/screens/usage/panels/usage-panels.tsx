@@ -162,8 +162,8 @@ export type DayPanelProps = {
 };
 
 /**
- * The day's runs and their total, grey bars while they load, or Try again when they did not.
- * @param props The day, its runs, and Try again, which opens the day again.
+ * The day's runs and their total, grey bars while they load, or Retry when they did not.
+ * @param props The day, its runs, and Retry, which opens the day again.
  * @returns The panel's body.
  */
 const DayRuns = ({ day, lines, onDay }: Pick<DayPanelProps, 'day' | 'lines' | 'onDay'>) => {
@@ -192,7 +192,7 @@ const DayRuns = ({ day, lines, onDay }: Pick<DayPanelProps, 'day' | 'lines' | 'o
               onDay(day.key);
             }}
           >
-            Try again
+            Retry
           </Button>
         }
       >

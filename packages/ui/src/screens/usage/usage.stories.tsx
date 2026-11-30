@@ -202,7 +202,7 @@ export const LiveRuns: Story = {
   },
 };
 
-/** A day whose runs did not load says so, and Try again opens the same day again. */
+/** A day whose runs did not load says so, and Retry opens the same day again. */
 export const DayFailed: Story = {
   name: 'One day, runs did not load',
   args: {
@@ -214,7 +214,7 @@ export const DayFailed: Story = {
   play: async ({ args, canvasElement }) => {
     const panel = await panelOf(canvasElement, 'Wednesday, Nov 25');
     await expect(panel.getByRole('heading', { name: 'Runs didn’t load' })).toBeVisible();
-    await userEvent.click(panel.getByRole('button', { name: 'Try again' }));
+    await userEvent.click(panel.getByRole('button', { name: 'Retry' }));
     await expect(args.onPanel).toHaveBeenCalledWith({ kind: 'day', key: '2026-11-25' });
   },
 };
@@ -318,7 +318,7 @@ export const LoadFailed: Story = {
   globals: { colorScheme: 'dark' },
   args: { usage: { state: 'loaded', result: { ok: false, error: 'unavailable' } } },
   play: async ({ args, canvasElement }) => {
-    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Try again' }));
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Retry' }));
     await expect(args.onRetry).toHaveBeenCalledOnce();
     await userEvent.click(canvasElement.ownerDocument.body);
   },

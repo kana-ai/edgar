@@ -31,7 +31,7 @@ export const SettingsScreen = (props: SettingsScreenProps) => {
           className="pt-33.5"
           figure={<Figure name="plug" label="A plug pulled from its socket" />}
           title="Settings didn’t load"
-          action={<Button onClick={props.onRetry}>Try again</Button>}
+          action={<Button onClick={props.onRetry}>Retry</Button>}
         >
           <span className="mx-auto block max-w-75">
             The server didn’t answer. Nothing was changed, and runs keep going. The CLI still works:{' '}
