@@ -1,9 +1,17 @@
 import { usePaged } from '#ui/navigation/index';
 import { type Column, formatCents, Table } from '#ui/data-display/index';
 import type { StageCost } from '#ui/screens/usage/types';
-import { Foot, MUTED, maxOf, Share, sumOf } from './cells';
+import { Foot, MUTED, maxOf, Share } from './cells';
 
-export const StagesTable = ({ rows, narrow }: { rows: readonly StageCost[]; narrow: boolean }) => {
+export const StagesTable = ({
+  rows,
+  totalCents,
+  narrow,
+}: {
+  rows: readonly StageCost[];
+  totalCents: number;
+  narrow: boolean;
+}) => {
   const max = maxOf(rows);
   const columns: readonly Column<StageCost>[] = [
     { id: 'stage', header: 'Stage', cell: (r) => r.name },
@@ -55,7 +63,7 @@ export const StagesTable = ({ rows, narrow }: { rows: readonly StageCost[]; narr
     <>
       <Table label="Spend by stage" columns={columns} rows={shown} rowKey={(r) => r.name} />
       {pager}
-      <Foot>{`${formatCents(sumOf(rows))} in all, the same ledger as By run`}</Foot>
+      <Foot>{`${formatCents(totalCents)} in all, the same ledger as By run`}</Foot>
     </>
   );
 };

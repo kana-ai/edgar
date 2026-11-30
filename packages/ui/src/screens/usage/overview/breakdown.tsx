@@ -82,13 +82,14 @@ export const Breakdown = ({
           />
         );
       case 'stage':
-        return <StagesTable rows={data.stages} narrow={narrow} />;
+        return <StagesTable rows={data.stages} totalCents={data.totalCents} narrow={narrow} />;
       case 'model':
         return <ModelsTable rows={data.models} />;
       case 'day':
         return (
           <DaysTable
             rows={data.days}
+            totalCents={data.totalCents}
             onOpenDay={(key) => {
               onPanel({ kind: 'day', key });
             }}

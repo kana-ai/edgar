@@ -152,6 +152,8 @@ export type UsageData = {
   /** "$1,846.30 · 214 runs", on the filter row. */
   readonly summary: string;
   readonly runCount: number;
+  /** What the window spent, in cents, from the server's one sum, so the By stage and By day totals match the month. */
+  readonly totalCents: number;
   readonly budget: Budget;
   readonly chart: UsageChart;
   readonly notice?: UsageNotice | undefined;
