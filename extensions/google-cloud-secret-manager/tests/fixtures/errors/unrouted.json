@@ -1,0 +1,7 @@
+{
+  "status": 404,
+  "headers": {
+    "content-type": "text/html; charset=UTF-8"
+  },
+  "body": "<!DOCTYPE html>\n<html lang=en>\n  <title>Error 404 (Not Found)!!1</title>\n  <p><b>404.</b> <ins>That’s an error.</ins>\n  <p>The requested URL <code>/v1/secrets/x/versions/latest:access</code> was not found on this server.  <ins>That’s all we know.</ins>\n"
+}

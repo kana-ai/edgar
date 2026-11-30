@@ -8,6 +8,7 @@ import { edgarSelf } from '@edgar/extension-edgar-self';
 import { email } from '@edgar/extension-email';
 import { github } from '@edgar/extension-github';
 import { googleCloudLogging } from '@edgar/extension-google-cloud-logging';
+import { googleCloudSecretManager } from '@edgar/extension-google-cloud-secret-manager';
 import { googleIap } from '@edgar/extension-google-iap';
 import { linear } from '@edgar/extension-linear';
 import { slack } from '@edgar/extension-slack';
@@ -36,6 +37,7 @@ export const builtInNames = [
   'vanta',
   'uptimerobot',
   'google-cloud-logging',
+  'google-cloud-secret-manager',
   'docker',
 ] as const;
 
@@ -108,6 +110,11 @@ export const builtInExtensions = {
     importFrom: '@edgar/extension-google-cloud-logging',
     exportName: 'googleCloudLogging',
     definition: googleCloudLogging.definition,
+  },
+  'google-cloud-secret-manager': {
+    importFrom: '@edgar/extension-google-cloud-secret-manager',
+    exportName: 'googleCloudSecretManager',
+    definition: googleCloudSecretManager.definition,
   },
   docker: {
     importFrom: '@edgar/extension-docker',

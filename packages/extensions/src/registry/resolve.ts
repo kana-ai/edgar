@@ -9,6 +9,7 @@ import * as edgarSelf from '@edgar/extension-edgar-self';
 import * as email from '@edgar/extension-email';
 import * as github from '@edgar/extension-github';
 import * as googleCloudLogging from '@edgar/extension-google-cloud-logging';
+import * as googleCloudSecretManager from '@edgar/extension-google-cloud-secret-manager';
 import * as googleIap from '@edgar/extension-google-iap';
 import * as linear from '@edgar/extension-linear';
 import * as slack from '@edgar/extension-slack';
@@ -27,6 +28,7 @@ export const resolveHostModule = hostResolver({
   '@edgar/extension-email': email,
   '@edgar/extension-github': github,
   '@edgar/extension-google-cloud-logging': googleCloudLogging,
+  '@edgar/extension-google-cloud-secret-manager': googleCloudSecretManager,
   '@edgar/extension-google-iap': googleIap,
   '@edgar/extension-linear': linear,
   '@edgar/extension-slack': slack,

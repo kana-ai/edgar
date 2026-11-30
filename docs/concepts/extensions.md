@@ -61,6 +61,8 @@ A workspace has one secret store, and every capability reads it as `context.secr
 
 `read` answers a `Secret`, or a failure with a `kind` and a `retry` state; a missing or empty secret is `not_found`. No failure holds the value. Tests of code that reads secrets can use `memorySecrets({ ... })` from `@edgar/core`.
 
+To keep the workspace's secrets in Google Cloud Secret Manager, mount [Google Cloud Secret Manager](../guides/google-cloud-secret-manager.md).
+
 ## Evidence
 
 `card.to-pr` asks every mounted `evidence` provider, in mount order, once the checks passed and the verifier let the change through, before it pushes the branch. `collect` gets the repository, the checkout's folder, the paths the change touched, the run's variables and a signal that stops the work. It returns a markdown section and at most 20 files, each at most 5 MiB and named by one plain file name such as `desktop-light.png`. A section holds at most 10,000 characters.
@@ -105,22 +107,23 @@ The same extension can be mounted twice with different ids. A project's `[[feede
 
 ## Extensions that ship with EDGAR
 
-| Extension                                                 | Package                                 | Slots                  | Built in |
-| --------------------------------------------------------- | --------------------------------------- | ---------------------- | -------- |
-| [GitHub](../guides/github.md)                             | `@edgar/extension-github`               | feeder, tracker, forge | yes      |
-| [Linear](../guides/linear.md)                             | `@edgar/extension-linear`               | feeder, tracker        | yes      |
-| [Slack](../guides/slack.md)                               | `@edgar/extension-slack`                | notifier, channel      | yes      |
-| [Email](../guides/email.md)                               | `@edgar/extension-email`                | notifier               | yes      |
-| [Claude Code](../guides/claude-code.md)                   | `@edgar/extension-claude-code`          | runtime                | yes      |
-| [Claude Agent SDK](../guides/claude-sdk.md)               | `@edgar/extension-claude-sdk`           | runtime                | yes      |
-| [Codex](../guides/codex.md)                               | `@edgar/extension-codex`                | runtime                | yes      |
-| [Google IAP](../guides/google-iap.md)                     | `@edgar/extension-google-iap`           | authentication         | yes      |
-| [EDGAR self](../guides/edgar-self.md)                     | `@edgar/extension-edgar-self`           | logs, feeder           | yes      |
-| [Aikido](../guides/aikido.md)                             | `@edgar/extension-aikido`               | feeder                 | yes      |
-| [Vanta](../guides/vanta.md)                               | `@edgar/extension-vanta`                | feeder                 | yes      |
-| [UptimeRobot](../guides/uptimerobot.md)                   | `@edgar/extension-uptimerobot`          | logs, feeder           | yes      |
-| [Docker](../guides/docker.md)                             | `@edgar/extension-docker`               | logs, feeder           | yes      |
-| [Google Cloud Logging](../guides/google-cloud-logging.md) | `@edgar/extension-google-cloud-logging` | logs, feeder           | yes      |
+| Extension                                                               | Package                                        | Slots                  | Built in |
+| ----------------------------------------------------------------------- | ---------------------------------------------- | ---------------------- | -------- |
+| [GitHub](../guides/github.md)                                           | `@edgar/extension-github`                      | feeder, tracker, forge | yes      |
+| [Linear](../guides/linear.md)                                           | `@edgar/extension-linear`                      | feeder, tracker        | yes      |
+| [Slack](../guides/slack.md)                                             | `@edgar/extension-slack`                       | notifier, channel      | yes      |
+| [Email](../guides/email.md)                                             | `@edgar/extension-email`                       | notifier               | yes      |
+| [Claude Code](../guides/claude-code.md)                                 | `@edgar/extension-claude-code`                 | runtime                | yes      |
+| [Claude Agent SDK](../guides/claude-sdk.md)                             | `@edgar/extension-claude-sdk`                  | runtime                | yes      |
+| [Codex](../guides/codex.md)                                             | `@edgar/extension-codex`                       | runtime                | yes      |
+| [Google IAP](../guides/google-iap.md)                                   | `@edgar/extension-google-iap`                  | authentication         | yes      |
+| [EDGAR self](../guides/edgar-self.md)                                   | `@edgar/extension-edgar-self`                  | logs, feeder           | yes      |
+| [Aikido](../guides/aikido.md)                                           | `@edgar/extension-aikido`                      | feeder                 | yes      |
+| [Vanta](../guides/vanta.md)                                             | `@edgar/extension-vanta`                       | feeder                 | yes      |
+| [UptimeRobot](../guides/uptimerobot.md)                                 | `@edgar/extension-uptimerobot`                 | logs, feeder           | yes      |
+| [Docker](../guides/docker.md)                                           | `@edgar/extension-docker`                      | logs, feeder           | yes      |
+| [Google Cloud Logging](../guides/google-cloud-logging.md)               | `@edgar/extension-google-cloud-logging`        | logs, feeder           | yes      |
+| [Google Cloud Secret Manager](../guides/google-cloud-secret-manager.md) | `@edgar/extension-google-cloud-secret-manager` | secrets                | yes      |
 
 "Built in" means the package is in `packages/extensions/src/registry/builtin.ts`. A workspace can import a built-in extension without installing it.
 

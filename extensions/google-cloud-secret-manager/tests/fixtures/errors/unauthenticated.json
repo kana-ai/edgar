@@ -1,0 +1,23 @@
+{
+  "status": 401,
+  "headers": {
+    "content-type": "application/json; charset=UTF-8"
+  },
+  "body": {
+    "error": {
+      "code": 401,
+      "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+      "status": "UNAUTHENTICATED",
+      "details": [
+        {
+          "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+          "reason": "CREDENTIALS_MISSING",
+          "metadata": {
+            "method": "google.cloud.secretmanager.v1.SecretManagerService.AccessSecretVersion",
+            "service": "secretmanager.googleapis.com"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -141,7 +141,7 @@ repositories = ["https://github.com/acme/web"]
 feeders = [{ mount = "linear", workflow = "card.to-pr" }]
 ```
 
-`extensions` lists built-in extension names: `github`, `linear`, `slack`, `claude-code`, `claude-sdk`, `codex`, `google-iap`, `edgar-self`, `aikido`, `vanta`, `uptimerobot`, `google-cloud-logging`, `docker`. Each is mounted under its own name. Options are checked against each extension's schema.
+`extensions` lists built-in extension names: `github`, `linear`, `slack`, `claude-code`, `claude-sdk`, `codex`, `google-iap`, `edgar-self`, `aikido`, `vanta`, `uptimerobot`, `google-cloud-logging`, `google-cloud-secret-manager`, `docker`. Each is mounted under its own name. Options are checked against each extension's schema.
 
 Each `[[workspace.mounts]]` entry mounts one more extension, under its own `id`. Up to 32 entries.
 

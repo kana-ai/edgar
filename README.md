@@ -146,21 +146,22 @@ The web app in [`apps/web`](apps/web) shows the same runs, their stages and what
 
 ## Extensions
 
-| Extension              | What it gives EDGAR                                          |
-| ---------------------- | ------------------------------------------------------------ |
-| `github`               | Issues as work, the code host for branches and pull requests |
-| `linear`               | Linear issues as work, with comments and status written back |
-| `slack`                | Posts in a thread per run, questions with buttons, answers   |
-| `docker`               | Container logs on the same host, turned into incidents       |
-| `google-cloud-logging` | Cloud Logging entries, turned into incidents                 |
-| `aikido`               | Open Aikido security issues as work items                    |
-| `vanta`                | Failing Vanta compliance tests as work items                 |
-| `uptimerobot`          | UptimeRobot monitors that are down, turned into incidents    |
-| `claude-code`          | Claude Code as a runtime                                     |
-| `claude-sdk`           | The Claude Agent SDK as a runtime                            |
-| `codex`                | Codex as a runtime                                           |
-| `google-iap`           | Sign-in through Google's Identity-Aware Proxy                |
-| `edgar-self`           | EDGAR's own failed runs, turned into incidents it can fix    |
+| Extension                     | What it gives EDGAR                                          |
+| ----------------------------- | ------------------------------------------------------------ |
+| `github`                      | Issues as work, the code host for branches and pull requests |
+| `linear`                      | Linear issues as work, with comments and status written back |
+| `slack`                       | Posts in a thread per run, questions with buttons, answers   |
+| `docker`                      | Container logs on the same host, turned into incidents       |
+| `google-cloud-logging`        | Cloud Logging entries, turned into incidents                 |
+| `google-cloud-secret-manager` | The workspace's secrets, read from Secret Manager            |
+| `aikido`                      | Open Aikido security issues as work items                    |
+| `vanta`                       | Failing Vanta compliance tests as work items                 |
+| `uptimerobot`                 | UptimeRobot monitors that are down, turned into incidents    |
+| `claude-code`                 | Claude Code as a runtime                                     |
+| `claude-sdk`                  | The Claude Agent SDK as a runtime                            |
+| `codex`                       | Codex as a runtime                                           |
+| `google-iap`                  | Sign-in through Google's Identity-Aware Proxy                |
+| `edgar-self`                  | EDGAR's own failed runs, turned into incidents it can fix    |
 
 To write your own, read [Writing an extension](docs/guides/writing-an-extension.md).
 

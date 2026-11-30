@@ -1,0 +1,13 @@
+{
+  "status": 400,
+  "headers": {
+    "content-type": "application/json; charset=UTF-8"
+  },
+  "body": {
+    "error": {
+      "code": 400,
+      "message": "Secret Version [projects/123456789012/secrets/edgar-probe/versions/1] is in DISABLED state.",
+      "status": "FAILED_PRECONDITION"
+    }
+  }
+}
