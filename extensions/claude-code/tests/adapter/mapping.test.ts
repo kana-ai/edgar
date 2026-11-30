@@ -66,6 +66,23 @@ describe('Claude Code mapping', () => {
     });
   });
 
+  test('a resume whose conversation Claude Code no longer has is a lost conversation, which the step starts again fresh', () => {
+    const shape: unknown = JSON.parse(captured);
+    const line = JSON.stringify({
+      ...(typeof shape === 'object' ? shape : {}),
+      subtype: 'error_during_execution',
+      is_error: true,
+      num_turns: 0,
+      result: undefined,
+      api_error_type: undefined,
+      errors: ['No conversation found with session ID: 00000000-0000-4000-8000-000000000021'],
+    });
+    expect(readClaudeLine(line, 'shell').ended).toMatchObject({
+      outcome: 'failed',
+      failure: { code: 'error_runtime_conversation_lost', retry: 'permanent', progress: 'refused' },
+    });
+  });
+
   test('keeps the raw text as the vendor code', () => {
     expect(
       claudeCodeFailure('authentication_error: Invalid API key · Fix external API key'),

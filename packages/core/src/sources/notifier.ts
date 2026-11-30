@@ -54,8 +54,7 @@ export type QuestionUpdate =
       readonly outcome: 'closed' | 'cancelled' | 'duplicate' | 'deleted' | 'failed' | 'timed_out';
       readonly said?: string | undefined;
       readonly link?: string | undefined;
-    }
-  | { readonly kind: 'moved_on' };
+    };
 
 /** The sentence a question ends with to say where to answer; a notifier that knows the run's page may link it there. */
 export const answerWhere = "Reply on the card, or answer in EDGAR's web app.";

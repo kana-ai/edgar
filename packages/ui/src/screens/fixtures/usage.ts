@@ -81,7 +81,7 @@ const BUDGET: Budget = {
 const MERGED = { state: 'succeeded', label: 'Merged' } as const;
 const RUNNING = { state: 'running' } as const;
 const PARKED = { state: 'parked' } as const;
-const WAITING = { state: 'waiting', label: 'Waiting' } as const;
+const REVIEW = { state: 'waiting', label: 'Ready for review' } as const;
 const FAILED = { state: 'failed' } as const;
 
 const run = (
@@ -94,7 +94,10 @@ const run = (
   mark: '' | 'estimate' | 'over' = '',
 ): RunCost => ({
   ticket,
+  card: ticket,
   title,
+  project: ticket.startsWith('PLAT') ? 'web-app' : ticket.startsWith('web') ? 'web' : 'reports-api',
+  started: `Nov ${(cents % 27) + 1} ${String(8 + (cents % 10)).padStart(2, '0')}:${String(cents % 60).padStart(2, '0')}`,
   startedBy,
   status,
   tokens,
@@ -108,11 +111,23 @@ export const USAGE_TOP_RUNS: readonly RunCost[] = [
   run('API-21', 'Rebuild the search index job', 'Sam Ortiz', MERGED, '9.8M / 412K', 1740),
   run('API-35', 'Split the reports query', 'Sam Ortiz', PARKED, '7.1M / 268K', 1204, 'over'),
   run('PLAT-388', 'Split the settings module', 'Ada Park', MERGED, '6.9M / 301K', 1196),
-  run('PLAT-405', 'Upgrade the payments SDK', 'Linear', WAITING, '3.6M / 142K', 640),
+  run('PLAT-405', 'Upgrade the payments SDK', 'Linear', REVIEW, '3.6M / 142K', 640),
   run('API-25', 'Drop the v1 auth endpoints', 'Ada Park', MERGED, '3.4M / 139K', 612),
   run('API-33', 'Rate limit the public API', 'Ada Park', RUNNING, '3.1M / 128K', 560, 'estimate'),
   run('API-29', 'Move the billing job to the new queue', 'Sam Ortiz', FAILED, '2.7M / 109K', 487),
-  run('PLAT-409', 'Add an audit log export', 'Ada Park', RUNNING, '2.2M / 96K', 405, 'estimate'),
+  {
+    ...run(
+      'PLAT-409',
+      'Add an audit log export',
+      'Ada Park',
+      RUNNING,
+      '2.2M / 96K',
+      405,
+      'estimate',
+    ),
+    ticket: 'PLAT-409 · revision 2',
+    note: 'revision 2',
+  },
   {
     ...run('web#13', 'Fix the dark mode toggle flash', 'GitHub issue', MERGED, '2.0M / 88K', 391),
     href: 'https://github.com/acme/web/issues/13',
@@ -223,7 +238,7 @@ export const USAGE: UsageData = {
   runCount: 214,
   budget: BUDGET,
   chart: monthChart(DAYS, true),
-  meta: { run: '214 runs', stage: '6 stages and Chat', model: '4 models', day: '27 days' },
+  meta: { run: '214', stage: '6 stages and Chat', model: '4', day: '27' },
   runs: { kind: 'top', rows: USAGE_TOP_RUNS, page: { index: 1, size: 20, total: 214 } },
   stages: USAGE_STAGES,
   models: USAGE_MODELS,
@@ -273,7 +288,7 @@ export const USAGE_NEAR_LIMIT: UsageData = {
   },
   chart: monthChart(NEAR_DAYS, true),
   days: NEAR_DAYS,
-  meta: { ...USAGE.meta, run: 'Top 8 of 221 runs' },
+  meta: { ...USAGE.meta, run: '221' },
   notice: {
     tone: 'wait',
     lead: 'Today is close to its limit.',
@@ -299,7 +314,7 @@ export const USAGE_LIMIT_REACHED: UsageData = {
   },
   chart: monthChart(REACHED_DAYS, true),
   days: REACHED_DAYS,
-  meta: { ...USAGE.meta, run: 'Top 8 of 223 runs', stage: 'This month' },
+  meta: { ...USAGE.meta, run: '223' },
   stages: USAGE_STAGES.map((s) =>
     s.name === '3. Implement' ? { ...s, cents: s.cents + REACHED_EXTRA } : s,
   ),
@@ -333,7 +348,7 @@ const LIVE_ROWS: readonly LiveRun[] = [
   live('API-33', 'Rate limit the public API', '5. Checks', RUNNING, 466, 94),
   live('PLAT-412', 'Fix the flaky checkout test', '3. Implement', RUNNING, 54, 138),
   live('web#212', 'Load images on Home lazily', '2. Plan', RUNNING, 0, 22),
-  live('PLAT-405', 'Upgrade the payments SDK', '6. Merge, waiting', WAITING, 640, 0),
+  live('PLAT-405', 'Upgrade the payments SDK', '6. Merge, waiting', REVIEW, 640, 0),
   live('API-29', 'Move the billing job to the new queue', '5. Checks, failed', FAILED, 487, 0),
   live('API-35', 'Split the reports query', '4. Review, parked', PARKED, 1204, 0),
 ];

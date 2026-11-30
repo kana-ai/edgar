@@ -7,6 +7,46 @@ export const errors = {
     description: 'Item #{item} was skipped: its #{field} does not fit its column.',
     fix: 'Nothing to do for the rest of the feed; fix the item upstream, and its next version is read again.',
   },
+  error_feed_not_found: {
+    kind: 'not_found',
+    description: 'Project #{project} has no feeder on the #{mount} mount.',
+    fix: 'Check the mount name in the project file, or name the mount with --mount.',
+  },
+  error_feed_ambiguous: {
+    kind: 'invalid',
+    description: 'Project #{project} has feeders on more than one mount: #{mounts}.',
+    fix: 'Name the mount the card comes from with --mount.',
+  },
+  error_feed_paused: {
+    kind: 'conflict',
+    description: 'The #{mount} feeder of project #{project} is paused.',
+    fix: 'Resume it with edgar feeds resume #{project} #{mount}, then ask again.',
+  },
+  error_card_not_found: {
+    kind: 'not_found',
+    description: 'The #{mount} feeder found no card #{card}.',
+    fix: 'Check the card id or link, and that the feeder may read it.',
+  },
+  error_card_closed: {
+    kind: 'conflict',
+    description: 'Card #{card} is closed, so no run starts for it.',
+    fix: 'Reopen the card upstream, then ask again.',
+  },
+  error_card_own: {
+    kind: 'rejected',
+    description: 'Card #{card} was written by Edgar itself, so no run starts for it.',
+    fix: 'Nothing to do: Edgar never works on its own cards.',
+  },
+  error_card_unanswered: {
+    kind: 'unavailable',
+    description: 'The #{mount} feeder did not answer in time while it read card #{card}.',
+    fix: 'Ask again in a minute; if it keeps failing, check the mount with edgar doctor.',
+  },
+  error_card_unsupported: {
+    kind: 'rejected',
+    description: 'The #{mount} feeder cannot read one card on its own.',
+    fix: 'Wait for the next poll to read the card, or use a mount whose feeder can, such as linear or github.',
+  },
   error_failure_cursor_invalid: {
     kind: 'invalid',
     description: 'The saved position of the #{mount} failure feed cannot be read.',

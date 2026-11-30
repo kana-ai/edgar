@@ -4,7 +4,7 @@ The `github` extension connects EDGAR to GitHub with a token, or as a GitHub App
 
 - a **feeder** that reads the issues of up to 25 repositories, as work items;
 - a **tracker** that writes comments, labels, status and the "seen" reaction back to an issue;
-- a **forge** that makes branches, commits and draft pull requests, labels them, reads check runs, reruns them and marks a pull request ready. A GitHub Actions check is rerun through its job, since GitHub lets an app rerequest only its own check runs. When GitHub refuses a rerun, the check counts as failed for real and goes to the `fixer` agent by name, and the run goes on. It also says which commit a merged pull request merged as, whether an open pull request conflicts with its base, and whether one commit holds another. A merge commit, which brings the base branch into a pull request that conflicts with it, is made through the Git Data API with both parents and moves the branch without force.
+- a **forge** that makes branches, commits and draft pull requests, labels them, reads check runs, reruns them and marks a pull request ready. A GitHub Actions check is rerun through its job, since GitHub lets an app rerequest only its own check runs. An App whose installation has no write on Actions, or on Checks for another app's check, is never asked: EDGAR reads the installation's grants from its token, and pushes one empty commit, "Run the checks again", on the run's own branch, which runs every check of the pull request again. A squash merge drops it. A check that still fails after its reruns goes to the `fixer` agent by name. It also says which commit a merged pull request merged as, whether an open pull request conflicts with its base, and whether one commit holds another. A merge commit, which brings the base branch into a pull request that conflicts with it, is made through the Git Data API with both parents and moves the branch without force.
 
 ## The smallest example
 
@@ -69,8 +69,8 @@ An App acts as its own bot account, so EDGAR's comments and pull requests do not
    | Contents          | Read and write | Branches, commits, and Git fetches of private repositories.                        |
    | Pull requests     | Read and write | Draft pull requests and marking them ready.                                        |
    | Issues            | Read and write | The feeder, comments, labels on issues and pull requests, and the "seen" reaction. |
-   | Checks            | Read and write | Reading check runs, and rerunning the ones another app runs.                       |
-   | Actions           | Read and write | Rerunning a failed GitHub Actions job.                                             |
+   | Checks            | Read           | Reading check runs. Write lets EDGAR rerun another app's check alone.              |
+   | Actions           | Read           | Write lets EDGAR rerun one failed Actions job alone, instead of an empty commit.   |
    | Commit statuses   | Read           | Reading the status of a commit.                                                    |
    | Metadata          | Read           | Required by GitHub for every App.                                                  |
    | Dependabot alerts | Read           | Only for a mount with `feed = "dependabot"`.                                       |
@@ -155,20 +155,21 @@ A feeder then names `mount = "oss"`.
 
 ## When something fails
 
-| You see                                                          | What to do                                                                                                                                                              |
-| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GITHUB_TOKEN is not set (needed by github)` from `edgar doctor` | Set `GITHUB_TOKEN`, or the three `GITHUB_APP_` variables, in the workspace `.env`.                                                                                      |
-| `GITHUB_TOKEN is set but not valid` from `edgar doctor`          | Both sign-ins are set. Remove `GITHUB_TOKEN` or the `GITHUB_APP_` variables.                                                                                            |
-| `error_github_unauthenticated`                                   | The token is wrong or expired. Make a new one. On a GitHub App mount, check the App id, its private key and the installation id.                                        |
-| `error_github_app_refused`                                       | GitHub refused the App's signed request: the App id is wrong, or the key was revoked. Check `GITHUB_APP_ID`, or generate a new key.                                     |
-| `error_github_installation_missing`                              | The App is not installed where `GITHUB_APP_INSTALLATION_ID` says. Install it, and set the id of that installation.                                                      |
-| `error_github_installation_suspended`                            | The installation is suspended. Unsuspend it in the account's GitHub Apps settings.                                                                                      |
-| `error_github_denied`                                            | The token lacks a permission for that call. Give it the permission, or use another token.                                                                               |
-| `error_github_alerts_denied`                                     | Dependabot alerts are off, or the token may not read them. Turn them on, and give the token the Dependabot alerts read permission.                                      |
-| `error_github_rate_limited`                                      | GitHub limits the token until the time it names. EDGAR retries after it.                                                                                                |
-| `error_github_alert_changed`                                     | The alert changed after the person decided, so EDGAR left it open. Read it on GitHub, and ask again or dismiss it there.                                                |
-| `error_github_conflict`                                          | The branch or pull request changed since EDGAR read it. The step reads again.                                                                                           |
-| No work items arrive                                             | Check `repos`, `label` and the feeder's `workflow`. A worker polls only feeders whose workflow it loads, and it loads `card.to-pr` only with the session variables set. |
+| You see                                                          | What to do                                                                                                                                                                       |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GITHUB_TOKEN is not set (needed by github)` from `edgar doctor` | Set `GITHUB_TOKEN`, or the three `GITHUB_APP_` variables, in the workspace `.env`.                                                                                               |
+| `GITHUB_TOKEN is set but not valid` from `edgar doctor`          | Both sign-ins are set. Remove `GITHUB_TOKEN` or the `GITHUB_APP_` variables.                                                                                                     |
+| `error_github_unauthenticated`                                   | The token is wrong or expired. Make a new one. On a GitHub App mount, check the App id, its private key and the installation id.                                                 |
+| `error_github_app_refused`                                       | GitHub refused the App's signed request: the App id is wrong, or the key was revoked. Check `GITHUB_APP_ID`, or generate a new key.                                              |
+| `error_github_installation_missing`                              | The App is not installed where `GITHUB_APP_INSTALLATION_ID` says. Install it, and set the id of that installation.                                                               |
+| `error_github_installation_suspended`                            | The installation is suspended. Unsuspend it in the account's GitHub Apps settings.                                                                                               |
+| `error_github_denied`                                            | The token lacks a permission for that call. Give it the permission, or use another token.                                                                                        |
+| `error_github_rerun_not_permitted`                               | The App may not rerun that check alone. Nothing to do: EDGAR runs the checks again with an empty commit. To rerun one check alone, grant the App write on Actions, or on Checks. |
+| `error_github_alerts_denied`                                     | Dependabot alerts are off, or the token may not read them. Turn them on, and give the token the Dependabot alerts read permission.                                               |
+| `error_github_rate_limited`                                      | GitHub limits the token until the time it names. EDGAR retries after it.                                                                                                         |
+| `error_github_alert_changed`                                     | The alert changed after the person decided, so EDGAR left it open. Read it on GitHub, and ask again or dismiss it there.                                                         |
+| `error_github_conflict`                                          | The branch or pull request changed since EDGAR read it. The step reads again.                                                                                                    |
+| No work items arrive                                             | Check `repos`, `label` and the feeder's `workflow`. A worker polls only feeders whose workflow it loads, and it loads `card.to-pr` only with the session variables set.          |
 
 Every code is in [Error codes](../reference/errors.md#github-extension).
 

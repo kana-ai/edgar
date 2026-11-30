@@ -1,9 +1,10 @@
 import type { OutputOf } from '@edgar/contracts';
 import type { Mention } from '@edgar/ui/screens';
+import { noteOf, runNameOf, type RunNaming } from '#web/library/rules/runs';
 
 type Run = Pick<
   OutputOf<'runsList'>['runs'][number],
-  'runId' | 'ticket' | 'ticketKey' | 'title' | 'state' | 'project'
+  'runId' | 'ticket' | 'ticketKey' | 'source' | 'revision' | 'title' | 'state' | 'project'
 >;
 
 /** The # menu's runs, and the run behind each name it offers. */
@@ -12,19 +13,49 @@ export type MentionsShown = {
   readonly runIds: Readonly<Record<string, string>>;
 };
 /**
- * Names runs the way the kit's rows and # menu show them: the card's short key when the run kept one, else the ticket, without its owner (`acme/api#7` is `api#7`), or the start of the id when there is none or another run on the list holds it.
+ * Writes a name as one # token: words joined by hyphens, with a GitHub issue's number kept last, as `web-revision-2#13`.
+ * @param name The run's name.
+ * @param suffix What tells it apart, or empty.
+ * @returns The token.
+ */
+function tokenOf(name: string, suffix: string): string {
+  const at = name.indexOf('#');
+  const head = at === -1 ? name : name.slice(0, at);
+  const number = at === -1 ? '' : name.slice(at);
+  return `${[head, suffix].filter((part) => part !== '').join(' ')}${number}`.replaceAll(
+    /\s+/g,
+    '-',
+  );
+}
+
+/**
+ * Picks a run's first name no run before it holds: its name, then with its revision or "retry", then with a count.
+ * @param run The run.
+ * @param taken The names the runs before it hold.
+ * @returns The name.
+ */
+function freeNameOf(run: RunNaming, taken: ReadonlySet<string>): string {
+  const name = runNameOf(run);
+  const note = noteOf(run) ?? '';
+  const tried = [tokenOf(name, ''), tokenOf(name, note)].find((token) => !taken.has(token));
+  if (tried !== undefined) return tried;
+  let count = 2;
+  while (taken.has(tokenOf(name, `${note} ${count}`))) count += 1;
+  return tokenOf(name, `${note} ${count}`);
+}
+
+/**
+ * Names runs the way the kit's rows and # menu show them: the card's short key or the GitHub issue without its owner (`acme/api#7` is `api#7`), else what started the run, never a piece of its id; a run whose name another run on the list holds adds its revision, else a count.
  * @param runs The runs, in list order.
  * @returns The name of each run, by run id.
  */
 export function namesOf(
-  runs: readonly Pick<Run, 'runId' | 'ticket' | 'ticketKey'>[],
+  runs: readonly (RunNaming & Pick<Run, 'runId'>)[],
 ): ReadonlyMap<string, string> {
   const taken = new Set<string>();
   return new Map(
     runs.map((run) => {
-      const label = run.ticketKey ?? run.ticket;
-      const ticket = label.slice(label.lastIndexOf('/') + 1);
-      const name = ticket === '' || taken.has(ticket) ? run.runId.slice(0, 8) : ticket;
+      const name = freeNameOf(run, taken);
       taken.add(name);
       return [run.runId, name];
     }),

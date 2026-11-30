@@ -247,7 +247,7 @@ describe('captureMemory', () => {
 });
 
 describe('agentPageOf', () => {
-  test('shows the definition, its skills marked built in or forced, and each session as a round', () => {
+  test('shows the definition, its skills marked built in or forced, and each session as a round named and linked by its run, never a piece of its id', () => {
     const detail: OutputOf<'agentsGet'> = {
       ...summary,
       skills: [
@@ -259,7 +259,8 @@ describe('agentPageOf', () => {
         {
           sessionId: '0195f0a0-0000-7000-8000-0000000000d1',
           runId: '0195f0a0-0000-7000-8000-0000000000a1',
-          ticket: 'WEB-1',
+          ticket: '00000000-0000-4000-8000-000000000001',
+          ticketKey: 'WEB-1',
           title: 'Fix the login page',
           runState: 'running',
           model: 'gpt-5',
@@ -311,6 +312,7 @@ describe('agentPageOf', () => {
           key: '0195f0a0-0000-7000-8000-0000000000d1',
           state: 'running',
           ticket: 'WEB-1',
+          href: '/runs/0195f0a0-0000-7000-8000-0000000000a1',
           title: 'Fix the login page',
           costCents: 71,
           approximate: true,
@@ -319,7 +321,8 @@ describe('agentPageOf', () => {
         {
           key: '0195f0a0-0000-7000-8000-0000000000d2',
           state: 'failed',
-          ticket: '0195f0a0',
+          ticket: 'Run',
+          href: '/runs/0195f0a0-0000-7000-8000-0000000000a2',
           title: 'Move the billing job',
           costCents: 62,
           approximate: false,

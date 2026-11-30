@@ -633,3 +633,52 @@ describe('githubFeeder', () => {
     });
   });
 });
+
+describe('githubFeeder item', () => {
+  test('reads one issue of a polled repository by its link or its key, with its context', async () => {
+    const { feeder, sent } = feederWith([
+      answer(200, issueAt(12, '2026-11-20T10:00:00Z')),
+      answer(200, issueAt(12, '2026-11-20T10:00:00Z')),
+    ]);
+    const read = feeder.item;
+    if (read === undefined) throw new Error('the GitHub feeder reads no card');
+    const results = [
+      await read('https://github.com/octocat/hello-world/issues/12#issuecomment-1', signal),
+      await read(`${repo}#12`, signal),
+    ];
+    expect(sent.map((each) => new URL(each.url).pathname)).toEqual([
+      `/repos/${repo}/issues/12`,
+      `/repos/${repo}/issues/12`,
+    ]);
+    expect(results.map((result) => (result.ok ? result.value?.key : result.error.code))).toEqual([
+      `${repo}#12`,
+      `${repo}#12`,
+    ]);
+  });
+
+  test('finds no card in a repository it does not poll, in a pull request, or in an issue GitHub does not have', async () => {
+    const pull = { ...issueAt(13, '2026-11-20T10:00:00Z'), pull_request: {} };
+    const { feeder, sent } = feederWith([answer(200, pull), await fixture('errors/missing')]);
+    const read = feeder.item;
+    if (read === undefined) throw new Error('the GitHub feeder reads no card');
+    const results = [
+      await read('acme/elsewhere#1', signal),
+      await read(`${repo}#13`, signal),
+      await read(`${repo}#14`, signal),
+    ];
+    expect(results).toEqual([
+      { ok: true, value: undefined },
+      { ok: true, value: undefined },
+      { ok: true, value: undefined },
+    ]);
+    expect(sent).toHaveLength(2);
+  });
+
+  test('passes any other vendor failure of a card read through', async () => {
+    const { feeder } = feederWith([await fixture('errors/limited')]);
+    expect(await feeder.item?.(`${repo}#12`, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_rate_limited' },
+    });
+  });
+});

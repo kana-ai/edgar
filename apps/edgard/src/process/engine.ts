@@ -46,6 +46,7 @@ import {
   failureLog,
   notifierSubscriber,
   pollFeed,
+  serveCards,
   silenceSubscriber,
   watchDeploys,
   watchPulls,
@@ -520,6 +521,28 @@ interface RunOptions {
   readonly stacks: Stacks;
 }
 
+/** How long the loop that serves card requests sleeps between passes, so an Admin's ask is read within seconds. */
+const cardMilliseconds = 2_000;
+
+/**
+ * Starts the feed poll loop and the loop that serves the cards an Admin asked runs for, on the same options.
+ * @param database The worker's database.
+ * @param polled The poll's options, whose signal stops both loops.
+ * @param logger Where both loops log.
+ * @returns The two loops, settled once the signal aborted.
+ */
+function feedLoops(
+  database: Database,
+  polled: PollOptions,
+  logger: Logger,
+): readonly [Promise<void>, Promise<void>] {
+  const { signal } = polled;
+  return [
+    pollLoop(() => pollFeed(database, polled), signal, logger),
+    watchLoop('card', () => serveCards(database, polled), signal, logger, cardMilliseconds),
+  ];
+}
+
 /**
  * Watches the workspace's money caps once a minute, when it sets any, so a reached cap is told once per window.
  * @param database The worker's database.
@@ -598,7 +621,7 @@ async function run(
     routes,
     fixes,
   };
-  const polling = pollLoop(() => pollFeed(database, polled), signal, logger);
+  const feeding = feedLoops(database, polled, logger);
   const watch = watchOf(sources, polled, release, signal);
   const watching = watchLoop('pull', () => watchPulls(database, watch), signal, logger);
   const deploys = { ...watch, releases: sources.releases, now: () => new Date(), held };
@@ -614,7 +637,7 @@ async function run(
       clearInterval(heartbeat);
       await announce(database, { state: 'stopped', release, summary: stopText(release) }, context);
       controller.abort();
-      const loops = [polling, watching, deploying, slack.heard, sweeping, windowing, capping];
+      const loops = [...feeding, watching, deploying, slack.heard, sweeping, windowing, capping];
       await Promise.all([engine.value.stopped, ...loops]);
     },
   });

@@ -152,6 +152,7 @@ export const Rounds = ({
       runs={rounds.map((round) => ({
         key: round.key,
         id: round.ticket,
+        href: round.href,
         state: round.state,
         title: round.title,
         costCents: round.costCents,

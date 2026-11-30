@@ -10,6 +10,7 @@ import {
 import { z } from 'zod';
 import { notSent } from '../client/mapping';
 import { errors } from '../error';
+import { credentialOf } from '../client/token';
 import { send, validNames, type GithubForgeContext } from './request';
 
 /** The check-run pages read for one commit before the read gives up rather than report part of them. */
@@ -109,13 +110,54 @@ export async function checks(
         name: run.name,
         verdict: verdictOf(run.status, run.conclusion),
       });
-    if (listed.length < checkPage || runs.length >= found.value.total_count) return ok(runs);
+    if (listed.length < checkPage || runs.length >= found.value.total_count)
+      return ok(newest(runs));
   }
   const incomplete = problem(errors, 'error_github_checks_incomplete', { sha });
   return err(notSent(incomplete, { operation, target: repository, read: true }));
 }
 
+/**
+ * Reads whether the App's installation may rerun an Actions job and rerequest a check run.
+ * @param writes The credential's grants.
+ * @returns Both grants, or the failure to read them.
+ */
+async function granted(
+  writes: (permission: string) => Promise<Result<boolean, ProviderError>>,
+): Promise<Result<{ readonly actions: boolean; readonly checks: boolean }, ProviderError>> {
+  const actions = await writes('actions');
+  if (!actions.ok) return actions;
+  const checks = await writes('checks');
+  return checks.ok ? ok({ actions: actions.value, checks: checks.value }) : checks;
+}
+
+/**
+ * Builds the refusal of a rerun the App was granted no write for, before any call.
+ * @param repository The repository.
+ * @param check The check run's id.
+ * @param permission The permission it lacks.
+ * @returns The denied, unsent failure.
+ */
+function refused(repository: string, check: string, permission: string): ProviderError {
+  const found = problem(errors, 'error_github_rerun_not_permitted', { check, permission });
+  return notSent(found, { operation: 'checks.rerequest', target: repository, read: false });
+}
+
 const Owner = z.object({ app: z.object({ slug: z.string().max(200) }).nullable() });
+
+/**
+ * Keeps the newest run of each check name, as GitHub does when it decides a required check: a run that a newer run of the same name replaced, such as one cancelled when the next push started its workflow again, no longer speaks for the commit. GitHub numbers check runs in the order it creates them.
+ * @param runs Every run on the commit.
+ * @returns One run per name, in the order the names first appear.
+ */
+function newest(runs: readonly CheckRun[]): readonly CheckRun[] {
+  const byName = new Map<string, CheckRun>();
+  for (const run of runs) {
+    const kept = byName.get(run.name);
+    if (kept === undefined || Number(run.id) > Number(kept.id)) byName.set(run.name, run);
+  }
+  return [...byName.values()];
+}
 
 /**
  * Asks GitHub to run a check again on the same commit: a GitHub Actions check through its job, since the Checks API rerequests only the checks of the app that asks, and any other check through the Checks API.
@@ -136,6 +178,11 @@ export async function rerun(
     ['check run', check],
   ]);
   if (!named.ok) return named;
+  const writes = credentialOf(context).writes;
+  const grants = writes === undefined ? ok({ actions: true, checks: true }) : await granted(writes);
+  if (!grants.ok) return grants;
+  if (!grants.value.actions && !grants.value.checks)
+    return err(refused(repository, check, 'actions'));
   const owner = await send(
     context,
     {
@@ -149,6 +196,8 @@ export async function rerun(
   );
   if (!owner.ok) return owner;
   const actions = owner.value.app?.slug === 'github-actions';
+  if (actions ? !grants.value.actions : !grants.value.checks)
+    return err(refused(repository, check, actions ? 'actions' : 'checks'));
   const request = actions
     ? { path: `/repos/${repository}/actions/jobs/${check}/rerun`, operation: 'actions.rerun_job' }
     : { path: `/repos/${repository}/check-runs/${check}/rerequest`, operation: 'checks.rerequest' };

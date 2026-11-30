@@ -30,8 +30,8 @@ export type RunScreenProps = {
   waitingCount: number;
   /** The signed-in person at the foot of the sidebar. */
   accountName: string;
-  /** A wrong or old link loads as not found, with the id it asked for. */
-  run: Remote<RunPage, { readonly reason: 'not-found'; readonly id: string }>;
+  /** A wrong or old link loads as not found; the id it asked for is never shown. */
+  run: Remote<RunPage, { readonly reason: 'not-found' }>;
   initialTab?: RunTab | undefined;
   initialStep?: string | undefined;
   /** False opens the page with the step panel closed, the timeline at full width. */
@@ -99,14 +99,14 @@ const Meta = ({ ticket, ticketHref, parts }: MetaProps) => (
   </p>
 );
 
-const NotFound = ({ id, nav }: { id: string; nav: ScreenNav }) => (
+const NotFound = ({ nav }: { nav: ScreenNav }) => (
   <>
     <PageHeader>
-      <Crumb parent="Runs" parentHref={HREF.runs} current={id} />
+      <Crumb parent="Runs" parentHref={HREF.runs} current="Not found" />
     </PageHeader>
     <StatePage
       figure={<Figure name="query" label="A query that found nothing" />}
-      title={`No run ${id}`}
+      title="No such run"
       action={
         <Button
           onClick={() => {
@@ -168,7 +168,7 @@ export const RunScreen = (props: RunScreenProps) => {
 
   const body = (): ReactNode => {
     if (run.state === 'loading') return <Loading />;
-    if (!run.result.ok) return <NotFound id={run.result.error.id} nav={nav} />;
+    if (!run.result.ok) return <NotFound nav={nav} />;
     const p = run.result.value;
     return (
       <>

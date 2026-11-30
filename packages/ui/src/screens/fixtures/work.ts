@@ -126,27 +126,56 @@ export const AUDIT_TURNS: readonly Turn[] = [
   },
 ];
 
-/** Every run of API-29, newest first. */
+/** Every run of API-29, newest first, each named by its revision and linked to its page. */
 export const BILLING_HISTORY: readonly HistoryRun[] = [
   {
-    id: 'R-2483',
+    key: 'R-2483',
+    id: 'revision 3',
+    href: '/runs/R-2483',
     state: 'failed',
     title: 'This run',
     costCents: 487,
     detail: 'Today 08:31 · failed at Checks, attempt 2',
   },
   {
-    id: 'R-2466',
+    key: 'R-2466',
+    id: 'revision 2',
+    href: '/runs/R-2466',
     state: 'cancelled',
     title: 'Re-run with a note',
     costCents: 240,
     detail: 'Mon 15:02 · stopped by Sam Ortiz at Review · “use the new queue client”',
   },
   {
-    id: 'R-2451',
+    key: 'R-2451',
+    id: 'revision 1',
+    href: '/runs/R-2451',
     state: 'failed',
     title: 'First run',
     costCents: 310,
     detail: 'Mon 10:12 · failed at Checks',
+  },
+];
+
+/** Every run a Cloud Logging feed started with no card, newest first, each named by when it started. */
+export const FEEDER_HISTORY: readonly HistoryRun[] = [
+  {
+    key: 'R-2490',
+    id: '09:44',
+    href: '/runs/R-2490',
+    state: 'running',
+    title: 'Errors in checkout since the last deploy',
+    costCents: 38,
+    approximate: true,
+    detail: 'Today 09:44 · working in Investigate',
+  },
+  {
+    key: 'R-2472',
+    id: 'Yesterday 14:02',
+    href: '/runs/R-2472',
+    state: 'succeeded',
+    title: 'Timeouts from the payments API',
+    costCents: 121,
+    detail: 'Yesterday 14:02 · opened pull request #1190',
   },
 ];

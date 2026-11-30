@@ -50,6 +50,19 @@ export interface Artifacts {
   step_id: string | null;
 }
 
+export interface CardRequests {
+  due_at: Generated<Timestamp>;
+  failure: Json | null;
+  feed_id: string;
+  id: Generated<string>;
+  reference: string;
+  requested_at: Generated<Timestamp>;
+  requested_by: string | null;
+  run_id: string | null;
+  settled_at: Timestamp | null;
+  started: boolean | null;
+}
+
 export interface ChatMessages {
   answer_run_id: string | null;
   body: string;
@@ -430,6 +443,7 @@ export interface Workers {
 export interface DB {
   agents: Agents;
   artifacts: Artifacts;
+  card_requests: CardRequests;
   chat_messages: ChatMessages;
   chat_threads: ChatThreads;
   config_generations: ConfigGenerations;

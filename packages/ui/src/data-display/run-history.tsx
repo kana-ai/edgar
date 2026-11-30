@@ -4,7 +4,10 @@ import { DASHED_RULE } from './rules';
 import { type ShownState, StatusIcon } from './status';
 
 export type HistoryRun = {
+  /** The run's name, e.g. "revision 2" or "API-29", never a piece of its id. */
   id: string;
+  /** The run's page; with it the name is a link. */
+  href?: string | undefined;
   state: ShownState;
   title: string;
   costCents: number;
@@ -38,7 +41,16 @@ export const RunHistory = ({ runs, label = 'Runs of this ticket', className }: R
       >
         <div className="flex items-center gap-2 text-body text-ink">
           <StatusIcon state={run.state} />
-          <span className="font-mono text-meta text-muted">{run.id}</span>
+          {run.href === undefined ? (
+            <span className="font-mono text-meta text-muted">{run.id}</span>
+          ) : (
+            <a
+              href={run.href}
+              className="rounded-[4px] font-mono text-meta text-muted no-underline outline-none hover-fine:hover:text-ink hover-fine:hover:underline focus-visible:ring-2 focus-visible:ring-focus"
+            >
+              {run.id}
+            </a>
+          )}
           <span className="min-w-0 flex-1 truncate">{run.title}</span>
           <span className="text-meta text-muted">
             {run.approximate === true ? '≈ ' : ''}
