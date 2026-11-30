@@ -135,8 +135,8 @@ describe('watchDeploys', () => {
     };
     const first = await watchDeploys(database(), options);
     const second = await watchDeploys(database(), options);
-    expect(first).toEqual(ok({ checked: 3, live: 1, overdue: 1, failed: 0 }));
-    expect(second).toEqual(ok({ checked: 1, live: 0, overdue: 0, failed: 0 }));
+    expect(first).toEqual(ok({ checked: 3, live: 1, overdue: 1, failed: 0, failures: [] }));
+    expect(second).toEqual(ok({ checked: 1, live: 0, overdue: 0, failed: 0, failures: [] }));
     expect(await stateOf(held)).toEqual({
       status: 'pending',
       payloads: [

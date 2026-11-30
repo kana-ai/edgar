@@ -11,7 +11,7 @@ import {
 import { transaction, type Database, type DatabaseFailure } from '@edgar/database';
 import { z } from 'zod';
 import { sendSignal } from '../store/signals';
-import { PullWatch, waitingRuns } from './pulls';
+import { faultOf, PullWatch, waitingRuns, type WatchFailure, type WatchFault } from './pulls';
 
 /** The signal a run waits on until its merged fix runs in an environment, or the wait is overdue. */
 export const deploySignal = 'deploy.live';
@@ -49,12 +49,13 @@ export const DeployHeard = z.discriminatedUnion('outcome', [
   z.strictObject({ outcome: z.literal('overdue'), environment: z.string().min(1).max(40) }),
 ]);
 
-/** What one deploy watch pass did: waits read, runs told their fix is live or overdue, and reads or sends that failed. */
+/** What one deploy watch pass did: waits read, runs told their fix is live or overdue, and the runs whose read or send failed, with why. */
 export interface DeployTally {
   readonly checked: number;
   readonly live: number;
   readonly overdue: number;
   readonly failed: number;
+  readonly failures: readonly WatchFailure[];
 }
 
 /** The releases and forges by mount id, the release that sends, the stop signal, the pass size, the clock, and the compare answers already known, kept across passes since whether one commit holds another never changes. */
@@ -85,22 +86,23 @@ const heldLimit = 10_000;
  * @param watch The watch.
  * @param build The commit a fleet runs.
  * @param options The known answers and the stop signal.
- * @returns Whether it holds the fix, or undefined when the forge cannot tell.
+ * @returns Whether it holds the fix, the forge's failure, or undefined when the forge cannot compare commits.
  */
 export async function holds(
   forge: Forge,
   watch: Pick<DeployWatch, 'repository' | 'commit'>,
   build: string,
   options: Pick<DeployOptions, 'held' | 'signal'>,
-): Promise<boolean | undefined> {
+): Promise<Result<boolean, ProviderError> | undefined> {
   const key = `${watch.repository}:${watch.commit}:${build}`;
   const known = options.held.get(key);
-  if (known !== undefined || forge.contains === undefined) return known;
+  if (known !== undefined) return ok(known);
+  if (forge.contains === undefined) return undefined;
   const answer = await forge.contains(watch.repository, watch.commit, build, options.signal);
-  if (!answer.ok) return undefined;
+  if (!answer.ok) return answer;
   if (options.held.size >= heldLimit) options.held.clear();
   options.held.set(key, answer.value);
-  return answer.value;
+  return answer;
 }
 
 /**
@@ -108,29 +110,31 @@ export async function holds(
  * @param watch The watch.
  * @param options The releases, forges and known answers.
  * @param placements The placements already asked in this pass.
- * @returns Live with the fleets, not live, or failed.
+ * @returns Live with the fleets, not live, or the fault.
  */
 async function live(
   watch: DeployWatch,
   options: DeployOptions,
   placements: Placements,
-): Promise<readonly FleetRelease[] | 'not_live' | 'failed'> {
+): Promise<{ readonly fleets: readonly FleetRelease[] } | 'not_live' | WatchFault> {
   const releases = options.releases.get(watch.releases);
+  if (releases === undefined) return faultOf('releases_unmounted');
   const forge = options.forges.get(watch.forge);
-  if (releases === undefined || forge === undefined) return 'failed';
+  if (forge === undefined) return faultOf('forge_unmounted');
   const key = `${watch.releases}:${watch.service}:${watch.environment}`;
   const target = { service: watch.service, environment: watch.environment };
   const asked = placements.get(key) ?? releases.running(target, options.signal);
   placements.set(key, asked);
   const placement = await asked;
-  if (!placement.ok) return 'failed';
+  if (!placement.ok) return faultOf('placement', placement.error);
   if (placement.value.kind !== 'placed' || placement.value.fleets.length === 0) return 'not_live';
   for (const fleet of placement.value.fleets) {
     const held = await holds(forge, watch, fleet.commit, options);
-    if (held === undefined) return 'failed';
-    if (!held) return 'not_live';
+    if (held === undefined) return faultOf('contains');
+    if (!held.ok) return faultOf('contains', held.error);
+    if (!held.value) return 'not_live';
   }
-  return placement.value.fleets;
+  return { fleets: placement.value.fleets };
 }
 
 /**
@@ -138,17 +142,17 @@ async function live(
  * @param watch The watch.
  * @param options The releases, forges, clock and known answers.
  * @param placements The placements already asked in this pass, so each target is asked once.
- * @returns The verdict, or failed.
+ * @returns The verdict, or the fault.
  */
 export async function judged(
   watch: DeployWatch,
   options: DeployOptions,
   placements: Placements,
-): Promise<Verdict | 'failed'> {
-  const fleets = await live(watch, options, placements);
-  if (typeof fleets !== 'string') return { kind: 'live', fleets };
+): Promise<Verdict | WatchFault> {
+  const found = await live(watch, options, placements);
+  if (typeof found === 'object' && 'fleets' in found) return { kind: 'live', fleets: found.fleets };
   if (options.now().getTime() >= Date.parse(watch.deadline)) return { kind: 'overdue' };
-  return fleets === 'failed' ? 'failed' : { kind: 'waiting' };
+  return found === 'not_live' ? { kind: 'waiting' } : found;
 }
 
 /**
@@ -157,19 +161,19 @@ export async function judged(
  * @param row The waiting run and its step input.
  * @param options The releases, forges, release and clock.
  * @param placements The placements already asked in this pass.
- * @returns The verdict's kind once sent, waiting, or failed when the input, a read or the send failed.
+ * @returns The verdict's kind once sent, waiting, or the fault when the input, a read or the send failed.
  */
 async function watchOne(
   database: Database,
   row: { readonly runId: string; readonly input: unknown },
   options: DeployOptions,
   placements: Placements,
-): Promise<'live' | 'overdue' | 'waiting' | 'failed'> {
+): Promise<'live' | 'overdue' | 'waiting' | WatchFault> {
   const watch = DeployWatch.safeParse(row.input);
-  if (!watch.success) return 'failed';
+  if (!watch.success) return faultOf('input');
   const verdict = await judged(watch.data, options, placements);
-  if (verdict === 'failed' || verdict.kind === 'waiting')
-    return verdict === 'failed' ? 'failed' : 'waiting';
+  if (verdict.kind === 'failed') return verdict;
+  if (verdict.kind === 'waiting') return 'waiting';
   const { commit, environment } = watch.data;
   const payload =
     verdict.kind === 'live'
@@ -183,7 +187,7 @@ async function watchOne(
           })),
         }
       : { outcome: verdict.kind, environment };
-  if (!DeployHeard.safeParse(payload).success) return 'failed';
+  if (!DeployHeard.safeParse(payload).success) return faultOf('payload');
   const sent = await transaction(database, (open) =>
     sendSignal(open, {
       runId: runId.parse(row.runId),
@@ -194,7 +198,7 @@ async function watchOne(
       release: options.release,
     }),
   );
-  return sent.ok ? verdict.kind : 'failed';
+  return sent.ok ? verdict.kind : faultOf('send', sent.error);
 }
 
 /**
@@ -210,13 +214,15 @@ export async function watchDeploys(
 ): Promise<Result<DeployTally, DatabaseFailure>> {
   const rows = await waitingRuns(database, deploySignal, options.limit);
   if (!rows.ok) return rows;
-  const tally = { checked: 0, live: 0, overdue: 0, failed: 0 };
+  const tally = { checked: 0, live: 0, overdue: 0 };
+  const failures: WatchFailure[] = [];
   const placements: Placements = new Map();
   for (const row of rows.value) {
     if (options.signal.aborted) break;
     const outcome = await watchOne(database, row, options, placements);
     tally.checked += 1;
-    if (outcome !== 'waiting') tally[outcome] += 1;
+    if (typeof outcome === 'object') failures.push({ ...outcome, runId: row.runId });
+    else if (outcome !== 'waiting') tally[outcome] += 1;
   }
-  return ok(tally);
+  return ok({ ...tally, failed: failures.length, failures });
 }

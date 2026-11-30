@@ -13,7 +13,7 @@ import {
   type Tracker,
 } from '@edgar/core';
 import { mapDatabaseFailure } from '@edgar/database';
-import type { OwedWrite, PollTally, PullTally } from '@edgar/engine';
+import type { OwedWrite, PollTally, PullTally, WatchFailure } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
 import {
@@ -703,6 +703,37 @@ describe('watchLoop', () => {
     expect(lines.filter((line) => line.includes('deploys watched'))).toHaveLength(1);
   });
 
+  test('warns once for each run a pass could not judge, with its run, stage and code', async () => {
+    const controller = new AbortController();
+    const lines: string[] = [];
+    const logger = createLogger((line) => {
+      lines.push(line);
+    });
+    const failure: WatchFailure = {
+      kind: 'failed',
+      stage: 'placement',
+      code: 'error_example_unauthenticated',
+      retry: 'permanent',
+      operation: 'releases.running',
+      runId: '01a20000-0000-7000-8000-000000000001',
+    };
+    await watchLoop(
+      'deploy',
+      async () => {
+        controller.abort();
+        return ok({ checked: 1, live: 0, overdue: 0, failed: 1, failures: [failure] });
+      },
+      controller.signal,
+      logger,
+      1,
+    );
+    const warned = lines.filter((line) => line.includes('deploy watch failed for a run'));
+    expect(warned.map((line): unknown => JSON.parse(line))).toMatchObject([
+      { level: 'warn', ...failure },
+    ]);
+    expect(lines.find((line) => line.includes('deploys watched'))).not.toContain('failures');
+  });
+
   test('runs a watch pass, logs what it signalled or failed, sleeps, and stops when the signal aborts', async () => {
     const controller = new AbortController();
     const lines: string[] = [];
@@ -710,14 +741,14 @@ describe('watchLoop', () => {
       lines.push(line);
     });
     const tallies: PullTally[] = [
-      { checked: 2, closed: 1, failed: 1 },
-      { checked: 0, closed: 0, failed: 0 },
+      { checked: 2, closed: 1, failed: 0, failures: [] },
+      { checked: 0, closed: 0, failed: 0, failures: [] },
     ];
     let passes = 0;
     await watchLoop(
       'pull',
       async () => {
-        const tally = tallies[passes] ?? { checked: 0, closed: 0, failed: 0 };
+        const tally = tallies[passes] ?? { checked: 0, closed: 0, failed: 0, failures: [] };
         passes += 1;
         if (passes === 2) controller.abort();
         return ok(tally);

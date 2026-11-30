@@ -147,22 +147,37 @@ describe('judged', () => {
     expect(calls.contains).toEqual([older]);
   });
 
-  test('fails when the provider cannot tell, until the deadline passes', async () => {
-    expect(await judged(watch, optionsOf('fails').options, new Map())).toBe('failed');
+  test("fails when the provider cannot tell, with the provider's code, until the deadline passes", async () => {
+    expect(await judged(watch, optionsOf('fails').options, new Map())).toEqual({
+      kind: 'failed',
+      stage: 'placement',
+      code: 'error_test_unavailable',
+      retry: 'temporary',
+      operation: 'releases.running',
+    });
     const late = optionsOf('fails', [built], '2026-12-10T00:00:01Z').options;
     expect(await judged(watch, late, new Map())).toEqual({ kind: 'overdue' });
   });
 
-  test('fails for a releases or forge mount it does not have, and for a forge that cannot compare', async () => {
+  test('names the stage it fails at for a releases or forge mount it does not have, and for a forge that cannot compare', async () => {
     const { options } = optionsOf({ kind: 'placed', fleets: [fleet('east', built)] });
-    expect(await judged({ ...watch, releases: 'other' }, options, new Map())).toBe('failed');
-    expect(await judged({ ...watch, forge: 'other' }, options, new Map())).toBe('failed');
+    expect(await judged({ ...watch, releases: 'other' }, options, new Map())).toEqual({
+      kind: 'failed',
+      stage: 'releases_unmounted',
+    });
+    expect(await judged({ ...watch, forge: 'other' }, options, new Map())).toEqual({
+      kind: 'failed',
+      stage: 'forge_unmounted',
+    });
     const blind = optionsOf(
       { kind: 'placed', fleets: [fleet('east', built)] },
       [built],
       undefined,
       false,
     );
-    expect(await judged(watch, blind.options, new Map())).toBe('failed');
+    expect(await judged(watch, blind.options, new Map())).toEqual({
+      kind: 'failed',
+      stage: 'contains',
+    });
   });
 });
