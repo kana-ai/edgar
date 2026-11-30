@@ -148,6 +148,18 @@ A maintainer may close a pull request that looks generated and unchecked, withou
 - Write plain, short English: one idea per sentence, common words, present tense.
 - Something planned but not built is written as "not yet built".
 
+### Changelog entries
+
+Do not edit `CHANGELOG.md`. A change that users notice adds its own file under [`changes/`](changes/), named after the change, such as `changes/slack-thread-replies.md`. Its first line names the section, one of `### Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed` or `### Security`, and the entry follows as a list item, with links written from the root of the repository as in `CHANGELOG.md`:
+
+```markdown
+### Fixed
+
+- A reply to a review on a pull request now goes to the pull request. See [work items and runs](docs/concepts/work-items-and-runs.md).
+```
+
+Each pull request adds a new file, so two pull requests never change the same lines. When a release is cut, `bun run release changelog <version>` moves every entry into `CHANGELOG.md` and deletes the files, as [Releasing](docs/operating/releasing.md#cut-a-release) says.
+
 ## Commits
 
 - The subject is one plain sentence that says what changes for the user, such as `Refuse a feeder whose workflow is not loaded`. No prefix like `feat:`.
@@ -179,7 +191,7 @@ Turn on vigilant mode in your GitHub settings, so a commit that claims to be you
 ## Open a pull request
 
 1. Branch from `main`. Do not name the branch `edgar/...`: EDGAR uses that prefix for its own branches.
-2. Make the change with its tests and docs. Keep it to one problem.
+2. Make the change with its tests, docs and [changelog entry](#changelog-entries). Keep it to one problem.
 3. Run `bun run check` and `bun run test`.
 4. Open the pull request and fill in the template: what changed, why, how you checked it.
 5. Link the issue it closes.
