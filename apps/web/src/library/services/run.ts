@@ -7,8 +7,8 @@ import { pageOf, turnsOf, type RunParts } from '#web/library/rules/run';
 import { historyOf, runNameOf, type History } from '#web/library/rules/runs';
 import { summaryOf } from '#web/library/rules/summary';
 
-/** How many changed files the run page fetches lines for at once; a file past them loads its lines when opened. */
-const diffLimit = 20;
+/** How many changed files the run page fetches lines for: the one the Changes tab opens on. Each other file loads its lines when opened, since a live page reloads every second and 20 files a load passed the member's request limit. */
+const diffLimit = 1;
 
 /** The approval beside the run page, with what decides it. */
 type Approval = {
