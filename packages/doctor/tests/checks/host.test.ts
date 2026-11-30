@@ -6,13 +6,15 @@ import { checkHost, type HostProbes } from '../../src/checks/host';
 /**
  * Defines a runtime that runs a program, or none.
  * @param binary The program.
+ * @param minimumVersion The oldest version of the program it supports, if it states one.
  * @returns The runtime slot a mount holds.
  */
-function runtime(binary?: string): object {
+function runtime(binary?: string, minimumVersion?: string): object {
   return defineRuntime({
     name: 'codex',
     capabilities: { resume: false, preToolHook: false, osSandboxOnly: true },
     ...(binary === undefined ? {} : { binary }),
+    ...(minimumVersion === undefined ? {} : { minimumVersion }),
     create: () => err({ code: 'error_unused', kind: 'internal', message: '', fix: '' }),
   });
 }
@@ -94,6 +96,29 @@ describe('checkHost', () => {
       true,
       true,
     ]);
+  });
+
+  test.each([
+    ['the minimum', 'codex-cli 0.172.0'],
+    ['a newer version', 'codex-cli 0.180.2'],
+  ])('passes a runtime binary at %s', async (_, output) => {
+    const pinned = [{ mountId: 'codex', runtime: runtime('codex', '0.172.0') }];
+    const [, binary] = await checkHost(pinned, sessions, probes(ok(output)));
+    expect(binary).toMatchObject({ name: 'runtime binary', status: 'pass', mount: 'codex' });
+  });
+
+  test.each([
+    ['an older version than the runtime needs', 'codex-cli 0.46.0'],
+    ['no version number', 'codex-cli dev build'],
+  ])('fails a runtime binary that reports %s', async (_, output) => {
+    const pinned = [{ mountId: 'codex', runtime: runtime('codex', '0.172.0') }];
+    const [, binary] = await checkHost(pinned, sessions, probes(ok(output)));
+    expect(binary).toMatchObject({
+      name: 'runtime binary',
+      status: 'fail',
+      mount: 'codex',
+      code: 'error_runtime_version_too_old',
+    });
   });
 
   test('fails a missing launcher with its own fix', async () => {

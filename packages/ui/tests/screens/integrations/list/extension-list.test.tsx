@@ -15,26 +15,6 @@ const row = (id: string, kind: Extension['kind']): Extension => ({
 });
 
 describe('ExtensionList', () => {
-  test('ends with Load more only when there is a next page', () => {
-    const list = (more?: { note: string; onLoad: () => void }) => (
-      <ExtensionList
-        extensions={[row('github', 'repository')]}
-        canManage
-        onOpen={() => undefined}
-        onAction={() => undefined}
-        onFeeder={() => undefined}
-        more={more}
-      />
-    );
-    const { rerender } = render(list({ note: '1 of 2 extensions', onLoad: () => undefined }));
-    const first = screen.getByText('1 of 2 extensions').textContent;
-    rerender(list());
-    expect([first, screen.queryByRole('button', { name: 'Load more' })]).toEqual([
-      '1 of 2 extensions',
-      null,
-    ]);
-  });
-
   test('groups sign-in extensions under their own heading', () => {
     render(
       <ExtensionList

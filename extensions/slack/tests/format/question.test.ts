@@ -199,6 +199,22 @@ describe('updateText (Q3-Q6)', () => {
   ] as const)('says in the thread that a run that %s stopped', (outcome, text) => {
     expect(updateText({ kind: 'ended', outcome }, undefined)).toBe(text);
   });
+
+  test('says where a run stopped and why, and links its page by the card and step, never by its id', () => {
+    const run = 'https://edgar.example.com/runs/00000000-0000-4000-8000-000000000412';
+    const update = {
+      kind: 'ended',
+      outcome: 'failed',
+      said: 'I stopped at the Triage step. The program claude could not be checked.',
+      link: 'Open run ENG-412 · Triage',
+    } as const;
+    expect(updateText(update, undefined, run)).toBe(
+      `I stopped at the Triage step. The program claude could not be checked.\n<${run}|Open run ENG-412 · Triage>`,
+    );
+    expect(updateText(update, undefined)).toBe(
+      'I stopped at the Triage step. The program claude could not be checked.',
+    );
+  });
 });
 
 describe('questionText with the run known (Q1)', () => {

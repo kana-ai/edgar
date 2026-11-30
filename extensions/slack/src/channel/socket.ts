@@ -74,6 +74,7 @@ function envelopeOf(data: string): Envelope | undefined {
  * @param url The wss URL.
  * @param deliver Takes each envelope that carries something.
  * @param signal Ends the connection.
+ * @param greet Called when Slack greets the connection.
  * @returns Whether Slack greeted the connection, or why it could not open.
  */
 export function connection(
@@ -81,6 +82,7 @@ export function connection(
   url: string,
   deliver: (envelope: Envelope) => void,
   signal: AbortSignal,
+  greet: () => void,
 ): Promise<Result<{ readonly greeted: boolean }, Problem>> {
   return new Promise((resolve) => {
     let greeted = false;
@@ -97,8 +99,10 @@ export function connection(
         if (envelope.envelope_id !== undefined) {
           socket?.send(JSON.stringify({ envelope_id: envelope.envelope_id }));
         }
-        if (envelope.type === 'hello') greeted = true;
-        else if (envelope.type === 'disconnect') finish();
+        if (envelope.type === 'hello') {
+          greeted = true;
+          greet();
+        } else if (envelope.type === 'disconnect') finish();
         else deliver(envelope);
       },
       close: finish,
