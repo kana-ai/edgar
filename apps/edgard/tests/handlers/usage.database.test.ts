@@ -1,4 +1,5 @@
 import { routes } from '@edgar/contracts';
+import { microUsd } from '@edgar/core';
 import { jsonb } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
@@ -99,7 +100,8 @@ const viewer = await contextOf('viewer@example.com', {
   grants: [{ email: 'viewer@example.com', role: 'viewer', project: 'alpha' }],
 });
 const admin = await contextOf('admin@example.com', { default_role: 'admin' });
-const usage = createUsage({ database });
+const uncapped = { daily: undefined, monthly: undefined };
+const usage = createUsage({ database, spendCaps: uncapped });
 
 /**
  * Reads usage for the first two days of January, checked against the route's schema.
@@ -216,9 +218,30 @@ describe('usage', () => {
     });
   });
 
+  test('shows who sees every project the money caps, the spend of the UTC day and month, and whether new runs wait', async () => {
+    await seedUsage(alpha, new Date().toISOString(), 30_000, 10);
+    const capped = createUsage({
+      database,
+      spendCaps: { daily: microUsd.parse(30_000), monthly: undefined },
+    });
+    const query = routes.usage.input.parse({ from: '2026-01-01', to: '2026-01-02' });
+    const answers = [await capped(query, admin), await capped(query, viewer)];
+    const limits = answers.map((answer) =>
+      answer.ok ? routes.usage.output.parse(answer.value).limits : 'failed',
+    );
+    expect(limits).toEqual([
+      {
+        daily: { capCents: 3, spentCents: 3 },
+        monthly: { capCents: null, spentCents: 3 },
+        held: true,
+      },
+      undefined,
+    ]);
+  });
+
   test('passes a database failure through', async () => {
     const query = routes.usage.input.parse({ from: '2026-01-01', to: '2026-01-02' });
-    const answer = await createUsage({ database: unreachable })(query, viewer);
+    const answer = await createUsage({ database: unreachable, spendCaps: uncapped })(query, viewer);
     expect(answer).toMatchObject({ ok: false, error: { code: 'error_database_unavailable' } });
   });
 });
