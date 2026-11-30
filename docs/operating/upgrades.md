@@ -23,7 +23,16 @@ There is no upgrade command yet. Today you upgrade a running EDGAR by hand, from
    Fix every failure before you go on. A new version can add a required setting or variable.
 
 5. **Set a new release name.** Change `EDGAR_RELEASE` in both units. Each run records the release that started it.
-6. **Restart the worker first.** It applies new migrations as the owner on start. Several workers wait for each other on a database lock, so only one migrates.
+6. **Hold claims, and wait until no run is claimed or running.** With `EDGAR_SOCKET` set to the server's socket, as an Admin:
+
+   ```bash
+   bun run edgar claims hold --reason "Upgrading"
+   bun run edgar claims status
+   ```
+
+   From now on no worker claims a run. Runs already claimed or running carry on until they stop or wait. Read the status again until it shows 0 runs claimed or running, then go on. The hold is kept in the database, so restarted workers keep it too.
+
+7. **Restart the worker first.** It applies new migrations as the owner on start. Several workers wait for each other on a database lock, so only one migrates.
 
    ```bash
    sudo systemctl restart edgar-work
@@ -32,20 +41,26 @@ There is no upgrade command yet. Today you upgrade a running EDGAR by hand, from
 
    Look for the `migrated` log line with the migrations it applied.
 
-7. **Then restart the API.**
+8. **Then restart the API.**
 
    ```bash
    sudo systemctl restart edgar-serve
    curl -s http://127.0.0.1:4100/health
    ```
 
-8. **Check that the worker can start an agent program.** Step 4 skips the agent session checks, since `EDGAR_SESSION_ROOT` is set only in the worker's unit, so read the program's version the way that unit runs it, with `<program>` the agent program your extension starts, such as `claude`:
+9. **Check that the worker can start an agent program.** Step 4 skips the agent session checks, since `EDGAR_SESSION_ROOT` is set only in the worker's unit, so read the program's version the way that unit runs it, with `<program>` the agent program your extension starts, such as `claude`:
 
    ```bash
    sudo systemd-run --wait --pipe --quiet -p User=edgar -p WorkingDirectory=/home/edgar/edgar <program> --version
    ```
 
    The upgrade is done only when `/health` answers and this prints a version.
+
+10. **Release claims**, so workers claim runs again:
+
+    ```bash
+    bun run edgar claims release
+    ```
 
 ## Runs in flight
 

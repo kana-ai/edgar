@@ -14,6 +14,7 @@ import { race } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { spendState } from '../../src/budget/caps';
 import { claimRuns, claimStatement, type ClaimRequest } from '../../src/store/claim';
+import { holdClaims, releaseClaims } from '../../src/store/hold';
 import { pauseWork, resumeWork } from '../../src/store/pause';
 import {
   release,
@@ -213,6 +214,25 @@ describe('claimRuns', () => {
     expect(paused.ok && paused.value.map((run) => run.fence.runId)).toEqual([resumed]);
     expect(second.ok && second.value).toEqual([]);
     expect(after.ok && after.value.map((run) => run.fence.runId)).toEqual([fresh]);
+  });
+
+  test('while claims are held claims nothing, not even a run under way, and claims again once released', async () => {
+    await quiet();
+    const project = await seedProject(database());
+    const fresh = await seedRun(database(), project);
+    const resumed = await seedRun(database(), project);
+    await database().updateTable('runs').set({ epoch: 2 }).where('id', '=', resumed).execute();
+    await transaction(database(), (open) => holdClaims(open, null, 'Deploying'));
+    const worker = await seedWorker(database());
+    const claim = () =>
+      transaction(database(), async (open) => ok(await claimRuns(open, request(worker, 4))));
+    const held = await claim();
+    await transaction(database(), (open) => releaseClaims(open, null));
+    const first = await claim();
+    const second = await claim();
+    const ids = (claimed: typeof held) =>
+      claimed.ok ? claimed.value.map((run) => run.fence.runId) : [];
+    expect([ids(held), ids(first), ids(second)]).toEqual([[], [resumed], [fresh]]);
   });
 
   test.each([

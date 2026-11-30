@@ -213,6 +213,18 @@ export const Pause = z.strictObject({
 /** Why an Admin pauses new work, in their words. */
 export const PauseInput = z.strictObject({ reason: z.string().trim().min(1).max(500) });
 
+/** Whether claims are held: who held them, since when and why if they said, and how many runs are still claimed or running. */
+export const ClaimHold = z.strictObject({
+  held: z.boolean(),
+  by: z.string().nullable(),
+  since: Instant.nullable(),
+  reason: z.string().nullable(),
+  active: z.int().min(0),
+});
+
+/** Why an Admin holds claims, in their words, if they say. */
+export const HoldInput = z.strictObject({ reason: z.string().trim().min(1).max(500).optional() });
+
 /** A mount id in `extensions: [...]`, as a feeder names it. */
 const Mount = z
   .string()

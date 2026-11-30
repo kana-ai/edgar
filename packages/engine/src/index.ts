@@ -130,6 +130,13 @@ export { cancelRun, type CancelReceipt } from './store/cancel';
 export { returnRun, type ReturnRequest } from './store/returns';
 export { claimRuns, type ClaimRequest, type ClaimedRun, type StageCap } from './store/claim';
 export {
+  holdClaims,
+  holdState,
+  releaseClaims,
+  type HoldRecord,
+  type HoldState,
+} from './store/hold';
+export {
   pauseState,
   pauseWork,
   resumeWork,

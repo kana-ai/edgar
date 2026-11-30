@@ -81,6 +81,15 @@ export interface ChatThreads {
   updated_at: Generated<Timestamp>;
 }
 
+export interface ClaimHolds {
+  held_at: Generated<Timestamp>;
+  held_by: string | null;
+  id: Generated<string>;
+  reason: string | null;
+  released_at: Timestamp | null;
+  released_by: string | null;
+}
+
 export interface ConfigGenerations {
   extensions: Json;
   files: Json;
@@ -456,6 +465,7 @@ export interface DB {
   card_requests: CardRequests;
   chat_messages: ChatMessages;
   chat_threads: ChatThreads;
+  claim_holds: ClaimHolds;
   config_generations: ConfigGenerations;
   credential_usage: CredentialUsage;
   credentials: Credentials;

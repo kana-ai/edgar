@@ -215,6 +215,16 @@ export const errors = {
     description: 'New work is not paused, so there is nothing to resume.',
     fix: 'Pause new work first, or carry on: new runs start as they come.',
   },
+  error_claims_held: {
+    kind: 'conflict',
+    description: 'Claims are held already.',
+    fix: 'Release the hold that is open first, or keep it: no worker claims a run while it is on.',
+  },
+  error_claims_not_held: {
+    kind: 'not_found',
+    description: 'Claims are not held, so there is nothing to release.',
+    fix: 'Hold claims first, or carry on: workers claim runs as they come.',
+  },
   error_workflow_trigger_conflict: {
     kind: 'invalid',
     description: 'The workflows #{first} and #{second} both start on #{trigger}.',
