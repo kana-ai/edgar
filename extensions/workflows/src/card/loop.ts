@@ -57,7 +57,8 @@ import {
   type Triaged,
   type ProjectFacts,
 } from '../shared/state';
-import { carried, halted, moved, replyJson, Reply, reread } from './steps';
+import { halted, moved } from './tracker';
+import { carried, replyJson, Reply, reread } from '../shared/reply';
 import { factName, parseTriage, TriageAnswer } from '../verdicts/triage';
 
 /** How each answer a person may give reads, keyed by the value its wait parses. */

@@ -2,7 +2,7 @@ import { Jump } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
 import type { Reask } from '../../src/shared/state';
-import { reread } from '../../src/card/steps';
+import { reread } from '../../src/shared/reply';
 
 const Shape = z.strictObject({ title: z.string().max(5), tags: z.array(z.string()).max(1) });
 

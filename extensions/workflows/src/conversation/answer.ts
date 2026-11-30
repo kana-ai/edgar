@@ -24,7 +24,7 @@ import { answerText } from '../shared/messages';
 import { voice } from '../shared/prompts';
 import { forgeOf } from '../card/push';
 import { reask, slotFacts, ProjectFacts, stop } from '../shared/state';
-import { carried, reread, type Reply } from '../card/steps';
+import { carried, reread, type Reply } from '../shared/reply';
 import { fencedComment, replyTo, ThreadInput, type ThreadPorts } from './thread';
 import { agentStep, carry, checksSeconds, idempotent } from '../shared/define';
 

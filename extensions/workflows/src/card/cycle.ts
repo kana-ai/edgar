@@ -25,7 +25,10 @@ import { deployWatchOf } from './deploy';
 import { ciStoppedText, closedText, openedText, pullLink, pullsReady } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { forgeOf, textOf } from './push';
-import { carried, comment, current, halted, moved, teamOnly, verified } from './steps';
+import { verified } from './checks';
+import { current, teamOnly } from './guards';
+import { comment, halted, moved } from './tracker';
+import { carried } from '../shared/reply';
 import {
   Drafted,
   later,

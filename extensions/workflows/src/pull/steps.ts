@@ -18,7 +18,9 @@ import { errors } from '@edgar/agents';
 import { decided } from '../card/loop';
 import { freeze, type Plan } from '../card/plan';
 import { forgeOf, pushed, pushFound, type PushTarget } from '../card/push';
-import { carried, commentSlot, halted, teamOnly } from '../card/steps';
+import { teamOnly } from '../card/guards';
+import { commentSlot, halted } from '../card/tracker';
+import { carried } from '../shared/reply';
 import { reviewDone } from '../shared/messages';
 import type { CardPorts, MergeFacts, SlotFacts } from '../shared/ports';
 import {

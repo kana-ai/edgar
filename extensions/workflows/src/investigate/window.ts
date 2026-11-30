@@ -20,7 +20,7 @@ import {
 } from './evidence';
 import type { WindowPorts } from '../shared/ports';
 import { stop } from '../shared/state';
-import { carried, Reply } from '../card/steps';
+import { carried, Reply } from '../shared/reply';
 import { agentStep } from '../shared/define';
 
 /** The agents window.investigate runs, by role; each names an AGENT.md in the workspace. */

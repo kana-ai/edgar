@@ -17,7 +17,9 @@ import { pullText, pullTitle, type CiState } from './body';
 import { pullsLimitedText } from '../shared/messages';
 import { partsOf } from './parts';
 import type { CardPorts, PartPull, SlotFacts } from '../shared/ports';
-import { carried, current, halted, teamOnly } from './steps';
+import { current, teamOnly } from './guards';
+import { halted } from './tracker';
+import { carried } from '../shared/reply';
 import {
   Branched,
   Committed,

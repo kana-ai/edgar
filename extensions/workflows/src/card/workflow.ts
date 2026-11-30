@@ -64,19 +64,11 @@ import {
   Triaged,
   Vetted,
 } from '../shared/state';
-import {
-  analyzed,
-  bounced,
-  implemented,
-  judged,
-  planned,
-  proved,
-  Reply,
-  reviewed,
-  seen,
-  slotted,
-  verified,
-} from './steps';
+import { verified } from './checks';
+import { implemented, proved, slotted } from './implement';
+import { analyzed, planned, seen } from './intake';
+import { bounced, judged, reviewed } from './review';
+import { Reply } from '../shared/reply';
 
 /**
  * The gate that skips triage when the project turns it off, triage, the check of the commits a decline cites, and the reading of triage's answer.

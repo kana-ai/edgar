@@ -16,7 +16,7 @@ import {
 import { z } from 'zod';
 import { reasked } from './prompts';
 import { type Reask, type StageSettings } from './state';
-import { Reply } from '../card/steps';
+import { Reply } from './reply';
 
 /** The minutes one turn of a stage may run when its project names none, as the configuration's default stage timeout. */
 const defaultTimeoutMinutes = 240;

@@ -1,0 +1,181 @@
+import { err, ok, problem, type CallFailure, type Problem, type Result } from '@edgar/core';
+import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
+import { z } from 'zod';
+import { errors } from '@edgar/agents';
+import { planRejectedText } from '../shared/messages';
+import type { CardPorts } from '../shared/ports';
+import {
+  Implemented,
+  type Halt,
+  Planned,
+  Proved,
+  Refused,
+  Slotted,
+  stop,
+  Triaged,
+  noWork,
+} from '../shared/state';
+import { current, teamOnly } from './guards';
+import { halted } from './tracker';
+import { carried, Reply, reread } from '../shared/reply';
+
+/**
+ * Makes the run's checkout at the base: the run input's when given, else the default branch's head now; a replanned run keeps the checkout and questions it had.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The planned state.
+ * @param signal Stops the reads.
+ * @returns The state with the slot, or the failure.
+ */
+export async function slotted(
+  ports: CardPorts,
+  context: StepContext,
+  state: z.infer<typeof Planned>,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Slotted>, CallFailure>> {
+  const team = teamOnly(state);
+  if (!team.ok) return team;
+  const project = await current(ports, context, state);
+  if (!project.ok) return project;
+  if (state.replan !== null) {
+    const { slot, asked, instructions } = state.replan;
+    return ok({ ...state, slot, failures: [], rounds: [], asked, instructions, work: noWork });
+  }
+  const { mount, repository, defaultBranch } = state.project;
+  const forge = ports.forges.get(mount);
+  if (forge === undefined) return err(stop(problem(errors, 'error_forge_unknown', { mount })));
+  const head =
+    state.input.base === null
+      ? await forge.head(repository, defaultBranch, signal)
+      : ok(state.input.base);
+  if (!head.ok) return head;
+  if (head.value === undefined)
+    return err(stop(problem(errors, 'error_base_missing', { repository, branch: defaultBranch })));
+  const path = await ports.slot(context, repository, head.value, signal);
+  if (!path.ok) return path;
+  const slot = { path: path.value, base: head.value };
+  return ok({
+    ...state,
+    slot,
+    failures: [],
+    rounds: [],
+    asked: [],
+    instructions: [],
+    work: noWork,
+  });
+}
+
+/** What the implementer answers: the test it added, what of the plan it left undone, a commit message and notes for the pull request, or why the plan is wrong. */
+const ImplementAnswer = z.union([
+  Implemented.pick({ test: true }).extend({
+    notDone: z.array(z.string().min(1).max(300)).max(20).default([]),
+    commitMessage: z.string().min(1).max(72).optional(),
+    notes: z.string().min(1).max(2000).optional(),
+    proofSkipped: z.string().min(1).max(300).optional(),
+  }),
+  z.strictObject({ replan: z.string().min(1).max(1000) }),
+]);
+
+/**
+ * Reads the test the implementer says it added, keeping its commit message and notes; work it says it left undone is refused with how many parts it listed, so the checks' decision sends it back while the list shrinks and parks on a person when it does not or the attempts run out; a plan it found wrong goes back to planning once with the reason, and a second time ends the run with a comment; a reply that does not match goes back to the implementer once.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the comment joins.
+ * @param reply The implementer's reply.
+ * @returns The state with the test, a jump back to the plan or to the end, or the stop.
+ */
+export async function implemented(
+  ports: CardPorts,
+  context: LocalContext,
+  reply: Reply,
+): Promise<
+  Result<
+    | z.infer<typeof Implemented>
+    | Jump<
+        'plan' | 'implement' | 'checked' | 'ended',
+        | z.infer<typeof Implemented>
+        | z.infer<typeof Triaged>
+        | z.infer<typeof Slotted>
+        | z.infer<typeof Refused>
+        | z.infer<typeof Halt>
+      >,
+    CallFailure
+  >
+> {
+  const stored = await carried(ports, context, 'implement', Slotted);
+  if (!stored.ok) return stored;
+  const read = reread('implement', reply, ImplementAnswer, stored.value);
+  if (!read.ok) return read;
+  if (read.value instanceof Jump) return ok(read.value);
+  const { value: named, state } = read.value;
+  if ('test' in named) {
+    const work = {
+      commitMessage: named.commitMessage ?? null,
+      notes: named.notes ?? null,
+      proofSkipped: named.proofSkipped ?? null,
+    };
+    if (named.notDone.length === 0) return ok({ ...state, work, test: named.test });
+    const found = problem(errors, 'error_work_unfinished', { items: named.notDone.join('; ') });
+    const refusal = { code: found.code, message: found.message, undone: named.notDone.length };
+    return ok(new Jump('checked', { ...state, work, refusal, outputs: [] }));
+  }
+  const reason = named.replan;
+  const { input, project, others, plan, slot, asked, instructions } = state;
+  if (state.replan === null) {
+    const replan = { reason, previous: plan.summary, slot, asked, instructions };
+    return ok(new Jump('plan', { input, project, others, reason: state.reason, replan }));
+  }
+  const found = problem(errors, 'error_plan_rejected', { reason });
+  return ok(await halted(ports, context, state, planRejectedText(reason), found));
+}
+
+/**
+ * Records a refusal the implementer can act on.
+ * @param state The state without the step's own fields.
+ * @param found The problem.
+ * @param outputs The end of each failed check's output, when checks refused it.
+ * @returns The refused state.
+ */
+export function refused(
+  state: z.infer<typeof Slotted>,
+  found: Problem,
+  outputs: z.infer<typeof Refused>['outputs'] = [],
+): z.infer<typeof Refused> {
+  return { ...state, refusal: { code: found.code, message: found.message }, outputs };
+}
+
+/**
+ * Proves a fix's named test fails on the base commit, for a card with one of the project's bug labels or a fix whose plan names a test; a feature's new test has nothing to fail on. A test that passes there, or could not run, is refused with a sentence the implementer can act on.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The implemented state.
+ * @param signal Stops the test.
+ * @returns The state with the fact, or the stop.
+ */
+export async function proved(
+  ports: CardPorts,
+  context: StepContext,
+  state: z.infer<typeof Implemented>,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Proved> | z.infer<typeof Refused>, CallFailure>> {
+  const project = await current(ports, context, state);
+  if (!project.ok) return project;
+  const { test, ...rest } = state;
+  const bugLabels = new Set(project.value.bugLabels.map((label) => label.toLowerCase()));
+  const bug = state.input.item.labels.some((label) => bugLabels.has(label.toLowerCase()));
+  const fix = state.plan.type.includes('fix') && state.plan.tests.length > 0;
+  if (!bug && !fix) return ok({ ...state, proof: 'not_a_bug' });
+  if (test === null) return ok(refused(rest, problem(errors, 'error_base_test_missing')));
+  const exit = await ports.onBase(state.slot, test, signal);
+  const verdict =
+    !exit.ok || exit.value.timedOut || exit.value.exitCode === null
+      ? 'unavailable'
+      : exit.value.exitCode === 0
+        ? 'passed'
+        : 'failed';
+  if (verdict === 'failed') return ok({ ...state, proof: 'fails_on_base' });
+  const found = problem(errors, 'error_base_unproven', {
+    test: test.name,
+    outcome: verdict === 'passed' ? 'passes' : 'could not run',
+  });
+  return ok(refused(rest, found));
+}
