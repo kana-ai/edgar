@@ -91,7 +91,7 @@ describe('remind', () => {
         running.most = Math.max(running.most, running.now);
         await Bun.sleep(2);
         running.now -= 1;
-        return 'U0ADA00001';
+        return ok('U0ADA00001');
       },
       own: () => Promise.resolve(ok({ userId: 'U0EDGAR001', botId: 'B0EDGAR001' })),
     };
@@ -115,6 +115,13 @@ describe('remind', () => {
     await remind(context, counting, 8 * hour, new AbortController().signal);
     expect(running.most).toBe(4);
     expect(fake.sent).toHaveLength(1);
+  });
+
+  test('posts no reminder when the lookup of someone to tag fails for now, and keeps the claimed time', async () => {
+    const ask = { thread, kind: 'question', id: 'q-1', people, at: 0 };
+    const failed = await pass([ask], [await fixture('errors/ratelimited'), posted], 9 * hour);
+    expect(failed.sent).toHaveLength(1);
+    expect(failed.asks).toEqual([{ ...ask, at: 9 * hour }]);
   });
 
   test('leaves an ask alone before its hours, and keeps the claimed time when the post fails', async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { Checks, StepDetail, TimelineStep } from '../../src/wire/timeline';
+import { Checks, StepDetail, TimelineStage, TimelineStep } from '../../src/wire/timeline';
 
 const step = {
   stepId: '0195f0a0-0000-7000-8000-0000000000c1',
@@ -25,6 +25,16 @@ describe('TimelineStep', () => {
     expect(
       TimelineStep.safeParse({ ...row, tag: { text: 'Card told', tone: 'good' } }).success,
     ).toBe(true);
+  });
+});
+
+describe('TimelineStage', () => {
+  test('carries the label the workflow gives its stage, and refuses a stage without one', () => {
+    const stage = { id: 'stage-1', label: 'Evidence', number: 1, state: 'done', steps: [] };
+    const { label: _label, ...unlabelled } = stage;
+    expect(TimelineStage.parse(stage).label).toBe('Evidence');
+    expect(TimelineStage.safeParse(unlabelled).success).toBe(false);
+    expect(TimelineStage.safeParse({ ...stage, label: 'a'.repeat(201) }).success).toBe(false);
   });
 });
 

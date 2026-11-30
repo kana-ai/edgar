@@ -335,6 +335,19 @@ describe('[limits] in a workspace file', () => {
     ]).toEqual([undefined, 0.5]);
   });
 
+  test('leave the day and the month uncapped unless the section caps them in dollars', () => {
+    const absent = parseTomlFile('edgar.toml', workspace, WorkspaceFile);
+    const text = `${workspace}[limits]\ndaily_usd = 25\nmonthly_usd = 400.5\n`;
+    const set = parseTomlFile('edgar.toml', text, WorkspaceFile);
+    expect([
+      absent.ok && [absent.value.limits.daily_usd, absent.value.limits.monthly_usd],
+      set.ok && [set.value.limits.daily_usd, set.value.limits.monthly_usd],
+    ]).toEqual([
+      [undefined, undefined],
+      [25, 400.5],
+    ]);
+  });
+
   test('keep a set limit and default the rest', () => {
     const text = `${workspace}[limits]\nprs_per_hour = 2\n`;
     const parsed = parseTomlFile('edgar.toml', text, WorkspaceFile);
@@ -366,6 +379,11 @@ describe('[limits] in a workspace file', () => {
     ['a chat answer cap over the ceiling', 'chat_answer_usd = 1001', 'error_invalid_value'],
     ['a negative large_diff_lines', 'large_diff_lines = -1', 'error_invalid_value'],
     ['a large_diff_lines over the ceiling', 'large_diff_lines = 100001', 'error_invalid_value'],
+    ['a daily cap of zero', 'daily_usd = 0', 'error_invalid_value'],
+    ['a daily cap over the ceiling', 'daily_usd = 1000001', 'error_invalid_value'],
+    ['a daily cap in words', 'daily_usd = "ten"', 'error_invalid_value'],
+    ['a negative monthly cap', 'monthly_usd = -5', 'error_invalid_value'],
+    ['a monthly cap over the ceiling', 'monthly_usd = 1000001', 'error_invalid_value'],
     ['a negative disk floor', 'min_free_disk_gb = -1', 'error_invalid_value'],
     ['a disk floor over the ceiling', 'min_free_disk_gb = 10001', 'error_invalid_value'],
   ])('refuse %s with a fix', (_case, line, code) => {
@@ -750,6 +768,50 @@ describe('[stack] in a project file', () => {
         ok: false,
         error: [{ code: 'error_invalid_value' }],
       });
+  });
+
+  test('takes no screenshots by default, and keeps each one with / as its default path', () => {
+    const plain = `${project}[stack]\n`;
+    const listed = `${project}[stack]\n[stack.environment]\nWEB_PORT = "{port:3000}"\n[[stack.screenshots]]\nname = "home"\nport_variable = "WEB_PORT"\n[[stack.screenshots]]\nname = "settings-dark"\nport_variable = "WEB_PORT"\npath = "/settings?theme=dark"\n`;
+    expect(parseTomlFile(path, plain, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { stack: { screenshots: [] } },
+    });
+    expect(parseTomlFile(path, listed, ProjectFile)).toMatchObject({
+      ok: true,
+      value: {
+        stack: {
+          screenshots: [
+            { name: 'home', port_variable: 'WEB_PORT', path: '/' },
+            { name: 'settings-dark', port_variable: 'WEB_PORT', path: '/settings?theme=dark' },
+          ],
+        },
+      },
+    });
+  });
+
+  test('refuses a screenshot of a port the stack does not own, a name twice, a path off loopback, and more than 10', () => {
+    const shot = (name: string, variable: string, page: string) =>
+      `[[stack.screenshots]]\nname = "${name}"\nport_variable = "${variable}"\npath = "${page}"\n`;
+    const environment =
+      '[stack.environment]\nWEB_PORT = "{port:3000}"\nWEB_URL = "http://127.0.0.1:{port:3000}"\n';
+    const refused = [
+      shot('home', 'API_PORT', '/'),
+      shot('home', 'WEB_URL', '/'),
+      shot('home', 'WEB_PORT', '/') + shot('home', 'WEB_PORT', '/about'),
+      shot('home', 'WEB_PORT', 'http://example.com/'),
+      shot('home', 'WEB_PORT', '//example.com@x'),
+      shot('home', 'WEB_PORT', '/a b'),
+      shot('Home', 'WEB_PORT', '/'),
+      shot('../home', 'WEB_PORT', '/'),
+      Array.from({ length: 11 }, (_unused, index) => shot(`page-${index}`, 'WEB_PORT', '/')).join(
+        '',
+      ),
+    ];
+    for (const body of refused)
+      expect(
+        parseTomlFile(path, `${project}[stack]\n${environment}${body}`, ProjectFile),
+      ).toMatchObject({ ok: false, error: [{ code: 'error_invalid_value' }] });
   });
 
   test('refuses a project with both [stack] and [slot_environment]', () => {
