@@ -3,6 +3,7 @@ import {
   err,
   ok,
   operationId,
+  type CheckRun,
   type EvidenceRequest,
   type Problem,
   type ProviderError,
@@ -2187,6 +2188,50 @@ describe('CI', () => {
       `comment:ended:${run}`,
       `Stopped as asked. My pull request ${pullLink} stays a draft.`,
     ]);
+  });
+
+  test('after a rerun it waits for the new run of the check, and never reads the old failed run as a second failure', async () => {
+    const state = world();
+    state.limits = { ...state.limits, maxRepairs: 2 };
+    const rerunPassed: CheckRun = { id: '2', name: 'build', verdict: 'passed' };
+    const basePassed: CheckRun = { id: '9', name: 'build', verdict: 'passed' };
+    state.newRunOnRerun = false;
+    state.checks = [[failedBuild], [basePassed], [failedBuild], [rerunPassed]];
+    let driven = await drive(flow(state), state, team);
+    for (let looks = 0; driven.failure?.code === 'error_ci_pending' && looks < 10; looks += 1) {
+      const step = driven.reached.at(-1) ?? '';
+      driven = await drive(flow(state), state, state.stored.get(step), step);
+    }
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'forge:rerun:1')).toHaveLength(1);
+    expect(state.log).not.toContain('agent:ci-fix');
+    expect(state.asked).toEqual([]);
+    expect(state.log).toContain('forge:ready');
+  });
+
+  test('after the last fix it waits for CI on the pushed head, and asks no one when that CI passes', async () => {
+    const state = world();
+    state.limits = { ...state.limits, maxRepairs: 2 };
+    state.checks = failingCi();
+    const pending: CheckRun = { ...failedBuild, verdict: 'pending' };
+    const passed: CheckRun = { ...failedBuild, verdict: 'passed' };
+    state.effects['ci-fix'] = [
+      (next) => {
+        next.checks = failingCi();
+      },
+      (next) => {
+        next.checks = [[], [pending], [pending], [passed]];
+      },
+    ];
+    let driven = await drive(flow(state), state, team);
+    for (let looks = 0; driven.failure?.code === 'error_ci_pending' && looks < 10; looks += 1) {
+      const step = driven.reached.at(-1) ?? '';
+      driven = await drive(flow(state), state, state.stored.get(step), step);
+    }
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:ci-fix')).toHaveLength(2);
+    expect(state.asked).toEqual([]);
+    expect(state.log).toContain('forge:ready');
   });
 
   test('one more round after the CI question goes back to the fixer once more', async () => {
