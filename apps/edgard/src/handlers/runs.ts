@@ -426,7 +426,7 @@ interface ListFilter {
  * @param phase The group.
  * @returns A wait on a person or on the merge of the run's pull request; claimed, running or any other wait; pending; or succeeded, failed or cancelled.
  */
-function phaseOf(
+export function phaseOf(
   where: RunsWhere,
   phase: NonNullable<ListFilter['input']['phase']>,
 ): Expression<SqlBool> {

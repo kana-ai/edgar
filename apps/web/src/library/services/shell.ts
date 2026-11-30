@@ -8,11 +8,13 @@ export type Shell = {
   readonly viewer: boolean;
 };
 
-/** Who the sidebar's account button and menu name: the account, its workspace role when edgard read it, and where Sign out goes when IAP signed the person in. */
+/** Who the sidebar's account button and menu name: the account, its workspace role when edgard read it, where Sign out goes when IAP signed the person in, and the running counts of Runs and each project. */
 export type Account = {
   readonly name: string;
   readonly detail?: string | undefined;
   readonly signOut?: string | undefined;
+  readonly running?: number | undefined;
+  readonly projects?: readonly { readonly name: string; readonly running: number }[] | undefined;
 };
 
 /** The address that clears IAP's sign-in cookie for this app, so the next page asks the person to sign in again. */
@@ -60,14 +62,20 @@ export function signedInOf(incoming: Pick<Headers, 'get'>): string {
  * Names the signed-in person at the foot of the sidebar on every page, with their workspace role for the account menu, and offers Sign out when IAP signed them in; without IAP there is no sign-in to end.
  * @param client The client for this request.
  * @param incoming The page request's headers.
- * @returns The account's email and role, or who the request names when edgard refuses, and IAP's sign-out address.
+ * @returns The account's email, role and running counts, or who the request names when edgard refuses, and IAP's sign-out address.
  */
 export async function accountOf(client: Client, incoming: Pick<Headers, 'get'>): Promise<Account> {
   const account = await client.call('account', {});
   const vouched = incoming.get(emailHeader);
   const signOut = vouched === null || vouched === '' ? {} : { signOut: iapSignOut };
   if (!account.ok) return { name: signedInOf(incoming), ...signOut };
-  return { name: account.value.email, detail: roleWords[account.value.role], ...signOut };
+  return {
+    name: account.value.email,
+    detail: roleWords[account.value.role],
+    running: account.value.running,
+    projects: account.value.projects,
+    ...signOut,
+  };
 }
 
 /**

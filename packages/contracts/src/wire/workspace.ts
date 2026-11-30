@@ -1,11 +1,16 @@
 import { z } from 'zod';
 import { Instant, Limit, ProjectSlug, Role } from './fields';
 
-/** Who is signed in, their role, and how many runs wait on them. */
+/** One project the person can see, and how many of its runs are running, as the Runs page counts them. */
+const ProjectRunning = z.strictObject({ name: ProjectSlug, running: z.number().int().min(0) });
+
+/** Who is signed in, their role, how many runs wait on them, and how many run in each project they can see. */
 export const Account = z.strictObject({
   email: z.email().max(320),
   role: Role,
   waitingOnYou: z.number().int().min(0),
+  running: z.number().int().min(0),
+  projects: z.array(ProjectRunning).max(500),
 });
 
 /** A page of a list: the cursor the page before gave, and how many rows to answer. */
