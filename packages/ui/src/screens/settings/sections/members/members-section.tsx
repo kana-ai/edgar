@@ -1,18 +1,12 @@
 import { useState } from 'react';
 import { Button } from '#ui/button/index';
 import { Icon, Search01Icon, UserAdd01Icon } from '#ui/icon/index';
-import { usePaged } from '#ui/navigation/index';
-import { countRole, matchMembers, people } from '#ui/screens/settings/settings-logic';
-import {
-  type Editing,
-  Mono,
-  PageTitle,
-  Row,
-  Section,
-  Value,
-} from '#ui/screens/settings/sections/settings-rows';
-import type { Invite, Member } from '#ui/screens/settings/types';
-import type { MembersHandlers } from './member-cells';
+import { Tab, TabList, Tabs, usePaged } from '#ui/navigation/index';
+import { FilterChip, PickOne } from '#ui/picker/index';
+import { countRole, matchMembers } from '#ui/screens/settings/settings-logic';
+import { type Editing, Mono, PageTitle } from '#ui/screens/settings/sections/settings-rows';
+import type { Invite, Member, Role } from '#ui/screens/settings/types';
+import { type MembersHandlers, ROLE_LABEL } from './member-cells';
 import { type Entry, MembersTable } from './members-table';
 
 export type MembersSectionProps = MembersHandlers & {
@@ -25,30 +19,101 @@ export type MembersSectionProps = MembersHandlers & {
   openOwnRole?: boolean | undefined;
 };
 
-/** Everyone in the workspace with their role, the open invites last, and what each role can do. */
+/** The tab on screen: the members, or the people invited who have not signed in yet. */
+type Shown = 'members' | 'invitations';
+
+const ROLES = (['viewer', 'operator', 'admin'] as const satisfies readonly Role[]).map((role) => ({
+  value: role,
+  label: ROLE_LABEL[role],
+}));
+
+type RoleFilterProps = {
+  role: Role | undefined;
+  onRole: (role: Role | undefined) => void;
+};
+
+/**
+ * The Role pill: its panel starts from the role set, and Apply keeps only the people with the role picked.
+ * @param props The role set, if any, and what a change does.
+ * @returns The pill.
+ */
+const RoleFilter = ({ role, onRole }: RoleFilterProps) => {
+  const [draft, setDraft] = useState<string>(role ?? '');
+  return (
+    <FilterChip
+      label="Role"
+      value={role === undefined ? undefined : ROLE_LABEL[role]}
+      applyDisabled={draft === '' || draft === role}
+      onOpenChange={(open) => {
+        if (open) setDraft(role ?? '');
+      }}
+      onApply={() => {
+        onRole(ROLES.find((choice) => choice.value === draft)?.value);
+      }}
+      onClear={() => {
+        onRole(undefined);
+      }}
+    >
+      <PickOne
+        label="Role"
+        value={draft}
+        options={ROLES}
+        onValueChange={setDraft}
+        placeholder="Choose a role"
+      />
+    </FilterChip>
+  );
+};
+
+/**
+ * Everyone in the workspace with their role and, in their own tab, the people invited who have not signed in yet; a search and a role filter narrow both, and the pager closes the page.
+ * @param props The members, the invites, whether settings can change, the layout and the handlers.
+ * @returns The Members page.
+ */
 export const MembersSection = (props: MembersSectionProps) => {
   const { members, invites, editing, narrow } = props;
+  const [tab, setTab] = useState<Shown>('members');
   const [query, setQuery] = useState('');
-  const admins = countRole(members, 'admin');
-  const entries: readonly Entry[] = [
-    ...matchMembers(members, query).map((member): Entry => ({ kind: 'member', member })),
-    ...invites
-      .filter((invite) => invite.email.includes(query.trim().toLowerCase()))
-      .map((invite): Entry => ({ kind: 'invite', invite })),
-  ];
-  const [shown, pager] = usePaged(entries, 'members', 'ps-0 pe-0', 'Pages of members');
+  const [role, setRole] = useState<Role | undefined>(undefined);
+  const fits = (person: { readonly role: Role }) => role === undefined || person.role === role;
+  const entries: readonly Entry[] =
+    tab === 'members'
+      ? matchMembers(members, query)
+          .filter(fits)
+          .map((member): Entry => ({ kind: 'member', member }))
+      : invites
+          .filter((invite) => invite.email.includes(query.trim().toLowerCase()) && fits(invite))
+          .map((invite): Entry => ({ kind: 'invite', invite }));
+  const [shown, pager] = usePaged(entries, tab, 'ps-0 pe-0', `Pages of ${tab}`);
+  const search = tab === 'members' ? 'Search members' : 'Search invitations';
   return (
     <>
       <PageTitle title="Members and roles" editing={editing}>
         Roles come from the <Mono>[access]</Mono> grants in <Mono>edgar.toml</Mono>. A change is
         saved there, and edgard uses it after a restart.
       </PageTitle>
-      <div className="mt-5 mb-2 flex items-center gap-2">
+      <Tabs
+        value={tab}
+        onValueChange={(next) => {
+          setTab(next === 'invitations' ? 'invitations' : 'members');
+        }}
+        className="mt-5"
+      >
+        <TabList label="Members and invitations">
+          <Tab value="members" count={members.length}>
+            Members
+          </Tab>
+          <Tab value="invitations" count={invites.length}>
+            Invitations
+          </Tab>
+        </TabList>
+      </Tabs>
+      <div className="mt-3 mb-2 flex items-center gap-2">
         <label className="flex h-7.5 w-55 items-center gap-1.5 rounded-control bg-panel ps-2 pe-1.5 inset-ring-[0.5px] inset-ring-faint focus-within:inset-ring-1 focus-within:inset-ring-focus focus-within:ring-3 focus-within:ring-focus/18">
           <Icon icon={Search01Icon} size={14} className="text-faint" />
           <input
-            aria-label="Search members"
-            placeholder="Search members"
+            aria-label={search}
+            placeholder={search}
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -56,6 +121,7 @@ export const MembersSection = (props: MembersSectionProps) => {
             className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-body text-ink outline-none placeholder:text-muted"
           />
         </label>
+        <RoleFilter role={role} onRole={setRole} />
         <span className="flex-1" />
         {editing.readOnly ? null : (
           <Button
@@ -69,7 +135,7 @@ export const MembersSection = (props: MembersSectionProps) => {
       </div>
       <MembersTable
         entries={shown}
-        admins={admins}
+        admins={countRole(members, 'admin')}
         readOnly={editing.readOnly}
         narrow={narrow}
         openOwnRole={props.openOwnRole}
@@ -78,17 +144,6 @@ export const MembersSection = (props: MembersSectionProps) => {
         onCancelInvite={props.onCancelInvite}
       />
       {pager}
-      <Section title="Roles">
-        <Row label="Viewer" help="Sees every run, cost and setting">
-          <Value>{people(countRole(members, 'viewer'))}</Value>
-        </Row>
-        <Row label="Operator" help="Also answers, approves, stops and retries">
-          <Value>{people(countRole(members, 'operator'))}</Value>
-        </Row>
-        <Row label="Admin" help="Also changes settings, members and integrations">
-          <Value>{people(countRole(members, 'admin'))}</Value>
-        </Row>
-      </Section>
     </>
   );
 };

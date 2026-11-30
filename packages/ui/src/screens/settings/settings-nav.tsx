@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import {
   FileCodeIcon,
   Icon,
@@ -12,15 +13,23 @@ import {
 import { cn } from '#ui/styling/index';
 import type { SettingsPage } from './types';
 
-const PAGES = [
+type Link = readonly [SettingsPage, string, IconSvgElement];
+
+/** The pages every member has, about their own account. */
+const ACCOUNT = [['keys', 'Model keys', Key01Icon]] as const satisfies readonly Link[];
+
+/** The pages only an admin has, about the whole workspace. */
+const WORKSPACE = [
   ['general', 'General', Settings01Icon],
   ['members', 'Members', UserGroupIcon],
   ['budgets', 'Budgets', Wallet01Icon],
-  ['keys', 'Model keys', Key01Icon],
   ['reminders', 'Reminders', Notification01Icon],
   ['pause', 'Pause new work', PauseCircleIcon],
   ['files', 'Files', FileCodeIcon],
-] as const satisfies readonly (readonly [SettingsPage, string, IconSvgElement])[];
+] as const satisfies readonly Link[];
+
+const HEADING =
+  'm-0 flex h-6 items-center gap-1.5 px-2 text-label font-medium tracking-[0.5px] whitespace-nowrap text-muted uppercase';
 
 export type SettingsNavProps = {
   page: SettingsPage;
@@ -32,36 +41,75 @@ export type SettingsNavProps = {
   paused: boolean;
 };
 
-/** The settings sections beside the page; each one names a part of edgar.toml or the database. */
-export const SettingsNav = ({ page, pages, onPage, members, paused }: SettingsNavProps) => (
-  <nav aria-label="Settings" className="flex flex-col gap-px ps-3 pe-2 pt-1 pb-4">
-    {PAGES.filter(([id]) => pages === undefined || pages.includes(id)).map(([id, label, icon]) => (
-      <button
-        key={id}
-        type="button"
-        aria-current={id === page ? 'page' : undefined}
-        onClick={() => {
-          onPage(id);
-        }}
-        className={cn(
-          'group flex h-7.5 cursor-pointer items-center gap-2 rounded-lg border-0 px-2 text-start text-body whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-focus',
-          id === page
-            ? 'bg-selected font-medium text-ink'
-            : 'bg-transparent text-text hover-fine:hover:bg-hover',
-        )}
-      >
-        <Icon icon={icon} size={16} className={id === page ? 'text-ink' : 'text-muted'} />
-        {label}
-        {id === 'members' && members !== undefined ? (
-          <span className="ms-auto text-meta font-normal text-muted">{members}</span>
-        ) : null}
-        {id === 'pause' && paused ? (
-          <>
-            <span aria-hidden="true" className="ms-auto size-1.5 rounded-full bg-wait" />
-            <span className="sr-only">, paused</span>
-          </>
-        ) : null}
-      </button>
-    ))}
-  </nav>
+/**
+ * The settings sections beside the page, in two groups: Your account for every member, and Workspace, marked Admin, for the pages only an admin has; a group with none of the listed pages is left out.
+ * @param props The page on screen, the pages to list, what a click opens, the member count and whether new work is paused.
+ * @returns The settings navigation.
+ */
+export const SettingsNav = ({ page, pages, onPage, members, paused }: SettingsNavProps) => {
+  const shown = (links: readonly Link[]) =>
+    links.filter(([id]) => pages === undefined || pages.includes(id));
+  const workspace = shown(WORKSPACE);
+  return (
+    <nav aria-label="Settings" className="flex flex-col gap-px ps-3 pe-2 pt-1 pb-4">
+      <p className={HEADING}>Your account</p>
+      {shown(ACCOUNT).map((link) => (
+        <PageLink key={link[0]} link={link} page={page} onPage={onPage} />
+      ))}
+      {workspace.length === 0 ? null : (
+        <>
+          <p className={cn(HEADING, 'mt-3')}>
+            Workspace
+            <span className="inline-flex h-[18px] items-center rounded-chip bg-risk-soft px-[5px] text-[11px] leading-none font-medium tracking-normal text-risk normal-case">
+              Admin
+            </span>
+          </p>
+          {workspace.map((link) => (
+            <PageLink key={link[0]} link={link} page={page} onPage={onPage}>
+              {link[0] === 'members' && members !== undefined ? (
+                <span className="ms-auto text-meta font-normal text-muted">{members}</span>
+              ) : null}
+              {link[0] === 'pause' && paused ? (
+                <>
+                  <span aria-hidden="true" className="ms-auto size-1.5 rounded-full bg-wait" />
+                  <span className="sr-only">, paused</span>
+                </>
+              ) : null}
+            </PageLink>
+          ))}
+        </>
+      )}
+    </nav>
+  );
+};
+
+type PageLinkProps = Pick<SettingsNavProps, 'page' | 'onPage'> & {
+  link: Link;
+  /** What the row shows after its label, such as a count. */
+  children?: ReactNode | undefined;
+};
+
+/**
+ * One page in the nav: its icon and label, marked when it is on screen.
+ * @param props The page, the page on screen, what a click opens and what follows the label.
+ * @returns The button.
+ */
+const PageLink = ({ link: [id, label, icon], page, onPage, children }: PageLinkProps) => (
+  <button
+    type="button"
+    aria-current={id === page ? 'page' : undefined}
+    onClick={() => {
+      onPage(id);
+    }}
+    className={cn(
+      'group flex h-7.5 cursor-pointer items-center gap-2 rounded-lg border-0 px-2 text-start text-body whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-focus',
+      id === page
+        ? 'bg-selected font-medium text-ink'
+        : 'bg-transparent text-text hover-fine:hover:bg-hover',
+    )}
+  >
+    <Icon icon={icon} size={16} className={id === page ? 'text-ink' : 'text-muted'} />
+    {label}
+    {children}
+  </button>
 );
