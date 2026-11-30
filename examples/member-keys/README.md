@@ -1,6 +1,6 @@
 # Member subscription keys
 
-A team wants Claude subscriptions to pay for its runs, and API keys only as a last resort. A member's own subscription pays for the runs that member starts. When it has used up its limit, the workspace's subscriptions come next, and API keys last. A subscription never pays for a teammate's run unless the workspace allows lending subscriptions and its owner lends it.
+A team wants Claude subscriptions to pay for its runs, and API keys only as a last resort. A member's own subscription pays for the runs that member starts. When it has used up its limit, the workspace's subscriptions come next, and API keys last. A member's key never pays for a teammate's run.
 
 ## Set it up
 
@@ -15,7 +15,7 @@ A team wants Claude subscriptions to pay for its runs, and API keys only as a la
    rm token.txt
    ```
 
-   EDGAR reads the value from stdin, checks it with one tiny model call, and stores it sealed. It never shows the value again. A credential serves only its owner's runs, unless they add `--lent true` to lend it. Only an API key can be lent; a subscription pays only for its owner's runs.
+   EDGAR reads the value from stdin, checks it with one tiny model call, and stores it sealed. It never shows the value again. A credential serves only its owner's runs.
 
 ## How a run picks a key
 
@@ -23,9 +23,8 @@ For a run a member started, the model proxy tries, in order:
 
 1. the member's own subscription tokens;
 2. the workspace subscription tokens from `.env`;
-3. the member's own API keys;
-4. API keys other members lend, oldest first;
-5. the workspace key from `.env`.
+3. the member's own API keys, oldest first;
+4. the workspace key from `.env`.
 
 A run nobody started, such as one a feed started, skips the steps that name the member.
 

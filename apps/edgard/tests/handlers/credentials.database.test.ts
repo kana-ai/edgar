@@ -91,7 +91,6 @@ const input = {
   provider: 'anthropic',
   kind: 'subscription',
   value: sentinel,
-  lent: false,
 } as const;
 
 /**
@@ -166,15 +165,6 @@ describe('the credential routes', () => {
     expect(await owners(grace)).toEqual(['grace@example.com']);
     expect(await owners(amy)).toEqual([]);
     expect(await owners(local)).toEqual(['ada@example.com', 'grace@example.com']);
-  });
-
-  test('a lent subscription is always refused before any call; a lent API key is allowed', async () => {
-    const routes = handlers(200);
-    const refused = await routes.add({ ...input, lent: true }, ada);
-    const key = await routes.add({ ...input, kind: 'api_key', lent: true }, ada);
-    expect(refused).toMatchObject({ ok: false, error: { code: 'error_credential_lend_off' } });
-    expect(routes.calls).toEqual(['https://api.anthropic.com/v1/messages']);
-    expect(key).toMatchObject({ ok: true, value: { kind: 'api_key', lent: true } });
   });
 
   test('add reads a ChatGPT login with no call and stores it; test renews it, and a refused renewal marks it broken', async () => {

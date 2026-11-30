@@ -467,7 +467,6 @@ export function keysOf(
             kind: row.kind,
             owner: row.owner,
             mine: row.owner.toLowerCase() === email.toLowerCase(),
-            lent: row.lent,
             state: row.state,
             ...(row.limitedUntil === null
               ? {}

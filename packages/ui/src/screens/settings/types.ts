@@ -111,8 +111,6 @@ export type ModelKey = {
   readonly owner: string;
   /** Only its owner can test or remove a key. */
   readonly mine: boolean;
-  /** Teammates' runs may use it too. */
-  readonly lent: boolean;
   readonly state: 'active' | 'limited' | 'broken';
   /** When a limited key works again: "16:00", "Tue". */
   readonly limitedUntil?: string | undefined;
@@ -125,7 +123,6 @@ export type NewModelKey = {
   readonly provider: KeyProvider;
   readonly kind: KeyKind;
   readonly value: string;
-  readonly lent: boolean;
 };
 
 export type PauseData = {

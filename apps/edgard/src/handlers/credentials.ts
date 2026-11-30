@@ -39,7 +39,6 @@ function shown(view: CredentialView): OutputOf<'credentialsAdd'> {
     owner: view.owner,
     provider: view.provider,
     kind: view.kind,
-    lent: view.lent,
     state: view.state,
     limitedUntil: view.limitedUntil?.toISOString() ?? null,
     lastCheckedAt: view.lastCheckedAt?.toISOString() ?? null,
@@ -76,7 +75,7 @@ export function createCredentialsList(
 }
 
 /**
- * Builds the handler that stores one of the caller's credentials after one tiny model call proves it works, or, for a ChatGPT login, after its auth.json is read; a lent subscription is refused, since a subscription pays only for its owner's runs, and the value is never returned.
+ * Builds the handler that stores one of the caller's credentials after one tiny model call proves it works, or, for a ChatGPT login, after its auth.json is read; the value is never returned.
  * @param dependencies The database, the sealing key and the upstream.
  * @returns The handler.
  */
@@ -88,9 +87,7 @@ export function createCredentialsAdd(
     if (!member.ok) return member;
     const key = sealingKey(dependencies.secretKey);
     if (!key.ok) return key;
-    const { provider, kind, value, lent } = input;
-    if (lent && kind === 'subscription')
-      return err(problem(runtimeErrors, 'error_credential_lend_off'));
+    const { provider, kind, value } = input;
     const checked = await checkCredential(
       dependencies.upstream,
       { provider, kind, value },
@@ -102,7 +99,6 @@ export function createCredentialsAdd(
       provider,
       kind,
       value,
-      lent,
       checked: checked.value,
       at: new Date(),
     });

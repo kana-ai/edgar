@@ -20,4 +20,14 @@ describe('CredentialInput', () => {
     ].map((input) => CredentialInput.safeParse(input).success);
     expect(results).toEqual([true, false, false, false]);
   });
+
+  it("refuses a credential sent to be lent, since a key pays only for its owner's runs", () => {
+    const parsed = CredentialInput.safeParse({
+      provider: 'anthropic',
+      kind: 'api_key',
+      value: 'sentinel-token-1',
+      lent: true,
+    });
+    expect(parsed.error?.issues.map((issue) => issue.code)).toEqual(['unrecognized_keys']);
+  });
 });
