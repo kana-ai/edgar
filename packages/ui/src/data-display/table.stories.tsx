@@ -1,7 +1,6 @@
 import { expect, fn, userEvent, within } from 'storybook/test';
 import type { Meta, StoryObj } from '#storybook/index';
 import { RUNS } from './fixtures';
-import { formatCents, formatDuration } from './format';
 import type { RunListItem } from './run-list';
 import { StatusChip } from './status';
 import { type Column, Table } from './table';
@@ -28,21 +27,8 @@ const COLUMNS: readonly Column<RunListItem>[] = [
   },
   { id: 'title', header: 'Title', primary: true, cell: (run) => run.title },
   { id: 'state', header: 'State', width: '140px', cell: (run) => <StatusChip state={run.state} /> },
-  { id: 'who', header: 'Asked by', width: '110px', cell: (run) => run.who },
-  {
-    id: 'cost',
-    header: 'Cost',
-    width: '72px',
-    align: 'end',
-    cell: (run) => formatCents(run.costCents),
-  },
-  {
-    id: 'took',
-    header: 'Took',
-    width: '72px',
-    align: 'end',
-    cell: (run) => formatDuration(run.elapsedSeconds),
-  },
+  { id: 'what', header: 'Doing', width: '180px', cell: (run) => run.what },
+  { id: 'end', header: 'When', width: '110px', align: 'end', cell: (run) => run.end },
 ];
 
 const RunTable = ({ rows, selectedKey, onOpen }: RunTableProps) => (
@@ -80,7 +66,7 @@ export const Playground: Story = {
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(canvas.getByRole('table', { name: 'Runs this week' })).toBeVisible();
-    await expect(canvas.getAllByRole('columnheader')).toHaveLength(7);
+    await expect(canvas.getAllByRole('columnheader')).toHaveLength(6);
     await userEvent.click(canvas.getByRole('button', { name: 'Add an audit log export' }));
     await expect(args.onOpen).toHaveBeenCalledWith('R-2492');
   },
