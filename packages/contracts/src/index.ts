@@ -59,6 +59,7 @@ export {
   RunChange,
   RunDetail,
   RunListItem,
+  RunOutcome,
   RunPage,
   RunState,
   RunsQuery,
