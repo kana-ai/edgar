@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   err,
+  fromPromise,
   problem,
   Secret,
   type ChannelEvent,
@@ -189,36 +190,24 @@ describe('slackChannel.listen', () => {
     expect(memory.entries.get('asks')?.value).toEqual([ask]);
   });
 
-  test('logs an event it could not handle once, then keeps handling the next ones', async () => {
+  test('lets a handler that throws reject the listen, since a throw is a bug', async () => {
     const stopper = new AbortController();
     const { clock } = fakeClock(stopper);
     const answers = [await fixture('identity'), await fixture('connection'), await fixture('user')];
-    const memory = memoryState();
-    const broken = { armed: false };
-    const state: ExtensionState = {
-      write: memory.state.write,
-      read: (key) => {
-        if (!broken.armed) return memory.state.read(key);
-        broken.armed = false;
-        return Promise.reject(new Error('state down'));
-      },
-    };
-    const { channel, sockets, logger } = build(answers, { clock, state });
-    const events: ChannelEvent[] = [];
-    const listening = channel.listen(async (event) => {
-      events.push(event);
+    const { channel, sockets, logger } = build(answers, { clock });
+    const bug = new Error('a bug');
+    const listening = channel.listen(async () => {
       stopper.abort();
-      return 'accepted';
+      throw bug;
     }, stopper.signal);
     await opened(sockets);
-    broken.armed = true;
-    sockets.handlers[0]?.message(await frame('direct'));
     sockets.handlers[0]?.message(await frame('pressed'));
-    expect(await listening).toEqual({ ok: true, value: undefined });
-    expect(events.map((event) => event.kind)).toEqual(['approval']);
-    expect(logger.lines.filter((line) => !line.startsWith('info '))).toEqual([
-      'error slack event not handled error_slack_event_unhandled',
-    ]);
+    const rejected = await fromPromise(
+      () => listening,
+      (thrown) => thrown === bug,
+    );
+    expect(rejected).toEqual({ ok: false, error: true });
+    expect(logger.lines.filter((line) => !line.startsWith('info '))).toEqual([]);
   });
 
   test('hands an event Slack sends again once, still acknowledging each envelope', async () => {

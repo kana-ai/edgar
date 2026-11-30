@@ -13,16 +13,11 @@ import { useState, useTransition } from 'react';
 import { copyText, useScreenNav } from '#web/components/shell/navigation';
 import { useShell } from '#web/components/shell/provider';
 import { say } from '#web/components/shell/toasts';
-import { usePages } from '#web/components/shell/pages';
-import { loadExtensions } from '#web/library/actions/integrations/extensions';
-import { addCheckOf, copiedCommand, integrationsOf } from '#web/library/services/integrations';
-import { pageNote, type PageMark } from '#web/library/services/settings';
+import { addCheckOf, copiedCommand } from '#web/library/services/integrations';
 
 /** Integrations' data, whether the person may act, and the frame's facts. */
 export type IntegrationsViewProps = {
   readonly integrations: Remote<IntegrationsData, 'unavailable'>;
-  /** Where the list stands after its first page. */
-  readonly page: PageMark;
   /** The built-in extensions still to add, each with its change to edgar.config.ts. */
   readonly choices: readonly AddChoice[];
   readonly canManage: boolean;
@@ -54,48 +49,6 @@ function checked(
   return {
     state: 'loaded',
     result: { ok: true, value: { ...integrations.result.value, checking } },
-  };
-}
-
-/**
- * Puts the extensions loaded after the first page under the first page's rows, with their panels.
- * @param integrations Integrations' data.
- * @param later The later page's data.
- * @returns The data with every loaded extension.
- */
-function withLater(
-  integrations: Remote<IntegrationsData, 'unavailable'>,
-  later: IntegrationsData,
-): Remote<IntegrationsData, 'unavailable'> {
-  if (integrations.state === 'loading' || !integrations.result.ok) return integrations;
-  const data = integrations.result.value;
-  const value = {
-    ...data,
-    extensions: [...data.extensions, ...later.extensions],
-    details: { ...data.details, ...later.details },
-  };
-  return { state: 'loaded', result: { ok: true, value } };
-}
-
-/**
- * Holds the later pages of extensions, and Load more while there is a next page.
- * @param props Integrations' data and where the list stands.
- * @returns The data with every loaded extension, and Load more.
- */
-function useLater(props: IntegrationsViewProps) {
-  const later = usePages(props.integrations, props.page, loadExtensions);
-  const page = integrationsOf({ mounts: [...later.rows], count: props.page.count });
-  const integrations = withLater(props.integrations, page);
-  const shown =
-    integrations.state === 'loaded' && integrations.result.ok
-      ? integrations.result.value.extensions.length
-      : 0;
-  return {
-    integrations,
-    more:
-      later.more === undefined
-        ? undefined
-        : { ...later.more, note: pageNote(shown, props.page.count, 'extensions') },
   };
 }
 
@@ -162,8 +115,7 @@ export function IntegrationsView(props: IntegrationsViewProps) {
   const router = useRouter();
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
   const [checking, startTransition] = useTransition();
-  const later = useLater(props);
-  const adding = useAddition(props.choices, later.integrations, checking);
+  const adding = useAddition(props.choices, props.integrations, checking);
   const refresh = () => {
     startTransition(() => {
       router.refresh();
@@ -175,8 +127,7 @@ export function IntegrationsView(props: IntegrationsViewProps) {
       waitingCount={props.waitingCount}
       accountName={accountName}
       canManage={props.canManage}
-      integrations={checked(later.integrations, checking)}
-      more={later.more}
+      integrations={checked(props.integrations, checking)}
       setup={setup}
       selectedId={selectedId}
       addition={adding.addition}

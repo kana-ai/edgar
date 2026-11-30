@@ -23,7 +23,7 @@ import {
   type LogSource,
   type Severity,
 } from './entry';
-import { fingerprint, template } from './fingerprint';
+import { fingerprint, headline } from './fingerprint';
 
 /** The start of the author id of every item an incident feeder makes; trust reads it to tell an incident from an item a person wrote. */
 export const incidentAuthor = 'logs:';
@@ -34,9 +34,10 @@ export const alertAuthor = 'dependabot:';
 /** The start of the author id of every finding a scanner feeder makes, such as `finding:aikido`; trust reads it like an incident's. */
 export const findingAuthor = 'finding:';
 
-/** How an incident feeder turns log lines into work: its source name, the severity floor, the daily cap, the quiet window, where its items link to, and whether a quiet incident gets a closed version. */
+/** How an incident feeder turns log lines into work: its source mount, the name people know the source by, such as Cloud Logging, the severity floor, the daily cap, the quiet window, where its items link to, and whether a quiet incident gets a closed version. */
 export interface IncidentOptions {
   readonly source: string;
+  readonly name: string;
   readonly minSeverity: Severity;
   readonly dailyCap: number;
   readonly windowMinutes: number;
@@ -51,12 +52,13 @@ const openLimit = 12;
 
 const sampleLimit = 3;
 
-const Open = z.tuple([
-  z.string().regex(/^[0-9a-f]{16}$/),
-  z.int().min(0),
-  z.int().min(0),
-  z.int().min(1),
-]);
+/** The longest job or service name an open incident keeps for its resolved title. */
+const subjectLength = 60;
+
+const Open = z.tuple(
+  [z.string().regex(/^[0-9a-f]{16}$/), z.int().min(0), z.int().min(0), z.int().min(1)],
+  z.string().min(1).max(subjectLength),
+);
 
 const Position = z.strictObject({
   cursor: logCursor.nullable(),
@@ -67,11 +69,12 @@ const Position = z.strictObject({
 
 type Position = z.output<typeof Position>;
 
-/** An open incident: when it opened, when its kind was last seen, and how often. */
+/** An open incident: when it opened, when its kind was last seen, how often, and the job or service its title names, unknown for one a release before names were kept opened. */
 interface Window {
   opened: number;
   last: number;
   count: number;
+  readonly subject?: string;
 }
 
 /** The lines of one incident read in this poll, and the newest of them, which says where and on which build it was last seen. */
@@ -158,7 +161,7 @@ function place(tally: Tally, entry: LogEntry, options: IncidentOptions): void {
       return;
     }
     tally.raised += 1;
-    window = { opened: at, last: at, count: 1 };
+    window = { opened: at, last: at, count: 1, subject: subjectOf(entry) };
     tally.open.set(kind, window);
   }
   if (window === undefined) return;
@@ -178,6 +181,29 @@ function place(tally: Tally, entry: LogEntry, options: IncidentOptions): void {
 }
 
 /**
+ * Names the job or service an incident's title names: the one its line's field names, else the service that wrote it.
+ * @param entry The line.
+ * @returns The name, capped.
+ */
+function subjectOf(entry: LogEntry): string {
+  return Array.from(headline(entry.text).subject ?? entry.service)
+    .slice(0, subjectLength)
+    .join('');
+}
+
+/**
+ * Titles an incident for people, as `Cloud Logging · nightly_sync: Container exited with code 1`, never with its fingerprint, an id or a placeholder.
+ * @param text The incident's first log line.
+ * @param service The service that wrote it.
+ * @param name The name people know the source by.
+ * @returns The title.
+ */
+function titleOf(text: string, service: string, name: string): string {
+  const { subject, what } = headline(text);
+  return `${name} · ${subject ?? service}: ${what === '' ? 'an error was logged' : what}`;
+}
+
+/**
  * Builds the feed item of one incident: its kind and opening time as id, its kind as fingerprint, its last sighting as version and as when it was seen, the environment and build commit of its newest line when that line names them, and every log text untrusted and fenced.
  * @param touched The incident.
  * @param gaps What the sweep skipped, named in the body.
@@ -193,6 +219,7 @@ function itemOf(touched: Touched, gaps: readonly Gap[], options: IncidentOptions
   const lines = [
     `Log incident from ${options.source}, service ${service}, severity ${touched.top}.`,
     `Seen ${count} times from ${iso(opened)} to ${iso(last)}.`,
+    ...(options.link === undefined ? [] : [`[Open in ${options.name}](${options.link})`]),
     ...gaps.slice(0, 5).map((gap) => `Some lines were not read: ${gap.where} (${gap.reason}).`),
     'Sample lines:',
     ...touched.samples.map((sample) =>
@@ -203,7 +230,7 @@ function itemOf(touched: Touched, gaps: readonly Gap[], options: IncidentOptions
     upstreamId: upstreamId.parse(touched.key),
     version: iso(last),
     author: { id: `${incidentAuthor}${options.source}`, email: undefined },
-    title: untrusted(`${service}: ${template(first?.text ?? '')}`),
+    title: untrusted(titleOf(first?.text ?? '', service, options.name)),
     body: untrusted(lines.join('\n')),
     labels: ['incident', touched.top],
     url: options.link ?? '',
@@ -235,7 +262,9 @@ function resolveQuiet(tally: Tally, complete: boolean, options: IncidentOptions)
       upstreamId: upstreamId.parse(`${kind}-${window.opened}`),
       version: iso(window.last + quiet),
       author: { id: `${incidentAuthor}${options.source}`, email: undefined },
-      title: untrusted(`Resolved ${options.source} incident ${kind}`),
+      title: untrusted(
+        `${options.name} · ${window.subject === undefined ? 'incident' : `${window.subject}:`} resolved`,
+      ),
       body: untrusted(
         `No new occurrence for ${options.windowMinutes} minutes after ${iso(window.last)}. Seen ${window.count} times from ${iso(window.opened)}.`,
       ),
@@ -265,7 +294,13 @@ function nextPosition(
     .filter(([, window]) => newest - window.last < options.windowMinutes * 60)
     .toSorted(([, left], [, right]) => right.last - left.last)
     .slice(0, openLimit)
-    .map(([kind, window]) => [kind, window.opened, window.last, window.count]);
+    .map(([kind, window]) => [
+      kind,
+      window.opened,
+      window.last,
+      window.count,
+      ...(window.subject === undefined ? [] : [window.subject]),
+    ]);
   return feedPosition.parse(JSON.stringify({ cursor, day: tally.day, raised: tally.raised, open }));
 }
 
@@ -287,7 +322,10 @@ async function pollIncidents(
   const read = await sweep(source, options, at.cursor, signal);
   if (!read.ok) return read;
   const open = new Map(
-    at.open.map(([kind, opened, last, count]) => [kind, { opened, last, count }]),
+    at.open.map(([kind, opened, last, count, subject]) => [
+      kind,
+      { opened, last, count, ...(subject === undefined ? {} : { subject }) },
+    ]),
   );
   const tally: Tally = { ...at, dropped: 0, open, touched: new Map() };
   const serious = read.value.entries.filter((entry) =>

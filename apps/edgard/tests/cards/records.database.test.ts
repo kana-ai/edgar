@@ -1,6 +1,14 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { ProjectFile } from '@edgar/configuration';
-import { err, ok, runId as runIdSchema, upstreamId, type OwedWrite, type RunId } from '@edgar/core';
+import {
+  cardIdOf,
+  err,
+  ok,
+  runId as runIdSchema,
+  upstreamId,
+  type OwedWrite,
+  type RunId,
+} from '@edgar/core';
 import { jsonb, transaction, type JsonValue } from '@edgar/database';
 import type { LocalContext } from '@edgar/engine';
 import { freshDatabase } from '@edgar/database/harness';
@@ -351,6 +359,12 @@ describe('the owe port', () => {
     expect(owed).toMatchObject([
       { extension: 'linear', target: 'WEB-1', slot: 'reaction:seen', desired: 'eyes' },
     ]);
+  });
+
+  test('owes the write to the card Edgar filed for the run on its tracker, when it filed one', async () => {
+    const card = cardIdOf('owing:aikido:finding-1');
+    const owed = await owedFor({ mode: 'feeder_team', feed: 'cards', tracker: 'linear', card });
+    expect(owed).toMatchObject([{ extension: 'linear', target: card, slot: 'reaction:seen' }]);
   });
 
   test('owes nothing for a run that writes back nowhere', async () => {

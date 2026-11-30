@@ -1,4 +1,4 @@
-import type { NavGroup, Theme } from '#ui/navigation/index';
+import type { DotTone, NavGroup, Theme } from '#ui/navigation/index';
 import {
   Analytics01Icon,
   BubbleChatIcon,
@@ -37,7 +37,14 @@ export type ScreenNav = {
   readonly collapsed?: boolean | undefined;
   /** The second line under the account's name in the account menu, such as the workspace role. */
   readonly accountDetail?: string | undefined;
+  /** Runs running across the projects the person can see; 0 or left out hides the Runs count. */
+  readonly running?: number | undefined;
+  /** The projects the person can see, each opening its runs, with its running count. */
+  readonly projects?: readonly SidebarProject[] | undefined;
 };
+
+/** One project in the sidebar: its name and how many of its runs are running. */
+export type SidebarProject = { readonly name: string; readonly running: number };
 
 export const HREF = {
   home: '/',
@@ -55,9 +62,20 @@ export type NavCounts = {
   readonly waiting: number;
   /** Extensions that need attention; 0 hides the Integrations count. */
   readonly attention?: number | undefined;
+  /** Runs running; 0 hides the Runs count. */
+  readonly running?: number | undefined;
 };
 
-export const navGroups = ({ waiting, attention = 0 }: NavCounts): readonly NavGroup[] => [
+/**
+ * The app's pages in the sidebar's order, with their counts: what waits on you on Home, what runs on Runs, what needs attention on Integrations.
+ * @param counts The counts; a 0 hides its count.
+ * @returns The one group of pages, its heading heard by screen readers only.
+ */
+export const navGroups = ({
+  waiting,
+  attention = 0,
+  running = 0,
+}: NavCounts): readonly NavGroup[] => [
   {
     label: 'Main',
     hideLabel: true,
@@ -67,17 +85,21 @@ export const navGroups = ({ waiting, attention = 0 }: NavCounts): readonly NavGr
         label: 'Home',
         href: HREF.home,
         icon: Home01Icon,
-        count: waiting > 0 ? { value: waiting, meaning: 'waiting on you' } : undefined,
+        count:
+          waiting > 0
+            ? { value: waiting, meaning: 'waiting on you', shown: `${waiting} wait on you` }
+            : undefined,
       },
-      { id: 'runs', label: 'Runs', href: HREF.runs, icon: PlayListIcon },
-      { id: 'releases', label: 'Releases', href: HREF.releases, icon: Rocket01Icon },
+      {
+        id: 'runs',
+        label: 'Runs',
+        href: HREF.runs,
+        icon: PlayListIcon,
+        count: running > 0 ? { value: running, meaning: 'running' } : undefined,
+      },
       { id: 'chat', label: 'Chat', href: HREF.chat, icon: BubbleChatIcon },
-    ],
-  },
-  {
-    label: 'Workspace',
-    items: [
       { id: 'agents', label: 'Agents', href: HREF.agents, icon: UserMultiple02Icon },
+      { id: 'usage', label: 'Usage', href: HREF.usage, icon: Analytics01Icon },
       {
         id: 'integrations',
         label: 'Integrations',
@@ -85,8 +107,32 @@ export const navGroups = ({ waiting, attention = 0 }: NavCounts): readonly NavGr
         icon: PlugSocketIcon,
         count: attention > 0 ? { value: attention, meaning: 'need attention' } : undefined,
       },
-      { id: 'usage', label: 'Usage', href: HREF.usage, icon: Analytics01Icon },
+      { id: 'releases', label: 'Releases', href: HREF.releases, icon: Rocket01Icon },
       { id: 'settings', label: 'Settings', href: HREF.settings, icon: Settings01Icon },
     ],
   },
 ];
+
+/** The dots of the projects, in turn. */
+const DOTS: readonly [DotTone, ...DotTone[]] = ['run', 'ok', 'wait'];
+
+/**
+ * The Projects group: each project opens the runs of that project, with a dot of its own and its running count.
+ * @param projects The projects the person can see.
+ * @returns The group, or none when there is no project.
+ */
+export const projectGroups = (projects: readonly SidebarProject[]): readonly NavGroup[] =>
+  projects.length === 0
+    ? []
+    : [
+        {
+          label: 'Projects',
+          items: projects.map((project, index) => ({
+            id: `project:${project.name}`,
+            label: project.name,
+            href: `${HREF.runs}?${new URLSearchParams({ project: project.name }).toString()}`,
+            dot: DOTS[index % DOTS.length] ?? DOTS[0],
+            count: project.running > 0 ? { value: project.running, meaning: 'running' } : undefined,
+          })),
+        },
+      ];

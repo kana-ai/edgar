@@ -1,13 +1,10 @@
-import { LoadMore, ROW_BUTTON } from '#ui/data-display/index';
+import { ROW_BUTTON } from '#ui/data-display/index';
+import { usePaged } from '#ui/navigation/index';
 import type { MemoryEntry, MemoryResults } from '#ui/screens/agents/types';
 import { cn } from '#ui/styling/index';
 
-/** Load more under the results, while the search has a next page. */
-export type MemoryMore = { readonly busy: boolean; readonly onLoad: () => void };
-
 export type MemoryListProps = {
   results: MemoryResults;
-  more?: MemoryMore | undefined;
   selectedId?: string | undefined;
   onSelect: (id: string) => void;
 };
@@ -51,16 +48,16 @@ const Row = ({
 );
 
 /**
- * What a memory search found, best first, with why it matched on words only and Load more.
- * @param props The results, the next page and the selected entry.
+ * What a memory search found, best first, with why it matched on words only, a page at a time.
+ * @param props The results and the selected entry.
  * @returns The list.
  */
-export const MemoryList = ({ results, more, selectedId, onSelect }: MemoryListProps) => {
-  const { entries } = results;
+export const MemoryList = ({ results, selectedId, onSelect }: MemoryListProps) => {
+  const [entries, pager] = usePaged(results.entries, 'entries', 'ps-3 pe-0', 'Pages of memory');
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-4">
       <p className="m-0 px-3 pt-2 pb-1 text-meta text-muted">
-        {`${entries.length}${more === undefined ? '' : '+'} found for “${results.query}”, best first`}
+        {`${results.entries.length} found for “${results.query}”, best first`}
       </p>
       {results.degraded === null ? null : (
         <p className="m-0 px-3 pb-1 text-meta text-muted">
@@ -78,7 +75,7 @@ export const MemoryList = ({ results, more, selectedId, onSelect }: MemoryListPr
           />
         ))}
       </ul>
-      {more === undefined ? null : <LoadMore busy={more.busy} onLoad={more.onLoad} />}
+      {pager}
     </div>
   );
 };

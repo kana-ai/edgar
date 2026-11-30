@@ -280,6 +280,8 @@ batch = { max = 8, wait_minutes = 15 }
 
 On a mount a feeder reads, EDGAR writes only comments and its "seen" reaction, on the item a run came from: a run's question goes there whatever `tracker` says, with its answers in words, and a team member's reply answers it: its first line names an answer and the lines after it are an instruction. It never writes the team's labels to a mount it feeds from, and writes status there only when the feeder sets `statuses`. When `tracker` names the same mount as a feeder that sets no `statuses`, `edgard` logs `team trackers take comments only`, posts the run's comments there and refuses its status and label writes. To write labels back, name a different mount id.
 
+A finding a scanner or a log source wrote, such as an Aikido issue, a Dependabot alert or a log incident, is not a card on your tracker. When its feeder's `tracker` names another mount, EDGAR files a card there for each run such a finding starts, once, as earlier versions did, and the run's comments and labels go to that card. The card carries the finding's title and a link to it, never its body, and it carries a hidden marker, so the tracker's own feeder never starts a second run from it. The tracker must be able to file cards, as the `linear` tracker can. Limits: a batch's findings share the one card of the run that leads it, and the card is not moved through `statuses`.
+
 With `statuses`, a team run moves its card through the team's columns as it works, the way a person would:
 
 ```toml

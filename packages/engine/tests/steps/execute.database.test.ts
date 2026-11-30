@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { callKey, err, ok, type CallFailure, type StepId } from '@edgar/core';
-import { transaction, type DatabaseTransaction } from '@edgar/database';
+import { jsonb, transaction, type DatabaseTransaction } from '@edgar/database';
 import { race } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { z } from 'zod';
@@ -13,9 +13,10 @@ import {
   Jump,
   type Step,
 } from '../../src/steps/define';
+import { enqueueNotice } from '../../src/delivery/notify';
 import { reap } from '../../src/scheduler/reaper';
 import { executeStep, insertStep } from '../../src/steps/execute';
-import type { Execution, StepRow } from '../../src/steps/settle';
+import { cancelHeld, type Execution, type StepRow } from '../../src/steps/settle';
 import { newLeaseToken, type Fence } from '../../src/store/leases';
 import { sendSignal } from '../../src/store/signals';
 import {
@@ -343,6 +344,34 @@ describe('executeStep', () => {
     expect((await journal(fence)).at(-1)).toBe('run_cancelled');
   });
 
+  test("tells the run's thread once that it was cancelled, by a step's cancel or a member's", async () => {
+    const declined = await runningRun(database());
+    const stopped = await runningRun(database());
+    await seedCardThread(database(), declined.runId);
+    await seedCardThread(database(), stopped.runId);
+    const reason = {
+      code: 'error_flow_declined',
+      kind: 'rejected',
+      message: 'No.',
+      fix: 'None.',
+    } as const;
+    const decline = defineLocalStep({
+      name: 'decline',
+      stage: 0,
+      kind: 'local',
+      input: z.string(),
+      output: z.string(),
+      run: async () => ok(new Cancel(reason)),
+    });
+    await executeStep(execution(declined), decline, await stepOf(declined, decline));
+    await transaction(database(), (open) => cancelHeld(open, execution(stopped)));
+    for (const fence of [declined, stopped])
+      expect(await toldOf(database(), fence.runId)).toEqual({
+        comments: [],
+        notices: [endedNotice(fence.runId, 'cancelled')],
+      });
+  });
+
   test('releases the lease and sets wake_at when a wait starts', async () => {
     const fence = await runningRun(database());
     const approve = defineWaitStep({
@@ -369,6 +398,76 @@ describe('executeStep', () => {
     expect(run).toMatchObject({ status: 'waiting', waiting_on: 'person' });
     expect(run.wake_at?.getTime()).toBeGreaterThan(Date.now());
     expect(lease).toBeUndefined();
+  });
+
+  test("queues one ask that follows the question's notice and carries the wait step's id, and none for a wait nobody asked about", async () => {
+    const [asked, silent] = [await runningRun(database()), await runningRun(database())];
+    const card = {
+      id: 'ENG-412',
+      url: 'https://linear.example.com/ENG-412',
+      title: 'Fix the login',
+    };
+    await database()
+      .insertInto('questions')
+      .values({
+        run_id: asked.runId,
+        wait_step: 'approve',
+        prompt: 'Keep the old sessions?',
+        options: jsonb([
+          { optionId: 'work', label: 'Keep working' },
+          { optionId: 'stop', label: 'Stop' },
+        ]),
+        recommendation: 'work',
+      })
+      .execute();
+    await transaction(database(), async (open) => {
+      await enqueueNotice(open, {
+        runId: asked.runId,
+        dedupeKey: `${asked.runId}:question:approve`,
+        notice: { kind: 'question', card: { ...card, source: undefined }, question: 'Keep?' },
+      });
+      return ok(undefined);
+    });
+    const approve = defineWaitStep({
+      name: 'approve',
+      stage: 0,
+      kind: 'wait',
+      on: 'person',
+      timeoutSeconds: null,
+      input: z.string(),
+      output: z.unknown(),
+    });
+    const row = await stepOf(asked, approve);
+    expect(await executeStep(execution(asked), approve, row)).toEqual(
+      ok({ step: 'waiting', run: 'waiting' }),
+    );
+    await executeStep(execution(silent), approve, await stepOf(silent, approve));
+    const asks = await database()
+      .selectFrom('outbox')
+      .select(['run_id', 'payload'])
+      .where(sql<boolean>`payload->>'kind' = 'ask'`)
+      .execute();
+    expect(asks).toEqual([
+      {
+        run_id: asked.runId,
+        payload: {
+          kind: 'ask',
+          follows: `${asked.runId}:question:approve`,
+          card,
+          question: 'Keep the old sessions?',
+          ask: {
+            kind: 'question',
+            questionId: row.id,
+            options: [
+              { id: 'work', label: 'Keep working' },
+              { id: 'stop', label: 'Stop' },
+            ],
+            recommended: 'work',
+          },
+          people: [],
+        },
+      },
+    ]);
   });
 
   test("lets a wait that outlives the deadline run to its own limit and moves the run's deadline there, while any other wait stays capped", async () => {

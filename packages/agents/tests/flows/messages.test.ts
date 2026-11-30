@@ -3,6 +3,7 @@ import { answerWhere, upstreamId, type NoticePull } from '@edgar/core';
 import {
   blockedQuestion,
   declinedText,
+  openedText,
   questionNotice,
   reviseQuestion,
 } from '../../src/flows/messages';
@@ -72,5 +73,24 @@ describe('model text in a message', () => {
       `Should the redirect keep the query string? ${answerWhere}`,
     );
     expect(reviseQuestion('Keep the query string?')).toBe(`Keep the query string? ${answerWhere}`);
+  });
+});
+
+describe('openedText', () => {
+  test('names whose request the card is, by name, when a person asked for it', () => {
+    expect(
+      openedText('[acme/web#7](https://example.com/7)', 'passed', 'none', 'Ada Lovelace'),
+    ).toBe(
+      'I opened a pull request for this on behalf of Ada Lovelace: [acme/web#7](https://example.com/7). My checks passed; this repository has no CI. It needs a review and a merge.',
+    );
+  });
+
+  test('names a person known only by address by the part before the @, and nobody for a blank name', () => {
+    expect(openedText('link', 'passed', 'none', 'ada@example.com')).toStartWith(
+      'I opened a pull request for this on behalf of ada: link.',
+    );
+    expect(openedText('link', 'passed', 'none', ' ')).toStartWith(
+      'I opened a pull request for this: link.',
+    );
   });
 });

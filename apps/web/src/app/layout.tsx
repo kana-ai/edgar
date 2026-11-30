@@ -50,6 +50,8 @@ export default async function Layout({ children }: { readonly children: ReactNod
           accountName={account.name}
           accountDetail={account.detail}
           signOut={account.signOut}
+          running={account.running}
+          projects={account.projects}
           collapsed={collapsedOf(jar.get(sidebarCookie)?.value)}
           theme={theme}
           searchRuns={searchRuns}

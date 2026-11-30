@@ -8,6 +8,7 @@ import {
   releasesHref,
   runsAddressOf,
   runsHref,
+  seeAllHref,
   usageHref,
   usagePagingOf,
   withFilter,
@@ -116,6 +117,20 @@ describe('homeAddressOf and homeHref', () => {
     expect(homeAddressOf({ project: 'Not a slug!' })).toEqual({
       project: undefined,
       run: undefined,
+    });
+  });
+});
+
+describe('seeAllHref', () => {
+  test('opens Runs on the same group, project and starter as Home', () => {
+    expect(seeAllHref('waiting', undefined, 'everyone')).toBe('/runs?tab=waiting');
+    expect(seeAllHref('queued', 'payments', 'mine')).toBe(
+      '/runs?project=payments&startedBy=me&stage=queued',
+    );
+    expect(readBack(seeAllHref('finished', undefined, 'mine'))).toMatchObject({
+      tab: 'all',
+      stage: 'finished',
+      startedBy: 'me',
     });
   });
 });

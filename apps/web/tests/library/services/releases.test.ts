@@ -12,24 +12,28 @@ const projects = accepted({ ...runPage([]), projects: ['payments', 'web'] });
  */
 function answer(path: string) {
   if (path.startsWith('/v1/runs')) return projects;
-  return accepted(releasePage([{}], '7'));
+  return accepted(releasePage([{}], path.includes('cursor=') ? null : '7'));
 }
 
 describe('loadReleases', () => {
-  test('reads the first page of the project in the address and offers every project', async () => {
+  test('reads every page of the project in the address and offers every project', async () => {
     const { client, asked } = routedClient(answer);
     const load = await loadReleases(client, { project: 'web' }, now, 'UTC');
-    const releases = asked.find((path) => path.startsWith('/v1/releases')) ?? '';
-    expect(Object.fromEntries(new URL(releases, 'http://edgard.test').searchParams)).toEqual({
-      project: 'web',
-      limit: '10',
-    });
+    const releases = asked.filter((path) => path.startsWith('/v1/releases'));
+    expect(
+      releases.map((path) => Object.fromEntries(new URL(path, 'http://edgard.test').searchParams)),
+    ).toEqual([
+      { project: 'web', limit: '50' },
+      { project: 'web', cursor: '7', limit: '50' },
+    ]);
     expect(load.project).toBe('web');
     expect(load.projects).toEqual(['payments', 'web']);
-    expect(load.page).toEqual({ nextCursor: '7', count: 1 });
     expect(load.releases).toMatchObject({
       state: 'loaded',
-      result: { ok: true, value: { releases: [{ environment: 'production' }] } },
+      result: {
+        ok: true,
+        value: { releases: [{ environment: 'production' }, { environment: 'production' }] },
+      },
     });
   });
 
@@ -58,7 +62,6 @@ describe('loadReleases', () => {
     expect(load).toMatchObject({
       project: undefined,
       projects: [],
-      page: { nextCursor: null, count: 0 },
       releases: { state: 'loaded', result: { ok: true, value: { releases: [] } } },
     });
   });
@@ -67,6 +70,5 @@ describe('loadReleases', () => {
     const { client } = routedClient((path) => (path.startsWith('/v1/runs') ? projects : refused));
     const load = await loadReleases(client, { project: 'web' }, now, 'UTC');
     expect(load.releases).toEqual({ state: 'loaded', result: { ok: false, error: 'unavailable' } });
-    expect(load.page).toEqual({ nextCursor: null, count: 0 });
   });
 });
