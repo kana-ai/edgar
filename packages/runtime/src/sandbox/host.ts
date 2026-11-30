@@ -6,11 +6,12 @@ interface Requirement {
   readonly controller: string | null;
 }
 
-/** What the host offers, read once at start: the systemd version, the cgroup v2 controllers, whether the agent uid exists. */
+/** What the host offers, read once at start: the systemd version, the cgroup v2 controllers, whether the agent uid exists, and the EDGAR service edgard runs in, which every session unit stops with. */
 export interface HostFacts {
   readonly systemd: number | null;
   readonly controllers: ReadonlySet<string>;
   readonly agentUser: boolean;
+  readonly workerUnit: string | null;
 }
 
 /** The oldest systemd version that enforces each property, and the cgroup controller it needs, if any. */
@@ -26,6 +27,7 @@ const requirements = {
   ProcSubset: { since: 247, controller: null },
   IPAddressAllow: { since: 235, controller: 'cgroup2' },
   IPAddressDeny: { since: 235, controller: 'cgroup2' },
+  StopPropagatedFrom: { since: 249, controller: null },
   MemoryMax: { since: 231, controller: 'memory' },
   TasksMax: { since: 228, controller: 'pids' },
   RuntimeMaxSec: { since: 229, controller: null },
@@ -52,6 +54,16 @@ export function cgroupControllers(text: string | null): ReadonlySet<string> {
 }
 
 /**
+ * Reads the systemd service a process runs in from its cgroup v2 line, the same unit the launcher, run through sudo from that process, reads from its own; only a plain EDGAR service counts.
+ * @param text The content of /proc/self/cgroup, or null when it cannot be read.
+ * @returns The unit, such as `edgar-work.service`, or null when the process does not run in one.
+ */
+export function workerUnitOf(text: string | null): string | null {
+  const unit = /^0::\/(?:[^\n]*\/)?([^/\n]+)$/m.exec(text ?? '')?.[1];
+  return unit !== undefined && /^edgar[a-z0-9-]*@?[a-z0-9]*\.service$/.test(unit) ? unit : null;
+}
+
+/**
  * Lists the unit properties this host enforces; the session unit builder refuses a policy needing any other.
  * @param facts What the host offers.
  * @returns The enforceable properties.
@@ -63,7 +75,12 @@ export function enforceable(facts: HostFacts): ReadonlySet<UnitProperty> {
       const requirement: Requirement = requirements[name];
       const controller =
         requirement.controller === null || facts.controllers.has(requirement.controller);
-      return version >= requirement.since && controller && (name !== 'User' || facts.agentUser);
+      return (
+        version >= requirement.since &&
+        controller &&
+        (name !== 'User' || facts.agentUser) &&
+        (name !== 'StopPropagatedFrom' || facts.workerUnit !== null)
+      );
     }),
   );
 }
@@ -93,15 +110,19 @@ async function probe(
 }
 
 /**
- * Reads the host facts: `systemctl --version`, the cgroup v2 controllers and whether the agent uid exists.
+ * Reads the host facts: `systemctl --version`, the cgroup v2 controllers, whether the agent uid exists and the service edgard runs in.
  * @returns The facts; anything unreadable counts as missing, so the policy is refused, never weakened.
  */
 export async function readHostFacts(): Promise<HostFacts> {
-  const [systemctl, user, controllers] = await Promise.all([
+  const [systemctl, user, controllers, cgroup] = await Promise.all([
     probe(['systemctl', '--version']),
     probe(['id', '-u', agentUser]),
     fromPromise(
       () => Bun.file('/sys/fs/cgroup/cgroup.controllers').text(),
+      () => null,
+    ),
+    fromPromise(
+      () => Bun.file('/proc/self/cgroup').text(),
       () => null,
     ),
   ]);
@@ -109,5 +130,6 @@ export async function readHostFacts(): Promise<HostFacts> {
     systemd: systemctl.ok ? systemdVersion(systemctl.output) : null,
     controllers: cgroupControllers(controllers.ok ? controllers.value : null),
     agentUser: user.ok,
+    workerUnit: workerUnitOf(cgroup.ok ? cgroup.value : null),
   };
 }
