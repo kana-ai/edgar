@@ -27,6 +27,9 @@ export interface ClaimRequest {
 /** The lock that serializes capped claims across workers, so two passes never both see a free place under the cap. */
 const capLock = 4_100_001;
 
+/** The lock between claim passes and a claim hold: every pass takes it shared, a hold takes it alone. */
+export const holdLock = 4_100_002;
+
 /** A run this worker now holds, with the fence its writes carry. */
 export interface ClaimedRun {
   readonly projectId: ProjectId;
@@ -55,7 +58,7 @@ function underCap(run: string, cap: StageCap | undefined): RawBuilder<boolean> {
 }
 
 /**
- * The claim statement: the first ready run of each project, resumed runs first, then by priority, then oldest ready; the projects' runs go by priority, and in rotation at equal priority; picked without locks, then locked with SKIP LOCKED so a claim locks only the runs it returns; a run a cancel was asked for is never claimed, and while an Admin's pause is open, or the spend of the UTC day or month reached its cap, neither is a run that never started (epoch 0), so new work waits and work under way carries on. Under a stage cap, a run before the capped stage is passed over once the held runs before it and the ones this pass takes reach the limit, counted in that order.
+ * The claim statement: the first ready run of each project, resumed runs first, then by priority, then oldest ready; the projects' runs go by priority, and in rotation at equal priority; picked without locks, then locked with SKIP LOCKED so a claim locks only the runs it returns; a run a cancel was asked for is never claimed, no run at all is claimed while an Admin's claim hold is open, and while an Admin's pause is open, or the spend of the UTC day or month reached its cap, neither is a run that never started (epoch 0), so new work waits and work under way carries on. Under a stage cap, a run before the capped stage is passed over once the held runs before it and the ones this pass takes reach the limit, counted in that order.
  * @param request The claim pass.
  * @returns The statement; each row carries its place in the claim order.
  */
@@ -73,6 +76,7 @@ export function claimStatement(request: ClaimRequest): RawBuilder<ClaimRow> {
       CROSS JOIN LATERAL (
         SELECT r.id, r.priority, ${underCap('r', request.cap)} AS capped FROM runs r
         WHERE r.project_id = p.id AND r.status = 'pending' AND r.ready_at <= now() AND r.cancel_requested_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM claim_holds h WHERE h.released_at IS NULL)
           AND (r.epoch > 0 OR (NOT EXISTS (SELECT 1 FROM pauses z WHERE z.resumed_at IS NULL) AND ${underSpendCaps(request.spend)}))
           AND (r.workflow, r.workflow_fingerprint) IN (SELECT * FROM unnest(${names}::text[], ${fingerprints}::text[]))
           AND NOT (${underCap('r', request.cap)} AND (SELECT n FROM held) >= ${limit})
@@ -100,7 +104,7 @@ export function claimStatement(request: ClaimRequest): RawBuilder<ClaimRow> {
 }
 
 /**
- * Claims up to `free` ready runs, one per project per pass, by priority and in rotation at equal priority, resumed runs first within a project, and leases each; a pass under a stage cap waits for any other capped pass first.
+ * Claims up to `free` ready runs, one per project per pass, by priority and in rotation at equal priority, resumed runs first within a project, and leases each; a pass under a stage cap waits for any other capped pass first. Each pass first takes {@link holdLock} shared, so a claim hold waits for it and it waits for a hold being made; it takes the hold lock before the cap lock, always in that order, and a hold takes only the hold lock, so the two never deadlock.
  * @param transaction The claim's transaction.
  * @param request The claim pass.
  * @returns The claimed runs in claim order; the last one's project is where the next pass resumes.
@@ -110,6 +114,7 @@ export async function claimRuns(
   request: ClaimRequest,
 ): Promise<readonly ClaimedRun[]> {
   if (request.free < 1 || request.workflows.length === 0) return [];
+  await sql`SELECT pg_advisory_xact_lock_shared(${holdLock})`.execute(transaction);
   if (request.cap !== undefined)
     await sql`SELECT pg_advisory_xact_lock(${capLock})`.execute(transaction);
   const claimed = await claimStatement(request).execute(transaction);

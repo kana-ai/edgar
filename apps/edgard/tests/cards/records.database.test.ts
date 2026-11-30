@@ -11,7 +11,7 @@ import {
 } from '@edgar/core';
 import { jsonb, transaction, type JsonValue } from '@edgar/database';
 import type { LocalContext } from '@edgar/engine';
-import { freshDatabase } from '@edgar/database/harness';
+import { freshDatabase, race, type Racer } from '@edgar/database/harness';
 import {
   askOf,
   commentOf,
@@ -877,5 +877,57 @@ describe('the pace port', () => {
       ok: true,
       value: { lastHour: 2, lastDay: 3, deadline: deadline.deadline_at },
     });
+  });
+
+  test('of two runs that count at once with room for one more, the second counts the first one let through', async () => {
+    const seeded = projects.get('pace') ?? seedProject(fresh.database, 'pace');
+    projects.set('pace', seeded);
+    const project = await seeded;
+    const runs = await Promise.all([
+      seedRun(fresh.database, project),
+      seedRun(fresh.database, project),
+    ]);
+    await fresh.database
+      .updateTable('runs')
+      .set({ workflow: 'card.to-pr' })
+      .where('id', 'in', runs)
+      .execute();
+    const steps = await Promise.all(
+      runs.map((run) =>
+        seedStep(fresh.database, run, {
+          name: 'pace',
+          seq: 0,
+          stage: 6,
+          kind: 'local',
+          status: 'running',
+        }),
+      ),
+    );
+    const before = await transaction(fresh.database, async (open) =>
+      ok(await paceOf()({ runId: runIdSchema.parse(runs[0]), step: 'pace', transaction: open })),
+    );
+    if (!before.ok) throw new Error(before.error.code);
+    const limit = before.value.lastHour + 1;
+    const racer =
+      (index: number): Racer<number, never> =>
+      async (open, meet) => {
+        await meet();
+        const run = runIdSchema.parse(runs[index]);
+        const pace = await paceOf()({ runId: run, step: 'pace', transaction: open });
+        if (pace.lastHour < limit)
+          await open
+            .updateTable('steps')
+            .set({ status: 'succeeded', jump_to: 'draft', finished_at: new Date() })
+            .where('id', '=', steps[index] ?? '')
+            .execute();
+        return ok(pace.lastHour);
+      };
+    const counted = await race(fresh.database, racer(0), racer(1));
+    await fresh.database.deleteFrom('steps').where('id', 'in', steps).execute();
+    expect(
+      counted
+        .map((result) => (result.ok ? result.value : -1))
+        .toSorted((left, right) => left - right),
+    ).toEqual([limit - 1, limit]);
   });
 });

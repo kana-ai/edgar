@@ -298,13 +298,17 @@ export function projectOf(context: RecordsContext): CardPorts['project'] {
   };
 }
 
+/** The advisory lock key every pull request count takes, so two counts never pass at once. */
+const paceLock = 'edgar.cards.pace';
+
 /**
- * Builds the port that counts the pull requests card runs opened across the workspace in the last hour and day, from their succeeded draft steps, and reads the run's deadline, in the step's own transaction.
+ * Builds the port that counts the pull requests card runs opened across the workspace in the last hour and day, and reads the run's deadline, in the step's own transaction. It counts each succeeded draft step, and each count that let a run through to a draft that has not finished yet, so it counts the pull request that draft is about to open. It holds a transaction lock until the step's outcome commits, so a second count waits for the first and sees the run it let through.
  * shortcut: the count scans the day's succeeded steps by name; add an index on steps (name, finished_at) if the table grows past what one scan before each draft allows.
  * @returns The port.
  */
 export function paceOf(): CardPorts['pace'] {
   return async (context) => {
+    await sql`SELECT pg_advisory_xact_lock(hashtext(${paceLock}))`.execute(context.transaction);
     const counts = await context.transaction
       .selectFrom('steps')
       .innerJoin('runs', 'runs.id', 'steps.run_id')
@@ -315,9 +319,29 @@ export function paceOf(): CardPorts['pace'] {
         sql<number>`count(*)::int`.as('day'),
       ])
       .where('runs.workflow', '=', cardWorkflow)
-      .where('steps.name', '=', 'draft')
       .where('steps.status', '=', 'succeeded')
       .where('steps.finished_at', '>', sql<Date>`now() - interval '1 day'`)
+      .where((where) =>
+        where.or([
+          where('steps.name', '=', 'draft'),
+          where.and([
+            where('steps.name', '=', 'pace'),
+            where('steps.jump_to', '=', 'draft'),
+            where('runs.status', 'not in', ['succeeded', 'failed', 'cancelled']),
+            where.not(
+              where.exists(
+                where
+                  .selectFrom('steps as draft')
+                  .select('draft.id')
+                  .whereRef('draft.run_id', '=', 'steps.run_id')
+                  .whereRef('draft.seq', '>', 'steps.seq')
+                  .where('draft.name', '=', 'draft')
+                  .where('draft.status', 'in', ['succeeded', 'failed', 'cancelled']),
+              ),
+            ),
+          ]),
+        ]),
+      )
       .executeTakeFirst();
     const run = await context.transaction
       .selectFrom('runs')

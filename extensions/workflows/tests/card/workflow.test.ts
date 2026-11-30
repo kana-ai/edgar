@@ -2314,7 +2314,9 @@ describe('CI', () => {
     state.checks = [[failedBuild], [failedBuild], [{ ...failedBuild, verdict: 'passed' }]];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    const reran = state.commits.filter((commit) => commit.message === 'Run the checks again');
+    const reran = state.commits.filter((commit) =>
+      commit.message.startsWith('Run the checks again'),
+    );
     expect(reran).toMatchObject([{ branch: `edgar/${run}`, expectedHead: made, files: [] }]);
     expect(state.log).not.toContain('agent:ci-fix');
     expect(state.stored.get('ready')).toMatchObject({
@@ -2338,7 +2340,9 @@ describe('CI', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    const reran = state.commits.filter((commit) => commit.message === 'Run the checks again');
+    const reran = state.commits.filter((commit) =>
+      commit.message.startsWith('Run the checks again'),
+    );
     expect(reran).toHaveLength(state.limits.maxRepairs);
     expect(state.log.indexOf('forge:log:1')).toBeLessThan(state.log.indexOf('agent:ci-fix'));
     expect(state.stored.get('ready')).toMatchObject({ repairs: 1 });
@@ -2366,10 +2370,52 @@ describe('CI', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    const reran = state.commits.filter((commit) => commit.message === 'Run the checks again');
+    const reran = state.commits.filter((commit) =>
+      commit.message.startsWith('Run the checks again'),
+    );
     expect(reran).toHaveLength(1);
     expect(state.log).toContain('agent:ci-fix');
     expect(state.stored.get('ready')).toMatchObject({ repairs: 1 });
+  });
+
+  test('a CI cycle sent again after its empty commit landed finds that commit by its call key and makes no second one', async () => {
+    const state = world();
+    state.rerun = err({
+      ...unreadable,
+      code: 'error_github_rerun_not_permitted',
+      kind: 'denied',
+      operation: 'checks.rerequest',
+    });
+    state.checks = [[failedBuild], [failedBuild], [{ ...failedBuild, verdict: 'passed' }]];
+    const faked = ports(state);
+    const github = faked.forges.get('github');
+    if (github === undefined) throw new Error('the world has no github forge');
+    const commitOf = async () => {
+      const last = state.commits.at(-1);
+      return ok({
+        parents: last === undefined ? [] : [last.expectedHead],
+        message: last?.message ?? '',
+      });
+    };
+    const built = cardToPr({ ...faked, forges: new Map([['github', { ...github, commitOf }]]) });
+    if (!built.ok) throw new Error(built.error.code);
+    const workflow = built.value;
+    await drive(workflow, state, team);
+    const step = workflow.steps.find((entry) => entry.name === 'ci-1');
+    const drafted = state.stored.get('ci-1');
+    if (step?.kind !== 'remote' || typeof drafted !== 'object' || drafted === null)
+      throw new Error('the run never reached ci-1');
+    const input = step.input.parse(drafted);
+    state.checks = [[failedBuild]];
+    state.commits.length = 0;
+    state.emptyCommit = ok({ sha: 'e'.repeat(40) });
+    const key = callKey.parse('c'.repeat(64));
+    const signal = new AbortController().signal;
+    const first = await step.call({ runId: run, step: 'ci-1' }, input, key, signal);
+    const again = await step.call({ runId: run, step: 'ci-1' }, input, key, signal);
+    expect(state.commits).toHaveLength(1);
+    expect(first).toMatchObject({ ok: true, value: { head: 'e'.repeat(40) } });
+    expect(again).toEqual(first);
   });
 
   test('a failing check that passes on a rerun only reruns and never goes to the fixer', async () => {
