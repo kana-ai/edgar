@@ -17,6 +17,25 @@ export const Envelope = z.looseObject({
 /** A Socket Mode envelope, as read. */
 export type Envelope = z.output<typeof Envelope>;
 
+const Identified = z.looseObject({ event_id: z.string().min(1).max(200) });
+
+/**
+ * Builds a check that tells a new envelope from one Slack sent again, such as after a reconnect: an event by its event id, anything else by its envelope id, remembering the last 1000.
+ * @returns The check: false for an envelope already seen; one with neither id is always new.
+ */
+export function firstSight(): (envelope: Envelope) => boolean {
+  const seen = new Set<string>();
+  return (envelope) => {
+    const event = Identified.safeParse(envelope.payload);
+    const key = event.success ? event.data.event_id : envelope.envelope_id;
+    if (key === undefined) return true;
+    if (seen.has(key)) return false;
+    if (seen.size >= 1000) seen.delete(seen.values().next().value ?? '');
+    seen.add(key);
+    return true;
+  };
+}
+
 const MessageEvent = z.looseObject({
   type: z.enum(['message', 'app_mention']),
   channel: id,
