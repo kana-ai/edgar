@@ -59,20 +59,28 @@ export const PageTitle = ({
 export const Section = ({
   title,
   description,
+  action,
   children,
   after,
 }: {
   title: string;
   description?: string | undefined;
+  /** A button beside the title, such as Add. */
+  action?: ReactNode | undefined;
   children: ReactNode;
   /** A note under the card. */
   after?: ReactNode | undefined;
 }) => (
   <section className="mt-7">
-    <h3 className="m-0 text-body font-medium text-ink">{title}</h3>
-    {description === undefined ? null : (
-      <p className="m-0 mt-0.5 text-body text-muted">{description}</p>
-    )}
+    <div className="flex items-end justify-between gap-4">
+      <div className="min-w-0">
+        <h3 className="m-0 text-body font-medium text-ink">{title}</h3>
+        {description === undefined ? null : (
+          <p className="m-0 mt-0.5 text-body text-muted">{description}</p>
+        )}
+      </div>
+      {action}
+    </div>
     <div className="mt-2">{children}</div>
     {after}
   </section>
