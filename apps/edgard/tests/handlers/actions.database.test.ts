@@ -40,7 +40,7 @@ const viewer = await contextOf('viewer@example.com', {
 const finished = { started_at: new Date(), finished_at: new Date() };
 const failedRun = {
   status: 'failed',
-  failure: jsonb({ code: 'error_test' }),
+  failure: { code: 'error_test' },
   ...finished,
 } as const;
 await database
