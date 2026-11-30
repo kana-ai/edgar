@@ -58,7 +58,7 @@ import {
   type MemberKeys,
   type ModelProxy,
 } from '../sessions/proxy';
-import type { Logger } from './logger';
+import { warningsOf, type Logger } from './logger';
 
 /** What one session unit may use on the host. */
 const unitLimits: UnitLimits = {
@@ -419,7 +419,7 @@ export async function startSessions(
   const tunnel = startTunnel(registryTunnel, settings.registryTunnelPort);
   const registryProxyUrl = `http://127.0.0.1:${tunnel.port}`;
   const folders = { slots: settings.slotsRoot, mirrors: settings.mirrorsRoot };
-  const git = gitPortFor(gitOptions(environment, send));
+  const git = gitPortFor({ ...gitOptions(environment, send), warn: warningsOf(logger) });
   const port = createAgentPort({
     registry: catalogs.value.registry,
     projectSkills: catalogs.value.projectSkills,

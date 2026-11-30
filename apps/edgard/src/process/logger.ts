@@ -38,3 +38,16 @@ export function createLogger(
     },
   };
 }
+
+/**
+ * Hands out a logger's warning line as a plain function, for a package that only warns.
+ * @param logger The logger.
+ * @returns A function that writes one warning line.
+ */
+export function warningsOf(
+  logger: Logger,
+): (message: string, fields: Readonly<Record<string, string>>) => void {
+  return (message, fields) => {
+    logger.log('warn', message, fields);
+  };
+}
