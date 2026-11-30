@@ -18,7 +18,8 @@ import { sql } from 'kysely';
 import { z } from 'zod';
 import { owe } from '../delivery/owe';
 import { cardClosedSignal, pullSignal, sendSignal } from '../store/signals';
-import { storeComments, type CommentFeed, type CommentOptions } from './comments';
+import { storeComments } from './comments';
+import type { CommentFeed, CommentOptions } from './intake';
 import { faultOf, troubled, type WatchFailure, type WatchFault } from './faults';
 import { feedSettings } from './sync';
 

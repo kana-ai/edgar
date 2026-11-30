@@ -16,7 +16,7 @@ import { errors } from '../error';
 import { createRun, type CreatedRun, type NewRun } from '../store/runs';
 import { againOf, repeatKey } from './family';
 import { batchingOf, joinBatch, type Batching } from './batches';
-import { clean } from './comments';
+import { clean } from './text';
 import { mirrorOf, type Mirror } from './mirror';
 import { seenOf, type Sighting } from './recurrence';
 import { intake, requesterEmails, type TrustRules } from './trust';

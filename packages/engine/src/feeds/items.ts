@@ -2,7 +2,7 @@ import { problem, type FeedItem, type Trust } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { errors } from '../error';
 import type { FailureFacts } from '../store/guard';
-import { clean, clipBytes } from './comments';
+import { clean, clipBytes } from './text';
 import { seenOf } from './recurrence';
 import type { ClaimedFeed, PolledFeed, StoredItem } from './types';
 

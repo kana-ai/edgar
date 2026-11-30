@@ -1,0 +1,125 @@
+import { fence, type FeedComment } from '@edgar/core';
+import type { Workflow } from '../steps/define';
+import type { NewRun } from '../store/runs';
+import type { CommentFeed, CommentOptions } from './intake';
+import type { Revision } from './revisions';
+import { clean, clipBytes } from './text';
+
+/**
+ * Fences a comment's text as untrusted, headed with its id and what it was posted on.
+ * @param comment The comment, its text cleaned and clipped.
+ * @returns The fenced text.
+ */
+function fenced(comment: FeedComment): string {
+  return fence(comment.body, `comment ${comment.commentId} on ${comment.on}`);
+}
+
+/**
+ * The comment as card.revise and card.answer read it (D117): its id, author, fenced text, where it was written and the thread it sits in, and the question or run it is about, when there is one.
+ * @param feed The comment's feed, whose mount the reply goes to.
+ * @param comment The comment, its text cleaned and clipped.
+ * @param trust Whether its author is on the team.
+ * @param about The waiting question's id and the run, when known.
+ * @returns The JSON a run's input or signal carries.
+ */
+export function threadInput(
+  feed: CommentFeed,
+  comment: FeedComment,
+  trust: 'team' | 'outside',
+  about: { readonly questionId?: string; readonly runId?: string } = {},
+) {
+  const id = clipBytes(clean(comment.author.id), 300) || 'unknown';
+  const email = comment.author.email === undefined ? undefined : clean(comment.author.email);
+  return {
+    trust,
+    commentId: comment.commentId,
+    author: email === undefined ? { id } : { id, email },
+    body: fenced(comment),
+    source: comment.source,
+    item: { mount: feed.mount ?? feed.extension, upstreamId: comment.on, url: comment.onUrl },
+    ...about,
+  };
+}
+
+/**
+ * The fields every run a comment starts shares.
+ * @param feed The comment's feed.
+ * @param options The release, budget and deadline.
+ * @returns The fields.
+ */
+function baseRun(feed: CommentFeed, options: CommentOptions) {
+  return {
+    projectId: feed.project_id,
+    release: options.release,
+    requestedBy: null,
+    budget: options.budget,
+    deadline: new Date(Date.now() + options.deadlineSeconds * 1000),
+    actor: { kind: 'feeder', id: feed.name },
+  } as const;
+}
+
+/**
+ * The revise run a page's comments on one run start: one run keyed on the newest comment's id, whose text lists every comment of the page in order, and whose item keeps the revised run's card key, so the run list names the card.
+ * @param workflow The revise workflow.
+ * @param revision The run revised, its project's feed and its comments.
+ * @param options The release, budget and deadline.
+ * @returns The new run, or undefined for a revision with no comment.
+ */
+export function reviseRun(
+  workflow: Workflow,
+  revision: Revision,
+  options: CommentOptions,
+): NewRun | undefined {
+  const { feed } = revision;
+  const ordered = [...revision.comments].sort(
+    (left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt),
+  );
+  const newest = ordered.at(-1);
+  if (newest === undefined) return undefined;
+  const thread = threadInput(feed, newest, 'team', { runId: revision.parent.id });
+  const { key } = revision.parent;
+  return {
+    ...baseRun(feed, options),
+    workflow,
+    triggerKey: `revise:${newest.commentId}`,
+    title: clipBytes(`Revise: ${revision.parent.title}`, 4096),
+    ticket: revision.parent.ticket,
+    settings: { mode: 'feeder_team', feed: feed.name, tracker: feed.settings.tracker },
+    input: {
+      ...thread,
+      item: key === null ? thread.item : { ...thread.item, key },
+      body: ordered.map(fenced).join('\n\n'),
+    },
+  };
+}
+
+/**
+ * The answer run a comment that mentions Edgar starts, once per comment id.
+ * @param feed The comment's feed.
+ * @param comment The comment.
+ * @param trust Whether its author is on the team; an outside author gets the read-only mode.
+ * @param workflow The answer workflow.
+ * @param options The release, budget and deadline.
+ * @returns The new run.
+ */
+export function answerRun(
+  feed: CommentFeed,
+  comment: FeedComment,
+  trust: 'team' | 'outside',
+  workflow: Workflow,
+  options: CommentOptions,
+): NewRun {
+  return {
+    ...baseRun(feed, options),
+    workflow,
+    triggerKey: `answer:${comment.commentId}`,
+    title: clipBytes(`Question on ${comment.on}`, 4096),
+    ticket: comment.on,
+    settings: {
+      mode: trust === 'team' ? 'feeder_team' : 'feeder_outside',
+      feed: feed.name,
+      tracker: feed.settings.tracker,
+    },
+    input: threadInput(feed, comment, trust),
+  };
+}
