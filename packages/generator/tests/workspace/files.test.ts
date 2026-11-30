@@ -307,7 +307,11 @@ const routedPreset = parsePresetFile(
     '[projects.approvals]\nadd = ["open_pr"]',
     '[projects.slot_environment]\nmount = "github"',
     '[[projects]]\nname = "web"\nrepositories = ["https://github.com/example/web"]',
-    'feeders = [{ mount = "linear", workflow = "card.to-pr" }]\n',
+    'feeders = [{ mount = "linear", workflow = "card.to-pr" }]',
+    '[projects.stack]\npool = 2\nhealth_timeout_seconds = 600',
+    '[projects.stack.environment]\nAPI_URL = "http://127.0.0.1:{port:3000}"\nNAME = "web-s{slot}"\nWEB_PORT = "{port:3000}"',
+    '[projects.stack.needs]\ndisk_gb = 40',
+    '[[projects.stack.screenshots]]\nname = "home"\nport_variable = "WEB_PORT"\n',
   ].join('\n'),
 );
 
@@ -358,6 +362,18 @@ describe('a preset with access, workers, limits, routing and checks', () => {
               routing: { aliases: [] },
               stages: {},
               approvals: { add: [] },
+              stack: {
+                pool: 2,
+                stride: 1000,
+                health_timeout_seconds: 600,
+                environment: {
+                  API_URL: 'http://127.0.0.1:{port:3000}',
+                  NAME: 'web-s{slot}',
+                  WEB_PORT: '{port:3000}',
+                },
+                needs: { disk_gb: 40, memory_gb: 0 },
+                screenshots: [{ name: 'home', port_variable: 'WEB_PORT', path: '/' }],
+              },
             },
           },
         ],
@@ -413,7 +429,7 @@ describe('the agents a fresh workspace holds', () => {
     folders.push(root);
     await writeWorkspace(root, files, { force: false });
     const workspace = await loadWorkspace(root);
-    const checks = await checkAgents(workspace.ok ? workspace.value : undefined);
+    const { checks } = await checkAgents(workspace.ok ? workspace.value : undefined);
     expect(checks.map((check) => [check.name, check.status])).toEqual([
       ['agents', 'pass'],
       ['skills', 'pass'],
