@@ -72,6 +72,21 @@ describe('summaryOf', () => {
     });
   });
 
+  test('a run Edgar declined reads Declined, and a stopped run Stopped', () => {
+    const declined = detail({
+      state: 'cancelled',
+      failure: 'Edgar declined the card at triage: it repeats OCT-11.',
+      failureCode: 'error_flow_declined',
+    });
+    const stopped = detail({ state: 'cancelled', failureCode: 'error_run_cancelled' });
+    expect(
+      [declined, stopped].map((run) => summaryOf(run, timeline('done'), now, 'UTC').status),
+    ).toMatchObject([
+      { state: 'declined', label: 'Declined' },
+      { state: 'cancelled', label: 'Stopped' },
+    ]);
+  });
+
   test('a run no member started says where it came from, never its trigger key', () => {
     const retried = summaryOf(detail({ who: 'retry:run-1:17' }), timeline(), now, 'UTC');
     expect(retried.startedBy).toBe('Retry');

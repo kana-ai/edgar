@@ -129,7 +129,24 @@ function tableOf(header: string, entry: Readonly<Record<string, TomlValue | unde
 }
 
 /**
- * Writes a project's `edgar.toml`, with its log investigations, releases, stage timeouts, added approvals and slot environment when the preset sets them.
+ * Writes a project's `[stack]` with its `[stack.environment]` templates, `[stack.needs]` and one `[[stack.screenshots]]` entry per screenshot, when the preset sets a stack.
+ * @param stack The project's dev stack, if any.
+ * @returns The lines, after a blank line.
+ */
+function stackLines(stack: PresetProject['stack']): string[] {
+  if (stack === undefined) return [];
+  const { environment, needs, screenshots, ...pool } = stack;
+  return [
+    '',
+    ...sectionOf('stack', pool),
+    ...(Object.keys(environment).length === 0 ? [] : sectionOf('stack.environment', environment)),
+    ...sectionOf('stack.needs', needs).slice(0, -1),
+    ...(screenshots ?? []).flatMap((shot) => tableOf('stack.screenshots', shot)),
+  ];
+}
+
+/**
+ * Writes a project's `edgar.toml`, with its log investigations, releases, stage timeouts, added approvals, slot environment and dev stack when the preset sets them.
  * @param project The project.
  * @returns The file's text.
  */
@@ -180,6 +197,7 @@ function projectToml(project: PresetProject): string {
     ...stages,
     ...approvals,
     ...slotEnvironment,
+    ...stackLines(project.stack),
     ...(aliases.length === 0 ? [] : ['', '[routing]', `aliases = ${valueOf(aliases)}`]),
     '',
   ].join('\n');

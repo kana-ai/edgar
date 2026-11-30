@@ -172,6 +172,39 @@ describe('emailNotifier', () => {
     expect(await notifier.find(delivery, signal)).toEqual({ ok: true, value: 'absent' });
   });
 
+  test.each([
+    ['a server fault', () => Promise.resolve(answer(500, null))],
+    ['no answer', () => Promise.reject(new Error('socket hang up'))],
+  ])(
+    'counts a mail that may have gone after %s as sent, so a retry finds it',
+    async (_case, fetch) => {
+      const memory = memoryState();
+      const notifier = emailNotifier(contextOf(fetch, memory.state));
+      const delivery = { operationId: 'op-maybe', notice: question };
+      expect(await notifier.post(delivery, signal)).toMatchObject({
+        ok: false,
+        error: { code: 'error_email_unavailable', progress: 'sent_without_answer' },
+      });
+      expect(await notifier.find(delivery, signal)).toEqual({
+        ok: true,
+        value: { thread: 'op-maybe' },
+      });
+    },
+  );
+
+  test('remembers nothing when SendGrid rate-limits the mail, so a retry sends it', async () => {
+    const memory = memoryState();
+    const notifier = emailNotifier(
+      contextOf(replay([await fixture('errors/ratelimited')]).fetch, memory.state),
+    );
+    const delivery = { operationId: 'op-limited', notice: question };
+    expect(await notifier.post(delivery, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_email_rate_limited' },
+    });
+    expect(await notifier.find(delivery, signal)).toEqual({ ok: true, value: 'absent' });
+  });
+
   test('reads again and writes once more when another writer got there first', async () => {
     const memory = memoryState();
     let raced = false;
