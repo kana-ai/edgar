@@ -55,9 +55,9 @@ The extension may reach `slack.com` and any single name under it, such as `wss-p
 
 ## What it does
 
-- A question has one button per answer, at most five, with the recommended answer marked. Any other answer goes in the thread.
+- A question a run waits on is posted, then repeated in its thread with one button per answer, at most five, with the recommended answer marked. Any other answer goes in the thread.
 - An approval has **Approve** and **Deny** buttons, tied to one version of what is approved.
-- It tags the people who can act on a question.
+- Tagging the people who can act on a question is not yet built: a run does not record who may answer.
 - When Slack cannot look a person up for now, such as on a rate limit or an outage, the message waits and is tried again later, so it tags them once Slack answers. Only a person Slack has no account for, or a lookup Slack refuses for good, is named instead of tagged.
 - Every message and thread reply ends with one line: `EDGAR`, each open pull request of the run that the message does not already list, and a link to the run's page. A question also lists the run's open pull requests under it, and links "answer in EDGAR's web app" to the run's page. The run's page is linked only when `edgard` has `EDGAR_WEB_URL` set ([Environment variables](../reference/environment.md#edgard)).
 - A pull request ready for review starts with "On behalf of @person" when a person asked for the card: whoever assigned it to EDGAR, or asked EDGAR in a comment to take it, else its author; for a card EDGAR filed from Slack, the colleague who asked. It tags them when Slack knows their address, and names them otherwise. The card comment does not repeat it.
@@ -88,7 +88,7 @@ A mention inside a thread works the same way, in any thread, and EDGAR answers i
 
 Only a colleague may ask: someone whose Slack address is at one of `domains`. Anyone else gets "Sorry - I only answer colleagues in this workspace." and nothing is asked. A colleague must also be an operator or admin of EDGAR, and must have signed in to the web app once; otherwise EDGAR says so in the thread.
 
-Not done yet: saying in the thread that an answer failed (the failure shows in Chat), reading a thread's earlier messages with a mention in it, and editing an answered question in place.
+Not done yet: saying in the thread that an answer failed (the failure shows in Chat), reading a thread's earlier messages with a mention in it, and editing an answered question in place. Hearing a reply in a question's thread as its answer, and reminding people after `reminderHours`, need a store for the extension's state, which EDGAR does not give extensions yet; a button answer is heard.
 
 ## When something fails
 

@@ -11,8 +11,10 @@ import {
   type QuestionUpdate,
   type Result,
   type RunId,
+  type StepId,
 } from '@edgar/core';
 import { read, transaction, type Database, type DatabaseTransaction } from '@edgar/database';
+import { sql } from 'kysely';
 import { z } from 'zod';
 import { deliveryRetryPolicy } from '../budget/budget';
 import { errors } from '../error';
@@ -31,7 +33,7 @@ export function extraNotifierSubscriber(mountId: string): string {
   return `${notifierSubscriber}:${mountId}`;
 }
 
-/** A notice as a run queues it; an update names its question by the question's dedupe key, since only the question's post learns the thread. */
+/** A notice as a run queues it; an update names its question by the question's dedupe key, and an ask the question it follows, since only the question's post learns the thread. */
 export type QueuedNotice =
   | Extract<
       Notice,
@@ -44,7 +46,8 @@ export type QueuedNotice =
       readonly question: string;
       readonly update: QuestionUpdate;
       readonly context?: NoticeContext;
-    };
+    }
+  | (Omit<Extract<Notice, { readonly kind: 'ask' }>, 'thread'> & { readonly follows: string });
 
 /** Builds the link to a run's page in the web console, or undefined when the console's address is unknown. */
 export type RunPage = (run: RunId) => string | undefined;
@@ -131,6 +134,20 @@ const queuedNotice: z.ZodType<QueuedNotice> = z.discriminatedUnion('kind', [
     kind: z.literal('question_update'),
     question: z.string(),
     update,
+    context,
+  }),
+  z.strictObject({
+    kind: z.literal('ask'),
+    follows: z.string(),
+    card,
+    question: z.string(),
+    ask: z.strictObject({
+      kind: z.literal('question'),
+      questionId: z.string(),
+      options: z.array(z.strictObject({ id: z.string(), label: z.string() })),
+      recommended: z.string().optional().transform(same),
+    }),
+    people: z.array(person),
     context,
   }),
   z.strictObject({
@@ -229,6 +246,62 @@ export async function followThread(
   });
 }
 
+const recorded = z.array(z.object({ optionId: z.string(), label: z.string() }));
+
+/**
+ * Queues the ask of a person wait in the transaction that parks the run on it, so its answers name the wait step; it follows the run's latest question notice, and a wait with no question recorded, or no question notice, queues none.
+ * shortcut: the ask names nobody to tag, since a run does not record who may answer; name them once it does.
+ * @param open The caller's transaction.
+ * @param run The run.
+ * @param wait The wait step's id, which a repeat for the same step is kept once by, and its name.
+ * @returns Once the ask is queued or skipped.
+ */
+export async function enqueueAsk(
+  open: DatabaseTransaction,
+  run: RunId,
+  wait: { readonly id: StepId; readonly name: string },
+): Promise<void> {
+  const asked = await open
+    .selectFrom('questions')
+    .select(['prompt', 'options', 'recommendation'])
+    .where('run_id', '=', run)
+    .where('wait_step', '=', wait.name)
+    .orderBy('asked_at', 'desc')
+    .executeTakeFirst();
+  const posted = await open
+    .selectFrom('outbox')
+    .select(['dedupe_key', 'payload'])
+    .where('subscriber', '=', notifierSubscriber)
+    .where('run_id', '=', run)
+    .where(sql<boolean>`payload->>'kind' = 'question'`)
+    .orderBy('created_at', 'desc')
+    .orderBy('id', 'desc')
+    .executeTakeFirst();
+  const question = queuedNotice.safeParse(posted?.payload);
+  const options = recorded.safeParse(asked?.options);
+  if (asked === undefined || posted === undefined || !options.success) return;
+  if (!question.success || question.data.kind !== 'question') return;
+  const ask = {
+    kind: 'question',
+    questionId: wait.id,
+    options: options.data.map(({ optionId, label }) => ({ id: optionId, label })),
+    recommended: asked.recommendation ?? undefined,
+  } as const;
+  const { card } = question.data;
+  await enqueueNotice(open, {
+    runId: run,
+    dedupeKey: `${run}:ask:${wait.id}`,
+    notice: {
+      kind: 'ask',
+      follows: posted.dedupe_key,
+      card,
+      question: asked.prompt,
+      ask,
+      people: [],
+    },
+  });
+}
+
 const kinded = z.looseObject({ kind: z.string() });
 
 /** When this process started, in milliseconds. */
@@ -265,26 +338,31 @@ function unsendable(failure: ReturnType<typeof problem>): CallFailure {
 }
 
 /**
- * Turns a queued notice into the one the notifier posts: an update gets the thread its question's post opened.
+ * Turns a queued notice into the one the notifier posts: an update or an ask gets the thread its question's post opened, and an ask whose question opened none is posted on its own.
  * @param database The typed database.
  * @param queued The queued notice.
- * @returns The notice, error_notice_thread_missing when the question has no thread, or the database failure.
+ * @returns The notice, error_notice_thread_missing when an update's question has no thread, or the database failure.
  */
 async function noticeOf(
   database: Database,
   queued: QueuedNotice,
 ): Promise<Result<Notice, CallFailure>> {
-  if (queued.kind !== 'question_update') return ok(queued);
+  if (queued.kind !== 'question_update' && queued.kind !== 'ask') return ok(queued);
+  const key = queued.kind === 'ask' ? queued.follows : queued.question;
   const question = await read(database, (reader) =>
     reader
       .selectFrom('outbox')
       .select('thread')
       .where('subscriber', '=', notifierSubscriber)
-      .where('dedupe_key', '=', queued.question)
+      .where('dedupe_key', '=', key)
       .executeTakeFirst(),
   );
   if (!question.ok) return question;
   const thread = question.value?.thread ?? null;
+  if (queued.kind === 'ask') {
+    const { follows: _follows, ...ask } = queued;
+    return ok({ ...ask, thread: thread ?? undefined });
+  }
   if (thread === null)
     return err(
       unsendable(problem(errors, 'error_notice_thread_missing', { question: queued.question })),
@@ -304,7 +382,7 @@ function withRun(notice: Notice, run: string | undefined): Notice {
 }
 
 /**
- * Copies a first notifier's row to the outbox row of each other notifier mount, in one transaction; a repeat of the copy is kept once, and a question's update is never copied, since its thread belongs to the first notifier.
+ * Copies a first notifier's row to the outbox row of each other notifier mount, in one transaction; a repeat of the copy is kept once, and a question's update or ask is never copied, since its thread belongs to the first notifier.
  * @param database The typed database.
  * @param message The claimed row of the first notifier.
  * @param kind The kind of its notice.
@@ -317,7 +395,8 @@ async function copyToExtras(
   kind: QueuedNotice['kind'],
   extras: readonly string[],
 ): Promise<Result<void, CallFailure>> {
-  if (message.subscriber !== notifierSubscriber || kind === 'question_update') return ok(undefined);
+  if (message.subscriber !== notifierSubscriber || kind === 'question_update' || kind === 'ask')
+    return ok(undefined);
   if (extras.length === 0) return ok(undefined);
   return transaction(database, async (open) => {
     for (const mountId of extras)
