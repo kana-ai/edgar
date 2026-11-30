@@ -7,6 +7,7 @@ import {
   type MoreTurns,
   RunScreen,
   type RunPage,
+  type RunTab,
 } from '@edgar/ui/screens';
 import { useRouter } from 'next/navigation';
 import {
@@ -38,6 +39,8 @@ export type RunViewProps = Extract<RunLoad, { kind: 'page' }> & {
   readonly runId: string;
   readonly waitingCount: number;
   readonly viewer: boolean;
+  /** The tab the address asks for, as the Runs footer's Logs link does; the timeline otherwise. */
+  readonly initialTab?: RunTab | undefined;
   readonly turnsAfter?: ((runId: string, cursor: string) => Promise<TurnsPage>) | undefined;
   readonly linesOf?: ((runId: string, path: string) => Promise<FileLines>) | undefined;
 };
@@ -286,6 +289,7 @@ export function RunView(props: RunViewProps) {
       run={run}
       moreTurns={later.moreTurns}
       onOpenFile={later.openFile}
+      initialTab={props.initialTab}
       initialStep={
         page === undefined
           ? undefined

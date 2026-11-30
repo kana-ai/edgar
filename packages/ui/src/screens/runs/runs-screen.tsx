@@ -12,6 +12,7 @@ import {
 } from './filter-bar';
 import { RunsHeader, type RunsTab } from './runs-header';
 import { RunsSkeleton } from './runs-skeleton';
+import type { RunActions } from './run-footer';
 import { type Fit, type RunRow, type RunsPage, RunsTable } from './runs-table';
 
 /** One page of the Runs table, the count of each tab and the tally. */
@@ -46,6 +47,8 @@ export type RunsScreenProps = {
   /** Clears the search and every filter in one step. */
   onClearAll: () => void;
   onOpenRun: (id: string) => void;
+  /** What the shortcuts under each run do: open, answer, stop, retry, read its log, copy its link. */
+  actions: RunActions;
   /** Moves to a page, from 1. */
   onPageChange: (page: number) => void;
   /** Shows another number of runs per page, from the first page. */
@@ -192,6 +195,7 @@ const RunsBody = (props: RunsScreenProps & { fit: Fit }) => {
           fit={props.fit}
           costs={props.costs}
           onOpen={props.onOpenRun}
+          actions={props.actions}
           page={data.page}
           onPageChange={props.onPageChange}
           onPageSizeChange={props.onPageSizeChange}

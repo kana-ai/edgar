@@ -15,6 +15,7 @@ export default function Loading() {
       address={{ tab: 'all', ticket: '', ...firstPage }}
       waitingCount={0}
       costs={false}
+      viewer
     />
   );
 }

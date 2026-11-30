@@ -1,12 +1,4 @@
-export {
-  HREF,
-  type NavCounts,
-  navGroups,
-  projectGroups,
-  type ScreenId,
-  type ScreenNav,
-  type SidebarProject,
-} from './nav';
+export { HREF, type NavCounts, navGroups, type ScreenId, type ScreenNav } from './nav';
 export { KeyCap } from './key-cap';
 export { Crumb, type CrumbProps, PageHeader, type PageHeaderProps } from './page-header';
 export type { Remote, Result } from './remote';

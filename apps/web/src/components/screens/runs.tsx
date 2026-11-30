@@ -1,6 +1,6 @@
 'use client';
 
-import { RunsScreen, type FilterKey, type RunsTab } from '@edgar/ui/screens';
+import { type FilterKey, type RunActions, RunsScreen, type RunsTab } from '@edgar/ui/screens';
 import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import {
@@ -12,7 +12,10 @@ import {
 } from '#web/library/rules/address';
 import { labelsOf } from '#web/library/rules/runs';
 import type { RunsLoad } from '#web/library/services/runs';
-import { useScreenNav } from '#web/components/shell/navigation';
+import { retryRun } from '#web/library/actions/runs/retry';
+import { stopRun } from '#web/library/actions/runs/stop';
+import { copyText, useScreenNav } from '#web/components/shell/navigation';
+import { say } from '#web/components/shell/toasts';
 import { useShell } from '#web/components/shell/provider';
 
 /** The Runs table, the address it came from, and the count on Home. */
@@ -21,6 +24,8 @@ export type RunsViewProps = RunsLoad & {
   readonly waitingCount: number;
   /** Whether the table shows each run's estimated cost: only to an Admin. */
   readonly costs: boolean;
+  /** A viewer gets no Answer, Stop or Retry under a run, since the server refuses them. */
+  readonly viewer: boolean;
 };
 
 /**
@@ -49,6 +54,35 @@ function movesOf(address: RunsAddress, query: string, router: ReturnType<typeof 
     onPageSizeChange: (size: number) => {
       router.push(fresh({ size: sizeOf(String(size)) }));
     },
+  };
+}
+
+/**
+ * Builds what the shortcuts under each run do: open its pages, stop it after the dialog, retry it and open the new run or say why not, and copy its address.
+ * @param router The router.
+ * @param viewer Whether the person only views.
+ * @returns The run actions.
+ */
+function actionsOf(router: ReturnType<typeof useRouter>, viewer: boolean): RunActions {
+  return {
+    onNavigate: (href) => {
+      router.push(href);
+    },
+    onStop: async (run, reason) => stopRun(run.id, run.version, reason),
+    onRetry: (run) => {
+      retryRun(run.id, run.version, undefined).then((outcome) => {
+        if (outcome.ok) router.push(`/runs/${encodeURIComponent(outcome.runId)}`);
+        else say(outcome.message, true);
+      }, reportError);
+    },
+    onCopyLink: (run) => {
+      copyText(
+        new URL(`/runs/${encodeURIComponent(run.id)}`, window.location.origin).href,
+        'Link copied',
+        say,
+      );
+    },
+    canAct: !viewer,
   };
 }
 
@@ -91,6 +125,7 @@ export function RunsView(props: RunsViewProps) {
       onOpenRun={(id) => {
         router.push(`/runs/${encodeURIComponent(id)}`);
       }}
+      actions={actionsOf(router, props.viewer)}
       onSetup={() => {
         router.push('/integrations');
       }}

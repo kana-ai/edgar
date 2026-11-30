@@ -8,9 +8,9 @@ const pages = [
   '/runs',
   '/chat',
   '/agents',
-  '/usage',
   '/integrations',
   '/releases',
+  '/usage',
   '/settings',
 ];
 
@@ -24,9 +24,9 @@ describe('commandGroupsOf', () => {
       'Runs',
       'Chat',
       'Agents',
-      'Usage',
       'Integrations',
       'Releases',
+      'Usage',
       'Settings',
     ]);
   });
