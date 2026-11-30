@@ -1,6 +1,6 @@
 import { expect, within } from 'storybook/test';
 import { Catalog, type Meta, type StoryObj } from '#storybook/index';
-import { type RunState, StatusChip, StatusIcon } from './status';
+import { type ShownState, StatusChip, StatusIcon } from './status';
 
 const STATES = [
   'pending',
@@ -11,7 +11,8 @@ const STATES = [
   'failed',
   'cancelled',
   'parked',
-] as const satisfies readonly RunState[];
+  'declined',
+] as const satisfies readonly ShownState[];
 
 const meta = {
   title: 'Primitives/Status',
@@ -46,6 +47,24 @@ export const Merged: Story = {
   play: async ({ canvasElement }) => {
     await expect(within(canvasElement).getByText('Merged')).toBeVisible();
     await expect(within(canvasElement).queryByText('Done')).toBeNull();
+  },
+};
+
+/** A run that ended because Edgar declined its card reads amber, not as a stop. */
+export const Declined: Story = {
+  args: { state: 'declined' },
+  render: (args) => (
+    <div className="flex items-center gap-3">
+      <StatusIcon state={args.state} />
+      <StatusChip {...args} />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText('Declined', { selector: '.sr-only' })).toBeInTheDocument();
+    await expect(canvas.getByText('Declined', { selector: ':not(.sr-only)' })).toHaveClass(
+      'text-wait',
+    );
   },
 };
 

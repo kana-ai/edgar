@@ -15,6 +15,7 @@ import {
   type JsonValue,
 } from '@edgar/database';
 import { sql, type RawBuilder } from 'kysely';
+import { backoffSeconds, deliveryRetryPolicy } from '../budget/budget';
 import { errors } from '../error';
 import { append, failureJson } from '../store/guard';
 import { newLeaseToken, tokenHash } from '../store/leases';
@@ -105,6 +106,30 @@ export function settlementOf(
   const lost =
     progress === 'sent_without_answer' || (progress === 'bad_answer' && retry !== 'permanent');
   return attempts < maxAttempts && (retry === 'temporary' || lost) ? 'retrying' : 'dead';
+}
+
+/** The longest wait a vendor's Retry-After sets on a retry; a longer one is cut to this. */
+const longestVendorWaitSeconds = 3600;
+
+/**
+ * How long a row waits before its next send: the usual backoff, or the wait the vendor asked for when that is longer, at most an hour.
+ * @param outcome What the send returned.
+ * @param attempts The attempts spent, this one included.
+ * @param random Picks the backoff's jitter, from 0 to 1.
+ * @param now The time now, in milliseconds since the epoch.
+ * @returns The seconds to wait.
+ */
+export function retryDelaySeconds(
+  outcome: Result<unknown, CallFailure>,
+  attempts: number,
+  random: () => number,
+  now: number,
+): number {
+  const backoff = backoffSeconds(attempts, deliveryRetryPolicy, random);
+  const at = outcome.ok ? undefined : outcome.error.retryAt;
+  if (at === undefined) return backoff;
+  const asked = Math.ceil((at.getTime() - now) / 1000);
+  return Math.max(backoff, Math.min(asked, longestVendorWaitSeconds));
 }
 
 /**

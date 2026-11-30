@@ -302,6 +302,15 @@ describe('parsePresetFile with [[workspace.mounts]]', () => {
     });
   });
 
+  test('refuses a project with both a dev stack and a slot environment', () => {
+    const text =
+      '[workspace]\nname = "team"\nextensions = ["github"]\n\n[[projects]]\nname = "api"\nrepositories = ["https://github.com/example/api"]\n[projects.slot_environment]\nmount = "github"\n[projects.stack]\npool = 2\n';
+    expect(parsePresetFile('team.toml', text)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_invalid_value' }],
+    });
+  });
+
   test('refuses two mounts with one id', () => {
     const text = `${mountPreset(`id = "sym"\n${symFrom}`)}[[workspace.mounts]]\nid = "sym"\nextension = "linear"\n`;
     expect(parsePresetFile('team.toml', text)).toMatchObject({

@@ -1,11 +1,11 @@
 import { cn } from '#ui/styling/index';
 import { formatCents } from './format';
 import { DASHED_RULE } from './rules';
-import { type RunState, StatusIcon } from './status';
+import { type ShownState, StatusIcon } from './status';
 
 export type HistoryRun = {
   id: string;
-  state: RunState;
+  state: ShownState;
   title: string;
   costCents: number;
   /** The second line, e.g. "Mon 10:12 · failed at Checks". */
