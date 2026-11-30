@@ -1,0 +1,260 @@
+import {
+  err,
+  memberId,
+  ok,
+  problem,
+  type FeedItem,
+  type MemberId,
+  type Problem,
+  type Result,
+  type RunId,
+  type Trust,
+} from '@edgar/core';
+import type { DatabaseTransaction } from '@edgar/database';
+import { owe } from '../delivery/owe';
+import { errors } from '../error';
+import { createRun, type CreatedRun, type NewRun } from '../store/runs';
+import { againOf, repeatKey } from './family';
+import { batchingOf, joinBatch, type Batching } from './batches';
+import { clean } from './comments';
+import { mirrorOf, type Mirror } from './mirror';
+import { seenOf, type Sighting } from './recurrence';
+import { intake, requesterEmails, type TrustRules } from './trust';
+import { cleanedOf, insertItem, itemInput, misfitOf } from './items';
+import type { PolledFeed, PollOptions, StoredItem } from './types';
+
+/** A run a stored item starts: the run, the card it files on its feed's tracker, if any, and its requester's granted emails, best first. */
+interface PlannedRun {
+  readonly run: NewRun;
+  readonly mirror: Mirror | undefined;
+  readonly asked: readonly string[];
+}
+
+/**
+ * Builds the run a stored item starts: an outside author gets the read-only mode, and the first finding of a batch starts a run that waits for the rest of its sweep, with no other cards yet.
+ * @param feed The claimed feed.
+ * @param item The item, its text clipped.
+ * @param trust Whether its author is on the team.
+ * @param options The workflow, release, budget and deadline.
+ * @param batching The finding's batch, or undefined when it is worked alone.
+ * @param repeat The run's number when it is not the card's first, and the fixed run whose fix did not hold when the item is seen again on a build that holds it.
+ * @returns The new run, the card it files on its feed's tracker, if it files one, and the requester's granted emails.
+ */
+function runOf(
+  feed: Pick<PolledFeed, 'project_id' | 'extension' | 'name' | 'settings' | 'slug' | 'kind'>,
+  item: StoredItem,
+  trust: Trust,
+  options: PollOptions,
+  batching: Batching | undefined,
+  repeat?: { readonly n: number; readonly of?: RunId },
+): PlannedRun {
+  const workflow = options.workflows.find((candidate) => candidate.name === feed.settings.workflow);
+  if (workflow === undefined)
+    throw new Error(`feed ${feed.name} was claimed for a workflow this release does not run`);
+  const key = `${feed.extension}:${item.upstreamId}`;
+  const triggerKey = repeat === undefined ? key : repeatKey(key, repeat.n);
+  const tracker = feed.settings.tracker;
+  const mirror = mirrorOf(
+    { mount: feed.extension, tracker },
+    item,
+    `${feed.project_id}:${triggerKey}`,
+  );
+  const run: NewRun = {
+    projectId: feed.project_id,
+    workflow,
+    release: options.release,
+    triggerKey,
+    title: item.title,
+    ticket: item.upstreamId,
+    requestedBy: null,
+    budget: options.budget,
+    deadline: new Date(Date.now() + options.deadlineSeconds * 1000),
+    settings: {
+      mode: trust === 'team' ? 'feeder_team' : 'feeder_outside',
+      feed: feed.name,
+      tracker,
+      ...(mirror === undefined ? {} : { card: mirror.id }),
+      ...(batching === undefined ? {} : { batch: batching.kind }),
+    },
+    input: {
+      trust,
+      item: itemInput(item),
+      ...(batching === undefined ? {} : { riders: [] }),
+      ...(repeat?.of === undefined ? {} : { recurrenceOf: repeat.of }),
+    },
+    actor: { kind: 'feeder', id: feed.name },
+    ...(item.priority === undefined ? {} : { priority: item.priority }),
+    ...(batching === undefined
+      ? {}
+      : { readyAt: new Date(Date.now() + batching.wait_minutes * 60_000) }),
+  };
+  return { run, mirror, asked: requesterEmails(item, rulesOf(feed, options)) };
+}
+
+/**
+ * The trust rules of a feed's project.
+ * @param feed The feed whose project, extension and trust setting decide.
+ * @param options The tick's grants and Edgar's own accounts.
+ * @returns The rules.
+ */
+export function rulesOf(
+  feed: Pick<PolledFeed, 'slug' | 'kind' | 'settings'>,
+  options: PollOptions,
+): TrustRules {
+  return {
+    ...options.access,
+    project: feed.slug,
+    kind: feed.kind,
+    teamIncidents: feed.settings.trust === 'team',
+  };
+}
+
+/** A feed one card is started on, as a card request reads it: what its run and its trust rules need. */
+export type CardFeed = Pick<
+  PolledFeed,
+  'feed_id' | 'project_id' | 'extension' | 'name' | 'settings' | 'slug' | 'kind'
+>;
+
+/**
+ * Starts the run of one card an Admin asked for, the way a poll does: the card is stored once per version under the feed, its trust comes from the feed's rules, and its run takes the trigger key a poll makes, so a later poll of the card finds that run and a card that has a run gets it back. It is worked alone, never batched, whatever its age.
+ * @param open The request's transaction.
+ * @param feed The feed the card comes from.
+ * @param raw The card as the feeder read it.
+ * @param options The workflows, release, budget and deadline.
+ * @param requester The member who asked for the card, whose run it is; null when nobody is known, and then the card's author is, as on a poll.
+ * @returns The run and whether it started now, or error_card_own, error_card_closed or error_feed_item_invalid.
+ */
+export async function startCard(
+  open: DatabaseTransaction,
+  feed: CardFeed,
+  raw: FeedItem,
+  options: PollOptions,
+  requester: MemberId | null,
+): Promise<Result<{ readonly runId: RunId; readonly started: boolean }, Problem>> {
+  const card = clean(raw.upstreamId);
+  const misfit = misfitOf(raw);
+  if (misfit !== undefined)
+    return err(problem(errors, 'error_feed_item_invalid', { item: card, field: misfit }));
+  const trust = intake(raw, rulesOf(feed, options));
+  if (trust === 'dropped') return err(problem(errors, 'error_card_own', { card }));
+  if (raw.state !== 'open') return err(problem(errors, 'error_card_closed', { card }));
+  const item = cleanedOf(raw);
+  await insertItem(open, feed, item, trust);
+  const run = await startRun(open, runOf(feed, item, trust, options, undefined), requester);
+  await open
+    .updateTable('feed_items')
+    .set({ run_id: run.runId })
+    .where('feed_id', '=', feed.feed_id)
+    .where('upstream_id', '=', item.upstreamId)
+    .where('upstream_version', '=', item.version)
+    .where('run_id', 'is', null)
+    .execute();
+  return ok({ runId: run.runId, started: run.created });
+}
+
+/**
+ * Starts the run a stored item wakes, or puts a batched finding into the run of its batch, and links the item's row to that run; a sighting whose fix did not hold starts a recurrence of the fixed run, never batched; a card that already ran links to its newest run, or starts its next run when it came back after that run finished.
+ * @param open The page's transaction.
+ * @param feeds The polled feed, which stored the item, the feed that runs it, and the item's recurrence when it is one.
+ * @param item The item, its text cleaned.
+ * @param trust Whether its author is on the team, by the running feed's rules.
+ * @param options The tick's options.
+ * @param row The item's stored row.
+ * @returns started when it began a run, stored when an existing run took it.
+ */
+export async function runFor(
+  open: DatabaseTransaction,
+  feeds: {
+    readonly polled: PolledFeed;
+    readonly runs: PolledFeed;
+    readonly recurrence: Extract<Sighting, { readonly kind: 'recurred' }> | undefined;
+  },
+  item: StoredItem,
+  trust: Trust,
+  options: PollOptions,
+  row: string,
+): Promise<'stored' | 'started'> {
+  const { recurrence } = feeds;
+  const batching =
+    recurrence === undefined ? batchingOf(feeds.runs.settings, item, trust) : undefined;
+  const place = {
+    storedBy: feeds.polled.feed_id,
+    upstreamId: item.upstreamId,
+    projectId: feeds.runs.project_id,
+    feed: feeds.runs.name,
+  };
+  const card = batching === undefined && Object.keys(seenOf(item)).length === 0;
+  const again =
+    card && recurrence === undefined
+      ? await againOf(open, { ...place, extension: feeds.runs.extension }, item)
+      : undefined;
+  const joined =
+    batching === undefined
+      ? again?.kind === 'newest'
+        ? again.run
+        : undefined
+      : await joinBatch(open, place, batching, itemInput(item));
+  const repeat =
+    recurrence === undefined
+      ? again?.kind === 'again'
+        ? { n: again.n }
+        : undefined
+      : { n: recurrence.n, of: recurrence.fixed.id };
+  const run =
+    joined === undefined
+      ? await startRun(open, runOf(feeds.runs, item, trust, options, batching, repeat))
+      : { runId: joined, created: false };
+  await open
+    .updateTable('feed_items')
+    .set({ run_id: run.runId, trust })
+    .where('id', '=', row)
+    .execute();
+  return run.created ? 'started' : 'stored';
+}
+
+/**
+ * Finds the member a run is on behalf of, so it uses their own keys: the first of the requester's granted emails that a member who is not archived signed in with.
+ * @param open The page's transaction.
+ * @param emails The requester's granted emails, best first, lowercase as grants and members hold them.
+ * @returns The member, or null for nobody.
+ */
+async function requesterOf(
+  open: DatabaseTransaction,
+  emails: readonly string[],
+): Promise<MemberId | null> {
+  if (emails.length === 0) return null;
+  const rows = await open
+    .selectFrom('members')
+    .select(['id', 'email'])
+    .where('email', 'in', emails)
+    .where('archived_at', 'is', null)
+    .execute();
+  const found = emails.flatMap((email) => rows.filter((row) => row.email === email));
+  return found[0] === undefined ? null : memberId.parse(found[0].id);
+}
+
+/**
+ * Creates a run on behalf of its requester when they are a member, and owes the filing of its card on its feed's tracker when it files one.
+ * @param open The page's transaction.
+ * @param planned The run, the card it files and the requester's granted emails.
+ * @param requester The member who asked for the run, such as an Admin who asked for a card; null to find the requester from the item.
+ * @returns The created run.
+ */
+async function startRun(
+  open: DatabaseTransaction,
+  planned: PlannedRun,
+  requester: MemberId | null = null,
+): Promise<CreatedRun> {
+  const requestedBy = requester ?? (await requesterOf(open, planned.asked));
+  const run = await createRun(open, { ...planned.run, requestedBy });
+  const { mirror } = planned;
+  if (run.created && mirror !== undefined)
+    await owe(open, {
+      extension: mirror.tracker,
+      target: mirror.id,
+      slot: 'file',
+      desired: mirror.desired,
+      runId: run.runId,
+    });
+  return run;
+}
