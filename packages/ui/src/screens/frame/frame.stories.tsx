@@ -142,11 +142,12 @@ export const Groups: Story = {
       ['Workspace', ['Usage', 'Settings']],
     ] as const) {
       const list = within(sidebar).getByRole('navigation', { name: group });
-      await expect(
-        within(list)
-          .getAllByRole('link')
-          .map((link) => link.textContent),
-      ).toStrictEqual(links.map((name) => expect.stringContaining(name)));
+      const texts = within(list)
+        .getAllByRole('link')
+        .map((link) => link.textContent);
+      await expect(texts.map((text) => links.find((name) => text.startsWith(name)))).toStrictEqual([
+        ...links,
+      ]);
     }
     await expect(within(sidebar).queryByText('Projects')).toBeNull();
     const account = canvas.getByRole('button', { name: /^Account menu/ });
