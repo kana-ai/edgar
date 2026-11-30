@@ -1,4 +1,4 @@
-import { LoadMore, type LoadMoreProps, StatusIcon } from '#ui/data-display/index';
+import { StatusIcon } from '#ui/data-display/index';
 import { Notice } from '#ui/feedback/index';
 import { CheckGroups } from '#ui/screens/settings/sections/check-groups';
 import {
@@ -21,21 +21,18 @@ export type GeneralSectionProps = {
   data: GeneralData;
   editing: Editing;
   onOpenFiles: () => void;
-  /** The next page of checks, when there is one. */
-  checksMore?: LoadMoreProps | undefined;
 };
 
-/** The doctor's checks shown so far, and Load more while there is a next page. */
-const CheckList = ({ data, more }: { data: GeneralData; more: LoadMoreProps | undefined }) =>
+/** Every check of the doctor, one row per check. */
+const CheckList = ({ data }: { data: GeneralData }) =>
   data.checks === undefined ? null : (
     <div className="mt-6">
       <CheckGroups checks={data.checks} />
-      {more === undefined ? null : <LoadMore {...more} />}
     </div>
   );
 
 /** The workspace's name, time zone and working hours, and facts about this deployment. */
-export const GeneralSection = ({ data, editing, onOpenFiles, checksMore }: GeneralSectionProps) => {
+export const GeneralSection = ({ data, editing, onOpenFiles }: GeneralSectionProps) => {
   const name = valueOf(editing, 'workspace.name', data.name);
   const reason = reasonOf(editing, 'workspace.name');
   return (
@@ -136,7 +133,7 @@ export const GeneralSection = ({ data, editing, onOpenFiles, checksMore }: Gener
           </button>
         </Row>
       </Section>
-      <CheckList data={data} more={checksMore} />
+      <CheckList data={data} />
     </>
   );
 };

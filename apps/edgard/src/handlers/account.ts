@@ -5,7 +5,7 @@ import { read, type Database } from '@edgar/database';
 import type { Handler } from '../http/pipeline';
 import { pageInMemory } from './cursor';
 import { visibleProjects } from './projects';
-import { waitsOnPerson } from './runs';
+import { phaseOf, waitsOnPerson } from './runs';
 
 /** What the account and member handlers read from: the database, and each email's roles from `[access]`. */
 export interface AccountDependencies {
@@ -14,7 +14,7 @@ export interface AccountDependencies {
 }
 
 /**
- * Builds the handler that says who is signed in, their workspace role, and how many runs wait on a person they can answer for: runs of the projects where they may answer a question. A member with only project grants shows as a viewer.
+ * Builds the handler that says who is signed in, their workspace role, how many runs wait on a person they can answer for (runs of the projects where they may answer a question), and how many runs are running in each project they can see, by name. A member with only project grants shows as a viewer.
  * @param dependencies The database.
  * @returns The handler.
  */
@@ -29,25 +29,63 @@ export function createAccount(
       const name = ProjectName.safeParse(slug);
       return name.success && authorize(context.scope, 'question.answer', name.data).ok ? [id] : [];
     });
-    const counted =
-      ids.length === 0
-        ? ok(undefined)
-        : await read(database, (reader) =>
-            reader
-              .selectFrom('runs')
-              .select((select) => select.fn.countAll<number>().as('count'))
-              .where('project_id', 'in', ids)
-              .where(waitsOnPerson)
-              .executeTakeFirst(),
-          );
+    const [counted, running] = await Promise.all([
+      waitingIn(database, ids),
+      runningIn(database, [...visible.value.keys()]),
+    ]);
     if (!counted.ok) return counted;
+    if (!running.ok) return running;
+    const projects = [...visible.value]
+      .map(([id, name]) => ({ name, running: running.value.get(id) ?? 0 }))
+      .sort((left, right) => left.name.localeCompare(right.name));
     const role = context.scope.roleIn(undefined);
     return ok({
       email: context.scope.email,
       role: role === 'none' ? 'viewer' : role,
-      waitingOnYou: counted.value?.count ?? 0,
+      waitingOnYou: counted.value,
+      running: projects.reduce((sum, project) => sum + project.running, 0),
+      projects,
     });
   };
+}
+
+/**
+ * Counts the runs that wait on a person in some projects.
+ * @param database The database.
+ * @param ids The projects' ids.
+ * @returns The count, or the database failure.
+ */
+async function waitingIn(database: Database, ids: readonly string[]) {
+  if (ids.length === 0) return ok(0);
+  const counted = await read(database, (reader) =>
+    reader
+      .selectFrom('runs')
+      .select((select) => select.fn.countAll<number>().as('count'))
+      .where('project_id', 'in', ids)
+      .where(waitsOnPerson)
+      .executeTakeFirst(),
+  );
+  return counted.ok ? ok(Number(counted.value?.count ?? 0)) : counted;
+}
+
+/**
+ * Counts the running runs of each project, as the Runs page's running group counts them.
+ * @param database The database.
+ * @param ids The projects' ids.
+ * @returns Each project id with running runs and its count, or the database failure.
+ */
+async function runningIn(database: Database, ids: readonly string[]) {
+  if (ids.length === 0) return ok(new Map<string, number>());
+  const rows = await read(database, (reader) =>
+    reader
+      .selectFrom('runs')
+      .select((select) => ['project_id', select.fn.countAll<number>().as('count')])
+      .where('project_id', 'in', ids)
+      .where((where) => phaseOf(where, 'running'))
+      .groupBy('project_id')
+      .execute(),
+  );
+  return rows.ok ? ok(new Map(rows.value.map((row) => [row.project_id, Number(row.count)]))) : rows;
 }
 
 /**

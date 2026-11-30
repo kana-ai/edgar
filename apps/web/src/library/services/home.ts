@@ -137,11 +137,11 @@ export async function loadHome(
   const cents = usage.ok ? usage.value.totalCents : undefined;
   const spent = cents === undefined ? 'Spend didn’t load' : `${formatCents(cents)} spent today`;
   const home = remoteOf(
-    everyone.ok ? { ok: true, value: homeOf(everyone.value, spent) } : everyone,
+    everyone.ok ? { ok: true, value: homeOf(everyone.value, spent, { now, zone }) } : everyone,
   );
   return {
     home,
-    mine: own.ok ? homeOf(own.value, '') : undefined,
+    mine: own.ok ? homeOf(own.value, '', { now, zone }) : undefined,
     mineCount: own.ok ? countOf(own.value) : undefined,
     spend: { today: cents === undefined ? '—' : formatCents(cents) },
     project,
