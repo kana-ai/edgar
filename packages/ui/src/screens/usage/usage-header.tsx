@@ -3,7 +3,7 @@ import { Download04Icon, Icon } from '#ui/icon/index';
 import { PageHeader } from '#ui/screens/frame/index';
 
 export type UsageHeaderProps = {
-  /** Export CSV shows only once there is spend to export. */
+  /** Export shows only once there is spend to export. */
   canExport: boolean;
   onExport: () => void;
 };
@@ -13,7 +13,7 @@ export const UsageHeader = ({ canExport, onExport }: UsageHeaderProps) => (
     end={
       canExport ? (
         <Button startIcon={<Icon icon={Download04Icon} size={14} />} onClick={onExport}>
-          Export CSV
+          Export
         </Button>
       ) : undefined
     }

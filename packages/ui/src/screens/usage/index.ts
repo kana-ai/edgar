@@ -1,4 +1,4 @@
-export { monthNote, todayNote, todayTone, wholeDollars } from './budget';
+export { hasLimit, monthNote, todayNote, todayTone, wholeDollars } from './budget';
 export type { ExportGrain } from './export-dialog';
 export type {
   Budget,
