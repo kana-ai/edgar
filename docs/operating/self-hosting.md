@@ -266,7 +266,7 @@ sudo systemctl enable --now edgar-work edgar-serve
 journalctl -u edgar-work -f
 ```
 
-`edgard` writes JSON log lines to standard output, so journald keeps them. A value that looks like a token, a key or a URL's password is written as `[redacted]`; see [the security model](../concepts/security-model.md#how-secrets-are-kept). It exits with code 2 when an `EDGAR_` variable is wrong and 1 when a part does not start; `Restart=on-failure` brings it back. Start `edgar-work` first: it runs the migrations.
+`edgard` writes JSON log lines to standard output, so journald keeps them. A value that looks like a token, a key or a URL's password, or that is the value of one of the workspace's credential variables, is written as `[redacted]`; see [the security model](../concepts/security-model.md#how-secrets-are-kept). It exits with code 2 when an `EDGAR_` variable is wrong and 1 when a part does not start; `Restart=on-failure` brings it back. Start `edgar-work` first: it runs the migrations.
 
 With `WatchdogSec`, the worker tells systemd it is alive after each heartbeat that stamps its row, every 30 seconds while every pass is healthy and the database answers. A worker that stays stuck, lagging or cut off from its database for 10 minutes stops telling it, and systemd kills and restarts it. `NotifyAccess=all` lets the `systemd-notify` program the worker runs reach systemd. Without `WatchdogSec`, the worker sends nothing.
 
