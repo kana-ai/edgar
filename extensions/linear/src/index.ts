@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { linearFeeder } from './issues/poll';
 import { linearTracker } from './issues/write';
 
-export { linearFeeder, type LinearFeedContext } from './issues/poll';
+export { linearFeeder } from './issues/poll';
+export { type LinearFeedContext } from './issues/shapes';
 export { type LinearTrackerContext } from './issues/find';
 export { linearTracker } from './issues/write';
 
