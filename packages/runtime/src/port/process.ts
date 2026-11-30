@@ -201,7 +201,9 @@ export interface ReadEnded {
  */
 export function readOutcome(ended: ReadEnded): Result<string, string> {
   if (ended.code === 0 && ended.signalCode === null) return ok(ended.output);
-  return err(readFailure({ code: ended.code, killed: ended.signalCode === 'SIGKILL', stderr: ended.stderr }));
+  return err(
+    readFailure({ code: ended.code, killed: ended.signalCode === 'SIGKILL', stderr: ended.stderr }),
+  );
 }
 
 /** The most bytes Linux takes in one argument, its terminating zero included (MAX_ARG_STRLEN). */

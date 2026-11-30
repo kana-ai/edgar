@@ -278,7 +278,9 @@ describe('keepEnd and a session process stderr', () => {
 
 describe('readOutcome', () => {
   test('gives the output of a command that exited 0', () => {
-    expect(readOutcome({ code: 0, signalCode: null, output: '2.1.0\n', stderr: '' })).toEqual(ok('2.1.0\n'));
+    expect(readOutcome({ code: 0, signalCode: null, output: '2.1.0\n', stderr: '' })).toEqual(
+      ok('2.1.0\n'),
+    );
   });
 
   test('says a command killed at the time limit ran too long', () => {
