@@ -79,7 +79,7 @@ const Gallery = () => {
         {shown.map(([name, icon]) => (
           <li
             key={name}
-            className="flex flex-col items-center gap-2 rounded-control bg-panel px-2 py-4 text-ink shadow-card"
+            className="flex flex-col items-center gap-2 rounded-control bg-wash px-2 py-4 text-ink"
           >
             <Icon icon={icon} size={20} />
             <span className="max-w-full truncate font-mono text-meta text-muted">{name}</span>

@@ -119,7 +119,7 @@ const SearchButton = ({
       type="button"
       onClick={onSearch}
       className={cn(
-        'mt-3 flex shrink-0 cursor-pointer items-center gap-2 rounded-[8px] border-0 bg-panel text-body whitespace-nowrap text-muted shadow-card',
+        'mt-3 flex shrink-0 cursor-pointer items-center gap-2 rounded-[8px] border-0 bg-wash text-body whitespace-nowrap text-muted',
         'outline-none focus-visible:ring-2 focus-visible:ring-focus',
         collapsed ? 'size-8 justify-center p-0' : 'h-7.5 w-full ps-2 pe-1.5',
       )}

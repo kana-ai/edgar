@@ -144,7 +144,7 @@ const MenuIconRadioItem = ({ icon, title, className, ...props }: MenuIconRadioIt
     className={cn(
       'inline-flex size-6.5 cursor-default items-center justify-center rounded-[6px] text-muted outline-none select-none',
       'transition-colors duration-140 ease-arrive motion-reduce:transition-none',
-      'data-[highlighted]:bg-hover data-[highlighted]:text-ink data-[checked]:bg-panel data-[checked]:text-ink data-[checked]:shadow-card',
+      'data-[highlighted]:bg-hover data-[highlighted]:text-ink data-[checked]:bg-selected data-[checked]:text-ink',
       className,
     )}
     {...props}

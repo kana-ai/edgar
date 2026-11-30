@@ -30,7 +30,7 @@ export const AnsweredCard = ({
   const left = position.total - 1;
   return (
     <>
-      <output className="mt-7 flex flex-col gap-3 rounded-[12px] p-4 shadow-card inset-ring-[0.5px] inset-ring-line">
+      <output className="mt-7 flex flex-col gap-3 rounded-[12px] bg-wash p-4">
         <p className="m-0 flex items-center gap-2.5 text-body text-muted">
           <span className="inline-flex size-5 items-center justify-center rounded-full bg-ok-soft text-ok">
             <Icon icon={Tick02Icon} size={14} className="size-3" />
