@@ -17,6 +17,19 @@ export const reviewLimits: ReviewLimits = {
   passes: 3,
 };
 
+/** The most changed lines a change may have for a second review that finds nothing to keep the first round's risk instead of running the bouncer again. */
+export const smallChangeLines = 50;
+
+/**
+ * Counts the added and removed lines of a diff, leaving out its file headers.
+ * @param diff The diff text.
+ * @returns How many lines it adds or removes.
+ */
+export function changedLines(diff: string): number {
+  return diff.split('\n').filter((line) => /^[+-]/.test(line) && !/^(\+\+\+|---) /.test(line))
+    .length;
+}
+
 /** The fingerprint of the slot's tree after a round, or a marker that it failed to compute. */
 export type Fingerprint =
   | { readonly kind: 'computed'; readonly value: string }

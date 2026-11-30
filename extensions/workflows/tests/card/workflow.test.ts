@@ -17,6 +17,7 @@ import {
   type Workflow,
 } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
+import { z } from 'zod';
 import { approvalQuestion, questionComment, recommended } from '../../src/shared/messages';
 import { Drafted, Seen, Triaged } from '../../src/shared/state';
 import {
@@ -1273,8 +1274,49 @@ describe('review loop', () => {
     ]);
   });
 
+  test('a second review of a small change that finds nothing skips the bouncer and keeps its first risk', async () => {
+    const state = world();
+    state.replies.bounce = upheld;
+    state.effects.fix = [
+      (fixing) => {
+        fixTo('tree-2', clean)(fixing);
+        fixing.replies.review = JSON.stringify({ findings: [] });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(fromReview(driven.reached).slice(0, 17)).toEqual([
+      'review',
+      'reviewed',
+      'stage-bounce',
+      'bounce',
+      'bounced',
+      'round',
+      'decided',
+      'fix',
+      'fixed',
+      'verify',
+      'checked',
+      'stage-review',
+      'review',
+      'reviewed',
+      'round',
+      'decided',
+      'stage-vet',
+    ]);
+    const stored = z
+      .object({ rounds: z.array(z.object({ risk: z.unknown() })) })
+      .parse(state.stored.get('branch'));
+    expect(stored.rounds[1]?.risk).toEqual(stored.rounds[0]?.risk);
+    expect(stored.rounds[0]?.risk).toBeDefined();
+  });
+
   test('blocking findings run the fixer, then verify and review again until clean, then the verifier', async () => {
     const state = world();
+    state.tree = {
+      ...state.tree,
+      text: `diff --git a/src/button.ts b/src/button.ts\n${'+  step();\n'.repeat(60)}`,
+    };
     state.replies.bounce = upheld;
     state.effects.fix = [fixTo('tree-2', clean)];
     const driven = await drive(flow(state), state, team);
