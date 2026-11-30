@@ -34,7 +34,8 @@ export type ExtensionListProps = {
   onOpen: (id: string) => void;
   /** A row's fix or menu item, e.g. ("linear", "reconnect"). */
   onAction: (id: string, action: string) => void;
-  onFeeder: (id: string, on: boolean) => void;
+  /** Turns a feeder on or off; without it a feeder row shows no switch. */
+  onFeeder?: ((id: string, on: boolean) => void) | undefined;
   /** The next page of extensions, when there is one. */
   more?: LoadMoreProps | undefined;
 };

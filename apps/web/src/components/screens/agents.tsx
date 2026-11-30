@@ -127,7 +127,7 @@ export function AgentsView(props: AgentsViewProps) {
 
 /**
  * One agent wired to the router: what it is told, its skills and its recent sessions, read only.
- * shortcut: instructions change in AGENT.md on the server, since no route writes them; More says so, and Edit instructions stays hidden because the view never passes the admin access.
+ * shortcut: instructions change in AGENT.md on the server, since no route writes them; More says so, and Edit instructions, Keep as standing agent and the failing agent's retry stay hidden because the view passes no handler for them. Add each when its route exists.
  * @param props The agent's page.
  * @returns The agent screen.
  */
@@ -142,11 +142,6 @@ export function AgentView(props: AgentViewProps) {
       accountName={accountName}
       access={props.access}
       agent={props.agent}
-      onEdit={() => undefined}
-      onDraftChange={() => undefined}
-      onCancelEdit={() => undefined}
-      onSaveEdit={() => undefined}
-      onKeep={() => undefined}
       onRetire={() => ({
         ok: false,
         message: 'Agents from the agents folder are not retired here.',
@@ -163,7 +158,6 @@ export function AgentView(props: AgentViewProps) {
       onOpenIntegrations={() => {
         router.push('/integrations');
       }}
-      onRetryRuns={() => undefined}
     />
   );
 }

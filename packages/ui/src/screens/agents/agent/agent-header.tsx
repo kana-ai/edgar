@@ -7,7 +7,12 @@ import {
   MoreHorizontalIcon,
   PencilEdit02Icon,
 } from '#ui/icon/index';
-import type { Access, AgentPage, InstructionsEdit } from '#ui/screens/agents/types';
+import type {
+  Access,
+  AgentPage,
+  InstructionsActions,
+  InstructionsEdit,
+} from '#ui/screens/agents/types';
 import { KeyCap } from '#ui/screens/frame/index';
 
 /** The badge after the agent's name in the crumb. */
@@ -41,25 +46,24 @@ const More = ({ onMore }: { onMore: () => void }) => (
 export type AgentActionsProps = {
   agent: AgentPage;
   access: Access;
+  /** Set only while the editor is open, which needs instructions. */
   edit?: InstructionsEdit | undefined;
-  onEdit: () => void;
-  onCancelEdit: () => void;
-  onSaveEdit: () => void;
-  onKeep: () => void;
+  instructions?: InstructionsActions | undefined;
+  onKeep?: (() => void) | undefined;
   onMore: () => void;
   openRetire: () => void;
 };
 
-/** Save and Cancel while editing; otherwise what this access may do to this kind of agent. */
+/** Save and Cancel while editing; otherwise what this access may do to this kind of agent, each action only with its handler. */
 export const AgentActions = (props: AgentActionsProps) => {
-  const { agent, access, edit } = props;
-  if (edit !== undefined) {
+  const { agent, access, edit, instructions } = props;
+  if (edit !== undefined && instructions !== undefined) {
     return (
       <>
-        <Button disabled={edit.state === 'saving'} onClick={props.onCancelEdit}>
+        <Button disabled={edit.state === 'saving'} onClick={instructions.onCancelEdit}>
           Cancel <KeyCap>Esc</KeyCap>
         </Button>
-        <Button variant="primary" busy={edit.state === 'saving'} onClick={props.onSaveEdit}>
+        <Button variant="primary" busy={edit.state === 'saving'} onClick={instructions.onSaveEdit}>
           Save <KeyCap onPrimary>⌘↵</KeyCap>
         </Button>
       </>
@@ -69,7 +73,9 @@ export const AgentActions = (props: AgentActionsProps) => {
   if (agent.kind === 'temporary') {
     return (
       <>
-        <Button onClick={props.onKeep}>Keep as standing agent</Button>
+        {props.onKeep === undefined ? null : (
+          <Button onClick={props.onKeep}>Keep as standing agent</Button>
+        )}
         <Button startIcon={<Icon icon={Archive01Icon} size={14} />} onClick={props.openRetire}>
           Retire
         </Button>
@@ -79,8 +85,11 @@ export const AgentActions = (props: AgentActionsProps) => {
   }
   return (
     <>
-      {access === 'admin' ? (
-        <Button startIcon={<Icon icon={PencilEdit02Icon} size={14} />} onClick={props.onEdit}>
+      {access === 'admin' && instructions !== undefined ? (
+        <Button
+          startIcon={<Icon icon={PencilEdit02Icon} size={14} />}
+          onClick={instructions.onEdit}
+        >
           Edit instructions
         </Button>
       ) : null}

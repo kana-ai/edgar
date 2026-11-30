@@ -86,7 +86,7 @@ export type AgentBodyProps = {
   access: Access;
   onOpenRuns: () => void;
   onOpenIntegrations: () => void;
-  onRetryRuns: () => void;
+  onRetryRuns?: (() => void) | undefined;
 };
 
 const FailingBody = ({ agent, on }: { agent: FailingAgent; on: AgentBodyProps }) => (
@@ -108,13 +108,15 @@ const FailingBody = ({ agent, on }: { agent: FailingAgent; on: AgentBodyProps })
           {on.access === 'viewer' ? null : (
             <div className="flex gap-2">
               <Button onClick={on.onOpenIntegrations}>Open Integrations</Button>
-              <Button
-                variant="primary"
-                startIcon={<Icon icon={RefreshIcon} size={14} />}
-                onClick={on.onRetryRuns}
-              >
-                {agent.retryLabel}
-              </Button>
+              {on.onRetryRuns === undefined ? null : (
+                <Button
+                  variant="primary"
+                  startIcon={<Icon icon={RefreshIcon} size={14} />}
+                  onClick={on.onRetryRuns}
+                >
+                  {agent.retryLabel}
+                </Button>
+              )}
             </div>
           )}
         </>

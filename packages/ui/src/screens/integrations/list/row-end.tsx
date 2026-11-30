@@ -4,7 +4,7 @@ import { Icon, MoreHorizontalIcon } from '#ui/icon/index';
 import { Menu } from '#ui/surfaces/index';
 import type { Extension } from '#ui/screens/integrations/types';
 
-/** A row's one control: the feeder switch, the fix, the menu, or nothing for a Viewer. */
+/** A row's one control: the feeder switch when it has a handler, the fix, the menu, or nothing for a Viewer. */
 export const RowEnd = ({
   extension,
   canManage,
@@ -16,12 +16,12 @@ export const RowEnd = ({
   canManage: boolean;
   stale: boolean;
   onAction: (id: string, action: string) => void;
-  onFeeder: (id: string, on: boolean) => void;
+  onFeeder?: ((id: string, on: boolean) => void) | undefined;
 }) => {
   const { end } = extension;
   switch (end.kind) {
     case 'switch':
-      return (
+      return onFeeder === undefined ? null : (
         <Switch
           aria-label={`Take new items from ${extension.name}`}
           checked={end.on}
