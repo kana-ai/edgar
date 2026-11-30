@@ -418,6 +418,8 @@ describe('pollFeed', () => {
         progress: 'refused',
       },
     });
+    const stamped = z.object({ at: z.iso.datetime({ offset: true }) });
+    expect(stamped.safeParse(stored.cursor.last_failure).success).toBe(true);
     expect(stored.cursor.due_at.getTime()).toBeGreaterThan(Date.now() + 100_000);
     expect(stored.runs).toEqual([]);
   });

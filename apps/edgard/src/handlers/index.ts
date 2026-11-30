@@ -26,6 +26,7 @@ import {
   type CredentialsDependencies,
 } from './credentials';
 import { createDoctor } from './doctor';
+import { createHealth } from './health';
 import { createCardsRun, createFeedsPause, createFeedsResume } from './feeds';
 import { createClaims, createClaimsHold, createClaimsRelease } from './claims';
 import { createPause, createPauseEnd, createPauseStart } from './pause';
@@ -100,6 +101,7 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
     settings: createSettings(dependencies),
     settingsPreview: createSettingsPreview(dependencies),
     settingsChange: createSettingsChange(dependencies),
+    health: createHealth(dependencies),
     doctor: createDoctor(dependencies),
     extensions: createExtensions(dependencies),
     agentsList: createAgentsList(dependencies),
