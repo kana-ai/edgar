@@ -5,7 +5,7 @@ import { runDoctor } from '../../src/checks/run';
 import { formatReport } from '../../src/report/format';
 
 const workspace: Workspace = {
-  root: '/w',
+  root: '/nowhere',
   file: WorkspaceFile.parse({ workspace: { name: 'team' } }),
   projects: [],
 };
