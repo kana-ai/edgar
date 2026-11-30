@@ -13,6 +13,18 @@ export const runStatuses = [
   'parked',
 ] as const;
 
+/** The states each run state may move to, which the `runs_move_check` trigger enforces; finished states move nowhere. */
+export const runMoves = {
+  pending: ['claimed', 'cancelled', 'failed'],
+  claimed: ['running', 'pending', 'cancelled', 'parked'],
+  running: ['waiting', 'pending', 'succeeded', 'failed', 'cancelled', 'parked'],
+  waiting: ['pending', 'failed', 'cancelled'],
+  parked: ['pending', 'cancelled', 'failed'],
+  succeeded: [],
+  failed: [],
+  cancelled: [],
+} as const satisfies Record<(typeof runStatuses)[number], readonly (typeof runStatuses)[number][]>;
+
 /** What a waiting run waits on. */
 export const runWaits = ['person', 'signal', 'time'] as const;
 

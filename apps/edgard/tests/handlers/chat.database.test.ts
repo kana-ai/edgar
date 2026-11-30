@@ -144,6 +144,12 @@ const answeredStep = await database
   })
   .returning('id')
   .executeTakeFirstOrThrow();
+for (const status of ['claimed', 'running'] as const)
+  await database
+    .updateTable('runs')
+    .set({ status })
+    .where('id', '=', answered.value.runId)
+    .execute();
 await database
   .updateTable('runs')
   .set({
