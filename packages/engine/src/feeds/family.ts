@@ -1,0 +1,159 @@
+import { runId, type FeedItem, type ProjectId, type RunId } from '@edgar/core';
+import type { DatabaseTransaction } from '@edgar/database';
+import { sql, type RawBuilder } from 'kysely';
+import { runMoves } from '../machine/run';
+
+/** The runs a family holds: those its card started, by the card's trigger key and its numbered runs, or, for a sighting with a fingerprint, those of the mount whose item had that fingerprint. */
+export type Family =
+  | { readonly key: string; readonly ticket: string }
+  | { readonly extension: string; readonly fingerprint: string };
+
+const repeatInfix = ':recurrence:';
+const repeatNumber = /:recurrence:(\d+)$/;
+
+/**
+ * The trigger key of a card's next run after its first: the card's key and the run's number, the one scheme recurrences and runs of a card that came back share.
+ * @param key The card's trigger key.
+ * @param n The run's number, from 1.
+ * @returns The trigger key.
+ */
+export function repeatKey(key: string, n: number): string {
+  return `${key}${repeatInfix}${n}`;
+}
+
+/**
+ * Matches the runs a card started: its own trigger key and each numbered run after it.
+ * @param column The trigger key column, such as runs.trigger_key.
+ * @param key The card's trigger key, as text or as an expression.
+ * @returns The condition.
+ */
+export function startedBy(column: string, key: string | RawBuilder<string>): RawBuilder<boolean> {
+  const trigger = sql.ref(column);
+  const text = typeof key === 'string' ? sql<string>`${key}::text` : key;
+  return sql<boolean>`(${trigger} = ${text} OR starts_with(${trigger}, (${text}) || ${repeatInfix}))`;
+}
+
+/**
+ * The number of a family's next run: one past the highest its runs used, so its trigger key stays unique.
+ * @param runs The family's runs.
+ * @returns The number.
+ */
+export function nextNumber(runs: readonly { readonly trigger_key: string }[]): number {
+  const used = runs.map((run) => Number(repeatNumber.exec(run.trigger_key)?.[1] ?? 0));
+  return Math.max(0, ...used) + 1;
+}
+
+/**
+ * Reads a family's runs, newest first: the runs its trigger key or fingerprint names, and every retry of them down the retry chain, since a retry copies the run's card under a trigger key of its own.
+ * @param open The transaction.
+ * @param family The trigger key, or the mount and fingerprint.
+ * @param project The project whose runs count, or undefined on a mount several projects share.
+ * @returns The runs.
+ */
+export async function familyRuns(
+  open: DatabaseTransaction,
+  family: Family,
+  project: ProjectId | undefined,
+) {
+  return open
+    .withRecursive('family(id)', (creator) => {
+      const named = creator
+        .selectFrom('runs')
+        .select('id')
+        .where((where) =>
+          'key' in family
+            ? where.and([where('ticket', '=', family.ticket), startedBy('trigger_key', family.key)])
+            : where.and([
+                sql<boolean>`input->'item'->>'fingerprint' = ${family.fingerprint}`,
+                sql<boolean>`starts_with(trigger_key, ${`${family.extension}:`})`,
+              ]),
+        );
+      const roots = project === undefined ? named : named.where('project_id', '=', project);
+      return roots.union(
+        creator
+          .selectFrom('runs')
+          .innerJoin('family', 'family.id', 'runs.retry_of')
+          .select('runs.id'),
+      );
+    })
+    .selectFrom('runs')
+    .select(['id', 'status', 'ticket', 'settings', 'trigger_key', 'created_at'])
+    .select(sql<string | null>`input->'item'->>'title'`.as('title'))
+    .select(sql<string | null>`input->'item'->>'body'`.as('body'))
+    .where('id', 'in', (creator) => creator.selectFrom('family').select('family.id'))
+    .orderBy('created_at', 'desc')
+    .execute();
+}
+
+/** What a new open version of a card that already ran means: the card's newest run takes it, or the card came back after that run finished, so run `n` of its family starts. */
+type Again =
+  | { readonly kind: 'newest'; readonly run: RunId }
+  | { readonly kind: 'again'; readonly n: number };
+
+/** The feed that stored the version, the mount its card's runs are keyed by, and the project that runs it. */
+interface AgainFeed {
+  readonly storedBy: string;
+  readonly extension: string;
+  readonly projectId: ProjectId;
+}
+
+/** The parts of a version that tell whether a card came back: its id, its cleaned text and whether it is assigned to Edgar. */
+type Version = Pick<FeedItem, 'upstreamId' | 'assignedToEdgar'> & {
+  readonly title: string;
+  readonly body: string;
+};
+
+/**
+ * Decides what a new open version of a card means once the card has a run: when its newest run, retries counted, finished, and since that run started the card's title or text changed, or a version of it was closed, or was not assigned to Edgar while this one is, the next run of the card starts; otherwise the newest run takes the version, so Edgar's own comments and labels after a run start nothing.
+ * shortcut: a feed that reads only the cards assigned to Edgar never sees one handed to a person, so handing it back starts nothing unless it was also edited or reopened; carry the hand-over time on the item if that is ever needed.
+ * @param open The page's transaction.
+ * @param feed The feed that stored the version, the card's mount and the project that runs it.
+ * @param item The version, its text cleaned as a run's input keeps it.
+ * @returns The run that takes the version or the number of the next run, or undefined when the card never ran.
+ */
+export async function againOf(
+  open: DatabaseTransaction,
+  feed: AgainFeed,
+  item: Version,
+): Promise<Again | undefined> {
+  const family = { key: `${feed.extension}:${item.upstreamId}`, ticket: item.upstreamId };
+  const runs = await familyRuns(open, family, feed.projectId);
+  const newest = runs[0];
+  if (newest === undefined) return undefined;
+  const stays = { kind: 'newest', run: runId.parse(newest.id) } as const;
+  if (runMoves[newest.status].length > 0) return stays;
+  const edited = newest.title !== item.title || newest.body !== item.body;
+  if (!edited && !(await leftSince(open, feed.storedBy, item, newest.created_at))) return stays;
+  return { kind: 'again', n: nextNumber(runs) };
+}
+
+/**
+ * Whether a card left Edgar since a time: a version of it stored since then was closed, or was not assigned to Edgar while the new one is.
+ * @param open The page's transaction.
+ * @param stored The feed that stores the card's versions.
+ * @param item The new version.
+ * @param since When the card's newest run started.
+ * @returns Whether it left.
+ */
+async function leftSince(
+  open: DatabaseTransaction,
+  stored: string,
+  item: Version,
+  since: Date,
+): Promise<boolean> {
+  const left = await open
+    .selectFrom('feed_items')
+    .select('id')
+    .where('feed_id', '=', stored)
+    .where('upstream_id', '=', item.upstreamId)
+    .where('received_at', '>', since)
+    .where((where) =>
+      where.or([
+        where('state', 'in', ['closed', 'merged']),
+        ...(item.assignedToEdgar === true ? [where('assigned_to_edgar', '=', false)] : []),
+      ]),
+    )
+    .limit(1)
+    .executeTakeFirst();
+  return left !== undefined;
+}

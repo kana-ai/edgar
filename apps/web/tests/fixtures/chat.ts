@@ -80,6 +80,7 @@ export function runThread(
       runId: run,
       ticket,
       ticketKey: ticket,
+      source: 'linear',
       title: 'Fix the login page',
       state,
       project: 'web',

@@ -8,7 +8,7 @@ import { errors } from '../error';
 import type { Handler, ParsedOf } from '../http/pipeline';
 import { decodeCursor, encodeCursor, type Position } from './cursor';
 import { visibleProjects, type Visible } from './projects';
-import { cents } from './runs';
+import { cents, originKey, startOf } from './runs';
 
 /** What the agent handlers read: the database, the workspace's agent registry loaded anew on each call, and the skills edgar.toml forces on every agent. */
 export interface AgentsDependencies {
@@ -270,6 +270,8 @@ async function sessionRows(database: Database, visible: Visible, name: string, p
         'runs.ticket',
         'runs.title',
         'runs.status',
+        'runs.trigger_key',
+        originKey,
         sql<string | null>`runs.input #>> '{item,key}'`.as('ticket_key'),
         select
           .cast<number>(
@@ -305,6 +307,7 @@ async function sessionsOf(database: Database, visible: Visible, name: string, pa
     runId: row.run_id,
     ticket: (row.ticket ?? '').slice(0, 40),
     ...(row.ticket_key === null ? {} : { ticketKey: row.ticket_key.slice(0, 40) }),
+    ...startOf(row.trigger_key, row.origin_key),
     title: row.title.slice(0, 200),
     runState: row.status,
     model: row.model.slice(0, 64),

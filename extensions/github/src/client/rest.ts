@@ -41,6 +41,8 @@ export interface GithubCredential {
   readonly renew?: (refused: Secret) => Promise<Result<Secret, ProviderError>>;
   /** The login of the App's bot account, which `/user` does not answer for an installation token; absent for a token, whose account `/user` names. */
   readonly login?: () => Promise<Result<string, ProviderError>>;
+  /** Whether the App's installation was granted write on a permission, such as `actions`, as its token answer lists; absent for a token, whose grants GitHub does not list. */
+  readonly writes?: (permission: string) => Promise<Result<boolean, ProviderError>>;
 }
 
 /** One REST call: the method, the path with its query, an optional JSON body and the ETag of a cached answer. */

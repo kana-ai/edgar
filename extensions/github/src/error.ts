@@ -32,6 +32,12 @@ export const errors = {
     description: 'The GitHub token may not run #{operation}.',
     fix: 'Give the token, or the App installation, access to the repository and the issues permission.',
   },
+  error_github_rerun_not_permitted: {
+    kind: 'denied',
+    description:
+      'The GitHub App may not rerun check #{check}: its installation has no write on #{permission}.',
+    fix: 'Nothing to do: EDGAR runs the checks again with an empty commit on its own branch. To rerun one check alone, grant the App that write.',
+  },
   error_github_alerts_denied: {
     kind: 'denied',
     description:

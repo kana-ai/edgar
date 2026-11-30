@@ -16,11 +16,11 @@ import {
   type DatabaseFailure,
   type DatabaseTransaction,
 } from '@edgar/database';
-import { sql } from 'kysely';
 import { z } from 'zod';
 import { owe } from '../delivery/owe';
 import { clean, clipBytes } from './comments';
 import { DeployWatch, holds } from './deploys';
+import { familyRuns, nextNumber, type Family } from './family';
 import { trackerCard } from './mirror';
 
 /** What intake asks about a new sighting of a card whose run succeeded with a fix: the releases and forges by mount, and the compare answers already known, shared with the deploy watch since whether one commit holds another never changes. */
@@ -55,11 +55,6 @@ export interface Seen {
   readonly fingerprint?: string;
 }
 
-/** The runs a sighting is matched against: those of the card's trigger key and its recurrences, or, when the sighting has a fingerprint, those of the mount whose item had that fingerprint. */
-type Family =
-  | { readonly key: string }
-  | { readonly extension: string; readonly fingerprint: string };
-
 /** Where one sighting's build stands against the fix. */
 type Verdict =
   | { readonly kind: 'holds' | 'lacks' | 'undecided' }
@@ -79,7 +74,6 @@ interface Asking {
 const questionLimit = 20;
 
 const fullCommit = /^[0-9a-f]{40}$/;
-const recurrenceNumber = /:recurrence:(\d+)$/;
 const seenTime = z.iso.datetime({ offset: true });
 
 /** What a release provider's failure says on a card, by its kind, so no vendor text reaches the card. */
@@ -141,56 +135,13 @@ function familyOf(
 ): { readonly family: Family; readonly lookup: string } {
   if (seen.fingerprint === undefined)
     return {
-      family: { key: `${extension}:${item.upstreamId}` },
+      family: { key: `${extension}:${item.upstreamId}`, ticket: item.upstreamId },
       lookup: `key:${extension}:${item.upstreamId}`,
     };
   return {
     family: { extension, fingerprint: seen.fingerprint },
     lookup: `fingerprint:${extension}:${seen.fingerprint}`,
   };
-}
-
-/**
- * Reads a family's runs, newest first: the runs its trigger key or fingerprint names, and every retry of them down the retry chain, since a retry copies the run's card under a trigger key of its own.
- * @param open The transaction.
- * @param family The trigger key, or the mount and fingerprint.
- * @param project The project whose runs count, or undefined on a mount several projects share.
- * @returns The runs.
- */
-async function familyRuns(
-  open: DatabaseTransaction,
-  family: Family,
-  project: ProjectId | undefined,
-) {
-  return open
-    .withRecursive('family(id)', (creator) => {
-      const named = creator
-        .selectFrom('runs')
-        .select('id')
-        .where((where) =>
-          'key' in family
-            ? where.or([
-                where('trigger_key', '=', family.key),
-                sql<boolean>`starts_with(trigger_key, ${`${family.key}:recurrence:`})`,
-              ])
-            : where.and([
-                sql<boolean>`input->'item'->>'fingerprint' = ${family.fingerprint}`,
-                sql<boolean>`starts_with(trigger_key, ${`${family.extension}:`})`,
-              ]),
-        );
-      const roots = project === undefined ? named : named.where('project_id', '=', project);
-      return roots.union(
-        creator
-          .selectFrom('runs')
-          .innerJoin('family', 'family.id', 'runs.retry_of')
-          .select('runs.id'),
-      );
-    })
-    .selectFrom('runs')
-    .select(['id', 'status', 'ticket', 'settings', 'trigger_key'])
-    .where('id', 'in', (creator) => creator.selectFrom('family').select('family.id'))
-    .orderBy('created_at', 'desc')
-    .execute();
 }
 
 /**
@@ -218,10 +169,9 @@ async function fixedRunOf(
   const watch = waits.map((wait) => DeployWatch.safeParse(wait.input)).find((read) => read.success);
   if (watch === undefined || !watch.success) return undefined;
   const card = trackerCard(latest.settings, latest.ticket);
-  const used = runs.map((run) => Number(recurrenceNumber.exec(run.trigger_key)?.[1] ?? 0));
   return {
     fixed: { id: runId.parse(latest.id), card, watch: watch.data },
-    n: Math.max(0, ...used) + 1,
+    n: nextNumber(runs),
   };
 }
 

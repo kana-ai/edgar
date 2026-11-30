@@ -19,6 +19,7 @@ const hidden = await seedRun(database, beta, { status: 'running' });
 const empty = await seedRun(database, alpha, { status: 'running' });
 const gone = await seedRun(database, alpha, { status: 'running' });
 const broken = await seedRun(database, alpha, { status: 'running' });
+const risked = await seedRun(database, alpha, { status: 'running' });
 const base = 'b'.repeat(40);
 const slot = { path: '/srv/slots/alpha-1', base };
 
@@ -107,6 +108,18 @@ for (const id of [run, hidden]) {
 }
 await stepWith(gone, 'recorded', 1, { ...state, rounds: [roundOf(1, ['src/a.ts'])] });
 await stepWith(broken, 'verify', 1, { ...state, verify: { verdict: 'maybe', checks: [] } });
+await stepWith(risked, 'ready', 1, {
+  ...state,
+  slot,
+  rounds: [
+    {
+      ...roundOf(1, ['src/a.ts']),
+      unreviewed: null,
+      risk: { level: 'low', reason: 'A one-line change behind a test.' },
+    },
+  ],
+  verify: { verdict: 'passed', checks: [] },
+});
 
 const unified = [
   'diff --git a/src/a.ts b/src/a.ts',
@@ -167,6 +180,13 @@ describe('runsChecks', () => {
 });
 
 describe('runsChanges', () => {
+  test("lists the changed paths when the rounds carry fields the list does not read, such as the bouncer's risk", async () => {
+    expect(await changes({ runId: risked }, viewer)).toEqual({
+      ok: true,
+      value: { truncated: false, files: [{ path: 'src/a.ts', added: 0, removed: 0 }] },
+    });
+  });
+
   test("lists the latest round's changed paths", async () => {
     expect(await changes({ runId: run }, viewer)).toEqual({
       ok: true,

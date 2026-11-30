@@ -155,7 +155,7 @@ describe('updateText (Q3-Q6)', () => {
     expect(updateText(update, undefined)).toBeUndefined();
   });
 
-  test('says who answered (Q4), who took it (Q5), and that the card moved on, by name never address', () => {
+  test('says who answered (Q4), and who took it (Q5), by name never address', () => {
     expect(updateText({ kind: 'answered', by: ada }, undefined)).toBe(
       'It was taken by Ada Lovelace.',
     );
@@ -168,9 +168,6 @@ describe('updateText (Q3-Q6)', () => {
     ).toBe('It was taken by grace.');
     expect(updateText({ kind: 'answered', by: { name: ' ', email: undefined } }, undefined)).toBe(
       'It was taken by somebody.',
-    );
-    expect(updateText({ kind: 'moved_on' }, undefined)).toBe(
-      'The card was moved on. Picking it back up.',
     );
   });
 

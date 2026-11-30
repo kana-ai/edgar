@@ -53,6 +53,11 @@ export const errors = {
     description: 'The runtime #{runtime} cannot resume a session.',
     fix: 'Start a fresh session and give it the task again.',
   },
+  error_runtime_conversation_lost: {
+    kind: 'not_found',
+    description: '#{runtime} no longer has the conversation of the session it was asked to resume.',
+    fix: 'Nothing to do: the step starts a new session with its task.',
+  },
   error_runtime_budget_stopped: {
     kind: 'rate_limited',
     description: 'The session of #{runtime} reached its spending cap.',

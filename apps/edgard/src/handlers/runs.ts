@@ -90,6 +90,30 @@ const StoredBehalf = z.object({
 /** The first word of a trigger key, such as `linear` in `linear:card-1`, which names what started the run. */
 const sourcePattern = /^([a-z][a-z0-9-]{0,39}):/;
 
+/** The trigger key of the first run of a retried run's ticket, selected beside a run joined as `runs`; null for a run that is no retry. */
+export const originKey = sql<
+  string | null
+>`case when runs.trigger_key like 'retry:%' then (select earliest.trigger_key from runs as earliest where earliest.project_id = runs.project_id and earliest.ticket = runs.ticket order by earliest.created_at, earliest.id limit 1) end`.as(
+  'origin_key',
+);
+
+/**
+ * Says what started a run, and for a retry what started its ticket's first run.
+ * @param triggerKey The run's trigger key.
+ * @param origin The trigger key of its ticket's first run when it is a retry, else null.
+ * @returns The first word of the run's trigger key, empty when it has none, and the origin's when it has one.
+ */
+export function startOf(
+  triggerKey: string,
+  origin: string | null,
+): Pick<RunListItem, 'source' | 'origin'> {
+  const first = origin === null ? undefined : sourcePattern.exec(origin)?.[1];
+  return {
+    source: sourcePattern.exec(triggerKey)?.[1] ?? '',
+    ...(first === undefined ? {} : { origin: first }),
+  };
+}
+
 /** The start of the trigger key of every run a Chat message starts; such a run answers in Chat and is never listed among the work runs. */
 export const chatTriggerPrefix = 'answer:ui:';
 

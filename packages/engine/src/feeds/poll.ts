@@ -38,6 +38,7 @@ import { cancelRun } from '../store/cancel';
 import { failureJson, type FailureFacts } from '../store/guard';
 import { createRun, type CreatedRun, type NewRun } from '../store/runs';
 import { cardClosedSignal, sendSignal } from '../store/signals';
+import { againOf, repeatKey, startedBy } from './family';
 import { batchingOf, joinBatch, type Batching } from './batches';
 import { clean, clipBytes, storeComments } from './comments';
 import { mirrorOf, type Mirror } from './mirror';
@@ -320,7 +321,7 @@ function closes(feed: ClaimedFeed, item: Pick<FeedItem, 'state' | 'version'>): b
 const closedReason = 'The card was closed upstream.';
 
 /**
- * Selects the unfinished runs of a card, in every project that reads the polled mount: the run the card started and the retries of a run of the card.
+ * Selects the unfinished runs of a card, in every project that reads the polled mount: the runs the card started and the retries of a run of the card.
  * @param open The page's transaction.
  * @param feed The polled feed.
  * @param item The item.
@@ -341,7 +342,7 @@ function runsOfCard(
     .where('ticket', '=', item.upstreamId)
     .where((where) =>
       where.or([
-        where('trigger_key', '=', `${feed.extension}:${item.upstreamId}`),
+        startedBy('trigger_key', `${feed.extension}:${item.upstreamId}`),
         where('retry_of', 'is not', null),
       ]),
     )
@@ -510,7 +511,7 @@ function itemInput(item: StoredItem) {
  * @param trust Whether its author is on the team.
  * @param options The workflow, release, budget and deadline.
  * @param batching The finding's batch, or undefined when it is worked alone.
- * @param recurrence The fixed run whose fix did not hold, when the item is seen again on a build that holds it.
+ * @param repeat The run's number when it is not the card's first, and the fixed run whose fix did not hold when the item is seen again on a build that holds it.
  * @returns The new run, and the card it files on its feed's tracker, if it files one.
  */
 function runOf(
@@ -519,12 +520,13 @@ function runOf(
   trust: Trust,
   options: PollOptions,
   batching: Batching | undefined,
-  recurrence?: Extract<Sighting, { readonly kind: 'recurred' }>,
+  repeat?: { readonly n: number; readonly of?: RunId },
 ): { readonly run: NewRun; readonly mirror: Mirror | undefined } {
   const workflow = options.workflows.find((candidate) => candidate.name === feed.settings.workflow);
   if (workflow === undefined)
     throw new Error(`feed ${feed.name} was claimed for a workflow this release does not run`);
-  const triggerKey = `${feed.extension}:${item.upstreamId}${recurrence === undefined ? '' : `:recurrence:${recurrence.n}`}`;
+  const key = `${feed.extension}:${item.upstreamId}`;
+  const triggerKey = repeat === undefined ? key : repeatKey(key, repeat.n);
   const tracker = feed.settings.tracker;
   const mirror = mirrorOf(
     { mount: feed.extension, tracker },
@@ -552,7 +554,7 @@ function runOf(
       trust,
       item: itemInput(item),
       ...(batching === undefined ? {} : { riders: [] }),
-      ...(recurrence === undefined ? {} : { recurrenceOf: recurrence.fixed.id }),
+      ...(repeat?.of === undefined ? {} : { recurrenceOf: repeat.of }),
     },
     actor: { kind: 'feeder', id: feed.name },
     ...(batching === undefined
@@ -649,6 +651,8 @@ async function insertItem(
       trust,
       title: item.title,
       body: item.body,
+      state: item.state,
+      assigned_to_edgar: item.assignedToEdgar === true,
     })
     .onConflict((conflict) =>
       conflict.columns(['feed_id', 'upstream_id', 'upstream_version']).doNothing(),
@@ -738,7 +742,7 @@ async function storeItem(
 }
 
 /**
- * Starts the run a stored item wakes, or puts a batched finding into the run of its batch, and links the item's row to that run; a sighting whose fix did not hold starts a recurrence of the fixed run, never batched.
+ * Starts the run a stored item wakes, or puts a batched finding into the run of its batch, and links the item's row to that run; a sighting whose fix did not hold starts a recurrence of the fixed run, never batched; a card that already ran links to its newest run, or starts its next run when it came back after that run finished.
  * @param open The page's transaction.
  * @param feeds The polled feed, which stored the item, the feed that runs it, and the item's recurrence when it is one.
  * @param item The item, its text cleaned.
@@ -768,11 +772,26 @@ async function runFor(
     projectId: feeds.runs.project_id,
     feed: feeds.runs.name,
   };
+  const card = batching === undefined && Object.keys(seenOf(item)).length === 0;
+  const again =
+    card && recurrence === undefined
+      ? await againOf(open, { ...place, extension: feeds.runs.extension }, item)
+      : undefined;
   const joined =
-    batching === undefined ? undefined : await joinBatch(open, place, batching, itemInput(item));
+    batching === undefined
+      ? again?.kind === 'newest'
+        ? again.run
+        : undefined
+      : await joinBatch(open, place, batching, itemInput(item));
+  const repeat =
+    recurrence === undefined
+      ? again?.kind === 'again'
+        ? { n: again.n }
+        : undefined
+      : { n: recurrence.n, of: recurrence.fixed.id };
   const run =
     joined === undefined
-      ? await startRun(open, runOf(feeds.runs, item, trust, options, batching, recurrence))
+      ? await startRun(open, runOf(feeds.runs, item, trust, options, batching, repeat))
       : { runId: joined, created: false };
   await open
     .updateTable('feed_items')

@@ -163,29 +163,51 @@ async function based(
   return ok({ ...state.ci, baseRerun: true });
 }
 
+/** The message of the empty commit that runs a pull request's checks again when the forge refuses to rerun them one by one. */
+const rerunMessage = 'Run the checks again';
+
 /**
- * Re-runs head checks and counts each rerun by name; a check the forge refuses to rerun spends all its reruns, so its failure counts as real and goes to the fixer by name.
+ * Re-runs head checks and counts each rerun by name. When the forge refuses to rerun a check, as a GitHub App without write on Actions or Checks does, one empty commit on the run's own branch runs every check again, and counts as a rerun of each refused check; a squash merge drops it.
+ * shortcut: a lost answer to the empty commit makes the retry find the branch moved, a conflict that ends the run; look the commit up by its message on the branch when that shows up.
  * @param forge The forge.
  * @param state The drafted state.
- * @param checks The checks to rerun, by id, and the head's checks, to name them.
- * @param maxReruns How many reruns one check gets.
+ * @param ids The checks to rerun, by id.
+ * @param head The head's checks, to name them.
  * @param signal Stops the calls.
- * @returns The reruns spent, or the failure.
+ * @returns The reruns spent and the head they run on, or the failure.
  */
 async function rerun(
   forge: Forge,
   state: DraftedState,
-  checks: { readonly ids: readonly string[]; readonly head: readonly CheckRun[] },
-  maxReruns: number,
+  ids: readonly string[],
+  head: readonly CheckRun[],
   signal: AbortSignal,
-): Promise<Result<Record<string, number>, CallFailure>> {
+): Promise<
+  Result<{ readonly reruns: Record<string, number>; readonly head: string }, CallFailure>
+> {
   const reruns = { ...state.ci.reruns };
-  for (const check of checks.head.filter((entry) => checks.ids.includes(entry.id))) {
+  const refused: string[] = [];
+  for (const check of head.filter((entry) => ids.includes(entry.id))) {
     const done = await forge.rerun(state.project.repository, check.id, signal);
     if (!done.ok && done.error.kind !== 'denied') return done;
-    reruns[check.name] = done.ok ? (reruns[check.name] ?? 0) + 1 : maxReruns;
+    if (done.ok) reruns[check.name] = (reruns[check.name] ?? 0) + 1;
+    else refused.push(check.name);
   }
-  return ok(reruns);
+  if (refused.length === 0) return ok({ reruns, head: state.head });
+  const made = await forge.commit(
+    {
+      repository: state.project.repository,
+      branch: state.branch,
+      expectedHead: state.head,
+      message: rerunMessage,
+      files: [],
+      signOff: state.project.signOff,
+    },
+    signal,
+  );
+  if (!made.ok) return made;
+  for (const name of refused) reruns[name] = (reruns[name] ?? 0) + 1;
+  return ok({ reruns, head: made.value.sha });
 }
 
 /**
@@ -242,14 +264,13 @@ export async function cycled(
     case 'wait':
       return pending(ports, state);
     case 'rerun': {
-      const spent = await rerun(
-        forge.value,
-        state,
-        { ids: action.checks, head: head.value },
-        ports.limits.maxRepairs,
-        signal,
-      );
-      return spent.ok ? ok({ ...state, ci: { ...ci.value, reruns: spent.value } }) : spent;
+      const spent = await rerun(forge.value, state, action.checks, head.value, signal);
+      if (!spent.ok) return spent;
+      return ok({
+        ...state,
+        head: spent.value.head,
+        ci: { ...ci.value, reruns: spent.value.reruns },
+      });
     }
     case 'ready':
       return ok({

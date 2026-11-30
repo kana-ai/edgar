@@ -40,6 +40,7 @@ export type RuntimeErrorCode =
   | 'error_runtime_version_unsupported'
   | 'error_runtime_read_only'
   | 'error_runtime_resume_unsupported'
+  | 'error_runtime_conversation_lost'
   | 'error_runtime_budget_stopped'
   | 'error_runtime_silent'
   | 'error_runtime_timed_out'
@@ -86,6 +87,24 @@ export function sessionSilent(runtime: string, minutes: number): ProviderError {
     ...problem(errors, 'error_runtime_silent', { runtime, minutes: String(minutes) }),
     retry: 'temporary',
     progress: 'sent_without_answer',
+    provider: runtime,
+    operation: 'turn',
+    vendorCode: undefined,
+    target: undefined,
+    cause: undefined,
+  };
+}
+
+/**
+ * Builds the failure of a resumed turn whose runtime no longer has the session's conversation; the step starts a new session with its task.
+ * @param runtime The runtime.
+ * @returns The permanent, refused failure.
+ */
+export function conversationLost(runtime: string): ProviderError {
+  return {
+    ...problem(errors, 'error_runtime_conversation_lost', { runtime }),
+    retry: 'permanent',
+    progress: 'refused',
     provider: runtime,
     operation: 'turn',
     vendorCode: undefined,
