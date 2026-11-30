@@ -73,7 +73,7 @@ export async function enqueue(open: DatabaseTransaction, message: OutboxInput): 
 }
 
 /**
- * Marks dead the messages whose sender lapsed after their last attempt.
+ * Marks dead the messages whose sender lapsed after their last attempt, dated now as a settle dates its dead messages.
  * @param open The claim's transaction.
  * @param release The release writing.
  * @returns The dead messages, for their runs' journals.
@@ -87,6 +87,7 @@ async function lapsedDead(open: DatabaseTransaction, release: string): Promise<r
       lease_token_hash: null,
       lease_expires_at: null,
       last_failure: jsonb(failure),
+      ready_at: sql<Date>`now()`,
     })
     .where('status', '=', 'sending')
     .where('lease_expires_at', '<', sql<Date>`now()`)

@@ -145,4 +145,16 @@ describe('the delivery tables', () => {
       ).ok,
     }).toEqual({ sending: true, owed: true });
   });
+
+  test('index the dead messages, failed writes and parked runs the health counters count', async () => {
+    const names = ['outbox_dead_index', 'owed_writes_failed_index', 'runs_parked_index'];
+    const indexes = await sql<{ definition: string }>`
+      SELECT indexdef AS definition FROM pg_indexes
+      WHERE indexname IN (${sql.join(names)}) ORDER BY indexname`.execute(database);
+    expect(indexes.rows.map((row) => row.definition)).toEqual([
+      "CREATE INDEX outbox_dead_index ON public.outbox USING btree (ready_at) WHERE (status = 'dead'::text)",
+      "CREATE INDEX owed_writes_failed_index ON public.owed_writes USING btree (updated_at) WHERE (status = 'failed'::text)",
+      "CREATE INDEX runs_parked_index ON public.runs USING btree (id) WHERE (status = 'parked'::text)",
+    ]);
+  });
 });

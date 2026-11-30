@@ -27,6 +27,7 @@ import {
   type Database,
   type DatabaseFailure,
   type DatabaseTransaction,
+  type JsonValue,
 } from '@edgar/database';
 import { sql } from 'kysely';
 import { z } from 'zod';
@@ -224,6 +225,15 @@ async function claimFeed(
   return claimed.rows[0];
 }
 
+/**
+ * Turns failure facts into a cursor's last failure, stamped with the database's time, so an Admin sees when it happened.
+ * @param failure What failed.
+ * @returns The stored JSON.
+ */
+function stampedFailure(failure: FailureFacts) {
+  return sql<JsonValue>`${jsonb(failureJson(failure))} || jsonb_build_object('at', now())`;
+}
+
 /** How many polls in a row fail before people hear the feed is unhealthy. */
 const unhealthyFailures = 3;
 
@@ -248,7 +258,7 @@ async function recordFailure(
       .updateTable('cursors')
       .set({
         failures: sql<number>`least(failures + 1, 32767)`,
-        last_failure: jsonb(failureJson(failure)),
+        last_failure: stampedFailure(failure),
         due_at: sql<Date>`now() + make_interval(secs => ${delay})`,
       })
       .where('feed_id', '=', feed.feed_id)
@@ -479,6 +489,9 @@ function requestedOf(item: StoredItem) {
   const email = person.email === undefined ? undefined : clipBytes(clean(person.email), 320);
   return { requestedBy: { name, ...(email === undefined ? {} : { email }) } };
 }
+
+/** The card a feeder run carries in its input, so a workflow's input schema can be checked against every key the feed may store. */
+export type RunItem = ReturnType<typeof itemInput>;
 
 /**
  * The item as a run carries it, its text plain stored text, with its short key, whose request it is, comments and links when the feeder gave them, so a run of an item with none carries the shape it had before they existed.
@@ -918,7 +931,7 @@ async function commitPage(
       failures: 0,
       ...(skipped?.misfit === undefined
         ? {}
-        : { last_failure: jsonb(failureJson(skippedFacts(skipped.item, skipped.misfit))) }),
+        : { last_failure: stampedFailure(skippedFacts(skipped.item, skipped.misfit)) }),
       due_at: sql<Date>`now() + make_interval(secs => ${dueSeconds})`,
     })
     .where('feed_id', '=', feed.feed_id)
