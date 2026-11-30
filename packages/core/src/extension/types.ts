@@ -4,6 +4,7 @@ import type { Result } from '../result/value';
 import type { Channel } from '../sources/chat';
 import type { EvidenceProvider } from '../sources/evidence';
 import type { LogSource } from '../logs/entry';
+import type { MembershipGate } from '../membership/gate';
 import type { Feeder } from '../sources/feeder';
 import type { Forge } from '../sources/forge';
 import type { Notifier } from '../sources/notifier';
@@ -125,6 +126,9 @@ export interface ExtensionCapabilities<
   readonly secrets?: (
     context: CapabilityContext<z.output<Options>, z.output<Variables>>,
   ) => SecretStore;
+  readonly membership?: (
+    context: CapabilityContext<z.output<Options>, z.output<Variables>>,
+  ) => MembershipGate;
   readonly tools?: readonly ToolDefinition<
     CapabilityContext<z.output<Options>, z.output<Variables>>
   >[];
@@ -171,6 +175,7 @@ export interface ExtensionMount<Name extends string = string> {
   readonly evidence: MountCapability<EvidenceProvider>;
   readonly slotEnvironment: MountCapability<SlotEnvironment>;
   readonly secrets: MountCapability<SecretStore>;
+  readonly membership: MountCapability<MembershipGate>;
   readonly tools: MountCapability<readonly MountedTool[]>;
   readonly routes: MountCapability<readonly MountedRoute[]>;
   readonly skills: readonly SkillEntry[] | undefined;

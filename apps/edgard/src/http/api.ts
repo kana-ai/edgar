@@ -4,9 +4,11 @@ import { loadConfiguration, type Workspace } from '@edgar/configuration';
 import {
   err,
   ok,
+  workspaceMembership,
   type Authentication,
   type Environment,
   type ExtensionMount,
+  type MembershipGate,
   type MountContext,
   type Problem,
   type Problems,
@@ -72,6 +74,28 @@ export function authenticationsOf(
   const problems: Problem[] = built.flatMap((result) => (result.ok ? [] : [result.error]));
   if (problems.length > 0) return err(problems);
   return ok(built.flatMap((result) => (result.ok ? [result.value] : [])));
+}
+
+/**
+ * Builds the sign-in of the mounted extensions: every authentication, and the workspace's one membership gate.
+ * @param mounts The mounted extensions.
+ * @param context The host context they are built with.
+ * @returns Both, or every capability that failed to build.
+ */
+function signInOf(
+  mounts: readonly ExtensionMount[],
+  context: MountContext,
+): Result<
+  {
+    readonly authentications: readonly Authentication[];
+    readonly gate: MembershipGate | undefined;
+  },
+  Problems
+> {
+  const authentications = authenticationsOf(mounts, context);
+  if (!authentications.ok) return authentications;
+  const gate = workspaceMembership(mounts, context);
+  return gate.ok ? ok({ authentications: authentications.value, gate: gate.value }) : gate;
 }
 
 /**
@@ -161,16 +185,17 @@ export async function startApi(
   const fetcher = (target: string, init: RequestInit) => fetch(target, init);
   const context = withSecrets(mounts.value, { environment, fetch: fetcher });
   if (!context.ok) return context;
-  const authentications = authenticationsOf(mounts.value, context.value);
-  if (!authentications.ok) return authentications;
+  const signIn = signInOf(mounts.value, context.value);
+  if (!signIn.ok) return signIn;
   const configuration = parseConfiguration(environment);
   if (!configuration.ok) return configuration;
   const database = createDatabase({ url: urls.value.application, ...defaultSessionLimits });
   const access = workspace.file.access;
   const options = {
     access: {
-      authentications: authentications.value,
-      members: (identity: Parameters<typeof resolveMember>[1]) => resolveMember(database, identity),
+      authentications: signIn.value.authentications,
+      members: (identity: Parameters<typeof resolveMember>[1]) =>
+        resolveMember(database, identity, signIn.value.gate),
       access,
       refused: (refusal: Problem) => {
         logger.log('warn', 'refused', { code: refusal.code });

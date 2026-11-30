@@ -1,13 +1,40 @@
-import { memberId } from '@edgar/core';
+import {
+  err,
+  memberId,
+  ok,
+  problem,
+  type MembershipGate,
+  type MembershipIntent,
+} from '@edgar/core';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
+import { errors } from '../../src/error';
 import { invitedIdentity, resolveMember } from '../../src/request/member';
 
 const fresh = await freshDatabase();
 const database = fresh.database;
 
 afterAll(fresh.drop);
+
+/**
+ * Builds a membership gate that records each intent it is asked about.
+ * @param admits Whether it admits.
+ * @returns The gate and the intents it was asked about.
+ */
+function recordingGate(admits: boolean): {
+  readonly gate: MembershipGate;
+  readonly asked: MembershipIntent[];
+} {
+  const asked: MembershipIntent[] = [];
+  const gate: MembershipGate = {
+    admit: async (_identity, intent) => {
+      asked.push(intent);
+      return admits ? ok(undefined) : err(problem(errors, 'error_access_refused'));
+    },
+  };
+  return { gate, asked };
+}
 
 /**
  * Waits until one session of the test database waits on a lock.
@@ -150,5 +177,64 @@ describe('resolveMember', () => {
       resolveMember(database, identity),
     ]);
     expect(first.ok && second.ok && first.value === second.value).toBe(true);
+  });
+});
+
+describe('resolveMember with a membership gate', () => {
+  test('asks the gate to admit a first sign-in as a join, then never asks again', async () => {
+    const { gate, asked } = recordingGate(true);
+    const identity = { subject: 'subject-joiner', email: 'joiner@example.com' };
+    const created = await resolveMember(database, identity, gate);
+    const found = await resolveMember(database, identity, gate);
+    expect([created.ok && found.ok && created.value === found.value, asked]).toEqual([
+      true,
+      ['join'],
+    ]);
+  });
+
+  test('asks the gate to admit the claim of an invitation', async () => {
+    const { gate, asked } = recordingGate(true);
+    const email = 'welcome@example.com';
+    await database
+      .insertInto('members')
+      .values({ identity: invitedIdentity(email), email, display_name: email })
+      .execute();
+    await resolveMember(database, { subject: 'subject-welcome', email }, gate);
+    expect([asked, await identitiesOf(email)]).toEqual([
+      ['accept_invitation'],
+      ['subject-welcome'],
+    ]);
+  });
+
+  test('a refused join creates no member', async () => {
+    const { gate } = recordingGate(false);
+    const email = 'outsider@example.com';
+    const refused = await resolveMember(database, { subject: 'subject-outsider', email }, gate);
+    expect([refused, await identitiesOf(email)]).toMatchObject([
+      { ok: false, error: { code: 'error_access_refused' } },
+      [],
+    ]);
+  });
+
+  test('a refused claim leaves the invitation waiting', async () => {
+    const { gate } = recordingGate(false);
+    const email = 'pending@example.com';
+    await database
+      .insertInto('members')
+      .values({ identity: invitedIdentity(email), email, display_name: email })
+      .execute();
+    const refused = await resolveMember(database, { subject: 'subject-pending', email }, gate);
+    expect([refused, await identitiesOf(email)]).toMatchObject([
+      { ok: false, error: { code: 'error_access_refused' } },
+      [invitedIdentity(email)],
+    ]);
+  });
+
+  test('an active member is not asked again, even by a gate that now refuses', async () => {
+    const identity = { subject: 'subject-kept', email: 'kept-member@example.com' };
+    const created = await resolveMember(database, identity);
+    const { gate, asked } = recordingGate(false);
+    const found = await resolveMember(database, identity, gate);
+    expect([found, asked]).toEqual([created, []]);
   });
 });

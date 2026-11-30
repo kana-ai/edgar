@@ -46,6 +46,8 @@ export { environmentSecrets } from './secrets/environment';
 export { memorySecrets } from './secrets/memory';
 export type { SecretStore } from './secrets/store';
 export { workspaceSecrets } from './secrets/workspace';
+export type { MembershipGate, MembershipIntent } from './membership/gate';
+export { workspaceMembership } from './membership/workspace';
 export {
   fanOut,
   type FanOutFailure,
