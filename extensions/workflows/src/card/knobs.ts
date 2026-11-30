@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { errors } from '@edgar/agents';
 import type { ProjectFacts } from '../shared/state';
 import { reviewLimits } from '../verdicts/review';
-import { cardWorkflow } from './workflow';
+import { cardWorkflow } from './catalog';
 
 /** The knobs of every workflow a file names, by workflow name, as `[workflows."<name>"]` tables give them. */
 type FileKnobs = Readonly<Record<string, Readonly<Record<string, unknown>>>>;
