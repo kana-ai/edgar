@@ -11,7 +11,8 @@ import type { Configuration } from '../configuration';
 import { errors } from '../error';
 import { startApi } from '../http/api';
 import { startServer, startSocket } from '../http/server';
-import { startDaemonEngine, type DaemonEngine } from './engine';
+import type { DaemonEngine } from './context';
+import { startDaemonEngine } from './engine';
 import type { Logger } from './logger';
 import { resolveProcesses, workerSettings } from './workers';
 

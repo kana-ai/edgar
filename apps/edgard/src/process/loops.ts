@@ -1,0 +1,170 @@
+import { err, ok, type Problems, type Result } from '@edgar/core';
+import type { Database } from '@edgar/database';
+import type { Check } from '@edgar/doctor';
+import {
+  pollFeed,
+  serveCards,
+  watchDeploys,
+  watchPulls,
+  startEngine,
+  type Engine,
+  type PollOptions,
+  type SpendCaps,
+} from '@edgar/engine';
+import { gitPort, slots } from '@edgar/runtime';
+import { releaseBefore, type RunEnvironments } from '../cards/environments';
+import { releaseSlot } from '../sessions/host';
+import type { Stacks } from '../stacks/provider';
+import { pollBounds, pollLoop, watchLoop } from './feeds';
+import { spendMilliseconds, watchSpend } from './spend';
+import type { DiskFloor } from './disk';
+import type { Logger } from './logger';
+import { repliesWarning, startReplies, type ReplyState } from './replies';
+import { sweepBounds, sweepLoop, sweepSlots } from './sweep';
+import { windowLoop } from './windows';
+import type { DaemonEngine, EngineContext } from './context';
+import { announce, startedText, startHeartbeat, stopText } from './heartbeat';
+import { engineOptionsOf, type RunOptions, slotDaysOf, watchOf } from './options';
+
+/**
+ * Sweeps the slots of finished runs when this worker runs agent sessions; a worker without them makes no slots, so it has none to sweep. A run's slot environment, then its stack, are released before its slot is removed; the stack is found by its stored lease, so a run whose worker restarted still gives its stack back.
+ * @param root The workspace root, for slot_days.
+ * @param database The worker's database.
+ * @param context The logger and the session settings.
+ * @param released The runs' slot environments and stacks.
+ * @param signal Stops the sweep.
+ * @returns Once the signal aborted.
+ */
+async function sweepOf(
+  root: string,
+  database: Database,
+  context: EngineContext,
+  released: { readonly environments: RunEnvironments; readonly stacks: Stacks },
+  signal: AbortSignal,
+): Promise<void> {
+  const settings = context.sessions;
+  if (settings === undefined) return;
+  const service = slots(
+    { slots: settings.slotsRoot, mirrors: settings.mirrorsRoot },
+    gitPort,
+    releaseBefore(released.environments, releaseBefore(released.stacks, releaseSlot)),
+  );
+  const options = {
+    folder: settings.slotsRoot,
+    slots: service,
+    slotDays: () => slotDaysOf(root),
+    limits: sweepBounds,
+  };
+  await sweepLoop(async () => sweepSlots(database, options), signal, context.logger);
+}
+
+/**
+ * Reports the engine's health from the passes that have not succeeded lately, and warns, never fails, while the worker is low on disk or its Slack listener is stopped, so neither fails a deploy's health check.
+ * @param engine The running engine.
+ * @param replies The Slack listener's state.
+ * @param disk The worker's disk floor.
+ * @returns The engine check.
+ */
+function engineCheck(engine: Pick<Engine, 'lagging'>, replies: ReplyState, disk: DiskFloor): Check {
+  const lagging = engine.lagging();
+  if (lagging.length > 0)
+    return { name: 'engine', status: 'fail', detail: `lagging: ${lagging.join(', ')}` };
+  const warning = disk.warning() ?? repliesWarning(replies);
+  return warning === undefined
+    ? { name: 'engine', status: 'pass', detail: 'every pass succeeded lately' }
+    : { name: 'engine', status: 'warn', detail: warning };
+}
+
+/** How long the loop that serves card requests sleeps between passes, so an Admin's ask is read within seconds. */
+const cardMilliseconds = 2_000;
+
+/**
+ * Starts the feed poll loop and the loop that serves the cards an Admin asked runs for, on the same options.
+ * @param database The worker's database.
+ * @param polled The poll's options, whose signal stops both loops.
+ * @param logger Where both loops log.
+ * @returns The two loops, settled once the signal aborted.
+ */
+function feedLoops(
+  database: Database,
+  polled: PollOptions,
+  logger: Logger,
+): readonly [Promise<void>, Promise<void>] {
+  const { signal } = polled;
+  return [
+    pollLoop(() => pollFeed(database, polled), signal, logger),
+    watchLoop('card', () => serveCards(database, polled), signal, logger, cardMilliseconds),
+  ];
+}
+
+/**
+ * Watches the workspace's money caps once a minute, when it sets any, so a reached cap is told once per window.
+ * @param database The worker's database.
+ * @param caps The workspace's money caps.
+ * @param signal Stops the watch.
+ * @param logger Where a failed look is logged.
+ * @returns The watch, done once stopped.
+ */
+function spendLoop(
+  database: Database,
+  caps: SpendCaps,
+  signal: AbortSignal,
+  logger: Logger,
+): Promise<void> {
+  if (caps.daily === undefined && caps.monthly === undefined) return Promise.resolve();
+  return watchLoop('spend', () => watchSpend(database, caps), signal, logger, spendMilliseconds);
+}
+
+/**
+ * Starts the engine, the feed poll loop, the pull watch and the hearing of replies on a prepared database, with a heartbeat.
+ * @param options The engine's database, URL, release, slots, sources, `[access]`, triage cap, money caps, and the runs' slot environments and stacks.
+ * @param context Where the engine logs, and where a bug goes.
+ * @returns The engine, or the database failure that kept it from starting.
+ */
+export async function run(
+  options: RunOptions,
+  context: EngineContext,
+): Promise<Result<DaemonEngine, Problems>> {
+  const { database, root, release, slots, sources, access, workflows, routes } = options;
+  const { logger } = context;
+  const controller = new AbortController();
+  const signal = controller.signal;
+  const engine = await startEngine(engineOptionsOf(options, context, signal));
+  if (!engine.ok) return err([engine.error]);
+  logger.log('info', 'engine started', { worker: engine.value.workerId, release, slots });
+  const summary = startedText(release, context.processes ?? 1);
+  await announce(database, { state: 'started', release, summary }, context);
+  const feeds = { ...pollBounds, feeders: sources.feeders, workflows, release, signal };
+  const held = new Map<string, boolean>();
+  const fixes = { releases: sources.releases, forges: sources.forges, held };
+  const polled = {
+    ...feeds,
+    access: { grants: access.grants, bots: [] },
+    routes,
+    fixes,
+  };
+  const feeding = feedLoops(database, polled, logger);
+  const watch = {
+    ...watchOf(sources, polled, release, signal),
+    streaks: new Map<string, number>(),
+  };
+  const watching = watchLoop('pull', () => watchPulls(database, watch), signal, logger);
+  const now = () => new Date();
+  const deploys = { ...watch, releases: sources.releases, now, held, streaks: new Map() };
+  const deploying = watchLoop('deploy', () => watchDeploys(database, deploys), signal, logger);
+  const slack = startReplies(sources, { ...options, logger }, signal);
+  const sweeping = sweepOf(root, database, context, options, signal);
+  const windowing = windowLoop(database, options.projects, { ...feeds, ...sources }, logger);
+  const capping = spendLoop(database, options.spend, signal, logger);
+  const heartbeat = startHeartbeat(database, engine.value, { ...context, logger });
+  return ok({
+    check: () => engineCheck(engine.value, slack.state, options.disk),
+    stop: async () => {
+      clearInterval(heartbeat);
+      await announce(database, { state: 'stopped', release, summary: stopText(release) }, context);
+      controller.abort();
+      const loops = [...feeding, watching, deploying, slack.heard, sweeping, windowing, capping];
+      await Promise.all([engine.value.stopped, ...loops]);
+    },
+  });
+}
