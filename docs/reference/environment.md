@@ -77,7 +77,7 @@ For `api.openai.com`, the proxy uses ChatGPT logins first and API keys only as a
 2. the stored API keys of the member who started the run, then the API keys other members lend, oldest first;
 3. `OPENAI_API_KEY`.
 
-A run of a card an Admin asked for with `edgar run card` counts as started by that Admin. A run started from a polled card counts as started by the person who wrote it, when they are on the project's team (every grant of theirs in `[access]` is an Operator or Admin role) and have signed in. On a GitHub feed they are found by the `github_id` of their grant, never by the address GitHub shows. On another tracker they are found by the tracker's verified address, and only when the person who asked for the card is its author. Otherwise the run counts as started by nobody, and uses subscriptions, lent keys and the workspace variables only.
+A run of a card an Admin asked for with `edgar run card` counts as started by that Admin; asked on the host with no member signed in, it counts as started by the card's author, as a polled card does. A run started from a polled card counts as started by the person who wrote it, when they are on the project's team (every grant of theirs in `[access]` is an Operator or Admin role) and have signed in. On a GitHub feed they are found by the `github_id` of their grant, never by the address GitHub shows. On another tracker they are found by the tracker's verified address, and only when the person who asked for the card is its author. Otherwise the run counts as started by nobody, and uses subscriptions, lent keys and the workspace variables only.
 
 Without `EDGAR_SECRET_KEY`, only the workspace variables are used, in the same order.
 
