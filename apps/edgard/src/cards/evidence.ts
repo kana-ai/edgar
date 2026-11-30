@@ -1,4 +1,4 @@
-import type { CardPorts } from '@edgar/agents';
+import type { CardPorts } from '@edgar/extension-workflows';
 import {
   describeThrown,
   err,

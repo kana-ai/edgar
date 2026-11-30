@@ -1,7 +1,79 @@
 import type { OutputOf } from '@edgar/contracts';
 import type { RunPage, StepBlock } from '@edgar/ui/screens';
 import type { TimelineStage } from '@edgar/ui/timeline';
+import { clockOf } from './format';
 import { askedOf } from './prompt';
+import { statusOf } from './runs';
+import { cardWorkflow, shownStateOf } from './summary';
+
+/** What the header says while a run waits on no person, by the name of the step that waits. */
+const signalWaits: ReadonlyMap<string, string> = new Map([
+  ['merge', 'Waiting for a merge'],
+  ['deploy', 'Waiting for the deploy'],
+  ['pace-wait', 'Waiting under the pull request limit'],
+]);
+
+/**
+ * Reads the header's chip: waiting on you only for a question or an approval, ready for review while the pull request waits on a merge, and otherwise what the waiting step waits for, as a run that is still going.
+ * @param detail The run.
+ * @param timeline The run's timeline as the server sent it, when it loaded.
+ * @returns The chip's state and, for a wait on no person, its words.
+ */
+export function headerStatusOf(
+  detail: OutputOf<'runsGet'>,
+  timeline: OutputOf<'runsTimeline'> | undefined,
+): RunPage['status'] {
+  if (detail.state !== 'waiting' || detail.question !== null || detail.approval !== null) {
+    return { state: shownStateOf(detail) };
+  }
+  if (detail.outcome === 'review') return statusOf(detail);
+  const step = timeline?.stages
+    .flatMap((stage) => stage.steps)
+    .find((row) => row.state === 'waiting');
+  const words = step === undefined ? undefined : signalWaits.get(step.label);
+  return { state: 'running', label: words ?? 'Waiting' };
+}
+
+/**
+ * Says what a finished wait heard and when, as its step's name: the merge wait says the pull request merged or closed, the deploy wait until when it watched.
+ * @param name The step's name.
+ * @param outcome What the run came to.
+ * @param at The clock the wait ended at.
+ * @returns The words, or undefined for a step that is not a wait this names.
+ */
+function heardOf(name: string, outcome: OutputOf<'runsGet'>['outcome'], at: string) {
+  if (name === 'deploy') return `Watched the deploy until ${at}`;
+  if (name !== 'merge') return undefined;
+  if (outcome === 'merged') return `Merged at ${at}`;
+  return outcome === 'closed' ? `Closed unmerged at ${at}` : undefined;
+}
+
+/**
+ * Names each finished wait of a card.to-pr run by what it heard, by step id.
+ * @param detail The run.
+ * @param timeline The run's timeline as the server sent it, when it loaded.
+ * @param zone The zone clocks are shown in.
+ * @returns The names by step id; empty for another workflow or a run that has not started.
+ */
+export function heardLabelsOf(
+  detail: OutputOf<'runsGet'>,
+  timeline: OutputOf<'runsTimeline'> | undefined,
+  zone: string,
+): ReadonlyMap<string, string> {
+  const start = detail.startedAt;
+  if (detail.workflow !== cardWorkflow || start === null || timeline === undefined)
+    return new Map();
+  return new Map(
+    timeline.stages
+      .flatMap((stage) => stage.steps)
+      .flatMap((step): [string, string][] => {
+        if (step.state !== 'done' || step.span === undefined) return [];
+        const ended = new Date(Date.parse(start) + step.span.end * 1000).toISOString();
+        const words = heardOf(step.label, detail.outcome, clockOf(ended, zone));
+        return words === undefined ? [] : [[step.id, words]];
+      }),
+  );
+}
 
 /** The ids of the buttons a waiting step shows: open the question, or open the approval beside the run. */
 type WaitAction = 'answer' | 'approval';

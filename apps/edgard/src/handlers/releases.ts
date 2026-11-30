@@ -1,4 +1,4 @@
-import { cardWorkflow, Plan } from '@edgar/agents';
+import { cardWorkflow, Plan } from '@edgar/extension-workflows';
 import type { OutputOf } from '@edgar/contracts';
 import { err, ok, problem, type FleetRelease, type Problem, type Result } from '@edgar/core';
 import { read, type Database, type DatabaseFailure } from '@edgar/database';

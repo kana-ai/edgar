@@ -5,7 +5,7 @@ import {
   type TimelineStep,
 } from '@edgar/contracts';
 import { err, ok, problem, type Result } from '@edgar/core';
-import { commentSlot, stageLabel } from '@edgar/agents';
+import { commentSlot, stageLabel } from '@edgar/extension-workflows';
 import {
   parseRow,
   read,
