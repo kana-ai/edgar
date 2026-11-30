@@ -1,6 +1,7 @@
-import { type ComponentPropsWithRef, useId } from 'react';
+import { type ComponentPropsWithRef, useEffect, useId, useRef } from 'react';
 import { ArrowDown01Icon, Icon, type IconSvgElement } from '#ui/icon/index';
 import { cn } from '#ui/styling/index';
+import { Scroller } from '#ui/surfaces/index';
 import { Tooltip } from './tooltip';
 
 /** The colour of a project's dot in the sidebar. */
@@ -138,8 +139,52 @@ const Heading = ({ id, label, fold, itemsId }: HeadingProps) =>
     </button>
   );
 
+type ItemsProps = {
+  id: string;
+  group: NavGroup;
+  current: string | undefined;
+  collapsed: boolean;
+};
+
+/**
+ * A group's links, each with a tooltip on the rail.
+ * @param props The id the heading controls, the group, the item on screen and whether the sidebar is a rail.
+ * @returns The links.
+ */
+const Items = ({ id, group, current, collapsed }: ItemsProps) => (
+  <div id={id} className={cn('flex flex-col gap-px', collapsed && 'items-center')}>
+    {group.items.map((item) => {
+      const link = (
+        <NavLink key={item.id} item={item} selected={item.id === current} collapsed={collapsed} />
+      );
+      return collapsed ? (
+        <Tooltip key={item.id} label={item.label}>
+          {link}
+        </Tooltip>
+      ) : (
+        link
+      );
+    })}
+  </div>
+);
+
+/**
+ * Scrolls the link of the page on screen into view inside its list, once, when the list first shows.
+ * @param scrolls Whether the list scrolls on its own.
+ * @returns The ref for the list.
+ */
+const useCurrentInView = (scrolls: boolean) => {
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!scrolls) return;
+    list.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
+  }, [scrolls]);
+  return list;
+};
+
 /**
  * A group's heading and links; on the rail the heading hides, each link gets a tooltip and a folded group shows every item.
+ * A group that folds takes the room left in the sidebar while it is open, and its links scroll on their own under its heading.
  * @param props The group, the item on screen and whether the sidebar is a rail.
  * @returns The group's navigation.
  */
@@ -148,9 +193,16 @@ export const NavGroupList = ({ group, current, collapsed = false }: NavGroupList
   const itemsId = useId();
   const headed = group.hideLabel !== true && !collapsed;
   const shut = headed && group.fold?.open === false;
+  const scrolls = group.fold !== undefined && !shut;
+  const list = useCurrentInView(scrolls);
+  const items = <Items id={itemsId} group={group} current={current} collapsed={collapsed} />;
   return (
     <nav
-      className={cn('mt-3 flex flex-col gap-px', collapsed && 'items-center')}
+      className={cn(
+        'mt-3 flex flex-col gap-px',
+        collapsed && 'items-center',
+        scrolls ? 'min-h-0' : 'shrink-0',
+      )}
       {...(group.hideLabel === true || collapsed
         ? { 'aria-label': group.label }
         : { 'aria-labelledby': labelId })}
@@ -158,27 +210,21 @@ export const NavGroupList = ({ group, current, collapsed = false }: NavGroupList
       {headed ? (
         <Heading id={labelId} label={group.label} fold={group.fold} itemsId={itemsId} />
       ) : null}
-      <div id={itemsId} className={cn('flex flex-col gap-px', collapsed && 'items-center')}>
-        {shut
-          ? null
-          : group.items.map((item) => {
-              const link = (
-                <NavLink
-                  key={item.id}
-                  item={item}
-                  selected={item.id === current}
-                  collapsed={collapsed}
-                />
-              );
-              return collapsed ? (
-                <Tooltip key={item.id} label={item.label}>
-                  {link}
-                </Tooltip>
-              ) : (
-                link
-              );
-            })}
-      </div>
+      {shut ? (
+        <div id={itemsId} />
+      ) : scrolls ? (
+        <Scroller
+          label={`${group.label} list`}
+          fade
+          viewportRef={list}
+          className="flex min-h-0 flex-col"
+          viewportClassName="min-h-0 flex-1"
+        >
+          {items}
+        </Scroller>
+      ) : (
+        items
+      )}
     </nav>
   );
 };

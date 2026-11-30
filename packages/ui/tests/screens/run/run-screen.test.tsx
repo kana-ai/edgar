@@ -25,28 +25,41 @@ function opensApart(link: HTMLElement, href: string): void {
   expect(link).toHaveAttribute('rel', 'noreferrer');
 }
 
+/**
+ * Draws the run screen around one run.
+ * @param run The run.
+ */
+function renderRun(run: RunPage): void {
+  render(
+    <RunScreen
+      nav={storyNav()}
+      waitingCount={0}
+      accountName="Ada Park"
+      run={{ state: 'loaded', result: { ok: true, value: run } }}
+      onStop={() => ({ ok: true })}
+      onRerun={() => ({ ok: true })}
+      onRetry={() => undefined}
+      onResume={() => undefined}
+      onShare={() => undefined}
+      onCancel={() => undefined}
+      onMore={() => undefined}
+      onStepAction={() => undefined}
+      onCopy={() => undefined}
+      onDownloadTranscript={() => undefined}
+      onReload={() => undefined}
+    />,
+  );
+}
+
 describe('RunScreen header', () => {
   test('the ticket and the pull request open in a new tab', () => {
-    render(
-      <RunScreen
-        nav={storyNav()}
-        waitingCount={0}
-        accountName="Ada Park"
-        run={{ state: 'loaded', result: { ok: true, value: RUN } }}
-        onStop={() => ({ ok: true })}
-        onRerun={() => ({ ok: true })}
-        onRetry={() => undefined}
-        onResume={() => undefined}
-        onShare={() => undefined}
-        onCancel={() => undefined}
-        onMore={() => undefined}
-        onStepAction={() => undefined}
-        onCopy={() => undefined}
-        onDownloadTranscript={() => undefined}
-        onReload={() => undefined}
-      />,
-    );
+    renderRun(RUN);
     opensApart(screen.getByRole('link', { name: RUN.ticket }), ticketHref);
     opensApart(screen.getByRole('link', { name: 'pull request #7' }), pullHref);
+  });
+
+  test('a run with no ticket starts its meta line with its first part, not a separator', () => {
+    renderRun({ ...RUN, ticket: '', ticketHref: undefined, meta: ['demo', 'started at 01:17'] });
+    expect(screen.getByText('demo · started at 01:17')).toBeInTheDocument();
   });
 });

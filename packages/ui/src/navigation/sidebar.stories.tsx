@@ -93,7 +93,7 @@ export const Playground: Story = {
     await expect(canvas.getByRole('navigation', { name: 'Vercel' })).toBeVisible();
     await userEvent.click(canvas.getByRole('button', { name: /Search/ }));
     await expect(args.onSearch).toHaveBeenCalledOnce();
-    await userEvent.click(canvas.getByRole('button', { name: 'Account menu: Maya Chen' }));
+    await userEvent.click(canvas.getByRole('button', { name: /^Account menu: Maya Chen/ }));
     await userEvent.click(await within(document.body).findByRole('menuitem', { name: 'Settings' }));
     await expect(args.onSettings).toHaveBeenCalledOnce();
     await waitFor(() => expect(within(document.body).queryByRole('menu')).toBeNull());
@@ -106,7 +106,7 @@ export const AccountMenu: Story = {
   args: { className: 'flex-1', theme: 'light' },
   play: async ({ args, canvasElement }) => {
     await userEvent.click(
-      within(canvasElement).getByRole('button', { name: 'Account menu: Maya Chen' }),
+      within(canvasElement).getByRole('button', { name: /^Account menu: Maya Chen/ }),
     );
     const page = within(document.body);
     const appearance = within(await page.findByRole('group', { name: 'Appearance' }));
@@ -124,11 +124,17 @@ export const AccountMenu: Story = {
 };
 
 /** With a way to sign out, Sign out sits beside the name; on the rail it ends the account menu instead. */
+/** Sign out is the account menu's last item, and the foot shows no button of its own for it. */
 export const SignOut: Story = {
   args: { className: 'flex-1', onSignOut: fn<NonNullable<SidebarProps['onSignOut']>>() },
   play: async ({ args, canvasElement }) => {
-    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Sign out' }));
+    const canvas = within(canvasElement);
+    await expect(canvas.queryByRole('button', { name: 'Sign out' })).toBeNull();
+    await userEvent.click(canvas.getByRole('button', { name: /^Account menu: Maya Chen/ }));
+    const page = within(document.body);
+    await userEvent.click(await page.findByRole('menuitem', { name: 'Sign out' }));
     await expect(args.onSignOut).toHaveBeenCalledOnce();
+    await waitFor(() => expect(page.queryByRole('menu')).toBeNull());
   },
 };
 
@@ -141,7 +147,7 @@ export const SignOutOnTheRail: Story = {
   },
   play: async ({ args, canvasElement }) => {
     await userEvent.click(
-      within(canvasElement).getByRole('button', { name: 'Account menu: Maya Chen' }),
+      within(canvasElement).getByRole('button', { name: /^Account menu: Maya Chen/ }),
     );
     const page = within(document.body);
     await userEvent.click(await page.findByRole('menuitem', { name: 'Sign out' }));
@@ -186,7 +192,7 @@ export const AccountMenuWidth: Story = {
   name: 'Account menu, as wide as its button',
   args: { className: 'flex-1' },
   play: async ({ canvasElement }) => {
-    const trigger = within(canvasElement).getByRole('button', { name: 'Account menu: Maya Chen' });
+    const trigger = within(canvasElement).getByRole('button', { name: /^Account menu: Maya Chen/ });
     await userEvent.click(trigger);
     const page = within(document.body);
     const menu = await page.findByRole('menu');
@@ -211,7 +217,7 @@ const railChecks = async (canvasElement: HTMLElement) => {
     canvas.getByRole('button', { name: /Search/ }),
     canvas.getByRole('link', { current: 'page' }),
     canvas.getByRole('link', { name: /^Usage/ }),
-    canvas.getByRole('button', { name: 'Account menu: Maya Chen' }),
+    canvas.getByRole('button', { name: /^Account menu: Maya Chen/ }),
   ];
   for (const control of controls) {
     await expect(Math.abs(middleOf(control) - centre)).toBeLessThan(0.75);
@@ -247,7 +253,7 @@ export const CollapsedRailDark: Story = {
   play: async ({ canvasElement }) => {
     await railChecks(canvasElement);
     await userEvent.click(
-      within(canvasElement).getByRole('button', { name: 'Account menu: Maya Chen' }),
+      within(canvasElement).getByRole('button', { name: /^Account menu: Maya Chen/ }),
     );
     const page = within(document.body);
     const settings = await page.findByRole('menuitem', { name: 'Settings' });
