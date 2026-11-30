@@ -28,6 +28,8 @@ export interface GithubFeedContext {
     readonly repos?: readonly string[] | undefined;
     readonly label?: string | undefined;
     readonly upstream?: boolean | undefined;
+    readonly review_label?: string | undefined;
+    readonly review_requests?: boolean | undefined;
   };
   readonly environment: GithubVariables;
   readonly fetch: Fetcher;
@@ -563,8 +565,23 @@ async function readCard(
  * @returns The feeder.
  */
 export function githubFeeder(context: GithubFeedContext): Feeder {
+  const viewerOf = viewerReader(context);
+  return {
+    poll: (position, signal) => pollPage(context, viewerOf, position, signal),
+    item: (reference, signal) => readCard(context, viewerOf, reference, signal),
+  };
+}
+
+/**
+ * Builds the reader of the id of the account the token belongs to, the token's user or the App's bot, which reads it once and keeps it.
+ * @param context The token and the fetcher.
+ * @returns The reader.
+ */
+export function viewerReader(
+  context: Pick<GithubFeedContext, 'environment' | 'fetch'>,
+): (signal: AbortSignal) => Promise<Result<number, ProviderError>> {
   let viewer: number | undefined;
-  const viewerOf = async (signal: AbortSignal): Promise<Result<number, ProviderError>> => {
+  return async (signal) => {
     if (viewer !== undefined) return ok(viewer);
     const call: Call = { operation: 'user.get', target: undefined, read: true };
     const token = credentialOf(context);
@@ -579,9 +596,5 @@ export function githubFeeder(context: GithubFeedContext): Feeder {
     if (!parsed.success) return err(badAnswer(call, parsed.error.issues));
     viewer = parsed.data.id;
     return ok(viewer);
-  };
-  return {
-    poll: (position, signal) => pollPage(context, viewerOf, position, signal),
-    item: (reference, signal) => readCard(context, viewerOf, reference, signal),
   };
 }

@@ -4,7 +4,7 @@ A workflow is a list of steps. The engine (`packages/engine`) runs it, one step 
 
 Workflows are TypeScript code today. There is no workflow file format.
 
-Each workflow names its stages in plain words, and the server sends those names with a run's timeline, so the web app and other clients show them as they are. `card.to-pr` has Triage, Plan, Checkout, Implement, Verify, Review, Pull request, CI and Merge; `card.revise` has Checkout, Revise, Push and Reply; `card.answer` has Checkout and Answer; `window.investigate` has Evidence, Investigate and File. A stage a workflow does not name, such as one of `edgar.demo`'s, shows as "Stage" and its number.
+Each workflow names its stages in plain words, and the server sends those names with a run's timeline, so the web app and other clients show them as they are. `card.to-pr` has Triage, Plan, Checkout, Implement, Verify, Review, Pull request, CI and Merge; `card.revise` has Checkout, Revise, Push and Reply; `card.answer` has Checkout and Answer; `window.investigate` has Evidence, Investigate and File; `pr.review` has Checkout, Verify, Review and Reply. A stage a workflow does not name, such as one of `edgar.demo`'s, shows as "Stage" and its number.
 
 ## The workflows that exist
 
@@ -13,6 +13,7 @@ Each workflow names its stages in plain words, and the server sends those names 
 | `edgar.demo`         | `packages/engine/src/workflows/demo.ts`          | Yes. Start it with `edgar run demo`.                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `card.to-pr`         | `extensions/workflows/src/card/workflow.ts`      | Only by a worker that has the session variables, since every step after the first needs an agent session. A worker without them does not poll feeders that name `card.to-pr`, and says so at start: a `feeders not polled` warning names each one.                                                                                                                                                                                                |
 | `window.investigate` | `extensions/workflows/src/investigate/window.ts` | Only by a worker that has the session variables, since its `investigator` agent needs a session. That worker starts one run per window of each `[[investigate]]` entry, at most once, however many workers run, and only for an entry whose tracker can file and list cards. A worker without them says so at start: an `investigate entries not run` warning names each entry. See [[[investigate]]](../reference/configuration.md#investigate). |
+| `pr.review`          | `extensions/workflows/src/pull/workflow.ts`      | Only by a worker that has the session variables, like `card.to-pr`. A feeder names it to review people's pull requests; see [The pr.review workflow](#the-prreview-workflow).                                                                                                                                                                                                                                                                     |
 
 ## Step kinds
 
@@ -57,6 +58,21 @@ Before each stage that can change, a `stage-<step>` step decides:
 
 - **Turned off.** The run skips the stage, and its timeline row says "Skipped: turned off". With `triage` off, every card is worked. With `bounce` off, every finding is kept as the reviewer gave it. With `review` off, the round counts as clean, and the pull request says no reviewer read the change. With `vet` off, nothing is marked unproven, and a protected path or a project approval still waits for a person before the branch.
 - **Approval before.** The run asks a person once, on the card and in Slack, and waits in `approve-<step>`. "Go on" starts the stage, with any instruction kept for later rounds. "Stop" ends the run with `error_flow_stopped`.
+
+## The pr.review workflow
+
+`pr.review` reviews a pull request that a person opened, and fixes what the review finds. It never approves or merges: a person does. A [GitHub mount with `feed = "pulls"`](../guides/github.md#review-peoples-pull-requests) offers the pull requests to review.
+
+| Stage | Steps                      | What happens                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ----- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0     | `slot`, `checked-out`      | Checks out the pull request's head and merges its base branch's head into it with git, never a rebase, so the change reads against the base it will merge into. A pull request that conflicts with its base, or changes no file, is not reviewed: the run ends with `error_pull_unreviewable` and says why.                                                                                                         |
+| 4     | `verify`, `passed`         | Runs the project's `[[checks]]` as `card.to-pr` does. A check that fails ends the run with `error_verify_failed`, and nothing is pushed.                                                                                                                                                                                                                                                                            |
+| 5     | `review` to `answered`     | `card.to-pr`'s own review loop: the `reviewer`, the `bouncer`, the `fixer`, the checks again after each fix, and a park on a person when the loop is stuck or reaches `review_passes`.                                                                                                                                                                                                                              |
+| 6     | `push`, `replied`, `ended` | Pushes the fixes as one commit onto the head the run checked out, on the pull request's own branch, never forced. When that head does not hold the base yet, the commit is a merge commit with the base as its second parent. Then it comments on the pull request, such as "Reviewed it and pushed 2 fixes.", with any finding a person let ship, and sends the `review_done` notice with the pull request's link. |
+
+Only a team member's pull request is checked out, reviewed and fixed. An outside author's pull request ends at `slot` with `error_flow_read_only`: reading it needs a checkout of code that no team member vouched for, and `[[setup]]` would run in it. A review by comments only, with no checkout, is not yet built.
+
+A new push while the review runs starts no second run: the new version of the pull request links to the run that is under way. A merged or closed pull request closes its item.
 
 ## Being built
 

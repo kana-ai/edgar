@@ -708,7 +708,7 @@ async function sessionsOf(
 }
 
 /**
- * Lists the workflows this worker runs: the built-in ones, and card.to-pr, card.revise, card.answer and window.investigate when it runs agent sessions, since their agent steps need them.
+ * Lists the workflows this worker runs: the built-in ones, and card.to-pr, card.revise, card.answer, pr.review and window.investigate when it runs agent sessions, since their agent steps need them.
  * @param input The workspace, its variables and the database.
  * @param prepared The forges the card workflow pushes through, the runs' slot environments its checks get, and the log sources the windows read.
  * @param sessions The running sessions, whose registry tunnel the card's checks use.

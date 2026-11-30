@@ -1,3 +1,4 @@
+import { pullReviewWorkflow } from '../pull/workflow';
 import { cardWorkflow } from './workflow';
 
 /** Each workflow's stages in plain words, by workflow name, in stage order from zero; the one place the server and the web read them from. */
@@ -19,6 +20,10 @@ const stageLabels: ReadonlyMap<string, readonly string[]> = new Map([
   ['card.revise', ['Checkout', 'Revise', 'Push', 'Reply']],
   ['card.answer', ['Checkout', 'Answer']],
   ['window.investigate', ['Evidence', 'Investigate', 'File']],
+  [
+    pullReviewWorkflow,
+    ['Checkout', 'Checkout', 'Checkout', 'Checkout', 'Verify', 'Review', 'Reply'],
+  ],
 ]);
 
 /**

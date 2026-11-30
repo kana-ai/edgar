@@ -1,0 +1,241 @@
+import { ok, type Forge, type PullRequest } from '@edgar/core';
+import type { Workflow } from '@edgar/engine';
+import { describe, expect, test } from 'bun:test';
+import { pullReview } from '../../src/pull/workflow';
+import type { TreeFacts } from '../../src/shared/ports';
+import { base, drive, ports, world, type World } from '../shared/world';
+
+/** The head of the pull request under review. */
+const head = 'c'.repeat(40);
+
+/** A team member's labelled pull request, as the review feeder offers it. */
+const team = {
+  trust: 'team',
+  item: {
+    upstreamId: 'octo/example#12',
+    version: '2026-01-02T03:04:05Z',
+    authorId: 'member-1',
+    title: 'Move the button',
+    body: 'Moves it to the left.',
+    labels: ['edgar-review'],
+    url: 'https://github.com/octo/example/pull/12',
+    state: 'open',
+  },
+};
+
+/** The bouncer's verdicts: the finding upheld, or dropped. */
+const rated = { risk: 'low', riskReason: 'Only the button moves' };
+const upheld = JSON.stringify({ upheld: ['f1'], dropped: [], ...rated });
+const clean = JSON.stringify({
+  upheld: [],
+  dropped: [{ id: 'f1', reason: 'Not real.' }],
+  ...rated,
+});
+
+/** What the forge must never be asked to do for a review. */
+const forbidden = [
+  'approve',
+  'merge',
+  'ready',
+  'openDraft',
+  'branch',
+  'rerun',
+  'label',
+  'editBody',
+];
+
+/**
+ * Builds a forge over the world that answers the pull request and fails the test on any approval, merge or other write but the push.
+ * @param state The world.
+ * @returns The forge.
+ */
+function guarded(state: World): Forge {
+  const inner = ports(state).forges.get('github');
+  if (inner === undefined) throw new Error('the world has no forge');
+  const pull: PullRequest = {
+    number: 12,
+    url: team.item.url,
+    head: 'move-button',
+    headSha: head,
+    draft: false,
+    state: 'open',
+  };
+  const refused = Object.fromEntries(
+    forbidden.map((name) => [
+      name,
+      () => {
+        throw new Error(`pr.review asked the forge to ${name}`);
+      },
+    ]),
+  );
+  const forge = {
+    ...inner,
+    pull: async () => {
+      state.log.push('forge:pull');
+      return ok(pull);
+    },
+    ...refused,
+  };
+  return forge;
+}
+
+/**
+ * Builds pr.review over a world's fakes, with the guarded forge.
+ * @param state The world.
+ * @returns The workflow.
+ */
+function flow(state: World): Workflow {
+  const built = pullReview({ ...ports(state), forges: new Map([['github', guarded(state)]]) });
+  if (!built.ok) throw new Error(built.error.code);
+  return built.value;
+}
+
+/**
+ * Builds a fixer turn that leaves the tree at a fingerprint and sets what the next round's bouncer says.
+ * @param fingerprint The tree's fingerprint after the fix.
+ * @param bounce The bouncer's next reply.
+ * @returns The effect.
+ */
+function fixTo(fingerprint: string, bounce: string): (state: World) => void {
+  return (state) => {
+    const tree: TreeFacts = {
+      ...state.tree,
+      fingerprint: { kind: 'computed', value: fingerprint },
+    };
+    state.tree = tree;
+    state.replies.bounce = bounce;
+  };
+}
+
+describe('pullReview', () => {
+  test("reviews a labelled team pull request, fixes what the bouncer upheld and pushes onto the pull request's own head", async () => {
+    const state = world();
+    state.replies.bounce = upheld;
+    state.effects.fix = [fixTo('tree-2', clean)];
+    state.onMain.add(base);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).toContain(`merge:${head}:${base}`);
+    expect(
+      state.commits.map(({ branch, expectedHead, merge }) => [branch, expectedHead, merge]),
+    ).toEqual([['move-button', head, undefined]]);
+    expect(state.owed.at(-1)?.desired).toBe('Reviewed it and pushed 1 fix.');
+    expect(state.toSource.at(-1)).toBe(state.owed.at(-1)?.slot);
+    expect(state.notified).toMatchObject([
+      {
+        key: 'review_done:01900000-0000-7000-8000-000000000001',
+        notice: {
+          kind: 'review_done',
+          summary: 'Reviewed it and pushed 1 fix.',
+          pulls: [
+            {
+              repository: 'octo/example',
+              number: 12,
+              url: team.item.url,
+              title: 'Move the button',
+            },
+          ],
+        },
+      },
+    ]);
+  });
+
+  test('pushes the fixes as a merge commit with the base when the head does not hold it yet', async () => {
+    const state = world();
+    state.replies.bounce = upheld;
+    state.effects.fix = [fixTo('tree-2', clean)];
+    await drive(flow(state), state, team);
+    expect(state.commits.map(({ expectedHead, merge }) => [expectedHead, merge])).toEqual([
+      [head, base],
+    ]);
+  });
+
+  test("an outside author's pull request is never checked out, reviewed or pushed to", async () => {
+    const state = world();
+    const driven = await drive(flow(state), state, { ...team, trust: 'outside' });
+    expect(driven.reached).toEqual(['slot']);
+    expect(driven.failure?.code).toBe('error_flow_read_only');
+    expect([state.log, state.commits, state.notified]).toEqual([[], [], []]);
+  });
+
+  test('a clean first round pushes nothing and says so on the pull request', async () => {
+    const state = world();
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.commits).toEqual([]);
+    expect(state.owed.at(-1)?.desired).toBe('Reviewed it and found nothing to fix.');
+  });
+
+  test('a pull request that conflicts with its base is not reviewed, and the run says why', async () => {
+    const state = world();
+    state.conflicts = ['src/button.ts'];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.reached).toEqual(['slot', 'checked-out', 'ended']);
+    expect(driven.failure?.code).toBe('error_pull_unreviewable');
+    expect(state.log).not.toContain('agent:review');
+  });
+
+  test('a pull request whose checks fail is not reviewed, and nothing is pushed', async () => {
+    const state = world();
+    state.verifyExit = { exitCode: 1, timedOut: false };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure?.code).toBe('error_verify_failed');
+    expect(state.log).not.toContain('agent:review');
+    expect(state.commits).toEqual([]);
+  });
+
+  test.each([
+    ['a clean review', team, (_state: World) => undefined, 'ended'],
+    [
+      'a fixed review',
+      team,
+      (state: World) => {
+        state.replies.bounce = upheld;
+        state.effects.fix = [fixTo('tree-2', clean)];
+      },
+      'ended',
+    ],
+    [
+      'a stuck loop a person stops',
+      team,
+      (state: World) => {
+        state.replies.bounce = upheld;
+        state.effects.fix = [fixTo('tree-2', upheld), fixTo('tree-1', upheld)];
+        state.answers.push({ answer: 'stop' });
+      },
+      'ended',
+    ],
+    [
+      'a stuck loop a person ships',
+      team,
+      (state: World) => {
+        state.replies.bounce = upheld;
+        state.effects.fix = [fixTo('tree-2', upheld), fixTo('tree-1', upheld)];
+        state.answers.push({ answer: 'ship' });
+      },
+      'ended',
+    ],
+    [
+      'a conflict',
+      team,
+      (state: World) => {
+        state.conflicts = ['src/button.ts'];
+      },
+      'ended',
+    ],
+    ['an outside author', { ...team, trust: 'outside' }, (_state: World) => undefined, 'slot'],
+  ])(
+    '%s never asks the forge to approve, merge or open anything',
+    async (_name, input, setUp, last) => {
+      const state = world();
+      setUp(state);
+      const driven = await drive(flow(state), state, input);
+      expect(driven.reached.at(-1)).toBe(last);
+      const writes = state.log.filter((entry) =>
+        forbidden.some((name) => entry === `forge:${name}`),
+      );
+      expect(writes).toEqual([]);
+      expect(state.commits.every((commit) => commit.branch === 'move-button')).toBe(true);
+    },
+  );
+});

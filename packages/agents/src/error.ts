@@ -325,6 +325,11 @@ export const errors = {
     description: 'Pull request #{number} was closed without a merge.',
     fix: 'Nothing to do; reopen the card to try again.',
   },
+  error_pull_unreviewable: {
+    kind: 'rejected',
+    description: 'Pull request #{number} cannot be reviewed: #{reason}.',
+    fix: 'Merge its base branch into it so that it changes files and merges cleanly; editing its title or description then starts a new review.',
+  },
   error_embedding_unexpected: {
     kind: 'internal',
     description: 'The embedding provider answered with status #{status}.',

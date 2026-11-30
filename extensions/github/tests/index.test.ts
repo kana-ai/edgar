@@ -33,7 +33,18 @@ describe('github', () => {
       parse({ feed: 'dependabot', upstream: true }).success,
       parse({ feed: 'issues', upstream: true }).success,
       parse({ feed: 'dependabot' }).data,
-    ]).toEqual([true, false, { feed: 'dependabot', upstream: false }]);
+    ]).toEqual([true, false, { feed: 'dependabot', upstream: false, review_requests: false }]);
+  });
+
+  test('takes a review label or review requests only on a mount that feeds pull requests, and needs one there', () => {
+    const parse = (options: unknown) => github.definition.options.safeParse(options).success;
+    expect([
+      parse({ feed: 'pulls', review_label: 'edgar-review' }),
+      parse({ feed: 'pulls', review_requests: true }),
+      parse({ feed: 'pulls' }),
+      parse({ feed: 'issues', review_label: 'edgar-review' }),
+      parse({ review_requests: true }),
+    ]).toEqual([true, true, false, false, false]);
   });
 
   test('refuses a label on a mount that feeds Dependabot alerts', () => {
