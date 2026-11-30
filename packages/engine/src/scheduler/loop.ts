@@ -26,6 +26,7 @@ import { holdRun, type EngineLog, type HolderContext } from './holder';
 import { reap } from './reaper';
 import { purgeExpired, type ReadRetention } from './retention';
 import { summarizeDay } from './summary';
+import type { RunPage } from '../delivery/notify';
 import { openWaker, pause, wakeDue, type Waker } from './wake';
 
 /** Everything the engine of one process needs; `agents` reaches the runtimes, and a workflow with an agent step needs it; `retention` rereads the workspace's retention setting on each pass. */
@@ -50,6 +51,8 @@ export interface EngineOptions {
   readonly room?: () => boolean;
   /** The workspace's money caps of the UTC day and month; once one is reached, runs that never started wait. */
   readonly spend?: SpendCaps;
+  /** Links a run to its page in the web console, for what a run's card is told when it ends. */
+  readonly runPage?: RunPage;
 }
 
 /** A running engine: its worker, the passes that have not succeeded lately, and the promise that settles once it stopped. */
@@ -157,6 +160,7 @@ async function claimLoop(
     random: Math.random,
     log: options.log,
     ...(options.agents === undefined ? {} : { agents: options.agents }),
+    ...(options.runPage === undefined ? {} : { runPage: options.runPage }),
   };
   const rotation: { after: ProjectId | null } = { after: null };
   while (!options.signal.aborted) {
@@ -297,11 +301,16 @@ export async function startEngine(
   const stopped = Promise.all([
     claimLoop(passes, worker.value, waker.value, new Set()),
     every('reap', engineIntervals.reap, passes, () =>
-      reap(options.database, { release: options.release, limit: 50, random: Math.random }),
+      reap(options.database, {
+        release: options.release,
+        limit: 50,
+        random: Math.random,
+        ...(options.runPage === undefined ? {} : { runPage: options.runPage }),
+      }),
     ),
     adoptAgain(passes),
     every('wake', engineIntervals.wake, passes, () =>
-      wakeDue(options.database, options.release, 50),
+      wakeDue(options.database, options.release, 50, options.runPage),
     ),
     every('outbox', engineIntervals.drain, passes, () => drain(options.database, outbox, drains)),
     every('owed', engineIntervals.drain, passes, () => drain(options.database, owed, drains)),

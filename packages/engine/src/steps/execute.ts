@@ -2,6 +2,7 @@ import { err, ok, problem, stepId, type Problem, type Result, type StepId } from
 import { jsonb, transaction, type DatabaseTransaction, type JsonValue } from '@edgar/database';
 import { sql } from 'kysely';
 import { boardOfStep, showBoard } from '../delivery/board';
+import { enqueueAsk } from '../delivery/notify';
 import { errors } from '../error';
 import { recover } from '../machine/recover';
 import { commit, type FailureFacts } from '../store/guard';
@@ -262,7 +263,7 @@ async function consumeKept(
 }
 
 /**
- * Starts a wait or resumes one: with the run locked first, a kept signal of the wait's name that its output schema reads finishes it on either entry, and one it cannot read is refused; otherwise the run waits until its limit, capped by the run's deadline unless the wait outlives it, when the deadline moves to the wait's end, or with no limit for a person wait without one.
+ * Starts a wait or resumes one: with the run locked first, a kept signal of the wait's name that its output schema reads finishes it on either entry, and one it cannot read is refused; otherwise the run waits until its limit, capped by the run's deadline unless the wait outlives it, when the deadline moves to the wait's end, or with no limit for a person wait without one; a person wait also queues its question's ask.
  * @param execution The execution.
  * @param definition The step definition.
  * @param row The step row, pending or waiting.
@@ -301,6 +302,9 @@ async function runWait(
       event: { type: 'run_waiting', data: { on: definition.on } },
       unlessCancelled: true,
     });
-    return left.ok ? ok<StepOutcome>({ step: 'waiting', run: 'waiting' }) : left;
+    if (!left.ok) return left;
+    if (definition.on === 'person')
+      await enqueueAsk(open, execution.fence.runId, { id: row.id, name: definition.name });
+    return ok<StepOutcome>({ step: 'waiting', run: 'waiting' });
   });
 }
