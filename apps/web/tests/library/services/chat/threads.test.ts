@@ -3,7 +3,7 @@ import { thread, runThread, now, zone, runId, other } from '#tests/fixtures/chat
 import { matchingThreads, threadListOf } from '#web/library/services/chat/threads';
 
 describe('threadListOf', () => {
-  test('pins the workspace thread and groups run threads under the day they last moved, each named by its ticket once', () => {
+  test('pins the workspace thread and groups run threads under the day they last moved, each named by its ticket, and a second run of it by a count, never a piece of its id', () => {
     const page = {
       threads: [
         runThread('0195f0a0-0000-7000-8000-0000000000d2', runId, 'WEB-7', 'running'),
@@ -36,7 +36,7 @@ describe('threadListOf', () => {
             label: 'Yesterday',
             rows: [
               {
-                ticket: '0195f0a0',
+                ticket: 'WEB-7-2',
                 run: other,
                 state: 'succeeded',
                 title: 'Fix the login page',
@@ -50,7 +50,7 @@ describe('threadListOf', () => {
       threadIds: {
         workspace: '0195f0a0-0000-7000-8000-0000000000d1',
         'WEB-7': '0195f0a0-0000-7000-8000-0000000000d2',
-        '0195f0a0': '0195f0a0-0000-7000-8000-0000000000d3',
+        'WEB-7-2': '0195f0a0-0000-7000-8000-0000000000d3',
       },
     });
   });

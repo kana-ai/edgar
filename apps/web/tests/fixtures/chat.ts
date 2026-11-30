@@ -64,7 +64,7 @@ export function thread(more: Partial<Thread> = {}): Thread {
  * Builds a run thread.
  * @param id The thread's id.
  * @param run The run's id.
- * @param ticket The run's ticket.
+ * @param ticket The run's ticket, kept as its card's short key.
  * @param state The run's state.
  * @returns The thread.
  */
@@ -76,7 +76,14 @@ export function runThread(
 ): Thread {
   return thread({
     threadId: id,
-    run: { runId: run, ticket, title: 'Fix the login page', state, project: 'web' },
+    run: {
+      runId: run,
+      ticket,
+      ticketKey: ticket,
+      title: 'Fix the login page',
+      state,
+      project: 'web',
+    },
     last: 'Why?',
   });
 }

@@ -3,7 +3,9 @@ import { RunPage, type RunListItem } from '@edgar/contracts';
 import {
   choicesOf,
   historyOf,
+  runNameOf,
   starterOf,
+  statusOf,
   ticketOf,
   type TicketFacts,
   whenOf,
@@ -229,6 +231,33 @@ describe('rowOf', () => {
   });
 });
 
+describe('statusOf', () => {
+  test('says what a run came to when the server knows more than its state, else shows the state', () => {
+    expect([
+      statusOf({ state: 'waiting', outcome: 'review' }),
+      statusOf({ state: 'succeeded', outcome: 'merged' }),
+      statusOf({ state: 'waiting', outcome: 'closed' }),
+      statusOf({ state: 'cancelled', outcome: 'declined' }),
+      statusOf({ state: 'succeeded', outcome: 'replaced' }),
+      statusOf({ state: 'failed' }),
+    ]).toEqual([
+      { state: 'waiting', label: 'Ready for review' },
+      { state: 'succeeded', label: 'Merged' },
+      { state: 'cancelled', label: 'Closed unmerged' },
+      { state: 'declined', label: 'Declined' },
+      { state: 'cancelled', label: 'Replaced' },
+      { state: 'failed' },
+    ]);
+  });
+
+  test('a Runs table row shows a merged run as merged', () => {
+    expect(rowOf(listItem({ state: 'succeeded', outcome: 'merged' }), now, 'UTC').status).toEqual({
+      state: 'succeeded',
+      label: 'Merged',
+    });
+  });
+});
+
 describe('starterOf', () => {
   test('keeps a person and names the source of a run no person started', () => {
     expect(starterOf('lena@example.com')).toBe('lena@example.com');
@@ -435,12 +464,45 @@ describe('filters', () => {
 
 describe('historyOf', () => {
   test('chains every run of a ticket with its cost; a working run is approximate', () => {
-    const history = historyOf('OCT-12', [listItem(), listItem({ state: 'failed', costCents: 88 })]);
+    const history = historyOf(
+      'OCT-12',
+      [listItem(), listItem({ state: 'failed', costCents: 88 })],
+      now,
+      zone,
+    );
     expect(history.title).toBe('2 runs · $5.00 in all');
     expect(history.runs.map((run) => run.approximate)).toEqual([true, false]);
   });
 
+  test('names each run by its revision, else when it started, and links it to its page, never by its id', () => {
+    const history = historyOf(
+      'OCT-12',
+      [listItem({ ticket: 'OCT-12', ticketKey: 'OCT-12', revision: 2 }), listItem()],
+      now,
+      zone,
+    );
+    expect(history.runs.map(({ key, id, href }) => ({ key, id, href }))).toEqual([
+      { key: runId, id: 'revision 2', href: `/runs/${runId}` },
+      { key: runId, id: '10:40', href: `/runs/${runId}` },
+    ]);
+  });
+
   test('no runs says so', () => {
-    expect(historyOf('OCT-12', []).note).toBe('No runs of this ticket are left to show.');
+    expect(historyOf('OCT-12', [], now, zone).note).toBe(
+      'No runs of this ticket are left to show.',
+    );
+  });
+});
+
+describe('runNameOf', () => {
+  test.each([
+    [{ ticket: '00000000-0000-4000-8000-000000000412', ticketKey: 'ENG-412' }, 'ENG-412'],
+    [{ ticket: 'acme/web#13', source: 'github' }, 'web#13'],
+    [{ ticket: '', source: 'google-cloud-logging' }, 'Cloud Logging run'],
+    [{ ticket: '00000000-0000-4000-8000-000000000412', source: 'linear' }, 'Linear issue run'],
+    [{ ticket: '' }, 'Run'],
+    [{ ticket: 'retry:x', source: 'retry', origin: 'google-cloud-logging' }, 'Cloud Logging run'],
+  ])('names %o as %s, never by a piece of an id', (run, expected) => {
+    expect(runNameOf(run)).toBe(expected);
   });
 });

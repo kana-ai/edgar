@@ -13,5 +13,5 @@ import { dayRunsOf } from '#web/library/services/usage';
  */
 export async function loadUsageDay(day: string): Promise<Outcome<readonly CostLine[]>> {
   const client = await requestClient();
-  return dayRunsOf(client, day, zoneOf(process.env));
+  return dayRunsOf(client, day, zoneOf(process.env), new Date());
 }

@@ -57,9 +57,7 @@ const Body = ({ props, narrow }: { props: UsageScreenProps; narrow: boolean }) =
       <>
         <UsageHeader canExport onExport={openExport} />
         <UsageRange range="This month" meta="Loading" />
-        <UsageSkeleton
-          tabs={<BreakdownTabs tab={props.tab} meta="" onTabChange={props.onTabChange} />}
-        />
+        <UsageSkeleton tabs={<BreakdownTabs tab={props.tab} onTabChange={props.onTabChange} />} />
       </>
     );
   }

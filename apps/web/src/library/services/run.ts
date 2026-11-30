@@ -4,7 +4,7 @@ import type { Gate, Happened, Remote, RunPage } from '@edgar/ui/screens';
 import { gateOf } from '#web/library/rules/decide';
 import { sentenceOf, valueOf } from '#web/library/rules/outcome';
 import { pageOf, turnsOf, type RunParts } from '#web/library/rules/run';
-import { historyOf, ticketOf, type History } from '#web/library/rules/runs';
+import { historyOf, runNameOf, type History } from '#web/library/rules/runs';
 import { summaryOf } from '#web/library/rules/summary';
 
 /** How many changed files the run page fetches lines for at once; a file past them loads its lines when opened. */
@@ -22,7 +22,7 @@ type Approval = {
 export type RunLoad =
   | {
       readonly kind: 'page';
-      readonly run: Remote<RunPage, { readonly reason: 'not-found'; readonly id: string }>;
+      readonly run: Remote<RunPage, { readonly reason: 'not-found' }>;
       readonly version: number;
       readonly approval: Approval | undefined;
       /** The ticket's runs, the ticket's name when they did not load, or undefined when the panel is shut. */
@@ -78,21 +78,25 @@ async function partsOf(
  * Reads every run of the run's ticket, page after page, for the history panel, so its count and total cover them all.
  * @param client The client for this request.
  * @param detail The run.
- * @returns The panel's data, or the ticket's name when a page was refused, so the panel says it did not load.
+ * @param now The moment the page is drawn.
+ * @param zone The zone clocks are shown in.
+ * @returns The panel's data, or the run's name when a page was refused, so the panel says it did not load.
  */
 async function historyFor(
   client: Client,
   detail: OutputOf<'runsGet'>,
+  now: Date,
+  zone: string,
 ): Promise<History | { readonly unloaded: string }> {
   const runs: OutputOf<'runsList'>['runs'][number][] = [];
   let cursor: string | undefined;
   do {
     const page = await client.call('runsList', { ticket: detail.ticket, cursor, limit: 200 });
-    if (!page.ok) return { unloaded: ticketOf(detail).label };
+    if (!page.ok) return { unloaded: runNameOf(detail) };
     runs.push(...page.value.runs);
     cursor = page.value.nextCursor ?? undefined;
   } while (cursor !== undefined);
-  return historyOf(detail.ticket, runs);
+  return historyOf(runNameOf(detail), runs, now, zone);
 }
 
 /**
@@ -120,7 +124,7 @@ export async function loadRun(
     }
     const run = {
       state: 'loaded',
-      result: { ok: false, error: { reason: 'not-found', id: runId } },
+      result: { ok: false, error: { reason: 'not-found' } },
     } as const;
     return {
       kind: 'page',
@@ -133,7 +137,7 @@ export async function loadRun(
   }
   const [parts, ticket] = await Promise.all([
     partsOf(client, detail.value, step),
-    history ? historyFor(client, detail.value) : undefined,
+    history ? historyFor(client, detail.value, now, zone) : undefined,
   ]);
   const approval = detail.value.approval;
   return {

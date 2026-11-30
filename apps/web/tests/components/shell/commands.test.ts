@@ -47,6 +47,17 @@ describe('commandGroupsOf', () => {
     ]);
   });
 
+  test('names a run with no card by its source and a revision by its number, never by its id', () => {
+    const groups = commandGroupsOf([
+      { runId, ticket: '', source: 'google-cloud-logging', title: 'Errors in checkout' },
+      { runId, ticket: 'OCT-12', ticketKey: 'OCT-12', source: 'revise', revision: 2, title: 'Fix' },
+    ]);
+    expect(groups[0]?.items.map((item) => item.detail)).toEqual([
+      'Cloud Logging run',
+      'OCT-12 · revision 2',
+    ]);
+  });
+
   test('puts the runs found first, each opening its run page and matching its ticket and id', () => {
     const groups = commandGroupsOf([
       {

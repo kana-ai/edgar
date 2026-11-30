@@ -2,31 +2,48 @@ import { type Column, formatCents, StatusChip, Table, Ticket } from '#ui/data-di
 import { Pagination } from '#ui/navigation/index';
 import { cn } from '#ui/styling/index';
 import type { RunCost, RunsView } from '#ui/screens/usage/types';
-import { Estimate, Foot, MUTED, maxOf, Share } from './cells';
+import { Estimate, Foot, MUTED } from './cells';
 import { LiveRunsTable } from './live-runs-table';
 
-const runColumns = (narrow: boolean, max: number): readonly Column<RunCost>[] => [
+const runColumns = (narrow: boolean): readonly Column<RunCost>[] => [
   {
-    id: 'ticket',
-    header: 'Ticket',
+    id: 'card',
+    header: 'Card',
     width: '156px',
-    cell: (r) => <Ticket id={r.ticket} href={r.href} />,
+    cell: (r) => (
+      <span className="flex min-w-0 items-baseline gap-1.5">
+        <Ticket
+          id={r.card}
+          href={r.href}
+          className={r.note === undefined ? undefined : 'shrink-0'}
+        />
+        {r.note === undefined ? null : (
+          <span className={cn(MUTED, 'min-w-0 truncate')}>{r.note}</span>
+        )}
+      </span>
+    ),
   },
   { id: 'title', header: 'Title', primary: true, cell: (r) => r.title },
   ...(narrow
     ? []
     : [
         {
-          id: 'by',
-          header: 'Started by',
-          width: '148px',
-          cell: (r: RunCost) => <span className={MUTED}>{r.startedBy}</span>,
+          id: 'project',
+          header: 'Project',
+          width: '128px',
+          cell: (r: RunCost) => <span className={MUTED}>{r.project}</span>,
+        },
+        {
+          id: 'started',
+          header: 'Started',
+          width: '120px',
+          cell: (r: RunCost) => <span className={MUTED}>{r.started}</span>,
         },
       ]),
   {
     id: 'status',
     header: 'Status',
-    width: '116px',
+    width: '168px',
     cell: (r) => <StatusChip size="sm" state={r.status.state} label={r.status.label} />,
   },
   ...(narrow
@@ -37,12 +54,6 @@ const runColumns = (narrow: boolean, max: number): readonly Column<RunCost>[] =>
           header: 'Tokens in / out',
           width: '128px',
           cell: (r: RunCost) => <span className={MUTED}>{r.tokens}</span>,
-        },
-        {
-          id: 'share',
-          header: 'Share',
-          width: '132px',
-          cell: (r: RunCost) => <Share cents={r.cents} max={max} />,
         },
       ]),
   {
@@ -87,7 +98,7 @@ export const RunsCostTable = ({
         <>
           <Table
             label="Spend by run"
-            columns={runColumns(narrow, maxOf(view.rows))}
+            columns={runColumns(narrow)}
             rows={view.rows}
             rowKey={(r) => r.ticket}
             selectedKey={selectedTicket}
