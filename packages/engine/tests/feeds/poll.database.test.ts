@@ -364,6 +364,42 @@ describe('pollFeed', () => {
     expect(stored.runs[2]?.input).not.toHaveProperty('item.requestedBy');
   });
 
+  test("starts a run on the requester's behalf when they wrote the card and are a member, and on nobody's otherwise", async () => {
+    const project = await oneFeed();
+    await database()
+      .insertInto('members')
+      .values({ identity: 'team-identity', email: 'team@example.com', display_name: 'Team' })
+      .onConflict((conflict) => conflict.doNothing())
+      .execute();
+    const member = await database()
+      .selectFrom('members')
+      .select('id')
+      .where('email', '=', 'team@example.com')
+      .executeTakeFirstOrThrow();
+    const source = feeder([
+      ok(
+        page(
+          [
+            card('c-1', { requestedBy: { name: 'Team', email: 'team@example.com' } }),
+            card('c-2', { requestedBy: { name: 'Ada', email: 'ada@example.com' } }),
+          ],
+          'p-1',
+        ),
+      ),
+    ]);
+    await pollFeed(database(), options(source.feeder));
+    const runs = await database()
+      .selectFrom('runs')
+      .select(['ticket', 'requested_by'])
+      .where('project_id', '=', project)
+      .orderBy('ticket')
+      .execute();
+    expect(runs).toEqual([
+      { ticket: 'c-1', requested_by: member.id },
+      { ticket: 'c-2', requested_by: null },
+    ]);
+  });
+
   test('creates nothing new from a replayed page, and links a new version to the run it already started', async () => {
     const project = await oneFeed();
     const first = page([card('c-1')], 'p-1');

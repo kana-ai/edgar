@@ -1,6 +1,7 @@
 import {
   err,
   feedPosition,
+  memberId,
   ok,
   problem,
   projectId,
@@ -11,6 +12,7 @@ import {
   type FeedItem,
   type Feeder,
   type FeedPosition,
+  type MemberId,
   type MicroUsd,
   type PollPage,
   type Problem,
@@ -61,7 +63,7 @@ import {
   type FixChecks,
   type Sighting,
 } from './recurrence';
-import { intake, trustOf, type TrustRules } from './trust';
+import { intake, requesterEmails, trustOf, type TrustRules } from './trust';
 
 /** A feeder and the extension it comes from, such as github, which decides whether its author ids are GitHub ids. */
 interface MountedFeeder {
@@ -504,6 +506,13 @@ function itemInput(item: StoredItem) {
   };
 }
 
+/** A run a stored item starts: the run, the card it files on its feed's tracker, if any, and its requester's granted emails, best first. */
+interface PlannedRun {
+  readonly run: NewRun;
+  readonly mirror: Mirror | undefined;
+  readonly asked: readonly string[];
+}
+
 /**
  * Builds the run a stored item starts: an outside author gets the read-only mode, and the first finding of a batch starts a run that waits for the rest of its sweep, with no other cards yet.
  * @param feed The claimed feed.
@@ -512,16 +521,16 @@ function itemInput(item: StoredItem) {
  * @param options The workflow, release, budget and deadline.
  * @param batching The finding's batch, or undefined when it is worked alone.
  * @param repeat The run's number when it is not the card's first, and the fixed run whose fix did not hold when the item is seen again on a build that holds it.
- * @returns The new run, and the card it files on its feed's tracker, if it files one.
+ * @returns The new run, the card it files on its feed's tracker, if it files one, and the requester's granted emails.
  */
 function runOf(
-  feed: Pick<ClaimedFeed, 'project_id' | 'extension' | 'name' | 'settings'>,
+  feed: Pick<PolledFeed, 'project_id' | 'extension' | 'name' | 'settings' | 'slug' | 'kind'>,
   item: StoredItem,
   trust: Trust,
   options: PollOptions,
   batching: Batching | undefined,
   repeat?: { readonly n: number; readonly of?: RunId },
-): { readonly run: NewRun; readonly mirror: Mirror | undefined } {
+): PlannedRun {
   const workflow = options.workflows.find((candidate) => candidate.name === feed.settings.workflow);
   if (workflow === undefined)
     throw new Error(`feed ${feed.name} was claimed for a workflow this release does not run`);
@@ -562,7 +571,7 @@ function runOf(
       ? {}
       : { readyAt: new Date(Date.now() + batching.wait_minutes * 60_000) }),
   };
-  return { run, mirror };
+  return { run, mirror, asked: requesterEmails(item, rulesOf(feed, options)) };
 }
 
 /**
@@ -803,16 +812,35 @@ async function runFor(
 }
 
 /**
- * Creates a run, and owes the filing of its card on its feed's tracker when it files one.
+ * Finds the member a run is on behalf of, so it uses their own keys: the first of the requester's granted emails that a member who is not archived signed in with.
  * @param open The page's transaction.
- * @param planned The run, and the card it files.
+ * @param emails The requester's granted emails, best first.
+ * @returns The member, or null for nobody.
+ */
+async function requesterOf(
+  open: DatabaseTransaction,
+  emails: readonly string[],
+): Promise<MemberId | null> {
+  if (emails.length === 0) return null;
+  const rows = await open
+    .selectFrom('members')
+    .select(['id', 'email'])
+    .where(sql<string>`lower(email)`, 'in', emails)
+    .where('archived_at', 'is', null)
+    .execute();
+  const found = emails.flatMap((email) => rows.filter((row) => row.email.toLowerCase() === email));
+  return found[0] === undefined ? null : memberId.parse(found[0].id);
+}
+
+/**
+ * Creates a run on behalf of its requester when they are a member, and owes the filing of its card on its feed's tracker when it files one.
+ * @param open The page's transaction.
+ * @param planned The run, the card it files and the requester's granted emails.
  * @returns The created run.
  */
-async function startRun(
-  open: DatabaseTransaction,
-  planned: ReturnType<typeof runOf>,
-): Promise<CreatedRun> {
-  const run = await createRun(open, planned.run);
+async function startRun(open: DatabaseTransaction, planned: PlannedRun): Promise<CreatedRun> {
+  const requestedBy = await requesterOf(open, planned.asked);
+  const run = await createRun(open, { ...planned.run, requestedBy });
   const { mirror } = planned;
   if (run.created && mirror !== undefined)
     await owe(open, {
