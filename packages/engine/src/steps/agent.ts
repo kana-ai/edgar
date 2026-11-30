@@ -56,6 +56,10 @@ import {
 /** The fixed answer to a tool call a crash cut off. */
 export const outcomeUnknownText = 'this call may have partly run; check before repeating it';
 
+/** What a resumed session is told when its turn ended without a reply. */
+export const replyAgainText =
+  'Your last turn ended without a reply. Give your final reply to the task now, in the form the task asks for.';
+
 /** The signal name a person's answer to a budget question arrives on. */
 export const budgetSignal = 'budget';
 
@@ -465,6 +469,33 @@ async function playTurn(
 }
 
 /**
+ * Plays the turn; a resumed session whose turn completed without a reply, as a model can after the interruption notice, is asked once more in the same conversation, so the work before the interruption is kept.
+ * @param target Where the transcript goes.
+ * @param handle The session.
+ * @param message The turn's message.
+ * @param resumed Whether the session resumed.
+ * @param signal Cancels the turn.
+ * @returns How the last turn ended and the model's last reply, or the database failure.
+ */
+async function playAnswered(
+  target: TranscriptTarget,
+  handle: SessionHandle,
+  message: string,
+  resumed: boolean,
+  signal: AbortSignal,
+): Promise<Result<Ended, Problem | DatabaseFailure>> {
+  const ended = await playTurn(target, handle, message, signal);
+  if (
+    !ended.ok ||
+    !resumed ||
+    ended.value.outcome !== 'completed' ||
+    ended.value.text.trim() !== ''
+  )
+    return ended;
+  return playTurn(target, handle, replyAgainText, signal);
+}
+
+/**
  * Closes a session row with how its last turn ended and the model that answered it, which is the fallback when the primary did not answer.
  * @param open The transaction.
  * @param id The session.
@@ -710,7 +741,13 @@ async function runSession(
   const answered = await answerUnknown(target, resumed?.unanswered ?? []);
   if (!answered.ok) return answered;
   const message = turnMessage(step.prompt, resumed, opened.value.resumes);
-  const ended = await playTurn(target, handle, message, execution.signal);
+  const ended = await playAnswered(
+    target,
+    handle,
+    message,
+    resumed !== undefined,
+    execution.signal,
+  );
   if (!ended.ok) return ended;
   if (interruption(execution.signal) === 'hand_back') return err(leaseLost(fence));
   if (resumed !== undefined && ended.value.failure?.code === 'error_runtime_conversation_lost')
