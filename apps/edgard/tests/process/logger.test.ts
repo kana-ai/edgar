@@ -57,6 +57,19 @@ describe('createLogger', () => {
     });
   });
 
+  test("never writes the workspace's own secret values once it is told them, though they have no known shape", () => {
+    const lines: string[] = [];
+    const logger = createLogger((line) => {
+      lines.push(line);
+    });
+    logger.hide(['plain-workspace-value', '']);
+    logger.log('warn', 'sent plain-workspace-value', { detail: 'x plain-workspace-value y' });
+    expect(JSON.parse(lines[0] ?? '')).toMatchObject({
+      message: 'sent [redacted]',
+      detail: 'x [redacted] y',
+    });
+  });
+
   test('writes ordinary fields as they are', () => {
     expect(logged('feed polled', { feed: 'linear', items: 2, code: 'error_x' })).toMatchObject({
       level: 'warn',

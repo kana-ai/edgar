@@ -25,21 +25,8 @@ export function shownStateOf(detail: OutputOf<'runsGet'>): ShownState {
   return detail.failureCode === 'error_flow_declined' ? 'declined' : detail.state;
 }
 
-/** The workflow whose stages and steps the page names in plain words. */
+/** The workflow whose steps the page names in plain words. */
 const cardWorkflow = 'card.to-pr';
-
-/** card.to-pr's stages in plain words, by stage number from one. */
-const cardStages: readonly string[] = [
-  'Triage',
-  'Plan',
-  'Checkout',
-  'Implement',
-  'Verify',
-  'Review',
-  'Pull request',
-  'CI',
-  'Merge',
-];
 
 /** card.to-pr's steps in plain words, by the step names the server sends. */
 const cardSteps: ReadonlyMap<string, string> = new Map([
@@ -135,7 +122,7 @@ function roundLabels(
 }
 
 /**
- * Names the stages and steps of a card.to-pr timeline in plain words, and gives every workflow's repeated steps their round; another workflow's names stay as the server sent them.
+ * Names the steps of a card.to-pr timeline in plain words, and gives every workflow's repeated steps their round; stage labels stay as the server sent them, which names each stage as its workflow declares it, or by its number on an older server.
  * @param workflow The run's workflow.
  * @param timeline The run's timeline, when it loaded.
  * @returns The timeline to show.
@@ -153,8 +140,6 @@ export function plainTimeline(
     ...timeline,
     stages: timeline.stages.map((stage) => ({
       ...stage,
-      label:
-        workflow === cardWorkflow ? (cardStages[stage.number - 1] ?? stage.label) : stage.label,
       steps: stage.steps.map((step) => ({ ...step, label: labels.get(step.id) ?? step.label })),
     })),
   };
@@ -215,7 +200,7 @@ function happenedOf(
 }
 
 /**
- * Maps a run to the panel beside Home or a question; a card.to-pr run's stages, steps and current step read in plain words.
+ * Maps a run to the panel beside Home or a question; a card.to-pr run's steps and current step read in plain words, and stages as the server labels them.
  * @param detail The run.
  * @param sent The run's timeline as the server sent it, when it loaded.
  * @param now The moment the page is drawn.

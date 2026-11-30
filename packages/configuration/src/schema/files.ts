@@ -99,7 +99,20 @@ function limit(name: string, max: number, fallback: number) {
     .default(fallback);
 }
 
-/** `[limits]`: how far a run goes before it parks on a person or waits: implement attempts after a refused verify, CI reruns of a failing check, minutes the CI stage waits on the forge, pull requests opened across the workspace in an hour and in a day, card runs in triage at once, and review rounds; the diff lines past which a pull request body says it is a large change, off at 0; the free disk in gigabytes below which a worker starts no new run, off at 0; and the dollars one Chat answer may spend, uncapped when absent. */
+/**
+ * A money cap in dollars above 0, absent for none.
+ * @param name The setting, for the message.
+ * @returns The schema.
+ */
+function spendCap(name: string) {
+  return z
+    .number(`set ${name} to a number of dollars`)
+    .positive(`set ${name} above 0`)
+    .max(1_000_000, `set ${name} to 1000000 or less`)
+    .optional();
+}
+
+/** `[limits]`: how far a run goes before it parks on a person or waits: implement attempts after a refused verify, CI reruns of a failing check, minutes the CI stage waits on the forge, pull requests opened across the workspace in an hour and in a day, card runs in triage at once, and review rounds; the diff lines past which a pull request body says it is a large change, off at 0; the free disk in gigabytes below which a worker starts no new run, off at 0; the dollars one Chat answer may spend, uncapped when absent; and the dollars the workspace may spend in a UTC day and in a UTC month before no new run starts, uncapped when absent. */
 export const LimitsSection = z.strictObject({
   max_attempts: limit('max_attempts', 20, DEFAULT_LIMITS.max_attempts),
   max_repairs: limit('max_repairs', 10, DEFAULT_LIMITS.max_repairs),
@@ -123,6 +136,8 @@ export const LimitsSection = z.strictObject({
     .positive('set chat_answer_usd above 0')
     .max(1000, 'set chat_answer_usd to 1000 or less')
     .optional(),
+  daily_usd: spendCap('daily_usd'),
+  monthly_usd: spendCap('monthly_usd'),
 });
 /** `[limits]`, parsed. */
 export type LimitsSection = z.infer<typeof LimitsSection>;

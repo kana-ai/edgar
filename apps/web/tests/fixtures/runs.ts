@@ -168,13 +168,13 @@ export function timeline(state: 'live' | 'failed' | 'waiting' | 'done' = 'live')
   });
 }
 
-/** The last two stages of a card.to-pr run that opened its pull request, was merged and ended, as the server names them. */
+/** The last two stages of a card.to-pr run that opened its pull request, was merged and ended, as the server labels them. */
 export const cardTimeline = Timeline.parse({
   now: 120,
   stages: [
     {
       id: 'stage-7',
-      label: 'Stage 7',
+      label: 'Pull request',
       state: 'done',
       number: 7,
       span: { start: 0, end: 70 },
@@ -191,7 +191,7 @@ export const cardTimeline = Timeline.parse({
     },
     {
       id: 'stage-9',
-      label: 'Stage 9',
+      label: 'Merge',
       state: 'done',
       number: 9,
       span: { start: 100, end: 120 },
