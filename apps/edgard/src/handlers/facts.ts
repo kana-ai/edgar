@@ -2,7 +2,7 @@ import { ok, type Result } from '@edgar/core';
 import { read, type Database, type DatabaseFailure } from '@edgar/database';
 import { sql } from 'kysely';
 import type { Visible } from './projects';
-import { cents, chatTriggerPrefix, failureText } from './runs';
+import { cents, chatTriggerPrefix, failureText } from './format';
 
 /** What a part that was cut to its size ends with. */
 const cutMark = ' (cut to fit)';

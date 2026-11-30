@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { errors } from '../error';
 import type { Handler, HandlerContext } from '../http/pipeline';
 import { shown } from './folder';
-import { findRun } from './runs';
+import { findRun } from './record';
 
 /** What the changes list and diff read of card.to-pr's step output: each round's changed paths and the run's checkout. Only these fields are checked, so a round that gains a field, such as the bouncer's risk, still reads; card.to-pr checks its whole state strictly when it writes it. */
 const RoundsOutput = z.object({

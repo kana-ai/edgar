@@ -8,7 +8,7 @@ import { errors } from '../error';
 import type { Handler, ParsedOf } from '../http/pipeline';
 import { decodeCursor, encodeCursor, type Position } from './cursor';
 import { visibleProjects, type Visible } from './projects';
-import { cents, originKey, startOf } from './runs';
+import { cents, originKey, startOf } from './format';
 
 /** What the agent handlers read: the database, the workspace's agent registry loaded anew on each call, and the skills edgar.toml forces on every agent. */
 export interface AgentsDependencies {
