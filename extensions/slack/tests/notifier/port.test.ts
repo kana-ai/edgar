@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { err, problem, Secret, type ExtensionState, type Notice } from '@edgar/core';
+import { err, problem, Secret, type ExtensionState, type Notice, type Problem } from '@edgar/core';
 import { errors } from '../../src/error';
 import { slackNotifier } from '../../src/notifier/port';
 import { answer, fixture, replay } from '../fixtures/replay';
@@ -50,36 +50,140 @@ describe('slackNotifier', () => {
     ]);
   });
 
-  test('still returns the post, and logs its code, when the ask cannot be remembered', async () => {
+  test('fails a posted ask it cannot remember, so the retry finds the post and remembers it once, never posting again', async () => {
+    const replies = () =>
+      answer(200, {
+        ok: true,
+        messages: [
+          {
+            type: 'message',
+            text: 'hello',
+            ts: '1795709999.000001',
+            user: 'U0BOT00001',
+            bot_id: 'B0BOT00001',
+            metadata: { event_type: 'edgar_notice', event_payload: { op: 'op-9' } },
+          },
+        ],
+        has_more: false,
+        response_metadata: { next_cursor: '' },
+      });
     const fake = replay([
       await fixture('lookup'),
       answer(200, { ok: true, channel: 'C0QUESTION1', ts: '1795709999.000001' }),
+      await fixture('identity'),
+      replies(),
+      replies(),
     ]);
     const memory = memoryState();
+    const writes = { failing: 3 };
     const state: ExtensionState = {
       read: memory.state.read,
-      write: async () => err(problem(errors, 'error_slack_unavailable', { operation: 'state' })),
-    };
-    const warnings: string[] = [];
-    const log = {
-      info: () => undefined,
-      warn: (message: string, fields?: Readonly<Record<string, unknown>>) =>
-        warnings.push(`${message} ${String(fields?.['code'])}`),
-      error: () => undefined,
+      write: async (key, value, version) => {
+        if (writes.failing === 0) return memory.state.write(key, value, version);
+        writes.failing -= 1;
+        return err(problem(errors, 'error_slack_unavailable', { operation: 'state' }));
+      },
     };
     const notifier = slackNotifier({
       options: { questions: 'C0QUESTION1' },
       environment: { SLACK_BOT_TOKEN: new Secret('xoxb-1') },
       fetch: fake.fetch,
       state,
-      log,
     });
-    const result = await notifier.post(
-      { operationId: 'op-9', notice: ask },
-      new AbortController().signal,
-    );
+    const delivery = { operationId: 'op-9', notice: ask };
+    const posted = await notifier.post(delivery, AbortSignal.any([]));
+    expect(posted).toMatchObject({
+      ok: false,
+      error: {
+        code: 'error_slack_ask_unrecorded',
+        retry: 'temporary',
+        progress: 'sent_without_answer',
+      },
+    });
+    const found = await notifier.find(delivery, AbortSignal.any([]));
+    const again = await notifier.find(delivery, AbortSignal.any([]));
+    expect([found, again]).toEqual([
+      { ok: true, value: { thread } },
+      { ok: true, value: { thread } },
+    ]);
+    expect(memory.entries.get('asks')?.value).toMatchObject([{ thread, id: 'q-1' }]);
+    expect(fake.sent.filter((request) => request.url.endsWith('chat.postMessage'))).toHaveLength(1);
+  });
+
+  test('fails an update it cannot close the ask of, so the retry finds the post and closes it', async () => {
+    const memory = memoryState();
+    memory.entries.set('asks', {
+      value: [{ thread, kind: 'question', id: 'q-1', people: [], at: 0 }],
+      version: 1,
+    });
+    const writes = { failing: 3 };
+    const state: ExtensionState = {
+      read: memory.state.read,
+      write: async (key, value, version) => {
+        if (writes.failing === 0) return memory.state.write(key, value, version);
+        writes.failing -= 1;
+        return err(problem(errors, 'error_slack_unavailable', { operation: 'state' }));
+      },
+    };
+    const fake = replay([
+      answer(200, { ok: true }),
+      await fixture('identity'),
+      answer(200, {
+        ok: true,
+        messages: [
+          {
+            type: 'message',
+            text: 'hello',
+            ts: '1795709999.000002',
+            user: 'U0BOT00001',
+            bot_id: 'B0BOT00001',
+            metadata: { event_type: 'edgar_notice', event_payload: { op: 'op-10' } },
+          },
+        ],
+        has_more: false,
+        response_metadata: { next_cursor: '' },
+      }),
+    ]);
+    const notifier = slackNotifier({
+      options: { questions: 'C0QUESTION1' },
+      environment: { SLACK_BOT_TOKEN: new Secret('xoxb-1') },
+      fetch: fake.fetch,
+      state,
+    });
+    const notice: Notice = {
+      kind: 'question_update',
+      thread,
+      update: { kind: 'ended', outcome: 'cancelled' },
+    };
+    const delivery = { operationId: 'op-10', notice };
+    const posted = await notifier.post(delivery, AbortSignal.any([]));
+    expect(posted).toMatchObject({ ok: false, error: { code: 'error_slack_ask_unrecorded' } });
+    expect(await notifier.find(delivery, AbortSignal.any([]))).toEqual({
+      ok: true,
+      value: { thread },
+    });
+    expect(memory.entries.get('asks')?.value).toEqual([]);
+  });
+
+  test('posts an ask once with nothing recorded when the host gives the mount no state store', async () => {
+    const fake = replay([
+      await fixture('lookup'),
+      answer(200, { ok: true, channel: 'C0QUESTION1', ts: '1795709999.000001' }),
+    ]);
+    const missing: Problem = {
+      code: 'error_extension_state_unavailable',
+      kind: 'unavailable',
+      message: 'slack has no state store in this host.',
+      fix: 'Run slack under edgard, which gives each mount its own state.',
+    };
+    const notifier = slackNotifier({
+      options: { questions: 'C0QUESTION1' },
+      environment: { SLACK_BOT_TOKEN: new Secret('xoxb-1') },
+      fetch: fake.fetch,
+      state: { read: async () => err(missing), write: async () => err(missing) },
+    });
+    const result = await notifier.post({ operationId: 'op-9', notice: ask }, AbortSignal.any([]));
     expect(result).toEqual({ ok: true, value: { thread } });
-    expect(warnings).toEqual(['slack ask not remembered error_slack_unavailable']);
   });
 
   test('puts a new ask to the questions channel, and remembers nothing when the post fails', async () => {

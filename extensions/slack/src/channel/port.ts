@@ -139,7 +139,7 @@ async function handle(
 }
 
 /**
- * Finishes a heard event with its actor, hands it to the handler, and closes the ask an accepted answer or decision settles.
+ * Finishes a heard event with its actor, hands it to the handler, and closes the ask an accepted answer or decision settles; a close that fails is only logged, since the update the run then posts in the thread closes the ask again.
  * @param listening What this listen shares.
  * @param heard What the person did.
  * @param signal Cancels the lookups.
