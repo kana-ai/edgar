@@ -202,6 +202,14 @@ describe('rowOf', () => {
     });
   });
 
+  test('carries the pull request a run opened to its footer, and none when it opened none', () => {
+    const pull = 'https://github.com/acme/web/pull/7';
+    expect([
+      rowOf(listItem({ pullUrl: pull }), now, zone).pullUrl,
+      rowOf(listItem(), now, zone).pullUrl,
+    ]).toEqual([pull, undefined]);
+  });
+
   test('every run shows when it started, never a dash', () => {
     expect(rowOf(listItem(), now, zone).started).toBe('10:40');
     expect(rowOf(listItem({ state: 'pending', startedAt: null }), now, zone).started).toBe('10:40');
