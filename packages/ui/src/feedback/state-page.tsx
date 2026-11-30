@@ -22,6 +22,8 @@ export type StatePageProps = {
   children: ReactNode;
   action?: ReactNode | undefined;
   size?: StatePageSize | undefined;
+  /** The title's level, when the page around it needs another than the size gives. */
+  heading?: 'h2' | 'h3' | undefined;
   className?: string | undefined;
 };
 
@@ -32,10 +34,11 @@ export const StatePage = ({
   children,
   action,
   size = 'page',
+  heading,
   className,
 }: StatePageProps) => {
   const look = LOOKS[size];
-  const Heading = size === 'page' ? 'h2' : 'h3';
+  const Heading = heading ?? (size === 'page' ? 'h2' : 'h3');
   return (
     <div className={cn('flex flex-col items-center gap-1 text-center', look.box, className)}>
       <div className={cn(look.figure, '[&_svg]:h-auto [&_svg]:w-full')}>{figure}</div>
