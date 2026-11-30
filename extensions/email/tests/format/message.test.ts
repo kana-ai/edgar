@@ -46,6 +46,21 @@ describe('mailOf', () => {
     expect(mail.html).toContain(`<li><a href="${pull.url}">acme/web#13: Stop the crash</a></li>`);
   });
 
+  test.each(['pulls_ready', 'review_done'] as const)(
+    'says on whose behalf %s was done, by name, never by address',
+    (kind) => {
+      const behalf = { name: 'ada@example.com', email: 'ada@example.com' };
+      const shared = { card, summary: 'Stop the crash', behalf, pulls: [], risk: undefined };
+      const notice: Notice =
+        kind === 'pulls_ready'
+          ? { kind, ...shared, change: undefined, source: undefined }
+          : { kind, ...shared };
+      expect(mailOf(notice).text).toStartWith(
+        'ENG-1 - Fix the login\n\nOn behalf of ada.\n\nStop the crash\n\n',
+      );
+    },
+  );
+
   test.each([
     [
       {
