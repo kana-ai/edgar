@@ -118,7 +118,6 @@ function workspaceDependencies(
   | 'loadAgents'
   | 'forcedSkills'
   | 'secretKey'
-  | 'lendSubscriptions'
   | 'upstream'
   | 'chatAnswerUsd'
   | 'spendCaps'
@@ -131,7 +130,6 @@ function workspaceDependencies(
     loadAgents: () => loadRegistry(workspace.root, { forced }),
     forcedSkills: forced,
     secretKey: environment['EDGAR_SECRET_KEY'],
-    lendSubscriptions: workspace.file.credentials.lend_subscriptions,
     upstream: (url, init) => fetch(url, init),
     chatAnswerUsd: workspace.file.limits.chat_answer_usd,
     spendCaps: spendCapsOf(workspace.file.limits),

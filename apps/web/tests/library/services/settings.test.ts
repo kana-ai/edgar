@@ -528,10 +528,7 @@ describe('loadSettings', () => {
 
   test('gives an admin every backed page with the keys of every member', async () => {
     const { client } = routedClient(
-      answer(
-        accepted(settings),
-        accepted({ credentials: [credential()], lendSubscriptions: false }),
-      ),
+      answer(accepted(settings), accepted({ credentials: [credential()] })),
     );
     const load = await loadSettings(client, 'ada@example.com', now, 'UTC');
     expect(load).toMatchObject({
@@ -566,10 +563,7 @@ describe('loadSettings', () => {
             : doctor,
         );
       }
-      return answer(
-        accepted(settings),
-        accepted({ credentials: [], lendSubscriptions: false }),
-      )(path);
+      return answer(accepted(settings), accepted({ credentials: [] }))(path);
     });
     const load = await loadSettings(client, 'ada@example.com', now, 'UTC');
     const data =
@@ -596,9 +590,7 @@ describe('loadSettings', () => {
   });
 
   test('gives someone the settings route refuses only their own keys', async () => {
-    const { client } = routedClient(
-      answer(refused, accepted({ credentials: [credential()], lendSubscriptions: false })),
-    );
+    const { client } = routedClient(answer(refused, accepted({ credentials: [credential()] })));
     const load = await loadSettings(client, 'ada@example.com', now, 'UTC');
     expect(load).toMatchObject({
       kind: 'loaded',

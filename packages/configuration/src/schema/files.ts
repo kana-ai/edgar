@@ -195,7 +195,7 @@ const ModesSection = z.record(
   z.array(z.string().min(1).max(40), 'list the tools of a mode, such as ["fs.read"]').max(16),
 );
 
-/** The root `edgar.toml` of a workspace. Unknown keys are refused; `[credentials]` `lend_subscriptions` lets a member lend a stored subscription to teammates' runs, off by default so a subscription pays only for its owner's runs; `[workflows."<name>"]` sets a workflow's knobs for every project, and `[modes]` the tools each run mode allows. */
+/** The root `edgar.toml` of a workspace. Unknown keys are refused; `[workflows."<name>"]` sets a workflow's knobs for every project, and `[modes]` the tools each run mode allows. */
 export const WorkspaceFile = z.strictObject({
   workspace: z.strictObject({
     name: WorkspaceName,
@@ -225,9 +225,6 @@ export const WorkspaceFile = z.strictObject({
     slot_days: DEFAULT_SLOT_DAYS,
   }),
   limits: LimitsSection.default(DEFAULT_LIMITS),
-  credentials: z
-    .strictObject({ lend_subscriptions: z.boolean().default(false) })
-    .default({ lend_subscriptions: false }),
   agents: z
     .strictObject({ skills: z.array(skillName).max(32).default([]) })
     .default({ skills: [] }),

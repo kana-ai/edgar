@@ -36,8 +36,7 @@ export const Credential = z.strictObject({
   createdAt: Instant,
 });
 
-/** The caller's own credentials (every member's only on the host's local socket), and whether edgar.toml lets members lend subscriptions. */
+/** The caller's own credentials; every member's only on the host's local socket. */
 export const Credentials = z.strictObject({
   credentials: z.array(Credential).max(1000),
-  lendSubscriptions: z.boolean(),
 });

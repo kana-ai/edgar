@@ -38,12 +38,7 @@ export const SettingsDialogs = ({
         />
       )}
       {dialog?.kind === 'addKey' ? (
-        <AddKeyDialog
-          open
-          onOpenChange={close}
-          onAdd={props.onAddKey}
-          lendSubscriptions={data.lendSubscriptions === true}
-        />
+        <AddKeyDialog open onOpenChange={close} onAdd={props.onAddKey} />
       ) : null}
       <PauseDialog
         open={dialog?.kind === 'pause'}

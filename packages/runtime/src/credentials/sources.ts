@@ -15,7 +15,7 @@ import {
   type WorkspaceCredential,
 } from './rotation';
 
-/** What one session's store reads from: the database, the sealing key, its run and session, the workspace credentials, the upstream a ChatGPT login is renewed through, whether edgar.toml lets members lend subscriptions, the worker's renewals and rests, and where failures and seen values go. */
+/** What one session's store reads from: the database, the sealing key, its run and session, the workspace credentials, the upstream a ChatGPT login is renewed through, the worker's renewals and rests, and where failures and seen values go. */
 export interface SessionSource {
   readonly database: Database;
   readonly key: KeyObject;
@@ -24,7 +24,6 @@ export interface SessionSource {
   readonly providerOf: (host: string) => Vendor | undefined;
   readonly workspace: (host: string) => readonly WorkspaceCredential[];
   readonly upstream: (url: string, init: RequestInit) => Promise<Response>;
-  readonly lendSubscriptions: boolean;
   readonly renewals: Renewals;
   readonly seen: Set<string>;
   readonly rests: Rests;
@@ -50,7 +49,7 @@ function candidateOf(
 }
 
 /**
- * Reads the stored credentials a run may use for one provider, in order: subscriptions (Claude tokens or ChatGPT logins), then API keys; a run uses those of the member who started it, the API keys other members lend, and, when edgar.toml lets members lend subscriptions, the subscriptions they lend; within each kind the requester's come first, then the oldest. A limited one counts again once its reset passed, and one that cannot be decrypted or read is reported and skipped.
+ * Reads the stored credentials a run may use for one provider, in order: subscriptions (Claude tokens or ChatGPT logins), then API keys; a run uses those of the member who started it and the API keys other members lend, never another member's subscription; within each kind the requester's come first, then the oldest. A limited one counts again once its reset passed, and one that cannot be decrypted or read is reported and skipped.
  * @param source The session's source.
  * @param provider The provider.
  * @returns The candidates, or the database failure.
@@ -81,10 +80,7 @@ async function candidatesOf(
           where('credentials.member_id', '=', where.ref('runs.requested_by')),
           where.and([
             where('credentials.lent', '=', true),
-            where.or([
-              where('credentials.kind', '=', 'api_key'),
-              where.lit(source.lendSubscriptions),
-            ]),
+            where('credentials.kind', '=', 'api_key'),
           ]),
         ]),
       )
