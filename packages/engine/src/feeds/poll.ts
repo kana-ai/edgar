@@ -30,15 +30,17 @@ import { sql } from 'kysely';
 import { z } from 'zod';
 import { noAnswer } from '../delivery/drain';
 import { enqueueHealth } from '../delivery/notify';
+import { owe } from '../delivery/owe';
 import { enqueueSilence } from '../delivery/silence';
 import { errors } from '../error';
 import type { Workflow } from '../steps/define';
 import { cancelRun } from '../store/cancel';
 import { failureJson, type FailureFacts } from '../store/guard';
-import { createRun, type NewRun } from '../store/runs';
+import { createRun, type CreatedRun, type NewRun } from '../store/runs';
 import { cardClosedSignal, sendSignal } from '../store/signals';
 import { batchingOf, joinBatch, type Batching } from './batches';
 import { clean, clipBytes, storeComments } from './comments';
+import { mirrorOf, type Mirror } from './mirror';
 import {
   feedsOf,
   leadOf,
@@ -509,7 +511,7 @@ function itemInput(item: StoredItem) {
  * @param options The workflow, release, budget and deadline.
  * @param batching The finding's batch, or undefined when it is worked alone.
  * @param recurrence The fixed run whose fix did not hold, when the item is seen again on a build that holds it.
- * @returns The new run.
+ * @returns The new run, and the card it files on its feed's tracker, if it files one.
  */
 function runOf(
   feed: Pick<ClaimedFeed, 'project_id' | 'extension' | 'name' | 'settings'>,
@@ -518,15 +520,22 @@ function runOf(
   options: PollOptions,
   batching: Batching | undefined,
   recurrence?: Extract<Sighting, { readonly kind: 'recurred' }>,
-): NewRun {
+): { readonly run: NewRun; readonly mirror: Mirror | undefined } {
   const workflow = options.workflows.find((candidate) => candidate.name === feed.settings.workflow);
   if (workflow === undefined)
     throw new Error(`feed ${feed.name} was claimed for a workflow this release does not run`);
-  return {
+  const triggerKey = `${feed.extension}:${item.upstreamId}${recurrence === undefined ? '' : `:recurrence:${recurrence.n}`}`;
+  const tracker = feed.settings.tracker;
+  const mirror = mirrorOf(
+    { mount: feed.extension, tracker },
+    item,
+    `${feed.project_id}:${triggerKey}`,
+  );
+  const run: NewRun = {
     projectId: feed.project_id,
     workflow,
     release: options.release,
-    triggerKey: `${feed.extension}:${item.upstreamId}${recurrence === undefined ? '' : `:recurrence:${recurrence.n}`}`,
+    triggerKey,
     title: item.title,
     ticket: item.upstreamId,
     requestedBy: null,
@@ -535,7 +544,8 @@ function runOf(
     settings: {
       mode: trust === 'team' ? 'feeder_team' : 'feeder_outside',
       feed: feed.name,
-      tracker: feed.settings.tracker,
+      tracker,
+      ...(mirror === undefined ? {} : { card: mirror.id }),
       ...(batching === undefined ? {} : { batch: batching.kind }),
     },
     input: {
@@ -549,6 +559,7 @@ function runOf(
       ? {}
       : { readyAt: new Date(Date.now() + batching.wait_minutes * 60_000) }),
   };
+  return { run, mirror };
 }
 
 /**
@@ -675,7 +686,7 @@ export async function startCard(
   if (raw.state !== 'open') return err(problem(errors, 'error_card_closed', { card }));
   const item = cleanedOf(raw);
   await insertItem(open, feed, item, trust);
-  const run = await createRun(open, runOf(feed, item, trust, options, undefined));
+  const run = await startRun(open, runOf(feed, item, trust, options, undefined));
   await open
     .updateTable('feed_items')
     .set({ run_id: run.runId })
@@ -761,7 +772,7 @@ async function runFor(
     batching === undefined ? undefined : await joinBatch(open, place, batching, itemInput(item));
   const run =
     joined === undefined
-      ? await createRun(open, runOf(feeds.runs, item, trust, options, batching, recurrence))
+      ? await startRun(open, runOf(feeds.runs, item, trust, options, batching, recurrence))
       : { runId: joined, created: false };
   await open
     .updateTable('feed_items')
@@ -769,6 +780,29 @@ async function runFor(
     .where('id', '=', row)
     .execute();
   return run.created ? 'started' : 'stored';
+}
+
+/**
+ * Creates a run, and owes the filing of its card on its feed's tracker when it files one.
+ * @param open The page's transaction.
+ * @param planned The run, and the card it files.
+ * @returns The created run.
+ */
+async function startRun(
+  open: DatabaseTransaction,
+  planned: ReturnType<typeof runOf>,
+): Promise<CreatedRun> {
+  const run = await createRun(open, planned.run);
+  const { mirror } = planned;
+  if (run.created && mirror !== undefined)
+    await owe(open, {
+      extension: mirror.tracker,
+      target: mirror.id,
+      slot: 'file',
+      desired: mirror.desired,
+      runId: run.runId,
+    });
+  return run;
 }
 
 /**

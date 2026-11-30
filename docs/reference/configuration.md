@@ -280,6 +280,8 @@ batch = { max = 8, wait_minutes = 15 }
 
 On a mount a feeder reads, EDGAR writes only comments and its "seen" reaction, on the item a run came from: a run's question goes there whatever `tracker` says, with its answers in words, and a team member's reply answers it: its first line names an answer and the lines after it are an instruction. It never writes the team's labels to a mount it feeds from, and writes status there only when the feeder sets `statuses`. When `tracker` names the same mount as a feeder that sets no `statuses`, `edgard` logs `team trackers take comments only`, posts the run's comments there and refuses its status and label writes. To write labels back, name a different mount id.
 
+A finding a scanner or a log source wrote, such as an Aikido issue, a Dependabot alert or a log incident, is not a card on your tracker. When its feeder's `tracker` names another mount, EDGAR files a card there for each run such a finding starts, once, as earlier versions did, and the run's comments and labels go to that card. The card carries the finding's title and a link to it, never its body, and it carries a hidden marker, so the tracker's own feeder never starts a second run from it. The tracker must be able to file cards, as the `linear` tracker can. Limits: a batch's findings share the one card of the run that leads it, and the card is not moved through `statuses`.
+
 With `statuses`, a team run moves its card through the team's columns as it works, the way a person would:
 
 ```toml
@@ -504,6 +506,7 @@ Only a run the team started gets a stack: one from a card a team member wrote, o
 - every slot is leased (`error_stack_pool_full`);
 - the host has less free disk or memory than `needs` (`error_stack_room_short`), checked before a new lease;
 - `up` or `health` failed (`error_stack_helper_failed`), with the last line of its output;
+- `up` or `health` still ran after 10 minutes, so EDGAR killed it (`error_stack_helper_timed_out`);
 - the stack did not turn healthy in time (`error_stack_unhealthy`).
 
 The compose file sees two more variables: `EDGAR_STACK_SLOT`, the slot's number, and `EDGAR_STACK_CHECKOUT`, the run's checkout, so a service can build or mount the run's code. The compose project is `edgar-<project>-<slot>`, so its containers, networks and volumes are the slot's own. Publish every port as `"127.0.0.1:${PORT}:<container port>"`, and use no host network: checks and sessions reach only loopback, and the helper takes down a stack that publishes a port anywhere else (`error_stack_ports_public`). Units and sessions never get Docker: the stack runs on rootless Docker under a dedicated stack user, never as root, through the root-owned stack helper, which only `edgard` calls. See [Self-hosting](../operating/self-hosting.md#dev-stacks).

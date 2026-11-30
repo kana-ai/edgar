@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  cardIdOf,
   cardRequestOf,
   groupChange,
   incidentMarker,
@@ -40,13 +41,22 @@ describe('labelGroupOf', () => {
 });
 
 describe('cardRequestOf', () => {
-  test('reads a card under the key it is given, and nothing from a value that is no card', () => {
+  test('reads a card under its own key, else the key it is given, and nothing from a value that is no card', () => {
     const card = { title: 'Timeouts', body: 'Seen.', labels: ['incident'], assign: false };
     expect(cardRequestOf(JSON.stringify(card), 'op-1')).toEqual({ ...card, key: 'op-1' });
-    expect(cardRequestOf(JSON.stringify({ ...card, key: 'other' }), 'op-1')?.key).toBe('op-1');
+    expect(cardRequestOf(JSON.stringify({ ...card, key: 'other' }), 'op-1')?.key).toBe('other');
     expect(cardRequestOf(JSON.stringify({ ...card, title: '' }), 'op-1')).toBeUndefined();
     expect(cardRequestOf(JSON.stringify({ ...card, extra: 1 }), 'op-1')).toBeUndefined();
     expect(cardRequestOf('not json', 'op-1')).toBeUndefined();
+  });
+});
+
+describe('cardIdOf', () => {
+  test('gives a card filed under a key one version 4 UUID, the same every time', () => {
+    const id = cardIdOf('finding-1');
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(cardIdOf('finding-1')).toBe(id);
+    expect(cardIdOf('finding-2')).not.toBe(id);
   });
 });
 

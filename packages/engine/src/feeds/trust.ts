@@ -41,6 +41,15 @@ const acting: ReadonlySet<string> = new Set(['operator', 'admin']);
 const machineAuthors = [incidentAuthor, alertAuthor, findingAuthor] as const;
 
 /**
+ * Tells whether a machine wrote an item: a log incident, a security alert or a scanner finding, never a person's card.
+ * @param item The item.
+ * @returns True for a machine-written item.
+ */
+export function machineWritten(item: Pick<FeedItem, 'author'>): boolean {
+  return machineAuthors.some((start) => item.author.id.startsWith(start));
+}
+
+/**
  * The emails an author is known by: the verified email, and on a GitHub feed the email whose grant holds the author's numeric id; never a display name.
  * @param author The author.
  * @param rules The grants and the feeder's extension.
@@ -80,11 +89,7 @@ function roleOf(email: string, rules: TrustRules): string | undefined {
  */
 export function trustOf(item: FeedItem, rules: TrustRules): Trust {
   if (item.assignedToEdgar === true) return 'team';
-  if (
-    rules.teamIncidents === true &&
-    machineAuthors.some((start) => item.author.id.startsWith(start))
-  )
-    return 'team';
+  if (rules.teamIncidents === true && machineWritten(item)) return 'team';
   return authorTrust(item.author, rules);
 }
 

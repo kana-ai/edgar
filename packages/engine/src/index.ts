@@ -168,6 +168,7 @@ export { defaultMentions, mentioned } from './feeds/comments';
 export { trackerMounts, trackerTarget } from './feeds/lanes';
 export { failureLog } from './feeds/failures';
 export { pollFeed, type PollOptions, type PollTally } from './feeds/poll';
+export { trackerCard } from './feeds/mirror';
 export {
   cardOutcome,
   requestCard,

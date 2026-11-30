@@ -1,8 +1,8 @@
 import type { LabelGroup, RunId } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
-import { z } from 'zod';
 import type { Step } from '../steps/define';
 import { owe } from './owe';
+import { trackerCard } from '../feeds/mirror';
 
 /** Who a card waits on, as its label says: Edgar working it, a person, or something outside both, such as a pace limit. */
 const owners = {
@@ -19,9 +19,6 @@ export interface Board {
   readonly owner: keyof typeof owners | null;
   readonly stage: string | null;
 }
-
-/** The part of a run's settings that names the tracker its card's writes go to. */
-const RunTracker = z.object({ tracker: z.string().min(1) });
 
 /**
  * What a step starting says on the board: an agent at work, or a check that takes minutes, names its stage, with Edgar working the card; a quick step says nothing, so the label stays that of the stage before it.
@@ -85,21 +82,21 @@ export async function showBoard(
     .select(['ticket', 'settings', 'trigger_key'])
     .where('id', '=', run)
     .executeTakeFirst();
-  const settings = RunTracker.safeParse(row?.settings);
-  if (row === undefined || row.ticket === null) return;
+  if (row === undefined) return;
   if (row.trigger_key.startsWith('answer:') || row.trigger_key.startsWith('part:')) return;
-  if (!settings.success || settings.data.tracker === 'none') return;
-  const extension = settings.data.tracker;
+  const card = trackerCard(row.settings, row.ticket);
+  if (card === undefined) return;
+  const { extension, target } = card;
   for (const { slot, group } of groupsOf(board)) {
     const desired = JSON.stringify(group);
     const owed = await open
       .selectFrom('owed_writes')
       .select(['desired', 'status'])
       .where('extension', '=', extension)
-      .where('target', '=', row.ticket)
+      .where('target', '=', target)
       .where('slot', '=', slot)
       .executeTakeFirst();
     if (owed?.desired === desired && owed.status !== 'failed') continue;
-    await owe(open, { extension, target: row.ticket, slot, desired, runId: run });
+    await owe(open, { extension, target, slot, desired, runId: run });
   }
 }
