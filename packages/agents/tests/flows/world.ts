@@ -480,13 +480,19 @@ async function runStep(
  * Drives a run through a workflow's steps the way the engine does: each input stored as JSON, a jump followed to its target, a cancel ending the run, and a person wait with no answer left parked.
  * @param workflow The workflow.
  * @param state The world.
- * @param input The run input.
+ * @param input The run input, or the input of the step it starts from.
+ * @param from The step it starts from, as a run a worker takes up again; the first when left out.
  * @returns Where the run ended.
  */
-export async function drive(workflow: Workflow, state: World, input: unknown): Promise<Driven> {
+export async function drive(
+  workflow: Workflow,
+  state: World,
+  input: unknown,
+  from?: string,
+): Promise<Driven> {
   const reached: string[] = [];
   const names = workflow.steps.map((step) => step.name);
-  let index = 0;
+  let index = from === undefined ? 0 : names.indexOf(from);
   let value: unknown = input;
   while (index < workflow.steps.length) {
     const step = workflow.steps[index];
