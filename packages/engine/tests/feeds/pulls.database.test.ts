@@ -14,7 +14,8 @@ import {
 import { transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
-import { watchPulls, type WatchFailure } from '../../src/feeds/pulls';
+import type { WatchFailure } from '../../src/feeds/faults';
+import { watchPulls } from '../../src/feeds/pulls';
 import { cardClosedSignal, pullSignal, sendSignal } from '../../src/store/signals';
 import { syncFeeds } from '../../src/feeds/sync';
 import { release, runningRun, seedProject, seedRun, seedStep, testWorkflow } from '../seed';

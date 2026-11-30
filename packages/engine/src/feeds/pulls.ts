@@ -3,11 +3,9 @@ import {
   projectId,
   runId,
   type Forge,
-  type Problem,
   type PullRequest,
   type RepositoryName,
   type Result,
-  type Retry,
 } from '@edgar/core';
 import {
   transaction,
@@ -21,6 +19,7 @@ import { z } from 'zod';
 import { owe } from '../delivery/owe';
 import { cardClosedSignal, pullSignal, sendSignal } from '../store/signals';
 import { storeComments, type CommentFeed, type CommentOptions } from './comments';
+import { faultOf, troubled, type WatchFailure, type WatchFault } from './faults';
 import { feedSettings } from './sync';
 
 const repositoryPattern = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[A-Za-z0-9_.-]{1,100}$/;
@@ -33,38 +32,6 @@ export const PullWatch = z.strictObject({
   ),
   number: z.int().min(1),
 });
-
-/** Why a watch could not judge one run this pass: the stage that failed, and the code, operation and retry state of the problem when a call or the database said why. */
-export type WatchFault = {
-  readonly kind: 'failed';
-  readonly stage: string;
-  readonly code?: string;
-  readonly operation?: string;
-  readonly retry?: Retry;
-};
-
-/** One run a watch pass could not judge, and why. */
-export type WatchFailure = WatchFault & { readonly runId: string };
-
-/**
- * Names the stage a watch failed at, with the problem's code, operation and retry state when there is one.
- * @param stage The stage, such as `input` or `placement`.
- * @param failure The problem a call or the database returned, if any.
- * @returns The fault.
- */
-export function faultOf(
-  stage: string,
-  failure?: Problem & { readonly retry?: Retry; readonly operation?: string },
-): WatchFault {
-  if (failure === undefined) return { kind: 'failed', stage };
-  return {
-    kind: 'failed',
-    stage,
-    code: failure.code,
-    ...(failure.retry === undefined ? {} : { retry: failure.retry }),
-    ...(failure.operation === undefined ? {} : { operation: failure.operation }),
-  };
-}
 
 /** What one watch pass did: pull requests read, runs signalled on a merge, a close or a conflict, and the runs whose read or send failed, with why. */
 export interface PullTally {
@@ -87,6 +54,8 @@ export interface WatchOptions {
   readonly signal: AbortSignal;
   readonly limit: number;
   readonly intake?: WatchIntake | undefined;
+  /** The failed passes in a row by run, kept across passes; without it no reason is kept on a run. */
+  readonly streaks?: Map<string, number>;
 }
 
 /** A run waiting on a signal: its id, its waiting step's input and start, its project, and the feed that started it. */
@@ -335,7 +304,11 @@ export async function watchPulls(
     const outcome = await watchOne(database, row, options);
     tally.checked += 1;
     if (outcome === 'closed') tally.closed += 1;
-    if (typeof outcome === 'object') failures.push({ ...outcome, runId: row.runId });
+    const fault = typeof outcome === 'object' ? outcome : undefined;
+    if (fault !== undefined) failures.push({ ...fault, runId: row.runId });
+    const kept = await troubled(database, row.runId, 'pull', fault, options);
+    if (kept !== undefined) failures.push({ ...kept, runId: row.runId });
   }
-  return ok({ ...tally, failed: failures.length, failures });
+  const failed = new Set(failures.map((failure) => failure.runId)).size;
+  return ok({ ...tally, failed, failures });
 }

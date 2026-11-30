@@ -107,6 +107,7 @@ export interface RunsTable {
   readonly input: Json;
   readonly failure: Json | null;
   readonly park_reason: string | null;
+  readonly priority: Generated<number>;
   readonly created_at: Generated<Date>;
   readonly started_at: Date | null;
   readonly finished_at: Date | null;

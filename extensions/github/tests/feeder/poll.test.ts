@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { feedPosition, type FeedPosition, type Fetcher, Secret } from '@edgar/core';
+import { feedPosition, type FeedPosition, type Fetcher, type Priority, Secret } from '@edgar/core';
 import { generateKeyPairSync } from 'node:crypto';
 import { z } from 'zod';
 import {
@@ -435,6 +435,20 @@ describe('githubFeeder', () => {
       '/app',
       '/users/edgar-app%5Bbot%5D',
     ]);
+  });
+
+  test.each<[readonly string[], Priority | undefined]>([
+    [['priority:urgent'], 'urgent'],
+    [['bug', 'Priority:High'], 'high'],
+    [['priority:low', 'priority:urgent'], 'urgent'],
+    [['priority:low'], 'low'],
+    [['priority:normal', 'p1'], undefined],
+    [[], undefined],
+  ])('reads the labels %p as the feed priority %p', async (labels, expected) => {
+    const issue = { ...issueAt(9, stamp(0)), labels: labels.map((name) => ({ name })) };
+    const { feeder } = feederWith([answer(200, [issue]), noComments()]);
+    const result = await feeder.poll(null, signal);
+    expect(result.ok && result.value.items.map((item) => item.priority)).toEqual([expected]);
   });
 
   test('reads no account when no issue on the page is assigned', async () => {

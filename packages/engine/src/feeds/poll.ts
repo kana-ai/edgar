@@ -557,6 +557,7 @@ function runOf(
       ...(repeat?.of === undefined ? {} : { recurrenceOf: repeat.of }),
     },
     actor: { kind: 'feeder', id: feed.name },
+    ...(item.priority === undefined ? {} : { priority: item.priority }),
     ...(batching === undefined
       ? {}
       : { readyAt: new Date(Date.now() + batching.wait_minutes * 60_000) }),
