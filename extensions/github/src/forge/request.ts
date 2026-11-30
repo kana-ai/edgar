@@ -28,13 +28,14 @@ const shaPattern = /^[0-9a-f]{40}$/;
 export const Sha = z.string().regex(shaPattern);
 
 /** The kinds of name the forge checks before it sends anything. */
-type NameKind = 'repository' | 'branch' | 'commit' | 'check run' | 'pull request';
+type NameKind = 'repository' | 'branch' | 'commit' | 'commit id' | 'check run' | 'pull request';
 
 const namePatterns = {
   repository: repositoryPattern,
   branch:
     /^(?!.*\.\.)(?!.*\.lock(?:\/|$))(?=.{1,255}$)[A-Za-z0-9_][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*(?<!\.)$/,
   commit: shaPattern,
+  'commit id': /^[0-9a-f]{7,40}$/,
   'check run': /^[1-9][0-9]{0,15}$/,
   'pull request': /^[1-9][0-9]{0,9}$/,
 } as const satisfies Record<NameKind, RegExp>;
