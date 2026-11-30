@@ -38,7 +38,7 @@ const Row = {
 /** One step row; a step the engine hides never appears. */
 export const TimelineStep = z.strictObject({ ...Row, kind: z.enum(['model', 'tool', 'commit']) });
 
-/** One stage row with its steps. */
+/** One stage row with its steps; `label` names the stage as its workflow declares it, else "Stage" and its number. */
 export const TimelineStage = z.strictObject({
   ...Row,
   number: z.number().int().min(1),

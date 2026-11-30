@@ -55,13 +55,13 @@ The extension may reach `slack.com` and any single name under it, such as `wss-p
 
 ## What it does
 
-- A question has one button per answer, at most five, with the recommended answer marked. Any other answer goes in the thread.
+- A question a run waits on is posted, then repeated in its thread with one button per answer, at most five, with the recommended answer marked. Any other answer goes in the thread.
 - An approval has **Approve** and **Deny** buttons, tied to one version of what is approved.
-- It tags the people who can act on a question.
+- Tagging the people who can act on a question is not yet built: a run does not record who may answer.
 - When Slack cannot look a person up for now, such as on a rate limit or an outage, the message waits and is tried again later, so it tags them once Slack answers. Only a person Slack has no account for, or a lookup Slack refuses for good, is named instead of tagged.
 - Every message and thread reply ends with one line: `EDGAR`, each open pull request of the run that the message does not already list, and a link to the run's page. A question also lists the run's open pull requests under it, and links "answer in EDGAR's web app" to the run's page. The run's page is linked only when `edgard` has `EDGAR_WEB_URL` set ([Environment variables](../reference/environment.md#edgard)).
 - A pull request ready for review starts with "On behalf of @person" when a person asked for the card: whoever assigned it to EDGAR, or asked EDGAR in a comment to take it, else its author; for a card EDGAR filed from Slack, the colleague who asked. It tags them when Slack knows their address, and names them otherwise. The card comment does not repeat it.
-- When EDGAR ends a run because it failed, ran out of time, waited too long or was parked, it says so once: in that run's latest thread when the run posted before, or else in one new message in the `questions` channel with the card's key and title and the same sentence as the card comment.
+- When EDGAR ends a run because it failed, ran out of time, waited too long or was parked, it says so once: in that run's latest thread when the run posted before, or else in one new message in the `questions` channel with the card's key and title and the same sentence as the card comment. A failed or parked run names the step it stopped at and why, and its run's page is linked by the card's key and that step, such as "Open run ENG-412 · Triage".
 - When a member answers a question, from Slack, the web app or a comment on the card, the run's latest thread says "It was taken by @person: <their answer>" once, quoting the answer on one line, cut short past 300 characters, and tagging the person when Slack knows their address and naming them otherwise. An answer from someone who is not a member names nobody.
 - When the run then asks another question, it goes into the same thread as "_Requires a human again_ (@person): <question>", tagging whoever answered there last, or naming them when Slack does not know their address, as earlier versions did. A run whose thread no member answered yet posts its next question on its own.
 - A person who assigns a card to themselves while its run waits on a question takes the card: the run's latest thread says "It was taken by @person." once, tagging them the same way, and EDGAR cancels the run. A card assigned to EDGAR or to nobody keeps its run waiting. Only a Linear feeder with `assigned: 'me'` notices this today ([Linear](linear.md#what-it-does)).
@@ -89,7 +89,7 @@ A mention inside a thread works the same way, in any thread, and EDGAR answers i
 
 Only a colleague may ask: someone whose Slack address is at one of `domains`. Anyone else gets "Sorry - I only answer colleagues in this workspace." and nothing is asked. A colleague must also be an operator or admin of EDGAR, and must have signed in to the web app once; otherwise EDGAR says so in the thread.
 
-Not done yet: saying in the thread that an answer failed (the failure shows in Chat), reading a thread's earlier messages with a mention in it, and editing an answered question in place.
+Not done yet: saying in the thread that an answer failed (the failure shows in Chat), reading a thread's earlier messages with a mention in it, and editing an answered question in place. Hearing a reply in a question's thread as its answer, and reminding people after `reminderHours`, need a store for the extension's state, which EDGAR does not give extensions yet; a button answer is heard.
 
 ## When something fails
 

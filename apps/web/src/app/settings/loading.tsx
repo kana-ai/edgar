@@ -13,9 +13,6 @@ export default function Loading() {
       saved={undefined}
       page="general"
       waitingCount={0}
-      email=""
-      members={{ nextCursor: null, count: 0 }}
-      checks={{ nextCursor: null, count: 0 }}
       pages={adminPages}
       zone={zoneOf(process.env)}
     />

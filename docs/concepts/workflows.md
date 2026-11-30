@@ -4,6 +4,8 @@ A workflow is a list of steps. The engine (`packages/engine`) runs it, one step 
 
 Workflows are TypeScript code today. There is no workflow file format.
 
+Each workflow names its stages in plain words, and the server sends those names with a run's timeline, so the web app and other clients show them as they are. `card.to-pr` has Triage, Plan, Checkout, Implement, Verify, Review, Pull request, CI and Merge; `card.revise` has Checkout, Revise, Push and Reply; `card.answer` has Checkout and Answer; `window.investigate` has Evidence, Investigate and File. A stage a workflow does not name, such as one of `edgar.demo`'s, shows as "Stage" and its number.
+
 ## The workflows that exist
 
 | Workflow             | Where                                   | Loaded by `edgard`                                                                                                                                                                                                                                                                                                                                                                                                                                |
