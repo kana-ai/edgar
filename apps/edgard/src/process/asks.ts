@@ -211,7 +211,7 @@ async function filed(
 
 /**
  * Delivers an answered ask in its thread: an answer is posted, ending with where to continue in the web app when its address is set, and an ask for work is filed as its card, keyed by the ask's message, and where it is said; a failed post, or a filing that fails for now, is handed back for the outbox to try again, which files the same card again.
- * shortcut: Slack keeps no idempotency key for a post, so an answer posted just before its worker stops can show twice; read the thread back before posting if that is seen.
+ * A message sent again after an earlier try is read back first: its reply carries the message's operation, so a reply that landed before its answer was lost is not posted twice.
  * @param dependencies The channel, the filing and the web app's address.
  * @param message The claimed outbox message.
  * @param signal Cancels the calls.
@@ -230,11 +230,17 @@ export async function deliverAsk(
     return err({ ...invalid, retry: 'permanent', progress: 'not_sent' });
   }
   const { thread, chat, text, work, card } = ask.data;
+  const operationId = `ask:${message.id}`;
+  if (message.attempts > 1 && channel.replied !== undefined) {
+    const seen = await channel.replied(thread, operationId, signal);
+    if (!seen.ok) return seen;
+    if (seen.value) return ok(undefined);
+  }
   const continued =
     web === undefined ? text : `${text}\n\nContinue in EDGAR: ${web}/chat?thread=${chat}`;
   const said = work ? await filed(dependencies.file, card, message, signal) : { text: continued };
   if (said.text !== undefined) {
-    const sent = await channel.reply(thread, said.text, signal);
+    const sent = await channel.reply(thread, said.text, signal, operationId);
     if (!sent.ok) return sent;
   }
   return said.failure === undefined ? ok(undefined) : err(said.failure);
