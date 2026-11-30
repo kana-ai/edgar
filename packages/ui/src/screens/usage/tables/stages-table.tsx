@@ -55,7 +55,7 @@ export const StagesTable = ({ rows, narrow }: { rows: readonly StageCost[]; narr
     <>
       <Table label="Spend by stage" columns={columns} rows={shown} rowKey={(r) => r.name} />
       {pager}
-      <Foot>{`${formatCents(sumOf(rows))} in all, the same ledger as By run`}</Foot>
+      <Foot>{`${formatCents(sumOf(rows))} in all, the same ledger as Runs`}</Foot>
     </>
   );
 };

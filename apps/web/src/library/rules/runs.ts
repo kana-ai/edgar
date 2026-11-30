@@ -1,5 +1,5 @@
-import type { InputOf, OutputOf, RunListItem } from '@edgar/contracts';
-import { formatCents, type RunListItem as ListRow } from '@edgar/ui/data-display';
+import type { InputOf, OutputOf, RunListItem, RunOutcome, RunState } from '@edgar/contracts';
+import { formatCents, type RunListItem as ListRow, type ShownState } from '@edgar/ui/data-display';
 import type {
   ActiveFilters,
   FilterChoice,
@@ -244,6 +244,30 @@ export function starterOf(who: string): string {
   return source === undefined ? who : sourceOf(source);
 }
 
+/** The chip each run outcome shows: its words, and the state that colors it. */
+const outcomeLooks = {
+  review: { state: 'waiting', label: 'Ready for review' },
+  merged: { state: 'succeeded', label: 'Merged' },
+  closed: { state: 'cancelled', label: 'Closed unmerged' },
+  declined: { state: 'declined', label: 'Declined' },
+  replaced: { state: 'cancelled', label: 'Replaced' },
+} as const satisfies Record<RunOutcome, { state: ShownState; label: string }>;
+
+/** How a run's chip shows it: a state, and the words that replace the state's own. */
+export type RunStatus = { readonly state: ShownState; readonly label?: string | undefined };
+
+/**
+ * Reads how a run's chip shows it: what the run came to, when the server knows more than its state, else its state.
+ * @param run The run's state and outcome.
+ * @returns "Merged", "Ready for review", "Declined" and the like, or the state alone.
+ */
+export function statusOf(run: {
+  readonly state: RunState;
+  readonly outcome?: RunOutcome | undefined;
+}): RunStatus {
+  return run.outcome === undefined ? { state: run.state } : outcomeLooks[run.outcome];
+}
+
 /** A ticket as a list shows it: its short name, where it opens, and whether the run is a revision or a retry of it. */
 export type TicketLink = {
   readonly label: string;
@@ -327,7 +351,7 @@ export function rowOf(item: RunListItem, now: Date, zone: string): RunRow {
     ticket: ticketOf(item),
     title: item.title,
     stage: stageWords(item.stage),
-    status: { state: item.state },
+    status: statusOf(item),
     startedBy: starterOf(item.who),
     tookSeconds: started ? item.elapsedSeconds : undefined,
     costCents: started ? item.costCents : undefined,

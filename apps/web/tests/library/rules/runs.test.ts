@@ -4,6 +4,7 @@ import {
   choicesOf,
   historyOf,
   starterOf,
+  statusOf,
   ticketOf,
   type TicketFacts,
   whenOf,
@@ -160,6 +161,33 @@ describe('rowOf', () => {
       href: 'https://github.com/acme/widget-service/issues/13',
     });
     expect(row.startedBy).toBe('GitHub issue');
+  });
+});
+
+describe('statusOf', () => {
+  test('says what a run came to when the server knows more than its state, else shows the state', () => {
+    expect([
+      statusOf({ state: 'waiting', outcome: 'review' }),
+      statusOf({ state: 'succeeded', outcome: 'merged' }),
+      statusOf({ state: 'waiting', outcome: 'closed' }),
+      statusOf({ state: 'cancelled', outcome: 'declined' }),
+      statusOf({ state: 'succeeded', outcome: 'replaced' }),
+      statusOf({ state: 'failed' }),
+    ]).toEqual([
+      { state: 'waiting', label: 'Ready for review' },
+      { state: 'succeeded', label: 'Merged' },
+      { state: 'cancelled', label: 'Closed unmerged' },
+      { state: 'declined', label: 'Declined' },
+      { state: 'cancelled', label: 'Replaced' },
+      { state: 'failed' },
+    ]);
+  });
+
+  test('a Runs table row shows a merged run as merged', () => {
+    expect(rowOf(listItem({ state: 'succeeded', outcome: 'merged' }), now, 'UTC').status).toEqual({
+      state: 'succeeded',
+      label: 'Merged',
+    });
   });
 });
 

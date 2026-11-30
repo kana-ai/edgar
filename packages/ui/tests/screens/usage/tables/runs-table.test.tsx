@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { USAGE, USAGE_TOP_RUNS } from '#ui/screens/fixtures/index';
 import { RunsCostTable } from '#ui/screens/usage/tables/runs-table';
 
@@ -31,5 +31,21 @@ describe('RunsCostTable', () => {
   test('says nothing of estimates when every run on the page is settled', () => {
     renderRuns(USAGE_TOP_RUNS.filter((run) => !run.estimate));
     expect(screen.queryByText(note)).toBeNull();
+  });
+
+  test('shows the card, project, start time and what the run came to, with a revision noted after its title', () => {
+    renderRuns(USAGE_TOP_RUNS);
+    expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
+      'Card',
+      'Title',
+      'Project',
+      'Started',
+      'Status',
+      'Tokens in / out',
+      'Cost',
+    ]);
+    const revision = screen.getByRole('row', { name: /PLAT-409/ });
+    expect(within(revision).getByText('revision 2')).toBeInTheDocument();
+    expect(screen.getByText('Ready for review')).toBeInTheDocument();
   });
 });

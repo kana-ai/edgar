@@ -42,7 +42,7 @@ export const DaysTable = ({
         onSelect={onOpenDay}
       />
       {pager}
-      <Foot>{`${formatCents(sumOf(rows))} in all, the same ledger as By run`}</Foot>
+      <Foot>{`${formatCents(sumOf(rows))} in all, the same ledger as Runs`}</Foot>
     </>
   );
 };
