@@ -19,6 +19,7 @@ import { resolveHostModule } from '@edgar/extensions';
 import { parseConfiguration } from '../configuration';
 import { createHandlers, type HandlerDependencies } from '../handlers';
 import type { Logger } from '../process/logger';
+import { withSecrets } from '../process/mounts';
 import { findOf, publicImages } from './evidence';
 import { createMcp } from './mcp';
 import { createPipeline } from './pipeline';
@@ -155,11 +156,10 @@ export async function startApi(
   if (!urls.ok) return ok(undefined);
   const mounts = await load(workspace.root, environment);
   if (!mounts.ok) return mounts;
-  const context = {
-    environment,
-    fetch: (target: string, init: RequestInit) => fetch(target, init),
-  };
-  const authentications = authenticationsOf(mounts.value, context);
+  const fetcher = (target: string, init: RequestInit) => fetch(target, init);
+  const context = withSecrets(mounts.value, { environment, fetch: fetcher });
+  if (!context.ok) return context;
+  const authentications = authenticationsOf(mounts.value, context.value);
   if (!authentications.ok) return authentications;
   const configuration = parseConfiguration(environment);
   if (!configuration.ok) return configuration;

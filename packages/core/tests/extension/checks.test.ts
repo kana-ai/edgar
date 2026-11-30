@@ -7,6 +7,7 @@ import {
   feedPosition,
   fromPromise,
   fromThrowing,
+  memorySecrets,
   ok,
   runId,
   type ExtensionCapabilities,
@@ -406,5 +407,22 @@ describe('slot environment slot', () => {
     };
     expect(await built.value.acquire(request)).toEqual({ ok: true, value: lease });
     expect(defineExtension(base)().slotEnvironment).toBeUndefined();
+  });
+});
+
+describe('secrets slot', () => {
+  test('checks a built secret store against its port, and leaves the slot empty when none is declared', () => {
+    const store = memorySecrets({});
+    const whole = defineExtension({ ...base, name: 'vault', secrets: () => store });
+    const hollowStore = defineExtension({
+      ...base,
+      name: 'blank',
+      secrets: () => new Proxy({ ...store }, { get: () => undefined }),
+    });
+    expect(capabilityProblems(whole(), context)).toEqual([]);
+    expect(capabilityProblems(hollowStore(), context).map((found) => found.code)).toEqual([
+      'error_capability_invalid',
+    ]);
+    expect(defineExtension(base)().secrets).toBeUndefined();
   });
 });

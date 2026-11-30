@@ -7,6 +7,7 @@ import { mountRoute, mountTool, reasonOf } from './capabilities';
 import { checkDefinition } from './checks';
 import { missingFailures, missingState, silentLogger } from './context';
 import { guardedFetch, guardedSocket } from './guard';
+import { environmentSecrets } from '../secrets/environment';
 import type {
   CapabilityContext,
   EdgarConfiguration,
@@ -160,6 +161,7 @@ function capability<Options extends z.ZodType, Variables extends z.ZodObject, Ca
               state: context.state?.(mountId) ?? missingState(mountId),
               log: context.log ?? silentLogger,
               failures: context.failures?.(mountId) ?? missingFailures(mountId),
+              secrets: context.secrets ?? environmentSecrets(context.environment),
             }),
           () =>
             problem(errors, 'error_capability_invalid', {
@@ -229,6 +231,7 @@ function portsOf<Options extends z.ZodType, Variables extends z.ZodObject>(
     releases: slot('releases', definition.releases),
     evidence: slot('evidence', definition.evidence),
     slotEnvironment: slot('slotEnvironment', definition.slotEnvironment),
+    secrets: slot('secrets', definition.secrets),
   };
 }
 
