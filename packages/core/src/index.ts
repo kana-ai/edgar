@@ -73,6 +73,7 @@ export {
   type FeedPosition,
   type Feeder,
   type PollPage,
+  type Priority,
   type Silence,
   type SilenceReason,
   type Trust,

@@ -38,7 +38,10 @@ export function savedPosition<T>(schema: z.ZodType<T>, position: FeedPosition | 
 /** Whether an author is a member of the team or someone outside it, decided from a stable author id. */
 export type Trust = 'team' | 'outside';
 
-/** One item a feeder read: a card or an issue, with its text kept untrusted; `key` is the short id people know it by, such as ENG-412, when the tracker's own id is not one; `assignedToEdgar` is set when the tracker assigned it to Edgar's own account, `requestedBy` is the person whose request it is, when a person asked for it, such as the card's author, or whoever asked in chat for a card Edgar filed itself, so what Edgar posts about it says it was done on their behalf; `batch` names the kind of finding it is, such as `dependencies`, when one change may fix it together with others of the same kind; and a sighting, such as a log incident seen again, says when it was seen (`seenAt`, an ISO 8601 time), on which build (`seenCommit`, a full commit id) and in which environment, so intake can tell whether an earlier fix held; `fingerprint` names what stays the same across sightings of one problem, such as a log incident's kind, so a sighting under a new upstream id is still matched to the run that fixed it; `findings` are the stable keys of the findings a scanner item holds, such as a Dependabot alert's repository, advisory and manifest, so a newer record of findings a person closed upstream is closed again instead of starting a run. `comments` are the card's newest comments, newest first, and `links` its attachment and linked-card links its body does not already hold; an item with neither carries none. */
+/** How soon a card wants work: an `urgent` card is claimed first and a `low` one last; an item without one is `normal`. */
+export type Priority = 'urgent' | 'high' | 'normal' | 'low';
+
+/** One item a feeder read: a card or an issue, with its text kept untrusted; `key` is the short id people know it by, such as ENG-412, when the tracker's own id is not one; `assignedToEdgar` is set when the tracker assigned it to Edgar's own account, `requestedBy` is the person whose request it is, when a person asked for it, such as the card's author, or whoever asked in chat for a card Edgar filed itself, so what Edgar posts about it says it was done on their behalf; `batch` names the kind of finding it is, such as `dependencies`, when one change may fix it together with others of the same kind; and a sighting, such as a log incident seen again, says when it was seen (`seenAt`, an ISO 8601 time), on which build (`seenCommit`, a full commit id) and in which environment, so intake can tell whether an earlier fix held; `fingerprint` names what stays the same across sightings of one problem, such as a log incident's kind, so a sighting under a new upstream id is still matched to the run that fixed it; `findings` are the stable keys of the findings a scanner item holds, such as a Dependabot alert's repository, advisory and manifest, so a newer record of findings a person closed upstream is closed again instead of starting a run. `comments` are the card's newest comments, newest first, and `links` its attachment and linked-card links its body does not already hold; an item with neither carries none. `priority` is how soon the tracker says the card wants work; an item without one is normal. */
 export interface FeedItem {
   readonly upstreamId: UpstreamId;
   readonly key?: string;
@@ -59,6 +62,7 @@ export interface FeedItem {
   readonly findings?: readonly string[];
   readonly comments?: readonly UntrustedText[];
   readonly links?: readonly string[];
+  readonly priority?: Priority;
 }
 
 /** The most comments a feed item carries. */
@@ -130,7 +134,7 @@ export type Assignee =
   | { readonly kind: 'person'; readonly person: NoticePerson }
   | { readonly kind: 'nobody' };
 
-/** Reads new and changed items from one source, one page per call; `machine` is true when a machine writes every item it reads, such as a log incident or a security alert, so a feeder entry may set trust = "team"; `silence`, on a mount that opts in, closes one of its findings in the scanner itself, with the person's words, and does nothing when it is already closed; `assignees`, on a tracker that can tell, reads who each card is assigned to now, leaving out a card it cannot find, so a card a person took from Edgar ends its waiting run. */
+/** Reads new and changed items from one source, one page per call; `machine` is true when a machine writes every item it reads, such as a log incident or a security alert, so a feeder entry may set trust = "team"; `silence`, on a mount that opts in, closes one of its findings in the scanner itself, with the person's words, and does nothing when it is already closed; `assignees`, on a tracker that can tell, reads who each card is assigned to now, leaving out a card it cannot find, so a card a person took from Edgar ends its waiting run; `item` reads one card by its id or its link, as a person names it, undefined when the source has no such card, so an Admin can start a run for that card without waiting for the next poll. */
 export interface Feeder {
   readonly machine?: boolean;
   readonly poll: (
@@ -145,4 +149,8 @@ export interface Feeder {
     ids: readonly UpstreamId[],
     signal: AbortSignal,
   ) => Promise<Result<ReadonlyMap<UpstreamId, Assignee>, ProviderError>>;
+  readonly item?: (
+    reference: string,
+    signal: AbortSignal,
+  ) => Promise<Result<FeedItem | undefined, ProviderError>>;
 }

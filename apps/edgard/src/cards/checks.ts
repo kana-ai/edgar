@@ -1,4 +1,4 @@
-import type { CardPorts, CheckExit, ProjectCheck, SlotFacts } from '@edgar/agents';
+import type { CardPorts, CheckExit, ProjectCheck, SlotFacts } from '@edgar/extension-workflows';
 import {
   err,
   fromPromise,

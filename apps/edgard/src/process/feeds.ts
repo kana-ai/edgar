@@ -33,6 +33,7 @@ import {
   type PollOptions,
   type PollTally,
   type ProjectFeeders,
+  type WatchFailure,
 } from '@edgar/engine';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { errors } from '../error';
@@ -550,7 +551,7 @@ export async function pollLoop(
 }
 
 /**
- * Watches waiting runs until the signal aborts: one pass, a log line when it read any, then a pause.
+ * Watches waiting runs until the signal aborts: one pass, a log line when it read any and a warning for each run it could not judge, then a pause.
  * @param name What it watches, such as pull or deploy, for its log lines.
  * @param tick One watch pass.
  * @param signal Stops the loop.
@@ -558,7 +559,9 @@ export async function pollLoop(
  * @param every How long to pause between passes, in milliseconds.
  * @returns Once the signal aborted.
  */
-export async function watchLoop<Tally extends { readonly checked: number }>(
+export async function watchLoop<
+  Tally extends { readonly checked: number; readonly failures?: readonly WatchFailure[] },
+>(
   name: string,
   tick: () => Promise<Result<Tally, DatabaseFailure>>,
   signal: AbortSignal,
@@ -568,8 +571,11 @@ export async function watchLoop<Tally extends { readonly checked: number }>(
   while (!signal.aborted) {
     const watched = await tick();
     if (!watched.ok) logger.log('warn', `${name} watch failed`, { code: watched.error.code });
-    if (watched.ok && watched.value.checked > 0)
-      logger.log('info', `${name}s watched`, { ...watched.value });
+    if (watched.ok && watched.value.checked > 0) {
+      const { failures = [], ...counts } = watched.value;
+      logger.log('info', `${name}s watched`, counts);
+      for (const failure of failures) logger.log('warn', `${name} watch failed for a run`, failure);
+    }
     await fromPromise(
       () => sleep(every, undefined, { signal }),
       () => undefined,

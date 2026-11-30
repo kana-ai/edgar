@@ -77,6 +77,7 @@ export function runRecord(
     input: {},
     failure: null,
     park_reason: null,
+    priority: 2,
     created_at: new Date('2026-01-01T10:00:00Z'),
     started_at: new Date('2026-01-01T10:00:10Z'),
     finished_at: null,

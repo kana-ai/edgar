@@ -1,6 +1,6 @@
 import { projectId, runId } from '@edgar/core';
 import { z } from 'zod';
-import { feedStatuses, feedTrusts } from '../../tables';
+import { feedItemStates, feedStatuses, feedTrusts } from '../../tables';
 import { integer, jsonValue, timestamp } from './parse';
 
 /** A row of `feeds`. */
@@ -39,4 +39,6 @@ export const feedItemRow = z.strictObject({
   body: z.string(),
   run_id: runId.nullable(),
   received_at: timestamp,
+  state: z.enum(feedItemStates).nullable(),
+  assigned_to_edgar: z.boolean().nullable(),
 });

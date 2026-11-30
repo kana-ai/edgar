@@ -21,7 +21,6 @@
   "dependencies": {
     "@edgar/core": "workspace:*",
     "@edgar/database": "workspace:*",
-    "@edgar/engine": "workspace:*",
     "kysely": "catalog:",
     "zod": "catalog:"
   },

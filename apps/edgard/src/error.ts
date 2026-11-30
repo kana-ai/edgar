@@ -127,6 +127,11 @@ export const errors = {
       'The #{slot} write was refused: #{mount} is a tracker Edgar reads from, where it only comments and reacts.',
     fix: 'Set statuses on the feeder to let Edgar move its cards, name a private tracker for label writes, or leave the team board to people.',
   },
+  error_run_not_finished: {
+    kind: 'conflict',
+    description: 'Run #{run} has not finished, so it cannot be deleted.',
+    fix: 'Stop the run first, then delete it.',
+  },
   error_run_not_retryable: {
     kind: 'conflict',
     description: 'Run #{run} is #{status}; only a failed or cancelled run can be retried.',

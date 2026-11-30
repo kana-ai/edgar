@@ -127,7 +127,11 @@ describe('find', () => {
   });
 
   test("reads an update's replies and answers with the question's thread", async () => {
-    const update: Notice = { kind: 'question_update', thread, update: { kind: 'moved_on' } };
+    const update: Notice = {
+      kind: 'question_update',
+      thread,
+      update: { kind: 'ended', outcome: 'cancelled' },
+    };
     const replies = page([
       message('1795701157.992089', { ...own, op: 'op-0' }),
       message('1795709999.000001', { ...own, op: 'op-1' }),

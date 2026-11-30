@@ -4,7 +4,7 @@ import {
   type ProjectFacts,
   type RevisePorts,
   type ThreadPorts,
-} from '@edgar/agents';
+} from '@edgar/extension-workflows';
 import { repositoryForge, type Project } from '@edgar/configuration';
 import {
   err,

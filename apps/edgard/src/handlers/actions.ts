@@ -11,6 +11,7 @@ import {
   type JsonValue,
 } from '@edgar/database';
 import { cancelRun, createRun, resendOwed, returnRun } from '@edgar/engine';
+import { sql } from 'kysely';
 import { errors } from '../error';
 import type { Handler, HandlerContext } from '../http/pipeline';
 import { chatTriggerPrefix, findRun, type RunRecord } from './runs';
@@ -47,24 +48,54 @@ export async function act(
   write: Write,
 ): Promise<Result<OutputOf<'runsCancel'>, Problem>> {
   const { database } = dependencies;
-  const found = await findRun(database, context.scope, target.runId);
-  if (!found.ok) return found;
-  const allowed = authorize(context.scope, action, ProjectName.parse(found.value.project));
-  if (!allowed.ok) return allowed;
+  const run = await permitted(database, context.scope, target.runId, action);
+  if (!run.ok) return run;
   return transaction(database, async (open) => {
-    const locked = await versionOf(open, target.runId, true);
-    if (locked === undefined)
-      return err(problem(errors, 'error_run_not_found', { run: target.runId }));
-    const expected = target.expectedVersion;
-    if (expected !== undefined && locked !== expected)
-      return err(problem(errors, 'error_run_stale', { run: target.runId, version: locked }));
-    const written = await write(open, found.value.run);
+    const locked = await lockAt(open, target);
+    if (!locked.ok) return locked;
+    const written = await write(open, run.value);
     if (!written.ok) return written;
     return ok({
       runId: written.value,
       version: (await versionOf(open, written.value, false)) ?? 0,
     });
   });
+}
+
+/**
+ * Finds a run the scope may see, and checks the action against the role the scope holds in the run's project.
+ * @param database The database.
+ * @param scope Who asks.
+ * @param id The run.
+ * @param action The access action.
+ * @returns The run, or the refusal.
+ */
+async function permitted(
+  database: Database,
+  scope: Scope,
+  id: string,
+  action: Action,
+): Promise<Result<RunRecord, Problem>> {
+  const found = await findRun(database, scope, id);
+  if (!found.ok) return found;
+  const allowed = authorize(scope, action, ProjectName.parse(found.value.project));
+  return allowed.ok ? ok(found.value.run) : allowed;
+}
+
+/**
+ * Locks a run's row until the transaction ends, and checks it is still at the version the person acted on.
+ * @param open The transaction.
+ * @param target The run and the expected version.
+ * @returns Nothing, or the refusal when the run is gone or has moved on.
+ */
+async function lockAt(open: DatabaseTransaction, target: Target): Promise<Result<void, Problem>> {
+  const locked = await versionOf(open, target.runId, true);
+  if (locked === undefined)
+    return err(problem(errors, 'error_run_not_found', { run: target.runId }));
+  const expected = target.expectedVersion;
+  if (expected !== undefined && locked !== expected)
+    return err(problem(errors, 'error_run_stale', { run: target.runId, version: locked }));
+  return ok(undefined);
 }
 
 /**
@@ -111,6 +142,29 @@ export function createRunsCancel(dependencies: ActionDependencies): Handler<'run
       );
       return cancelled.ok ? ok(id) : cancelled;
     });
+}
+
+/**
+ * Builds the delete handler: an admin of the run's project deletes a finished run at the version they read, with everything it recorded, its usage included; a run still going is refused and kept.
+ * @param dependencies The database.
+ * @returns The handler.
+ */
+export function createRunsDelete(dependencies: ActionDependencies): Handler<'runsDelete'> {
+  return async (input, context) => {
+    const { database } = dependencies;
+    const run = await permitted(database, context.scope, input.runId, 'run.delete');
+    if (!run.ok) return run;
+    return transaction(database, async (open) => {
+      const locked = await lockAt(open, input);
+      if (!locked.ok) return locked;
+      const deleted = await sql<{
+        deleted: boolean;
+      }>`SELECT delete_finished_run(${input.runId}::uuid) AS deleted`.execute(open);
+      if (deleted.rows[0]?.deleted !== true)
+        return err(problem(errors, 'error_run_not_finished', { run: input.runId }));
+      return ok({ runId: input.runId });
+    });
+  };
 }
 
 /**

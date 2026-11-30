@@ -128,6 +128,14 @@ export const OpenApproval = z.strictObject({
   reason: z.string().max(2000),
 });
 
+/** Why the watch a run waits on cannot check it, once that failed many passes in a row: which watch, the stage that failed, the problem's code when one said why, and when it was kept; the run page shows it while the run still waits on that watch. */
+const WaitProblem = z.strictObject({
+  watch: z.enum(['pull', 'deploy']),
+  stage: z.string().max(40),
+  code: z.string().max(80).optional(),
+  at: Instant,
+});
+
 /** One run with what the run page header needs; `failureCode` is the code of the problem that ended it, such as `error_flow_declined` when Edgar declined the card. */
 export const RunDetail = z.strictObject({
   ...RunListItem.shape,
@@ -141,6 +149,7 @@ export const RunDetail = z.strictObject({
   retryOf: Identifier.nullable(),
   question: OpenQuestion.nullable(),
   approval: OpenApproval.nullable(),
+  waitProblem: WaitProblem.optional(),
 });
 
 /** A run to retry from a stage; the new run is returned. */
@@ -172,6 +181,12 @@ export const CancelInput = z.strictObject({
   expectedVersion: Version,
   reason: z.string().max(500).optional(),
 });
+
+/** A finished run to delete, at the version the person read. */
+export const DeleteInput = z.strictObject({ runId: Identifier, expectedVersion: Version });
+
+/** The run a delete removed. */
+export const RunDeleted = z.strictObject({ runId: Identifier });
 
 /** An answer to a question: an option, an instruction, or an option with an instruction beside it. */
 export const AnswerInput = z

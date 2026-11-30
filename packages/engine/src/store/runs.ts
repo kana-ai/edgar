@@ -4,15 +4,17 @@ import {
   type Epoch,
   type MemberId,
   type MicroUsd,
+  type Priority,
   type ProjectId,
   type RunId,
 } from '@edgar/core';
 import { jsonb, type DatabaseTransaction, type JsonValue } from '@edgar/database';
+import { sql, type RawBuilder } from 'kysely';
 import type { RunStatus } from '../machine/run';
 import type { Workflow } from '../steps/define';
 import { append, type JournalActor } from './guard';
 
-/** Everything a run is created with; input and frozen settings are stored before it can be claimed; a retry names the run it retries and the zero-based stage it starts from, and a batch's first finding names when it may start. */
+/** Everything a run is created with; input and frozen settings are stored before it can be claimed; a retry names the run it retries and the zero-based stage it starts from, and a batch's first finding names when it may start; `priority` orders the claim, normal when left out, and a retry keeps the priority of the run it retries. */
 export interface NewRun {
   readonly projectId: ProjectId;
   readonly workflow: Pick<Workflow, 'name' | 'fingerprint'>;
@@ -28,6 +30,21 @@ export interface NewRun {
   readonly actor: JournalActor;
   readonly retry?: { readonly of: RunId; readonly fromStage: number };
   readonly readyAt?: Date;
+  readonly priority?: Priority;
+}
+
+/** The stored rank of each priority; the claim takes the lowest rank first. */
+const priorityRanks = { urgent: 0, high: 1, normal: 2, low: 3 } satisfies Record<Priority, number>;
+
+/**
+ * The priority a new run is stored with: its own, else the one of the run it retries, else none, so the column's normal applies.
+ * @param run The new run.
+ * @returns The rank or the read of the retried run's rank, or nothing.
+ */
+function priorityOf(run: NewRun): { readonly priority?: number | RawBuilder<number> } {
+  if (run.priority !== undefined) return { priority: priorityRanks[run.priority] };
+  if (run.retry === undefined) return {};
+  return { priority: sql<number>`(SELECT p.priority FROM runs p WHERE p.id = ${run.retry.of})` };
 }
 
 /** The run a create produced or found; `created` is false for a repeat of the same trigger. */
@@ -66,6 +83,7 @@ export async function createRun(
       retry_of: run.retry?.of ?? null,
       retry_from_stage: run.retry?.fromStage ?? null,
       ...(run.readyAt === undefined ? {} : { ready_at: run.readyAt }),
+      ...priorityOf(run),
     })
     .onConflict((conflict) => conflict.columns(['project_id', 'trigger_key']).doNothing())
     .returning(['id', 'status', 'epoch'])
