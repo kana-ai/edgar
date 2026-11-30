@@ -109,6 +109,7 @@ export function textOf(
     parts: partsOf(state, pulls),
     evidence: state.evidence ?? [],
     publicAddress: ports.publicAddress,
+    reviewOff: state.project.stages.review?.enabled === false,
   });
 }
 

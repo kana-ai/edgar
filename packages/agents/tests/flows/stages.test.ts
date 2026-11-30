@@ -49,4 +49,25 @@ describe('stageLabel', () => {
     expect([stageLabel('card.to-pr', 0), stageLabel('card.to-pr', 8)]).toEqual(['Triage', 'Merge']);
     expect(stageLabel('edgar.demo', 0)).toBeUndefined();
   });
+
+  test('labels each card.to-pr stage gate, its approval and its approved step with the stage it guards', () => {
+    const [card] = workflows();
+    const gates = (card?.steps ?? [])
+      .filter((step) => /^(stage|approve|approved)-/.test(step.name))
+      .map((step) => [step.name, stageLabel('card.to-pr', step.stage)]);
+    expect(gates).toEqual(
+      ['triage', 'implement', 'review', 'bounce', 'vet'].flatMap((key) => {
+        const label = {
+          triage: 'Triage',
+          implement: 'Implement',
+          review: 'Review',
+          bounce: 'Review',
+          vet: 'Pull request',
+        }[key];
+        return key === 'triage'
+          ? [[`stage-${key}`, label]]
+          : ['stage', 'approve', 'approved'].map((prefix) => [`${prefix}-${key}`, label]);
+      }),
+    );
+  });
 });

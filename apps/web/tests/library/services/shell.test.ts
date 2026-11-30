@@ -114,16 +114,13 @@ describe('findRuns', () => {
     });
   });
 
-  test('lists the runs of a ticket as typed and in capitals, each run once', async () => {
+  test('lists the runs whose ticket, card key or title holds the text', async () => {
     const { client, asked } = fakeClient({
       ok: true,
       value: runPage([listItem()]),
     });
-    const found = await findRuns(client, 'oct-12');
-    expect(asked.toSorted()).toEqual([
-      '/v1/runs?ticket=OCT-12&limit=10',
-      '/v1/runs?ticket=oct-12&limit=10',
-    ]);
+    const found = await findRuns(client, ' oct-1 ');
+    expect(asked).toEqual(['/v1/runs?search=oct-1&limit=10']);
     expect(found).toEqual({
       ok: true,
       value: [

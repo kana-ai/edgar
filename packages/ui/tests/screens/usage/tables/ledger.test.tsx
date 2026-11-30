@@ -24,6 +24,6 @@ describe('the By stage and By day totals', () => {
         onOpenDay={() => undefined}
       />,
     );
-    expect(screen.getAllByText('$0.03 in all, the same ledger as By run')).toHaveLength(2);
+    expect(screen.getAllByText('$0.03 in all, the same ledger as Runs')).toHaveLength(2);
   });
 });

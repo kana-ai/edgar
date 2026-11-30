@@ -6,10 +6,10 @@ import { StagesTable } from '#ui/screens/usage/tables/stages-table';
 import type { UsageData, UsagePanel, UsageTab } from '#ui/screens/usage/types';
 
 const TAB_LABELS = {
-  run: 'By run',
+  run: 'Runs',
+  day: 'Days',
   stage: 'By stage',
-  model: 'By model',
-  day: 'By day',
+  model: 'Models',
 } as const satisfies Record<UsageTab, string>;
 
 const isTab = (value: string): value is UsageTab =>
@@ -17,12 +17,12 @@ const isTab = (value: string): value is UsageTab =>
 
 export type BreakdownTabsProps = {
   tab: UsageTab;
-  /** Muted text on the right, e.g. "Top 8 of 214 runs"; empty while loading. */
-  meta: string;
+  /** The count beside each tab's name; none while loading. */
+  counts?: Readonly<Record<UsageTab, string>> | undefined;
   onTabChange: (tab: UsageTab) => void;
 };
 
-export const BreakdownTabs = ({ tab, meta, onTabChange }: BreakdownTabsProps) => (
+export const BreakdownTabs = ({ tab, counts, onTabChange }: BreakdownTabsProps) => (
   <Tabs
     value={tab}
     onValueChange={(next) => {
@@ -31,15 +31,12 @@ export const BreakdownTabs = ({ tab, meta, onTabChange }: BreakdownTabsProps) =>
     className="-ms-2 mb-1.5 flex-row items-center"
   >
     <TabList label="Break spend down">
-      {(['run', 'stage', 'model', 'day'] as const).map((t) => (
-        <Tab key={t} value={t}>
+      {(['run', 'day', 'stage', 'model'] as const).map((t) => (
+        <Tab key={t} value={t} count={counts?.[t]}>
           {TAB_LABELS[t]}
         </Tab>
       ))}
     </TabList>
-    {meta === '' ? null : (
-      <span className="ms-auto text-meta whitespace-nowrap text-muted">{meta}</span>
-    )}
   </Tabs>
 );
 
@@ -102,7 +99,7 @@ export const Breakdown = ({
   };
   return (
     <div className="flex flex-col">
-      <BreakdownTabs tab={tab} meta={data.meta[tab]} onTabChange={onTabChange} />
+      <BreakdownTabs tab={tab} counts={data.meta} onTabChange={onTabChange} />
       <div className="-mx-2.5">{table()}</div>
     </div>
   );

@@ -109,18 +109,35 @@ export async function checks(
         name: run.name,
         verdict: verdictOf(run.status, run.conclusion),
       });
-    if (listed.length < checkPage || runs.length >= found.value.total_count) return ok(runs);
+    if (listed.length < checkPage || runs.length >= found.value.total_count)
+      return ok(newest(runs));
   }
   const incomplete = problem(errors, 'error_github_checks_incomplete', { sha });
   return err(notSent(incomplete, { operation, target: repository, read: true }));
 }
 
+const Owner = z.object({ app: z.object({ slug: z.string().max(200) }).nullable() });
+
 /**
- * Asks GitHub to run a check again on the same commit.
+ * Keeps the newest run of each check name, as GitHub does when it decides a required check: a run that a newer run of the same name replaced, such as one cancelled when the next push started its workflow again, no longer speaks for the commit. GitHub numbers check runs in the order it creates them.
+ * @param runs Every run on the commit.
+ * @returns One run per name, in the order the names first appear.
+ */
+function newest(runs: readonly CheckRun[]): readonly CheckRun[] {
+  const byName = new Map<string, CheckRun>();
+  for (const run of runs) {
+    const kept = byName.get(run.name);
+    if (kept === undefined || Number(run.id) > Number(kept.id)) byName.set(run.name, run);
+  }
+  return [...byName.values()];
+}
+
+/**
+ * Asks GitHub to run a check again on the same commit: a GitHub Actions check through its job, since the Checks API rerequests only the checks of the app that asks, and any other check through the Checks API.
  * @param context The token and the fetcher.
  * @param repository The repository as owner/name.
- * @param check The check run's id.
- * @param signal Cancels the call.
+ * @param check The check run's id, which is its job's id for a GitHub Actions check.
+ * @param signal Cancels the calls.
  * @returns Nothing, or the failure.
  */
 export async function rerun(
@@ -129,19 +146,28 @@ export async function rerun(
   check: string,
   signal: AbortSignal,
 ): Promise<Result<void, ProviderError>> {
-  const operation = 'checks.rerequest';
-  const named = validNames(operation, [
+  const named = validNames('checks.rerequest', [
     ['repository', repository],
     ['check run', check],
   ]);
   if (!named.ok) return named;
-  const path = `/repos/${repository}/check-runs/${check}/rerequest`;
-  const sent = await send(
+  const owner = await send(
     context,
-    { method: 'POST', path, operation, repository },
-    z.unknown(),
+    {
+      method: 'GET',
+      path: `/repos/${repository}/check-runs/${check}`,
+      operation: 'checks.get',
+      repository,
+    },
+    Owner,
     signal,
   );
+  if (!owner.ok) return owner;
+  const actions = owner.value.app?.slug === 'github-actions';
+  const request = actions
+    ? { path: `/repos/${repository}/actions/jobs/${check}/rerun`, operation: 'actions.rerun_job' }
+    : { path: `/repos/${repository}/check-runs/${check}/rerequest`, operation: 'checks.rerequest' };
+  const sent = await send(context, { method: 'POST', ...request, repository }, z.unknown(), signal);
   return sent.ok ? ok(undefined) : sent;
 }
 

@@ -331,7 +331,7 @@ const setupStep = command('setup step', 'native-libraries');
 /** How long one turn of an agent step may run when its stage names no `timeout_minutes`: four hours, the most a session unit lives. */
 export const DEFAULT_STAGE_TIMEOUT_MINUTES = 240;
 
-/** `[stages.<step>]` of a project file: how many minutes one turn of an agent step, such as implement, may take before Edgar stops its session; at most the 240 minutes a session unit lives. */
+/** `[stages.<step>]` of a project file, by agent step such as implement: how many minutes one turn may take before Edgar stops its session, at most the 240 minutes a session unit lives; the agent that runs it in place of the workflow's own; whether a person approves before it starts; and whether it runs at all, which the worker checks at start against the stages a workflow lets a project turn off. */
 const ProjectStages = z.record(
   z
     .string()
@@ -346,6 +346,13 @@ const ProjectStages = z.record(
         'a session unit stops after 240 minutes; set timeout_minutes to 240 or less',
       )
       .default(DEFAULT_STAGE_TIMEOUT_MINUTES),
+    agent: z
+      .string()
+      .max(40, 'keep an agent name to 40 characters')
+      .regex(/^[a-z][a-z0-9-]*$/, 'name the agent by its AGENT.md name, such as reviewer')
+      .optional(),
+    approval: z.enum(['none', 'before'], 'set approval to "none" or "before"').default('none'),
+    enabled: z.boolean().default(true),
   }),
 );
 
@@ -466,7 +473,7 @@ const ProjectStack = z
     path: ['screenshots'],
   });
 
-/** `projects/<name>/edgar.toml`. `protected` under `[project]` lists the path globs agents never edit: the session guard refuses an edit there, and a change that touches one waits for a person before its pull request; a repository without a branch uses its default branch, its `labels` go on every pull request Edgar opens there, and `private` lets those pull requests link the card; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; `[stages.<step>]` gives an agent step its own `timeout_minutes`; `[approvals]` `add` lists the gates a person must clear before Edgar acts, `push_branch` or `open_pr`, and only adds to the gates that always hold; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker; `[releases]` names the extension mount, service and environment a merged fix waits to run in, and how many days before the team is asked to check; `[slot_environment]` names the extension mount that gives each run of the project a running environment, such as a dev stack, once its checkout is set up; `[stack]` runs a dev stack for each run from the project folder's `compose.yaml`, on a slot leased from a pool, in place of `[slot_environment]`. */
+/** `projects/<name>/edgar.toml`. `protected` under `[project]` lists the path globs agents never edit: the session guard refuses an edit there, and a change that touches one waits for a person before its pull request; a repository without a branch uses its default branch, its `labels` go on every pull request Edgar opens there, and `private` lets those pull requests link the card; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; `[stages.<step>]` gives an agent step its own `timeout_minutes`, `agent`, `approval` and `enabled`; `[approvals]` `add` lists the gates a person must clear before Edgar acts, `push_branch` or `open_pr`, and only adds to the gates that always hold; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker; `[releases]` names the extension mount, service and environment a merged fix waits to run in, and how many days before the team is asked to check; `[slot_environment]` names the extension mount that gives each run of the project a running environment, such as a dev stack, once its checkout is set up; `[stack]` runs a dev stack for each run from the project folder's `compose.yaml`, on a slot leased from a pool, in place of `[slot_environment]`. */
 export const ProjectFile = z
   .strictObject({
     project: z.strictObject({

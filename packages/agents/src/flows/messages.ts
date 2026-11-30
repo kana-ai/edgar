@@ -1,4 +1,10 @@
-import { answerWhere, type ChangeKind, type NoticeCard, type NoticePull } from '@edgar/core';
+import {
+  answerWhere,
+  type ChangeKind,
+  type NoticeCard,
+  type NoticePerson,
+  type NoticePull,
+} from '@edgar/core';
 import type { QueuedNotice } from '@edgar/engine';
 import type { Plan } from './plan';
 import type { QuestionOption } from './ports';
@@ -305,6 +311,19 @@ export function holdQuestion(riskReason: string, question?: string): string {
   return `Before opening a pull request, I found a risk a person should judge. ${sentence(clip(riskReason, 160))}${asked} Should I open the pull request anyway, or stop? ${answerWhere}`;
 }
 
+/**
+ * The question a run waits on before a stage its project asks a person to approve first.
+ * @param stage The stage, such as implement.
+ * @returns The question, with where to answer.
+ */
+export function approveQuestion(stage: string): string {
+  return `This project asks a person to approve before I start the ${stage} stage. Should I go on, or stop? ${answerWhere}`;
+}
+
+/** Triage's reason on a run whose project turns triage off: every card is worked. */
+export const triageOffReason =
+  'Triage is turned off for this project, so Edgar works every card it is given.';
+
 /** The question a change waits on when its project asks a person to approve before Edgar pushes a branch or opens a pull request. */
 export const approvalQuestion = `My change is ready: my checks passed and the review is done. This project asks a person to approve before I push a branch or open a pull request. Should I open the pull request, or stop? ${answerWhere}`;
 
@@ -407,13 +426,37 @@ export function pullsReady(input: RunInput, plan: Plan, pull: NoticePull): Queue
     change: changes[plan.type],
     summary: pull.title,
     source: undefined,
-    behalf:
-      input.item.requestedBy === undefined
-        ? undefined
-        : { name: input.item.requestedBy.name, email: input.item.requestedBy.email },
+    behalf: behalfOf(input),
     pulls: [pull],
     risk: { level: levels[plan.risk], reasons: [plan.riskReason], notices: [] },
   };
+}
+
+/**
+ * The Slack notice that a review of a pull request was acted on and the change pushed, as earlier versions said, on behalf of whoever the card is a request of.
+ * @param input The revised run's input, whose item is the card.
+ * @param pull The pull request the change was pushed to.
+ * @returns The notice.
+ */
+export function reviewDone(input: RunInput, pull: NoticePull): QueuedNotice {
+  return {
+    kind: 'review_done',
+    card: cardOf(input.item),
+    summary: 'Applied the changes asked for in review.',
+    behalf: behalfOf(input),
+    pulls: [pull],
+    risk: undefined,
+  };
+}
+
+/**
+ * Names the person whose request a card is, when the feeder named one.
+ * @param input The run input.
+ * @returns The person, or undefined.
+ */
+function behalfOf(input: RunInput): NoticePerson | undefined {
+  const asker = input.item.requestedBy;
+  return asker === undefined ? undefined : { name: asker.name, email: asker.email };
 }
 
 /**

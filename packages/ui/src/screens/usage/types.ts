@@ -22,9 +22,16 @@ export type Budget = {
 export type RunCost = {
   /** The short ticket, e.g. "web#13", or the start of the run's id; it keys the row. */
   readonly ticket: string;
+  /** The card's short name in the Card cell, e.g. "ENG-412". */
+  readonly card: string;
+  /** Muted after the title: "revision 2" or "retry", for a run that is not the card's own. */
+  readonly note?: string | undefined;
   /** Where the ticket opens in its tracker, when it has an address. */
   readonly href?: string | undefined;
   readonly title: string;
+  readonly project: string;
+  /** When the run started: "Today 18:52", "Nov 3 08:30". */
+  readonly started: string;
   readonly startedBy: string;
   readonly status: { readonly state: ShownState; readonly label?: string | undefined };
   /** "9.8M / 412K". */
@@ -157,6 +164,7 @@ export type UsageData = {
   readonly budget: Budget;
   readonly chart: UsageChart;
   readonly notice?: UsageNotice | undefined;
+  /** The count each breakdown tab shows: "64" runs, "29" days, "7 stages", "3" models. */
   readonly meta: Readonly<Record<UsageTab, string>>;
   readonly runs: RunsView;
   readonly stages: readonly StageCost[];
