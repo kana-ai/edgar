@@ -58,7 +58,7 @@ export const RunsHeader = ({ tab, onTabChange, counts, query, onQueryChange }: R
             onChange={(event) => {
               onQueryChange(event.target.value);
             }}
-            className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-body text-ink outline-none placeholder:text-faint"
+            className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-body text-ink outline-none placeholder:text-muted"
           />
           {query === '' ? (
             <Kbd>/</Kbd>
