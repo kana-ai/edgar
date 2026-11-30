@@ -17,14 +17,10 @@ import { sql } from 'kysely';
 import { z } from 'zod';
 import { defaultRetryPolicy } from '../../src/budget/budget';
 import { endedText } from '../../src/delivery/endings';
-import {
-  budgetSignal,
-  outcomeUnknownText,
-  replyAgainText,
-  type AgentPort,
-  type AgentRequest,
-  type Answered,
-} from '../../src/steps/agent';
+import { budgetSignal } from '../../src/steps/budget';
+import type { AgentPort, AgentRequest, Answered } from '../../src/steps/port';
+import { outcomeUnknownText } from '../../src/steps/resume';
+import { replyAgainText } from '../../src/steps/turn';
 import { shutdownReason } from '../../src/machine/decide';
 import { defineAgentStep } from '../../src/steps/define';
 import { executeStep, insertStep } from '../../src/steps/execute';

@@ -19,7 +19,7 @@ import { sql } from 'kysely';
 import { tellEnded } from '../delivery/endings';
 import type { RunPage } from '../delivery/notify';
 import { cancelReason, isCancelled, shutdownReason } from '../machine/decide';
-import type { AgentPort } from '../steps/agent';
+import type { AgentPort } from '../steps/port';
 import type { Step, Workflow } from '../steps/define';
 import { executeStep, insertStep } from '../steps/execute';
 import {

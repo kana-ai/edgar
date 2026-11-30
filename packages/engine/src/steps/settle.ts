@@ -23,7 +23,7 @@ import { commit, failureJson, type Actor, type FailureFacts, type Intent } from 
 import { unfinishedStep } from '../store/cancel';
 import { releaseLease, type Fence } from '../store/leases';
 import type { EngineLog } from '../scheduler/holder';
-import type { AgentPort } from './agent';
+import type { AgentPort } from './port';
 
 /** How much of what a step threw its failure keeps, so a long message cannot fill the run's record. */
 const thrownLimit = 200;
