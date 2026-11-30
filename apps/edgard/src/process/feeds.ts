@@ -551,7 +551,30 @@ export async function pollLoop(
 }
 
 /**
- * Watches waiting runs until the signal aborts: one pass, a log line when it read any and a warning for each run it could not judge, then a pause.
+ * Warns for each run whose watch failure is new or failed at a new stage or with a new code, so a lasting failure is logged once, not every pass.
+ * @param name What it watches, for the log line.
+ * @param failures The runs this pass could not judge.
+ * @param warned Each failing run's stage and code at the last pass.
+ * @param logger Where the warnings go.
+ * @returns Each failing run's stage and code, for the next pass.
+ */
+function warnChanged(
+  name: string,
+  failures: readonly WatchFailure[],
+  warned: ReadonlyMap<string, string>,
+  logger: Logger,
+): ReadonlyMap<string, string> {
+  const now = new Map(
+    failures.map((failure) => [failure.runId, `${failure.stage} ${failure.code ?? ''}`]),
+  );
+  for (const failure of failures)
+    if (warned.get(failure.runId) !== now.get(failure.runId))
+      logger.log('warn', `${name} watch failed for a run`, failure);
+  return now;
+}
+
+/**
+ * Watches waiting runs until the signal aborts: one pass, a log line when it read any and a warning for each run it could not judge whose failure is new or changed since the last pass, then a pause.
  * @param name What it watches, such as pull or deploy, for its log lines.
  * @param tick One watch pass.
  * @param signal Stops the loop.
@@ -568,13 +591,14 @@ export async function watchLoop<
   logger: Logger,
   every: number = watchMilliseconds,
 ): Promise<void> {
+  let warned: ReadonlyMap<string, string> = new Map();
   while (!signal.aborted) {
     const watched = await tick();
     if (!watched.ok) logger.log('warn', `${name} watch failed`, { code: watched.error.code });
-    if (watched.ok && watched.value.checked > 0) {
+    if (watched.ok) {
       const { failures = [], ...counts } = watched.value;
-      logger.log('info', `${name}s watched`, counts);
-      for (const failure of failures) logger.log('warn', `${name} watch failed for a run`, failure);
+      if (counts.checked > 0) logger.log('info', `${name}s watched`, counts);
+      warned = warnChanged(name, failures, warned, logger);
     }
     await fromPromise(
       () => sleep(every, undefined, { signal }),
