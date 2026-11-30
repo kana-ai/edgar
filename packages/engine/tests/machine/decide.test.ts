@@ -14,6 +14,7 @@ const open = { signal: new AbortController().signal, now, random: () => 0.5 };
 const lookupStep: StepSnapshot = {
   delivery: 'lookup',
   attempt: 1,
+  requeues: 0,
   retry: { attempts: 3, baseSeconds: 1, capSeconds: 30 },
   deadline: later,
 };
@@ -63,9 +64,21 @@ describe('decide', () => {
     expect(decide(lookupStep, err(failed), open)).toEqual({ do: 'fail', failure: failed });
   });
 
+  test('grows an outage backoff with the outage requeues its step already had, up to the cap', () => {
+    const outage = failure('unavailable', 'temporary', 'not_sent');
+    const requeued = { ...lookupStep, requeues: 3 };
+    const long = { ...lookupStep, requeues: 20 };
+    expect(decide(requeued, err(outage), open)).toMatchObject({ do: 'requeue', afterSeconds: 8 });
+    expect(decide(long, err(outage), open)).toMatchObject({ do: 'requeue', afterSeconds: 15 });
+  });
+
   test('requeues an outage without spending an attempt, and fails it once the backoff passes the deadline', () => {
     const outage = failure('unavailable', 'temporary', 'not_sent');
-    expect(decide(lookupStep, err(outage), open)).toEqual({ do: 'requeue', afterSeconds: 1 });
+    expect(decide(lookupStep, err(outage), open)).toEqual({
+      do: 'requeue',
+      afterSeconds: 1,
+      failure: outage,
+    });
     const closeDeadline = { ...lookupStep, deadline: new Date(now.getTime() + 500) };
     expect(decide(closeDeadline, err(outage), open)).toEqual({
       do: 'fail',
@@ -123,6 +136,10 @@ describe('interruption', () => {
   test('a call that ran out of time settles its own outcome: the run signal did not abort, so decide requeues it', () => {
     const timedOut = failure('unavailable', 'temporary', 'sent_without_answer');
     expect(interruption(open.signal)).toBe('settle');
-    expect(decide(idempotentStep, err(timedOut), open)).toEqual({ do: 'requeue', afterSeconds: 1 });
+    expect(decide(idempotentStep, err(timedOut), open)).toEqual({
+      do: 'requeue',
+      afterSeconds: 1,
+      failure: timedOut,
+    });
   });
 });

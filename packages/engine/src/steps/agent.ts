@@ -42,6 +42,7 @@ import { consumeSignal } from '../store/signals';
 import type { AgentStep } from './define';
 import {
   backOff,
+  outageRequeues,
   cancelHeld,
   commitBase,
   failStep,
@@ -566,6 +567,7 @@ async function retryOrFail(
     {
       delivery: 'idempotent',
       attempt: row.attempt,
+      requeues: await outageRequeues(open, execution.fence.runId, row.id),
       retry: definition.retry,
       deadline: execution.deadline,
     },
