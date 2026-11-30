@@ -256,6 +256,8 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
           package-manager-cache: false
       - name: Publish the SDK and the extensions to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           for tarball in dist/*.tgz; do
             package="$(tar -xOzf "$tarball" package/package.json | jq -r '.name + "@" + .version')"
