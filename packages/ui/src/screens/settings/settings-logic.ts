@@ -29,9 +29,6 @@ export const emailsIn = (text: string): readonly string[] =>
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
-/** "1 person", "2 people". */
-export const people = (n: number): string => plural(n, 'person', 'people');
-
 /** "4 members · 1 invite". */
 export const membersMeta = (members: readonly Member[], invites: readonly Invite[]): string =>
   invites.length === 0
