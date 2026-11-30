@@ -211,6 +211,7 @@ function row(payload: Record<string, unknown>, attempts = 1): OutboxMessage {
  * @param options.sent What the channel answers.
  * @param options.filed What the filing answers, or none.
  * @param options.web The web app's address.
+ * @param options.replied What reading the thread back answers.
  * @returns The delivery and the records.
  */
 function delivery(
@@ -218,15 +219,23 @@ function delivery(
     readonly sent?: Result<void, ProviderError>;
     readonly filed?: Result<FiledCard, ProviderError> | 'none';
     readonly web?: string;
+    readonly replied?: Result<boolean, ProviderError>;
   } = {},
 ) {
   const posted: string[] = [];
   const filed: CardRequest[] = [];
+  const operations: (string | undefined)[] = [];
+  const read: string[] = [];
   const channel: Channel = {
     listen: async () => ok(undefined),
-    reply: async (to, text) => {
+    reply: async (to, text, _signal, operationId) => {
       posted.push(`${to} ${text}`);
+      operations.push(operationId);
       return options.sent ?? ok(undefined);
+    },
+    replied: async (to, operationId) => {
+      read.push(`${to} ${operationId}`);
+      return options.replied ?? ok(false);
     },
   };
   const answer = options.filed ?? ok(card);
@@ -240,7 +249,7 @@ function delivery(
   const dependencies = { channel, file, web: options.web };
   const signal = new AbortController().signal;
   const deliver = (message: OutboxMessage) => deliverAsk(dependencies, message, signal);
-  return { deliver, posted, filed };
+  return { deliver, posted, filed, operations, read };
 }
 
 describe('deliverAsk', () => {
@@ -290,6 +299,27 @@ describe('deliverAsk', () => {
       ok: false,
       error: { code: 'error_chat_ask_invalid', retry: 'permanent' },
     });
+  });
+
+  test('posts a first try without reading the thread back, carrying the message as its operation', async () => {
+    const first = delivery({ replied: ok(true) });
+    expect(await first.deliver(row({}))).toEqual(ok(undefined));
+    expect([first.read, first.operations]).toEqual([[], ['ask:7']]);
+  });
+
+  test('reads a message sent again back first, and posts nothing when its reply already landed', async () => {
+    const landed = delivery({ replied: ok(true) });
+    expect(await landed.deliver(row({ work: true }, 2))).toEqual(ok(undefined));
+    expect([landed.read, landed.posted, landed.filed]).toEqual([[`${thread} ask:7`], [], []]);
+    const missing = delivery({ replied: ok(false) });
+    expect(await missing.deliver(row({}, 2))).toEqual(ok(undefined));
+    expect(missing.posted).toEqual([`${thread} Two runs failed.`]);
+  });
+
+  test('hands back a read-back that failed, posting nothing, so the outbox tries again', async () => {
+    const { deliver, posted } = delivery({ replied: err(broken) });
+    expect(await deliver(row({}, 2))).toEqual(err(broken));
+    expect(posted).toEqual([]);
   });
 
   test('skips an answer when no channel is mounted', async () => {

@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { slack } from '../client/api';
 import { badAnswer } from '../client/mapping';
 import { errors } from '../error';
-import type { Accounts, OwnAccount } from './people';
+import type { Accounts, OwnAccount, SlackAccess } from './people';
 import { eventType, type SlackContext } from './post';
 import { placeOf, threadOf, type Place } from './thread';
 
@@ -59,7 +59,7 @@ function ours(message: z.output<typeof Message>, self: OwnAccount, operationId: 
  * @returns The page, or the classified failure.
  */
 async function page(
-  context: SlackContext,
+  context: SlackAccess,
   place: Place,
   cursor: string,
   signal: AbortSignal,
@@ -104,21 +104,45 @@ export async function find(
   if (!place.ok) return place;
   const self = await people.own(signal);
   if (!self.ok) return self;
+  const hit = await seek(context, self.value, place.value, delivery.operationId, signal);
+  if (!hit.ok) return hit;
   const { channel, parent } = place.value;
+  return ok(
+    hit.value === undefined ? 'absent' : { thread: threadOf(channel, parent ?? hit.value) },
+  );
+}
+
+/**
+ * Reads a channel's history, or a thread's replies, back for the message Edgar's own bot posted under this operation, a bounded number of pages.
+ * @param context The token and the fetcher.
+ * @param self Edgar's bot user and bot.
+ * @param place The channel, and the parent message for a thread.
+ * @param operationId The operation id the post carries.
+ * @param signal Cancels the reads.
+ * @returns The post's timestamp, undefined when it is not there, or `error_slack_readback_incomplete` past the last page.
+ */
+export async function seek(
+  context: SlackAccess,
+  self: OwnAccount,
+  place: Place,
+  operationId: string,
+  signal: AbortSignal,
+): Promise<Result<string | undefined, ProviderError>> {
   let cursor = '';
   for (let read = 0; read < maximumPages; read += 1) {
-    const found = await page(context, place.value, cursor, signal);
+    const found = await page(context, place, cursor, signal);
     if (!found.ok) return found;
-    const hit = found.value.messages.find((message) =>
-      ours(message, self.value, delivery.operationId),
-    );
-    if (hit !== undefined) return ok({ thread: threadOf(channel, parent ?? hit.ts) });
+    const hit = found.value.messages.find((message) => ours(message, self, operationId));
+    if (hit !== undefined) return ok(hit.ts);
     cursor = found.value.response_metadata?.next_cursor ?? '';
-    if (cursor === '') return ok('absent');
+    if (cursor === '') return ok(undefined);
   }
-  const found = problem(errors, 'error_slack_readback_incomplete', { target: channel });
+  const found = problem(errors, 'error_slack_readback_incomplete', { target: place.channel });
   return err({
-    ...badAnswer({ operation: 'conversations.history', target: channel, read: true }, undefined),
+    ...badAnswer(
+      { operation: 'conversations.history', target: place.channel, read: true },
+      undefined,
+    ),
     ...found,
   });
 }
