@@ -20,6 +20,8 @@ export type HomeData = {
   readonly finished: { readonly items: readonly RunListItem[]; readonly cost: string };
   /** The groups holding more runs than they show; each counts with a plus and links to all of them. */
   readonly more?: Readonly<Partial<Record<HomeMore, boolean>>> | undefined;
+  /** How many runs each group holds at the source, counted in its heading in place of the rows shown. */
+  readonly counts?: Readonly<Partial<Record<HomeMore, number>>> | undefined;
 };
 
 export type HomeScreenProps = {
@@ -124,6 +126,7 @@ const groupsOf = (
     id: 'waiting',
     label: viewer ? 'Waiting on an operator' : 'Waiting on you',
     items: data.waiting,
+    count: data.counts?.waiting,
     startsOpen: true,
     onSeeAll: seeAllOf(data, 'waiting', onSeeAll),
     empty: (
@@ -141,6 +144,7 @@ const groupsOf = (
     id: 'running',
     label: 'Running',
     items: data.running,
+    count: data.counts?.running,
     startsOpen: true,
     onSeeAll: seeAllOf(data, 'running', onSeeAll),
   },
@@ -148,6 +152,7 @@ const groupsOf = (
     id: 'queued',
     label: 'Queued',
     items: data.queued.items,
+    count: data.counts?.queued,
     end: data.queued.note,
     startsOpen: false,
     onSeeAll: seeAllOf(data, 'queued', onSeeAll),
@@ -156,6 +161,7 @@ const groupsOf = (
     id: 'finished',
     label: 'Finished today',
     items: data.finished.items,
+    count: data.counts?.finished,
     end: data.finished.cost,
     startsOpen: false,
     onSeeAll: seeAllOf(data, 'finished', onSeeAll),

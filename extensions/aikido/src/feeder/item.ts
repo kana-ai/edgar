@@ -183,7 +183,7 @@ function itemOf(
   const changed = Math.max(
     ...issues.map((issue) => Math.max(issue.actionable_at, issue.first_detected_at)),
   );
-  const headline = worst.rule ?? worst.affected_package ?? worst.cve_id ?? `issue group ${group}`;
+  const headline = worst.rule ?? worst.affected_package ?? worst.cve_id ?? 'an issue Aikido found';
   const places = listed.slice(0, listedLimit).map((entry) => whereOf(entry.issue, entry.place));
   const more = listed.length - places.length;
   const body = [
@@ -253,7 +253,7 @@ export function closedItem(upstream: string, seen: string, app: string): FeedIte
     upstreamId: upstreamId.parse(upstream),
     version: seen,
     author: { id: `${findingAuthor}aikido`, email: undefined },
-    title: untrusted(`Aikido issue group ${id}`),
+    title: untrusted('An Aikido issue is no longer open'),
     body: untrusted(
       project === undefined
         ? `Aikido issue group ${id} is no longer open: it was fixed, ignored or snoozed.`

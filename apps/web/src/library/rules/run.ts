@@ -522,7 +522,7 @@ function countsOf(parts: RunParts): RunPage['counts'] {
 }
 
 /**
- * Maps a run and its parts to the run page; a card.to-pr run's stages and steps read in plain words.
+ * Maps a run and its parts to the run page; a card.to-pr run's steps read in plain words, and stages as the server labels them.
  * @param parts What the page is built from.
  * @param zone The zone clocks are shown in.
  * @returns The run page.

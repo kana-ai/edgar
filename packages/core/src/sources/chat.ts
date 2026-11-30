@@ -60,10 +60,11 @@ export type ChannelOutcome = 'accepted' | 'refused';
 
 /** Hears people in a chat: answers by button, thread reply or direct message, approvals, and other messages. */
 export interface Channel {
-  /** Hears events until the signal aborts, reconnecting on its own; it ends early only on a failure retrying cannot fix. A handler must not reject. */
+  /** Hears events until the signal aborts, reconnecting on its own, and calls `connected` each time a connection is up; it ends early only on a failure retrying cannot fix. A handler must not reject. */
   readonly listen: (
     handler: (event: ChannelEvent) => Promise<ChannelOutcome>,
     signal: AbortSignal,
+    connected?: () => void,
   ) => Promise<Result<void, ProviderError>>;
   /** Posts plain text under a thread an event named. */
   readonly reply: (

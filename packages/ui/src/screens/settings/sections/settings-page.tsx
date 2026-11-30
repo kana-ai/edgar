@@ -34,7 +34,6 @@ export const SettingsPageView = ({
         <GeneralSection
           data={data.general}
           editing={editing}
-          checksMore={props.checksMore}
           onOpenFiles={() => {
             props.onPage('files');
           }}
@@ -48,7 +47,6 @@ export const SettingsPageView = ({
           editing={editing}
           narrow={narrow}
           openOwnRole={props.openOwnRole}
-          more={props.membersMore}
           onRoleChange={props.onRoleChange}
           onInvite={() => {
             setDialog({ kind: 'invite' });

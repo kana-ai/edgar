@@ -85,6 +85,12 @@ export const errors = {
     description: '#{command} did not run with PATH=#{path}: #{reason}',
     fix: 'Install #{binary} in a folder of EDGAR_SESSION_PATH, or add the folder that holds it to EDGAR_SESSION_PATH.',
   },
+  error_runtime_version_too_old: {
+    kind: 'unavailable',
+    description:
+      '#{binary} on PATH=#{path} is version #{found}; #{runtime} needs #{minimum} or later.',
+    fix: 'Install #{binary} #{minimum} or later in a folder of EDGAR_SESSION_PATH, ahead of any older copy.',
+  },
   error_session_launcher_missing: {
     kind: 'unavailable',
     description: 'The session launcher #{path} cannot be run: #{reason}',

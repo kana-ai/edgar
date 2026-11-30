@@ -42,18 +42,71 @@ function pageOf(
 }
 
 describe('listItemOf', () => {
-  test('keys the row by run and marks what a person is needed for', () => {
-    const item = listItemOf(listItem({ state: 'waiting', needs: 'question' }));
-    expect(item.key).toBe(runId);
-    expect(item.chip).toEqual({ state: 'waiting', label: 'Question' });
-    expect(listItemOf(listItem({ needs: 'approval' })).chip).toEqual({
-      state: 'waiting',
-      label: 'Approval',
+  const at = (more: Parameters<typeof listItem>[0]) => listItemOf(listItem(more), now, zone);
+
+  test('a question asks for an answer, with how long it has waited', () => {
+    expect(
+      at({ state: 'waiting', needs: 'question', waitingSince: '2026-11-28T09:56:00Z' }),
+    ).toMatchObject({
+      key: runId,
+      what: 'Answer a question',
+      sub: 'asked 4 min ago',
+      action: 'Answer',
     });
   });
 
-  test('a run that needs no one has no chip', () => {
-    expect(listItemOf(listItem()).chip).toBeUndefined();
+  test('an approval names who it is for; a pull request waits for its review', () => {
+    expect([
+      at({
+        state: 'waiting',
+        needs: 'approval',
+        onBehalf: 'Ada Park',
+        waitingSince: '2026-11-28T09:48:00Z',
+      }),
+      at({
+        state: 'waiting',
+        outcome: 'review',
+        pullUrl: 'https://github.com/acme/web/pull/482',
+        waitingSince: '2026-11-28T09:30:00Z',
+      }),
+    ]).toMatchObject([
+      { what: 'Approve', sub: 'for Ada Park · waiting 12 min', action: 'Open' },
+      { what: 'Review the pull request', sub: 'PR #482 · 30 min', action: 'Open' },
+    ]);
+  });
+
+  test('a running run says its step and stage, fills a bar, and ends on its time and cost', () => {
+    expect(at({ detail: 'implement' })).toMatchObject({
+      what: 'Implement · stage 2 of 4',
+      progress: 0.5,
+      end: '12 min · $4.12',
+    });
+    expect(at({ state: 'pending' })).toMatchObject({ what: 'Waits for a worker', end: '20 min' });
+  });
+
+  test('a finished run shows its outcome, where it stopped, its pull request and its clock', () => {
+    const finishedAt = '2026-11-28T08:12:00Z';
+    expect([
+      at({ state: 'failed', stoppedAt: 'checks', detail: 'unit tests failed', finishedAt }),
+      at({
+        state: 'cancelled',
+        outcome: 'declined',
+        stoppedAt: 'triage',
+        detail: 'fixed',
+        finishedAt,
+      }),
+      at({
+        state: 'succeeded',
+        outcome: 'merged',
+        revision: 2,
+        pullUrl: 'https://github.com/acme/web/pull/479',
+        finishedAt,
+      }),
+    ]).toMatchObject([
+      { what: 'Failed at Checks', whatState: 'failed', sub: 'unit tests failed', end: '09:12' },
+      { what: 'Declined at Triage', whatState: 'declined', sub: 'fixed' },
+      { what: 'Merged', whatState: 'succeeded', sub: 'PR #479 · revision 2' },
+    ]);
   });
 });
 
@@ -91,12 +144,14 @@ describe('homeOf', () => {
         ),
       },
       '$12.50 spent today',
+      { now, zone },
     );
     expect(home.waiting.map((item) => item.key.at(-1))).toEqual(['a']);
     expect(home.running.map((item) => item.key.at(-1))).toEqual(['c']);
     expect(home.queued.items.map((item) => item.key.at(-1))).toEqual(['d']);
     expect(home.queued.note).toBe('1 queued');
     expect(home.more).toEqual({ waiting: true, running: false, queued: false, finished: true });
+    expect(home.counts).toEqual({ waiting: 1, running: 1, queued: 1, finished: 1 });
     expect([home.finished.items.map((item) => item.key.at(-1)), home.finished.cost]).toEqual([
       ['e'],
       '$12.50 spent today',
@@ -106,7 +161,10 @@ describe('homeOf', () => {
   test('a queue with more runs than its page counts every queued run', () => {
     const queued = page([listItem({ state: 'pending' })], '5', 12);
     expect(
-      homeOf({ waiting: page([]), running: page([]), queued, finished: page([]) }, '').queued.note,
+      homeOf({ waiting: page([]), running: page([]), queued, finished: page([]) }, '', {
+        now,
+        zone,
+      }).queued.note,
     ).toBe('12 queued');
   });
 
@@ -114,6 +172,7 @@ describe('homeOf', () => {
     const home = homeOf(
       { waiting: page([]), running: page([]), queued: page([]), finished: page([]) },
       '',
+      { now, zone },
     );
     expect(home.waiting).toEqual([]);
     expect(home.running).toEqual([]);
@@ -238,13 +297,13 @@ describe('ticketOf', () => {
       ticketKey: 'ENG-412',
       ticketUrl: card,
     });
-    expect(listItemOf(row).ticket).toBe('ENG-412');
+    expect(listItemOf(row, now, zone).ticket).toBe('ENG-412');
     expect(rowOf(row, now, zone).ticket).toEqual({ label: 'ENG-412', href: card });
   });
 
   test('Home and Runs rows link the ticket to the address the tracker stored', () => {
     const card = 'https://linear.app/acme/issue/OCT-12';
-    expect(listItemOf(listItem({ ticketUrl: card })).ticketHref).toBe(card);
+    expect(listItemOf(listItem({ ticketUrl: card }), now, zone).ticketHref).toBe(card);
     expect(rowOf(listItem({ ticketUrl: card }), now, zone).ticket.href).toBe(card);
   });
 });
