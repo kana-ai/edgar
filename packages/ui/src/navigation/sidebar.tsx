@@ -8,7 +8,7 @@ import { Tooltip, TooltipGroup } from './tooltip';
 import { Wordmark } from './wordmark';
 
 export type SidebarProps = {
-  /** Main first, then Workspace, then one group per extension under its name. */
+  /** Work, Build and Workspace, then Projects, then one group per extension under its name. */
   groups: readonly NavGroup[];
   /** The id of the item for the page on screen. */
   current?: string | undefined;
@@ -125,7 +125,7 @@ const SearchButton = ({
       )}
     >
       <Icon icon={Search01Icon} className="shrink-0 text-faint" />
-      <span className={collapsed ? 'sr-only' : 'flex-1 text-start'}>Search cards and runs</span>
+      <span className={collapsed ? 'sr-only' : 'flex-1 text-start'}>Search</span>
       {collapsed ? null : <Kbd className="h-4.5 rounded-[4px] text-muted">⌘K</Kbd>}
     </button>
   );

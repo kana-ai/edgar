@@ -71,9 +71,9 @@ export type NavCounts = {
 };
 
 /**
- * The app's pages in the sidebar's order, with their counts: what waits on you on Home, what runs on Runs, what needs attention on Integrations.
+ * The app's pages in the sidebar's three labelled groups, with their counts: Work (Home, Runs, Chat), Build (Agents, Integrations, Releases) and Workspace (Usage, Settings); what waits on you shows on Home, what runs on Runs, what needs attention on Integrations.
  * @param counts The counts; a 0 hides its count.
- * @returns The one group of pages, its heading heard by screen readers only.
+ * @returns The groups, in order.
  */
 export const navGroups = ({
   waiting,
@@ -81,8 +81,7 @@ export const navGroups = ({
   running = 0,
 }: NavCounts): readonly NavGroup[] => [
   {
-    label: 'Main',
-    hideLabel: true,
+    label: 'Work',
     items: [
       {
         id: 'home',
@@ -102,8 +101,12 @@ export const navGroups = ({
         count: running > 0 ? { value: running, meaning: 'running' } : undefined,
       },
       { id: 'chat', label: 'Chat', href: HREF.chat, icon: BubbleChatIcon },
+    ],
+  },
+  {
+    label: 'Build',
+    items: [
       { id: 'agents', label: 'Agents', href: HREF.agents, icon: UserMultiple02Icon },
-      { id: 'usage', label: 'Usage', href: HREF.usage, icon: Analytics01Icon },
       {
         id: 'integrations',
         label: 'Integrations',
@@ -112,6 +115,12 @@ export const navGroups = ({
         count: attention > 0 ? { value: attention, meaning: 'need attention' } : undefined,
       },
       { id: 'releases', label: 'Releases', href: HREF.releases, icon: Rocket01Icon },
+    ],
+  },
+  {
+    label: 'Workspace',
+    items: [
+      { id: 'usage', label: 'Usage', href: HREF.usage, icon: Analytics01Icon },
       { id: 'settings', label: 'Settings', href: HREF.settings, icon: Settings01Icon },
     ],
   },
