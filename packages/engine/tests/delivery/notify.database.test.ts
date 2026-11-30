@@ -281,7 +281,10 @@ describe('the notifier subscriber', () => {
     await queue([['question-1', question]]);
     await drainNotices(fakeNotifier(failure('temporary')).notifier, undefined, 1);
     const retried = await rows();
-    await database().updateTable('outbox').set({ ready_at: new Date(0) }).execute();
+    await database()
+      .updateTable('outbox')
+      .set({ ready_at: new Date(0) })
+      .execute();
     await drainNotices(fakeNotifier(failure('permanent')).notifier);
     expect(retried.map((row) => [row.status, row.attempts])).toEqual([['pending', 1]]);
     expect((await rows()).map((row) => [row.status, row.attempts])).toEqual([['dead', 2]]);
@@ -301,7 +304,10 @@ describe('the notifier subscriber', () => {
     });
     const failing = fakeNotifier(failure('temporary')).notifier;
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      await database().updateTable('outbox').set({ ready_at: new Date(0) }).execute();
+      await database()
+        .updateTable('outbox')
+        .set({ ready_at: new Date(0) })
+        .execute();
       await drainNotices(failing, undefined, 1);
     }
     const kept = await database()
@@ -355,7 +361,10 @@ async function lanes() {
  * @returns Once updated.
  */
 async function readyNow(): Promise<void> {
-  await database().updateTable('outbox').set({ ready_at: new Date(0) }).execute();
+  await database()
+    .updateTable('outbox')
+    .set({ ready_at: new Date(0) })
+    .execute();
 }
 
 describe('notifier mounts after the first', () => {
