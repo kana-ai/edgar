@@ -50,7 +50,9 @@ export { commentSlot } from './flows/steps';
 export { cardAgents, cardAnswers, cardToPr, cardWorkflow, triageCap } from './flows/workflow';
 export { windowAgents, windowInvestigate } from './flows/window';
 export {
+  evidenceLines,
   EvidenceRef,
+  readWindow,
   WindowReport,
   type OpenIncident,
   type WindowFinding,
