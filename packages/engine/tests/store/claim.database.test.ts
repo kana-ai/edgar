@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { memberId, ok, projectId, workerId } from '@edgar/core';
+import { memberId, microUsd, ok, projectId, workerId } from '@edgar/core';
 import { transaction } from '@edgar/database';
 import { race } from '@edgar/database/harness';
 import { sql } from 'kysely';
+import { spendState } from '../../src/budget/caps';
 import { claimRuns, claimStatement, type ClaimRequest } from '../../src/store/claim';
 import { pauseWork, resumeWork } from '../../src/store/pause';
 import {
@@ -10,6 +11,7 @@ import {
   runningRun,
   seedProject,
   seedRun,
+  seedSpend,
   seedStep,
   seedWorker,
   testWorkflow,
@@ -167,6 +169,46 @@ describe('claimRuns', () => {
     expect(second.ok && second.value).toEqual([]);
     expect(after.ok && after.value.map((run) => run.fence.runId)).toEqual([fresh]);
   });
+
+  test.each([
+    ['daily', 'day'],
+    ['monthly', 'month'],
+  ] as const)(
+    'under a %s cap claims new runs, at it claims only runs under way, and spend of the last window or a raised cap lets new runs start',
+    async (window, unit) => {
+      const base = await spendState(database(), { daily: undefined, monthly: undefined });
+      const spent = base.ok ? base.value[window].spent : 0;
+      await seedSpend(
+        database(),
+        1_000_000,
+        sql<Date>`date_trunc(${unit}, now(), 'UTC') - interval '1 second'`,
+      );
+      await quiet();
+      const [first, second] = await Promise.all([seedProject(database()), seedProject(database())]);
+      const worker = await seedWorker(database());
+      const claim = (cap: number) =>
+        transaction(database(), async (open) =>
+          ok(
+            await claimRuns(open, {
+              ...request(worker, 4),
+              spend: { daily: undefined, monthly: undefined, [window]: microUsd.parse(cap) },
+            }),
+          ),
+        );
+      const under = await seedRun(database(), first);
+      const started = await claim(spent + 1_000_000);
+      await seedSpend(database(), 1_000_000, sql<Date>`now()`);
+      await quiet();
+      const resumed = await seedRun(database(), first);
+      await database().updateTable('runs').set({ epoch: 2 }).where('id', '=', resumed).execute();
+      const waiting = await seedRun(database(), second);
+      const held = await claim(spent + 1_000_000);
+      const raised = await claim(spent + 2_000_000);
+      const ids = (claimed: typeof started) =>
+        claimed.ok ? claimed.value.map((run) => run.fence.runId) : [];
+      expect([ids(started), ids(held), ids(raised)]).toEqual([[under], [resumed], [waiting]]);
+    },
+  );
 
   test('journals run_claimed and leases each claimed run with the hash of its token', async () => {
     await quiet();

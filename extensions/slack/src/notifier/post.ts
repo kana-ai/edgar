@@ -37,11 +37,11 @@ const Posted = z.object({
 });
 
 /**
- * Writes a notice's text, looking up the person it mentions, and at most the first twenty people of an ask; asking again of nobody Slack knows is a typed nothing to post.
+ * Writes a notice's text, looking up the person it mentions, and at most the first twenty people of an ask; asking again of nobody Slack knows is a typed nothing to post, and a lookup that failed for now fails the post.
  * @param notice The notice.
  * @param people The mount's accounts.
  * @param signal Cancels the lookup.
- * @returns The text, or `error_slack_nobody_to_ask`.
+ * @returns The text, `error_slack_nobody_to_ask`, or the failed lookup.
  */
 async function textOf(
   notice: SlackNotice,
@@ -50,14 +50,16 @@ async function textOf(
 ): Promise<Result<string, ProviderError>> {
   switch (notice.kind) {
     case 'pulls_ready':
-    case 'review_done':
-      return ok(announcement(notice, await people.mention(notice.behalf?.email, signal)));
+    case 'review_done': {
+      const mention = await people.mention(notice.behalf?.email, signal);
+      return mention.ok ? ok(announcement(notice, mention.value)) : mention;
+    }
     case 'question':
       return ok(questionText(notice.card, notice.question, notice.context));
     case 'declined':
       return ok(declinedText(notice.card, notice.reason));
     case 'ended':
-      return ok(endedText(notice.card, notice.text));
+      return ok(endedText(notice.card, notice.text, notice.context?.run, notice.link));
     case 'ask': {
       const asked = notice.people.slice(0, askPeopleLimit);
       const ids = await mentions(
@@ -65,7 +67,8 @@ async function textOf(
         asked.map((person) => person.email),
         signal,
       );
-      const named = asked.map((person, index) => [person, ids[index]] as const);
+      if (!ids.ok) return ids;
+      const named = asked.map((person, index) => [person, ids.value[index]] as const);
       return ok(askText(notice.card, notice.question, named, notice.context));
     }
     case 'question_update': {
@@ -74,7 +77,9 @@ async function textOf(
         update.kind === 'asked_again' || update.kind === 'answered' || update.kind === 'taken'
           ? update.by?.email
           : undefined;
-      const text = updateText(update, await people.mention(email, signal), notice.context?.run);
+      const mention = await people.mention(email, signal);
+      if (!mention.ok) return mention;
+      const text = updateText(update, mention.value, notice.context?.run);
       if (text !== undefined) return ok(text);
       const found = problem(errors, 'error_slack_nobody_to_ask');
       return err(notSent(found, { operation, target: notice.thread, read: false }));

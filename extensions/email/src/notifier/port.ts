@@ -1,4 +1,5 @@
 import {
+  err,
   ok,
   type ExtensionState,
   type Fetcher,
@@ -13,7 +14,7 @@ import {
 } from '@edgar/core';
 import { sendgrid } from '../client/api';
 import { mailOf } from '../format/message';
-import { budgetQuietNow, rememberBudget, rememberSent, wasSent } from './sent';
+import { budgetQuietNow, rememberBudget, rememberSent, unrecorded, wasSent } from './sent';
 
 /**
  * Tells whether a mount's on list asks for a notice: its kind, or for a health notice `health` or its own state.
@@ -42,7 +43,7 @@ export interface EmailContext {
 }
 
 /**
- * Sends one mail of a notice to every address, and remembers its operation id once SendGrid accepted it or may have, after a server fault or no answer, so a retry finds it and never sends the mail twice.
+ * Sends one mail of a notice to every address, and remembers its operation id once SendGrid accepted it or may have, after a server fault or no answer, so a retry finds it and never sends the mail twice. A mail that may have gone and cannot be remembered fails for good, since a retry would send it again; an accepted mail needs no record, since nothing retries it.
  * @param context The addresses, the key, the sender, the fetcher, the state and the logger.
  * @param delivery The notice and its operation id.
  * @param signal Cancels the send.
@@ -69,7 +70,9 @@ async function send(
   const sent = await sendgrid({ fetch: context.fetch, key, body, target }, signal);
   if (!sent.ok && sent.error.progress !== 'sent_without_answer') return sent;
   const kept = await rememberSent(context.state, delivery.operationId);
-  if (!kept.ok) context.log.warn('email send not remembered', { code: kept.error.code });
+  if (kept.ok) return sent;
+  if (!sent.ok) return err(unrecorded(sent.error, kept.error));
+  context.log.warn('email send not remembered', { code: kept.error.code });
   return sent;
 }
 

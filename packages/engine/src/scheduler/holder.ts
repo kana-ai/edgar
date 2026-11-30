@@ -9,6 +9,7 @@ import {
 } from '@edgar/database';
 import { sql } from 'kysely';
 import { tellEnded } from '../delivery/endings';
+import type { RunPage } from '../delivery/notify';
 import { cancelReason, isCancelled, shutdownReason } from '../machine/decide';
 import type { AgentPort } from '../steps/agent';
 import type { Step, Workflow } from '../steps/define';
@@ -41,6 +42,7 @@ export interface HolderContext {
   readonly random: () => number;
   readonly log: EngineLog;
   readonly agents?: AgentPort;
+  readonly runPage?: RunPage;
 }
 
 /** The step a run should run next, with its row when one exists, the iteration it runs in and the input it gets. */
@@ -242,7 +244,8 @@ async function release(
       event: { type: type[to], data: json },
       ...(to === 'pending' ? { unlessCancelled: true } : {}),
     });
-    if (left.ok && to === 'failed') await tellEnded(open, execution.fence.runId, 'failed');
+    if (left.ok && to === 'failed')
+      await tellEnded(open, execution.fence.runId, 'failed', execution.runPage);
     return left;
   });
 }
@@ -385,21 +388,17 @@ function linkShutdown(shutdown: AbortSignal, cancel: AbortController, stopped: A
 }
 
 /**
- * Holds one claimed run: starts it, renews its lease, and walks its steps until it leaves running; a shutdown aborts the running step with the shutdown reason, which records nothing, and the run goes back to the queue.
- * @param context The shared holder context.
- * @param fence The fence the claim returned.
- * @returns Once the holder let go of the run.
+ * Moves a claimed run to running and reads its deadline and whether a cancel was asked.
+ * @param context The holder's context.
+ * @param fence The holder's fence.
+ * @returns The run's deadline and cancel time, or the refusal when the run moved.
  */
-export async function holdRun(context: HolderContext, fence: Fence): Promise<void> {
-  const clock: LeaseClock = { until: Date.now() + leaseSeconds * 1000 };
-  const base = {
-    runId: fence.runId,
-    actor: { kind: 'holder', fence } as const,
-    release: context.release,
-  };
-  const started = await transaction(context.database, async (open) => {
+async function startHeld(context: HolderContext, fence: Fence) {
+  return transaction(context.database, async (open) => {
     const moved = await commit(open, {
-      ...base,
+      runId: fence.runId,
+      actor: { kind: 'holder', fence },
+      release: context.release,
       run: {
         from: 'claimed',
         to: 'running',
@@ -416,6 +415,17 @@ export async function holdRun(context: HolderContext, fence: Fence): Promise<voi
         .executeTakeFirstOrThrow(),
     );
   });
+}
+
+/**
+ * Holds one claimed run: starts it, renews its lease, and walks its steps until it leaves running; a shutdown aborts the running step with the shutdown reason, which records nothing, and the run goes back to the queue.
+ * @param context The shared holder context.
+ * @param fence The fence the claim returned.
+ * @returns Once the holder let go of the run.
+ */
+export async function holdRun(context: HolderContext, fence: Fence): Promise<void> {
+  const clock: LeaseClock = { until: Date.now() + leaseSeconds * 1000 };
+  const started = await startHeld(context, fence);
   if (!started.ok) {
     context.log('warn', 'run not started', { run: fence.runId, code: started.error.code });
     return;
@@ -435,6 +445,7 @@ export async function holdRun(context: HolderContext, fence: Fence): Promise<voi
     random: context.random,
     leaseUntil: () => clock.until,
     ...(context.agents === undefined ? {} : { agents: context.agents }),
+    ...(context.runPage === undefined ? {} : { runPage: context.runPage }),
   };
   const reason = await walk(context, execution).finally(() => {
     stopped.abort();

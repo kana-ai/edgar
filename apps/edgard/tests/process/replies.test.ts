@@ -1,6 +1,7 @@
 import { AccessSection } from '@edgar/configuration';
 import {
   err,
+  fromPromise,
   memberId,
   ok,
   problem,
@@ -189,25 +190,8 @@ describe('replyHandler', () => {
     ]);
   });
 
-  test('refuses approvals and replies under its own posts, and never rejects when the route throws', async () => {
+  test('refuses approvals and replies under its own posts', async () => {
     const { handler, calls } = harness();
-    const thrower = replyHandler(
-      {
-        access,
-        memberOf: async () => {
-          throw new Error('a bug');
-        },
-        answer: async () => ok({ runId: run, version: 1 }),
-        ask: async () => err(problem(errors, 'error_chat_member_only')),
-        asks: {
-          mayAsk: () => true,
-          reply: async () => undefined,
-          logger: createLogger(() => undefined),
-        },
-        logger: createLogger(() => undefined),
-      },
-      new AbortController().signal,
-    );
     const who = actor('ana@example.com');
     const outcomes = [
       await handler({
@@ -226,10 +210,45 @@ describe('replyHandler', () => {
         id: 't',
         opens: false,
       }),
-      await thrower(answer(who)),
     ];
-    expect(outcomes).toEqual(['refused', 'refused', 'refused']);
+    expect(outcomes).toEqual(['refused', 'refused']);
     expect(calls).toEqual([]);
+  });
+
+  test('rejects with what an answer or an ask threw, since a throw is a bug', async () => {
+    const bug = new Error('a bug');
+    const thrower = replyHandler(
+      {
+        access,
+        memberOf: async () => {
+          throw bug;
+        },
+        answer: async () => ok({ runId: run, version: 1 }),
+        ask: async () => err(problem(errors, 'error_chat_member_only')),
+        asks: {
+          mayAsk: () => true,
+          reply: async () => undefined,
+          logger: createLogger(() => undefined),
+        },
+        logger: createLogger(() => undefined),
+      },
+      new AbortController().signal,
+    );
+    const who = actor('ana@example.com');
+    const ask: ChannelEvent = {
+      kind: 'message',
+      text: untrusted('<@U0EDGAR> fix the build'),
+      actor: who,
+      thread: 't',
+      id: 't',
+      opens: true,
+    };
+    const isBug = (thrown: unknown): boolean => thrown === bug;
+    expect(await fromPromise(() => thrower(answer(who)), isBug)).toEqual({
+      ok: false,
+      error: true,
+    });
+    expect(await fromPromise(() => thrower(ask), isBug)).toEqual({ ok: false, error: true });
   });
 });
 
@@ -269,6 +288,7 @@ describe('mayAsk', () => {
 function care(controller: AbortController, pauses: number) {
   const lines: string[] = [];
   const unwell: (string | undefined)[] = [];
+  const well: string[] = [];
   const waited: number[] = [];
   const state: ReplyState = { stopped: false, code: undefined };
   const cared: ReplyCare = {
@@ -279,12 +299,15 @@ function care(controller: AbortController, pauses: number) {
     unwell: async (code) => {
       unwell.push(code);
     },
+    well: async () => {
+      well.push('heard again');
+    },
     pause: async (milliseconds) => {
       waited.push(milliseconds);
       if (waited.length >= pauses) controller.abort();
     },
   };
-  return { cared, lines, unwell, waited, state };
+  return { cared, lines, unwell, well, waited, state };
 }
 
 describe('hearReplies', () => {
@@ -354,6 +377,33 @@ describe('hearReplies', () => {
     expect(unwell).toEqual([undefined]);
     expect(lines.filter((line) => line.includes('slack replies stopped'))).toHaveLength(2);
     expect(lines.join('\n')).not.toContain('xapp-secret');
+  });
+
+  test('stays stopped until a listen connects again, then says once that it hears Slack again', async () => {
+    const controller = new AbortController();
+    const { cared, unwell, well, state } = care(controller, 5);
+    const seen: boolean[] = [];
+    let listens = 0;
+    const channel: Channel = {
+      listen: async (_handler, _signal, connected) => {
+        listens += 1;
+        if (listens === 1) return err(stopped);
+        seen.push(state.stopped);
+        connected?.();
+        seen.push(state.stopped);
+        connected?.();
+        controller.abort();
+        return ok(undefined);
+      },
+      reply: async () => ok(undefined),
+    };
+    await hearReplies(channel, async () => 'refused', controller.signal, cared);
+    expect([seen, unwell, well]).toEqual([
+      [true, false],
+      ['error_question_closed'],
+      ['heard again'],
+    ]);
+    expect(state).toEqual({ stopped: false, code: undefined });
   });
 
   test('waits at most ten minutes between listens', async () => {

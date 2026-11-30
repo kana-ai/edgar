@@ -39,21 +39,35 @@ describe('signedInOf', () => {
 });
 
 describe('accountOf', () => {
-  test('shows the account edgard reads, with its role for the account menu', async () => {
+  test('shows the account edgard reads, with its role for the account menu and its running counts', async () => {
     const { client } = fakeClient({
       ok: true,
-      value: { email: 'lena@example.com', role: 'operator', waitingOnYou: 2 },
+      value: {
+        email: 'lena@example.com',
+        role: 'operator',
+        waitingOnYou: 2,
+        running: 1,
+        projects: [{ name: 'web-app', running: 1 }],
+      },
     });
     expect(await accountOf(client, new Headers())).toEqual({
       name: 'lena@example.com',
       detail: 'Operator',
+      running: 1,
+      projects: [{ name: 'web-app', running: 1 }],
     });
   });
 
   test('offers Sign out through IAP only when IAP signed the person in', async () => {
     const { client } = fakeClient({
       ok: true,
-      value: { email: 'lena@example.com', role: 'operator', waitingOnYou: 2 },
+      value: {
+        email: 'lena@example.com',
+        role: 'operator',
+        waitingOnYou: 2,
+        running: 0,
+        projects: [],
+      },
     });
     const incoming = new Headers({
       'x-goog-authenticated-user-email': 'accounts.google.com:lena@example.com',

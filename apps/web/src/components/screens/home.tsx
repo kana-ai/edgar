@@ -4,7 +4,7 @@ import { HomeScreen, type HomeData, type HomeFilter, type Remote } from '@edgar/
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { decideApproval } from '#web/library/actions/runs/decide';
-import { firstPage, homeHref, runsHref } from '#web/library/rules/address';
+import { homeHref, seeAllHref } from '#web/library/rules/address';
 import type { HomeLoad } from '#web/library/services/home';
 import { useScreenNav } from '#web/components/shell/navigation';
 import { useShell } from '#web/components/shell/provider';
@@ -104,10 +104,7 @@ export function HomeView(props: HomeViewProps) {
         router.push('/runs');
       }}
       onSeeAll={(group) => {
-        const finished = group === 'finished';
-        const tab = finished ? 'all' : group;
-        const stage = finished ? group : undefined;
-        router.push(runsHref({ tab, stage, ticket: '', ...firstPage, project }));
+        router.push(seeAllHref(group, project, filter));
       }}
     />
   );

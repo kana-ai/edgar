@@ -229,6 +229,21 @@ describe('trackerTarget file', () => {
     ]);
   });
 
+  test('files a card under the key its row names, so its id is known before it is filed', async () => {
+    const asked: CardRequest[] = [];
+    const filer: Tracker = {
+      ...tracker,
+      file: async (request) => {
+        asked.push(request);
+        return filed;
+      },
+    };
+    const filing = trackerTarget(new Map([['cards', filer]]));
+    const write = owed({ slot: 'file', desired: JSON.stringify({ ...card, key: 'finding-1' }) });
+    expect(await filing.write({ ...write, version: 2 }, signal)).toEqual(ok(undefined));
+    expect(asked).toEqual([{ ...card, key: 'finding-1' }]);
+  });
+
   test('refuses a file row on a tracker that files no cards, or with a value that is no card', async () => {
     const refused = { ok: false, error: { code: 'error_owed_unwritable', retry: 'permanent' } };
     const write = owed({ slot: 'file', desired: JSON.stringify(card) });

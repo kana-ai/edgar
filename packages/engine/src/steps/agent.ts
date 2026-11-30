@@ -117,10 +117,11 @@ interface Unanswered {
   readonly idempotent: boolean;
 }
 
-/** The open session of a step a crash or a budget stop interrupted. */
+/** The open session of a step a crash or a budget stop interrupted, and whether the runtime may have kept its conversation: the model said something or asked for a tool, or a turn ended other than cancelled. */
 interface Resumed {
   readonly id: SessionId;
   readonly unanswered: readonly Unanswered[];
+  readonly kept: boolean;
 }
 
 /** How a turn ended, with the text of the model's last reply. */
@@ -132,6 +133,7 @@ interface Ended {
 
 const requested = z.object({ callId: z.string(), tool: z.string(), idempotent: z.boolean() });
 const answered = z.object({ callId: z.string() });
+const cancelledTurn = z.object({ outcome: z.literal('cancelled') });
 
 /**
  * Narrows the state of a step the executor hands to an agent run.
@@ -286,7 +288,7 @@ function unansweredCalls(
 }
 
 /**
- * Reads the open session of a step and the calls its transcript left unanswered.
+ * Reads the open session of a step, the calls its transcript left unanswered, and whether the runtime may have kept its conversation; a session whose every turn a stop cancelled before the model said anything may have none.
  * @param database The typed database.
  * @param stepId The step.
  * @returns The session to resume, undefined for a first run, or the database failure.
@@ -308,11 +310,25 @@ async function resumedSession(
       .selectFrom('session_events')
       .select(['type', 'data'])
       .where('session_id', '=', session.id)
-      .where('type', 'in', ['tool.requested', 'tool.result'])
+      .where('type', 'in', ['tool.requested', 'tool.result', 'model.text', 'turn.ended'])
       .orderBy('n')
       .execute();
-    return { id: sessionIdSchema.parse(session.id), unanswered: unansweredCalls(events) };
+    return {
+      id: sessionIdSchema.parse(session.id),
+      unanswered: unansweredCalls(events),
+      kept: events.some(
+        (event) => event.type !== 'turn.ended' || !cancelledTurn.safeParse(event.data).success,
+      ),
+    };
   });
+}
+
+/** A session the step opens or reopens: its id, the opened runtime, whether it resumes, and its hard cap. */
+interface StartedSession {
+  readonly id: SessionId;
+  readonly opened: OpenedSession;
+  readonly resumed: boolean;
+  readonly cap: MicroUsd;
 }
 
 /**
@@ -320,19 +336,16 @@ async function resumedSession(
  * @param open The transaction.
  * @param execution The execution.
  * @param row The step row.
- * @param session The session id, the opened runtime, whether it resumes, and its hard cap.
+ * @param session The session.
+ * @param replaces The silent session a new one replaces, which is closed.
  * @returns The step row, running at its current attempt, or the refusal that rolls back.
  */
 async function startSession(
   open: DatabaseTransaction,
   execution: Execution,
   row: StepRow,
-  session: {
-    readonly id: SessionId;
-    readonly opened: OpenedSession;
-    readonly resumed: boolean;
-    readonly cap: MicroUsd;
-  },
+  session: StartedSession,
+  replaces: SessionId | undefined,
 ): Promise<Result<StepRow, Problem>> {
   const started = await commit(open, {
     ...commitBase(execution),
@@ -351,6 +364,33 @@ async function startSession(
     unlessCancelled: true,
   });
   if (!started.ok) return started;
+  await writeSession(open, execution, row, session, replaces);
+  const attempt = row.status === 'pending' ? row.attempt + 1 : row.attempt;
+  return ok({ ...row, status: 'running', attempt });
+}
+
+/**
+ * Writes the step's session row: closes the silent session a new one replaces, then raises a resumed session's cap or inserts the new session.
+ * @param open The transaction.
+ * @param execution The execution.
+ * @param row The step row.
+ * @param session The session.
+ * @param replaces The silent session a new one replaces.
+ * @returns Once written.
+ */
+async function writeSession(
+  open: DatabaseTransaction,
+  execution: Execution,
+  row: StepRow,
+  session: StartedSession,
+  replaces: SessionId | undefined,
+): Promise<void> {
+  if (replaces !== undefined)
+    await open
+      .updateTable('sessions')
+      .set({ status: 'closed', outcome: 'cancelled', closed_at: sql<Date>`now()` })
+      .where('id', '=', replaces)
+      .execute();
   const opened = session.opened;
   await (session.resumed
     ? open
@@ -371,8 +411,6 @@ async function startSession(
           cap_micro_usd: session.cap,
         })
         .execute());
-  const attempt = row.status === 'pending' ? row.attempt + 1 : row.attempt;
-  return ok({ ...row, status: 'running', attempt });
 }
 
 /**
@@ -622,7 +660,7 @@ function sessionRequest(
 /**
  * Opens the step's session under its hard cap, starts or reopens its row, answers the calls a crash cut off, plays one turn and settles the step; a turn a shutdown or a lost lease stopped records nothing, so its session stays open and the next holder resumes it.
  * @param execution The execution.
- * @param step The definition, the step row, the port, the task's prompt, the remaining money and the session to resume.
+ * @param step The definition, the step row, the port, the task's prompt, the remaining money, the session to resume, and the silent session a new one replaces.
  * @returns Where the step and run ended up, or a refusal or database failure.
  */
 async function runSession(
@@ -634,6 +672,7 @@ async function runSession(
     readonly prompt: string;
     readonly remaining: MicroUsd;
     readonly resumed: Resumed | undefined;
+    readonly replaces: SessionId | undefined;
   },
 ): Promise<Result<StepOutcome, Problem>> {
   const { definition, row, resumed, remaining } = step;
@@ -647,7 +686,7 @@ async function runSession(
   await using handle = opened.value.handle;
   const session = { id, opened: opened.value, resumed: resumed !== undefined, cap: remaining };
   const started = await transaction(database, (open) =>
-    startSession(open, execution, row, session),
+    startSession(open, execution, row, session, step.replaces),
   );
   if (!started.ok) return started;
   const target = {
@@ -675,7 +714,7 @@ async function runSession(
 }
 
 /**
- * Runs an agent step through the runtime port: the budget is checked first and the remaining money is the session's hard cap; usage is recorded under the fence as the proxy meters it; a crash leaves the step running and the next run resumes the session; the step's output is `{ text }`, the model's last reply.
+ * Runs an agent step through the runtime port: the budget is checked first and the remaining money is the session's hard cap; usage is recorded under the fence as the proxy meters it; a crash leaves the step running and the next run resumes the session, unless a stop cancelled its every turn before the model said anything, when a new session takes the task, since the runtime may have kept no conversation to resume; the step's output is `{ text }`, the model's last reply.
  * @param execution The execution; it must carry the runtime port.
  * @param definition The step definition.
  * @param row The step row, pending or running.
@@ -701,6 +740,7 @@ export async function runAgent(
   if ('outcome' in gate.value) return ok(gate.value.outcome);
   const resumed = await resumedSession(execution.database, row.id);
   if (!resumed.ok) return resumed;
+  const silent = resumed.value?.kept === false ? resumed.value.id : undefined;
   const prompt = definition.task(input.data).prompt;
   return runSession(execution, {
     definition,
@@ -708,6 +748,7 @@ export async function runAgent(
     port,
     prompt,
     remaining: gate.value.remaining,
-    resumed: resumed.value,
+    resumed: silent === undefined ? resumed.value : undefined,
+    replaces: silent,
   });
 }

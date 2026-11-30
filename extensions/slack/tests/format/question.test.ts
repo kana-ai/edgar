@@ -152,16 +152,17 @@ describe('updateText (Q3-Q6)', () => {
 
   test('says who answered (Q4), who took it (Q5), and that the card moved on, by name never address', () => {
     expect(updateText({ kind: 'answered', by: ada }, undefined)).toBe(
-      'Answered by Ada Lovelace. Picking it back up.',
-    );
-    expect(updateText({ kind: 'taken', by: ada }, undefined)).toBe(
-      'This has been taken by Ada Lovelace.',
+      'It was taken by Ada Lovelace.',
     );
     expect(
+      updateText({ kind: 'answered', by: ada, answer: 'Use the <b> & keep it' }, undefined),
+    ).toBe('It was taken by Ada Lovelace: Use the &lt;b&gt; &amp; keep it');
+    expect(updateText({ kind: 'taken', by: ada }, undefined)).toBe('It was taken by Ada Lovelace.');
+    expect(
       updateText({ kind: 'taken', by: { name: 'grace@example.com', email: undefined } }, undefined),
-    ).toBe('This has been taken by grace.');
+    ).toBe('It was taken by grace.');
     expect(updateText({ kind: 'answered', by: { name: ' ', email: undefined } }, undefined)).toBe(
-      'Answered by somebody. Picking it back up.',
+      'It was taken by somebody.',
     );
     expect(updateText({ kind: 'moved_on' }, undefined)).toBe(
       'The card was moved on. Picking it back up.',
@@ -169,18 +170,18 @@ describe('updateText (Q3-Q6)', () => {
   });
 
   test('tags who answered (Q4) and who took it (Q5) when Slack knows them', () => {
-    expect(updateText({ kind: 'answered', by: ada }, 'U0123ABCD')).toBe(
-      'Answered by <@U0123ABCD>. Picking it back up.',
+    expect(updateText({ kind: 'answered', by: ada, answer: 'Option A' }, 'U0123ABCD')).toBe(
+      'It was taken by <@U0123ABCD>: Option A',
     );
     expect(updateText({ kind: 'taken', by: ada }, 'U0123ABCD')).toBe(
-      'This has been taken by <@U0123ABCD>.',
+      'It was taken by <@U0123ABCD>.',
     );
   });
 
   test('escapes a name', () => {
     expect(
       updateText({ kind: 'taken', by: { name: 'A <b> & c', email: undefined } }, undefined),
-    ).toBe('This has been taken by A &lt;b&gt; &amp; c.');
+    ).toBe('It was taken by A &lt;b&gt; &amp; c.');
   });
 
   test.each([
@@ -197,6 +198,22 @@ describe('updateText (Q3-Q6)', () => {
     ['timed_out', 'I stopped: the run ran out of time.'],
   ] as const)('says in the thread that a run that %s stopped', (outcome, text) => {
     expect(updateText({ kind: 'ended', outcome }, undefined)).toBe(text);
+  });
+
+  test('says where a run stopped and why, and links its page by the card and step, never by its id', () => {
+    const run = 'https://edgar.example.com/runs/00000000-0000-4000-8000-000000000412';
+    const update = {
+      kind: 'ended',
+      outcome: 'failed',
+      said: 'I stopped at the Triage step. The program claude could not be checked.',
+      link: 'Open run ENG-412 · Triage',
+    } as const;
+    expect(updateText(update, undefined, run)).toBe(
+      `I stopped at the Triage step. The program claude could not be checked.\n<${run}|Open run ENG-412 · Triage>`,
+    );
+    expect(updateText(update, undefined)).toBe(
+      'I stopped at the Triage step. The program claude could not be checked.',
+    );
   });
 });
 

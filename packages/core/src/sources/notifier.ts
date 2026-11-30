@@ -35,18 +35,25 @@ export interface MergeRisk {
   readonly notices: readonly string[];
 }
 
-/** What became of a question, said in its thread. */
+/** What became of a question, said in its thread; an ending may carry the sentence its card comment says and the name of its run page link. */
 export type QuestionUpdate =
   | {
       readonly kind: 'asked_again';
       readonly question: string;
       readonly by: NoticePerson | undefined;
     }
-  | { readonly kind: 'answered'; readonly by: NoticePerson }
+  | {
+      readonly kind: 'answered';
+      readonly by: NoticePerson;
+      /** The person's words, on one line and cut short, when the answer had any. */
+      readonly answer?: string | undefined;
+    }
   | { readonly kind: 'taken'; readonly by: NoticePerson }
   | {
       readonly kind: 'ended';
       readonly outcome: 'closed' | 'cancelled' | 'duplicate' | 'deleted' | 'failed' | 'timed_out';
+      readonly said?: string | undefined;
+      readonly link?: string | undefined;
     }
   | { readonly kind: 'moved_on' };
 
@@ -94,7 +101,12 @@ export type Notice = { readonly context?: NoticeContext } & (
     }
   | { readonly kind: 'question'; readonly card: NoticeCard; readonly question: string }
   | { readonly kind: 'declined'; readonly card: NoticeCard; readonly reason: string }
-  | { readonly kind: 'ended'; readonly card: NoticeCard; readonly text: string }
+  | {
+      readonly kind: 'ended';
+      readonly card: NoticeCard;
+      readonly text: string;
+      readonly link?: string | undefined;
+    }
   | {
       readonly kind: 'ask';
       readonly card: NoticeCard;

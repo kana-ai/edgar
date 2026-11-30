@@ -7,6 +7,13 @@ export {
   type Budget,
   type RetryPolicy,
 } from './budget/budget';
+export {
+  spendCapsOf,
+  spendState,
+  type SpendCaps,
+  type SpendState,
+  type WindowSpend,
+} from './budget/caps';
 export { recordUsage, type UsageLine } from './budget/usage';
 export { errors } from './error';
 export {
@@ -161,6 +168,7 @@ export { defaultMentions, mentioned } from './feeds/comments';
 export { trackerMounts, trackerTarget } from './feeds/lanes';
 export { failureLog } from './feeds/failures';
 export { pollFeed, type PollOptions, type PollTally } from './feeds/poll';
+export { trackerCard } from './feeds/mirror';
 export {
   startWindows,
   windowOf,
