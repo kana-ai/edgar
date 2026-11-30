@@ -7,6 +7,9 @@ export const feedStatuses = ['active', 'paused'] as const;
 /** Whether a feed item's author is on the team, decided once at intake. */
 export const feedTrusts = ['team', 'outside'] as const;
 
+/** The states a stored version of a feed item can be in. */
+export const feedItemStates = ['open', 'closed', 'merged'] as const;
+
 /** The `feeds` table: one row per feeder of a project, archived when it leaves the configuration. */
 export interface FeedsTable {
   readonly id: Generated<string>;
@@ -31,7 +34,7 @@ export interface CursorsTable {
   readonly last_failure: Json | null;
 }
 
-/** The `feed_items` table: each version of an upstream item stored once, with its untrusted text. */
+/** The `feed_items` table: each version of an upstream item stored once, with its untrusted text, its state and whether it was assigned to Edgar; versions stored before migration 0030 keep no state or assignment. */
 export interface FeedItemsTable {
   readonly id: Generated<string>;
   readonly feed_id: string;
@@ -43,6 +46,8 @@ export interface FeedItemsTable {
   readonly body: string;
   readonly run_id: string | null;
   readonly received_at: Generated<Date>;
+  readonly state: (typeof feedItemStates)[number] | null;
+  readonly assigned_to_edgar: boolean | null;
 }
 
 /** The `decisions` table: a person's delivered word that closed a finding upstream, per mount and stable key. */
@@ -56,7 +61,7 @@ export interface DecisionsTable {
   readonly updated_at: Generated<Date>;
 }
 
-/** The tables of migration 0008, with decisions from 0025. */
+/** The tables of migration 0008, with decisions from 0025 and the item states of 0030. */
 export interface FeedTables {
   readonly feeds: FeedsTable;
   readonly cursors: CursorsTable;

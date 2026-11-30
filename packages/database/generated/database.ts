@@ -119,12 +119,14 @@ export interface Decisions {
 }
 
 export interface FeedItems {
+  assigned_to_edgar: boolean | null;
   author_id: string;
   body: string;
   feed_id: string;
   id: Generated<string>;
   received_at: Generated<Timestamp>;
   run_id: string | null;
+  state: string | null;
   title: string;
   trust: string;
   upstream_id: string;
