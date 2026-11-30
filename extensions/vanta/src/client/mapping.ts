@@ -1,10 +1,12 @@
 import {
+  badAnswerError,
+  notSentError,
   problem,
+  providerError,
+  unansweredError,
   type MappingRow,
   type Problem,
-  type Progress,
   type ProviderError,
-  type Retry,
 } from '@edgar/core';
 import { errors } from '../error';
 
@@ -74,26 +76,6 @@ const statusRows: ReadonlyMap<string, MappingRow<MappedCode>> = new Map(
 );
 
 /**
- * Builds a provider error from a problem and the facts of the call.
- * @param found The problem a person reads.
- * @param call The call that failed.
- * @param facts The retry state, how far the request got, the vendor code and the original.
- * @returns The provider error.
- */
-function provider(
-  found: Problem,
-  call: Call,
-  facts: {
-    readonly retry: Retry;
-    readonly progress: Progress;
-    readonly vendorCode: string | undefined;
-    readonly cause: unknown;
-  },
-): ProviderError {
-  return { ...found, ...facts, provider: 'vanta', operation: call.operation, target: call.target };
-}
-
-/**
  * Reads when a refused call may be sent again from its Retry-After header, seconds or an HTTP date, or else from a spent rate limit's reset time in epoch seconds, as GitHub sends it; at most an hour away.
  * @param headers The answer's headers.
  * @param now The time the answer came, in milliseconds.
@@ -146,13 +128,23 @@ export function vantaFailure(call: Call, failed: Failed): ProviderError {
       status,
       code: vendorCode ?? 'none',
     });
-    return provider(found, call, { retry: 'permanent', progress: 'bad_answer', vendorCode, cause });
+    return providerError('vanta', found, call, {
+      retry: 'permanent',
+      progress: 'bad_answer',
+      vendorCode,
+      cause,
+    });
   }
   const found = problem(errors, row.code, {
     operation: call.operation,
     reset: resetText(failed.reset),
   });
-  return provider(found, call, { retry: row.retry, progress: row.progress, vendorCode, cause });
+  return providerError('vanta', found, call, {
+    retry: row.retry,
+    progress: row.progress,
+    vendorCode,
+    cause,
+  });
 }
 
 /**
@@ -166,7 +158,7 @@ function held(call: Call, reset: number): ProviderError {
     operation: call.operation,
     reset: resetText(reset),
   });
-  return provider(found, call, {
+  return providerError('vanta', found, call, {
     retry: 'temporary',
     progress: 'not_sent',
     vendorCode: undefined,
@@ -181,21 +173,11 @@ function held(call: Call, reset: number): ProviderError {
  * @returns The refusal when the host refused the fetch, otherwise unavailable and temporary.
  */
 function unanswered(call: Call, cause: unknown): ProviderError {
-  if (cause instanceof Error && '_tag' in cause && cause._tag === 'fetch_refused') {
-    const refused = problem(errors, 'error_vanta_fetch_refused', { operation: call.operation });
-    return provider(refused, call, {
-      retry: 'permanent',
-      progress: 'not_sent',
-      vendorCode: undefined,
-      cause,
-    });
-  }
-  const found = problem(errors, 'error_vanta_unavailable', { operation: call.operation });
-  return provider(found, call, {
+  const operation = call.operation;
+  return unansweredError('vanta', call, cause, {
+    refused: problem(errors, 'error_vanta_fetch_refused', { operation }),
+    unavailable: problem(errors, 'error_vanta_unavailable', { operation }),
     retry: 'temporary',
-    progress: 'sent_without_answer',
-    vendorCode: undefined,
-    cause,
   });
 }
 
@@ -207,12 +189,7 @@ function unanswered(call: Call, cause: unknown): ProviderError {
  */
 export function badAnswer(call: Call, cause: unknown): ProviderError {
   const found = problem(errors, 'error_vanta_bad_answer', { operation: call.operation });
-  return provider(found, call, {
-    retry: 'permanent',
-    progress: 'bad_answer',
-    vendorCode: undefined,
-    cause,
-  });
+  return badAnswerError('vanta', found, call, cause);
 }
 
 /**
@@ -223,7 +200,7 @@ export function badAnswer(call: Call, cause: unknown): ProviderError {
  */
 export function refusedWrite(call: Call, progress: 'not_sent' | 'refused'): ProviderError {
   const found = problem(errors, 'error_vanta_write_refused', { operation: call.operation });
-  return provider(found, call, {
+  return providerError('vanta', found, call, {
     retry: 'permanent',
     progress,
     vendorCode: undefined,
@@ -238,12 +215,7 @@ export function refusedWrite(call: Call, progress: 'not_sent' | 'refused'): Prov
  * @returns The provider error.
  */
 export function notSent(found: Problem, call: Call): ProviderError {
-  return provider(found, call, {
-    retry: 'permanent',
-    progress: 'not_sent',
-    vendorCode: undefined,
-    cause: undefined,
-  });
+  return notSentError('vanta', found, call);
 }
 
 /** How Vanta's failures are built. */
