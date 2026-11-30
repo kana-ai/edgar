@@ -3,6 +3,7 @@ import {
   feedPosition,
   type FeedPosition,
   type Fetcher,
+  type Priority,
   Secret,
   untrusted,
   upstreamId,
@@ -146,6 +147,7 @@ describe('linearFeeder', () => {
         labels: ['edgar', 'bug'],
         url: 'https://linear.app/example/issue/ENG-101/export-fails-on-an-empty-list',
         state: 'open',
+        priority: 'urgent',
       },
       expect.objectContaining({
         upstreamId: '5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c02',
@@ -155,6 +157,33 @@ describe('linearFeeder', () => {
       }),
     ]);
     expect(result.value.complete).toBe(false);
+  });
+
+  test.each<[number | undefined, Priority | undefined]>([
+    [1, 'urgent'],
+    [2, 'high'],
+    [3, undefined],
+    [4, 'low'],
+    [0, undefined],
+    [undefined, undefined],
+  ])('reads Linear priority %p as the feed priority %p', async (priority, expected) => {
+    const body = z
+      .looseObject({
+        data: z.looseObject({ issues: z.looseObject({ nodes: z.array(z.looseObject({})) }) }),
+      })
+      .parse((await captured('feed')).body);
+    const nodes = body.data.issues.nodes.map(({ priority: _priority, ...node }) =>
+      priority === undefined ? node : { ...node, priority },
+    );
+    const { feeder, sent } = feederWith([
+      answer(200, { ...body, data: { ...body.data, issues: { ...body.data.issues, nodes } } }),
+    ]);
+    const result = await feeder.poll(null, signal);
+    expect(result.ok && result.value.items.map((item) => item.priority)).toEqual([
+      expected,
+      expected,
+    ]);
+    expect(JSON.stringify(sent[0]?.body)).toContain('priority');
   });
 
   test('asks for the configured teams and label, newest changes, one bounded page', async () => {
@@ -571,6 +600,79 @@ describe('linearFeeder', () => {
   test('passes a vendor failure through', async () => {
     const { feeder } = feederWith([await fixture('errors/unauthenticated')]);
     expect(await feeder.poll(null, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_linear_unauthenticated' },
+    });
+  });
+});
+
+/**
+ * Builds Linear's answer to a read of one card: the captured page's first issue, or none.
+ * @param found Whether Linear finds the issue.
+ * @returns The answer.
+ */
+async function cardAnswer(found: boolean) {
+  const body = z
+    .looseObject({
+      data: z.looseObject({
+        viewer: z.looseObject({}),
+        issues: z.looseObject({ nodes: z.array(z.looseObject({})) }),
+      }),
+    })
+    .parse((await captured('feed')).body);
+  const nodes = found ? body.data.issues.nodes.slice(0, 1) : [];
+  return answer(200, { data: { viewer: body.data.viewer, issues: { nodes } } });
+}
+
+describe('linearFeeder item', () => {
+  test('reads one issue by its link, its short key or its id, whatever the mount filters say', async () => {
+    const { feeder, sent } = feederWith([
+      await cardAnswer(true),
+      await cardAnswer(true),
+      await cardAnswer(true),
+    ]);
+    const read = feeder.item;
+    if (read === undefined) throw new Error('the Linear feeder reads no card');
+    const results = [
+      await read('https://linear.app/example/issue/ENG-101/export-fails-on-an-empty-list', signal),
+      await read('eng-101', signal),
+      await read('5B1F7C2E-8D3A-4F6B-9C21-0A7E4D9B1C01', signal),
+    ];
+    const byKey = { team: { key: { eq: 'ENG' } }, number: { eq: 101 } };
+    expect(sent.map((each) => each.body)).toEqual([
+      expect.objectContaining({ variables: { filter: byKey } }),
+      expect.objectContaining({ variables: { filter: byKey } }),
+      expect.objectContaining({
+        variables: { filter: { id: { eq: '5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c01' } } },
+      }),
+    ]);
+    expect(results.map((result) => (result.ok ? result.value?.key : result.error.code))).toEqual([
+      'ENG-101',
+      'ENG-101',
+      'ENG-101',
+    ]);
+    expect(results[0]).toMatchObject({
+      ok: true,
+      value: { upstreamId: '5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c01', state: 'open' },
+    });
+  });
+
+  test('finds no card for words that name no issue, without a call, nor for an issue Linear does not have', async () => {
+    const { feeder, sent } = feederWith([await cardAnswer(false)]);
+    const read = feeder.item;
+    if (read === undefined) throw new Error('the Linear feeder reads no card');
+    const words = await read('the login page', signal);
+    const gone = await read('ENG-999', signal);
+    expect([words, gone]).toEqual([
+      { ok: true, value: undefined },
+      { ok: true, value: undefined },
+    ]);
+    expect(sent).toHaveLength(1);
+  });
+
+  test('passes a vendor failure of a card read through', async () => {
+    const { feeder } = feederWith([await fixture('errors/unauthenticated')]);
+    expect(await feeder.item?.('ENG-101', signal)).toMatchObject({
       ok: false,
       error: { code: 'error_linear_unauthenticated' },
     });

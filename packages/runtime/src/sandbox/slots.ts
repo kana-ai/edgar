@@ -47,7 +47,7 @@ export const cloneConfig: readonly string[] = [
 
 /** Creates, checks and removes slots, fetching each mirror once at a time. */
 export interface Slots {
-  /** Clones the repository for a run, at `base` when given (a full commit id), else at the default branch's head. */
+  /** Clones the repository for a run, at `base` when given (a full commit id), else at the default branch's head; a run's slot that already exists is moved to `base` when its tree holds no changes. */
   readonly create: (
     runId: RunId,
     repository: Repository,
@@ -128,6 +128,61 @@ async function checkout(
 }
 
 /**
+ * Moves a reused slot to the base it is asked for when it sits at another commit, as when the default branch moved after an analysis session made the slot; a slot whose tree holds changes stays where it is, since moving it would lose them.
+ * shortcut: a reused slot with changes keeps its commit; a caller that needs it at the base resets it, as the merge port does.
+ * @param git The git port.
+ * @param slot The reused slot.
+ * @param base The full commit id or branch name asked for.
+ * @param mirror Fetches the run's mirror.
+ * @returns The slot, or why git could not move it.
+ */
+async function atBase(
+  git: GitPort,
+  slot: SlotHandle,
+  base: string,
+  mirror: () => Promise<Result<string, Problem>>,
+): Promise<Result<SlotHandle, Problem>> {
+  const at = ['-C', slot.path];
+  const head = await git.run([...at, 'rev-parse', 'HEAD']);
+  const current = head.ok ? head.value.trim() : '';
+  if (current === base) return ok(slot);
+  const status = await git.run([...at, 'status', '--porcelain']);
+  if (!status.ok) return status;
+  if (status.value.trim() !== '') return ok(slot);
+  const fetched = await mirror();
+  if (!fetched.ok) return fetched;
+  const commit = await commitOf(git, fetched.value, base);
+  if (!commit.ok) return commit;
+  if (current === commit.value) return ok(slot);
+  const pulled = await git.run([...at, 'fetch', '--quiet', 'origin']);
+  const moved = pulled.ok
+    ? await git.run([...at, 'checkout', '--quiet', '--detach', commit.value])
+    : pulled;
+  return moved.ok
+    ? ok(slot)
+    : err(problem(errors, 'error_git_failed', { operation: 'checkout', target: commit.value }));
+}
+
+/**
+ * Hands back a run's slot that already exists, at the base when one is asked for, with a real session home.
+ * @param git The git port.
+ * @param found The checked slot, or why it is lost.
+ * @param base The base asked for, if any.
+ * @param mirror Fetches the run's mirror.
+ * @returns The slot, or why it cannot be used.
+ */
+async function reused(
+  git: GitPort,
+  found: Result<SlotHandle, Problem>,
+  base: string | undefined,
+  mirror: () => Promise<Result<string, Problem>>,
+): Promise<Result<SlotHandle, Problem>> {
+  if (!found.ok) return found;
+  const placed = base === undefined ? found : await atBase(git, found.value, base, mirror);
+  return placed.ok ? withHome(git, placed.value) : placed;
+}
+
+/**
  * Clones a slot from its mirror with the clone config.
  * @param git The git port.
  * @param mirror The mirror path.
@@ -202,10 +257,8 @@ export function slots(folders: SlotFolders, git: GitPort, release?: Release): Sl
     const path = pathOf(runId);
     if (base !== undefined && !commitPattern.test(base) && !branchPattern.test(base))
       return err(problem(errors, 'error_git_failed', { operation: 'checkout', target: base }));
-    if (await git.exists(path)) {
-      const found = await check(runId);
-      return found.ok ? withHome(git, found.value) : found;
-    }
+    if (await git.exists(path))
+      return reused(git, await check(runId), base, () => fetchMirror(repository));
     const mirror = await fetchMirror(repository);
     if (!mirror.ok) return mirror;
     const commit = base === undefined ? ok(undefined) : await commitOf(git, mirror.value, base);

@@ -1,4 +1,5 @@
 import { Secret } from '@edgar/core';
+import { generateKeyPairSync } from 'node:crypto';
 import { describe, expect, test } from 'bun:test';
 import { checks, log, maximumCheckPages, rerun } from '../../src/forge/checks';
 import { answer, fixture, replay } from '../fixtures/replay';
@@ -198,6 +199,35 @@ describe('rerun', () => {
       ok: false,
       error: { code: 'error_github_denied', kind: 'denied', operation: 'checks.rerequest' },
     });
+  });
+
+  test('refuses a rerun the App was granted no write for, with no call beyond its token', async () => {
+    const { privateKey } = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+    });
+    const fake = replay([
+      answer(201, {
+        token: 'ghs_read_only',
+        expires_at: '2099-01-01T00:00:00Z',
+        permissions: { actions: 'read', checks: 'read', contents: 'write' },
+      }),
+    ]);
+    const environment = {
+      GITHUB_APP_ID: '123456',
+      GITHUB_APP_INSTALLATION_ID: '42',
+      GITHUB_APP_PRIVATE_KEY: new Secret(privateKey),
+    };
+    expect(
+      await rerun({ environment, fetch: fake.fetch }, 'octo/example', '4003', signal),
+    ).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_rerun_not_permitted', kind: 'denied', progress: 'not_sent' },
+    });
+    expect(fake.sent.map((entry) => new URL(entry.url).pathname)).toEqual([
+      '/app/installations/42/access_tokens',
+    ]);
   });
 
   test('refuses a check id that is not a number without a request', async () => {

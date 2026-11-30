@@ -50,10 +50,17 @@ function runPage(path: string) {
 }
 
 describe('loadRun', () => {
-  test('fetches the lines of the first 20 changed files only, and keeps the transcript cursor', async () => {
+  test('asks for the run, its four parts and only the file the Changes tab opens on, and keeps the transcript cursor', async () => {
     const { client, asked } = routedClient(runPage);
     const load = await loadRun(client, runId, false, undefined, now, 'UTC');
-    expect(asked.filter((path) => path.includes('/diffs')).length).toBe(20);
+    expect(asked).toEqual([
+      base,
+      `${base}/timeline`,
+      `${base}/checks`,
+      `${base}/changes`,
+      `${base}/transcript`,
+      `${base}/diffs?path=src%2Ffile-1.ts`,
+    ]);
     expect(load).toMatchObject({ kind: 'page', turnsCursor: '7' });
   });
 });

@@ -75,6 +75,35 @@ function valueOf(result: Result<Secret, ProviderError>): string {
   return result.ok ? result.value.reveal() : result.error.code;
 }
 
+describe('the granted permissions', () => {
+  test("reads the installation's write permissions from its token answer, once", async () => {
+    const world = appWith([
+      answer(201, {
+        token: 'ghs_kept',
+        expires_at: new Date(start + 60 * 60_000).toISOString().replace('.000', ''),
+        permissions: { actions: 'read', checks: 'read', contents: 'write' },
+      }),
+    ]);
+    const writes = world.credential.writes;
+    expect(writes).toBeDefined();
+    const read = await Promise.all(
+      ['actions', 'checks', 'contents'].map(async (name) => writes?.(name)),
+    );
+    expect([read, world.sent.length]).toEqual([
+      [
+        { ok: true, value: false },
+        { ok: true, value: false },
+        { ok: true, value: true },
+      ],
+      1,
+    ]);
+  });
+
+  test('a token lists no grants', () => {
+    expect(fixedCredential(new Secret('ghp_x')).writes).toBeUndefined();
+  });
+});
+
 describe('signedJwt', () => {
   test('signs an RS256 JWT issued a minute ago, expiring in nine minutes, for the App id', () => {
     const jwt = signedJwt(app, start + 999);

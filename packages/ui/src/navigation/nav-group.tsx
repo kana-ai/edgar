@@ -1,5 +1,5 @@
 import { type ComponentPropsWithRef, useId } from 'react';
-import { Icon, type IconSvgElement } from '#ui/icon/index';
+import { ArrowDown01Icon, Icon, type IconSvgElement } from '#ui/icon/index';
 import { cn } from '#ui/styling/index';
 import { Tooltip } from './tooltip';
 
@@ -29,6 +29,8 @@ export type NavGroup = {
   /** The main group has no visible heading; screen readers still hear its label. */
   readonly hideLabel?: boolean | undefined;
   readonly items: readonly NavItem[];
+  /** Makes the heading a button that shows or hides the items; left out, the items always show. */
+  readonly fold?: { readonly open: boolean; readonly onToggle: () => void } | undefined;
 };
 
 type NavGroupListProps = {
@@ -94,13 +96,58 @@ const NavLink = ({ item, selected, collapsed, ...trigger }: NavLinkProps) => (
   </a>
 );
 
+type HeadingProps = {
+  id: string;
+  label: string;
+  fold: NavGroup['fold'];
+  itemsId: string;
+};
+
 /**
- * A group's heading and links; on the rail the heading hides and each link gets a tooltip.
+ * A group's heading: its name, or, when the group folds, a button with a chevron that shows or hides the items.
+ * @param props The heading's id, the group's name, its fold and the id of the items it controls.
+ * @returns The heading.
+ */
+const Heading = ({ id, label, fold, itemsId }: HeadingProps) =>
+  fold === undefined ? (
+    <p id={id} className="mt-1 mb-1 px-1.5 text-[12.5px] leading-4 whitespace-nowrap text-muted">
+      {label}
+    </p>
+  ) : (
+    <button
+      type="button"
+      id={id}
+      aria-expanded={fold.open}
+      aria-controls={itemsId}
+      onClick={fold.onToggle}
+      className={cn(
+        'mt-1 mb-1 flex cursor-pointer items-center gap-1 self-start rounded-[6px] border-0 bg-transparent px-1.5 text-[12.5px] leading-4 whitespace-nowrap text-muted',
+        'transition-colors duration-140 ease-arrive motion-reduce:transition-none hover-fine:hover:text-ink',
+        'outline-none focus-visible:ring-2 focus-visible:ring-focus',
+      )}
+    >
+      {label}
+      <Icon
+        icon={ArrowDown01Icon}
+        size={14}
+        className={cn(
+          'transition-transform duration-140 ease-arrive motion-reduce:transition-none',
+          !fold.open && '-rotate-90',
+        )}
+      />
+    </button>
+  );
+
+/**
+ * A group's heading and links; on the rail the heading hides, each link gets a tooltip and a folded group shows every item.
  * @param props The group, the item on screen and whether the sidebar is a rail.
  * @returns The group's navigation.
  */
 export const NavGroupList = ({ group, current, collapsed = false }: NavGroupListProps) => {
   const labelId = useId();
+  const itemsId = useId();
+  const headed = group.hideLabel !== true && !collapsed;
+  const shut = headed && group.fold?.open === false;
   return (
     <nav
       className={cn('mt-3 flex flex-col gap-px', collapsed && 'items-center')}
@@ -108,26 +155,30 @@ export const NavGroupList = ({ group, current, collapsed = false }: NavGroupList
         ? { 'aria-label': group.label }
         : { 'aria-labelledby': labelId })}
     >
-      {group.hideLabel === true || collapsed ? null : (
-        <p
-          id={labelId}
-          className="mt-1 mb-1 px-1.5 text-[12.5px] leading-4 whitespace-nowrap text-muted"
-        >
-          {group.label}
-        </p>
-      )}
-      {group.items.map((item) => {
-        const link = (
-          <NavLink key={item.id} item={item} selected={item.id === current} collapsed={collapsed} />
-        );
-        return collapsed ? (
-          <Tooltip key={item.id} label={item.label}>
-            {link}
-          </Tooltip>
-        ) : (
-          link
-        );
-      })}
+      {headed ? (
+        <Heading id={labelId} label={group.label} fold={group.fold} itemsId={itemsId} />
+      ) : null}
+      <div id={itemsId} className={cn('flex flex-col gap-px', collapsed && 'items-center')}>
+        {shut
+          ? null
+          : group.items.map((item) => {
+              const link = (
+                <NavLink
+                  key={item.id}
+                  item={item}
+                  selected={item.id === current}
+                  collapsed={collapsed}
+                />
+              );
+              return collapsed ? (
+                <Tooltip key={item.id} label={item.label}>
+                  {link}
+                </Tooltip>
+              ) : (
+                link
+              );
+            })}
+      </div>
     </nav>
   );
 };

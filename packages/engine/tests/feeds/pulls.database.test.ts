@@ -14,6 +14,7 @@ import {
 import { transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
+import type { WatchFailure } from '../../src/feeds/faults';
 import { watchPulls } from '../../src/feeds/pulls';
 import { cardClosedSignal, pullSignal, sendSignal } from '../../src/store/signals';
 import { syncFeeds } from '../../src/feeds/sync';
@@ -195,7 +196,9 @@ describe('watchPulls', () => {
     const options = { forges, release, signal: new AbortController().signal, limit: 50 };
     await watchPulls(database(), options);
     await database().updateTable('owed_writes').set({ status: 'settled' }).execute();
-    expect(await watchPulls(database(), options)).toEqual(ok({ checked: 2, closed: 0, failed: 0 }));
+    expect(await watchPulls(database(), options)).toEqual(
+      ok({ checked: 2, closed: 0, failed: 0, failures: [] }),
+    );
     expect(await closedComments()).toEqual([
       {
         extension: 'github',
@@ -227,8 +230,8 @@ describe('watchPulls', () => {
     const options = { forges, release, signal: new AbortController().signal, limit: 50 };
     const first = await watchPulls(database(), options);
     const second = await watchPulls(database(), options);
-    expect(first).toEqual(ok({ checked: 3, closed: 2, failed: 0 }));
-    expect(second).toEqual(ok({ checked: 1, closed: 0, failed: 0 }));
+    expect(first).toEqual(ok({ checked: 3, closed: 2, failed: 0, failures: [] }));
+    expect(second).toEqual(ok({ checked: 1, closed: 0, failed: 0, failures: [] }));
     expect(await stateOf(merged)).toMatchObject({
       status: 'pending',
       payloads: [{ number: 1, state: 'merged' }],
@@ -250,7 +253,9 @@ describe('watchPulls', () => {
     ]);
     const forges = new Map([['github', forgeOf(said)]]);
     const options = { forges, release, signal: new AbortController().signal, limit: 50 };
-    expect(await watchPulls(database(), options)).toEqual(ok({ checked: 2, closed: 1, failed: 0 }));
+    expect(await watchPulls(database(), options)).toEqual(
+      ok({ checked: 2, closed: 1, failed: 0, failures: [] }),
+    );
     expect(await stateOf(conflicting)).toMatchObject({
       status: 'pending',
       payloads: [{ number: 4, state: 'conflicting', head: 'a'.repeat(40) }],
@@ -258,7 +263,7 @@ describe('watchPulls', () => {
     expect(await stateOf(computing)).toEqual({ status: 'waiting', payloads: [] });
   });
 
-  test('counts a failed read, an unknown mount and a malformed input as failed and signals nothing', async () => {
+  test('counts a failed read, an unknown mount and a malformed input as failed, with the run, the stage and the code, and signals nothing', async () => {
     await forgetPullWaits();
     const unread = await waitingOn({ mount: 'github', repository: 'octo/example', number: 9 });
     const unmounted = await waitingOn({ mount: 'gitlab', repository: 'octo/example', number: 1 });
@@ -271,7 +276,23 @@ describe('watchPulls', () => {
       signal: new AbortController().signal,
       limit: 50,
     });
-    expect(tally).toEqual(ok({ checked: 4, closed: 0, failed: 4 }));
+    const expected: WatchFailure[] = [
+      {
+        kind: 'failed',
+        stage: 'pull',
+        code: 'error_test_unavailable',
+        retry: 'temporary',
+        operation: 'pulls.get',
+        runId: unread,
+      },
+      { kind: 'failed', stage: 'forge_unmounted', runId: unmounted },
+      { kind: 'failed', stage: 'input', runId: malformed },
+      { kind: 'failed', stage: 'input', runId: dotted },
+    ];
+    const byRun = (left: WatchFailure, right: WatchFailure) =>
+      left.runId.localeCompare(right.runId);
+    expect(tally.ok && [...tally.value.failures].sort(byRun)).toEqual(expected.sort(byRun));
+    expect(tally.ok && tally.value.failed).toBe(4);
     for (const run of [unread, unmounted, malformed, dotted])
       expect(await stateOf(run)).toEqual({ status: 'waiting', payloads: [] });
   });

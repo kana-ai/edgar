@@ -252,6 +252,24 @@ describe('pollFeed on cards a person took', () => {
     ]);
   });
 
+  test('asks about the waiting next run of a card once its first run ended', async () => {
+    const source = feeder(['c-1', 'c-2'], [ok(new Map<UpstreamId, Assignee>())]);
+    const project = await waitingOnPeople(source.feeder);
+    const [first, second] = await runsOf(project);
+    await database()
+      .updateTable('runs')
+      .set({ status: 'succeeded', waiting_on: null, wait_signal: null, finished_at: new Date() })
+      .where('id', '=', first?.id ?? '')
+      .execute();
+    await database()
+      .updateTable('runs')
+      .set({ ticket: 'c-1', trigger_key: 'cards:c-1:recurrence:1' })
+      .where('id', '=', second?.id ?? '')
+      .execute();
+    await pollFeed(database(), options(source.feeder));
+    expect(source.asked).toEqual([['c-1']]);
+  });
+
   test("asks about a retry of the feed's own cards only, never a retry of another source's ticket", async () => {
     const source = feeder(['c-1', 'c-2', 'c-3'], [ok(new Map<UpstreamId, Assignee>())]);
     const project = await waitingOnPeople(source.feeder);

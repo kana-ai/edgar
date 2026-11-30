@@ -10,9 +10,13 @@ const folders = { slots: '/srv/slots', mirrors: '/srv/mirrors' };
 /**
  * Builds a fake git that keeps paths in a set and records each command.
  * @param failing Commands whose first argument after any -C path fails.
+ * @param answer What a command prints in place of the default, or undefined for the default.
  * @returns The port, its paths and its log.
  */
-function fakeGit(failing: readonly string[] = []): {
+function fakeGit(
+  failing: readonly string[] = [],
+  answer: (args: readonly string[]) => string | undefined = () => undefined,
+): {
   readonly git: GitPort;
   readonly paths: Set<string>;
   readonly log: string[][];
@@ -32,11 +36,12 @@ function fakeGit(failing: readonly string[] = []): {
       const result: Result<string, Problem> = fails
         ? err(problem(errors, 'error_git_failed', { operation: verb, target }))
         : ok(
-            verb !== 'rev-parse'
-              ? ''
-              : args.includes('--verify')
-                ? `${'c'.repeat(40)}\n`
-                : 'true\n',
+            answer(args) ??
+              (verb !== 'rev-parse'
+                ? ''
+                : args.includes('--verify')
+                  ? `${'c'.repeat(40)}\n`
+                  : 'true\n'),
           );
       return result;
     },
@@ -161,6 +166,55 @@ describe('slots', () => {
       '--detach',
       base,
     ]);
+  });
+
+  test('moves a reused slot with a clean tree to a newer base, so its diff reads against a commit it holds', async () => {
+    const fake = fakeGit();
+    const service = slots(folders, fake.git);
+    await service.create(run, repository);
+    const base = 'a'.repeat(40);
+    const moved = await service.create(run, repository, base);
+    expect(moved).toEqual({ ok: true, value: { runId: run, path: `/srv/slots/${run}` } });
+    expect(fake.log.slice(-2)).toEqual([
+      ['-C', `/srv/slots/${run}`, 'fetch', '--quiet', 'origin'],
+      ['-C', `/srv/slots/${run}`, 'checkout', '--quiet', '--detach', base],
+    ]);
+  });
+
+  test('leaves a reused slot that already sits at the base where it is, fetching nothing', async () => {
+    const base = 'a'.repeat(40);
+    const fake = fakeGit([], (args) => (args.at(-1) === 'HEAD' ? `${base}\n` : undefined));
+    const service = slots(folders, fake.git);
+    await service.create(run, repository, base);
+    const before = fake.log.length;
+    expect(await service.create(run, repository, base)).toMatchObject({ ok: true });
+    expect(fake.log.slice(before).map((args) => args[2])).toEqual(['rev-parse', 'rev-parse']);
+  });
+
+  test('leaves a reused slot whose tree holds changes where it is, so no change is lost', async () => {
+    const fake = fakeGit([], (args) => (args[2] === 'status' ? ' M README.md\n' : undefined));
+    const service = slots(folders, fake.git);
+    await service.create(run, repository);
+    expect(await service.create(run, repository, 'a'.repeat(40))).toMatchObject({ ok: true });
+    expect(fake.log.some((args) => args[2] === 'checkout')).toBe(false);
+  });
+
+  test('fails a reused slot that cannot reach the base, without removing it', async () => {
+    const fake = fakeGit();
+    const service = slots(folders, fake.git);
+    await service.create(run, repository);
+    const failing = slots(folders, {
+      ...fake.git,
+      run: (args) =>
+        args[2] === 'checkout'
+          ? Promise.resolve(
+              err(problem(errors, 'error_git_failed', { operation: 'checkout', target: '' })),
+            )
+          : fake.git.run(args),
+    });
+    const moved = await failing.create(run, repository, 'a'.repeat(40));
+    expect(moved).toMatchObject({ ok: false, error: { code: 'error_git_failed' } });
+    expect(fake.paths.has(`/srv/slots/${run}`)).toBe(true);
   });
 
   test('removes the slot when the base commit cannot be checked out, so a retry starts clean', async () => {
