@@ -68,11 +68,6 @@ export const errors = {
       'Slack knows nobody to ask the question again in its thread, so nothing was posted.',
     fix: 'Nothing to post: put the question to the channel as a new question instead.',
   },
-  error_slack_event_unhandled: {
-    kind: 'internal',
-    description: 'Edgar could not handle one Slack event and kept listening for the next ones.',
-    fix: 'Report it; reading the open asks or looking up who sent the event broke.',
-  },
   error_slack_reminders_unchecked: {
     kind: 'internal',
     description:
