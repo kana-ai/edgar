@@ -191,6 +191,7 @@ describe('githubFeeder', () => {
         key: 'octocat/Hello-World#596',
         version: '2020-02-19T16:20:02Z',
         author: { id: '1000001', email: undefined },
+        requestedBy: { name: 'example-user', email: undefined },
         title: 'The greeting is missing a comma',
         body: 'Seen on the main page today.\n\nSteps: open the readme.',
         labels: ['edgar'],
@@ -198,6 +199,30 @@ describe('githubFeeder', () => {
         state: 'open',
       },
       expect.objectContaining({ upstreamId: 'octocat/Hello-World#566', labels: [] }),
+    ]);
+  });
+
+  test('names the author of an issue a person opened, by the name and address GitHub gives', async () => {
+    const user = {
+      id: 5,
+      login: 'ada',
+      type: 'User',
+      name: 'Ada Lovelace',
+      email: 'ada@example.com',
+    };
+    const bot = { id: 6, login: 'edgar-app[bot]', type: 'Bot', name: null, email: null };
+    const { feeder } = feederWith([
+      answer(200, [
+        { ...issueAt(7, stamp(0)), user },
+        { ...issueAt(8, stamp(1)), user: bot },
+      ]),
+      noComments(),
+    ]);
+    const result = await feeder.poll(null, signal);
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.items.map((item) => item.requestedBy)).toEqual([
+      { name: 'Ada Lovelace', email: 'ada@example.com' },
+      undefined,
     ]);
   });
 

@@ -81,7 +81,7 @@ async function accountOf(email: string, access: Parameters<typeof contextOf>[1])
 }
 
 describe('account', () => {
-  test('counts the person waits of visible projects only', async () => {
+  test('counts the person waits and the running runs of visible projects only', async () => {
     expect([
       await accountOf('admin@example.com', { default_role: 'admin' }),
       await accountOf('viewer@example.com', {
@@ -89,8 +89,23 @@ describe('account', () => {
         grants: [{ email: 'viewer@example.com', role: 'operator', project: 'alpha' }],
       }),
     ]).toEqual([
-      { email: 'admin@example.com', role: 'admin', waitingOnYou: 4 },
-      { email: 'viewer@example.com', role: 'viewer', waitingOnYou: 3 },
+      {
+        email: 'admin@example.com',
+        role: 'admin',
+        waitingOnYou: 4,
+        running: 1,
+        projects: [
+          { name: 'alpha', running: 1 },
+          { name: 'beta', running: 0 },
+        ],
+      },
+      {
+        email: 'viewer@example.com',
+        role: 'viewer',
+        waitingOnYou: 3,
+        running: 1,
+        projects: [{ name: 'alpha', running: 1 }],
+      },
     ]);
   });
 
@@ -105,8 +120,17 @@ describe('account', () => {
         grants: [{ email: 'lone@example.com', role: 'viewer', project: 'gamma' }],
       }),
     ]).toEqual([
-      { email: 'ops@example.com', role: 'operator', waitingOnYou: 4 },
-      { email: 'lone@example.com', role: 'viewer', waitingOnYou: 0 },
+      {
+        email: 'ops@example.com',
+        role: 'operator',
+        waitingOnYou: 4,
+        running: 1,
+        projects: [
+          { name: 'alpha', running: 1 },
+          { name: 'beta', running: 0 },
+        ],
+      },
+      { email: 'lone@example.com', role: 'viewer', waitingOnYou: 0, running: 0, projects: [] },
     ]);
   });
 
@@ -115,6 +139,8 @@ describe('account', () => {
       email: 'bob@example.com',
       role: 'viewer',
       waitingOnYou: 0,
+      running: 1,
+      projects: [{ name: 'alpha', running: 1 }],
     });
   });
 

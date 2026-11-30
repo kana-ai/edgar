@@ -294,6 +294,7 @@ describe('runsList', () => {
     const second = await runOf(12, 'card-1', 'revise:comment-2');
     const again = await runOf(13, 'card-1', 'retry:run-1:4:0');
     const finding = await runOf(14, 'finding-9', 'aikido:finding-9');
+    const retried = await runOf(15, 'finding-9', 'retry:run-2:1:0');
     const page = await list(routes.runsList.input.parse({ project: 'cards' }), admin);
     if (!page.ok) throw new Error(`the list failed: ${page.error.code}`);
     const runs = routes.runsList.output.parse(page.value).runs;
@@ -303,13 +304,15 @@ describe('runsList', () => {
       run.ticketUrl,
       run.source,
       run.revision,
+      run.origin,
     ]);
     expect(named).toEqual([
-      [finding, undefined, undefined, 'aikido', undefined],
-      [again, 'ENG-7', item.url, 'retry', undefined],
-      [second, 'ENG-7', item.url, 'revise', 2],
-      [first, 'ENG-7', item.url, 'revise', 1],
-      [card, 'ENG-7', item.url, 'linear', undefined],
+      [retried, undefined, undefined, 'retry', undefined, 'aikido'],
+      [finding, undefined, undefined, 'aikido', undefined, undefined],
+      [again, 'ENG-7', item.url, 'retry', undefined, 'linear'],
+      [second, 'ENG-7', item.url, 'revise', 2, undefined],
+      [first, 'ENG-7', item.url, 'revise', 1, undefined],
+      [card, 'ENG-7', item.url, 'linear', undefined, undefined],
     ]);
   });
 

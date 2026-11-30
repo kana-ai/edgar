@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { LoadMore, type LoadMoreProps } from '#ui/data-display/index';
 import { ArrowDown01Icon, ArrowRight01Icon, Icon } from '#ui/icon/index';
 import { cn } from '#ui/styling/index';
 import { HealthMark, LogoTile } from '#ui/screens/integrations/marks';
@@ -35,8 +34,6 @@ export type ExtensionListProps = {
   /** A row's fix or menu item, e.g. ("linear", "reconnect"). */
   onAction: (id: string, action: string) => void;
   onFeeder: (id: string, on: boolean) => void;
-  /** The next page of extensions, when there is one. */
-  more?: LoadMoreProps | undefined;
 };
 
 const COLS = 'grid-cols-[28px_minmax(0,1fr)_168px_120px_104px]';
@@ -89,7 +86,6 @@ export const ExtensionList = ({
   extensions,
   selectedId,
   stale = false,
-  more,
   ...props
 }: ExtensionListProps) => {
   const [closed, setClosed] = useState<ReadonlySet<ExtensionKind>>(new Set());
@@ -139,7 +135,6 @@ export const ExtensionList = ({
           </section>
         );
       })}
-      {more === undefined ? null : <LoadMore {...more} />}
     </div>
   );
 };

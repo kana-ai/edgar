@@ -39,6 +39,14 @@ There is no upgrade command yet. Today you upgrade a running EDGAR by hand, from
    curl -s http://127.0.0.1:4100/health
    ```
 
+8. **Check that the worker can start an agent program.** Step 4 skips the agent session checks, since `EDGAR_SESSION_ROOT` is set only in the worker's unit, so read the program's version the way that unit runs it, with `<program>` the agent program your extension starts, such as `claude`:
+
+   ```bash
+   sudo systemd-run --wait --pipe --quiet -p User=edgar -p WorkingDirectory=/home/edgar/edgar <program> --version
+   ```
+
+   The upgrade is done only when `/health` answers and this prints a version.
+
 ## Runs in flight
 
 A run survives a restart. Its steps are recorded in the database, so a new worker picks it up where it stopped. A step that was running when the worker stopped runs again; that is why outside writes go through the outbox and carry a hidden marker. See [Workflows](../concepts/workflows.md).
@@ -49,4 +57,5 @@ A new version can change a workflow's steps. When a worker starts, and every 10 
 
 - Read the last log lines: `edgard` names the failing part and its error codes.
 - Look up each code in [Error codes](../reference/errors.md).
-- To go back, restore the database backup **and** check out the old code together. Old code does not run on a newer schema.
+- To go back, restore the database backup **and** check out the old code together. Old code does not run on a newer schema: the migrator refuses a migration it does not know.
+- To contain a bad release without going back, stop the workers (`sudo systemctl stop edgar-work`) and fix forward with a new release.

@@ -11,6 +11,7 @@ import {
 } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
+import { tellCancelled } from '../delivery/endings';
 import { errors } from '../error';
 import { notifyWake } from '../scheduler/wake';
 import { append, commit } from './guard';
@@ -28,7 +29,7 @@ export type CancelReceipt =
   | { readonly state: 'already_finished'; readonly status: 'succeeded' | 'failed' | 'cancelled' };
 
 /**
- * Cancels a run; idempotent, and a running run is asked to stop at its next check.
+ * Cancels a run, telling its latest thread once; idempotent, and a running run is asked to stop at its next check, which tells the thread then.
  * @param transaction The caller's transaction.
  * @param runId The run.
  * @param by Who cancels; a member's role check is the caller's.
@@ -81,12 +82,23 @@ export async function cancelRun(
     event: { type: 'run_cancelled', data: { by: by.id, ...said } },
   });
   if (!cancelled.ok) return cancelled;
+  await closeCancelled(transaction, runId);
+  return ok({ state: 'cancelled' });
+}
+
+/**
+ * Finishes a cancel that did not wait on a holder: tells the run's latest thread once and drops the run's lease.
+ * @param transaction The cancel's transaction.
+ * @param runId The cancelled run.
+ * @returns Once told and dropped.
+ */
+async function closeCancelled(transaction: DatabaseTransaction, runId: RunId): Promise<void> {
+  await tellCancelled(transaction, runId);
   await transaction
     .deleteFrom('leases')
     .where('kind', '=', 'run')
     .where('subject_id', '=', runId)
     .execute();
-  return ok({ state: 'cancelled' });
 }
 
 /**

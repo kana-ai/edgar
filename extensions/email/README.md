@@ -5,7 +5,7 @@ Lets Edgar send its notices by email, through SendGrid.
 ## What it does
 
 - Sends one mail per notice to every address in `to`: pull requests ready for review, reviews done, questions and cards only a person can resolve, by default.
-- Each mail has a short subject, the card, what happened or what is asked, the pull request links, and the run's page when `edgard` has `EDGAR_WEB_URL` set.
+- Each mail has a short subject, the card, on whose behalf by name when a person asked for it, what happened or what is asked, the pull request links, and the run's page when `edgard` has `EDGAR_WEB_URL` set.
 - Remembers the operation id of each mail SendGrid accepted, or may have accepted after a server fault or no answer, so a retried notice is not sent again.
 - With `health` in `on`, also mails EDGAR's own health: a worker started or stopped, a feed unhealthy, a run out of budget (at most once an hour), and a daily summary. See the [email guide](../../docs/guides/email.md#health-notices).
 

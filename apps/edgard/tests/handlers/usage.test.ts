@@ -59,6 +59,7 @@ describe('usageOf', () => {
           runs: 1,
           runtimes: ['claude-code'],
           steps: ['plan'],
+          costliestStep: { name: 'plan', cents: 1 },
         },
         {
           key: '2026-01-02',
@@ -69,6 +70,7 @@ describe('usageOf', () => {
           runs: 2,
           runtimes: ['codex'],
           steps: ['implement'],
+          costliestStep: { name: 'implement', cents: 1 },
         },
       ],
       count: 2,
@@ -106,6 +108,20 @@ describe('usageOf', () => {
     ).toEqual([
       [first, 'web', 2, ['implement', 'plan']],
       [second, 'api', 0, ['implement']],
+    ]);
+  });
+
+  test("names each run's costliest step, and of two that spent the same, the first by name", () => {
+    const even = cells.map((cell) => ({ ...cell, microUsd: 5_000 }));
+    expect([
+      usageOf(cells, 'run', page).rows.map((row) => row.costliestStep),
+      usageOf(even, 'run', page).rows.map((row) => row.costliestStep?.name),
+    ]).toEqual([
+      [
+        { name: 'plan', cents: 1 },
+        { name: 'implement', cents: 0 },
+      ],
+      ['implement', 'implement'],
     ]);
   });
 

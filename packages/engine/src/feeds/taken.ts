@@ -29,7 +29,7 @@ interface CheckedFeed {
 }
 
 /**
- * Reads the unfinished runs that wait on a person for a card of the mount, in every project with a feed on it: the run the card started and the retries of a run of the card.
+ * Reads the unfinished runs that wait on a person for a card of the mount, in every project with a feed on it: the run the card started and the retries of a run of the card, never a retry of a ticket the mount did not start, which its feeder would not know.
  * @param database The typed database.
  * @param feed The polled feed.
  * @returns Each run with its card, or the database failure.
@@ -57,7 +57,10 @@ async function waitingRuns(
       .where((where) =>
         where.or([
           where('trigger_key', '=', sql<string>`${`${feed.extension}:`} || runs.ticket`),
-          where('retry_of', 'is not', null),
+          where.and([
+            where('retry_of', 'is not', null),
+            sql<boolean>`EXISTS (SELECT 1 FROM runs card WHERE card.project_id = runs.project_id AND card.ticket = runs.ticket AND card.trigger_key = ${`${feed.extension}:`} || runs.ticket)`,
+          ]),
         ]),
       )
       .orderBy('id')
@@ -67,7 +70,7 @@ async function waitingRuns(
 }
 
 /**
- * Tells each thread that a person took its card and cancels its run, in one transaction; a run that stopped waiting on a person since it was read is left alone.
+ * Tells each thread that a person took its card and cancels its run, in one transaction; the taken update is keyed as the run's ending, so the cancel adds no second line that it was cancelled; a run that stopped waiting on a person since it was read is left alone.
  * @param database The typed database.
  * @param feed The polled feed.
  * @param taken Each run and the person who took its card.
@@ -91,7 +94,7 @@ async function endTaken(
         .forUpdate()
         .executeTakeFirst();
       if (waiting === undefined) continue;
-      await followThread(open, each.run, `${each.run}:taken`, { kind: 'taken', by: each.by });
+      await followThread(open, each.run, `${each.run}:ended`, { kind: 'taken', by: each.by });
       const cancelled = await cancelRun(open, each.run, by, release, takenReason);
       if (!cancelled.ok) throw new Error(`run ${each.run} of a taken card could not be cancelled`);
     }
