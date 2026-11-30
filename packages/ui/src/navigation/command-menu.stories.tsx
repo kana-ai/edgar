@@ -67,12 +67,13 @@ const GROUPS: readonly CommandGroup[] = [
 type DemoProps = {
   groups: readonly CommandGroup[];
   placeholder?: string | undefined;
+  note?: string | undefined;
   defaultOpen: boolean;
   onOpenChange: (open: boolean) => void;
   onSelect: (item: CommandItem) => void;
 };
 
-const Demo = ({ groups, placeholder, defaultOpen, onOpenChange, onSelect }: DemoProps) => {
+const Demo = ({ groups, placeholder, note, defaultOpen, onOpenChange, onSelect }: DemoProps) => {
   const [open, setOpen] = useState(defaultOpen);
   return (
     <div className="flex items-center gap-3 text-body text-muted">
@@ -96,6 +97,7 @@ const Demo = ({ groups, placeholder, defaultOpen, onOpenChange, onSelect }: Demo
         groups={groups}
         onSelect={onSelect}
         placeholder={placeholder}
+        note={note}
       />
     </div>
   );
@@ -167,4 +169,20 @@ export const CtrlKTogglesClosed: Story = {
 
 export const Open: Story = {
   args: { defaultOpen: true, placeholder: 'Search runs, tickets and commands' },
+};
+
+/** A lookup that did not answer says so above the results, so its missing items never read as none. */
+export const LookupFailed: Story = {
+  args: {
+    defaultOpen: true,
+    note: 'Run search didn’t answer. Pages still work; try again in a moment.',
+  },
+  play: async () => {
+    const dialog = await page().findByRole('dialog', { name: 'Command menu' });
+    await expect(
+      within(dialog).getByText(
+        'Run search didn’t answer. Pages still work; try again in a moment.',
+      ),
+    ).toBeVisible();
+  },
 };

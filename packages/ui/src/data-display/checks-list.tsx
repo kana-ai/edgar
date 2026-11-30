@@ -2,7 +2,7 @@ import { cn } from '#ui/styling/index';
 import { CodeWell } from './code-well';
 import { formatDuration } from './format';
 import { DASHED_RULE } from './rules';
-import { type RunState, StatusIcon } from './status';
+import { type ShownState, StatusIcon } from './status';
 
 export type Check = {
   id: string;
@@ -25,7 +25,7 @@ export type ChecksListProps = {
 type CheckState = 'passed' | 'failed' | 'notRun';
 
 /** How a group of checks reads: its title, its mark, and whether it shows output and time. */
-type CheckLook = { title: string; icon: RunState; showsOutput: boolean; showsTime: boolean };
+type CheckLook = { title: string; icon: ShownState; showsOutput: boolean; showsTime: boolean };
 
 /** A failed check opens with its output under the name; a passed one stays a single line; one not run has no time. */
 const lookOf = (state: CheckState): CheckLook => {
