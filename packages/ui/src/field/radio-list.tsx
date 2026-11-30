@@ -41,7 +41,7 @@ export const RadioList = ({
     onValueChange={(next: unknown) => {
       if (typeof next === 'string') onValueChange(next);
     }}
-    className={cn('flex flex-col rounded-card p-1 inset-ring-[0.5px] inset-ring-line', className)}
+    className={cn('flex flex-col', className)}
   >
     {choices.map((choice, index) => (
       <label

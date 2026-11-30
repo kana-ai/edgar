@@ -6,6 +6,7 @@ export {
   type FieldRootProps,
 } from './field';
 export { Input, type InputProps, TextArea, type TextAreaProps } from './input';
+export { InputGroup, type InputGroupProps } from './group';
 export { Switch, type SwitchProps } from './switch';
 export { CodeEditor, type CodeEditorProps, type CodeProblem } from './code-editor';
 export type { CodeLanguage } from './code-tokens';
