@@ -1720,6 +1720,27 @@ describe('implementer accounting', () => {
     );
   });
 
+  test('notes, a commit message and a skipped proof longer than their limits are cut at a word, and the finished work goes on', async () => {
+    const state = world();
+    const notes = 'word '.repeat(600);
+    state.replies.implement = JSON.stringify({
+      test: { name: 'button', run: 'bun test tests/button.test.ts' },
+      notDone: [],
+      commitMessage: 'Submit the form once per click and guard the Enter key through the same path',
+      notes,
+      proofSkipped: 'skip '.repeat(80),
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached).toContain('checked');
+    expect(state.commits[0]?.message).toBe(
+      'Submit the form once per click and guard the Enter key through the same',
+    );
+    expect(state.drafts[0]?.body).toContain(
+      `## Notes from the implementer\n${notes.slice(0, 1999)}\n`,
+    );
+  });
+
   test('the same work left undone twice parks on a person instead of trying again', async () => {
     const state = world();
     state.replies.implement = unfinished;
