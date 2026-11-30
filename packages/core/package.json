@@ -22,6 +22,7 @@
   },
   "devDependencies": {
     "@edgar/typescript-config": "workspace:*",
-    "@types/bun": "catalog:"
+    "@types/bun": "catalog:",
+    "fast-check": "catalog:"
   }
 }
