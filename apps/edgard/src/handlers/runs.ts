@@ -613,6 +613,7 @@ function sharedConditionsOf(where: RunsWhere, filter: ListFilter): Expression<Sq
           ),
         ]),
     ...(input.ticket === undefined ? [] : [where('ticket', '=', input.ticket)]),
+    ...(input.search === undefined ? [] : [searchOf(where, input.search)]),
     ...(input.repository === undefined
       ? []
       : [
@@ -626,6 +627,21 @@ function sharedConditionsOf(where: RunsWhere, filter: ListFilter): Expression<Sq
       ? []
       : [where('finished_at', '>=', new Date(input.finishedSince))]),
   ];
+}
+
+/**
+ * Builds the condition of a search: the ticket, the card's short key or the title holds the text, in any case; `%`, `_` and `\` in the text match themselves.
+ * @param where The where-builder.
+ * @param text The text searched for.
+ * @returns The condition.
+ */
+function searchOf(where: RunsWhere, text: string): Expression<SqlBool> {
+  const pattern = `%${text.replaceAll(/[\\%_]/g, (char) => `\\${char}`)}%`;
+  return where.or([
+    where('ticket', 'ilike', pattern),
+    where('title', 'ilike', pattern),
+    where(sql<string>`input #>> '{item,key}'`, 'ilike', pattern),
+  ]);
 }
 
 /**
