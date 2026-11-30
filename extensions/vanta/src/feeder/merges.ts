@@ -156,7 +156,8 @@ async function reaches(
   const organization = await read(github, call, Organization, signal);
   if (!organization.ok) return organization;
   const counted = organization.value;
-  if (typeof counted?.total_private_repos !== 'number') return installedOnAll(github, owner, signal);
+  if (typeof counted?.total_private_repos !== 'number')
+    return installedOnAll(github, owner, signal);
   const query = { q: `user:${owner} fork:true`, per_page: '1' };
   const listing = {
     operation: 'github.repositories',
