@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { err, ok, type CallFailure, type Result } from '@edgar/core';
 import { race } from '@edgar/database/harness';
 import { transaction } from '@edgar/database';
-import { drain } from '../../src/delivery/drain';
+import { drain, noAnswer } from '../../src/delivery/drain';
 import { outwardRedactor } from '../../src/delivery/owe';
 import { enqueue, outboxLane, type OutboxMessage } from '../../src/delivery/outbox';
 import { tokenHash, newLeaseToken } from '../../src/store/leases';
@@ -274,5 +274,40 @@ describe('outbox', () => {
       .execute();
     expect(seen).toEqual([false]);
     expect(rows).toEqual([{ status: 'delivered', attempts: 1 }]);
+  });
+
+  test('gives a send that never answers only a short grace once the drain stops, then hands its row back', async () => {
+    const subscriber = `silent-${crypto.randomUUID()}`;
+    await enqueueAll(subscriber, ['a'], { runId: null, maxAttempts: 3 });
+    const controller = new AbortController();
+    const seen: boolean[] = [];
+    const silent = outboxLane(
+      async (message, signal) => {
+        if (message.subscriber !== subscriber) return ok(undefined);
+        controller.abort();
+        await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+        seen.push(signal.aborted);
+        return err(noAnswer);
+      },
+      release,
+      outwardRedactor([]),
+    );
+    const drained = drain(database(), silent, {
+      batch: 50,
+      maxBatches: 5,
+      signal: controller.signal,
+    });
+    const settled = await Promise.race([
+      drained.then(() => 'settled'),
+      Bun.sleep(8000).then(() => 'hung'),
+    ]);
+    const rows = await database()
+      .selectFrom('outbox')
+      .select(['status', 'attempts', 'lease_token_hash'])
+      .where('subscriber', '=', subscriber)
+      .execute();
+    expect(settled).toBe('settled');
+    expect(seen).toEqual([true]);
+    expect(rows).toEqual([{ status: 'pending', attempts: 1, lease_token_hash: null }]);
   });
 });
