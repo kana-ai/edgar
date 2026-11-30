@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Kbd } from '#ui/button/index';
 import {
   ArrowDown01Icon,
@@ -75,6 +75,14 @@ export const shortcutsOf = (run: RunRow, canAct: boolean): readonly Shortcut[] =
   return [OPEN, ...(canAct ? acts.acts : []), ...(acts.logs ? [LOGS] : []), COPY];
 };
 
+/** The letter of each shortcut a key runs alone. */
+const LETTERS: ReadonlyMap<string, Shortcut['id']> = new Map([
+  ['a', 'answer'],
+  ['s', 'stop'],
+  ['r', 'retry'],
+  ['l', 'logs'],
+]);
+
 /** Which shortcut a key press asks for, if any: a letter alone, or ⌘C / Ctrl+C with no text selected. */
 const pressed = (event: KeyboardEvent): Shortcut['id'] | undefined => {
   if (event.altKey || event.shiftKey) return undefined;
@@ -83,11 +91,11 @@ const pressed = (event: KeyboardEvent): Shortcut['id'] | undefined => {
     const selected = window.getSelection()?.toString() ?? '';
     return key === 'c' && selected === '' ? 'copy' : undefined;
   }
-  return ({ a: 'answer', s: 'stop', r: 'retry', l: 'logs' } as const)[key];
+  return LETTERS.get(key);
 };
 
 /** Typing in a field never runs a shortcut. */
-const typing = (target: EventTarget) =>
+const typing = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
@@ -95,10 +103,11 @@ const typing = (target: EventTarget) =>
  * The run shortcuts for a table: a key pressed while focus is in a run's row or its line runs that run's shortcut, if its state offers it; Stop asks first.
  * @param rows The runs on the page.
  * @param actions What each shortcut does.
- * @returns The key handler for the table and the Stop dialog it may open.
+ * @returns The ref for the element around the table, which listens for the keys, the Stop dialog it may open and the shortcuts' runner.
  */
 export const useRunShortcuts = (rows: readonly RunRow[], actions: RunActions) => {
   const [stopping, setStopping] = useState<RunRow | undefined>(undefined);
+  const area = useRef<HTMLDivElement>(null);
   const run = (target: RunRow, id: Shortcut['id']) => {
     switch (id) {
       case 'open':
@@ -137,6 +146,15 @@ export const useRunShortcuts = (rows: readonly RunRow[], actions: RunActions) =>
     event.preventDefault();
     run(target, id);
   };
+  // A DOM listener, not React's onKeyDown: keys typed in the Stop dialog, which React portals elsewhere, never reach it.
+  useEffect(() => {
+    const element = area.current;
+    if (element === null) return undefined;
+    element.addEventListener('keydown', onKeyDown);
+    return () => {
+      element.removeEventListener('keydown', onKeyDown);
+    };
+  });
   const dialog = (
     <StopDialog
       open={stopping !== undefined}
@@ -149,7 +167,7 @@ export const useRunShortcuts = (rows: readonly RunRow[], actions: RunActions) =>
       }
     />
   );
-  return { onKeyDown, dialog, run };
+  return { area, dialog, run };
 };
 
 /** A footer item: ink text beside a muted icon, as the canvas draws them. */

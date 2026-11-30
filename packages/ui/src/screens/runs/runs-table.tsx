@@ -166,7 +166,7 @@ export const RunsTable = ({
   onPageSizeChange,
   actions,
 }: RunsTableProps) => {
-  const shortcuts = useRunShortcuts(rows, actions);
+  const { area, dialog, run } = useRunShortcuts(rows, actions);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const toggle = (id: string) => {
     setOpen((was) => {
@@ -195,7 +195,7 @@ export const RunsTable = ({
   return (
     <>
       {/* Keys pressed on a row's buttons or links reach here; the row and its line carry the run's id. */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-2" onKeyDown={shortcuts.onKeyDown}>
+      <div ref={area} className="min-h-0 flex-1 overflow-y-auto px-2">
         <Table
           label="Runs"
           columns={shown}
@@ -207,12 +207,7 @@ export const RunsTable = ({
               ? undefined
               : {
                   of: (r) => (
-                    <RunFooter
-                      run={r}
-                      canAct={actions.canAct}
-                      indent={indent}
-                      onShortcut={shortcuts.run}
-                    />
+                    <RunFooter run={r} canAct={actions.canAct} indent={indent} onShortcut={run} />
                   ),
                   open,
                 }
@@ -227,7 +222,7 @@ export const RunsTable = ({
         onPageChange={onPageChange}
         onSizeChange={onPageSizeChange}
       />
-      {shortcuts.dialog}
+      {dialog}
     </>
   );
 };
