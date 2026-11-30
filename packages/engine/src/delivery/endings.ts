@@ -1,7 +1,7 @@
 import type { QuestionUpdate, RunId, Slot } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { z } from 'zod';
-import { enqueueHealth, enqueueNotice, postedQuestion, type RunPage } from './notify';
+import { enqueueHealth, enqueueNotice, followThread, postedQuestion, type RunPage } from './notify';
 import { owe } from './owe';
 import { trackerCard } from '../feeds/mirror';
 
@@ -286,4 +286,14 @@ export async function tellEnded(
   await tellCard(open, run, url === undefined ? text : `${text}\n\n[${said.link}](${url})`);
   await tellPeople(open, run, said);
   if (ending === 'budget') await tellBudget(open, run);
+}
+
+/**
+ * Tells a cancelled run's latest thread, once, that it was cancelled, in the transaction that cancels it; a run that never posted a thread is told nothing, and its card is told by whoever cancelled it.
+ * @param open The transaction that cancels the run.
+ * @param run The run.
+ * @returns Once the update is queued or skipped.
+ */
+export async function tellCancelled(open: DatabaseTransaction, run: RunId): Promise<void> {
+  await followThread(open, run, `${run}:ended`, { kind: 'ended', outcome: 'cancelled' });
 }

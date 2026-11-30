@@ -56,6 +56,7 @@ github({ repos: ['acme/oss'] }, { id: 'oss', environment: { GITHUB_TOKEN: 'OSS_G
 - A Dependabot alert's author is `dependabot:<owner/name>`; it starts a team run only on a feeder with `trust = "team"`. A run's question on an alert item fails with `error_github_target_invalid`, since an alert is not an issue.
 - With `upstream: true`, the feeder dismisses only the alert a run came from, after reading it: an alert that is no longer open is left as it is, and one that changed after the person decided, such as one reopened since, is left open with `error_github_alert_changed`. The person's words become the dismissal comment, cut to the 280 characters GitHub takes. Dismissing a newer alert of the same finding on a later sweep is not yet built.
 - An issue author is known by numeric GitHub id. Add `github_id` to their grant in `[access]`, or their issues start read-only runs.
+- An issue a person opened is their request: the ready notice and the issue comment name them, by the name GitHub shows, or else their login. An issue a bot opened names nobody.
 - The feeder reads the reviews asking for changes on the open pull requests of EDGAR's `edgar/` branches, the newest 30 that changed since its last visit, as comments on those pull requests.
 
 More: [GitHub guide](../../docs/guides/github.md) and the `error_github_*` codes in [Error codes](../../docs/reference/errors.md#github-extension).
