@@ -103,6 +103,7 @@ describe('slackFailure', () => {
     const reset = Date.parse(/until (\S+)\./.exec(read.error.message)?.[1] ?? '');
     expect(reset - before).toBeGreaterThanOrEqual(30_000);
     expect(reset - before).toBeLessThan(31_000);
+    expect(read.error.retryAt?.getTime()).toBe(reset);
   });
 
   test('maps the rate_limited of a message posted too fast to a temporary refusal', async () => {

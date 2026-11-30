@@ -15,7 +15,7 @@ import { transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { watchPulls } from '../../src/feeds/pulls';
-import { pullSignal } from '../../src/store/signals';
+import { cardClosedSignal, pullSignal, sendSignal } from '../../src/store/signals';
 import { syncFeeds } from '../../src/feeds/sync';
 import { release, runningRun, seedProject, seedRun, seedStep, testWorkflow } from '../seed';
 
@@ -146,7 +146,67 @@ async function stateOf(run: RunId) {
   return { status: row.status, payloads: signals.map((signal) => signal.payload) };
 }
 
+/**
+ * Keeps the signal that a run's card closed upstream, as a poll does.
+ * @param run The run.
+ * @returns Once kept.
+ */
+async function cardClosed(run: RunId): Promise<void> {
+  const kept = await transaction(database(), (open) =>
+    sendSignal(open, {
+      runId: run,
+      name: cardClosedSignal,
+      dedupeKey: '2099-01-02T00:00:00.000Z',
+      payload: {},
+      sender: { kind: 'feeder', id: 'cards' },
+      release,
+    }),
+  );
+  expect(kept.ok).toBe(true);
+}
+
+/**
+ * Reads the comments owed on pull requests that say their card closed upstream.
+ * @returns Each comment's mount, target, slot and status.
+ */
+async function closedComments() {
+  return database()
+    .selectFrom('owed_writes')
+    .select(['extension', 'target', 'slot', 'status'])
+    .where('slot', 'like', 'comment:card_closed:%')
+    .orderBy('target')
+    .execute();
+}
+
 describe('watchPulls', () => {
+  test('tells an open pull request once that its card closed upstream, and says nothing on one that merged', async () => {
+    await forgetPullWaits();
+    const open = await waitingOn({ mount: 'github', repository: 'octo/example', number: 6 });
+    const merged = await waitingOn({ mount: 'github', repository: 'octo/example', number: 7 });
+    const quiet = await waitingOn({ mount: 'github', repository: 'octo/example', number: 8 });
+    await cardClosed(open);
+    await cardClosed(merged);
+    const said = new Map<number, Said>([
+      [6, 'open'],
+      [7, 'merged'],
+      [8, 'open'],
+    ]);
+    const forges = new Map([['github', forgeOf(said)]]);
+    const options = { forges, release, signal: new AbortController().signal, limit: 50 };
+    await watchPulls(database(), options);
+    await database().updateTable('owed_writes').set({ status: 'settled' }).execute();
+    expect(await watchPulls(database(), options)).toEqual(ok({ checked: 2, closed: 0, failed: 0 }));
+    expect(await closedComments()).toEqual([
+      {
+        extension: 'github',
+        target: 'octo/example#6',
+        slot: `comment:card_closed:${open}`,
+        status: 'settled',
+      },
+    ]);
+    expect((await stateOf(quiet)).status).toBe('waiting');
+  });
+
   test('signals the run whose pull request was merged or closed, once, and leaves an open one waiting', async () => {
     await forgetPullWaits();
     const merged = await waitingOn({ mount: 'github', repository: 'octo/example', number: 1 });

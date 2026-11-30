@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Button } from '#ui/button/index';
-import { PropertyList, type RunState, StatusIcon, Ticket } from '#ui/data-display/index';
+import { PropertyList, type ShownState, StatusIcon, Ticket } from '#ui/data-display/index';
 import { ArrowUpRight01Icon, Cancel01Icon, CheckmarkCircle02Icon, Icon } from '#ui/icon/index';
 import { Tab, TabList, TabPanel, Tabs } from '#ui/navigation/index';
 import { type Happened, HappenedList } from './happened-list';
@@ -14,7 +14,7 @@ export type RunSummary = {
   readonly ticketHref?: string | undefined;
   readonly title: string;
   readonly goal: string;
-  readonly status: { readonly state: RunState; readonly label: string; readonly stage: string };
+  readonly status: { readonly state: ShownState; readonly label: string; readonly stage: string };
   readonly startedBy: string;
   readonly started: string;
   readonly cost: string;

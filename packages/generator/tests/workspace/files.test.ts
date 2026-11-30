@@ -307,7 +307,10 @@ const routedPreset = parsePresetFile(
     '[projects.approvals]\nadd = ["open_pr"]',
     '[projects.slot_environment]\nmount = "github"',
     '[[projects]]\nname = "web"\nrepositories = ["https://github.com/example/web"]',
-    'feeders = [{ mount = "linear", workflow = "card.to-pr" }]\n',
+    'feeders = [{ mount = "linear", workflow = "card.to-pr" }]',
+    '[projects.stack]\npool = 2\nhealth_timeout_seconds = 600',
+    '[projects.stack.environment]\nAPI_URL = "http://127.0.0.1:{port:3000}"\nNAME = "web-s{slot}"',
+    '[projects.stack.needs]\ndisk_gb = 40\n',
   ].join('\n'),
 );
 
@@ -358,6 +361,13 @@ describe('a preset with access, workers, limits, routing and checks', () => {
               routing: { aliases: [] },
               stages: {},
               approvals: { add: [] },
+              stack: {
+                pool: 2,
+                stride: 1000,
+                health_timeout_seconds: 600,
+                environment: { API_URL: 'http://127.0.0.1:{port:3000}', NAME: 'web-s{slot}' },
+                needs: { disk_gb: 40, memory_gb: 0 },
+              },
             },
           },
         ],

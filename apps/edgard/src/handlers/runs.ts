@@ -102,6 +102,19 @@ export function failureText(failure: JsonValue | null): string | null {
 }
 
 /**
+ * Reads the code of a stored failure, when it is a well-formed problem code.
+ * @param failure The `failure` column.
+ * @returns The code as a field, or no field.
+ */
+function failureCodeOf(failure: JsonValue | null): { readonly failureCode?: string } {
+  if (failure === null || typeof failure !== 'object' || Array.isArray(failure)) return {};
+  const code = failure['code'];
+  return typeof code === 'string' && /^error_[a-z0-9_]{1,74}$/.test(code)
+    ? { failureCode: code }
+    : {};
+}
+
+/**
  * Finds the step a run is at: the first one not done, else its last.
  * @param steps The run's steps in run order.
  * @returns The step, or undefined before the first step.
@@ -171,6 +184,7 @@ export function runDetail(
     ...listItem(facts, now),
     workflow: run.workflow.slice(0, 120),
     failure: failureText(run.failure)?.slice(0, 2000) ?? null,
+    ...failureCodeOf(run.failure),
     retryOf: run.retry_of,
     question,
     approval: null,

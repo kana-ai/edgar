@@ -10,13 +10,14 @@ import {
 } from '@edgar/core';
 import { jsonb, type DatabaseTransaction, type JsonValue } from '@edgar/database';
 import { sql } from 'kysely';
-import { backoffSeconds, deliveryRetryPolicy } from '../budget/budget';
+import { deliveryRetryPolicy } from '../budget/budget';
 import { errors } from '../error';
 import { failureJson } from '../store/guard';
 import {
   deliveryLeaseEnd,
   finishSettle,
   noAnswer,
+  retryDelaySeconds,
   settlementOf,
   type Claimed,
   type DeadRow,
@@ -199,7 +200,7 @@ async function settle(
       lease_token_hash: null,
       lease_expires_at: null,
       last_failure: failure === null ? null : jsonb(failure),
-      ready_at: sql<Date>`now() + make_interval(secs => ${settlement === 'retrying' ? backoffSeconds(write.attempts, deliveryRetryPolicy, Math.random) : 0})`,
+      ready_at: sql<Date>`now() + make_interval(secs => ${settlement === 'retrying' ? retryDelaySeconds(outcome, write.attempts, Math.random, Date.now()) : 0})`,
       updated_at: sql<Date>`now()`,
     })
     .where('id', '=', write.id)
