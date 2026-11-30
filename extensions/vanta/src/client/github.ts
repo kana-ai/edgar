@@ -10,6 +10,7 @@ import {
   type Secret,
 } from '@edgar/core';
 import { appCredential, fixedCredential, type GithubCredential } from '@edgar/extension-github';
+import { z } from 'zod';
 import { errors } from '../error';
 import { type Call, type Failed, type Vendor } from './mapping';
 import { transport, type Answer } from './rest';
@@ -87,43 +88,62 @@ const statusRows: ReadonlyMap<string, MappingRow<GithubCode>> = new Map(
  * Builds a GitHub provider error from a problem and the facts of the call.
  * @param found The problem a person reads.
  * @param call The call that failed.
- * @param facts The retry state, how far the request got and the original.
+ * @param facts The retry state, how far the request got, the status GitHub answered if any, and the original.
  * @returns The provider error.
  */
 function provider(
   found: Problem,
   call: Call,
-  facts: { readonly retry: Retry; readonly progress: Progress; readonly cause: unknown },
+  facts: {
+    readonly retry: Retry;
+    readonly progress: Progress;
+    readonly cause: unknown;
+    readonly vendorCode?: string;
+  },
 ): ProviderError {
   return {
+    vendorCode: undefined,
     ...found,
     ...facts,
-    vendorCode: undefined,
     provider: 'github',
     operation: call.operation,
     target: call.target,
   };
 }
 
+/** A refusal whose cause holds GitHub's words. */
+const Said = z.object({ error: z.object({ message: z.string() }) });
+
 /**
- * Classifies a failed GitHub answer by its status; a 403 that spent the rate limit is a rate limit, and anything unlisted is unexpected and permanent.
+ * Tells GitHub's secondary rate limit, which may come with no reset, by its words; GitHub gives it no code of its own, as the github extension's captured answer shows.
+ * @param cause The refusal's cause.
+ * @returns True for a secondary rate limit.
+ */
+function secondary(cause: unknown): boolean {
+  const said = Said.safeParse(cause);
+  return said.success && said.data.error.message.toLowerCase().includes('secondary rate limit');
+}
+
+/**
+ * Classifies a failed GitHub answer by its status; a 403 that spent the rate limit or hit the secondary one is a rate limit, and anything unlisted is unexpected and permanent.
  * @param call The call that failed.
  * @param failed The status, the reset and the cause.
  * @returns The provider error.
  */
 function githubFailure(call: Call, failed: Failed): ProviderError {
   const { status, cause } = failed;
-  const limited = status === 403 && failed.reset !== undefined;
+  const limited = status === 403 && (failed.reset !== undefined || secondary(cause));
   const row = statusRows.get(limited ? '429' : String(status));
+  const vendorCode = String(status);
   if (row === undefined) {
     const found = problem(errors, 'error_vanta_github_unexpected', {
       operation: call.operation,
       status,
     });
-    return provider(found, call, { retry: 'permanent', progress: 'bad_answer', cause });
+    return provider(found, call, { retry: 'permanent', progress: 'bad_answer', cause, vendorCode });
   }
   const found = problem(errors, row.code, { operation: call.operation });
-  return provider(found, call, { retry: row.retry, progress: row.progress, cause });
+  return provider(found, call, { retry: row.retry, progress: row.progress, cause, vendorCode });
 }
 
 /** How GitHub's failures are built. */
