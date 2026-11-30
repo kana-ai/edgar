@@ -34,7 +34,7 @@ export function batchingOf(
 }
 
 /**
- * Finds the run a batched finding belongs to: the run an earlier version of it already went into, or else the project's batch of its kind that still waits and has room, which takes it as one more card.
+ * Finds the run a batched finding belongs to: the run an earlier version of it already went into, or else the project's batch of its kind that still waits, was never claimed and has room, which takes it as one more card; a run that was claimed and requeued already began its steps, so a new card would miss them.
  * shortcut: a batch whose run fails keeps all its cards; split them into runs of one card, worked alone for a day, once failed batches show up.
  * @param open The page's transaction.
  * @param place The feed that stored it and its id there, and the project and feed it runs in.
@@ -59,7 +59,7 @@ export async function joinBatch(
   const waiting = await sql<{ readonly id: string }>`
     SELECT id FROM runs
     WHERE project_id = ${place.projectId} AND status = 'pending' AND ready_at > now()
-      AND cancel_requested_at IS NULL
+      AND cancel_requested_at IS NULL AND epoch = 0
       AND settings->>'feed' = ${place.feed} AND settings->>'batch' = ${batching.kind}
       AND jsonb_array_length(coalesce(input->'riders', '[]'::jsonb)) < ${batching.max - 1}
     ORDER BY created_at, id

@@ -413,7 +413,6 @@ export const paceSeconds = 300;
 
 /**
  * Counts the pull requests Edgar opened across the workspace in the last hour and day: under both `prs_per_hour` and `prs_per_day` goes on to the draft; over either waits and counts again, unless the wait would pass the run's deadline, which tells the card why and ends the run.
- * shortcut: two runs that count at the same moment may both open, one over the limit; take a lock across the count and the draft if a limit must be exact.
  * @param ports The ports.
  * @param context The step's context, whose transaction the count and the comment join.
  * @param state The committed state.

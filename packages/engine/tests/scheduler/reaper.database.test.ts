@@ -45,6 +45,37 @@ async function expire(fence: Fence): Promise<void> {
     .execute();
 }
 
+/**
+ * Hands a second run's lease to the first run's worker, as one worker holds both.
+ * @param first The run whose worker holds both.
+ * @param second The run moved to that worker.
+ * @returns Once moved.
+ */
+async function sameWorker(first: Fence, second: Fence): Promise<void> {
+  await database()
+    .updateTable('leases')
+    .set({ worker_id: first.workerId })
+    .where('subject_id', '=', second.runId)
+    .execute();
+}
+
+/**
+ * Reads the state and the crash retries each run spent, in order.
+ * @param fences The runs.
+ * @returns Each run's status and internal retries.
+ */
+async function retriesOf(...fences: readonly Fence[]) {
+  return Promise.all(
+    fences.map((fence) =>
+      database()
+        .selectFrom('runs')
+        .select(['status', 'internal_retries'])
+        .where('id', '=', fence.runId)
+        .executeTakeFirstOrThrow(),
+    ),
+  );
+}
+
 describe('reapLease', () => {
   test('cancels, and never requeues, a run whose cancel was asked while the reaper looked at it', async () => {
     const fence = await runningRun(database());
@@ -159,6 +190,42 @@ describe('reapLease', () => {
       comments: [1],
       notices: [endedNotice(fence.runId, 'failed')],
     });
+  });
+
+  test('charges the crash only to the run its dead worker marked crashed', async () => {
+    const marked = await runningRun(database());
+    const healthy = await runningRun(database());
+    await sameWorker(marked, healthy);
+    const crashed = await transaction(database(), (open) =>
+      commit(open, {
+        runId: marked.runId,
+        actor: { kind: 'holder', fence: marked },
+        release,
+        run: { from: 'running' },
+        event: { type: 'run_crashed', data: { worker: marked.workerId } },
+      }),
+    );
+    if (!crashed.ok) throw new Error(crashed.error.code);
+    await expire(marked);
+    await expire(healthy);
+    expect(await reap(database(), options)).toMatchObject({ ok: true });
+    expect(await retriesOf(marked, healthy)).toEqual([
+      { status: 'pending', internal_retries: 1 },
+      { status: 'pending', internal_retries: 0 },
+    ]);
+  });
+
+  test('charges every run of a dead worker that marked none', async () => {
+    const first = await runningRun(database());
+    const second = await runningRun(database());
+    await sameWorker(first, second);
+    await expire(first);
+    await expire(second);
+    expect(await reap(database(), options)).toMatchObject({ ok: true });
+    expect(await retriesOf(first, second)).toEqual([
+      { status: 'pending', internal_retries: 1 },
+      { status: 'pending', internal_retries: 1 },
+    ]);
   });
 
   test('cancels a run whose cancel was requested before its holder died, and tells its thread', async () => {
