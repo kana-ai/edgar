@@ -3,6 +3,7 @@ import { err, ok, type Forge, type ProviderError, type Releases, type RunId } fr
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { deploySignal, watchDeploys } from '../../src/feeds/deploys';
+import { troubleBound, watchTroubleSignal } from '../../src/feeds/faults';
 import { release, runningRun, seedStep } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
@@ -101,6 +102,18 @@ async function waitingOn(commit: string, deadline: string): Promise<RunId> {
 }
 
 /**
+ * Takes earlier tests' runs off the deploy wait, so a pass reads only this test's runs.
+ * @returns Once they are off it.
+ */
+async function forgetDeployWaits(): Promise<void> {
+  await database()
+    .updateTable('runs')
+    .set({ wait_signal: null, waiting_on: 'time' })
+    .where('wait_signal', '=', deploySignal)
+    .execute();
+}
+
+/**
  * Reads a run's status and the payloads of its kept signals.
  * @param run The run.
  * @returns Its status and signal payloads.
@@ -121,6 +134,7 @@ async function stateOf(run: RunId) {
 
 describe('watchDeploys', () => {
   test('tells a run once that its fix is live, another that its wait is overdue, and leaves a third waiting', async () => {
+    await forgetDeployWaits();
     const held = await waitingOn('1'.repeat(40), '2026-12-10T00:00:00.000Z');
     const late = await waitingOn('2'.repeat(40), '2026-11-30T00:00:00.000Z');
     const waiting = await waitingOn('3'.repeat(40), '2026-12-10T00:00:00.000Z');
@@ -152,5 +166,39 @@ describe('watchDeploys', () => {
       payloads: [{ outcome: 'overdue', environment: 'production' }],
     });
     expect(await stateOf(waiting)).toEqual({ status: 'waiting', payloads: [] });
+  });
+
+  test('keeps why a run cannot be checked once its watch failed the bound of passes in a row, once per reason, and keeps it waiting', async () => {
+    await forgetDeployWaits();
+    const stuck = await waitingOn('4'.repeat(40), '2026-12-10T00:00:00.000Z');
+    const options = {
+      releases: new Map([['ledger', { running: never }]]),
+      forges: new Map([['github', forge]]),
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      now: () => new Date('2026-12-01T00:00:00Z'),
+      held: new Map<string, boolean>(),
+      streaks: new Map<string, number>(),
+    };
+    const kept = [];
+    for (let pass = 1; pass <= troubleBound + 2; pass += 1) {
+      await watchDeploys(database(), options);
+      kept.push((await stateOf(stuck)).payloads.length);
+    }
+    expect(kept).toEqual([...Array.from({ length: troubleBound - 1 }, () => 0), 1, 1, 1]);
+    const signals = await database()
+      .selectFrom('signals')
+      .select(['name', 'payload', 'status'])
+      .where('run_id', '=', stuck)
+      .execute();
+    expect(signals).toEqual([
+      {
+        name: watchTroubleSignal,
+        payload: { watch: 'deploy', stage: 'placement', code: 'error_test_unavailable' },
+        status: 'kept',
+      },
+    ]);
+    expect((await stateOf(stuck)).status).toBe('waiting');
   });
 });

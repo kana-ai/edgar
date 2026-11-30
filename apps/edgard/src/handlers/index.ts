@@ -2,6 +2,7 @@ import type { Handlers } from '../http/pipeline';
 import { createAccount, createMembers, type AccountDependencies } from './account';
 import {
   createRunsCancel,
+  createRunsDelete,
   createRunsRetry,
   createRunsReturn,
   createWritesResend,
@@ -83,6 +84,7 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
     runsRetry: createRunsRetry(dependencies),
     runsReturn: createRunsReturn(dependencies),
     runsCancel: createRunsCancel(dependencies),
+    runsDelete: createRunsDelete(dependencies),
     writesResend: createWritesResend(dependencies),
     questionsAnswer: createQuestionsAnswer(dependencies),
     pause: createPause(dependencies),

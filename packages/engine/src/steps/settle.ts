@@ -2,9 +2,11 @@ import {
   err,
   ok,
   problem,
+  type CallFailure,
   type CallKey,
   type Problem,
   type Result,
+  type RunId,
   type StepId,
 } from '@edgar/core';
 import { jsonb, type Database, type DatabaseTransaction, type JsonValue } from '@edgar/database';
@@ -243,6 +245,47 @@ export async function cancelHeld(
 }
 
 /**
+ * Counts the outage requeues a step already had, which its next outage backs off from; a lookup's requeues count apart.
+ * @param database The database or the step's transaction.
+ * @param runId The run.
+ * @param stepId The step.
+ * @returns How many times an outage requeued the step.
+ */
+export async function outageRequeues(
+  database: Database,
+  runId: RunId,
+  stepId: StepId,
+): Promise<number> {
+  const row = await database
+    .selectFrom('step_events')
+    .select(sql<number>`count(*)::int`.as('requeues'))
+    .where('run_id', '=', runId)
+    .where('type', '=', 'run_requeued')
+    .where(sql<string>`data->>'step'`, '=', stepId)
+    .where(sql<string | null>`data->>'lookup'`, 'is', null)
+    .executeTakeFirstOrThrow();
+  return row.requeues;
+}
+
+/**
+ * The journal data of a backoff: a requeue names its step, the outage's kind and its code, so a run that waits says why.
+ * @param row The step row.
+ * @param decision The retry or requeue.
+ * @returns The event data.
+ */
+function backoffData(row: StepRow, decision: Backoff): JsonValue {
+  if (decision.do === 'retry') return { afterSeconds: decision.afterSeconds };
+  const { failure } = decision;
+  const code = 'code' in failure && typeof failure.code === 'string' ? { code: failure.code } : {};
+  return { afterSeconds: decision.afterSeconds, step: row.id, kind: failure.kind, ...code };
+}
+
+/** A retry, or a requeue with the outage that caused it. */
+type Backoff =
+  | { readonly do: 'retry'; readonly afterSeconds: number }
+  | { readonly do: 'requeue'; readonly afterSeconds: number; readonly failure: CallFailure };
+
+/**
  * Sends the step and its run back to the queue after a backoff, unless a cancel was asked; a requeue gives back the attempt it did not spend.
  * @param open The outcome transaction.
  * @param execution The execution.
@@ -254,7 +297,7 @@ export async function backOff(
   open: DatabaseTransaction,
   execution: Execution,
   row: StepRow,
-  decision: { readonly do: 'retry' | 'requeue'; readonly afterSeconds: number },
+  decision: Backoff,
 ): Promise<Result<StepOutcome, Problem>> {
   const left = await leave(open, execution, {
     ...commitBase(execution),
@@ -271,7 +314,7 @@ export async function backOff(
     },
     event: {
       type: decision.do === 'retry' ? 'step_retry' : 'run_requeued',
-      data: { afterSeconds: decision.afterSeconds },
+      data: backoffData(row, decision),
     },
     unlessCancelled: true,
   });

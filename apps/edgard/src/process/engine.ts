@@ -640,9 +640,13 @@ async function run(
     fixes,
   };
   const feeding = feedLoops(database, polled, logger);
-  const watch = watchOf(sources, polled, release, signal);
+  const watch = {
+    ...watchOf(sources, polled, release, signal),
+    streaks: new Map<string, number>(),
+  };
   const watching = watchLoop('pull', () => watchPulls(database, watch), signal, logger);
-  const deploys = { ...watch, releases: sources.releases, now: () => new Date(), held };
+  const now = () => new Date();
+  const deploys = { ...watch, releases: sources.releases, now, held, streaks: new Map() };
   const deploying = watchLoop('deploy', () => watchDeploys(database, deploys), signal, logger);
   const slack = startReplies(sources, { ...options, logger }, signal);
   const sweeping = sweepOf(root, database, context, options, signal);

@@ -191,13 +191,8 @@ export {
   type WindowOptions,
   type WindowSchedule,
 } from './feeds/windows';
-export {
-  PullWatch,
-  watchPulls,
-  type PullTally,
-  type WatchFailure,
-  type WatchOptions,
-} from './feeds/pulls';
+export { PullWatch, watchPulls, type PullTally, type WatchOptions } from './feeds/pulls';
+export { watchTroubleSignal, type WatchFailure } from './feeds/faults';
 export {
   DeployHeard,
   deploySignal,
