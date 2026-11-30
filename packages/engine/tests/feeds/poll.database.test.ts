@@ -365,6 +365,27 @@ describe('pollFeed', () => {
     expect(stored.runs[2]?.input).not.toHaveProperty('item.requestedBy');
   });
 
+  test('carries the person an item belongs to into its run, cleaned, and nobody for an item without a name left', async () => {
+    const project = await oneFeed();
+    const source = feeder([
+      ok(
+        page(
+          [
+            card('c-1', { owner: { name: 'Ana\u{0} Ruiz', role: 'assignee' } }),
+            card('c-2', { owner: { name: '\u{0}', role: 'creator' } }),
+          ],
+          'p-1',
+        ),
+      ),
+    ]);
+    await pollFeed(database(), options(source.feeder));
+    const stored = await storedFor(project);
+    expect(stored.runs[0]?.input).toMatchObject({
+      item: { owner: { name: 'Ana Ruiz', role: 'assignee' } },
+    });
+    expect(stored.runs[1]?.input).not.toHaveProperty('item.owner');
+  });
+
   test("starts a run on the requester's behalf when they wrote the card and are a member, and on nobody's otherwise", async () => {
     const project = await oneFeed();
     await database()

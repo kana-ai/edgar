@@ -38,6 +38,7 @@ describe('runsHref', () => {
       ticket: 'OCT-12',
       project: 'payments',
       startedBy: 'lena+ops@example.com',
+      ticketOwner: 'Mei Chen',
       stage: 'running',
       repository: 'acme/web',
       when: '7d',
@@ -61,6 +62,7 @@ describe('runsAddressOf', () => {
       runsAddressOf({
         project: 'Not A Slug',
         startedBy: 'someone',
+        ticketOwner: ' ',
         stage: 'done',
         repository: 'no-slash',
         when: 'forever',

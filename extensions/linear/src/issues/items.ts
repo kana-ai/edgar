@@ -7,6 +7,7 @@ import {
   type Priority,
   type ProviderError,
   type Result,
+  type TicketOwner,
 } from '@edgar/core';
 import { contextOf, contextsOf, type IssueContext } from './context';
 import {
@@ -79,6 +80,30 @@ function requested(
 }
 
 /**
+ * Names the person an issue belongs to: its assignee, else its creator, each by name or by address when Linear gives none; the API key's own user is never named, so a card assigned to Edgar names its creator, and a card Edgar filed and holds names nobody.
+ * @param issue The issue.
+ * @param viewer The API key's user.
+ * @returns The item's owner, or nothing.
+ */
+function ownedBy(issue: Issue, viewer: Viewer): { readonly owner?: TicketOwner } {
+  const assignee = issue.assignee?.id === viewer.id ? null : issue.assignee;
+  const creator = issue.creator?.id === viewer.id ? null : issue.creator;
+  if (assignee !== null) return { owner: named(assignee, 'assignee') };
+  return creator === null ? {} : { owner: named(creator, 'creator') };
+}
+
+/**
+ * Names a person as a card's owner: by name, or by address when Linear gives none.
+ * @param person The person.
+ * @param role Whether they are the card's assignee or its creator.
+ * @returns The owner.
+ */
+function named(person: Person, role: TicketOwner['role']): TicketOwner {
+  const name = person.name?.trim() ?? '';
+  return { name: name === '' ? person.email : name, role };
+}
+
+/**
  * Maps one Linear issue to a feed item, with its text untrusted, its short key such as ENG-412, its priority when it is not normal, and its link rebuilt on linear.app, flagged when it is assigned to the API key's own user.
  * @param issue The issue.
  * @param viewer The id of the API key's user.
@@ -123,6 +148,7 @@ export async function itemsOf(
       return {
         ...toItem(issue, viewer.id),
         ...requested(issue, viewer, read),
+        ...ownedBy(issue, viewer),
         ...contextOf(issue, read),
       };
     }),

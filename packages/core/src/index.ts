@@ -87,6 +87,7 @@ export {
   type Priority,
   type Silence,
   type SilenceReason,
+  type TicketOwner,
   type Trust,
   type UpstreamId,
 } from './sources/feeder';

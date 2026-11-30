@@ -119,6 +119,35 @@ export const Dark: Story = {
   globals: { colorScheme: 'dark' },
 };
 
+export const TicketOwner: Story = {
+  name: 'A run opened to show its ticket owner and pull request',
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getAllByRole('row')).toHaveLength(11);
+    await userEvent.click(
+      canvas.getByRole('button', { name: 'Show the ticket and links of Upgrade the payments SDK' }),
+    );
+    await expect(canvas.getAllByRole('row')).toHaveLength(12);
+    await expect(canvas.getByText('Created by Hana Sato')).toBeVisible();
+    await expect(canvas.getByRole('link', { name: 'Pull request' })).toHaveAttribute(
+      'href',
+      'https://github.com/acme/platform/pull/409',
+    );
+    await expect(args.onOpenRun).not.toHaveBeenCalled();
+    await userEvent.click(
+      canvas.getByRole('button', {
+        name: 'Show the ticket and links of Retry webhooks with backoff',
+      }),
+    );
+    await expect(canvas.getByText('Assigned to Mei Chen')).toBeVisible();
+    await userEvent.click(
+      canvas.getByRole('button', { name: 'Hide the ticket and links of Upgrade the payments SDK' }),
+    );
+    await expect(canvas.queryByText('Created by Hana Sato')).toBeNull();
+    await expect(canvas.getAllByRole('row')).toHaveLength(12);
+  },
+};
+
 export const MiddlePage: Story = {
   name: 'Page 6 of 32',
   args: { runs: loaded(RUNS_MIDDLE_PAGE) },
@@ -214,6 +243,18 @@ export const PickShortFilter: Story = {
     await userEvent.click(await page.findByRole('option', { name: 'Running' }));
     await userEvent.click(page.getByRole('button', { name: 'Apply' }));
     await expect(args.onFilter).toHaveBeenCalledWith('stage', 'running');
+  },
+};
+
+export const PickTicketOwner: Story = {
+  name: 'Pick a ticket owner',
+  play: async ({ args, canvasElement }) => {
+    const page = within(document.body);
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Ticket owner' }));
+    await userEvent.click(await page.findByRole('combobox', { name: 'Ticket owner' }));
+    await userEvent.click(await page.findByRole('option', { name: 'Mei Chen' }));
+    await userEvent.click(page.getByRole('button', { name: 'Apply' }));
+    await expect(args.onFilter).toHaveBeenCalledWith('ticketOwner', 'Mei Chen');
   },
 };
 
