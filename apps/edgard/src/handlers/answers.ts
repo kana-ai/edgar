@@ -73,6 +73,21 @@ function readableAnswer(
 }
 
 /**
+ * Reads what a person answered in their words: their text, else the label of the option they chose.
+ * @param input The option and the text they sent.
+ * @param asked The question, for its option labels.
+ * @returns The answer to quote, or nothing when they sent neither.
+ */
+function answerOf(
+  input: { readonly optionId?: string | undefined; readonly text?: string | undefined },
+  asked: z.output<typeof OpenQuestion> | undefined,
+): { readonly answer?: string } {
+  const label = asked?.options.find((option) => option.optionId === input.optionId)?.label;
+  const said = input.text ?? label ?? input.optionId;
+  return said === undefined ? {} : { answer: said };
+}
+
+/**
  * Builds the answer handler. A question is the step a run waits on a person at, so its id is that step's id; the answer is a signal on the run's wait signal, kept once per question, carrying `{answer: optionId}`, `{text}` or both; an option the question does not offer, or an answer the waiting step cannot read, is refused before anything is kept. A question of a hidden run is not found.
  * @param dependencies The database and release.
  * @returns The handler.
@@ -120,6 +135,7 @@ export function createQuestionsAnswer(
           sender: { kind: 'member', id: context.scope.key },
           release: dependencies.release,
           answeredBy: context.scope.email,
+          ...answerOf(input, asked),
         });
         return sent.ok ? ok(id) : sent;
       },
