@@ -4,6 +4,7 @@ import {
   operationId,
   problem,
   type CallFailure,
+  type CallKey,
   type CheckRun,
   type Forge,
   type Result,
@@ -172,13 +173,48 @@ async function based(
 const rerunMessage = 'Run the checks again';
 
 /**
+ * The trailer that names a CI cycle's call on its empty commit, so a lost answer to the commit can be told from someone else's push.
+ * @param key The cycle's call key.
+ * @returns The trailer line.
+ */
+function callTrailer(key: CallKey): string {
+  return `Edgar-Call: ${key}`;
+}
+
+/**
+ * Finds the empty commit an earlier send of the same cycle made before its answer was lost: the run's branch moved from the head the cycle read to a commit on it that names the cycle's call key. A forge that cannot read a commit finds none.
+ * @param forge The forge.
+ * @param state The drafted state.
+ * @param key The cycle's call key.
+ * @param signal Stops the reads.
+ * @returns The commit, undefined when there is none, or the failure of a read.
+ */
+async function madeBefore(
+  forge: Forge,
+  state: DraftedState,
+  key: CallKey,
+  signal: AbortSignal,
+): Promise<Result<{ readonly sha: string } | undefined, CallFailure>> {
+  const head = await forge.head(state.project.repository, state.branch, signal);
+  if (!head.ok) return head;
+  const at = head.value;
+  if (at === undefined || at === state.head || forge.commitOf === undefined) return ok(undefined);
+  const commit = await forge.commitOf(state.project.repository, at, signal);
+  if (!commit.ok) return commit;
+  const ours =
+    commit.value.parents[0] === state.head &&
+    commit.value.message.split('\n').includes(callTrailer(key));
+  return ok(ours ? { sha: at } : undefined);
+}
+
+/**
  * Re-runs head checks and counts each rerun by name. When the forge refuses to rerun a check, as a GitHub App without write on Actions or Checks does, one empty commit on the run's own branch runs every check again, and counts as a rerun of each refused check; a squash merge drops it. When the forge refuses the empty commit too, each refused check spends all its reruns, so its failure counts as real and goes to the fixer by name.
- * shortcut: a lost answer to the empty commit makes the retry find the branch moved, a conflict that ends the run; look the commit up by its message on the branch when that shows up.
+ * The empty commit names the cycle's call key in a trailer, so a send of the same cycle after a lost answer finds that commit and makes no second one.
  * @param forge The forge.
  * @param state The drafted state, with the CI progress so far.
  * @param checks The checks to rerun, by id, and the head's checks, to name them.
  * @param maxReruns How many reruns one check gets.
- * @param signal Stops the calls.
+ * @param call The cycle's call key and the signal that stops the calls.
  * @returns The state with the reruns spent and the head they run on, or a failure to try again, or a moved branch.
  */
 async function rerun(
@@ -186,8 +222,9 @@ async function rerun(
   state: DraftedState,
   checks: { readonly ids: readonly string[]; readonly head: readonly CheckRun[] },
   maxReruns: number,
-  signal: AbortSignal,
+  call: { readonly key: CallKey; readonly signal: AbortSignal },
 ): Promise<Result<DraftedState, CallFailure>> {
+  const { key, signal } = call;
   const reruns = { ...state.ci.reruns };
   const refused: string[] = [];
   const asked: string[] = [];
@@ -203,17 +240,22 @@ async function rerun(
     } else refused.push(check.name);
   }
   if (refused.length === 0) return spent(state.head);
-  const made = await forge.commit(
-    {
-      repository: state.project.repository,
-      branch: state.branch,
-      expectedHead: state.head,
-      message: rerunMessage,
-      files: [],
-      signOff: state.project.signOff,
-    },
-    signal,
-  );
+  const earlier = await madeBefore(forge, state, key, signal);
+  if (!earlier.ok) return earlier;
+  const made =
+    earlier.value === undefined
+      ? await forge.commit(
+          {
+            repository: state.project.repository,
+            branch: state.branch,
+            expectedHead: state.head,
+            message: `${rerunMessage}\n\n${callTrailer(key)}`,
+            files: [],
+            signOff: state.project.signOff,
+          },
+          signal,
+        )
+      : ok(earlier.value);
   if (!made.ok && (made.error.retry === 'temporary' || made.error.kind === 'conflict')) return made;
   for (const name of refused) reruns[name] = made.ok ? (reruns[name] ?? 0) + 1 : maxReruns;
   return spent(made.ok ? made.value.sha : state.head);
@@ -249,6 +291,7 @@ function inputOf(
  * @param context The step's context.
  * @param state The drafted state.
  * @param signal Stops the calls.
+ * @param key The cycle's call key, which names its empty commit.
  * @returns The state with the CI progress, a later, or the stop.
  */
 export async function cycled(
@@ -256,6 +299,7 @@ export async function cycled(
   context: StepContext,
   state: DraftedState,
   signal: AbortSignal,
+  key: CallKey,
 ): Promise<Result<DraftedState, CallFailure>> {
   if (settled(state.ci)) return ok(state);
   const project = await current(ports, context, state);
@@ -275,7 +319,7 @@ export async function cycled(
     case 'rerun': {
       const checks = { ids: action.checks, head: head.value };
       const limit = ports.limits.maxRepairs;
-      return rerun(forge.value, { ...state, ci: ci.value }, checks, limit, signal);
+      return rerun(forge.value, { ...state, ci: ci.value }, checks, limit, { key, signal });
     }
     case 'ready':
       return ok({
