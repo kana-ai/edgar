@@ -11,6 +11,7 @@ import { jsonb, type Database, type DatabaseTransaction, type JsonValue } from '
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { tellCancelled, tellEnded, type Ending } from '../delivery/endings';
+import type { RunPage } from '../delivery/notify';
 import { errors } from '../error';
 import type { RunStatus } from '../machine/run';
 import type { StepStatus } from '../machine/step';
@@ -29,6 +30,7 @@ export interface Execution {
   readonly random: () => number;
   readonly leaseUntil: () => number;
   readonly agents?: AgentPort;
+  readonly runPage?: RunPage;
 }
 
 /** A step row as the executor reads it. */
@@ -142,7 +144,8 @@ export async function failStep(
     event: { type: 'run_failed', data: json },
   });
   if (!left.ok) return left;
-  await tellEnded(open, execution.fence.runId, await endingOf(open, step.id, facts));
+  const ending = await endingOf(open, step.id, facts);
+  await tellEnded(open, execution.fence.runId, ending, execution.runPage);
   return ok({ step: 'failed', run: 'failed' });
 }
 

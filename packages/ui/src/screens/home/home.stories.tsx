@@ -110,14 +110,14 @@ export const Light: Story = {
     await expect(
       within(panel).getByText('Which staging database should the migration use?'),
     ).toBeVisible();
-    await userEvent.click(canvas.getByRole('button', { name: /Upgrade the payments SDK/ }));
+    await userEvent.click(canvas.getByRole('button', { name: /^Upgrade the payments SDK$/ }));
     await expect(args.onSelect).toHaveBeenCalledWith(PAYMENTS.key);
     await expect(
       await within(panel).findByText('Merge pull request #1182 into main?'),
     ).toBeVisible();
     await userEvent.click(within(panel).getByRole('button', { name: /Approve/ }));
     await expect(args.onApprove).toHaveBeenCalledWith(PAYMENTS.key);
-    await userEvent.click(canvas.getByRole('button', { name: /Move sessions to the new store/ }));
+    await userEvent.click(canvas.getByRole('button', { name: /^Move sessions to the new store$/ }));
   },
 };
 
@@ -158,7 +158,7 @@ export const ApprovalKeyboard: Story = {
     const panel = await canvas.findByRole('complementary', { name: 'Run details' });
     await expect(within(panel).getByText('Merge pull request #1182 into main?')).toBeVisible();
     await waitFor(() =>
-      expect(canvas.getByRole('button', { name: /Upgrade the payments SDK/ })).toHaveFocus(),
+      expect(canvas.getByRole('button', { name: /^Upgrade the payments SDK$/ })).toHaveFocus(),
     );
     await userEvent.keyboard('{Meta>}{Enter}{/Meta}');
     await expect(args.onApprove).toHaveBeenCalledWith(PAYMENTS.key);
@@ -184,7 +184,7 @@ export const NothingWaiting: Story = {
     await expect(canvas.getByRole('heading', { name: 'Nothing needs you' })).toBeVisible();
     await userEvent.click(canvas.getByRole('button', { name: 'Open Runs' }));
     await expect(args.onOpenRuns).toHaveBeenCalledOnce();
-    await userEvent.click(canvas.getByRole('button', { name: /Fix the flaky checkout test/ }));
+    await userEvent.click(canvas.getByRole('button', { name: /^Fix the flaky checkout test$/ }));
     await expect(args.onSelect).toHaveBeenCalledWith('R-2490');
   },
 };

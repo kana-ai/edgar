@@ -9,6 +9,7 @@ import {
 import { sql } from 'kysely';
 import { backoffSeconds, defaultRetryPolicy, internalRetryBudget } from '../budget/budget';
 import { tellCancelled, tellEnded } from '../delivery/endings';
+import type { RunPage } from '../delivery/notify';
 import { errors } from '../error';
 import { unfinishedStep } from '../store/cancel';
 import { commit, type RunPatch } from '../store/guard';
@@ -25,6 +26,7 @@ export interface ReapOptions {
   readonly release: string;
   readonly limit: number;
   readonly random: () => number;
+  readonly runPage?: RunPage;
 }
 
 /** An expired run lease: its run and the epoch it was taken at. */
@@ -91,7 +93,7 @@ export async function reapLease(
       },
     });
     if (!moved.ok) return moved;
-    if (target.to === 'parked') await tellEnded(open, id, 'crashed');
+    if (target.to === 'parked') await tellEnded(open, id, 'crashed', options.runPage);
     if (target.to === 'cancelled') await tellCancelled(open, id);
   }
   const deleted = await open

@@ -417,6 +417,6 @@ async function lookupFailed(
     ...(requeue ? { unlessCancelled: true } : {}),
   });
   if (!left.ok) return left;
-  if (!requeue) await tellEnded(open, execution.fence.runId, 'unknown');
+  if (!requeue) await tellEnded(open, execution.fence.runId, 'unknown', execution.runPage);
   return ok({ step: 'unknown', run: requeue ? 'pending' : 'parked' });
 }
