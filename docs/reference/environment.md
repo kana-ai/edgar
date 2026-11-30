@@ -68,16 +68,16 @@ When `EDGAR_SECRET_KEY` is set, members can also store their own credentials wit
 
 1. the stored subscription tokens of the member who started the run; a subscription never serves another member's run;
 2. the workspace subscription tokens, in the order they are listed, each once;
-3. the stored API keys of the member who started the run, then the API keys other members lend, oldest first;
+3. the stored API keys of the member who started the run, oldest first;
 4. `ANTHROPIC_API_KEY`.
 
 For `api.openai.com`, the proxy uses ChatGPT logins first and API keys only as a last resort:
 
 1. the stored ChatGPT logins of the member who started the run;
-2. the stored API keys of the member who started the run, then the API keys other members lend, oldest first;
+2. the stored API keys of the member who started the run, oldest first;
 3. `OPENAI_API_KEY`.
 
-A run of a card an Admin asked for with `edgar run card` counts as started by that Admin; asked on the host with no member signed in, it counts as started by the card's author, as a polled card does. A run started from a polled card counts as started by the person who wrote it, when they are on the project's team (every grant of theirs in `[access]` is an Operator or Admin role) and have signed in. On a GitHub feed they are found by the `github_id` of their grant, never by the address GitHub shows. On another tracker they are found by the tracker's verified address, and only when the person who asked for the card is its author. Otherwise the run counts as started by nobody, and uses only lent API keys and the workspace variables.
+A run of a card an Admin asked for with `edgar run card` counts as started by that Admin; asked on the host with no member signed in, it counts as started by the card's author, as a polled card does. A run started from a polled card counts as started by the person who wrote it, when they are on the project's team (every grant of theirs in `[access]` is an Operator or Admin role) and have signed in. On a GitHub feed they are found by the `github_id` of their grant, never by the address GitHub shows. On another tracker they are found by the tracker's verified address, and only when the person who asked for the card is its author. Otherwise the run counts as started by nobody, and uses only the workspace variables.
 
 Without `EDGAR_SECRET_KEY`, only the workspace variables are used, in the same order.
 

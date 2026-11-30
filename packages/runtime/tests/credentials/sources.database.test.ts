@@ -104,14 +104,12 @@ async function session(requester: MemberId | null) {
  * Stores a credential a test needs.
  * @param owner Its owner.
  * @param value Its value.
- * @param lent Whether its owner lends it.
  * @param kind How it is sent, an API key by default.
  * @returns Its id.
  */
 async function stored(
   owner: MemberId,
   value: string,
-  lent: boolean,
   kind: CredentialKind = 'api_key',
 ): Promise<string> {
   const result = await storeCredential(database, key, {
@@ -119,7 +117,6 @@ async function stored(
     provider: 'anthropic',
     kind,
     value,
-    lent,
     checked: { state: 'active' },
     at: new Date(),
   });
@@ -127,14 +124,13 @@ async function stored(
   return result.value.id;
 }
 
-const adaOwn = await stored(ada, 'sentinel-ada-own', false);
-const graceLent = await stored(grace, 'sentinel-grace-lent', true);
-await stored(grace, 'sentinel-grace-private', false);
-const linusRetired = await stored(linus, 'sentinel-linus-retired', true);
+const adaOwn = await stored(ada, 'sentinel-ada-own');
+await stored(grace, 'sentinel-grace-private');
+const linusRetired = await stored(linus, 'sentinel-linus-retired');
 await retireCredential(database, linus, linusRetired);
-const graceSubscription = await stored(grace, 'sentinel-grace-subscription', false, 'subscription');
-const adaSubscription = await stored(ada, 'sentinel-ada-subscription', false, 'subscription');
-const linusSubscription = await stored(linus, 'sentinel-linus-subscription', true, 'subscription');
+await stored(grace, 'sentinel-grace-subscription', 'subscription');
+const adaSubscription = await stored(ada, 'sentinel-ada-subscription', 'subscription');
+const linusSubscription = await stored(linus, 'sentinel-linus-subscription', 'subscription');
 await retireCredential(database, linus, linusSubscription);
 
 const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -170,7 +166,6 @@ async function storedOpenai(owner: MemberId, kind: CredentialKind, value: string
     provider: 'openai',
     kind,
     value,
-    lent: false,
     checked: { state: 'active' },
     at: new Date(),
   });
@@ -201,7 +196,6 @@ const allLimited: Readonly<Record<string, number>> = {
   'sentinel-grace-subscription': 429,
   'sentinel-workspace-token': 429,
   'sentinel-ada-own': 429,
-  'sentinel-grace-lent': 429,
 };
 
 /**
@@ -274,7 +268,7 @@ function upstream(statuses: Readonly<Record<string, number>> = {}) {
 }
 
 describe('memberCredentials', () => {
-  test("sends the requester's own subscription, then the workspace token, then own and lent keys, then the workspace key; never a teammate's subscription", async () => {
+  test("sends the requester's own subscription, then the workspace token, then their own key, then the workspace key; never a teammate's key or subscription", async () => {
     const ids = await session(ada);
     const { store, lost } = storeOf(ids);
     const first = upstream(allLimited);
@@ -283,7 +277,6 @@ describe('memberCredentials', () => {
       'sentinel-ada-subscription',
       'sentinel-workspace-token',
       'sentinel-ada-own',
-      'sentinel-grace-lent',
       'sentinel-workspace',
     ]);
     expect(lost).toEqual([]);
@@ -293,26 +286,26 @@ describe('memberCredentials', () => {
   test('rests each limited one and records who paid', async () => {
     const ids = await session(ada);
     const { store, lost } = storeOf(ids);
-    const first = upstream({ ...allLimited, 'sentinel-grace-lent': 200 });
+    const first = upstream({ ...allLimited, 'sentinel-ada-own': 200 });
     await store.use('api.anthropic.com', first.send, 'request-1');
-    const second = upstream({ 'sentinel-grace-lent': 429 });
+    const second = upstream({ 'sentinel-ada-own': 429 });
     await store.use('api.anthropic.com', second.send, 'request-2');
     const rows = await database
       .selectFrom('credentials')
       .select(['id', 'state', 'limited_until'])
-      .where('id', 'in', [adaOwn, graceLent, adaSubscription])
+      .where('id', 'in', [adaOwn, adaSubscription])
       .execute();
     const payers = await database
       .selectFrom('credential_usage')
       .select(['request_key', 'credential_id'])
       .where('session_id', '=', ids.sessionId)
       .execute();
-    expect(second.seen).toEqual(['sentinel-grace-lent', 'sentinel-workspace']);
-    expect(rows.map((row) => row.state)).toEqual(['limited', 'limited', 'limited']);
+    expect(second.seen).toEqual(['sentinel-ada-own', 'sentinel-workspace']);
+    expect(rows.map((row) => row.state)).toEqual(['limited', 'limited']);
     expect(rows.every((row) => (row.limited_until?.getTime() ?? 0) > Date.now() + 590_000)).toBe(
       true,
     );
-    expect(payers).toEqual([{ request_key: 'request-1', credential_id: graceLent }]);
+    expect(payers).toEqual([{ request_key: 'request-1', credential_id: adaOwn }]);
     expect(lost).toEqual([]);
     await rested();
   });
@@ -338,42 +331,28 @@ describe('memberCredentials', () => {
       .execute();
   });
 
-  test('a run nobody started uses only lent keys and the workspace credentials, never a member subscription, a private key or a retired one', async () => {
+  test("a run nobody started uses only the workspace credentials, never a member's key, subscription or retired one", async () => {
     const { store } = storeOf(await session(null));
     const answers = upstream(allLimited);
     await store.use('api.anthropic.com', answers.send, 'request-1');
-    expect(answers.seen).toEqual([
-      'sentinel-workspace-token',
-      'sentinel-grace-lent',
-      'sentinel-workspace',
-    ]);
-    expect(store.secrets()).toEqual([
-      'sentinel-grace-lent',
-      'sentinel-workspace-token',
-      'sentinel-workspace',
-    ]);
+    expect(answers.seen).toEqual(['sentinel-workspace-token', 'sentinel-workspace']);
+    expect(store.secrets()).toEqual(['sentinel-workspace-token', 'sentinel-workspace']);
     await rested();
   });
 
-  test('a subscription its owner marked lent still never serves a teammate', async () => {
-    await database
-      .updateTable('credentials')
-      .set({ lent: true })
-      .where('id', '=', graceSubscription)
-      .execute();
-    const { store, lost } = storeOf(await session(ada));
-    const sent = upstream(allLimited);
+  test("a teammate's run uses their own keys and never the other member's", async () => {
+    const { store, lost } = storeOf(await session(grace));
+    const sent = upstream({ ...allLimited, 'sentinel-grace-private': 429 });
     await store.use('api.anthropic.com', sent.send, 'request-1');
-    await database
-      .updateTable('credentials')
-      .set({ lent: false })
-      .where('id', '=', graceSubscription)
-      .execute();
-    expect([
-      sent.seen.slice(0, 2),
-      sent.seen.includes('sentinel-grace-subscription'),
-      lost,
-    ]).toEqual([['sentinel-ada-subscription', 'sentinel-workspace-token'], false, []]);
+    expect([sent.seen, lost]).toEqual([
+      [
+        'sentinel-grace-subscription',
+        'sentinel-workspace-token',
+        'sentinel-grace-private',
+        'sentinel-workspace',
+      ],
+      [],
+    ]);
     await rested();
   });
 });
@@ -446,7 +425,6 @@ describe('credentialSecrets', () => {
         'sentinel-ada-refresh',
         'sentinel-ada-subscription',
         'sentinel-grace-access',
-        'sentinel-grace-lent',
         'sentinel-grace-private',
         'sentinel-grace-refresh',
         'sentinel-grace-subscription',

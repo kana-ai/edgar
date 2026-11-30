@@ -184,7 +184,7 @@ describe('commands from the route table', () => {
       error: '--value is read from stdin, never from an argument.',
     });
     expect(helpOf('credentialsAdd')).toBe(
-      'edgar credentials add --provider <string> --kind <string> [--lent <boolean>] [--json] < value on stdin',
+      'edgar credentials add --provider <string> --kind <string> [--json] < value on stdin',
     );
   });
 });

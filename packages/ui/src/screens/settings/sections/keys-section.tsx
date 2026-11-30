@@ -51,7 +51,6 @@ const helpOf = (modelKey: ModelKey): string =>
   [
     modelKey.kind === 'api_key' ? 'API key' : 'Subscription',
     ...(modelKey.mine ? [] : [modelKey.owner]),
-    modelKey.lent ? 'lent to teammates' : 'not lent',
   ].join(' · ');
 
 const KeyRow = ({
@@ -168,8 +167,7 @@ export const KeysSection = ({
           title="No model keys yet"
           action={<AddButton onAdd={onAdd} />}
         >
-          Add an Anthropic or OpenAI key so agent runs can call a model. Lend it, and teammates’
-          runs can use it too.
+          Add an Anthropic or OpenAI key so the agent runs you start can call a model.
         </StatePage>
       ) : null}
       {keys?.map((modelKey) => (

@@ -5,13 +5,12 @@ const Provider = z.enum(['anthropic', 'openai']);
 
 const Kind = z.enum(['subscription', 'api_key']);
 
-/** A credential to store: its provider, its kind, the value read from stdin, and whether its owner lends it to teammates' runs (a subscription only when edgar.toml allows it); an OpenAI subscription is the content of a Codex auth.json, which may span lines. */
+/** A credential to store: its provider, its kind and the value read from stdin; it pays only for its owner's runs. An OpenAI subscription is the content of a Codex auth.json, which may span lines. */
 export const CredentialInput = z
   .strictObject({
     provider: Provider,
     kind: Kind,
     value: z.string().min(8).max(16_384),
-    lent: z.boolean().default(false),
   })
   .refine(
     (input) =>
@@ -29,7 +28,6 @@ export const Credential = z.strictObject({
   owner: z.email().max(320),
   provider: Provider,
   kind: Kind,
-  lent: z.boolean(),
   state: z.enum(['active', 'limited', 'broken', 'retired']),
   limitedUntil: Instant.nullable(),
   lastCheckedAt: Instant.nullable(),

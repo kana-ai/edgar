@@ -64,7 +64,6 @@ function credential(owner: MemberId, value: string): NewCredential {
     provider: 'anthropic',
     kind: 'subscription',
     value,
-    lent: false,
     checked: { state: 'active' },
     at,
   };
@@ -97,7 +96,6 @@ describe('stored credentials', () => {
       provider: 'anthropic',
       kind: 'subscription',
       state: 'active',
-      lent: false,
     });
   });
 

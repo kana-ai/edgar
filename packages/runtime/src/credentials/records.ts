@@ -15,20 +15,18 @@ export interface CredentialView {
   readonly owner: string;
   readonly provider: Vendor;
   readonly kind: CredentialKind;
-  readonly lent: boolean;
   readonly state: 'active' | 'limited' | 'broken' | 'retired';
   readonly limitedUntil: Date | null;
   readonly lastCheckedAt: Date | null;
   readonly createdAt: Date;
 }
 
-/** A credential to store: whose it is, what it is, whether it is lent, and what its check found. */
+/** A credential to store: whose it is, what it is, and what its check found. */
 export interface NewCredential {
   readonly member: MemberId;
   readonly provider: Vendor;
   readonly kind: CredentialKind;
   readonly value: string;
-  readonly lent: boolean;
   readonly checked: Checked;
   readonly at: Date;
 }
@@ -51,7 +49,6 @@ async function viewsOf(
       'members.email as owner',
       'credentials.provider',
       'credentials.kind',
-      'credentials.lent',
       'credentials.state',
       'credentials.limited_until as limitedUntil',
       'credentials.last_checked_at as lastCheckedAt',
@@ -101,7 +98,6 @@ export async function storeCredential(
         provider: credential.provider,
         kind: credential.kind,
         sealed: seal(key, value.value),
-        lent: credential.lent,
         state: credential.checked.state,
         limited_until: limited,
         last_checked_at: credential.at,

@@ -54,7 +54,7 @@ export const Timeline = z.strictObject({
   stages: z.array(TimelineStage).max(50),
 });
 
-/** Who paid for one model request: the requester's own key, a key another member lends, or the workspace key; a stored key names its member by email, never the key itself. */
+/** Who paid for one model request: the requester's own key, another member's key, lent before EDGAR stopped lending, or the workspace key; a stored key names its member by email, never the key itself. */
 const Payer = z.strictObject({
   kind: z.enum(['own', 'lent', 'workspace']),
   owner: z.email().max(320).optional(),

@@ -49,7 +49,7 @@ function candidateOf(
 }
 
 /**
- * Reads the stored credentials a run may use for one provider, in order: subscriptions (Claude tokens or ChatGPT logins), then API keys; a run uses those of the member who started it and the API keys other members lend, never another member's subscription; within each kind the requester's come first, then the oldest. A limited one counts again once its reset passed, and one that cannot be decrypted or read is reported and skipped.
+ * Reads the stored credentials a run may use for one provider, in order: subscriptions (Claude tokens or ChatGPT logins), then API keys; a run uses only those of the member who started it, oldest first within each kind. A limited one counts again once its reset passed, and one that cannot be decrypted or read is reported and skipped.
  * @param source The session's source.
  * @param provider The provider.
  * @returns The candidates, or the database failure.
@@ -75,17 +75,8 @@ async function candidatesOf(
           ]),
         ]),
       )
-      .where((where) =>
-        where.or([
-          where('credentials.member_id', '=', where.ref('runs.requested_by')),
-          where.and([
-            where('credentials.lent', '=', true),
-            where('credentials.kind', '=', 'api_key'),
-          ]),
-        ]),
-      )
+      .whereRef('credentials.member_id', '=', 'runs.requested_by')
       .orderBy(sql`credentials.kind = 'subscription'`, 'desc')
-      .orderBy(sql`credentials.member_id IS NOT DISTINCT FROM runs.requested_by`, 'desc')
       .orderBy('credentials.created_at')
       .orderBy('credentials.id')
       .execute(),

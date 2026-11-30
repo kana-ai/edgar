@@ -7,7 +7,6 @@ const stored = {
   owner: 'ada@example.com',
   provider: 'anthropic',
   kind: 'api_key',
-  lent: true,
   state: 'active',
   limitedUntil: null,
   lastCheckedAt: '2026-11-28T09:02:00.000Z',
@@ -40,7 +39,6 @@ const key = {
   provider: 'anthropic',
   kind: 'api_key',
   value: 'sk-test-12345678',
-  lent: true,
 } as const;
 
 beforeEach(() => {
