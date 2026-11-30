@@ -19,6 +19,7 @@ import { sql } from 'kysely';
 import { z } from 'zod';
 import { deliveryRetryPolicy } from '../budget/budget';
 import { errors } from '../error';
+import { filedNotice } from '../feeds/mirror';
 import { enqueue, type OutboxMessage, type OutboxSent } from './outbox';
 import { outward } from './owe';
 
@@ -426,6 +427,25 @@ async function noticeOf(
 }
 
 /**
+ * Names in a notice of a run the card filed for its machine-written item, and the item's source, read from the run's settings as delivery renders it, so a card filed just before is found.
+ * @param database The typed database.
+ * @param run The run the notice belongs to, if any.
+ * @param notice The notice.
+ * @returns The notice, naming the filed card when there is one, or the database failure.
+ */
+async function namedCard(
+  database: Database,
+  run: RunId | null,
+  notice: Notice,
+): Promise<Result<Notice, CallFailure>> {
+  if (run === null || !('card' in notice)) return ok(notice);
+  const found = await read(database, (reader) =>
+    reader.selectFrom('runs').select('settings').where('id', '=', run).executeTakeFirst(),
+  );
+  return found.ok ? ok(filedNotice(found.value?.settings, notice)) : found;
+}
+
+/**
  * Adds the run's page to a notice, when the run and the page are known.
  * @param notice The notice.
  * @param run The run's page, if known.
@@ -488,7 +508,9 @@ export async function deliverNotice(
   if (!queued.success) return err(unreadable(message));
   const copied = await copyToExtras(database, message, queued.data.kind, extras);
   if (!copied.ok) return copied;
-  const notice = await noticeOf(database, queued.data);
+  const queuedOf = await noticeOf(database, queued.data);
+  if (!queuedOf.ok) return queuedOf;
+  const notice = await namedCard(database, message.runId, queuedOf.value);
   if (!notice.ok) return notice;
   const run = message.runId === null ? undefined : runPage(message.runId);
   const delivery = { operationId: message.id, notice: withRun(notice.value, run) };

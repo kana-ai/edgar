@@ -44,7 +44,7 @@ const ready: Announced = {
 };
 
 describe('announcement of pulls ready (A7)', () => {
-  test('links the change itself when the card has no short key, never a tracker id', () => {
+  test('never links the change, also when the card has no short key, and never shows a tracker id', () => {
     const keyless = {
       ...ready,
       card: { ...card, id: undefined },
@@ -52,7 +52,32 @@ describe('announcement of pulls ready (A7)', () => {
       risk: undefined,
     };
     expect(announcement(keyless, undefined).split('\n')[0]).toBe(
-      '<https://tracker.example.com/issue/ENG-695|Security-fix: Check the payload length before slicing it (audit)>',
+      'Security-fix: Check the payload length before slicing it (audit)',
+    );
+  });
+
+  test('links the key to the card filed for a finding, and the source to the finding', () => {
+    const filed: Announced = {
+      ...ready,
+      card: {
+        id: 'ENG-700',
+        url: 'https://tracker.example.com/issue/ENG-700',
+        title: 'unused',
+        source: 'scanner',
+        sourceUrl: 'https://scanner.example.com/findings/41',
+      },
+      source: 'scanner',
+      behalf: undefined,
+      pulls: [pull('octo/example', 7)],
+    };
+    expect(announcement(filed, undefined)).toBe(
+      [
+        '<https://tracker.example.com/issue/ENG-700|ENG-700> - Security-fix: Check the payload length before slicing it (<https://scanner.example.com/findings/41|scanner>)',
+        '• <https://github.com/octo/example/pull/7|PR example/pull/7>',
+        'Merge risk - Moderate:',
+        '• Developers might actually want X instead of Y',
+        '• Frontend affected',
+      ].join('\n'),
     );
   });
 

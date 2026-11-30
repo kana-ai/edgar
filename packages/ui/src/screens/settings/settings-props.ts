@@ -60,6 +60,4 @@ export type SettingsScreenProps = {
   onRetry: () => void;
   /** A dialog already open, as when arriving from ⌘K. */
   initialDialog?: SettingsDialog | undefined;
-  /** Opens your own role list, as when you try to step down. */
-  openOwnRole?: boolean | undefined;
 };

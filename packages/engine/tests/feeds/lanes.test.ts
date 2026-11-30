@@ -220,8 +220,8 @@ describe('trackerTarget file', () => {
       desired: JSON.stringify(card),
     });
     expect(await filing.find({ ...write, possiblySent: true }, signal)).toEqual(ok('absent'));
-    expect(await filing.write(write, signal)).toEqual(ok(undefined));
-    expect(await filing.write(write, signal)).toEqual(ok(undefined));
+    expect(await filing.write(write, signal)).toEqual(filed);
+    expect(await filing.write(write, signal)).toEqual(filed);
     const key = operationId(write.id, write.version);
     expect(asked).toEqual([
       { ...card, key },
@@ -240,7 +240,7 @@ describe('trackerTarget file', () => {
     };
     const filing = trackerTarget(new Map([['cards', filer]]));
     const write = owed({ slot: 'file', desired: JSON.stringify({ ...card, key: 'finding-1' }) });
-    expect(await filing.write({ ...write, version: 2 }, signal)).toEqual(ok(undefined));
+    expect(await filing.write({ ...write, version: 2 }, signal)).toEqual(filed);
     expect(asked).toEqual([{ ...card, key: 'finding-1' }]);
   });
 

@@ -4,6 +4,7 @@ import {
   problem,
   runId,
   type CallFailure,
+  type FiledCard,
   type Problem,
   type Result,
   type RunId,
@@ -43,10 +44,10 @@ export interface OwedWrite {
   readonly lease: DeliveryLease;
 }
 
-/** The outside system an owed write lands in: `find` says whether this version already landed, `write` sends it once. */
+/** The outside system an owed write lands in: `find` says whether this version already landed, `write` sends it once and answers with the card a `file` write filed. */
 export interface OwedTarget {
   find(write: OwedWrite, signal: AbortSignal): Promise<Result<'present' | 'absent', CallFailure>>;
-  write(write: OwedWrite, signal: AbortSignal): Promise<Result<void, CallFailure>>;
+  write(write: OwedWrite, signal: AbortSignal): Promise<Result<FiledCard | undefined, CallFailure>>;
 }
 
 /** The row status each settlement leaves when no newer version was owed during the send. */
@@ -169,7 +170,8 @@ async function send(
     if (!found.ok) return found;
     if (found.value === 'present') return ok(undefined);
   }
-  return target.write(write, signal);
+  const written = await target.write(write, signal);
+  return written.ok ? ok(undefined) : written;
 }
 
 /**

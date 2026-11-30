@@ -85,17 +85,16 @@ export function pullName(pull: NoticePull): string {
 }
 
 /**
- * The last line of every post: who wrote it, then each open pull request the message does not already show, then the run's page; the card is not named since every post shows it or sits under one that does.
- * shortcut: the writer is always EDGAR, since no setting names the workspace's agent; read it from that setting once one exists.
+ * The last line of a post: each open pull request the message does not already show, then the run's page; the card is not named since every post shows it or sits under one that does.
  * @param context What the notice knows of its run.
  * @param shown The pull requests the message already shows.
- * @returns The line.
+ * @returns The line, empty when there is neither.
  */
 export function footer(context: NoticeContext | undefined, shown: readonly NoticePull[]): string {
   const seen = new Set(shown.map((pull) => pull.url));
   const pulls = (context?.pulls ?? []).filter((pull) => !seen.has(pull.url)).map(pullName);
   const run = context?.run === undefined ? [] : [link(context.run, 'Run')];
-  return ['EDGAR', ...pulls, ...run].join(' · ');
+  return [...pulls, ...run].join(' · ');
 }
 
 /**
