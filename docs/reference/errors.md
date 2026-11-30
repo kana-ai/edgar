@@ -358,6 +358,7 @@ Source: `packages/doctor/src/error.ts`
 | `error_runtime_binary_unrunnable`      | unavailable | <command> did not run with PATH=<path>: <reason>                                                                               | Install <binary> in a folder of EDGAR_SESSION_PATH, or add the folder that holds it to EDGAR_SESSION_PATH.                                                       |
 | `error_runtime_version_too_old`        | unavailable | <binary> on PATH=<path> is version <found>; <runtime> needs <minimum> or later.                                                | Install <binary> <minimum> or later in a folder of EDGAR_SESSION_PATH, ahead of any older copy.                                                                  |
 | `error_session_launcher_missing`       | unavailable | The session launcher <path> cannot be run: <reason>                                                                            | Install it as the self-hosting guide shows: sudo install -m 755 -o root -g root packages/runtime/host/edgar-session-run <path>.                                  |
+| `error_slack_replies_off`              | invalid     | Slack replies are off: SLACK_APP_TOKEN is not set, so Edgar cannot hear answers in Slack.                                      | Create an app-level token with connections:write and set SLACK_APP_TOKEN to it (it starts with xapp-).                                                           |
 
 ## @edgar/generator
 
