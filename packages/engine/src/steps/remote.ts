@@ -1,4 +1,13 @@
-import { err, ok, type CallFailure, type CallKey, type Problem, type Result } from '@edgar/core';
+import {
+  err,
+  fromPromise,
+  ok,
+  type CallFailure,
+  type CallKey,
+  type Problem,
+  type Progress,
+  type Result,
+} from '@edgar/core';
 import { jsonb, transaction, type DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
 import { backoffSeconds } from '../budget/budget';
@@ -16,6 +25,7 @@ import {
   failStep,
   leave,
   outputJson,
+  threwFailure,
   type Execution,
   type StepOutcome,
   type StepRow,
@@ -28,6 +38,43 @@ const noAnswer: CallFailure = {
   retry: 'temporary',
   progress: 'sent_without_answer',
 };
+
+/**
+ * Runs a step's own call or lookup, turning a throw into that step's failure, so a defect in one step fails its run and not the worker.
+ * @param step The step's name.
+ * @param progress How far a throw means the call got.
+ * @param run The call or lookup.
+ * @returns Its outcome, or its throw as error_step_threw.
+ */
+async function contained<T>(
+  step: string,
+  progress: Progress,
+  run: () => Promise<Result<T, CallFailure>>,
+): Promise<Result<T, CallFailure>> {
+  const ran = await fromPromise(run, (thrown) => threwFailure(step, thrown, progress));
+  return ran.ok ? ran.value : ran;
+}
+
+/**
+ * Makes one call of a remote step under the run's signal and the step's limit, with a throw kept to the step.
+ * @param execution The execution.
+ * @param definition The step definition.
+ * @param input The parsed input.
+ * @param key The call key.
+ * @returns The call's outcome, or undefined when the lease is too close to its end to start.
+ */
+function callOnce(
+  execution: Execution,
+  definition: Remote,
+  input: unknown,
+  key: CallKey,
+): Promise<Result<unknown, CallFailure> | undefined> {
+  return bounded(execution, runSecondsOf(definition), (signal) =>
+    contained(definition.name, 'sent_without_answer', () =>
+      definition.call({ runId: execution.fence.runId, step: definition.name }, input, key, signal),
+    ),
+  );
+}
 
 /**
  * Resolves with a no-answer failure once the signal aborts.
@@ -132,14 +179,7 @@ export async function runRemote(
     );
     if (!intent.ok) return intent;
   }
-  const outcome = await bounded(execution, runSecondsOf(definition), (signal) =>
-    definition.call(
-      { runId: execution.fence.runId, step: definition.name },
-      input.data,
-      key,
-      signal,
-    ),
-  );
+  const outcome = await callOnce(execution, definition, input.data, key);
   if (outcome === undefined) return err(leaseLost(execution.fence));
   return settleCall(execution, definition, { ...row, attempt }, key, outcome);
 }
@@ -312,7 +352,9 @@ async function resolveUnknown(
       : resent;
   }
   const found = await bounded(execution, undefined, (signal) =>
-    definition.lookup({ runId: execution.fence.runId, step: definition.name }, key, signal),
+    contained(definition.name, 'not_sent', () =>
+      definition.lookup({ runId: execution.fence.runId, step: definition.name }, key, signal),
+    ),
   );
   if (found === undefined) return err(leaseLost(execution.fence));
   if (interruption(execution.signal) === 'hand_back') return err(leaseLost(execution.fence));

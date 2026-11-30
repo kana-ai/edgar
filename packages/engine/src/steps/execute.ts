@@ -1,5 +1,21 @@
-import { err, ok, problem, stepId, type Problem, type Result, type StepId } from '@edgar/core';
-import { jsonb, transaction, type DatabaseTransaction, type JsonValue } from '@edgar/database';
+import {
+  err,
+  fromPromise,
+  ok,
+  problem,
+  stepId,
+  type CallFailure,
+  type Problem,
+  type Result,
+  type StepId,
+} from '@edgar/core';
+import {
+  jsonb,
+  mapDatabaseFailure,
+  transaction,
+  type DatabaseTransaction,
+  type JsonValue,
+} from '@edgar/database';
 import { sql } from 'kysely';
 import { boardOfStep, showBoard } from '../delivery/board';
 import { enqueueAsk } from '../delivery/notify';
@@ -23,6 +39,7 @@ import {
   commitBase,
   type CommitBase,
   failStep,
+  threwFailure,
   leave,
   outputJson,
   type Execution,
@@ -145,6 +162,28 @@ export async function executeStep(
 }
 
 /**
+ * Runs a local step's own code, turning a throw into that step's failure; a database failure it threw is thrown on, since the outcome transaction rolls back and retries on it.
+ * @param definition The local step.
+ * @param context The run, the step and the outcome transaction.
+ * @param input The parsed input.
+ * @returns What the step returned, or its throw as error_step_threw.
+ */
+async function ranLocal(
+  definition: LocalStep<unknown, unknown, string>,
+  context: Parameters<LocalStep<unknown, unknown, string>['run']>[0],
+  input: unknown,
+): Promise<Awaited<ReturnType<LocalStep<unknown, unknown, string>['run']>>> {
+  const ran = await fromPromise(
+    () => definition.run(context, input),
+    (thrown): unknown => thrown,
+  );
+  if (ran.ok) return ran.value;
+  if (mapDatabaseFailure(ran.error, 'statement') !== undefined) throw ran.error;
+  const failure: CallFailure = threwFailure(definition.name, ran.error, 'not_sent');
+  return err(failure);
+}
+
+/**
  * Runs a local step inside its outcome commit, recording the step it jumps to when it returns a jump; a failure rolls its writes back and is recorded in a second transaction.
  * @param execution The execution.
  * @param definition The step definition.
@@ -164,7 +203,8 @@ async function runLocal(
         return err({
           failure: problem(errors, 'error_step_input_invalid', { step: definition.name }),
         });
-      const result = await definition.run(
+      const result = await ranLocal(
+        definition,
         { runId: execution.fence.runId, step: definition.name, transaction: open },
         input.data,
       );
