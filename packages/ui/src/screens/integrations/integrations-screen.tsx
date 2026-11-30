@@ -1,5 +1,4 @@
 import { Button } from '#ui/button/index';
-import type { LoadMoreProps } from '#ui/data-display/index';
 import { StatePage } from '#ui/feedback/index';
 import { WifiDisconnected01Icon } from '#ui/icon/index';
 import { Figure } from '#ui/screens/figures/index';
@@ -40,8 +39,6 @@ export type IntegrationsScreenProps = {
   onSetupStep: (id: string) => void;
   onRetry: () => void;
   onReconnect: () => void;
-  /** The next page of extensions, when there is one. */
-  more?: LoadMoreProps | undefined;
 };
 
 /** Extensions that need someone; a rate limit that clears itself is not counted. */
@@ -138,7 +135,6 @@ const Body = (props: IntegrationsScreenProps) => {
           else props.onAction(id, action);
         }}
         onFeeder={props.onFeeder}
-        more={props.more}
       />
     </>
   );

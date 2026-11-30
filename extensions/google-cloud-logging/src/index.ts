@@ -38,6 +38,7 @@ export const googleCloudLogging = defineExtension({
       }),
       {
         source: 'google-cloud-logging',
+        name: 'Cloud Logging',
         minSeverity: options.minSeverity,
         dailyCap: options.dailyCap,
         windowMinutes,

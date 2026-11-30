@@ -7,7 +7,6 @@ import {
   type Access,
   type AgentsData,
   type AgentsTab,
-  type MemoryMore,
   type Remote,
   type StandingAgent,
 } from '@edgar/ui/screens';
@@ -15,8 +14,7 @@ import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import { proposeMemory } from '#web/library/actions/agents/propose';
 import { searchMemory } from '#web/library/actions/agents/search';
-import { sentenceOf } from '#web/library/rules/outcome';
-import { searchedOf, withPage, type Searched } from '#web/library/services/agents';
+import { searchedOf, type Searched } from '#web/library/services/agents';
 import { useScreenNav } from '#web/components/shell/navigation';
 import { useShell } from '#web/components/shell/provider';
 import { say } from '#web/components/shell/toasts';
@@ -37,44 +35,19 @@ export type AgentViewProps = {
 };
 
 /**
- * Holds the memory search: a new search replaces the results, Load more adds the next page or says why it was refused.
- * @returns The last search, Load more's props while there is a next page, and the search handler.
+ * Holds the memory search: a new search replaces the results.
+ * @returns The last search and the search handler.
  */
 function useMemorySearch() {
   const [searched, setSearched] = useState<Searched | undefined>(undefined);
-  const [busy, startTransition] = useTransition();
+  const [, startTransition] = useTransition();
   const search = (query: string) => {
-    setSearched({ memory: { state: 'loading' }, next: null });
+    setSearched({ state: 'loading' });
     startTransition(async () => {
-      setSearched(searchedOf(await searchMemory(query, undefined)));
+      setSearched(searchedOf(await searchMemory(query)));
     });
   };
-  const shown =
-    searched?.memory.state === 'loaded' && searched.memory.result.ok
-      ? searched.memory.result.value
-      : undefined;
-  const next = searched?.next ?? null;
-  const more: MemoryMore | undefined =
-    shown === undefined || next === null
-      ? undefined
-      : {
-          busy,
-          onLoad: () => {
-            startTransition(async () => {
-              const page = await searchMemory(shown.query, next);
-              if (!page.ok) {
-                say(sentenceOf(page.error), true);
-                return;
-              }
-              const value = withPage(shown, page.value.results);
-              setSearched({
-                memory: { state: 'loaded', result: { ok: true, value } },
-                next: page.value.nextCursor,
-              });
-            });
-          },
-        };
-  return { memory: searched?.memory, more, search };
+  return { memory: searched, search };
 }
 
 /**
@@ -104,7 +77,6 @@ export function AgentsView(props: AgentsViewProps) {
       onQueryChange={setQuery}
       agents={props.agents}
       memory={memory.memory}
-      memoryMore={memory.more}
       onSearchMemory={memory.search}
       projects={props.projects}
       onProposeMemory={async (draft) => {

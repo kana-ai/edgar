@@ -22,23 +22,29 @@ const RUNS: readonly RunListItem[] = [
     state: 'waiting',
     ticket: 'PLAT-418',
     title: 'Move sessions to the new store',
-    detail: 'Which staging database should it use?',
-    chip: { state: 'waiting', label: 'Question' },
-    who: 'Ada Park',
-    stage: { current: 3, total: 6 },
-    costCents: 312,
-    elapsedSeconds: 840,
+    what: 'Answer a question',
+    sub: 'asked 14 min ago',
+    action: 'Answer',
+    end: '',
   },
   {
     key: 'r2',
     state: 'running',
     ticket: 'PLAT-409',
     title: 'Add an audit log export',
-    detail: 'Review, round 2',
-    who: 'Ada Park',
-    stage: { current: 4, total: 6 },
-    costCents: 405,
-    elapsedSeconds: 1260,
+    what: 'Review · stage 4 of 6',
+    progress: 0.5,
+    end: '21 min · $4.05',
+  },
+  {
+    key: 'r3',
+    state: 'succeeded',
+    ticket: 'PLAT-401',
+    title: 'Remove the old feature flags',
+    what: 'Merged',
+    whatState: 'succeeded',
+    sub: 'PR #479',
+    end: '12:40',
   },
 ];
 
@@ -64,17 +70,44 @@ describe('PropertyList and Metrics', () => {
 });
 
 describe('RunList', () => {
-  test('formats money, time and stage, and shows a chip only where given', () => {
-    render(<RunList label="Waiting on you" items={RUNS} onSelect={() => undefined} />);
-    const [first, second] = screen.getAllByRole('listitem');
-    const a = within(present(first));
-    expect(a.getByText('$3.12')).toBeInTheDocument();
-    expect(a.getByText('14m')).toBeInTheDocument();
-    expect(a.getByText('3/6')).toBeInTheDocument();
-    expect(a.getByText('Question')).toBeInTheDocument();
+  test('shows what each run does, its note, its end, and a chip, bar or button only where given', () => {
+    render(<RunList label="Home" items={RUNS} onSelect={() => undefined} />);
+    const [first, second, third] = screen.getAllByRole('listitem').map((li) => within(li));
+    const row = (found: typeof first) => {
+      if (found === undefined) throw new Error('row not rendered');
+      return found;
+    };
+    expect(row(first).getByText('Answer a question')).toBeInTheDocument();
+    expect(row(first).getByText('asked 14 min ago')).toBeInTheDocument();
+    expect(row(second).getByText('21 min · $4.05')).toBeInTheDocument();
     expect(
-      within(present(second)).queryByText('Running', { selector: ':not(.sr-only)' }),
-    ).toBeNull();
+      [first, third]
+        .map((found) =>
+          row(found)
+            .getByText(/^(Answer a question|Merged)$/)
+            .closest('.rounded-chip'),
+        )
+        .map((chip) => chip !== null),
+    ).toEqual([false, true]);
+    expect(
+      screen.getAllByRole('listitem').map((li) => li.querySelector('i')?.style.width ?? null),
+    ).toEqual([null, '50%', null]);
+    expect(screen.getAllByRole('button', { name: /^Answer/ }).length).toBe(1);
+  });
+
+  test('the action opens its own run, and names the run for screen readers', () => {
+    const picked: string[] = [];
+    render(
+      <RunList
+        label="Waiting on you"
+        items={RUNS}
+        onSelect={(key) => {
+          picked.push(key);
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Answer Move sessions to the new store' }));
+    expect(picked).toEqual(['r1']);
   });
 
   test('selects by key, marks the current row and rules between rows only', () => {
@@ -82,7 +115,7 @@ describe('RunList', () => {
     render(
       <RunList
         label="Running"
-        items={RUNS}
+        items={RUNS.slice(0, 2)}
         onSelect={(k) => {
           picked.push(k);
         }}
@@ -91,7 +124,10 @@ describe('RunList', () => {
     );
     fireEvent.click(screen.getByText('Move sessions to the new store'));
     expect(picked).toEqual(['r1']);
-    expect(screen.getAllByRole('button')[1]).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByRole('button', { name: 'Add an audit log export' })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
     expect(screen.getAllByRole('listitem').map((li) => li.hasAttribute('data-ruled'))).toEqual([
       false,
       false,
@@ -119,7 +155,7 @@ describe('RunList ticket', () => {
     expect(link).toHaveAttribute('target', '_blank');
     expect(link).toHaveAttribute('rel', 'noreferrer');
     expect(link.closest('button')).toBeNull();
-    fireEvent.click(screen.getByRole('button'));
+    fireEvent.click(screen.getByRole('button', { name: first.title }));
     expect(picked).toEqual([first.key]);
   });
 });

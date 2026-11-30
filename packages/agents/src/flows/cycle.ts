@@ -320,7 +320,8 @@ export async function opened(
   state: DraftedState,
 ): Promise<Result<DraftedState, CallFailure>> {
   const link = pullLink(state.project.repository, state.pull);
-  const text = openedText(link, state.verify.verdict, state.project.ci);
+  const behalf = state.input.item.requestedBy?.name;
+  const text = openedText(link, state.verify.verdict, state.project.ci, behalf);
   await comment(ports, context, state, 'opened', text);
   return ok(state);
 }

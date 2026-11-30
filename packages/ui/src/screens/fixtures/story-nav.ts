@@ -55,6 +55,13 @@ export const storyNav = (overrides: Partial<ScreenNav> = {}): ScreenNav => ({
   onTheme: fn<ScreenNav['onTheme']>().mockName('onTheme'),
   theme: 'system',
   onCollapse: fn<ScreenNav['onCollapse']>().mockName('onCollapse'),
+  onSignOut: fn<NonNullable<ScreenNav['onSignOut']>>().mockName('onSignOut'),
   accountDetail: 'Workspace admin',
+  running: 3,
+  projects: [
+    { name: 'reports-api', running: 1 },
+    { name: 'web-app', running: 1 },
+    { name: 'workers', running: 1 },
+  ],
   ...overrides,
 });

@@ -40,7 +40,7 @@ interface Group {
   output: number;
   readonly runs: Set<string>;
   readonly runtimes: Set<string>;
-  readonly steps: Set<string>;
+  readonly steps: Map<string, number>;
 }
 
 const dayMilliseconds = 86_400_000;
@@ -125,21 +125,35 @@ function groupsOf(cells: readonly UsageCell[], by: Grouping): readonly Group[] {
       output: 0,
       runs: new Set(),
       runtimes: new Set(),
-      steps: new Set(),
+      steps: new Map<string, number>(),
     };
     group.micro += cell.microUsd;
     group.input += cell.inputTokens;
     group.output += cell.outputTokens;
     group.runs.add(cell.run);
     group.runtimes.add(cell.runtime);
-    group.steps.add(cell.step);
+    group.steps.set(cell.step, (group.steps.get(cell.step) ?? 0) + cell.microUsd);
     groups.set(name, group);
   }
   return [...groups.values()];
 }
 
 /**
- * Folds cells into one page of the rows of a grouping, each with how many runs spent in it and on which runtimes and steps; cents are rounded down per row and for the total, which with the count covers the whole window.
+ * Names the step that spent the most in a group; of two that spent the same, the one first by name.
+ * @param steps Each step's spend in micro-dollars.
+ * @returns The step and its cents, or nothing for a group with no step.
+ */
+function costliestOf(steps: ReadonlyMap<string, number>) {
+  const [top] = [...steps].toSorted(
+    ([one, oneMicro], [two, twoMicro]) => twoMicro - oneMicro || one.localeCompare(two),
+  );
+  return top === undefined
+    ? {}
+    : { costliestStep: { name: top[0].slice(0, 120), cents: cents(top[1]) } };
+}
+
+/**
+ * Folds cells into one page of the rows of a grouping, each with how many runs spent in it, on which runtimes and steps, and its costliest step; cents are rounded down per row and for the total, which with the count covers the whole window.
  * @param cells The cells of the window.
  * @param by The grouping.
  * @param page The page asked for.
@@ -161,7 +175,8 @@ export function usageOf(
       outputTokens: group.output,
       runs: group.runs.size,
       runtimes: [...group.runtimes].toSorted().slice(0, 10),
-      steps: [...group.steps].toSorted().slice(0, 20),
+      steps: [...group.steps.keys()].toSorted().slice(0, 20),
+      ...costliestOf(group.steps),
     })),
     count: groups.length,
     totalCents: cents(cells.reduce((total, cell) => total + cell.microUsd, 0)),

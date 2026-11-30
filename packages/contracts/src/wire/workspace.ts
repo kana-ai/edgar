@@ -1,11 +1,16 @@
 import { z } from 'zod';
 import { Instant, Limit, ProjectSlug, Role } from './fields';
 
-/** Who is signed in, their role, and how many runs wait on them. */
+/** One project the person can see, and how many of its runs are running, as the Runs page counts them. */
+const ProjectRunning = z.strictObject({ name: ProjectSlug, running: z.number().int().min(0) });
+
+/** Who is signed in, their role, how many runs wait on them, and how many run in each project they can see. */
 export const Account = z.strictObject({
   email: z.email().max(320),
   role: Role,
   waitingOnYou: z.number().int().min(0),
+  running: z.number().int().min(0),
+  projects: z.array(ProjectRunning).max(500),
 });
 
 /** A page of a list: the cursor the page before gave, and how many rows to answer. */
@@ -161,7 +166,7 @@ const SpendWindow = z.strictObject({
   spentCents: z.number().int().min(0),
 });
 
-/** A page of spend and tokens per group, in whole cents, with how many runs spent in it and on which runtimes and steps; `count` and `totalCents` cover the whole window, and `nextCursor` is null on the last page. `limits` holds the workspace's daily and monthly money caps and whether runs that never started wait for them; it is absent when the reader does not see every project. */
+/** A page of spend and tokens per group, in whole cents, with how many runs spent in it, on which runtimes and steps, and the step that spent the most in it; `count` and `totalCents` cover the whole window, and `nextCursor` is null on the last page. `limits` holds the workspace's daily and monthly money caps and whether runs that never started wait for them; it is absent when the reader does not see every project. */
 export const Usage = z.strictObject({
   rows: z
     .array(
@@ -174,6 +179,9 @@ export const Usage = z.strictObject({
         runs: z.number().int().min(0),
         runtimes: z.array(z.string().max(40)).max(10),
         steps: z.array(z.string().max(120)).max(20),
+        costliestStep: z
+          .strictObject({ name: z.string().max(120), cents: z.number().int().min(0) })
+          .optional(),
       }),
     )
     .max(200),
