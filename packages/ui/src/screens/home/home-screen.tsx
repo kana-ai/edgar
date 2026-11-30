@@ -177,7 +177,7 @@ const HomeBody = (props: HomeScreenProps) => {
       <StatePage
         figure={<Figure name="plug" label="A plug pulled from its socket" />}
         title="Home didn’t load"
-        action={<Button onClick={props.onRetry}>Try again</Button>}
+        action={<Button onClick={props.onRetry}>Retry</Button>}
       >
         The server didn’t answer. Runs keep going without this page.
       </StatePage>

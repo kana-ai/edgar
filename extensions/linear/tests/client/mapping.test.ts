@@ -122,6 +122,7 @@ describe('linearFailure', () => {
     );
     expect(error).toMatchObject({ code: 'error_linear_rate_limited', retry: 'temporary' });
     expect(error.message).toContain(new Date(1795840840448).toISOString());
+    expect(error.retryAt?.getTime()).toBe(1795840840448);
   });
 
   test('never puts the API key in the error', async () => {

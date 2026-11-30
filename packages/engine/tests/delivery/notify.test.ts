@@ -56,6 +56,33 @@ describe('deliverNotice', () => {
     expect(posted).toEqual([]);
   });
 
+  test('gives up at once on an unreadable notice written before this worker started, since no newer release wrote it, and retries one written since', async () => {
+    const broken = { kind: 'question', question: 'Which way?' };
+    const before = Bun.randomUUIDv7('hex', new Date(Date.now() - 60_000));
+    const since = Bun.randomUUIDv7('hex', new Date(Date.now() + 60_000));
+    const old = await deliverNotice(
+      database,
+      notifier,
+      { ...messageOf(broken, 1), id: before },
+      signal,
+    );
+    const fresh = await deliverNotice(
+      database,
+      notifier,
+      { ...messageOf(broken, 1), id: since },
+      signal,
+    );
+    expect(old).toMatchObject({
+      ok: false,
+      error: { code: 'error_notice_invalid', retry: 'permanent' },
+    });
+    expect(fresh).toMatchObject({
+      ok: false,
+      error: { code: 'error_notice_unknown', retry: 'temporary' },
+    });
+    expect(posted).toEqual([]);
+  });
+
   test('gives up at once on a payload that names no kind', async () => {
     const outcome = await deliverNotice(database, notifier, messageOf(['digest'], 1), signal);
     expect(outcome).toMatchObject({

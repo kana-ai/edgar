@@ -24,6 +24,7 @@ import { pollFeed, type PollOptions } from '../../src/feeds/poll';
 import type { FixChecks } from '../../src/feeds/recurrence';
 import type { Routing } from '../../src/feeds/routes';
 import { syncFeeds, type FeederEntry } from '../../src/feeds/sync';
+import { cardClosedSignal } from '../../src/store/signals';
 import { release, seedProject, seedRun, seedStep, testWorkflow } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
@@ -512,6 +513,42 @@ describe('pollFeed', () => {
       .where('id', '=', run.id)
       .executeTakeFirstOrThrow();
     expect(after.status).toBe('pending');
+  });
+
+  test('keeps a card.closed signal on the run of a closed card that opened a pull request, before its merge wait too, and the run goes on', async () => {
+    const project = await oneFeed();
+    await pollFeed(database(), options(feeder([ok(page([card('c-1')], 'p-1'))]).feeder));
+    const run = await database()
+      .selectFrom('runs')
+      .select('id')
+      .where('project_id', '=', project)
+      .executeTakeFirstOrThrow();
+    await seedStep(database(), {
+      run_id: run.id,
+      name: 'draft',
+      kind: 'local',
+      status: 'succeeded',
+      started_at: new Date(),
+      finished_at: new Date(),
+      output: { pull: { url: 'https://forge.example.com/acme/app/pull/1' } },
+    });
+    await due(project);
+    const closed = card('c-1', { state: 'closed', version: '2099-01-02T00:00:00.000Z' });
+    await pollFeed(database(), options(feeder([ok(page([closed], 'p-2'))]).feeder));
+    const after = await database()
+      .selectFrom('runs')
+      .select('status')
+      .where('id', '=', run.id)
+      .executeTakeFirstOrThrow();
+    const signals = await database()
+      .selectFrom('signals')
+      .select(['name', 'sent_by'])
+      .where('run_id', '=', run.id)
+      .execute();
+    expect({ status: after.status, signals }).toEqual({
+      status: 'pending',
+      signals: [{ name: cardClosedSignal, sent_by: 'cards' }],
+    });
   });
 
   test('starts no second run for an item after its feeder is renamed', async () => {

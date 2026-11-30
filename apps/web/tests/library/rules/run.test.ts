@@ -78,6 +78,35 @@ describe('pageOf', () => {
     expect(page.steps['review']?.status).toEqual({ state: 'failed' });
   });
 
+  test('a run Edgar declined reads declined, and says why in amber', () => {
+    const page = pageOf(
+      {
+        ...parts,
+        detail: detail({
+          state: 'cancelled',
+          failure: 'Edgar declined the card at triage: it repeats OCT-11.',
+          failureCode: 'error_flow_declined',
+        }),
+        timeline: timeline('done'),
+      },
+      'UTC',
+    );
+    expect([page.status, page.steps['review']]).toMatchObject([
+      { state: 'declined' },
+      {
+        tile: { tone: 'wait' },
+        status: { state: 'declined' },
+        blocks: [
+          {
+            kind: 'text',
+            lead: 'Why it was declined:',
+            text: 'Edgar declined the card at triage: it repeats OCT-11.',
+          },
+        ],
+      },
+    ]);
+  });
+
   test('a queued run shows its place in line instead of tabs', () => {
     const page = pageOf({ ...parts, detail: detail({ state: 'pending' }) }, 'UTC');
     expect(page.actions).toEqual(['cancel', 'share']);
@@ -184,7 +213,7 @@ describe('pageOf', () => {
 
   test('another workflow keeps the names the server sent', () => {
     const page = pageOf({ ...parts, timeline: cardTimeline }, 'UTC');
-    expect(page.stages.map((stage) => stage.label)).toEqual(['Stage 7', 'Stage 9']);
+    expect(page.stages.map((stage) => stage.label)).toEqual(['Pull request', 'Merge']);
     expect(page.stages[0]?.steps.map((step) => step.label)).toEqual(['draft', 'opened']);
   });
 

@@ -16,7 +16,7 @@ import {
   type JsonValue,
   type StepsTable,
 } from '@edgar/database';
-import { sql, type Insertable } from 'kysely';
+import { sql, type Insertable, type RawBuilder } from 'kysely';
 import { commit } from '../src/store/guard';
 import type { Fence } from '../src/store/leases';
 import { z } from 'zod';
@@ -205,6 +205,58 @@ export async function runningRun(database: Database): Promise<Fence> {
   const fence = await claimRun(database, await seedRun(database, await seedProject(database)));
   await startRun(database, fence);
   return fence;
+}
+
+/**
+ * Records one model request's spend at a time, on a run of its own that is held back a day so no claim takes it.
+ * @param database The test database.
+ * @param cost The micro-dollars spent.
+ * @param at When it was recorded.
+ * @returns Once recorded.
+ */
+export async function seedSpend(
+  database: Database,
+  cost: number,
+  at: RawBuilder<Date>,
+): Promise<void> {
+  const project = await seedProject(database);
+  const run = await seedRun(database, project);
+  await database
+    .updateTable('runs')
+    .set({ ready_at: sql<Date>`now() + interval '1 day'` })
+    .where('id', '=', run)
+    .execute();
+  const step = await seedStep(database, { run_id: run, name: 'implement', kind: 'agent' });
+  const session = await database
+    .insertInto('sessions')
+    .values({
+      run_id: run,
+      step_id: step,
+      runtime: 'edgar',
+      model: 'test-model',
+      prefix_sha256: Buffer.alloc(32),
+      definition_sha256: Buffer.alloc(32),
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  await database
+    .insertInto('usage')
+    .values({
+      session_id: session.id,
+      request_key: crypto.randomUUID(),
+      run_id: run,
+      project_id: project,
+      model: 'test-model',
+      input_tokens: 0,
+      output_tokens: 0,
+      cache_read_tokens: 0,
+      cache_write_tokens: 0,
+      price_id: sql<string>`(SELECT id FROM prices ORDER BY id LIMIT 1)`,
+      cost_micro_usd: cost,
+      complete: true,
+      recorded_at: at,
+    })
+    .execute();
 }
 
 /**
