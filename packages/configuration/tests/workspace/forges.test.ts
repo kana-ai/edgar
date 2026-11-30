@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ProjectFile } from '../../src/schema/files';
-import { forgeProblems, repositoryForge } from '../../src/workspace/forges';
+import { forgeProblems, repositoryForge, repositoryPrivate } from '../../src/workspace/forges';
 
 /**
  * Builds a project whose one repository names the given keys.
@@ -58,5 +58,17 @@ describe('forgeProblems', () => {
     expect(forgeProblems(projects, ['github'])).toMatchObject([
       { code: 'error_repository_forge_unknown' },
     ]);
+  });
+});
+
+describe('repositoryPrivate', () => {
+  test('is true only when the first repository sets private', () => {
+    const of = (repositories: readonly { readonly private: boolean }[]) =>
+      repositoryPrivate({ file: { repositories } });
+    expect([
+      of([{ private: true }, { private: false }]),
+      of([{ private: false }, { private: true }]),
+      of([]),
+    ]).toEqual([true, false, false]);
   });
 });

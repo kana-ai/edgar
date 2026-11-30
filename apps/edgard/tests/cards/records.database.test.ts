@@ -705,7 +705,7 @@ describe('the others port', () => {
   test("lists the pull request a card's newest run opened, by its plan's title and link", async () => {
     const project = await seedProject(fresh.database, 'others-pulls');
     const asking = await carded(project, 'p-own');
-    const opened = await carded(project, 'p-opened');
+    const opened = await carded(project, 'p-opened', { minutes: 1 });
     await carded(project, 'p-plain', { minutes: 5 });
     const pull = { number: 12, url: 'https://example.com/octo/web/pull/12' };
     for (const [seq, output] of [
@@ -739,6 +739,48 @@ describe('the others port', () => {
         { title: 'Card p-plain', url: 'https://tracker.example.com/p-plain' },
       ]),
     );
+  });
+
+  test('lists only the cards whose run started before this one, so two runs of one ask filed twice never both stand down for each other', async () => {
+    const project = await seedProject(fresh.database, 'others-twins');
+    const at = new Date(Date.now() - 60_000);
+    const twins = [
+      await seedRun(fresh.database, project, {
+        ticket: 't-a',
+        title: 'Card t-a',
+        status: 'running',
+        created_at: at,
+        input: { item: { url: 'https://tracker.example.com/t-a' } },
+      }),
+      await seedRun(fresh.database, project, {
+        ticket: 't-b',
+        title: 'Card t-b',
+        status: 'running',
+        created_at: at,
+        input: { item: { url: 'https://tracker.example.com/t-b' } },
+      }),
+    ].toSorted();
+    await fresh.database
+      .updateTable('runs')
+      .set({ workflow: 'card.to-pr' })
+      .where('id', 'in', twins)
+      .execute();
+    const listed = await Promise.all(
+      twins.map((run) =>
+        transaction(fresh.database, async (open) =>
+          ok(await othersOf()({ runId: runIdSchema.parse(run), step: 'seen', transaction: open })),
+        ),
+      ),
+    );
+    const first = await fresh.database
+      .selectFrom('runs')
+      .select('title')
+      .where('id', '=', twins[0] ?? '')
+      .executeTakeFirstOrThrow();
+    expect(listed).toEqual([
+      ok([]),
+      ok([{ title: first.title, url: `https://tracker.example.com/${first.title.slice(5)}` }]),
+    ]);
   });
 });
 

@@ -7,6 +7,13 @@ export {
   type Budget,
   type RetryPolicy,
 } from './budget/budget';
+export {
+  spendCapsOf,
+  spendState,
+  type SpendCaps,
+  type SpendState,
+  type WindowSpend,
+} from './budget/caps';
 export { recordUsage, type UsageLine } from './budget/usage';
 export { errors } from './error';
 export {

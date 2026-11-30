@@ -21,7 +21,6 @@ const meta = {
     project: 'web',
     projects: ['web', 'payments'],
     onProjectChange: fn<ReleasesScreenProps['onProjectChange']>(),
-    more: { onLoad: fn<() => void>(), note: '3 releases' },
     onRetry: fn<ReleasesScreenProps['onRetry']>(),
   },
 } satisfies Meta<typeof ReleasesScreen>;
@@ -31,15 +30,14 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Light: Story = {
-  play: async ({ args, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(canvas.getAllByRole('region')).toHaveLength(3);
     await expect(canvas.getByText('Breaking')).toBeVisible();
     await expect(canvas.getByRole('link', { name: '#411' })).toHaveAttribute('target', '_blank');
     await userEvent.click(canvas.getByRole('button', { name: 'Show more' }));
     await expect(canvas.getByRole('button', { name: 'Show less' })).toBeVisible();
-    await userEvent.click(canvas.getByRole('button', { name: 'Load more' }));
-    await expect(args.more?.onLoad).toHaveBeenCalled();
+    await expect(canvas.getByText('1–3 of 3 releases')).toBeVisible();
   },
 };
 
@@ -53,12 +51,12 @@ export const Loading: Story = {
 
 export const NoReleases: Story = {
   name: 'No releases yet',
-  args: { releases: loaded({ releases: [] }), more: undefined },
+  args: { releases: loaded({ releases: [] }) },
 };
 
 export const NoProjects: Story = {
   name: 'No projects',
-  args: { releases: loaded({ releases: [] }), project: undefined, projects: [], more: undefined },
+  args: { releases: loaded({ releases: [] }), project: undefined, projects: [] },
 };
 
 export const Failed: Story = {

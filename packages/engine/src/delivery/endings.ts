@@ -1,6 +1,7 @@
 import type { QuestionUpdate, RunId, Slot } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
-import { enqueueHealth, enqueueNotice, postedQuestion } from './notify';
+import { z } from 'zod';
+import { enqueueHealth, enqueueNotice, postedQuestion, type RunPage } from './notify';
 import { owe } from './owe';
 import { trackerCard } from '../feeds/mirror';
 
@@ -65,6 +66,101 @@ export function endedText(ending: Ending): string {
   return saidOf(ending).text;
 }
 
+/** Where a failed or crashed run stopped, read from the run: its last unfinished step, the cause its failure gives, whether a retry may help, and its card's short key. */
+interface Stopped {
+  readonly step: string | undefined;
+  readonly cause: string | undefined;
+  readonly temporary: boolean;
+  readonly key: string | undefined;
+}
+
+/** The part of a run's failure the card is told. */
+const RunFailure = z.object({
+  message: z.string().nullable().optional(),
+  retry: z.string().nullable().optional(),
+});
+
+/** The part of a run's input that names its card's short key. */
+const RunKey = z.object({ item: z.object({ key: z.string().optional() }) });
+
+/**
+ * Reads where a run stopped: its last step that did not finish, the cause and retry state of the run's failure, and its card's key.
+ * @param open The transaction that ends the run.
+ * @param run The run.
+ * @returns Where it stopped; a run with no such step or failure leaves that part unknown.
+ */
+async function stoppedOf(open: DatabaseTransaction, run: RunId): Promise<Stopped> {
+  const row = await open
+    .selectFrom('runs')
+    .select(['failure', 'input', 'ticket'])
+    .where('id', '=', run)
+    .executeTakeFirst();
+  const step = await open
+    .selectFrom('steps')
+    .select('name')
+    .where('run_id', '=', run)
+    .where('status', 'in', ['failed', 'running', 'waiting'])
+    .orderBy('seq', 'desc')
+    .orderBy('iteration', 'desc')
+    .executeTakeFirst();
+  const failure = RunFailure.safeParse(row?.failure);
+  const input = RunKey.safeParse(row?.input);
+  return {
+    step: step?.name,
+    cause: failure.success ? (failure.data.message ?? undefined) : undefined,
+    temporary: failure.success && failure.data.retry === 'temporary',
+    key: (input.success ? input.data.item.key : undefined) ?? row?.ticket ?? undefined,
+  };
+}
+
+/**
+ * Names a step as people read it: its first letter upper case, separators as spaces.
+ * @param name The step's name.
+ * @returns The shown name.
+ */
+function shownStep(name: string): string {
+  const words = name.replaceAll(/[_.-]+/g, ' ').trim();
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+}
+
+/**
+ * Ends a cause with a full stop when it has none.
+ * @param text The cause.
+ * @returns The sentence.
+ */
+function sentence(text: string): string {
+  const trimmed = text.trim();
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
+/**
+ * What the card and the thread are told: a failed run names the step it stopped at and why, and says to retry only when its failure may pass on its own; a crashed run names its step; any other ending, or a run whose step is unknown, says what it always said.
+ * @param ending How the engine ended the run.
+ * @param stopped Where the run stopped.
+ * @returns The sentences.
+ */
+function stoppedText(ending: Ending, stopped: Stopped): string {
+  const step = stopped.step === undefined ? undefined : shownStep(stopped.step);
+  if (step === undefined || (ending !== 'failed' && ending !== 'crashed')) return endedText(ending);
+  if (ending === 'crashed')
+    return `I stopped at the ${step} step: the run broke off too many times, so a person needs to look at it. This is a fault in me rather than in this card.`;
+  const cause = sentence(stopped.cause ?? 'It failed, and I could not get past it');
+  const next = stopped.temporary
+    ? 'If it looks like a one-off, retry the run from its page and I will pick it up again.'
+    : 'A person needs to look at it before it is retried.';
+  return `I stopped at the ${step} step. ${cause} ${next}`;
+}
+
+/**
+ * Names the link to a run's page by its card's key and the step it stopped at, never by the run's id.
+ * @param stopped Where the run stopped.
+ * @returns The link's name.
+ */
+function linkName(stopped: Stopped): string {
+  const step = stopped.step === undefined ? '' : ` · ${shownStep(stopped.step)}`;
+  return `Open run${stopped.key === undefined ? '' : ` ${stopped.key}`}${step}`;
+}
+
 /**
  * Names the card comment that says why a run ended; a workflow step that halts writes the same slot, so the card is told once.
  * @param run The run.
@@ -110,12 +206,17 @@ async function tellCard(open: DatabaseTransaction, run: RunId, text: string): Pr
 async function tellPeople(
   open: DatabaseTransaction,
   run: RunId,
-  said: { readonly outcome: EndedOutcome; readonly text: string },
+  said: { readonly outcome: EndedOutcome; readonly text: string; readonly link: string },
 ): Promise<void> {
   const dedupeKey = `${run}:ended`;
   const question = await postedQuestion(open, run);
   if (question !== undefined) {
-    const update: QuestionUpdate = { kind: 'ended', outcome: said.outcome };
+    const update: QuestionUpdate = {
+      kind: 'ended',
+      outcome: said.outcome,
+      said: said.text,
+      link: said.link,
+    };
     await enqueueNotice(open, {
       runId: run,
       dedupeKey,
@@ -137,7 +238,7 @@ async function tellPeople(
   await enqueueNotice(open, {
     runId: run,
     dedupeKey,
-    notice: { kind: 'ended', card, text: said.text },
+    notice: { kind: 'ended', card, text: said.text, link: said.link },
   });
 }
 
@@ -169,15 +270,20 @@ async function tellBudget(open: DatabaseTransaction, run: RunId): Promise<void> 
  * @param open The transaction that ends the run.
  * @param run The run.
  * @param ending How the engine ended it.
+ * @param page Links the run to its page in the web console; the card's comment links it by the card's key and the step it stopped at, when it is known.
  * @returns Once both are owed or skipped.
  */
 export async function tellEnded(
   open: DatabaseTransaction,
   run: RunId,
   ending: Ending,
+  page: RunPage = () => undefined,
 ): Promise<void> {
-  const said = saidOf(ending);
-  await tellCard(open, run, said.text);
+  const stopped = await stoppedOf(open, run);
+  const text = stoppedText(ending, stopped);
+  const said = { outcome: saidOf(ending).outcome, text, link: linkName(stopped) };
+  const url = page(run);
+  await tellCard(open, run, url === undefined ? text : `${text}\n\n[${said.link}](${url})`);
   await tellPeople(open, run, said);
   if (ending === 'budget') await tellBudget(open, run);
 }

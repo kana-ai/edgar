@@ -51,3 +51,15 @@ export function forgeProblems(
     }),
   );
 }
+
+/**
+ * Tells whether a project's first repository is private, the one setting that lets log lines reach what EDGAR writes for the project.
+ * @param project The project.
+ * @param project.file The project's file.
+ * @returns True only when the project's first repository sets private.
+ */
+export function repositoryPrivate(project: {
+  readonly file: { readonly repositories: readonly { readonly private: boolean }[] };
+}): boolean {
+  return project.file.repositories[0]?.private === true;
+}

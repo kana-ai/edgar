@@ -1,4 +1,12 @@
-import type { ExtensionState, Fetcher, Logger, Secret } from '@edgar/core';
+import {
+  ok,
+  type ExtensionState,
+  type Fetcher,
+  type Logger,
+  type ProviderError,
+  type Result,
+  type Secret,
+} from '@edgar/core';
 import { slack } from '../client/api';
 import { shownName } from '../format/markup';
 import { mentions, type Accounts } from '../notifier/people';
@@ -19,21 +27,28 @@ export interface ReminderContext {
  * @param ask The open ask.
  * @param people The mount's accounts.
  * @param signal Cancels the lookups.
- * @returns The reminder text.
+ * @returns The reminder text, or the lookup that failed.
  */
-async function reminderText(ask: OpenAsk, people: Accounts, signal: AbortSignal): Promise<string> {
+async function reminderText(
+  ask: OpenAsk,
+  people: Accounts,
+  signal: AbortSignal,
+): Promise<Result<string, ProviderError>> {
   const emails = ask.people.map((person) => person.email ?? undefined);
   const ids = await mentions(people, emails, signal);
+  if (!ids.ok) return ids;
   const names = ask.people.map((person, index) => {
-    const id = ids[index];
+    const id = ids.value[index];
     return id === undefined
       ? `*${shownName({ name: person.name, email: undefined })}*`
       : `<@${id}>`;
   });
   const what = ask.kind === 'question' ? 'an answer' : 'a decision';
-  return names.length === 0
-    ? `Still waiting on ${what} here.`
-    : `Still waiting on ${what} from ${names.join(', ')}.`;
+  return ok(
+    names.length === 0
+      ? `Still waiting on ${what} here.`
+      : `Still waiting on ${what} from ${names.join(', ')}.`,
+  );
 }
 
 /**
@@ -63,10 +78,15 @@ export async function remind(
   if (!kept.ok) return context.log.warn('slack reminders skipped', { code: kept.error.code });
   for (const ask of claim.asks) {
     const [channel, parent] = ask.thread.split(':');
+    const text = await reminderText(ask, people, signal);
+    if (!text.ok) {
+      context.log.warn('slack reminder not posted', { code: text.error.code });
+      continue;
+    }
     const body = {
       channel,
       thread_ts: parent,
-      text: await reminderText(ask, people, signal),
+      text: text.value,
       metadata: { event_type: eventType, event_payload: { op: `remind:${ask.id}:${ask.at}` } },
     };
     const token = context.environment.SLACK_BOT_TOKEN;

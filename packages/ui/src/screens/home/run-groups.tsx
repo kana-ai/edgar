@@ -6,6 +6,8 @@ export type RunGroup = {
   readonly id: string;
   readonly label: string;
   readonly items: readonly RunListItem[];
+  /** How many runs the group holds at the source; the heading shows it, not the rows loaded. */
+  readonly count?: number | undefined;
   /** The note at the right of the heading, e.g. "next: PLAT-420 · 4 of 4 workers busy". */
   readonly end?: string | undefined;
   readonly startsOpen: boolean;
@@ -55,7 +57,8 @@ export const RunGroups = ({ groups, selectedKey, onSelect }: RunGroupsProps) => 
                 />
                 {group.label}
                 <span className="text-meta font-normal text-muted">
-                  {group.onSeeAll === undefined ? group.items.length : `${group.items.length}+`}
+                  {group.count ??
+                    (group.onSeeAll === undefined ? group.items.length : `${group.items.length}+`)}
                 </span>
                 {group.end === undefined ? null : (
                   <span className="ms-auto text-meta font-normal text-muted">{group.end}</span>

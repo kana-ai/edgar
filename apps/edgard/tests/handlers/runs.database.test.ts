@@ -1,5 +1,5 @@
 import { routes } from '@edgar/contracts';
-import type { JsonValue } from '@edgar/database';
+import { jsonb, type JsonValue } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createRunsGet, createRunsList } from '../../src/handlers/runs';
@@ -294,6 +294,7 @@ describe('runsList', () => {
     const second = await runOf(12, 'card-1', 'revise:comment-2');
     const again = await runOf(13, 'card-1', 'retry:run-1:4:0');
     const finding = await runOf(14, 'finding-9', 'aikido:finding-9');
+    const retried = await runOf(15, 'finding-9', 'retry:run-2:1:0');
     const page = await list(routes.runsList.input.parse({ project: 'cards' }), admin);
     if (!page.ok) throw new Error(`the list failed: ${page.error.code}`);
     const runs = routes.runsList.output.parse(page.value).runs;
@@ -303,13 +304,15 @@ describe('runsList', () => {
       run.ticketUrl,
       run.source,
       run.revision,
+      run.origin,
     ]);
     expect(named).toEqual([
-      [finding, undefined, undefined, 'aikido', undefined],
-      [again, 'ENG-7', item.url, 'retry', undefined],
-      [second, 'ENG-7', item.url, 'revise', 2],
-      [first, 'ENG-7', item.url, 'revise', 1],
-      [card, 'ENG-7', item.url, 'linear', undefined],
+      [retried, undefined, undefined, 'retry', undefined, 'aikido'],
+      [finding, undefined, undefined, 'aikido', undefined, undefined],
+      [again, 'ENG-7', item.url, 'retry', undefined, 'linear'],
+      [second, 'ENG-7', item.url, 'revise', 2, undefined],
+      [first, 'ENG-7', item.url, 'revise', 1, undefined],
+      [card, 'ENG-7', item.url, 'linear', undefined, undefined],
     ]);
   });
 
@@ -324,6 +327,62 @@ describe('runsList', () => {
       viewer,
     );
     expect(page).toMatchObject({ ok: false, error: { code: 'error_database_unavailable' } });
+  });
+});
+
+describe('run outcomes', () => {
+  test('reads the newest pull request a run opened, the newest merge or close of it, and a newer revision of its ticket', async () => {
+    const omega = await seedProject(database, 'omega');
+    const ended = { status: 'succeeded', started_at: at(10), finished_at: at(12) } as const;
+    const merged = await seedRun(database, omega, {
+      ...ended,
+      created_at: at(10),
+      ticket: 'OPS-1',
+    });
+    const replaced = await seedRun(database, omega, {
+      ...ended,
+      created_at: at(11),
+      ticket: 'OPS-2',
+    });
+    const revision = await seedRun(database, omega, {
+      created_at: at(13),
+      ticket: 'OPS-2',
+      trigger_key: 'revise:ops-2',
+    });
+    for (const seq of [1, 2])
+      await seedStep(database, merged, {
+        name: 'draft',
+        seq,
+        iteration: seq,
+        stage: 0,
+        status: 'succeeded',
+        started_at: at(10),
+        finished_at: at(11),
+        output: { pull: { url: `https://github.com/acme/web/pull/${seq}` } },
+      });
+    const signal = (state: string, minute: number) => ({
+      run_id: merged,
+      name: 'pull.closed',
+      dedupe_key: `2:${state}`,
+      payload: jsonb({ number: 2, state }),
+      sent_by: 'pulls',
+      created_at: at(minute),
+    });
+    await database
+      .insertInto('signals')
+      .values([signal('closed', 14), signal('merged', 15), signal('conflicting', 16)])
+      .execute();
+    const page = await list(routes.runsList.input.parse({ project: 'omega', limit: 10 }), admin);
+    if (!page.ok) throw new Error(`the list failed: ${page.error.code}`);
+    expect(
+      routes.runsList.output
+        .parse(page.value)
+        .runs.map((run) => [run.runId, run.outcome, run.pullUrl]),
+    ).toEqual([
+      [revision, undefined, undefined],
+      [replaced, 'replaced', undefined],
+      [merged, 'merged', 'https://github.com/acme/web/pull/2'],
+    ]);
   });
 });
 

@@ -45,6 +45,7 @@ export const docker = defineExtension({
   feeder: ({ options, log }) =>
     incidentFeeder(dockerSource(options, unixFetch(options.socket)), {
       source: 'docker',
+      name: 'Docker',
       minSeverity: options.minSeverity,
       dailyCap: options.dailyCap,
       windowMinutes,
