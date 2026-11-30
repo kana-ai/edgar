@@ -4,7 +4,7 @@ import { cardWorkflow } from './workflow';
 const stageLabels: ReadonlyMap<string, readonly string[]> = new Map([
   [
     cardWorkflow,
-    ['Triage', 'Plan', 'Checkout', 'Implement', 'Verify', 'Review', 'Pull request', 'CI', 'Merge'],
+    ['Triage', 'Plan', 'Checkout', 'Implement', 'Verify', 'Review', 'Pull request', 'CI', 'Merge and deploy'],
   ],
   ['card.revise', ['Checkout', 'Revise', 'Push', 'Reply']],
   ['card.answer', ['Checkout', 'Answer']],
