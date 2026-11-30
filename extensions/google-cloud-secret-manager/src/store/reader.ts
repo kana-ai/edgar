@@ -1,4 +1,5 @@
 import {
+  badAnswerError,
   err,
   fromThrowing,
   ok,
@@ -11,7 +12,7 @@ import {
 } from '@edgar/core';
 import { tokenSource } from '@edgar/extension-google-cloud-logging';
 import { z } from 'zod';
-import { badAnswer, provider, refusedHere, type Call } from '../client/mapping';
+import { badAnswer, notSent, provider, type Call } from '../client/mapping';
 import { get, type Answer } from '../client/rest';
 import { errors } from '../error';
 import { accessUrl } from './name';
@@ -41,7 +42,7 @@ const Accessed = z.object({ payload: z.object({ data: z.base64() }) });
  */
 function unusable(call: Call, reason: string): Result<never, ProviderError> {
   const found = problem(errors, 'error_google_secret_value_invalid', { reason });
-  return err(refusedHere(found, call, 'bad_answer'));
+  return err(badAnswerError(provider, found, call, undefined));
 }
 
 /**
@@ -84,9 +85,7 @@ export function secretManager(context: ManagerContext): SecretStore {
       const url = accessUrl(name);
       if (url === undefined) {
         const found = problem(errors, 'error_google_secret_name_invalid');
-        return err(
-          refusedHere(found, { operation: 'secret.access', target: undefined }, 'not_sent'),
-        );
+        return err(notSent(found, { operation: 'secret.access', target: undefined }));
       }
       const call: Call = { operation: 'secret.access', target: name };
       const tokens = tokenSource(

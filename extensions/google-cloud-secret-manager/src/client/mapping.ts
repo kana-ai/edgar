@@ -1,11 +1,12 @@
 import {
-  FetchRefused,
+  badAnswerError,
+  notSentError,
   problem,
+  providerError,
+  unansweredError,
   type MappingRow,
   type Problem,
-  type Progress,
   type ProviderError,
-  type Retry,
 } from '@edgar/core';
 import { errors } from '../error';
 
@@ -92,26 +93,6 @@ const statusRows: ReadonlyMap<string, MappingRow<MappedCode>> = new Map(
 );
 
 /**
- * Builds a provider error from a problem and the facts of the call.
- * @param found The problem a person reads.
- * @param call The call that failed.
- * @param facts The retry state, how far the request got, the vendor code and the original.
- * @returns The provider error.
- */
-function failure(
-  found: Problem,
-  call: Call,
-  facts: {
-    readonly retry: Retry;
-    readonly progress: Progress;
-    readonly vendorCode: string | undefined;
-    readonly cause: unknown;
-  },
-): ProviderError {
-  return { ...found, ...facts, provider, operation: call.operation, target: call.target };
-}
-
-/**
  * Classifies a failed Secret Manager answer: the google.rpc status first, then the HTTP status; anything else is unexpected and permanent.
  * @param call The call that failed.
  * @param status The HTTP status.
@@ -134,10 +115,20 @@ export function googleFailure(
       status,
       code: vendorCode ?? 'none',
     });
-    return failure(found, call, { retry: 'permanent', progress: 'bad_answer', vendorCode, cause });
+    return providerError(provider, found, call, {
+      retry: 'permanent',
+      progress: 'bad_answer',
+      vendorCode,
+      cause,
+    });
   }
   const found = problem(errors, row.code, { operation: call.operation });
-  return failure(found, call, { retry: row.retry, progress: row.progress, vendorCode, cause });
+  return providerError(provider, found, call, {
+    retry: row.retry,
+    progress: row.progress,
+    vendorCode,
+    cause,
+  });
 }
 
 /**
@@ -147,15 +138,12 @@ export function googleFailure(
  * @returns The refusal when the host refused the fetch, otherwise unavailable and temporary.
  */
 export function unanswered(call: Call, cause: unknown): ProviderError {
-  const facts = { vendorCode: undefined, cause };
-  if (cause instanceof FetchRefused) {
-    const found = problem(errors, 'error_google_secret_fetch_refused', {
-      operation: call.operation,
-    });
-    return failure(found, call, { ...facts, retry: 'permanent', progress: 'not_sent' });
-  }
-  const found = problem(errors, 'error_google_secret_unavailable', { operation: call.operation });
-  return failure(found, call, { ...facts, retry: 'temporary', progress: 'sent_without_answer' });
+  const operation = call.operation;
+  return unansweredError(provider, call, cause, {
+    refused: problem(errors, 'error_google_secret_fetch_refused', { operation }),
+    unavailable: problem(errors, 'error_google_secret_unavailable', { operation }),
+    retry: 'temporary',
+  });
 }
 
 /**
@@ -166,26 +154,15 @@ export function unanswered(call: Call, cause: unknown): ProviderError {
  */
 export function badAnswer(call: Call, cause: unknown): ProviderError {
   const found = problem(errors, 'error_google_secret_bad_answer', { operation: call.operation });
-  return failure(found, call, {
-    retry: 'permanent',
-    progress: 'bad_answer',
-    vendorCode: undefined,
-    cause,
-  });
+  return badAnswerError(provider, found, call, cause);
 }
 
 /**
- * Builds a permanent failure that is not Google's: a name refused before any call, or a value refused after one.
+ * Builds the failure of a call Edgar refused to send.
  * @param found The problem that stopped it.
  * @param call The call.
- * @param progress How far the request got.
- * @returns A permanent failure with no cause.
+ * @returns A permanent, unsent failure.
  */
-export function refusedHere(found: Problem, call: Call, progress: Progress): ProviderError {
-  return failure(found, call, {
-    retry: 'permanent',
-    progress,
-    vendorCode: undefined,
-    cause: undefined,
-  });
+export function notSent(found: Problem, call: Call): ProviderError {
+  return notSentError(provider, found, call);
 }
