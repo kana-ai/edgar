@@ -49,7 +49,7 @@ The extension may reach `api.sendgrid.com` only.
 - Each mail has a short subject, the card, the summary, question or reason, a line "On behalf of" with the person's name when a person asked for the card, the pull request links, and a link to the run's page when `edgard` has `EDGAR_WEB_URL` set ([Environment variables](../reference/environment.md#edgard)).
 - It sends plain text and html, with every value escaped in the html.
 - With Slack mounted too, each notice goes to both, each with its own retries, so one failing never sends the other twice. Updates to a question go only to the first notifier mount, in mount order, since they follow its thread.
-- A notice SendGrid accepted is remembered by its operation id, so a retried notice is not sent again. So is a notice that may have gone, after a server fault or no answer: EDGAR would rather miss one mail than send it twice. When such a notice cannot be remembered because EDGAR's database did not answer, it fails for good with `error_email_send_unrecorded` instead of being tried again. A crash between SendGrid's answer and that record can still send one mail twice.
+- A notice SendGrid accepted is remembered by its operation id, in the mount's own state in EDGAR's database, so a retried notice is not sent again. So is a notice that may have gone, after a server fault or no answer: EDGAR would rather miss one mail than send it twice. When such a notice cannot be remembered because EDGAR's database did not answer, it fails for good with `error_email_send_unrecorded` instead of being tried again. A crash between SendGrid's answer and that record can still send one mail twice.
 
 ## Health notices
 

@@ -14,6 +14,7 @@ import {
   type Environment,
   type ExtensionMount,
   type CallFailure,
+  type MountContext,
   type Feeder,
   type HealthState,
   type Notifier,
@@ -44,6 +45,7 @@ import {
   extraNotifierSubscriber,
   keepDecision,
   failureLog,
+  mountState,
   notifierSubscriber,
   pollFeed,
   serveCards,
@@ -373,6 +375,27 @@ function stacksOf(
 }
 
 /**
+ * Builds what the worker hands every mount: the workspace's variables, the network, its own state on the database, and Edgar's own failures for an edgar-self mount.
+ * @param environment The workspace's variables.
+ * @param database The worker's database.
+ * @param mounts The mounted extensions.
+ * @returns The host context, the same object for every capability.
+ */
+export function mountHost(
+  environment: Environment,
+  database: Database,
+  mounts: readonly ExtensionMount[],
+): MountContext {
+  return {
+    environment,
+    fetch: (target: string, init: RequestInit) => fetch(target, init),
+    socket: openSocket,
+    state: (mountId) => mountState(database, mountId),
+    failures: ownFailures(mounts, (mountId) => failureLog(database, mountId)),
+  };
+}
+
+/**
  * Builds the feed sources from the mounts and syncs the permanent agents and the feeds before the engine claims anything.
  * @param workspace The loaded workspace.
  * @param environment The workspace's variables.
@@ -392,12 +415,7 @@ async function prepare(
 ): Promise<Result<Prepared, Problems>> {
   const mounts = await context.load(workspace.root, environment);
   if (!mounts.ok) return mounts;
-  const host = {
-    environment,
-    fetch: (target: string, init: RequestInit) => fetch(target, init),
-    socket: openSocket,
-    failures: ownFailures(mounts.value, (mountId) => failureLog(database, mountId)),
-  };
+  const host = mountHost(environment, database, mounts.value);
   const sources = sourcesOf(mounts.value, host, workspace.projects);
   if (!sources.ok) return sources;
   if (sources.value.refused.length > 0)

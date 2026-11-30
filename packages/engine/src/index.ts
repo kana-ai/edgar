@@ -148,6 +148,7 @@ export {
 } from './store/guard';
 export { leaseSeconds, releaseLease, renewLease, type Fence } from './store/leases';
 export { createRun, type CreatedRun, type NewRun } from './store/runs';
+export { mountState } from './store/state';
 export {
   consumeSignal,
   pullSignal,
