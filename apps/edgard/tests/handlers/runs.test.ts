@@ -6,6 +6,7 @@ import {
   currentStep,
   failureText,
   listItem,
+  outcomeOf,
   pullUrlOf,
   runDetail,
   secondsBetween,
@@ -171,14 +172,37 @@ describe('runDetail', () => {
       question: null,
       approval: null,
     });
+    expect(detail.failureCode).toBeUndefined();
+  });
+
+  test('carries the code of the problem that ended the run, when it is a problem code', () => {
+    const declined = runRecord({
+      status: 'cancelled',
+      failure: {
+        code: 'error_flow_declined',
+        message: 'Edgar declined the card at triage: a duplicate',
+      },
+    });
+    const odd = runRecord({ status: 'failed', failure: { code: 'Checks Failed' } });
+    expect(
+      [declined, odd].map(
+        (run) =>
+          routes.runsGet.output.parse(
+            runDetail({ run, project: 'web', requester: null, steps }, now),
+          ).failureCode,
+      ),
+    ).toEqual(['error_flow_declined', undefined]);
   });
 });
 
 describe('pull request', () => {
-  test('carries the pull request the run opened onto the run page header', () => {
-    const url = 'https://github.com/acme/web/pull/7';
-    const facts = { run: runRecord(), project: 'web', requester: null, steps };
-    expect(routes.runsGet.output.parse(runDetail(facts, now, null, url)).pullUrl).toBe(url);
+  test('carries the pull request the run opened onto its row and the run page header', () => {
+    const pullUrl = 'https://github.com/acme/web/pull/7';
+    const facts = { run: runRecord(), project: 'web', requester: null, steps, pullUrl };
+    expect([
+      routes.runsGet.output.parse(runDetail(facts, now)).pullUrl,
+      listItem(facts, now).pullUrl,
+    ]).toEqual([pullUrl, pullUrl]);
   });
 
   test('reads the pull request address a draft step stored, over https only', () => {
@@ -188,6 +212,74 @@ describe('pull request', () => {
       pullUrlOf({ branch: 'edgar/web-1' }),
       pullUrlOf(null),
     ]).toEqual(['https://github.com/acme/web/pull/7', undefined, undefined, undefined]);
+  });
+});
+
+describe('outcome', () => {
+  const base = { project: 'web', requester: null, steps };
+  const finished = new Date('2026-01-01T10:04:00Z');
+
+  test('says what became of the pull request first, then a declined card, an open pull request and a newer revision', () => {
+    const reviewing = runRecord({
+      status: 'waiting',
+      waiting_on: 'signal',
+      wait_signal: 'pull.closed',
+    });
+    const declined = runRecord({
+      status: 'cancelled',
+      finished_at: finished,
+      failure: { code: 'error_flow_declined', message: 'a duplicate' },
+    });
+    const done = runRecord({ status: 'succeeded', finished_at: finished });
+    expect([
+      outcomeOf({ ...base, run: reviewing, pullEnd: 'merged', replaced: true }),
+      outcomeOf({ ...base, run: reviewing, pullEnd: 'closed' }),
+      outcomeOf({ ...base, run: declined, replaced: true }),
+      outcomeOf({ ...base, run: reviewing, replaced: true }),
+      outcomeOf({ ...base, run: done, replaced: true }),
+      outcomeOf({ ...base, run: done, replaced: false }),
+      outcomeOf({ ...base, run: runRecord(), replaced: true }),
+    ]).toEqual(['merged', 'closed', 'declined', 'review', 'replaced', undefined, undefined]);
+  });
+
+  test('names the step a failed or declined run stopped at, and no step for a run that goes on', () => {
+    const failed = runRecord({ status: 'failed', finished_at: finished });
+    const declined = runRecord({
+      status: 'cancelled',
+      finished_at: finished,
+      failure: { code: 'error_flow_declined' },
+    });
+    expect(
+      [failed, declined, runRecord()].map((run) => listItem({ ...base, run }, now).stoppedAt),
+    ).toEqual(['build', 'build', undefined]);
+  });
+
+  test('says since when a run waits on a person or on its merge, and not for other waits', () => {
+    const since = new Date('2026-01-01T10:02:00Z');
+    const waiting = [
+      { stage: 0, name: 'plan', status: 'succeeded', started_at: null },
+      { stage: 1, name: 'ask', status: 'waiting', started_at: since },
+    ] as const;
+    const person = runRecord({ status: 'waiting', waiting_on: 'person' });
+    const merge = runRecord({
+      status: 'waiting',
+      waiting_on: 'signal',
+      wait_signal: 'pull.closed',
+    });
+    const timer = runRecord({ status: 'waiting', waiting_on: 'time' });
+    expect(
+      [person, merge, timer].map(
+        (run) => listItem({ ...base, run, steps: waiting }, now).waitingSince,
+      ),
+    ).toEqual(['2026-01-01T10:02:00.000Z', '2026-01-01T10:02:00.000Z', undefined]);
+  });
+
+  test('names whose request the card is, when the run kept a name', () => {
+    const asked = runRecord({ input: { item: { requestedBy: { name: 'Lena Ortiz' } } } });
+    const blank = runRecord({ input: { item: { requestedBy: { name: '  ' } } } });
+    expect(
+      [asked, blank, runRecord()].map((run) => listItem({ ...base, run }, now).onBehalf),
+    ).toEqual(['Lena Ortiz', undefined, undefined]);
   });
 });
 

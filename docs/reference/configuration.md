@@ -383,6 +383,8 @@ add = ["open_pr"]
 
 Each entry reads the last whole window of a log source and files what the `investigator` agent finds on a tracker. Log text is untrusted.
 
+The same sources also reach the agents of a team run that name `logs.read`, such as the `analyst`, when the project's first repository sets `private = true`. A public repository's agents get no lines, so its public pull requests never show one. When such a session starts, EDGAR reads the last 24 hours of each source, warnings and errors only, within the same byte caps, and gives the lines in the session's first message, fenced as data, each with an evidence reference the agent cites. A run an outside author started never gets them, so their text cannot steer internal log lines into a public pull request. A project with no entry gives no lines, and a source that cannot be read is named with its error code.
+
 ```toml
 [[investigate]]
 source = "logs"
@@ -470,10 +472,20 @@ health_timeout_seconds = 600
 API_URL = "http://127.0.0.1:{port:3000}"
 DATABASE_URL = "postgres://acme@127.0.0.1:{port:5432}/acme"
 WORKER_PORTS = "{port:9000}-{port:9009}"
+WEB_PORT = "{port:8080}"
 
 [stack.needs]
 disk_gb = 40
 memory_gb = 6
+
+[[stack.screenshots]]
+name = "home"
+port_variable = "WEB_PORT"
+
+[[stack.screenshots]]
+name = "settings-dark"
+port_variable = "WEB_PORT"
+path = "/settings?theme=dark"
 ```
 
 | Key                      | Type             | Default | Meaning                                                                              |
@@ -496,7 +508,9 @@ Only a run the team started gets a stack: one from a card a team member wrote, o
 
 The compose file sees two more variables: `EDGAR_STACK_SLOT`, the slot's number, and `EDGAR_STACK_CHECKOUT`, the run's checkout, so a service can build or mount the run's code. The compose project is `edgar-<project>-<slot>`, so its containers, networks and volumes are the slot's own. Publish every port as `"127.0.0.1:${PORT}:<container port>"`, and use no host network: checks and sessions reach only loopback, and the helper takes down a stack that publishes a port anywhere else (`error_stack_ports_public`). Units and sessions never get Docker: the stack runs on rootless Docker under a dedicated stack user, never as root, through the root-owned stack helper, which only `edgard` calls. See [Self-hosting](../operating/self-hosting.md#dev-stacks).
 
-Not yet built: a repair or refresh of a running stack, a check that a slot's ports are free before `up`, and screenshots of a stack's pages.
+Each `[[stack.screenshots]]` entry, at most 10, takes a screenshot of one page of the run's stack for the pull request: `name` is the image's name, in lowercase letters, digits and dashes, `port_variable` is a variable of `[stack.environment]` whose value is one `{port:N}`, and `path`, `/` by default, is the page on that port. After the checks pass, EDGAR asks the stack for its health once more, then opens `http://127.0.0.1:<port><path>` of the run's own slot in a headless browser, at 1280 by 800, and shows each image under "## Evidence" in the pull request body as `<name>.png`. The browser opens only a port that a container of the stack publishes on 127.0.0.1, and refuses every other host. A run with no stack, such as one an outside author started, gets no screenshots. A failed screenshot leaves one line with its error code in the body, such as `error_stack_helper_failed` or `error_stack_capture_unreadable`, and never stops the pull request. To link the images, set `EDGAR_PUBLIC_URL`; see [Extensions](../concepts/extensions.md).
+
+Not yet built: a repair or refresh of a running stack, a check that a slot's ports are free before `up`, and screenshots at other window sizes or of a page after a click.
 
 ## edgar.config.ts
 
@@ -574,7 +588,7 @@ Read the diff and the card. List each finding with the file and the line.
 | `model`          | required | A model alias.                                                                                                                                                                                                                                                                                                  |
 | `fallback_model` | none     | A second model alias on the same runtime, tried once when the model fails the start or first turn of a session. See below.                                                                                                                                                                                      |
 | `effort`         | none     | How hard the model reasons: `low`, `medium`, `high`, `xhigh` or `max`. Unset keeps the runtime's own default. `claude-code` passes it as `--effort`, `claude-sdk` as the SDK's `effort` option, and `codex` as `model_reasoning_effort`, which takes the same five levels. The `edgar` runtime does not use it. |
-| `tools`          | `[]`     | At most 32 tools the agent holds: `fs.read`, `fs.search`, `fs.edit`, `shell`, `shell.readonly`, `shell.scratch`, `memory.recall`, `memory.capture`. It holds none unless it names them.                                                                                                                         |
+| `tools`          | `[]`     | At most 32 tools the agent holds: `fs.read`, `fs.search`, `fs.edit`, `shell`, `shell.readonly`, `shell.scratch`, `memory.recall`, `memory.capture`, `logs.read`. It holds none unless it names them. `logs.read` gives a team run the project's log lines; see [[[investigate]]](#investigate).                 |
 | `skills`         | `[]`     | At most 32 skill names, counting the `[agents] skills` of `edgar.toml`. A name comes from the workspace's `skills/` or from EDGAR's own skills.                                                                                                                                                                 |
 | `memory`         | required | A map with the two keys below. Write `memory: {}` to take both defaults.                                                                                                                                                                                                                                        |
 | `memory.project` | `recall` | `none`, `recall` or `recall+capture`.                                                                                                                                                                                                                                                                           |

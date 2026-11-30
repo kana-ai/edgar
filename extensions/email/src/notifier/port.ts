@@ -42,7 +42,7 @@ export interface EmailContext {
 }
 
 /**
- * Sends one mail of a notice to every address, and remembers its operation id once SendGrid accepted it.
+ * Sends one mail of a notice to every address, and remembers its operation id once SendGrid accepted it or may have, after a server fault or no answer, so a retry finds it and never sends the mail twice.
  * @param context The addresses, the key, the sender, the fetcher, the state and the logger.
  * @param delivery The notice and its operation id.
  * @param signal Cancels the send.
@@ -67,10 +67,10 @@ async function send(
   const key = context.environment.SENDGRID_API_KEY;
   const target = context.options.to.join(',');
   const sent = await sendgrid({ fetch: context.fetch, key, body, target }, signal);
-  if (!sent.ok) return sent;
+  if (!sent.ok && sent.error.progress !== 'sent_without_answer') return sent;
   const kept = await rememberSent(context.state, delivery.operationId);
   if (!kept.ok) context.log.warn('email send not remembered', { code: kept.error.code });
-  return ok(undefined);
+  return sent;
 }
 
 /**
@@ -96,8 +96,8 @@ async function sendBudget(
 }
 
 /**
- * Builds the email notifier of one mount: each notice of a kind in `on` is one mail to every address in `to`, and its operation id is remembered once SendGrid accepted it, so a retried notice is read back instead of sent again; a budget notice is sent at most once an hour.
- * shortcut: a crash between SendGrid's 202 and the record sends one mail twice; fix it when SendGrid offers an idempotency key.
+ * Builds the email notifier of one mount: each notice of a kind in `on` is one mail to every address in `to`, and its operation id is remembered once SendGrid accepted it or may have, so a retried notice is read back instead of sent again; a budget notice is sent at most once an hour.
+ * shortcut: a crash between SendGrid's 202 and the record sends one mail twice, and a mail SendGrid dropped after a server fault is not sent again; fix both when SendGrid offers an idempotency key.
  * @param context The addresses, the kinds, the key, the sender, the fetcher, the state and the logger.
  * @returns The notifier; its thread is the operation id, since a mail opens no thread.
  */

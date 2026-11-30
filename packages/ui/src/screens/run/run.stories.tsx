@@ -38,6 +38,7 @@ const meta = {
     onMore: fn<RunScreenProps['onMore']>(),
     onStepAction: fn<RunScreenProps['onStepAction']>(),
     onCopy: fn<RunScreenProps['onCopy']>(),
+    onReload: fn<RunScreenProps['onReload']>(),
     onDownloadTranscript: fn<RunScreenProps['onDownloadTranscript']>(),
   },
 } satisfies Meta<typeof RunScreen>;
@@ -58,6 +59,19 @@ export const Running: Story = {
     await expect(within(panel).getByRole('heading', { name: 'Run the unit tests' })).toBeVisible();
     await userEvent.click(canvas.getByRole('button', { name: /Round 1: 2 notes/ }));
     await expect(within(panel).getByRole('heading', { name: 'Review, round 1' })).toBeVisible();
+  },
+};
+
+/** A tab whose data did not load says so and offers Try again, instead of reading as empty. */
+export const ChecksDidNotLoad: Story = {
+  args: { run: loaded({ ...AUDIT_RUN, failed: ['checks'] }) },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole('tab', { name: /Checks/ }));
+    await expect(canvas.getByRole('heading', { name: 'Checks didn’t load' })).toBeVisible();
+    await expect(canvas.queryByText('No checks have run yet.')).toBeNull();
+    await userEvent.click(canvas.getByRole('button', { name: 'Try again' }));
+    await expect(args.onReload).toHaveBeenCalled();
   },
 };
 
@@ -122,8 +136,8 @@ export const NotFound: Story = {
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByRole('heading', { name: 'This run doesn’t exist' })).toBeVisible();
-    await expect(canvas.getByRole('button', { name: 'Go to Runs' })).toBeEnabled();
+    await expect(canvas.getByRole('heading', { name: 'No run R-1999' })).toBeVisible();
+    await expect(canvas.getByRole('button', { name: 'Open Runs' })).toBeEnabled();
   },
 };
 

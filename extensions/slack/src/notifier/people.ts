@@ -25,7 +25,10 @@ export interface OwnAccount {
 
 /** Who is who in Slack for one mount: people by address, and Edgar's own bot. */
 export interface Accounts {
-  readonly mention: (email: string | undefined, signal: AbortSignal) => Promise<string | undefined>;
+  readonly mention: (
+    email: string | undefined,
+    signal: AbortSignal,
+  ) => Promise<Result<string | undefined, ProviderError>>;
   readonly own: (signal: AbortSignal) => Promise<Result<OwnAccount, ProviderError>>;
 }
 
@@ -48,7 +51,7 @@ const Identity = z.object({
 });
 
 /**
- * Builds the accounts of one mount: a lookup by address kept for the process, bounded, and Edgar's own identity kept once read.
+ * Builds the accounts of one mount: a lookup by address kept for the process, bounded, and Edgar's own identity kept once read; a lookup Slack may answer later is a failure, so the post waits for it, and one it refuses for good names nobody.
  * @param access The token and the fetcher.
  * @returns The accounts.
  */
@@ -65,10 +68,10 @@ export function accounts(access: SlackAccess): Accounts {
   return {
     mention: async (email, signal) => {
       const address = email?.trim().toLowerCase() ?? '';
-      if (address === '') return undefined;
+      if (address === '') return ok(undefined);
       const had = known.get(address);
       if (had !== undefined && (had.id !== undefined || Date.now() - had.at < missMilliseconds)) {
-        return had.id;
+        return ok(had.id);
       }
       const request = {
         method: 'users.lookupByEmail',
@@ -76,12 +79,11 @@ export function accounts(access: SlackAccess): Accounts {
         target: undefined,
       };
       const answer = await slack({ ...request, token, fetch: access.fetch }, signal);
-      if (!answer.ok)
-        return answer.error.vendorCode === 'users_not_found'
-          ? remember(address, undefined)
-          : undefined;
+      if (!answer.ok && answer.error.vendorCode === 'users_not_found')
+        return ok(remember(address, undefined));
+      if (!answer.ok) return answer.error.retry === 'permanent' ? ok(undefined) : answer;
       const found = Found.safeParse(answer.value);
-      return found.success ? remember(address, found.data.user.id) : undefined;
+      return ok(found.success ? remember(address, found.data.user.id) : undefined);
     },
     own: async (signal) => {
       if (self !== undefined) return ok(self);
@@ -98,20 +100,21 @@ export function accounts(access: SlackAccess): Accounts {
 }
 
 /**
- * Looks up several people, at most four at once; once the lookups are cancelled or run out of time, nobody is named, as a failed lookup names nobody.
+ * Looks up several people, at most four at once; once the lookups are cancelled or run out of time, nobody is named.
  * @param people The mount's accounts.
  * @param emails The addresses, in order.
  * @param signal Cancels the lookups.
- * @returns The Slack user ids in the same order, `undefined` for a person not found.
+ * @returns The Slack user ids in the same order, `undefined` for a person not found, or the first lookup that failed.
  */
 export async function mentions(
   people: Accounts,
   emails: readonly (string | undefined)[],
   signal: AbortSignal,
-): Promise<readonly (string | undefined)[]> {
+): Promise<Result<readonly (string | undefined)[], ProviderError>> {
   const bounds = { limit: lookupsAtOnce, signal, timeoutMilliseconds: lookupsMilliseconds };
-  const found = await fanOut(emails, bounds, async (email, _index, joined) =>
-    ok(await people.mention(email, joined)),
+  const found = await fanOut(emails, bounds, (email, _index, joined) =>
+    people.mention(email, joined),
   );
-  return found.ok ? found.value : [];
+  if (found.ok) return found;
+  return found.error.code === 'failed' ? err(found.error.first) : ok([]);
 }

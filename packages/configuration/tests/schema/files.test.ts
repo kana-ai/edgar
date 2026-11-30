@@ -770,6 +770,50 @@ describe('[stack] in a project file', () => {
       });
   });
 
+  test('takes no screenshots by default, and keeps each one with / as its default path', () => {
+    const plain = `${project}[stack]\n`;
+    const listed = `${project}[stack]\n[stack.environment]\nWEB_PORT = "{port:3000}"\n[[stack.screenshots]]\nname = "home"\nport_variable = "WEB_PORT"\n[[stack.screenshots]]\nname = "settings-dark"\nport_variable = "WEB_PORT"\npath = "/settings?theme=dark"\n`;
+    expect(parseTomlFile(path, plain, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { stack: { screenshots: [] } },
+    });
+    expect(parseTomlFile(path, listed, ProjectFile)).toMatchObject({
+      ok: true,
+      value: {
+        stack: {
+          screenshots: [
+            { name: 'home', port_variable: 'WEB_PORT', path: '/' },
+            { name: 'settings-dark', port_variable: 'WEB_PORT', path: '/settings?theme=dark' },
+          ],
+        },
+      },
+    });
+  });
+
+  test('refuses a screenshot of a port the stack does not own, a name twice, a path off loopback, and more than 10', () => {
+    const shot = (name: string, variable: string, page: string) =>
+      `[[stack.screenshots]]\nname = "${name}"\nport_variable = "${variable}"\npath = "${page}"\n`;
+    const environment =
+      '[stack.environment]\nWEB_PORT = "{port:3000}"\nWEB_URL = "http://127.0.0.1:{port:3000}"\n';
+    const refused = [
+      shot('home', 'API_PORT', '/'),
+      shot('home', 'WEB_URL', '/'),
+      shot('home', 'WEB_PORT', '/') + shot('home', 'WEB_PORT', '/about'),
+      shot('home', 'WEB_PORT', 'http://example.com/'),
+      shot('home', 'WEB_PORT', '//example.com@x'),
+      shot('home', 'WEB_PORT', '/a b'),
+      shot('Home', 'WEB_PORT', '/'),
+      shot('../home', 'WEB_PORT', '/'),
+      Array.from({ length: 11 }, (_unused, index) => shot(`page-${index}`, 'WEB_PORT', '/')).join(
+        '',
+      ),
+    ];
+    for (const body of refused)
+      expect(
+        parseTomlFile(path, `${project}[stack]\n${environment}${body}`, ProjectFile),
+      ).toMatchObject({ ok: false, error: [{ code: 'error_invalid_value' }] });
+  });
+
   test('refuses a project with both [stack] and [slot_environment]', () => {
     const both = `${project}[stack]\n[slot_environment]\nmount = "acme-stack"\n`;
     expect(parseTomlFile(path, both, ProjectFile)).toMatchObject({
