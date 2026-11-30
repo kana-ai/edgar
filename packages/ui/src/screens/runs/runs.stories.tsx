@@ -95,9 +95,9 @@ export const Light: Story = {
   },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getAllByRole('row')).toHaveLength(20);
+    await expect(canvas.getAllByRole('row')).toHaveLength(11);
     await expect(canvas.getByRole('tab', { name: /All.*128/ })).toBeVisible();
-    await expect(canvas.getByText('1–20 of 128 runs')).toBeVisible();
+    await expect(canvas.getByText('1–10 of 128 runs')).toBeVisible();
     await expect(canvas.getByRole('button', { name: 'Previous page' })).toBeDisabled();
     await expect(canvas.getByRole('button', { name: 'Page 1' })).toHaveAttribute(
       'aria-current',
@@ -120,15 +120,15 @@ export const Dark: Story = {
 };
 
 export const MiddlePage: Story = {
-  name: 'Page 6 of 16',
+  name: 'Page 6 of 32',
   args: { runs: loaded(RUNS_MIDDLE_PAGE) },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByText('101–120 of 312 runs')).toBeVisible();
+    await expect(canvas.getByText('51–60 of 312 runs')).toBeVisible();
     const pages = within(canvas.getByRole('navigation', { name: 'Pages' }));
     await expect(
       pages.getAllByRole('button', { name: /^Page / }).map((page) => page.textContent),
-    ).toEqual(['1', '5', '6', '7', '16']);
+    ).toEqual(['1', '5', '6', '7', '32']);
     await userEvent.click(canvas.getByRole('combobox', { name: 'Rows per page' }));
     await userEvent.click(await within(document.body).findByRole('option', { name: '50' }));
     await expect(args.onPageSizeChange).toHaveBeenCalledWith(50);
@@ -137,7 +137,7 @@ export const MiddlePage: Story = {
 };
 
 export const MiddlePageDark: Story = {
-  name: 'Page 6 of 16, dark',
+  name: 'Page 6 of 32, dark',
   globals: { colorScheme: 'dark' },
   args: { runs: loaded(RUNS_MIDDLE_PAGE), filters: { project: 'payments', when: 'Last 7 days' } },
 };
@@ -188,7 +188,7 @@ export const PickAFilter: Story = {
   },
 };
 
-/** When the people did not load, Started by says so under its picker instead of offering only Me in silence. */
+/** When the people did not load, Started by says so under its picker instead of offering only Me in silence. The panel fades in from opacity 0, so the note is awaited. */
 export const PeopleDidNotLoad: Story = {
   args: { notes: { startedBy: 'Other people didn’t load. Reload the page to try again.' } },
   play: async ({ canvasElement }) => {
@@ -196,9 +196,11 @@ export const PeopleDidNotLoad: Story = {
     const dialog = await within(document.body).findByRole('dialog', {
       name: 'Filter by started by',
     });
-    await expect(
-      within(dialog).getByText('Other people didn’t load. Reload the page to try again.'),
-    ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        within(dialog).getByText('Other people didn’t load. Reload the page to try again.'),
+      ).toBeVisible(),
+    );
   },
 };
 
@@ -294,7 +296,7 @@ export const Phone: Story = {
   ],
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await waitFor(() => expect(canvas.getByText('1 of 7')).toBeVisible());
+    await waitFor(() => expect(canvas.getByText('1 of 13')).toBeVisible());
     await expect(canvas.getByRole('button', { name: 'Clear filters' })).toBeVisible();
     await waitFor(() => expect(canvas.queryByRole('columnheader', { name: 'Ticket' })).toBeNull());
     const title = canvas.getByRole('columnheader', { name: 'Title' });

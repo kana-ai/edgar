@@ -5,8 +5,10 @@ import { parseDatabaseURL, withConnection, type DatabaseURL } from '@edgar/datab
 import { errors } from '../error';
 import { failures, pass, skip, type Check } from '../report/check';
 
-/** Reads the models with a price in force; replaced in tests. */
-export type ReadPricedModels = (url: DatabaseURL) => Promise<Result<ReadonlySet<string>, Problems>>;
+/** Reads the models with a price in force, or undefined when the database has no prices yet because edgard never migrated it; replaced in tests. */
+export type ReadPricedModels = (
+  url: DatabaseURL,
+) => Promise<Result<ReadonlySet<string> | undefined, Problems>>;
 
 /**
  * Reads the model of one `prices` row.
@@ -19,12 +21,25 @@ function modelIn(row: unknown): readonly string[] {
 }
 
 /**
- * Connects once and reads the models with a price in force, as the model proxy does when a worker starts.
- * @param url The parsed database URL.
- * @returns The priced models, or every problem.
+ * Says whether the row of a `to_regclass` lookup found its table.
+ * @param row The row.
+ * @returns Whether the table exists.
  */
-async function readPricedModels(url: DatabaseURL): Promise<Result<ReadonlySet<string>, Problems>> {
+function found(row: unknown): boolean {
+  return typeof row === 'object' && row !== null && 'found' in row && row.found === true;
+}
+
+/**
+ * Connects once and reads the models with a price in force, as the model proxy does when a worker starts; a database with no prices table was never migrated, which edgard does on its first start.
+ * @param url The parsed database URL.
+ * @returns The priced models, undefined before the first migration, or every problem.
+ */
+async function readPricedModels(
+  url: DatabaseURL,
+): Promise<Result<ReadonlySet<string> | undefined, Problems>> {
   const result = await withConnection(url, async (query) => {
+    const [table] = await query("SELECT to_regclass('prices') IS NOT NULL AS found");
+    if (!found(table)) return undefined;
     const rows = await query('SELECT DISTINCT model FROM prices WHERE effective_at <= now()');
     return new Set(rows.flatMap(modelIn));
   });
@@ -68,7 +83,10 @@ export async function checkPrices(
   if (!url.ok) return [skip(name, 'skipped until the database URL is set')];
   const priced = await read(url.value);
   if (!priced.ok) return failures(name, priced.error);
-  const missing = named.filter(([, model]) => !priced.value.has(model));
+  const models = priced.value;
+  if (models === undefined)
+    return [skip(name, 'skipped until edgard applies the migrations, on its first start')];
+  const missing = named.filter(([, model]) => !models.has(model));
   if (missing.length > 0)
     return failures(
       name,

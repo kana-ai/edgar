@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
-import { Input, Select, type SelectOption } from '#ui/field/index';
+import { InputGroup, Select, type SelectOption } from '#ui/field/index';
 import { type ConfigChange, StateLine } from '#ui/screens/config-edit/index';
-import { cn } from '#ui/styling/index';
 import type { SettingsData } from '#ui/screens/settings/types';
 
 /** What every section needs to show an edit in place and report the next one. */
@@ -74,7 +73,7 @@ export const Section = ({
     {description === undefined ? null : (
       <p className="m-0 mt-0.5 text-body text-muted">{description}</p>
     )}
-    <div className="mt-3 rounded-card bg-panel shadow-card">{children}</div>
+    <div className="mt-2">{children}</div>
     {after}
   </section>
 );
@@ -102,7 +101,7 @@ export const Row = ({
   hint,
   children,
 }: RowProps) => (
-  <div className="relative flex min-h-15 items-center gap-5 py-2.5 ps-4 pe-3 not-first:before:pointer-events-none not-first:before:absolute not-first:before:start-4 not-first:before:end-3 not-first:before:top-0 not-first:before:border-t not-first:before:border-dashed not-first:before:border-rule">
+  <div className="relative flex min-h-15 items-center gap-5 py-2.5 not-first:before:pointer-events-none not-first:before:absolute not-first:before:start-0 not-first:before:end-0 not-first:before:top-0 not-first:before:border-t not-first:before:border-dashed not-first:before:border-rule">
     {lead}
     <div className="min-w-0 flex-1">
       <div className="flex items-center gap-1.5 text-body font-medium text-ink">
@@ -139,15 +138,14 @@ export const Value = ({ children, sub }: { children: ReactNode; sub?: string | u
   </span>
 );
 
-const INVALID =
-  'inset-ring-1 inset-ring-bad ring-3 ring-bad/14 focus:inset-ring-bad focus:ring-bad/14';
-
+/** A setting typed as text, with a unit before or after the value when it has one. */
 export const TextSetting = ({
   label,
   value,
   onChange,
   invalid = false,
   prefix,
+  suffix,
   className,
 }: {
   label: string;
@@ -156,32 +154,21 @@ export const TextSetting = ({
   invalid?: boolean | undefined;
   /** A unit in front, e.g. "$". */
   prefix?: string | undefined;
+  /** A unit after, e.g. "USD a day". */
+  suffix?: string | undefined;
   className?: string | undefined;
 }) => (
-  <span className="relative inline-flex">
-    {prefix === undefined ? null : (
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute start-2.5 top-1.5 text-body text-muted"
-      >
-        {prefix}
-      </span>
-    )}
-    <Input
-      aria-label={label}
-      aria-invalid={invalid || undefined}
-      value={value}
-      onValueChange={(next: string) => {
-        onChange(next);
-      }}
-      className={cn(
-        'h-8 w-60 rounded-lg',
-        prefix !== undefined && 'ps-6',
-        invalid && INVALID,
-        className,
-      )}
-    />
-  </span>
+  <InputGroup
+    aria-label={label}
+    start={prefix}
+    end={suffix}
+    invalid={invalid}
+    value={value}
+    onValueChange={(next: string) => {
+      onChange(next);
+    }}
+    className={className}
+  />
 );
 
 export const labelOf = (options: readonly SelectOption[], value: string): string =>

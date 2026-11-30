@@ -36,10 +36,10 @@ export const ManyRequests: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const table = canvas.getByRole('table', { name: 'Model requests' });
-    await expect(within(table).getAllByRole('row')).toHaveLength(22);
+    await expect(within(table).getAllByRole('row')).toHaveLength(12);
     await expect(within(table).getByText('60 requests')).toBeVisible();
     await userEvent.click(canvas.getByRole('button', { name: 'Next page' }));
-    await expect(canvas.getByText('21–40 of 60 requests')).toBeVisible();
+    await expect(canvas.getByText('11–20 of 60 requests')).toBeVisible();
   },
 };
 

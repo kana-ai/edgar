@@ -63,7 +63,7 @@ export const GeneralSection = ({ data, editing, onOpenFiles }: GeneralSectionPro
           )}
         </Row>
         {reason === undefined ? null : (
-          <Notice tone="bad" className="-mt-1.5 ps-4 pe-3 pb-3 text-[12.5px] leading-[18px]">
+          <Notice tone="bad" className="-mt-1.5 pb-3 text-[12.5px] leading-[18px]">
             {reason}
           </Notice>
         )}

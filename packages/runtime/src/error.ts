@@ -131,12 +131,6 @@ export const errors = {
     description: 'Only a signed-in member can store, test or remove a credential.',
     fix: 'Call this route signed in as the member who owns the credential, not through the local socket.',
   },
-  error_credential_lend_off: {
-    kind: 'denied',
-    description:
-      'A subscription pays only for the runs its owner starts, so it cannot be lent to teammates.',
-    fix: 'Store the subscription without lending it; lend an API key instead.',
-  },
   error_credential_login_invalid: {
     kind: 'invalid',
     description: 'The ChatGPT login cannot be read: #{reason}.',

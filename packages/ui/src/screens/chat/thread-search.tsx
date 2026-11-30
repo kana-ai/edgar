@@ -11,7 +11,7 @@ export type ThreadSearchProps = {
 
 /** The search over the thread list; "/" focuses it, the cross clears it. */
 export const ThreadSearch = ({ query, onQueryChange, ref }: ThreadSearchProps) => (
-  <div className="mx-3 mb-1 flex h-7 shrink-0 items-center gap-1.5 rounded-control bg-panel ps-2 pe-1.5 text-body shadow-card focus-within:ring-2 focus-within:ring-focus">
+  <div className="mx-3 mb-1 flex h-7 shrink-0 items-center gap-1.5 rounded-control bg-panel ps-2 pe-1.5 text-body inset-ring-[0.5px] inset-ring-faint focus-within:inset-ring-1 focus-within:inset-ring-focus focus-within:ring-3 focus-within:ring-focus/18">
     <Icon icon={Search01Icon} size={14} className="text-muted" />
     <input
       ref={ref}

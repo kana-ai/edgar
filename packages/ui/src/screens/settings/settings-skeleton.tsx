@@ -1,11 +1,11 @@
 import { Skeleton } from '#ui/screens/frame/index';
 
 const Card = ({ widths }: { widths: readonly number[] }) => (
-  <div className="mt-3 rounded-card bg-panel shadow-card">
+  <div className="mt-2">
     {widths.map((width) => (
       <div
         key={width}
-        className="relative flex min-h-15 items-center gap-5 py-2.5 ps-4 pe-3 not-first:before:absolute not-first:before:start-4 not-first:before:end-3 not-first:before:top-0 not-first:before:border-t not-first:before:border-dashed not-first:before:border-rule"
+        className="relative flex min-h-15 items-center gap-5 py-2.5 not-first:before:absolute not-first:before:start-0 not-first:before:end-0 not-first:before:top-0 not-first:before:border-t not-first:before:border-dashed not-first:before:border-rule"
       >
         <div className="flex flex-1 flex-col gap-2">
           <Skeleton width={width} />

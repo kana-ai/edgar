@@ -268,7 +268,7 @@ export function gitOptions(environment: Environment, fetch: Fetcher): GitPortOpt
 }
 
 /**
- * Opens member credentials when EDGAR_SECRET_KEY is set: the key, every stored value, so the proxy redacts them from the start, and whether edgar.toml lets members lend subscriptions; a value that cannot be decrypted is logged and skipped.
+ * Opens member credentials when EDGAR_SECRET_KEY is set: the key, every stored value, so the proxy redacts them from the start; a value that cannot be decrypted is logged and skipped.
  * @param context The workspace's variables, the database and the logger.
  * @returns The member keys, undefined when the key is not set, or why the key or the values cannot be read.
  */

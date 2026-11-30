@@ -33,7 +33,10 @@ describe('checkReplies', () => {
         {
           name: 'slack replies',
           status: 'warn',
-          detail: "off until SLACK_APP_TOKEN for v2's own Slack app is set",
+          detail:
+            'Slack replies are off: SLACK_APP_TOKEN is not set, so Edgar cannot hear answers in Slack.',
+          fix: 'Create an app-level token with connections:write and set SLACK_APP_TOKEN to it (it starts with xapp-).',
+          code: 'error_slack_replies_off',
           mount: 'team-chat',
         },
       ]);

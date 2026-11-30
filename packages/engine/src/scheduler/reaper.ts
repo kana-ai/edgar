@@ -261,7 +261,9 @@ async function cancelFlagged(
         ...(step === undefined ? {} : { step: { ...step, to: 'cancelled' } }),
         event: { type: 'run_cancelled', data: { requested: true } },
       });
-      return moved.ok ? ok(undefined) : moved;
+      if (!moved.ok) return moved;
+      await tellCancelled(open, id);
+      return ok(undefined);
     });
     if (!outcome.ok && 'retry' in outcome.error) return err(outcome.error);
     cancelled += outcome.ok ? 1 : 0;

@@ -91,7 +91,7 @@ export const CommandMenu = ({
                 <Autocomplete.Input
                   aria-label="Search"
                   placeholder={placeholder}
-                  className="h-full min-w-0 flex-1 border-0 bg-transparent font-sans text-toast text-ink outline-none placeholder:text-faint"
+                  className="h-full min-w-0 flex-1 border-0 bg-transparent font-sans text-toast text-ink outline-none placeholder:text-muted"
                 />
                 <Dialog.Close className="cursor-pointer border-0 bg-transparent p-0 outline-none focus-visible:ring-2 focus-visible:ring-focus rounded-chip">
                   <Kbd>Esc</Kbd>

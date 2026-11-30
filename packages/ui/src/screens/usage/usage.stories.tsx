@@ -110,8 +110,8 @@ export const Light: Story = {
     await expect(
       canvas.getByRole('button', { name: /^Nov 19, \$151\.20, Limit reached/ }),
     ).toBeVisible();
-    await expect(canvas.getByText('1–20 of 214 runs')).toBeVisible();
-    await expect(scrollersAbove(canvas.getByText('1–20 of 214 runs'))).toBe(1);
+    await expect(canvas.getByText('1–10 of 214 runs')).toBeVisible();
+    await expect(scrollersAbove(canvas.getByText('1–10 of 214 runs'))).toBe(1);
     await expect(canvas.getByText('≈ still running, settles when the stage ends')).toBeVisible();
     await expect(canvas.getByRole('link', { name: 'web#13' })).toHaveAttribute(
       'href',
@@ -130,10 +130,10 @@ export const ThisMonthDark: Story = {
     await expect(canvas.getByText('1–7 of 7 stages')).toBeVisible();
     await expect(canvas.getByText('$1.8K in all, the same ledger as Runs')).toBeVisible();
     await userEvent.click(canvas.getByRole('tab', { name: /^Days\s*27$/ }));
-    await expect(canvas.getByText('1–20 of 27 days')).toBeVisible();
+    await expect(canvas.getByText('1–10 of 27 days')).toBeVisible();
     await userEvent.click(canvas.getByRole('tab', { name: /^Runs\s*214$/ }));
     await userEvent.click(canvas.getByRole('button', { name: 'Page 2' }));
-    await expect(args.onRunsPage).toHaveBeenCalledWith(2, 20);
+    await expect(args.onRunsPage).toHaveBeenCalledWith(2, 10);
     await userEvent.click(canvas.getByRole('button', { name: 'Rebuild the search index job' }));
     await expect(args.onOpenRun).toHaveBeenCalledWith('API-21');
     await expect(canvas.queryByRole('complementary', { name: /at its limit/ })).toBeNull();
@@ -365,10 +365,10 @@ export const ManyHeld: Story = {
   },
   play: async ({ canvasElement }) => {
     const panel = await panelOf(canvasElement, 'Held by the daily limit');
-    await expect(panel.getAllByRole('listitem')).toHaveLength(20);
-    await expect(panel.getByText('1–20 of 60 runs')).toBeVisible();
+    await expect(panel.getAllByRole('listitem')).toHaveLength(10);
+    await expect(panel.getByText('1–10 of 60 runs')).toBeVisible();
     await userEvent.click(panel.getByRole('button', { name: 'Next page' }));
-    await expect(panel.getAllByRole('listitem')).toHaveLength(20);
-    await expect(panel.getByText('21–40 of 60 runs')).toBeVisible();
+    await expect(panel.getAllByRole('listitem')).toHaveLength(10);
+    await expect(panel.getByText('11–20 of 60 runs')).toBeVisible();
   },
 };

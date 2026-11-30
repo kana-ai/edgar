@@ -39,8 +39,8 @@ describe('MembersSection', () => {
       email: `person-${index + 1}@example.com`,
     }));
     render(<MembersSection {...props} members={many} />);
-    expect(screen.getByText('1–20 of 25 members')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(screen.getByText('1–10 of 25 members')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Page 3' }));
     expect(screen.getByText('21–25 of 25 members')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
   });

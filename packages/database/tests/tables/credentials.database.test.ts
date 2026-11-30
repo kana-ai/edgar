@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
-import { up as unlendSubscriptions } from '../../migrations/0040_unlent_subscriptions';
+import * as noLending from '../../migrations/0042_no_lending';
 import { freshDatabase, runStatement } from '../../src/harness';
 import { openMigrationDatabase } from '../../src/migrate/run';
 
@@ -71,30 +71,29 @@ describe('the credentials table', () => {
     ]);
   });
 
-  test('the 0040 migration stops a subscription showing as lent, and keeps a lent API key lent', async () => {
-    const rows = await database
-      .insertInto('credentials')
-      .values([
-        { member_id: member.id, provider: 'anthropic', kind: 'subscription', sealed, lent: true },
-        { member_id: member.id, provider: 'anthropic', kind: 'api_key', sealed, lent: true },
-      ])
-      .returning('id')
-      .execute();
+  test('the 0042 migration drops the lent flag and keeps every credential', async () => {
     await using migration = openMigrationDatabase(fresh.url);
-    await unlendSubscriptions(migration);
-    const after = await database
+    await noLending.down(migration);
+    const added = await sql<{ id: string }>`
+      INSERT INTO credentials (member_id, provider, kind, sealed, lent)
+      VALUES (${member.id}, 'anthropic', 'api_key', ${sealed}, true) RETURNING id`.execute(
+      migration,
+    );
+    await noLending.up(migration);
+    const lent = await sql<{ column: string }>`
+      SELECT attname AS column FROM pg_attribute
+      WHERE attrelid = 'credentials'::regclass AND attname = 'lent' AND NOT attisdropped`.execute(
+      database,
+    );
+    const kept = await database
       .selectFrom('credentials')
-      .select(['kind', 'lent'])
+      .select('kind')
       .where(
         'id',
         'in',
-        rows.map((row) => row.id),
+        added.rows.map((row) => row.id),
       )
-      .orderBy('kind')
       .execute();
-    expect(after).toEqual([
-      { kind: 'api_key', lent: true },
-      { kind: 'subscription', lent: false },
-    ]);
+    expect([lent.rows, kept]).toEqual([[], [{ kind: 'api_key' }]]);
   });
 });

@@ -44,7 +44,7 @@ export const MembersSection = (props: MembersSectionProps) => {
         saved there, and edgard uses it after a restart.
       </PageTitle>
       <div className="mt-5 mb-2 flex items-center gap-2">
-        <label className="flex h-7.5 w-55 items-center gap-1.5 rounded-control bg-panel ps-2 pe-1.5 shadow-card focus-within:ring-2 focus-within:ring-focus">
+        <label className="flex h-7.5 w-55 items-center gap-1.5 rounded-control bg-panel ps-2 pe-1.5 inset-ring-[0.5px] inset-ring-faint focus-within:inset-ring-1 focus-within:inset-ring-focus focus-within:ring-3 focus-within:ring-focus/18">
           <Icon icon={Search01Icon} size={14} className="text-faint" />
           <input
             aria-label="Search members"
@@ -53,7 +53,7 @@ export const MembersSection = (props: MembersSectionProps) => {
             onChange={(event) => {
               setQuery(event.target.value);
             }}
-            className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-body text-ink outline-none placeholder:text-faint"
+            className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-body text-ink outline-none placeholder:text-muted"
           />
         </label>
         <span className="flex-1" />

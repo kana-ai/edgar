@@ -21,7 +21,7 @@ export const AgentsSearch = ({ tab, query, onQueryChange, onSubmit }: AgentsSear
   const field = useSlashFocus();
   const label = tab === 'agents' ? 'Search agents' : 'Search memory';
   return (
-    <div className="flex h-7 w-70 items-center gap-1.5 rounded-control bg-panel ps-2 pe-1.5 text-body shadow-card focus-within:ring-2 focus-within:ring-focus">
+    <div className="flex h-7 w-70 items-center gap-1.5 rounded-control bg-panel ps-2 pe-1.5 text-body inset-ring-[0.5px] inset-ring-faint focus-within:inset-ring-1 focus-within:inset-ring-focus focus-within:ring-3 focus-within:ring-focus/18">
       <Icon icon={Search01Icon} size={14} className="text-faint" />
       <input
         ref={field}
@@ -35,7 +35,7 @@ export const AgentsSearch = ({ tab, query, onQueryChange, onSubmit }: AgentsSear
         onKeyDown={(event) => {
           if (event.key === 'Enter' && tab === 'memory') onSubmit();
         }}
-        className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-body text-ink outline-none placeholder:text-faint"
+        className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-body text-ink outline-none placeholder:text-muted"
       />
       {query === '' ? (
         <Kbd>/</Kbd>

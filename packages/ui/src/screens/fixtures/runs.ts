@@ -392,44 +392,44 @@ export const RUN_ROWS: readonly RunRow[] = [
 const COUNTS = { all: 128, queued: 1, running: 4, waiting: 3, failed: 1 } as const;
 
 export const RUNS: RunsData = {
-  rows: RUN_ROWS,
+  rows: RUN_ROWS.slice(0, 10),
   counts: COUNTS,
   summary: '128 runs',
-  page: { index: 1, size: 20, total: 128 },
+  page: { index: 1, size: 10, total: 128 },
 };
 
-/** Page 6 of 16, so the pager shows a gap on both sides of the current page. */
+/** Page 6 of 32, so the pager shows a gap on both sides of the current page. */
 export const RUNS_MIDDLE_PAGE: RunsData = {
   ...RUNS,
   summary: '312 runs',
-  page: { index: 6, size: 20, total: 312 },
+  page: { index: 6, size: 10, total: 312 },
 };
 
 export const RUNS_FAILED_TAB: RunsData = {
   ...RUNS,
   rows: RUN_ROWS.filter((r) => r.status.state === 'failed'),
   summary: '1 run',
-  page: { index: 1, size: 20, total: 1 },
+  page: { index: 1, size: 10, total: 1 },
 };
 
 export const RUNS_NO_MATCH: RunsData = {
   ...RUNS,
   rows: [],
   summary: 'No runs',
-  page: { index: 1, size: 20, total: 0 },
+  page: { index: 1, size: 10, total: 0 },
 };
 
 /** A page past the last run, as an old link can ask for. */
 export const RUNS_PAST_END: RunsData = {
   ...RUNS,
   rows: [],
-  page: { index: 9, size: 20, total: 128 },
+  page: { index: 14, size: 10, total: 128 },
 };
 
 export const RUNS_NONE: RunsData = {
   rows: [],
   summary: 'No runs',
-  page: { index: 1, size: 20, total: 0 },
+  page: { index: 1, size: 10, total: 0 },
 };
 
 /** What each Runs filter offers. */

@@ -70,7 +70,7 @@ export const Select = ({
     >
       <BaseSelect.Value
         placeholder={placeholder}
-        className="min-w-0 flex-1 truncate data-[placeholder]:text-faint"
+        className="min-w-0 flex-1 truncate data-[placeholder]:text-muted"
       />
       <BaseSelect.Icon className="inline-flex text-muted">
         <Icon icon={ArrowDown01Icon} size={14} />
