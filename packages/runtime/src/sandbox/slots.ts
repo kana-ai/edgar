@@ -2,12 +2,16 @@ import { err, ok, problem, type Problem, type Result, type RunId } from '@edgar/
 import { join } from 'node:path';
 import { errors } from '../error';
 
-/** Runs git with a fixed environment and no system or global config, and makes the folders a slot needs; the real one spawns git, tests pass a fake. */
+/** Runs git with a fixed environment and no system or global config, makes the folders a slot needs, and runs work under a lock every process on the host shares; the real one spawns git, tests pass a fake. */
 export interface GitPort {
   readonly run: (args: readonly string[]) => Promise<Result<string, Problem>>;
   readonly exists: (path: string) => Promise<boolean>;
   readonly remove: (path: string) => Promise<void>;
   readonly folder: (path: string, mode: number) => Promise<Result<void, Problem>>;
+  readonly lock: <T>(
+    path: string,
+    work: () => Promise<Result<T, Problem>>,
+  ) => Promise<Result<T, Problem>>;
 }
 
 /** The session home inside a slot's `.git`, which the launcher requires as a real folder. */
@@ -45,7 +49,7 @@ export const cloneConfig: readonly string[] = [
   'filter.lfs.required=false',
 ];
 
-/** Creates, checks and removes slots, fetching each mirror once at a time. */
+/** Creates, checks and removes slots, fetching each mirror once at a time, across the processes of a host too. */
 export interface Slots {
   /** Clones the repository for a run, at `base` when given (a full commit id), else at the default branch's head; a run's slot that already exists is moved to `base` when its tree holds no changes. */
   readonly create: (
@@ -232,13 +236,12 @@ export function slots(folders: SlotFolders, git: GitPort, release?: Release): Sl
   const fetchMirror = (repository: Repository): Promise<Result<string, Problem>> => {
     const running = inFlight.get(repository.name);
     if (running !== undefined) return running;
-    const started = refresh(
-      git,
-      join(folders.mirrors, `${repository.name}.git`),
-      repository,
-    ).finally(() => {
-      inFlight.delete(repository.name);
-    });
+    const mirror = join(folders.mirrors, `${repository.name}.git`);
+    const started = git
+      .lock(mirror, () => refresh(git, mirror, repository))
+      .finally(() => {
+        inFlight.delete(repository.name);
+      });
     inFlight.set(repository.name, started);
     return started;
   };

@@ -21,15 +21,22 @@ function fakeGit(
   readonly paths: Set<string>;
   readonly log: string[][];
   readonly folders: string[];
+  readonly remote: { active: number; most: number };
 } {
   const folders: string[] = [];
   const paths = new Set<string>();
   const log: string[][] = [];
+  const remote = { active: 0, most: 0 };
+  const held = new Map<string, Promise<unknown>>();
   const git: GitPort = {
     run: async (args) => {
       log.push([...args]);
-      await Promise.resolve();
       const verb = args[0] === '-C' ? (args[2] ?? '') : (args[0] ?? '');
+      const reaches = verb === 'fetch' || args.includes('--mirror') ? 1 : 0;
+      remote.active += reaches;
+      remote.most = Math.max(remote.most, remote.active);
+      await Promise.resolve();
+      remote.active -= reaches;
       const target = args.at(-1) ?? '';
       const fails = failing.includes(verb);
       paths.add(fails || verb !== 'clone' ? '' : target);
@@ -57,8 +64,13 @@ function fakeGit(
         : ok(undefined);
       return Promise.resolve(result);
     },
+    lock: (path, work) => {
+      const turn = (held.get(path) ?? Promise.resolve()).then(work);
+      held.set(path, turn);
+      return turn;
+    },
   };
-  return { git, paths, log, folders };
+  return { git, paths, log, folders, remote };
 }
 
 describe('slots', () => {
@@ -144,6 +156,18 @@ describe('slots', () => {
     expect(
       fake.log.map((args) => args.filter((arg) => arg === 'clone' || arg === 'fetch')),
     ).toEqual([['clone'], ['fetch']]);
+  });
+
+  test('two services on one host fetch a mirror one at a time, as two worker processes do', async () => {
+    const fake = fakeGit();
+    const fetched = await Promise.all([
+      slots(folders, fake.git).fetchMirror(repository),
+      slots(folders, fake.git).fetchMirror(repository),
+    ]);
+    expect([fetched, fake.remote.most]).toEqual([
+      [ok('/srv/mirrors/web.git'), ok('/srv/mirrors/web.git')],
+      1,
+    ]);
   });
 
   test('a failed fetch is one typed error', async () => {

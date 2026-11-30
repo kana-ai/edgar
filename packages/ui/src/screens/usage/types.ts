@@ -11,6 +11,8 @@ export type Budget = {
   readonly dailyLimitCents: number | null;
   readonly monthlyLimitCents: number | null;
   readonly runLimitCents: number | null;
+  /** The reader does not see every project, so the limits are not known and nothing is said of them. */
+  readonly limitsHidden?: boolean | undefined;
   readonly dayOfMonth: number;
   readonly daysInMonth: number;
   /** "Nov 30". */
