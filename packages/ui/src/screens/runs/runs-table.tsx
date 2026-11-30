@@ -182,13 +182,23 @@ export const RunsTable = ({
     align: 'end',
     cell: (r) => <FooterToggle run={r} open={open.has(r.id)} onToggle={toggle} />,
   };
+  const shown = fit === 'phone' ? phoneColumns : [...columns(fit === 'narrow'), footer];
+  // The line starts under the title: the widths before it, plus the title cell's 6px start padding, less the line's own 10px.
+  const indent = `${
+    shown
+      .slice(
+        0,
+        shown.findIndex((column) => column.id === 'title'),
+      )
+      .reduce((sum, column) => sum + Number.parseInt(column.width ?? '0', 10), 0) - 4
+  }px`;
   return (
     <>
       {/* Keys pressed on a row's buttons or links reach here; the row and its line carry the run's id. */}
       <div className="min-h-0 flex-1 overflow-y-auto px-2" onKeyDown={shortcuts.onKeyDown}>
         <Table
           label="Runs"
-          columns={fit === 'phone' ? phoneColumns : [...columns(fit === 'narrow'), footer]}
+          columns={shown}
           rows={rows}
           rowKey={(r) => r.id}
           onSelect={onOpen}
@@ -197,7 +207,12 @@ export const RunsTable = ({
               ? undefined
               : {
                   of: (r) => (
-                    <RunFooter run={r} canAct={actions.canAct} onShortcut={shortcuts.run} />
+                    <RunFooter
+                      run={r}
+                      canAct={actions.canAct}
+                      indent={indent}
+                      onShortcut={shortcuts.run}
+                    />
                   ),
                   open,
                 }

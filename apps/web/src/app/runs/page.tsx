@@ -31,5 +31,12 @@ export default async function Page(props: {
       />
     );
   }
-  return <RunsView {...runs} address={address} waitingCount={shell.value.waitingCount} />;
+  return (
+    <RunsView
+      {...runs}
+      address={address}
+      waitingCount={shell.value.waitingCount}
+      viewer={shell.value.viewer}
+    />
+  );
 }

@@ -21,26 +21,23 @@ describe('shortcutsOf', () => {
       'Open',
       'Answer',
       'Stop',
-      'Logs',
       'Copy link',
     ]);
-    expect(caps(runIn('waiting', 'approval'), true)).toStrictEqual([
-      'Open',
-      'Stop',
-      'Logs',
-      'Copy link',
-    ]);
-    expect(caps(runIn('running'), true)).toStrictEqual(['Open', 'Stop', 'Logs', 'Copy link']);
-    expect(caps(runIn('claimed'), true)).toStrictEqual(['Open', 'Stop', 'Logs', 'Copy link']);
-    expect(caps(runIn('failed'), true)).toStrictEqual(['Open', 'Retry', 'Logs', 'Copy link']);
-    expect(caps(runIn('parked'), true)).toStrictEqual(['Open', 'Retry', 'Logs', 'Copy link']);
-    expect(caps(runIn('succeeded'), true)).toStrictEqual(['Open', 'Logs', 'Copy link']);
-    expect(caps(runIn('pending'), true)).toStrictEqual(['Open', 'Logs', 'Copy link']);
+    expect(caps(runIn('waiting', 'approval'), true)).toStrictEqual(['Open', 'Stop', 'Copy link']);
+    for (const state of ['pending', 'claimed', 'running'] as const) {
+      expect(caps(runIn(state), true)).toStrictEqual(['Open', 'Stop', 'Logs', 'Copy link']);
+    }
+    for (const state of ['failed', 'parked'] as const) {
+      expect(caps(runIn(state), true)).toStrictEqual(['Open', 'Retry', 'Logs', 'Copy link']);
+    }
+    for (const state of ['succeeded', 'cancelled', 'declined'] as const) {
+      expect(caps(runIn(state), true)).toStrictEqual(['Open', 'Logs', 'Copy link']);
+    }
   });
 
   test('a viewer gets no Answer, Stop or Retry, since the server refuses them', () => {
-    for (const state of ['waiting', 'running', 'failed'] as const) {
-      expect(caps(runIn(state, 'question'), false)).toStrictEqual(['Open', 'Logs', 'Copy link']);
-    }
+    expect(caps(runIn('waiting', 'question'), false)).toStrictEqual(['Open', 'Copy link']);
+    expect(caps(runIn('running'), false)).toStrictEqual(['Open', 'Logs', 'Copy link']);
+    expect(caps(runIn('failed'), false)).toStrictEqual(['Open', 'Logs', 'Copy link']);
   });
 });

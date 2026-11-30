@@ -46,7 +46,7 @@ const COPY: Shortcut = { id: 'copy', cap: '⌘C', keys: 'Meta+C Control+C', labe
 const runHref = (run: RunRow) => `${HREF.runs}/${encodeURIComponent(run.id)}`;
 
 /**
- * The shortcuts a run offers in its state: a waiting run can be answered or stopped, a running one stopped, a failed or parked one retried, and every run opened, read in its log and linked.
+ * The shortcuts a run offers in its state, as the canvas lists them: a waiting run can be answered (when it asked a question) or stopped, a queued or running one stopped and read in its log, a failed or parked one retried and read in its log, any other read in its log; every run opens and copies its link.
  * @param run The run.
  * @param canAct Whether the person may answer, stop and retry.
  * @returns The shortcuts, in the order the footer shows them.
@@ -55,24 +55,24 @@ export const shortcutsOf = (run: RunRow, canAct: boolean): readonly Shortcut[] =
   const acts = (() => {
     switch (run.status.state) {
       case 'waiting':
-        return run.needs === 'question' ? [ANSWER, STOP] : [STOP];
-      case 'running':
+        return { acts: run.needs === 'question' ? [ANSWER, STOP] : [STOP], logs: false };
+      case 'pending':
       case 'claimed':
-        return [STOP];
+      case 'running':
+        return { acts: [STOP], logs: true };
       case 'failed':
       case 'parked':
-        return [RETRY];
-      case 'pending':
+        return { acts: [RETRY], logs: true };
       case 'succeeded':
       case 'cancelled':
       case 'declined':
-        return [];
+        return { acts: [], logs: true };
       default:
         run.status.state satisfies never;
         throw new Error('unreachable');
     }
   })();
-  return [OPEN, ...(canAct ? acts : []), LOGS, COPY];
+  return [OPEN, ...(canAct ? acts.acts : []), ...(acts.logs ? [LOGS] : []), COPY];
 };
 
 /** Which shortcut a key press asks for, if any: a letter alone, or ⌘C / Ctrl+C with no text selected. */
@@ -152,49 +152,53 @@ export const useRunShortcuts = (rows: readonly RunRow[], actions: RunActions) =>
   return { onKeyDown, dialog, run };
 };
 
-const LINK =
-  'inline-flex min-w-0 items-center gap-1.5 text-muted no-underline hover-fine:hover:text-ink focus-visible:rounded-chip focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus';
+/** A footer item: ink text beside a muted icon, as the canvas draws them. */
+const ITEM = 'inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap text-ink';
+const LINK = `${ITEM} no-underline hover-fine:hover:underline focus-visible:rounded-chip focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus`;
 
 /** The number in a pull request's address, as in `.../pull/409`. */
 const pullNumber = (url: string) => /\/pull\/(\d+)(?:[/?#]|$)/.exec(url)?.[1];
 
 /**
  * The line under an open run: its ticket, who owns the ticket, the pull request it opened and its log on the left; on the right the shortcuts its state offers, each a key cap and its name, also a button.
- * @param props The run, what each shortcut does and the shortcuts' runner.
+ * @param props The run, whether the person may act, how far the line starts in and the shortcuts' runner.
  * @returns The line.
  */
 export const RunFooter = ({
   run,
   canAct,
+  indent,
   onShortcut,
 }: {
   run: RunRow;
   canAct: boolean;
+  /** How far the line starts in, so its first link sits under the run's title. */
+  indent: string;
   onShortcut: (run: RunRow, id: Shortcut['id']) => void;
 }) => {
   const pull = run.pullUrl === undefined ? undefined : pullNumber(run.pullUrl);
   return (
-    <span className="flex h-8 items-center gap-4">
+    <span className="flex h-8 items-center gap-4" style={{ paddingInlineStart: indent }}>
       {run.ticket.href === undefined ? null : (
         <a href={run.ticket.href} target="_blank" rel="noreferrer" className={LINK}>
-          <Icon icon={Link01Icon} size={14} />
+          <Icon icon={Link01Icon} size={14} className="text-muted" />
           {run.ticket.label}
         </a>
       )}
       {run.ticketOwner === undefined ? null : (
-        <span className="inline-flex items-center gap-1.5">
-          <Icon icon={UserIcon} size={14} />
+        <span className={ITEM}>
+          <Icon icon={UserIcon} size={14} className="text-muted" />
           {`${run.ticketOwner.role === 'assignee' ? 'Assigned to' : 'Created by'} ${run.ticketOwner.name}`}
         </span>
       )}
       {run.pullUrl === undefined ? null : (
         <a href={run.pullUrl} target="_blank" rel="noreferrer" className={LINK}>
-          <Icon icon={GithubIcon} size={14} />
+          <Icon icon={GithubIcon} size={14} className="text-muted" />
           {pull === undefined ? 'Pull request' : `Pull request #${pull}`}
         </a>
       )}
       <a href={`${runHref(run)}?tab=transcript`} className={LINK}>
-        <Icon icon={TerminalIcon} size={14} />
+        <Icon icon={TerminalIcon} size={14} className="text-muted" />
         Logs
       </a>
       <span className="flex-1" />
