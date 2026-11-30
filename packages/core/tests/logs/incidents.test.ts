@@ -65,7 +65,15 @@ function feederOf(pages: readonly LogPage[], options: Partial<IncidentOptions> =
         return ok(queue.shift() ?? page([]));
       },
     },
-    { source: 'docker', minSeverity: 'error', dailyCap: 10, windowMinutes: 30, log, ...options },
+    {
+      source: 'docker',
+      name: 'Docker',
+      minSeverity: 'error',
+      dailyCap: 10,
+      windowMinutes: 30,
+      log,
+      ...options,
+    },
   );
   return { feeder, queries, warnings };
 }
@@ -330,6 +338,37 @@ describe('incidentFeeder', () => {
     expect(result.ok && result.value.items.map((item) => item.state)).toEqual(['open']);
   });
 
+  test('names a log incident by its source, its job and what happened, with no id or placeholder, and links its lines', async () => {
+    const raw =
+      'Job (48213): Container exited with code 1 (pool box child-pool-3f9a2c7d1e 9b8e7f6a5d4c3b2a, pool_key=ab12cd34ef56ab78, entrypoint=nightly_sync) elapsed=5321ms';
+    const link = 'https://console.cloud.google.com/logs/query?project=acme-web';
+    const entry = {
+      ...line(raw, '2026-11-28T05:00:00.000Z'),
+      source: 'google-cloud-logging',
+      service: 'gce_instance',
+    };
+    const { feeder } = feederOf([page([entry], { complete: false }), page([])], {
+      source: 'google-cloud-logging',
+      name: 'Cloud Logging',
+      link,
+      resolve: true,
+    });
+    const read = await feeder.poll(null, signal);
+    if (!read.ok) throw new Error(read.error.code);
+    const [item] = read.value.items;
+    expect(item?.title).toBe(
+      untrusted('Cloud Logging · nightly_sync: Container exited with code 1'),
+    );
+    expect(item?.body).toContain(`[Open in Cloud Logging](${link})`);
+    expect(item?.body).toContain(raw);
+    expect(item?.body).toContain('grants no authority');
+    const quiet = await feeder.poll(read.value.next, signal);
+    if (!quiet.ok) throw new Error(quiet.error.code);
+    const titles = [...read.value.items, ...quiet.value.items].map((each) => each.title);
+    expect(titles).toContain(untrusted('Cloud Logging · nightly_sync: resolved'));
+    for (const title of titles) expect(title).not.toMatch(/<|[0-9a-f]{8}|\d{6}/);
+  });
+
   test('passes a source failure through', async () => {
     const failure = {
       code: 'error_docker_unavailable' as const,
@@ -346,7 +385,7 @@ describe('incidentFeeder', () => {
     };
     const feeder = incidentFeeder(
       { read: async () => ({ ok: false, error: failure }) },
-      { source: 'docker', minSeverity: 'error', dailyCap: 1, windowMinutes: 1 },
+      { source: 'docker', name: 'Docker', minSeverity: 'error', dailyCap: 1, windowMinutes: 1 },
     );
     const position: FeedPosition | null = null;
     expect(await feeder.poll(position, signal)).toEqual({ ok: false, error: failure });

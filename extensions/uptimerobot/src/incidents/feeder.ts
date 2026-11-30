@@ -158,7 +158,7 @@ function upItem(monitor: number, followed: Followed): FeedItem {
     upstreamId: upstreamId.parse(`${monitor}-${followed.opened}`),
     version: at,
     author: { id: `${incidentAuthor}uptimerobot`, email: undefined },
-    title: untrusted(`Monitor ${monitor} is back up`),
+    title: untrusted('A monitor on UptimeRobot is back up'),
     body: untrusted(
       `UptimeRobot monitor ${monitor} is back up at ${at}, after ${followed.count} outages since ${opened}.`,
     ),

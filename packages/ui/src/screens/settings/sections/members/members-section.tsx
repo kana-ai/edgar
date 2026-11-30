@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button } from '#ui/button/index';
-import { LoadMore, type LoadMoreProps } from '#ui/data-display/index';
 import { Icon, Search01Icon, UserAdd01Icon } from '#ui/icon/index';
+import { usePaged } from '#ui/navigation/index';
 import { countRole, matchMembers, people } from '#ui/screens/settings/settings-logic';
 import {
   type Editing,
@@ -23,8 +23,6 @@ export type MembersSectionProps = MembersHandlers & {
   narrow: boolean;
   /** Opens your own role list, as when you try to step down. */
   openOwnRole?: boolean | undefined;
-  /** The next page of members, when there is one. */
-  more?: LoadMoreProps | undefined;
 };
 
 /** Everyone in the workspace with their role, the open invites last, and what each role can do. */
@@ -38,6 +36,7 @@ export const MembersSection = (props: MembersSectionProps) => {
       .filter((invite) => invite.email.includes(query.trim().toLowerCase()))
       .map((invite): Entry => ({ kind: 'invite', invite })),
   ];
+  const [shown, pager] = usePaged(entries, 'members', 'ps-0 pe-0', 'Pages of members');
   return (
     <>
       <PageTitle title="Members and roles" editing={editing}>
@@ -69,7 +68,7 @@ export const MembersSection = (props: MembersSectionProps) => {
         )}
       </div>
       <MembersTable
-        entries={entries}
+        entries={shown}
         admins={admins}
         readOnly={editing.readOnly}
         narrow={narrow}
@@ -78,7 +77,7 @@ export const MembersSection = (props: MembersSectionProps) => {
         onRemove={props.onRemove}
         onCancelInvite={props.onCancelInvite}
       />
-      {props.more === undefined ? null : <LoadMore {...props.more} />}
+      {pager}
       <Section title="Roles">
         <Row label="Viewer" help="Sees every run, cost and setting">
           <Value>{people(countRole(members, 'viewer'))}</Value>

@@ -545,6 +545,7 @@ function engineOptionsOf(
     cap,
     room: options.disk.room,
     spend: options.spend,
+    runPage: (run) => runPage(context.web, run),
     ...(agents === undefined ? {} : { agents }),
   };
 }
@@ -571,7 +572,12 @@ async function run(
   const feeds = { ...pollBounds, feeders: sources.feeders, workflows, release, signal };
   const held = new Map<string, boolean>();
   const fixes = { releases: sources.releases, forges: sources.forges, held };
-  const polled = { ...feeds, access: { grants: access.grants, bots: [] }, routes, fixes };
+  const polled = {
+    ...feeds,
+    access: { grants: access.grants, bots: [] },
+    routes,
+    fixes,
+  };
   const polling = pollLoop(() => pollFeed(database, polled), signal, logger);
   const watch = watchOf(sources, polled, release, signal);
   const watching = watchLoop('pull', () => watchPulls(database, watch), signal, logger);

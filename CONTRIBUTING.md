@@ -103,7 +103,7 @@ The TypeScript settings in `tools/typescript-config/base.json` turn on `strict` 
 2. Put it in `extensions/<name>`, as `@edgar/extension-<name>`, with its own `src/error.ts`, `tests/` and `check` and `test` scripts.
 3. Declare every host it reaches in `hosts`, and every variable in `environment`, with tokens as `secret`.
 4. Test its mapping table with real answers from the service, with tokens removed.
-5. To let workspaces import it, add it to `packages/extensions/src/registry/builtin.ts`.
+5. To let workspaces import it, add it to `packages/extensions/src/registry/builtin.ts`. If it has required options, add it to the starter preset's opt-in list in `packages/generator/src/presets/starter.ts`, and run the `packages/generator` tests after any registry change. **Why:** otherwise every workspace `edgar init` makes fails to load.
 6. Add a guide in `docs/guides/`, a row in [docs/concepts/extensions.md](docs/concepts/extensions.md#extensions-that-ship-with-edgar), and link it from [docs/README.md](docs/README.md).
 
 ## Add or update a dependency
@@ -148,6 +148,18 @@ A maintainer may close a pull request that looks generated and unchecked, withou
 - Write plain, short English: one idea per sentence, common words, present tense.
 - Something planned but not built is written as "not yet built".
 
+### Changelog entries
+
+Do not edit `CHANGELOG.md`. A change that users notice adds its own file under [`changes/`](changes/), named after the change, such as `changes/slack-thread-replies.md`. Its first line names the section, one of `### Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed` or `### Security`, and the entry follows as a list item, with links written from the root of the repository as in `CHANGELOG.md`:
+
+```markdown
+### Fixed
+
+- A reply to a review on a pull request now goes to the pull request. See [work items and runs](docs/concepts/work-items-and-runs.md).
+```
+
+Each pull request adds a new file, so two pull requests never change the same lines. When a release is cut, `bun run release changelog <version>` moves every entry into `CHANGELOG.md` and deletes the files, as [Releasing](docs/operating/releasing.md#cut-a-release) says.
+
 ## Commits
 
 - The subject is one plain sentence that says what changes for the user, such as `Refuse a feeder whose workflow is not loaded`. No prefix like `feat:`.
@@ -179,12 +191,26 @@ Turn on vigilant mode in your GitHub settings, so a commit that claims to be you
 ## Open a pull request
 
 1. Branch from `main`. Do not name the branch `edgar/...`: EDGAR uses that prefix for its own branches.
-2. Make the change with its tests and docs. Keep it to one problem.
+2. Make the change with its tests, docs and [changelog entry](#changelog-entries). Keep it to one problem.
 3. Run `bun run check` and `bun run test`.
 4. Open the pull request and fill in the template: what changed, why, how you checked it.
 5. Link the issue it closes.
 
 Report only the checks you ran, with their result. Say what you did not check.
+
+- Merge `main` into your branch as soon as you open the pull request, and keep it merged. **Why:** GitHub starts no `pull_request` CI run for a pull request that conflicts with `main`, so it waits looking half checked.
+- Resolve a conflict by merging `main` into your branch, never by a rebase and a force push. A conflict only in changelog lines keeps both sides; a conflict in code means running every check again. **Why:** a rebase onto a stale `main` dropped merged work without a warning.
+- End the description with `Gate: GATE-GREEN <full sha>`, the head on which `bun run check`, `bun run test` and every package's `test:database` passed on Linux. A later head that only merges `main` in without a conflict keeps that line, once CI is green on it. **Why:** whoever merges must see which exact head was checked.
+
+### Merge a pull request
+
+For maintainers:
+
+1. `git fetch`, then check that `git merge-base --is-ancestor origin/main <head>` succeeds, so the head contains the latest `main`.
+2. Check that CI is green on that head and that its `Gate:` line names it, or a head it only merged `main` into.
+3. Merge with `gh pr merge <number> --squash --match-head-commit <head>`, then confirm that `gh pr view <number> --json state` says `MERGED`. Never judge the merge by the exit code of a pipe.
+
+**Why:** a stale branch merged without the up-to-date check turned `main` red, and a piped merge command reported success on a refused merge.
 
 ## License
 

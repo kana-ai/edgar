@@ -92,6 +92,18 @@ describe('timelineOf', () => {
     });
   });
 
+  test("labels each stage from the run's workflow, and numbers a stage it declares no label for", () => {
+    const steps = [
+      stepRecord(),
+      stepRecord({ id: '0195f0a0-0000-7000-8000-0000000000c2', seq: 2, stage: 1 }),
+      stepRecord({ id: '0195f0a0-0000-7000-8000-0000000000c3', seq: 3, stage: 7 }),
+    ];
+    const labels = (workflow: string) =>
+      timelineOf(runRecord({ workflow }), steps, now).stages.map((stage) => stage.label);
+    expect(labels('window.investigate')).toEqual(['Evidence', 'Investigate', 'Stage 8']);
+    expect(labels('card.flow')).toEqual(['Stage 1', 'Stage 2', 'Stage 8']);
+  });
+
   test('tags the step a parked run stopped at and a person wait', () => {
     const parked = runRecord({ status: 'parked', park_reason: 'Workflow changed' });
     const waiting = runRecord({ status: 'waiting', waiting_on: 'person', wake_at: now });

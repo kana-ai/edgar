@@ -10,7 +10,6 @@ export default function Loading() {
       releases={{ state: 'loading' }}
       project={undefined}
       projects={[]}
-      page={{ nextCursor: null, count: 0 }}
       waitingCount={0}
     />
   );
