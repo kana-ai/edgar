@@ -41,6 +41,10 @@ export type ScreenNav = {
   readonly running?: number | undefined;
   /** The projects the person can see, each opening its runs, with its running count. */
   readonly projects?: readonly SidebarProject[] | undefined;
+  /** Whether the Projects group shows its projects; open when left out. */
+  readonly projectsOpen?: boolean | undefined;
+  /** Shows or hides the projects; left out, the Projects heading is not a button. */
+  readonly onProjects?: (() => void) | undefined;
 };
 
 /** One project in the sidebar: its name and how many of its runs are running. */
@@ -119,14 +123,19 @@ const DOTS: readonly [DotTone, ...DotTone[]] = ['run', 'ok', 'wait'];
 /**
  * The Projects group: each project opens the runs of that project, with a dot of its own and its running count.
  * @param projects The projects the person can see.
+ * @param fold Whether the group shows its projects and what toggles it; left out, they always show.
  * @returns The group, or none when there is no project.
  */
-export const projectGroups = (projects: readonly SidebarProject[]): readonly NavGroup[] =>
+export const projectGroups = (
+  projects: readonly SidebarProject[],
+  fold?: NavGroup['fold'],
+): readonly NavGroup[] =>
   projects.length === 0
     ? []
     : [
         {
           label: 'Projects',
+          fold,
           items: projects.map((project, index) => ({
             id: `project:${project.name}`,
             label: project.name,
