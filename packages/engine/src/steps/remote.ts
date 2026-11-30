@@ -134,6 +134,7 @@ async function bounded<T>(
   return keyedCall(call.key, signal, () => run(signal), {
     outcome: err(noAnswer),
     late: () => execution.log('warn', 'late answer dropped', fields),
+    busy: () => execution.log('warn', 'earlier call still unsettled', fields),
     afterEarlier: call.afterEarlier,
   });
 }

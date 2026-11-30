@@ -313,6 +313,7 @@ async function bounded<Row extends LeasedRow, Sent>(
     {
       outcome: err(noAnswer),
       late: () => log('warn', 'late answer dropped', { lane: lane.name, row: row.id }),
+      busy: () => log('warn', 'earlier call still unsettled', { lane: lane.name, row: row.id }),
       afterEarlier: true,
     },
   );

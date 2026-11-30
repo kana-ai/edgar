@@ -35,6 +35,7 @@ describe('keyedCall', () => {
       late: () => {
         late.push(key);
       },
+      busy: () => undefined,
       afterEarlier: true,
     });
     expect(got).toBe('stopped');
@@ -55,6 +56,7 @@ describe('keyedCall', () => {
       late: () => {
         order.push('late');
       },
+      busy: () => undefined,
       afterEarlier: true,
     };
     await outlived(key, first.call, stopped);
@@ -78,7 +80,12 @@ describe('keyedCall', () => {
     const key = crypto.randomUUID();
     const first = held('first');
     const calls: string[] = [];
-    const stopped = { outcome: 'stopped', late: () => undefined, afterEarlier: true };
+    const stopped = {
+      outcome: 'stopped',
+      late: () => undefined,
+      busy: () => undefined,
+      afterEarlier: true,
+    };
     await outlived(key, first.call, stopped);
     const second = await keyedCall(
       key,
@@ -100,20 +107,69 @@ describe('keyedCall', () => {
     await outlived(key, first.call, {
       outcome: 'stopped',
       late: () => undefined,
+      busy: () => undefined,
       afterEarlier: true,
     });
     const second = await keyedCall(key, new AbortController().signal, async () => 'second', {
       outcome: 'stopped',
       late: () => undefined,
+      busy: () => undefined,
       afterEarlier: false,
     });
     expect(second).toBe('second');
     first.answer();
   });
 
+  test('frees the key once the late call settles, even when the late handler throws', async () => {
+    const key = crypto.randomUUID();
+    const first = held('first');
+    await outlived(key, first.call, {
+      outcome: 'stopped',
+      late: () => {
+        throw new Error('late handler broke');
+      },
+      busy: () => undefined,
+      afterEarlier: true,
+    });
+    first.answer();
+    await first.call;
+    await Bun.sleep(0);
+    const second = await keyedCall(key, AbortSignal.timeout(50), async () => 'second', {
+      outcome: 'stopped',
+      late: () => undefined,
+      busy: () => undefined,
+      afterEarlier: true,
+    });
+    expect(second).toBe('second');
+  });
+
+  test('tells busy when it gives up on an earlier call that has not settled', async () => {
+    const key = crypto.randomUUID();
+    const first = held('first');
+    const busy: string[] = [];
+    const options = {
+      outcome: 'stopped',
+      late: () => undefined,
+      busy: () => {
+        busy.push(key);
+      },
+      afterEarlier: true,
+    };
+    await outlived(key, first.call, options);
+    const second = await keyedCall(key, AbortSignal.timeout(10), async () => 'second', options);
+    first.answer();
+    expect(second).toBe('stopped');
+    expect(busy).toEqual([key]);
+  });
+
   test('runs calls under other keys at once', async () => {
     const first = held('first');
-    const stopped = { outcome: 'stopped', late: () => undefined, afterEarlier: true };
+    const stopped = {
+      outcome: 'stopped',
+      late: () => undefined,
+      busy: () => undefined,
+      afterEarlier: true,
+    };
     await outlived(crypto.randomUUID(), first.call, stopped);
     const other = keyedCall(
       crypto.randomUUID(),
