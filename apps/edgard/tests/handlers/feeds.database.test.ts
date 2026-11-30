@@ -19,7 +19,7 @@ const acme = await seedProject(database, 'acme');
 await seedProject(database, 'gone');
 await database
   .updateTable('projects')
-  .set({ archived_at: new Date() })
+  .set((update) => ({ archived_at: update.ref('created_at') }))
   .where('slug', '=', 'gone')
   .execute();
 const feed = await database
