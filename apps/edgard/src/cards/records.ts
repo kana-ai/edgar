@@ -20,6 +20,7 @@ import { jsonb, transaction, type Database, type DatabaseTransaction } from '@ed
 import {
   cardStage,
   enqueueNotice,
+  enqueueQuestion,
   feedStatuses,
   owe,
   PullWatch,
@@ -369,16 +370,16 @@ export function askOf(): CardPorts['ask'] {
 }
 
 /**
- * Builds the port that queues a notice for people in the step's own transaction, keyed by run so a replayed step queues it once.
+ * Builds the port that queues a notice for people in the step's own transaction, keyed by run so a replayed step queues it once; a question goes into the run's thread once a person answered there.
  * @returns The port.
  */
 export function notifyOf(): CardPorts['notify'] {
-  return (context, notice, key) =>
-    enqueueNotice(context.transaction, {
-      runId: context.runId,
-      dedupeKey: `${context.runId}:${key}`,
-      notice,
-    });
+  return (context, notice, key) => {
+    const queued = { runId: context.runId, dedupeKey: `${context.runId}:${key}` };
+    return notice.kind === 'question'
+      ? enqueueQuestion(context.transaction, { ...queued, notice })
+      : enqueueNotice(context.transaction, { ...queued, notice });
+  };
 }
 
 /**

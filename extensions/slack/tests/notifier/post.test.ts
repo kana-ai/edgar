@@ -210,10 +210,29 @@ describe('post', () => {
   });
 
   test.each([
-    ['nobody answered before', undefined, []],
     ['Slack knows nobody at the address', { name: 'Ada', email: 'ada@example.com' }, ['nobody']],
     ['whoever answered has no address', { name: 'Ada', email: undefined }, []],
-  ])(
+  ])('asks again naming whoever answered by name when %s', async (_case, by, fixtures) => {
+    const update: Notice = {
+      kind: 'question_update',
+      thread,
+      update: { kind: 'asked_again', question: 'Still?', by },
+    };
+    const answers = await Promise.all([...fixtures, 'posted'].map((name) => fixture(name)));
+    const { result, sent } = await post(update, answers);
+    expect(result.ok).toBe(true);
+    const posted = sent.filter((request) => request.url.endsWith('chat.postMessage'));
+    expect(posted).toMatchObject([
+      {
+        body: {
+          text: '*Requires a human again* (Ada): Still?\nEDGAR',
+          thread_ts: '1795701157.992089',
+        },
+      },
+    ]);
+  });
+
+  test.each([['nobody answered before', undefined, []]])(
     'posts nothing when asking again and %s, as a typed nothing to post',
     async (_case, by, fixtures) => {
       const update: Notice = {
