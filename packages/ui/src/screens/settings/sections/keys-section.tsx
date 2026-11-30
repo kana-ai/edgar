@@ -155,7 +155,7 @@ export const KeysSection = ({
           className="pt-6"
           figure={<Figure name="plug" label="A plug pulled from its socket" />}
           title="Keys didn’t load"
-          action={<Button onClick={onRetry}>Try again</Button>}
+          action={<Button onClick={onRetry}>Retry</Button>}
         >
           The server didn’t answer. Nothing was changed.
         </StatePage>
