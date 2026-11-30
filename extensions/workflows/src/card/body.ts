@@ -17,7 +17,7 @@ export type CiState =
       readonly checks: readonly string[];
     };
 
-/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, the implementer's notes, or null, why no test fails on the base commit, or null, triage's reason as the cause, the verifier's risk, the card's address to link when the repository is private, or null, the other parts of a change across repositories, what the evidence providers gave, and the address their kept images are linked under, or null, and whether the project turns review off. */
+/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, the implementer's notes, or null, why no test fails on the base commit, or null, triage's reason as the cause, the verifier's risk, the card the title and the first line name, when the repository is private, the other parts of a change across repositories, what the evidence providers gave, and the address their kept images are linked under, or null, and whether the project turns review off. */
 export interface BodyInput {
   readonly plan: Plan;
   readonly cardTitle: UntrustedText;
@@ -33,7 +33,7 @@ export interface BodyInput {
   readonly proofSkipped: string | null;
   readonly cause: string;
   readonly vetting: { readonly risk: Plan['risk']; readonly riskReason: string };
-  readonly card: string | null;
+  readonly card: CardReference | undefined;
   readonly parts: readonly { readonly repository: string; readonly url: string | null }[];
   readonly evidence: readonly EvidenceEntry[];
   readonly publicAddress: string | null;
@@ -57,9 +57,25 @@ const noCi = "This repository has no CI. Readiness rests on Edgar's own checks l
 const noCiNoChecks =
   'This repository has no CI, and Edgar ran no checks, so nothing ran this change.';
 
-const fault = 'The fault was reproduced before the change and is gone after it.';
+const fault = 'The fault was reproduced before the change, and is gone after it.';
 
 const unproven = 'No test was shown to fail before the change';
+
+/** A card as a pull request names it: its short key, such as ENG-412, when the tracker gave one, and its address when the body may link it, or null. */
+export interface CardReference {
+  readonly key: string | undefined;
+  readonly url: string | null;
+}
+
+/** A short card key as people write it; any other key is left out, since it would go into the title as it is. */
+const cardKey = /^[A-Z][A-Z0-9]{0,9}-\d{1,9}$/;
+
+const typeNames = {
+  'bug-fix': 'Bug-fix',
+  improvement: 'Improvement',
+  'security-fix': 'Security-fix',
+  'performance-fix': 'Performance-fix',
+} satisfies Record<Plan['type'], string>;
 
 const riskNames = { low: 'Low', medium: 'Medium', high: 'High' } satisfies Record<
   Plan['risk'],
@@ -111,11 +127,19 @@ function plain(text: string): string {
  * @returns The paragraphs, each on one line, a blank line between them.
  */
 function paragraphs(text: string): string {
+  return paragraphList(text).join('\n\n');
+}
+
+/**
+ * Makes model text inert as markdown and splits it into its paragraphs.
+ * @param text The text.
+ * @returns The paragraphs, each on one line, empty ones left out.
+ */
+function paragraphList(text: string): string[] {
   return text
     .split(/\n\s*\n/)
     .map(plain)
-    .filter((paragraph) => paragraph !== '')
-    .join('\n\n');
+    .filter((paragraph) => paragraph !== '');
 }
 
 const draftStays = 'The pull request stays a draft.';
@@ -182,27 +206,92 @@ function counted(count: number, word: string): string {
 }
 
 /**
- * Lists Edgar's checks, the base proof when it holds or why there is none, and the CI.
+ * Names one check and its verdict, with whether it fails the same way on the base commit and whether it is advisory.
+ * @param check The check.
+ * @returns The bold name and the verdict.
+ */
+function checkLine(check: BodyInput['verify']['checks'][number]): string {
+  const base = check.failsOnBase === true ? `, and ${failsOnBaseText}` : '';
+  const advisory = check.advisory === true ? `, ${advisoryText}` : '';
+  return `- **${plain(check.name)}** ${check.verdict}${base}${advisory}`;
+}
+
+/**
+ * What was verified: the base proof when it holds, then each check that passed.
  * @param input The body input.
- * @returns The lines of the section.
+ * @returns One list item each.
+ */
+function verifiedItems(input: BodyInput): string[] {
+  const proved = input.proof === 'fails_on_base' && input.verify.verdict === 'passed';
+  return [
+    ...(proved ? [`- **${fault}**`] : []),
+    ...input.verify.checks.filter((check) => check.verdict === 'passed').map(checkLine),
+  ];
+}
+
+/**
+ * What was not verified: what the verifier found untested, each check that did not pass, and the missing base proof with its reason when given.
+ * @param input The body input.
+ * @returns One list item each, a bold title with an indented explanation when there is one.
+ */
+function gapItems(input: BodyInput): string[] {
+  const reason = input.proofSkipped === null ? [] : [`  ${sentence(plain(input.proofSkipped))}`];
+  return [
+    ...input.untested.map(
+      (entry) => `- **${sentence(plain(entry.what))}**\n  ${sentence(plain(entry.why))}`,
+    ),
+    ...input.verify.checks.filter((check) => check.verdict !== 'passed').map(checkLine),
+    ...(input.proof === 'not_a_bug' ? [[`- **${unproven}.**`, ...reason].join('\n')] : []),
+  ];
+}
+
+/**
+ * Says when Edgar ran no checks, then the CI.
+ * @param input The body input.
+ * @returns The lines.
  */
 function checkedLines(input: BodyInput): string[] {
-  const checks =
-    input.verify.checks.length === 0
-      ? ['Edgar ran no checks: the project lists none.']
-      : input.verify.checks.map(
-          (check) =>
-            `- ${code(check.name)}: ${check.verdict}${check.failsOnBase === true ? `, and ${failsOnBaseText}` : ''}${check.advisory === true ? `, ${advisoryText}` : ''}`,
-        );
-  const proved = input.proof === 'fails_on_base' && input.verify.verdict === 'passed';
-  const reason = input.proofSkipped === null ? '' : `: ${plain(input.proofSkipped)}`;
+  const none = input.verify.checks.length === 0;
   return [
-    ...checks,
-    ...(proved ? ['', fault] : []),
-    ...(input.proof === 'not_a_bug' ? ['', sentence(`${unproven}${reason}`)] : []),
-    '',
-    ...ciLines(input.ci, input.verify.checks.length > 0),
+    ...(none ? ['Edgar ran no checks: the project lists none.', ''] : []),
+    ...ciLines(input.ci, !none),
   ];
+}
+
+/**
+ * A fold a reviewer opens: its summary, then its lines.
+ * @param summary The summary.
+ * @param lines The lines, none for no fold.
+ * @returns The fold's lines and a blank line, or none.
+ */
+function fold(summary: string, lines: readonly string[]): string[] {
+  if (lines.length === 0) return [];
+  const content = lines.at(-1) === '' ? lines.slice(0, -1) : lines;
+  return ['<details>', `<summary>${summary}</summary>`, '', ...content, '', '</details>', ''];
+}
+
+/**
+ * A fold of things counted in its summary, such as "Verified - 2 things".
+ * @param name What the fold holds.
+ * @param items One list item each.
+ * @returns The fold's lines, or none when there is nothing in it.
+ */
+function countedFold(name: string, items: readonly string[]): string[] {
+  return fold(`${name} - ${counted(items.length, 'thing')}`, items);
+}
+
+/**
+ * A bold-led paragraph: the title, then the lines, on the same line when they open with a word or a number, else after a blank line, so a list or a heading still renders.
+ * @param title The title, with no full stop.
+ * @param lines The lines, none for no section.
+ * @returns The section's lines and a blank line, or none.
+ */
+function section(title: string, lines: readonly string[]): string[] {
+  const [first, ...rest] = lines;
+  if (first === undefined) return [];
+  const lead = `**${title}.**`;
+  const inline = /^[\p{L}\p{N}]/u.test(first);
+  return [...(inline ? [`${lead} ${first}`] : [lead, '', first]), ...rest, ''];
 }
 
 /**
@@ -268,13 +357,13 @@ function reviewLines(rounds: readonly RoundFacts[], off: boolean): string[] {
  * Tells a reviewer the change is large when the last round's diff is over the limit; never blocks it.
  * @param input The rounds and the limit, 0 for no notice.
  * @param files How many paths the change touches.
- * @returns The section's lines, or none.
+ * @returns The line, or none.
  */
 function largeLines(input: BodyInput, files: number): string[] {
   const lines = input.rounds.at(-1)?.diffLines ?? 0;
   if (input.largeDiffLines === 0 || lines <= input.largeDiffLines) return [];
   const across = `${files} ${files === 1 ? 'file' : 'files'}`;
-  return ['## Large change', `${lines} lines across ${across}. Read it in parts.`, ''];
+  return [`${lines} lines across ${across}. Read it in parts.`];
 }
 
 /** A provider's reference to one of its files: `evidence:<file name>`, the name ending in no dot so a full stop after it is not taken. */
@@ -333,18 +422,38 @@ function evidenceLines(evidence: BodyInput['evidence'], publicAddress: string | 
       : [],
   );
   if (sections.length === 0 && notes.length === 0) return [];
-  return ['## Evidence', ...sections, ...notes, ...(notes.length === 0 ? [] : [''])];
+  return [...sections, ...notes].filter(
+    (line, index, all) => index < all.length - 1 || line !== '',
+  );
 }
 
 /**
- * The card's address when it is a web link, to link from the body of a private repository's pull request.
- * @param card The card's address, or null.
- * @returns The line and a blank line, or none.
+ * The card's key when it is a short card key.
+ * @param card The card, or undefined.
+ * @returns The key, or undefined.
  */
-function cardLines(card: string | null): string[] {
-  const url = card === null ? null : URL.parse(card);
-  if (url === null || (url.protocol !== 'https:' && url.protocol !== 'http:')) return [];
-  return [`The card: <${url.href}>`, ''];
+function keyOf(card: CardReference | undefined): string | undefined {
+  const key = card?.key;
+  return key !== undefined && cardKey.test(key) ? key : undefined;
+}
+
+/**
+ * The first line: the card by its key, linked when the body may link it, else its source by name, then the kind of change.
+ * shortcut: names the source by its address's domain, such as aikido for app.aikido.dev, since the run input does not carry the feeder's name; use that name once it does.
+ * @param card The card, or undefined.
+ * @param type The kind of change.
+ * @returns The line.
+ */
+function headLine(card: CardReference | undefined, type: Plan['type']): string {
+  const kind = typeNames[type];
+  const key = keyOf(card);
+  const address = card?.url ?? null;
+  const url = address === null ? null : URL.parse(address);
+  if (url === null || (url.protocol !== 'https:' && url.protocol !== 'http:'))
+    return key === undefined ? kind : `${key} (${kind})`;
+  const label = key ?? plain(url.hostname.split('.').at(-2) ?? url.hostname);
+  const href = url.href.replaceAll('(', '%28').replaceAll(')', '%29');
+  return `[${label}](${href}) (${kind})`;
 }
 
 /**
@@ -364,12 +473,15 @@ function riskLines(input: BodyInput): string[] {
 }
 
 /**
- * The pull request's title from the plan: scrubbed, with no type prefix, cut at a word within 72 characters.
+ * The pull request's title from the plan: scrubbed, with no type prefix, cut at a word within 72 characters, after the card's short key when it has one.
  * @param plan The plan.
+ * @param card The card the title names, or undefined.
  * @returns The title.
  */
-export function pullTitle(plan: Plan): string {
-  return cutAtWord(scrub(plan.title).replace(typePrefix, ''), 72);
+export function pullTitle(plan: Plan, card?: CardReference): string {
+  const title = cutAtWord(scrub(plan.title).replace(typePrefix, ''), 72);
+  const key = keyOf(card);
+  return key === undefined ? title : `${key}: ${title}`;
 }
 
 /**
@@ -379,72 +491,64 @@ export function pullTitle(plan: Plan): string {
  */
 function partLines(parts: BodyInput['parts']): string[] {
   if (parts.length === 0) return [];
-  return [
-    '## One change across repositories',
+  return section('One change across repositories', [
     'This pull request is one part of a change. Review and merge it together with the other parts:',
     ...parts.map(
       (part) =>
         `- ${code(part.repository)}: ${part.url === null ? 'not opened yet' : scrub(part.url)}`,
     ),
-    '',
+  ]);
+}
+
+/**
+ * The folded details: why, the cause, the other cards it fixes, a notice when the change is large, the rest of what changed and the files, how it was checked, the evidence, the review, the implementer's notes, the risk and the new tests a reviewer should read.
+ * @param input The body input.
+ * @param rest The paragraphs of what changed after the first.
+ * @returns The lines inside the fold.
+ */
+function detailLines(input: BodyInput, rest: readonly string[]): string[] {
+  const { plan } = input;
+  const changed = input.rounds.at(-1)?.changedPaths ?? plan.paths;
+  const files = changed.map((path) => `- ${code(path)}`);
+  const cause = paragraphs(input.cause);
+  return [
+    ...section('Why', [`This change answers the request ${code(input.cardTitle)}.`]),
+    ...section('Cause', cause === '' ? [] : [cause]),
+    ...section(
+      'Also fixes',
+      input.alsoFixes.map((other) => `- ${code(other.title)}: ${scrub(other.url)}`),
+    ),
+    ...section('Large change', largeLines(input, changed.length)),
+    ...section('What changed', [...rest.flatMap((line) => [line, '']), ...files]),
+    ...section('How it was checked', checkedLines(input)),
+    ...section('Evidence', evidenceLines(input.evidence, input.publicAddress)),
+    ...section('Code review', reviewLines(input.rounds, input.reviewOff)),
+    ...section('Notes from the implementer', input.notes === null ? [] : [paragraphs(input.notes)]),
+    ...section('Risk', riskLines(input)),
+    ...section(
+      'What a reviewer should look at',
+      plan.tests.map((test) => `- The new test: ${plain(test)}`),
+    ),
   ];
 }
 
 /**
- * Builds a pull request's title and body: why first, with the card's link for a private repository and the other parts of a change across repositories, then the cause, a notice when the change is large, then the files changed, how it was checked, the
- * evidence, the review, what was not verified, the risk and the new tests a reviewer should read.
- * @param input The plan, the card's title, verify's outcome, the CI state, the base proof, the rounds, the untested list and the issue it closes.
- * @returns The title, at most 72 characters, and the markdown body.
+ * Builds a pull request's title and body as reviewers read them: the card and the kind of change, the gist of what changed, the issue it closes and the other parts of a change across repositories, then a fold of what was verified, a fold of what was not, and a fold with the rest.
+ * @param input The plan, the card, the card's title, verify's outcome, the CI state, the base proof, the rounds, the untested list and the issue it closes.
+ * @returns The title, at most 72 characters after the card's key, and the markdown body.
  */
 export function pullText(input: BodyInput): { readonly title: string; readonly body: string } {
   const { plan } = input;
-  const changed = input.rounds.at(-1)?.changedPaths ?? plan.paths;
-  const cause = paragraphs(input.cause);
+  const [gist, ...rest] = paragraphList(plan.summary);
   const body = [
-    '## Why',
-    `This change answers the request ${code(input.cardTitle)}.`,
+    headLine(input.card, plan.type),
     '',
-    ...cardLines(input.card),
+    ...(gist === undefined ? [] : [gist, '']),
     ...(input.closes === null ? [] : [`Closes #${input.closes}.`, '']),
     ...partLines(input.parts),
-    ...(cause === '' ? [] : ['## Cause', cause, '']),
-    ...(input.alsoFixes.length === 0
-      ? []
-      : [
-          '## Also fixes',
-          ...input.alsoFixes.map((other) => `- ${code(other.title)}: ${scrub(other.url)}`),
-          '',
-        ]),
-    ...largeLines(input, changed.length),
-    '## What changed',
-    paragraphs(plan.summary),
-    '',
-    ...changed.map((path) => `- ${code(path)}`),
-    '',
-    '## How it was checked',
-    ...checkedLines(input),
-    '',
-    ...evidenceLines(input.evidence, input.publicAddress),
-    '## Code review',
-    ...reviewLines(input.rounds, input.reviewOff),
-    '',
-    ...(input.untested.length === 0
-      ? []
-      : [
-          '## Not verified',
-          ...input.untested.map((entry) => `- ${plain(entry.what)}: ${sentence(plain(entry.why))}`),
-          '',
-        ]),
-    ...(input.notes === null ? [] : ['## Notes from the implementer', paragraphs(input.notes), '']),
-    '## Risk',
-    ...riskLines(input),
-    ...(plan.tests.length === 0
-      ? []
-      : [
-          '',
-          '## What a reviewer should look at',
-          ...plan.tests.map((test) => `- The new test: ${plain(test)}`),
-        ]),
+    ...countedFold('Verified', verifiedItems(input)),
+    ...countedFold('Not verified', gapItems(input)),
+    ...fold('More details', detailLines(input, rest)),
   ];
-  return { title: pullTitle(plan), body: body.join('\n') };
+  return { title: pullTitle(plan, input.card), body: body.join('\n').trimEnd() };
 }

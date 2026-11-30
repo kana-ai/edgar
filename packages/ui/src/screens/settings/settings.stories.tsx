@@ -428,17 +428,16 @@ export const Remove: Story = {
   },
 };
 
-export const LastAdmin: Story = {
-  name: 'The last Admin',
+export const OwnRole: Story = {
+  name: 'Your own role is not yours to change',
   globals: { colorScheme: 'dark' },
-  args: { page: 'members', openOwnRole: true },
+  args: { page: 'members' },
   play: async ({ canvasElement }) => {
-    const list = await body(canvasElement).findByRole('listbox');
-    await expect(within(list).getByRole('option', { name: /^Viewer/ })).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    );
-    await expect(body(canvasElement).getByText(/You are the only Admin/)).toBeVisible();
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('combobox', { name: 'Role for Theo Grant' })).toBeVisible();
+    await expect(canvas.queryByRole('combobox', { name: /^Role for Ada Park/ })).toBeNull();
+    const own = canvas.getByText('(you)').closest('tr');
+    await expect(own === null ? '' : within(own).getByText('Admin').textContent).toBe('Admin');
   },
 };
 

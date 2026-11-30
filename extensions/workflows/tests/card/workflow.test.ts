@@ -938,7 +938,7 @@ describe('fails on base', () => {
     });
     await drive(flow(state), state, { ...team, item: { ...team.item, labels: [] } });
     expect(state.drafts.at(-1)?.body).toContain(
-      'No test was shown to fail before the change: the change adds an option, so nothing fails before it.',
+      '- **No test was shown to fail before the change.**\n  The change adds an option, so nothing fails before it.',
     );
   });
 
@@ -1173,11 +1173,11 @@ describe('card status', () => {
 });
 
 describe('who may push', () => {
-  test("an outside author's run answers read-only after the plan and never reaches a push step", async () => {
+  test("an outside author's run answers read-only after the plan, then ends declined without a checkout", async () => {
     const state = world();
     const driven = await drive(flow(state), state, { ...team, trust: 'outside' });
-    expect(driven.reached.at(-1)).toBe('slot');
-    expect(driven.failure?.code).toBe('error_flow_read_only');
+    expect(driven.reached).not.toContain('slot');
+    expect([driven.failure, driven.cancelled?.code]).toEqual([undefined, 'error_flow_read_only']);
     expect(
       state.log.filter((entry) => entry.startsWith('forge:') || entry.startsWith('slot:')),
     ).toEqual([]);
@@ -1716,7 +1716,7 @@ describe('implementer accounting', () => {
       );
     expect(state.commits[0]?.message).toBe('Submit the form once per click');
     expect(state.drafts[0]?.body).toContain(
-      '## Notes from the implementer\nThe Enter key now goes through the same guard.',
+      '**Notes from the implementer.** The Enter key now goes through the same guard.',
     );
   });
 
@@ -1737,7 +1737,7 @@ describe('implementer accounting', () => {
       'Submit the form once per click and guard the Enter key through the same',
     );
     expect(state.drafts[0]?.body).toContain(
-      `## Notes from the implementer\n${notes.slice(0, 1999)}\n`,
+      `**Notes from the implementer.** ${notes.slice(0, 1999)}\n`,
     );
   });
 
@@ -2542,30 +2542,38 @@ describe('pull request body', () => {
     const state = world();
     await drive(flow(state), state, team);
     const body = state.drafts[0]?.body ?? '';
-    expect(body).toContain('## Cause\nThe button submits twice.\n\n');
+    expect(body).toContain('**Cause.** The button submits twice.\n\n');
     expect(body).toContain(
       'The verifier rated it Low: The new test covers the only path that changed.',
     );
     expect(body).toContain(
-      '## Code review\n1 review round: 0 findings upheld, 0 fixed, 1 dropped.',
+      '**Code review.** 1 review round: 0 findings upheld, 0 fixed, 1 dropped.',
     );
   });
 
-  test('links the card only when the project says its repository is private and the forge agrees, from the update after CI', async () => {
-    const link = 'The card: <https://example.com/octo/example/issues/12>';
+  test('names the card by its key only when the project says its repository is private, and links it only once the forge agrees too, from the update after CI', async () => {
+    const link = '](https://example.com/octo/example/issues/12) (';
     const both = world();
     both.project = { ...both.project, private: true };
     both.privateRepository = true;
     await drive(flow(both), both, team);
-    expect(both.drafts[0]?.body).not.toContain('The card:');
+    expect(both.drafts[0]?.body).not.toContain(link);
     expect(both.edits[0]?.body).toContain(link);
+    const keyed = world();
+    keyed.project = { ...keyed.project, private: true };
+    await drive(flow(keyed), keyed, { ...team, item: { ...team.item, key: 'ABC-12' } });
+    expect(keyed.drafts[0]?.title).toBe('ABC-12: Submit the form once per click');
+    expect(keyed.drafts[0]?.body.split('\n')[0]).toBe('ABC-12 (Bug-fix)');
+    const open = world();
+    await drive(flow(open), open, { ...team, item: { ...team.item, key: 'ABC-12' } });
+    expect(open.drafts[0]?.title).toBe('Submit the form once per click');
     const said = world();
     said.project = { ...said.project, private: true };
     const forge = world();
     forge.privateRepository = true;
     for (const state of [world(), said, forge]) {
       await drive(flow(state), state, team);
-      expect(state.edits[0]?.body).not.toContain('The card:');
+      expect(state.edits[0]?.body).not.toContain(link);
     }
   });
 
@@ -2579,7 +2587,7 @@ describe('pull request body', () => {
     });
     await drive(flow(state), state, team);
     const body = state.drafts[0]?.body ?? '';
-    expect(body).toContain('## Cause\nThe click handler and the form both submit.\n\n');
+    expect(body).toContain('**Cause.** The click handler and the form both submit.\n\n');
     expect(body).not.toContain('The button submits twice.');
   });
 
@@ -2641,7 +2649,7 @@ describe('verify', () => {
     });
     await drive(flow(state), state, team);
     const body = state.drafts[0]?.body ?? '';
-    expect(body).toContain('## What changed\nThe click handler now ignores a second click.\n');
+    expect(body.split('\n')[2]).toBe('The click handler now ignores a second click.');
     expect(body).not.toContain('Submit the form once per click.');
   });
 
@@ -2666,7 +2674,7 @@ describe('verify', () => {
     state.replies.vet = JSON.stringify({ ...JSON.parse(hold), verdict: 'ship' });
     await drive(flow(state), state, team);
     expect(state.drafts[0]?.body).toContain(
-      '## Not verified\n- The retry after a timeout: No test makes the request time out.',
+      '<summary>Not verified - 1 thing</summary>\n\n- **The retry after a timeout.**\n  No test makes the request time out.',
     );
   });
 
@@ -3200,7 +3208,7 @@ describe('a run that carries a batch of findings', () => {
     const state = world();
     await drive(flow(state), state, batched);
     expect(state.drafts[0]?.body).toContain(
-      '## Also fixes\n- `Move lodash past 4.17.20`: https://example.com/octo/example/issues/13',
+      '**Also fixes.**\n\n- `Move lodash past 4.17.20`: https://example.com/octo/example/issues/13',
     );
     const alone = world();
     await drive(flow(alone), alone, team);
@@ -3328,7 +3336,7 @@ describe('evidence', () => {
     });
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.drafts[0]?.body).toContain(`## Evidence\n${section}\n\n## Code review`);
+    expect(state.drafts[0]?.body).toContain(`**Evidence.**\n\n${section}\n\n**Code review.**`);
     expect(state.kept).toEqual([{ mount: 'screens', names: ['desktop-light.png'] }]);
     expect(asked).toMatchObject([
       {
@@ -3368,7 +3376,7 @@ describe('evidence', () => {
     expect(driven.failure).toBeUndefined();
     expect(state.drafts).toHaveLength(1);
     expect(state.drafts[0]?.body).toContain(
-      '## Evidence\n- The evidence from `screens` could not be collected: `error_unexpected`.\n',
+      '**Evidence.**\n\n- The evidence from `screens` could not be collected: `error_unexpected`.\n',
     );
     expect(state.kept).toEqual([]);
   });

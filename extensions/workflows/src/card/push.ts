@@ -13,7 +13,7 @@ import {
 import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import type { z } from 'zod';
 import { errors } from '@edgar/agents';
-import { pullText, pullTitle, type CiState } from './body';
+import { pullText, pullTitle, type CardReference, type CiState } from './body';
 import { pullsLimitedText } from '../shared/messages';
 import { partsOf } from './parts';
 import type { CardPorts, PartPull, SlotFacts } from '../shared/ports';
@@ -71,6 +71,19 @@ function closesOf(url: string, repository: string): number | null {
 }
 
 /**
+ * The card the pull request names, the one place its key and address come from: none when the project's repository is public; its key when the project says the repository is private, and its address too once the forge agreed when the pull request opened, so the title carries the key from the start and the update after CI adds the link.
+ * @param state A vetted state, with its pull request once one is open.
+ * @returns The card, or undefined.
+ */
+function cardReference(
+  state: z.infer<typeof Vetted> & { readonly pull?: { readonly private: boolean } },
+): CardReference | undefined {
+  if (!state.project.private) return undefined;
+  const { key, url } = state.input.item;
+  return { key, url: state.pull?.private === true ? url : null };
+}
+
+/**
  * The title and body of the run's pull request; what changed is the verifier's account of the diff, or the plan's summary when it gave none; the body gives the analyst's cause, or else triage's reason, the verifier's risk, the CI as it stands, what the verifier found untested, and the card's link when the project says its repository is private and the forge agreed when the pull request opened, so the body opened with has no link and the update after CI adds it.
  * @param state A vetted state, with its pull request once one is open.
  * @param ports The run limits, with the diff lines past which the body calls the change large, and the address the body links kept images under.
@@ -107,7 +120,7 @@ export function textOf(
     proofSkipped: state.work.proofSkipped,
     cause: state.analysis?.cause ?? state.reason,
     vetting: { risk: state.vetting.risk, riskReason: state.vetting.riskReason },
-    card: state.project.private && state.pull?.private === true ? state.input.item.url : null,
+    card: cardReference(state),
     parts: partsOf(state, pulls),
     evidence: state.evidence ?? [],
     publicAddress: ports.publicAddress,
