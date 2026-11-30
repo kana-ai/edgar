@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { err, ok, operationId, type ProviderError, type Tracker } from '@edgar/core';
-import { transaction } from '@edgar/database';
+import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { drain } from '../../src/delivery/drain';
 import { owe, outwardRedactor } from '../../src/delivery/owe';
 import { owedLane } from '../../src/delivery/owed';
-import { trackerTarget } from '../../src/feeds/lanes';
-import { release } from '../seed';
+import { keptFiled, trackerTarget } from '../../src/feeds/lanes';
+import { release, seedProject, seedRun } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
 
@@ -160,5 +160,65 @@ describe('owed writes through a tracker', () => {
       calls: [`find ${operationId(id, 1)}`],
       row: { status: 'settled', delivered_version: 1, possibly_sent: false },
     });
+  });
+});
+
+describe('keptFiled', () => {
+  /**
+   * Files one card for a new run whose own card is `card-<run>`, through a tracker that files it as ENG-700.
+   * @param owedFor Names the card the file write is owed for, from the run.
+   * @returns The run and its settings after the drain.
+   */
+  async function fileFor(
+    owedFor: (run: string) => string,
+  ): Promise<{ readonly run: string; readonly settings: unknown }> {
+    const run = await seedRun(database(), await seedProject(database()));
+    await database()
+      .updateTable('runs')
+      .set({ settings: jsonb({ budget: 1, card: `card-${run}` }) })
+      .where('id', '=', run)
+      .execute();
+    const card = JSON.stringify({ key: 'finding-41', title: 'Old lodash', body: 'Seen.' });
+    await transaction(database(), async (open) => {
+      await owe(open, {
+        extension: 'cards',
+        target: owedFor(run),
+        slot: 'file',
+        desired: card,
+        runId: run,
+      });
+      return ok(undefined);
+    });
+    const filer: Tracker = {
+      ...scripted('none', { find: 'absent', writes: [] }).tracker,
+      file: async () => ok({ key: 'ENG-700', url: 'https://tracker.example.com/issue/ENG-700' }),
+    };
+    const target = keptFiled(trackerTarget(new Map([['cards', filer]])), database());
+    await drain(database(), owedLane(target, release, outwardRedactor([])), {
+      batch: 50,
+      maxBatches: 1,
+      signal,
+      log: () => undefined,
+    });
+    const kept = await database()
+      .selectFrom('runs')
+      .select('settings')
+      .where('id', '=', run)
+      .executeTakeFirstOrThrow();
+    return { run, settings: kept.settings };
+  }
+
+  test("keeps the run's own filed card on the run, beside the settings it had", async () => {
+    const { run, settings } = await fileFor((id) => `card-${id}`);
+    expect(settings).toEqual({
+      budget: 1,
+      card: `card-${run}`,
+      filed: { key: 'ENG-700', url: 'https://tracker.example.com/issue/ENG-700' },
+    });
+  });
+
+  test('keeps no card the run filed beside its own', async () => {
+    const { run, settings } = await fileFor((id) => `other-${id}`);
+    expect(settings).toEqual({ budget: 1, card: `card-${run}` });
   });
 });

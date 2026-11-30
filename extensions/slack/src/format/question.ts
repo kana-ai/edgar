@@ -86,7 +86,7 @@ function asked(question: string, run: string | undefined): string {
 }
 
 /**
- * Writes a card's headline: its short key linked, then its title and source; a card with no short key links its title instead, so no tracker id such as a UUID is ever shown.
+ * Writes a card's headline: its short key linked, then its title and source, linked to the finding the card was filed for; a card with no short key links its title instead, so no tracker id such as a UUID is ever shown.
  * @param card The card.
  * @returns The headline.
  */
@@ -94,7 +94,7 @@ function headline(card: NoticeCard): string {
   const name = card.title.trim();
   const source = card.source?.trim().toLowerCase() ?? '';
   const named = source === '' || name.toLowerCase().endsWith(`(${source})`);
-  const from = named ? '' : ` (${escaped(source)})`;
+  const from = named ? '' : ` (${link(card.sourceUrl, escaped(source))})`;
   const head =
     card.id === undefined
       ? link(card.url, escaped(name))

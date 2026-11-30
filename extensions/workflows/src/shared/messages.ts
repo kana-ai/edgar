@@ -404,7 +404,7 @@ export function answerText(said: {
 }
 
 /**
- * The card as a notice names it: by its short key, such as ENG-412, when the feeder gave one, and by its title alone otherwise, since a tracker's own id, such as a UUID, means nothing to a reader; shortcut: the card's source is not in the run input, so it is left out, add it when the feeder passes it.
+ * The card as a notice names it: by its short key, such as ENG-412, when the feeder gave one, and by its title alone otherwise, since a tracker's own id, such as a UUID, means nothing to a reader; the card's source is not in the run input, so it is left out here, and delivery names it, with the card filed for a finding, from the run's settings.
  * @param item The card.
  * @returns The notice's card.
  */

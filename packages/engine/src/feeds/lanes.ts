@@ -6,11 +6,14 @@ import {
   problem,
   upstreamId,
   type CallFailure,
+  type FiledCard,
   type OwedWrite as TrackerWrite,
   type Result,
   type Slot,
   type Tracker,
 } from '@edgar/core';
+import { jsonb, transaction, type Database } from '@edgar/database';
+import { sql } from 'kysely';
 import type { OwedTarget, OwedWrite } from '../delivery/owed';
 import { errors } from '../error';
 import { unroutableWrite } from '../workflows/builtin';
@@ -91,18 +94,18 @@ function trackerWrite(write: OwedWrite): TrackerWrite | undefined {
  * @param tracker The row's tracker.
  * @param write The claimed owed write; `desired` is the card as JSON.
  * @param signal Cancels the call.
- * @returns Nothing once the card is filed, or the failure; a tracker that files no cards, or a value that is no card, is error_owed_unwritable.
+ * @returns The card's short key and link once it is filed, or the failure; a tracker that files no cards, or a value that is no card, is error_owed_unwritable.
  */
 async function fileCard(
   tracker: Tracker,
   write: OwedWrite,
   signal: AbortSignal,
-): Promise<Result<void, CallFailure>> {
+): Promise<Result<FiledCard, CallFailure>> {
   const key = operationId(write.id, write.version);
   const card = typeof write.desired === 'string' ? cardRequestOf(write.desired, key) : undefined;
   if (card === undefined || tracker.file === undefined) return err(unwritable(write));
   const filed = await tracker.file(card, signal);
-  return filed.ok ? ok(undefined) : err(filed.error);
+  return filed.ok ? ok(filed.value) : err(filed.error);
 }
 
 /**
@@ -137,6 +140,31 @@ export function trackerTarget(built: ReadonlyMap<string, Tracker>): OwedTarget {
       if (operation === undefined) return err(unwritable(write));
       const written = await tracker.write(operation, signal);
       return written.ok ? ok(undefined) : err(written.error);
+    },
+  };
+}
+
+/**
+ * Keeps the card a `file` write filed on the run whose own card it is, the run's `card` setting, as the run's `filed` setting, so the run's notices name it; a card a run files beside its own, such as a finding of an investigation, is not kept. A failed keep fails the write, whose resend finds the same card.
+ * @param target The owed-write target.
+ * @param database The typed database.
+ * @returns The same target, keeping each filed card.
+ */
+export function keptFiled(target: OwedTarget, database: Database): OwedTarget {
+  return {
+    find: async (write, signal) => target.find(write, signal),
+    write: async (write, signal) => {
+      const written = await target.write(write, signal);
+      const run = write.runId;
+      if (!written.ok || written.value === undefined || run === null) return written;
+      const filed = { key: written.value.key, url: written.value.url };
+      const kept = await transaction(database, async (open) => {
+        await sql`UPDATE runs SET settings = settings || ${jsonb({ filed })} WHERE id = ${run} AND settings->>'card' = ${write.target}`.execute(
+          open,
+        );
+        return ok(undefined);
+      });
+      return kept.ok ? written : kept;
     },
   };
 }

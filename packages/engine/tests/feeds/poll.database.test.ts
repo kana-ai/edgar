@@ -268,7 +268,10 @@ describe('pollFeed', () => {
       right.trigger_key.localeCompare(left.trigger_key),
     );
     expect(runs.map((run) => [run.trigger_key, run.settings])).toEqual([
-      ['cards:f-1', { mode: 'feeder_team', feed: 'cards', tracker: 'board', card: id }],
+      [
+        'cards:f-1',
+        { mode: 'feeder_team', feed: 'cards', tracker: 'board', card: id, source: 'cards' },
+      ],
       ['cards:c-2', { mode: 'feeder_team', feed: 'cards', tracker: 'board' }],
     ]);
     const filed = await database()

@@ -18,6 +18,7 @@ import { drain } from '../delivery/drain';
 import { outboxLane, type OutboxMessage, type OutboxSent } from '../delivery/outbox';
 import { outwardRedactor } from '../delivery/owe';
 import { owedLane, type OwedTarget } from '../delivery/owed';
+import { keptFiled } from '../feeds/lanes';
 import type { SpendCaps } from '../budget/caps';
 import type { AgentPort } from '../steps/port';
 import type { Workflow } from '../steps/define';
@@ -300,7 +301,7 @@ export async function startEngine(
   const drains = { batch: 20, maxBatches: 1, signal: options.signal, log: options.log };
   const redact = outwardRedactor(options.secrets);
   const outbox = outboxLane(options.deliver, options.release, redact);
-  const owed = owedLane(options.owed, options.release, redact);
+  const owed = owedLane(keptFiled(options.owed, options.database), options.release, redact);
   const stopped = Promise.all([
     claimLoop(passes, worker.value, waker.value, new Set()),
     every('reap', engineIntervals.reap, passes, () =>

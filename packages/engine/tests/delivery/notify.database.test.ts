@@ -9,7 +9,7 @@ import {
   type ProviderError,
   type RunId,
 } from '@edgar/core';
-import { transaction } from '@edgar/database';
+import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { drain } from '../../src/delivery/drain';
 import { outwardRedactor } from '../../src/delivery/owe';
@@ -179,6 +179,46 @@ describe('the notifier subscriber', () => {
         thread: 'thread-1',
         update: { kind: 'ended', outcome: 'cancelled' },
         context: { pulls: [pull], run: page },
+      },
+    ]);
+  });
+
+  test('names the card filed for a finding when it posts, with the source linked to the finding', async () => {
+    const ready: QueuedNotice = {
+      kind: 'pulls_ready',
+      card: {
+        id: undefined,
+        url: 'https://scanner.example.com/findings/41',
+        title: 'Old lodash',
+        source: undefined,
+      },
+      change: 'security_fix',
+      summary: 'Update lodash',
+      source: undefined,
+      behalf: undefined,
+      pulls: [],
+      risk: undefined,
+    };
+    const run = await queue([['ready-1', ready]]);
+    const filed = { key: 'ENG-700', url: 'https://tracker.example.com/issue/ENG-700' };
+    await database()
+      .updateTable('runs')
+      .set({ settings: jsonb({ source: 'scanner', filed }) })
+      .where('id', '=', run)
+      .execute();
+    const fake = fakeNotifier();
+    await drainNotices(fake.notifier);
+    expect(fake.posts.map((post) => post.notice)).toEqual([
+      {
+        ...ready,
+        card: {
+          id: 'ENG-700',
+          url: 'https://tracker.example.com/issue/ENG-700',
+          title: 'Old lodash',
+          source: 'scanner',
+          sourceUrl: 'https://scanner.example.com/findings/41',
+        },
+        source: 'scanner',
       },
     ]);
   });
