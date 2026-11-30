@@ -359,7 +359,7 @@ export function runsOf(
 }
 
 /** The run history panel's data, without its close handler. */
-export type History = Omit<HistoryPanelProps, 'onClose'>;
+export type History = Omit<HistoryPanelProps, 'onClose' | 'failed'>;
 
 /**
  * Maps every run of one ticket to the history panel beside the run page.

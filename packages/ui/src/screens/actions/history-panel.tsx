@@ -1,7 +1,9 @@
 import { Button } from '#ui/button/index';
 import { type HistoryRun, RunHistory } from '#ui/data-display/index';
+import { StatePage } from '#ui/feedback/index';
 import { Cancel01Icon, Icon } from '#ui/icon/index';
 import { usePaged } from '#ui/navigation/index';
+import { Figure } from '#ui/screens/figures/index';
 
 export type HistoryPanelProps = {
   ticket: string;
@@ -10,6 +12,8 @@ export type HistoryPanelProps = {
   /** Where the chain started, e.g. who opened the ticket. */
   note: string;
   runs: readonly HistoryRun[];
+  /** Set when the ticket's runs did not load: the panel says so and offers Try again in place of the runs. */
+  failed?: { readonly onRetry: () => void } | undefined;
   onClose: () => void;
 };
 
@@ -18,7 +22,7 @@ export type HistoryPanelProps = {
  * @param props The ticket, the title, the note, the runs and the close handler.
  * @returns The panel.
  */
-export const HistoryPanel = ({ ticket, title, note, runs, onClose }: HistoryPanelProps) => {
+export const HistoryPanel = ({ ticket, title, note, runs, failed, onClose }: HistoryPanelProps) => {
   const [shown, pager] = usePaged(
     runs,
     runs.length === 1 ? 'run' : 'runs',
@@ -41,9 +45,23 @@ export const HistoryPanel = ({ ticket, title, note, runs, onClose }: HistoryPane
         />
       </header>
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 pt-1 pb-6">
-        <p className="m-0 text-body text-text">{note}</p>
-        <RunHistory runs={shown} />
-        {runs.length === 0 ? null : pager}
+        {failed === undefined ? (
+          <>
+            <p className="m-0 text-body text-text">{note}</p>
+            <RunHistory runs={shown} />
+            {runs.length === 0 ? null : pager}
+          </>
+        ) : (
+          <StatePage
+            size="section"
+            heading="h3"
+            figure={<Figure name="plug" label="A plug pulled from its socket" />}
+            title="History didn’t load"
+            action={<Button onClick={failed.onRetry}>Try again</Button>}
+          >
+            The server didn’t answer. The run keeps going without this panel.
+          </StatePage>
+        )}
       </div>
     </aside>
   );
