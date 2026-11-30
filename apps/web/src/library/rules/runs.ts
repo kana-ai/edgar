@@ -336,6 +336,9 @@ function stageWords(stage: RunListItem['stage']): string {
   return stage.current === 0 ? 'Not started' : `Stage ${stage.current} of ${stage.total}`;
 }
 
+/** A trigger key that is only an id, with no source before it, as a demo run has. */
+const bareId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** What a run started by a feed or a schedule shows in Started by and, when it has no card, in Ticket, by the source its trigger key names. */
 const sources = new Map([
   ['github', 'GitHub issue'],
@@ -365,9 +368,10 @@ function sourceOf(source: string): string {
 /**
  * Says who started a run: the member's name or email, or for a run no member started, where it came from. edgard names such a run by its trigger key, such as `github:acme/web#13`.
  * @param who The run's `who` as edgard sends it.
- * @returns "lena@example.com", "GitHub issue", or "Feed" for a source this list does not name.
+ * @returns "lena@example.com", "GitHub issue", "Feed" for a source this list does not name, or "EDGAR" for a run whose key is a bare id, such as a demo run.
  */
 export function starterOf(who: string): string {
+  if (bareId.test(who)) return 'EDGAR';
   const source = /^([a-z][a-z0-9-]*):/.exec(who)?.[1];
   return source === undefined ? who : sourceOf(source);
 }
