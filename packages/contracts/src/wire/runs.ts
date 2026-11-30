@@ -22,7 +22,13 @@ export const RunState = z.enum([
 /** A parsed run state. */
 export type RunState = z.output<typeof RunState>;
 
-/** One row of a run list; `ticket` is the tracker's id that filters and the ticket's other runs go by, `ticketKey` the short name people know the card by, such as ENG-412, when the run or another run of its ticket kept one, `ticketUrl` the ticket's page in its tracker, when one of them stored it, `source` what started the run, the first word of its trigger key (`linear`, `revise`, `retry`), and `revision` which revision of its ticket the run is, from 1. */
+/** What a run came to beyond its state: `review` its pull request waits on a person to merge it, `merged` or `closed` a person merged or closed it, `declined` Edgar declined its card, and `replaced` a newer revision of its ticket took over. */
+export const RunOutcome = z.enum(['review', 'merged', 'closed', 'declined', 'replaced']);
+
+/** A parsed run outcome. */
+export type RunOutcome = z.output<typeof RunOutcome>;
+
+/** One row of a run list; `ticket` is the tracker's id that filters and the ticket's other runs go by, `ticketKey` the short name people know the card by, such as ENG-412, when the run or another run of its ticket kept one, `ticketUrl` the ticket's page in its tracker, when one of them stored it, `source` what started the run, the first word of its trigger key (`linear`, `revise`, `retry`), `revision` which revision of its ticket the run is, from 1, `outcome` what the run came to, when that says more than its state, `stoppedAt` the step a failed run stopped at, `waitingSince` when a wait on a person began, `onBehalf` the person whose request the card is, and `pullUrl` the pull request the run opened, once it opened one. */
 export const RunListItem = z.strictObject({
   runId: Identifier,
   version: Version,
@@ -44,6 +50,11 @@ export const RunListItem = z.strictObject({
   createdAt: Instant,
   startedAt: Instant.nullable(),
   finishedAt: Instant.nullable(),
+  outcome: RunOutcome.optional(),
+  stoppedAt: z.string().max(120).optional(),
+  waitingSince: Instant.optional(),
+  onBehalf: z.string().min(1).max(200).optional(),
+  pullUrl: WebLink.optional(),
 });
 
 /** A parsed run list row. */
@@ -115,7 +126,7 @@ export const OpenApproval = z.strictObject({
   reason: z.string().max(2000),
 });
 
-/** One run with what the run page header needs; `failureCode` is the code of the problem that ended it, such as `error_flow_declined` when Edgar declined the card, and `pullUrl` is the pull request the run opened, once it opened one. */
+/** One run with what the run page header needs; `failureCode` is the code of the problem that ended it, such as `error_flow_declined` when Edgar declined the card. */
 export const RunDetail = z.strictObject({
   ...RunListItem.shape,
   workflow: z.string().max(120),
@@ -128,7 +139,6 @@ export const RunDetail = z.strictObject({
   retryOf: Identifier.nullable(),
   question: OpenQuestion.nullable(),
   approval: OpenApproval.nullable(),
-  pullUrl: WebLink.optional(),
 });
 
 /** A run to retry from a stage; the new run is returned. */
