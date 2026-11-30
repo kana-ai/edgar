@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ok } from '@edgar/core';
+import { stopped } from '@edgar/runtime';
 import {
   callHelper,
   environmentText,
@@ -60,9 +61,14 @@ describe('callHelper', () => {
       return { code: 0, output: '' };
     };
     const target = { project: 'web', slot: 2, run };
-    const exit = await callHelper({ effects: { capture } }, 'up', target, {
-      API_URL: 'http://127.0.0.1:4000',
-    });
+    const exit = await callHelper(
+      { effects: { capture }, callMilliseconds: 60_000 },
+      'up',
+      target,
+      {
+        API_URL: 'http://127.0.0.1:4000',
+      },
+    );
     expect(exit).toEqual(ok({ code: 0, output: '' }));
     expect(steps).toEqual([
       `run sudo -n -u ${stackUser} ${stackHelper} up web 2 ${run} <<< API_URL='http://127.0.0.1:4000'\n`,
@@ -76,12 +82,31 @@ describe('callHelper', () => {
       return { code: 0, output: '' };
     };
     const refused = await callHelper(
-      { effects: { capture } },
+      { effects: { capture }, callMilliseconds: 60_000 },
       'up',
       { project: 'Web', slot: 1, run },
       {},
     );
     expect(refused.ok ? undefined : refused.error.code).toBe('error_stack_call_invalid');
     expect(ran).toEqual([]);
+  });
+
+  test('stops a helper call that runs past its time, and names the timeout', async () => {
+    const steps: string[] = [];
+    const capture = async (
+      argv: readonly string[],
+      _input: string | undefined,
+      signal: AbortSignal,
+    ) => {
+      steps.push(argv.join(' '));
+      await stopped(signal);
+      steps.push('stopped');
+      return { code: 137, output: '' };
+    };
+    const target = { project: 'web', slot: 2, run };
+    const hung = await callHelper({ effects: { capture }, callMilliseconds: 5 }, 'up', target, {});
+    expect(hung.ok ? undefined : hung.error.code).toBe('error_stack_helper_timed_out');
+    expect(hung.ok ? undefined : hung.error.progress).toBe('sent_without_answer');
+    expect(steps).toEqual([`sudo -n -u ${stackUser} ${stackHelper} up web 2 ${run}`, 'stopped']);
   });
 });

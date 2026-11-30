@@ -62,6 +62,7 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 - During a rolling update, a worker still on the older release no longer takes back the runs a newer release started or carried over, so a run is not moved back and forth between releases or failed with `error_run_workflow_changed`. It still carries over the runs of its own and older releases, and those of a newer release that is gone, as after a rollback. Before, it took every run whose workflow differed from its own. See [upgrades](docs/operating/upgrades.md).
 - A worker low on disk no longer starts runs that would fail half way. Below `[limits] min_free_disk_gb`, 2 GB unless set, it starts no new run until there is more, while runs already going finish; its health check warns, and one `unhealthy` notice goes out each time it goes low, as earlier versions did. 0 turns the floor off. See [configuration](docs/reference/configuration.md#limits).
 - A post or write that a vendor rate-limited now waits as long as the vendor asked before it is sent again. Before, it backed off from 5 seconds to 10 minutes whatever GitHub, Linear, Slack or SendGrid said, so a long limit used up its attempts and the post was lost. The wait is at most an hour. See [workflows](docs/concepts/workflows.md).
+- A dev stack whose `up`, `health` or `down` hangs no longer holds its run forever. EDGAR now kills a stack helper call still running after 10 minutes, and the run's verify fails with `error_stack_helper_timed_out`, which names the verb, the slot and the project.
 
 ## [0.1.0] - 2026-11-29
 

@@ -37,9 +37,10 @@ export interface StackTarget {
   readonly run: string;
 }
 
-/** What a call to the helper needs: the host's capture, which hands the helper the stack's variables on stdin. */
+/** What a call to the helper needs: the host's capture, which hands the helper the stack's variables on stdin, and how long one call may run before it is killed. */
 export interface HelperContext {
   readonly effects: Pick<HostEffects, 'capture'>;
+  readonly callMilliseconds: number;
 }
 
 /** How the helper's call ended: its exit code and the end of its output. */
@@ -118,12 +119,12 @@ export function environmentText(variables: RunVariables): string {
 }
 
 /**
- * Calls one helper verb on a run's stack: runs the helper through sudo as the stack user and hands it the stack's variables on stdin, so no file is shared between the two users.
- * @param context The host's capture.
+ * Calls one helper verb on a run's stack: runs the helper through sudo as the stack user and hands it the stack's variables on stdin, so no file is shared between the two users; a call still running at its time limit is killed.
+ * @param context The host's capture and the time limit of one call.
  * @param verb The verb.
  * @param target The project, slot and run.
  * @param variables The stack's variables.
- * @returns How the helper exited, or why it could not be called.
+ * @returns How the helper exited, why it could not be called, or `error_stack_helper_timed_out`.
  */
 export async function callHelper(
   context: HelperContext,
@@ -133,5 +134,11 @@ export async function callHelper(
 ): Promise<Result<HelperExit, ProviderError>> {
   const argv = helperArguments(verb, target);
   if (!argv.ok) return err(stackFailure(argv.error, verb, 'permanent', 'not_sent'));
-  return ok(await context.effects.capture(argv.value, environmentText(variables)));
+  const signal = AbortSignal.timeout(context.callMilliseconds);
+  const exit = await context.effects.capture(argv.value, environmentText(variables), signal);
+  if (!signal.aborted) return ok(exit);
+  const minutes = Math.round(context.callMilliseconds / 60_000);
+  const { project, slot } = target;
+  const found = problem(errors, 'error_stack_helper_timed_out', { verb, project, slot, minutes });
+  return err(stackFailure(found, verb, 'permanent', 'sent_without_answer'));
 }

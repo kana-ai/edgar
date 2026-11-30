@@ -109,6 +109,7 @@ function stacksOf(projects: readonly Project[], host: Host, room: HostRoom = ple
     effects: host.effects,
     room: async () => room,
     pauseMilliseconds: 10,
+    callMilliseconds: 60_000,
     logger: quiet,
   });
   if (!built.ok) throw new Error('the stacks must build');
@@ -304,6 +305,7 @@ describe('a stack that cannot be given', () => {
       effects: hostOf().effects,
       room: async () => plenty,
       pauseMilliseconds: 10,
+      callMilliseconds: 60_000,
       logger: quiet,
     });
     expect(built).toMatchObject({ ok: false, error: [{ code: 'error_stack_ports_clash' }] });
