@@ -84,7 +84,20 @@ describe('loadRun with its history', () => {
       return runPage(path);
     });
     const load = await loadRun(client, runId, true, undefined, now, 'UTC');
-    expect(load.kind === 'page' ? load.history?.title : undefined).toBe('3 runs · $6.00 in all');
+    const history = load.kind === 'page' ? load.history : undefined;
+    expect(history !== undefined && 'title' in history ? history.title : undefined).toBe(
+      '3 runs · $6.00 in all',
+    );
+  });
+});
+
+describe('loadRun when its history fails', () => {
+  test('hands the panel the ticket to name, so it says the history did not load', async () => {
+    const { client } = routedClient((path) =>
+      path.startsWith('/v1/runs?ticket=') ? refused : runPage(path),
+    );
+    const load = await loadRun(client, runId, true, undefined, now, 'UTC');
+    expect(load).toMatchObject({ kind: 'page', history: { unloaded: 'OCT-12' } });
   });
 });
 

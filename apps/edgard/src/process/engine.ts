@@ -88,6 +88,7 @@ import { askSubscriber, deliverAsk, type AskDelivery } from './asks';
 import { openSocket, repliesWarning, startReplies, type ReplyState } from './replies';
 import { gitOptions, startSessions, type RunningSessions } from './sessions';
 import { sweepBounds, sweepLoop, sweepSlots } from './sweep';
+import { reportRestart } from './watchdog';
 import { filingTrackers, unfiledWindows, windowLoop, windowPorts } from './windows';
 
 /** The engine as the daemon sees it: a health check and a stop. */
@@ -102,7 +103,7 @@ type LoadMounts = (
   environment: Environment,
 ) => Promise<Result<readonly ExtensionMount[], Problems>>;
 
-/** Where the engine logs, where a bug in a timer goes, the systemd watchdog each healthy heartbeat pings, how mounts load (tests replace it), where agent sessions live, when this worker runs them, how many worker processes the deployment runs, the web console's address, the address pull requests link kept images under, and the clock (tests replace it). */
+/** Where the engine logs, where a bug in a timer goes, the systemd watchdog each healthy heartbeat pings and the worker it last killed, how mounts load (tests replace it), where agent sessions live, when this worker runs them, how many worker processes the deployment runs, the web console's address, the address pull requests link kept images under, and the clock (tests replace it). */
 export interface EngineContext {
   readonly logger: Logger;
   readonly fatal: (thrown: unknown) => void;
@@ -113,6 +114,7 @@ export interface EngineContext {
   readonly publicAddress?: string | undefined;
   readonly now?: () => Date;
   readonly watchdog?: (() => Promise<void>) | undefined;
+  readonly watchdogKilled?: string | undefined;
 }
 
 /** How long the started and stopped notices of one deploy share a key: every worker of a rolling deploy starts inside it, and a later restart of the same release gets a pair of its own. */
@@ -783,6 +785,8 @@ async function launch(
     await sessions.value?.stop();
     return started;
   }
+  if (context.watchdogKilled !== undefined)
+    await reportRestart(database, input.release, context.watchdogKilled, context.logger);
   return ok(stoppingBoth(started.value, sessions.value));
 }
 

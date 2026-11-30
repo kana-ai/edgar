@@ -285,6 +285,31 @@ export const EveryRunOfATicket: Story = {
   },
 };
 
+const unloadedHistory = runProps({ run: loaded(BILLING_RUN_HISTORY), initialStep: undefined });
+export const HistoryDidNotLoad: Story = {
+  name: 'History did not load',
+  render: () => (
+    <RunScreen
+      {...unloadedHistory}
+      side={
+        <HistoryPanel
+          ticket="API-29"
+          title="History"
+          note=""
+          runs={[]}
+          failed={{ onRetry: fn<() => void>() }}
+          onClose={fn<HistoryPanelProps['onClose']>()}
+        />
+      }
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const panel = within(canvasElement).getByRole('complementary', { name: 'Runs of API-29' });
+    await expect(within(panel).getByRole('heading', { name: 'History didn’t load' })).toBeVisible();
+    await expect(within(panel).getByRole('button', { name: 'Try again' })).toBeVisible();
+  },
+};
+
 const longHistory = runProps({ run: loaded(BILLING_RUN_HISTORY), initialStep: undefined });
 export const ManyRunsOfATicket: Story = {
   name: 'Many runs of a ticket',
