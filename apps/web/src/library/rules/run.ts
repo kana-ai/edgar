@@ -14,7 +14,7 @@ import type { LogStage, Turn } from '@edgar/ui/data-display';
 import type { TimelineStage } from '@edgar/ui/timeline';
 import { clockOf } from './format';
 import { starterOf, ticketOf } from './runs';
-import { plainTimeline, shownStateOf, stagesOf } from './summary';
+import { plainTimeline, shownStateOf, stagesOf, stoppedIndexOf } from './summary';
 import { waitBlocksOf } from './wait';
 
 /** What the run page is built from; a part that did not load is undefined, and its tab is named in `failed`. */
@@ -104,6 +104,20 @@ function pullPartOf(url: string): MetaPart {
 }
 
 /**
+ * Counts which stage a run is at: the one it stopped in, when it failed or was declined, else the server's count.
+ * @param detail The run.
+ * @param timeline The run's timeline, when it loaded.
+ * @returns The stage's number, from 1.
+ */
+function stageAt(
+  detail: OutputOf<'runsGet'>,
+  timeline: OutputOf<'runsTimeline'> | undefined,
+): number {
+  const stopped = stoppedIndexOf(detail, timeline?.stages ?? []);
+  return stopped === -1 ? detail.stage.current : stopped + 1;
+}
+
+/**
  * Builds the metrics row: cost against the budget, time, stage, changes and checks.
  * @param parts What the page is built from.
  * @returns The metrics; changes and checks only when there are some.
@@ -116,7 +130,7 @@ function metricsOf(parts: RunParts): readonly RunMetric[] {
       ? { label: 'Cost', value: cost }
       : { label: 'Cost', value: cost, suffix: `of ${formatCents(detail.budgetCents)}` },
     { label: 'Time', value: formatDuration(detail.elapsedSeconds) },
-    { label: 'Stage', value: `${detail.stage.current} of ${detail.stage.total}` },
+    { label: 'Stage', value: `${stageAt(detail, parts.timeline)} of ${detail.stage.total}` },
   ];
   const totals = totalsOf(parts.changes);
   if (totals.files > 0) metrics.push({ label: 'Changes', changes: totals });
@@ -155,7 +169,7 @@ function retryOf(stages: readonly TimelineStage[]): readonly RetryChoice[] {
 }
 
 /**
- * Says why a failed run failed, or why Edgar declined its card, in the panel of the stage that failed, else of the last stage when the run ended outside any failed step.
+ * Says why a failed run failed, or why Edgar declined its card, in the panel of the stage that failed, else of the stage it stopped in, else of the last stage.
  * @param detail The run.
  * @param stages The timeline's stages.
  * @returns The step panels the run page starts with.
@@ -164,7 +178,10 @@ function stepsOf(
   detail: OutputOf<'runsGet'>,
   stages: readonly TimelineStage[],
 ): Readonly<Record<string, StepDetail>> {
-  const stage = stages.find((row) => row.state === 'failed') ?? stages.at(-1);
+  const stage =
+    stages.find((row) => row.state === 'failed') ??
+    stages[stoppedIndexOf(detail, stages)] ??
+    stages.at(-1);
   if (detail.failure === null || stage === undefined) return {};
   const declined = shownStateOf(detail) === 'declined';
   const span = stage.span;
