@@ -66,6 +66,7 @@ async function engine(controller: AbortController, setup: EngineSetup = {}): Pro
     slots: setup.slots ?? 4,
     deliver: builtInDelivery,
     owed: builtInOwedTarget,
+    secrets: [],
     signal: controller.signal,
     log: () => undefined,
     retention: async () => ok('forever'),

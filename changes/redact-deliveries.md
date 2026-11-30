@@ -1,0 +1,3 @@
+### Security
+
+- The notices EDGAR posts in Slack and sends by email, and the comments it writes on cards, are now redacted just before they are sent of the value of each workspace variable whose name has `TOKEN`, `SECRET`, `PASSWORD`, `KEY` or `DATABASE_URL` in it, as transcripts and log lines already were. Before, only known key shapes were removed, so a credential value quoted in a failure message, for example from a log line, was posted as it was. A value shorter than eight characters is left alone, so it does not cut up ordinary text. See [the security model](docs/concepts/security-model.md).
