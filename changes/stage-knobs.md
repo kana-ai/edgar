@@ -1,4 +1,4 @@
 ### Added
 
-- A run now keeps each stage's `timeout_minutes` from its first step, with its other stage settings, so changing the project file no longer moves a run in flight. A run started before this reads the timeout from the project file, as before.
+- A run now keeps each stage's `timeout_minutes` from its first step, with its other stage settings, and the default 240 minutes for a stage with no `[stages.<step>]` table, so changing the project file no longer moves a run in flight. A run started before this reads the timeout from the project file, as before.
 - `[workflows."card.to-pr"]` in `edgar.toml` or a project file sets how far a review round's change may grow before EDGAR asks a person: `review_growth_ratio` (default 1.5 times the first round's lines) and `review_extra_files` (default 2 files outside the plan). A project file's knob wins over `edgar.toml`'s, a run keeps its knobs from its first step, and an unknown or out-of-range knob stops the worker at start with `error_workflow_knob_invalid`. `edgar init` writes them commented out. See [configuration](docs/reference/configuration.md#workflowscardto-pr).

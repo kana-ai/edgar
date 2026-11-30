@@ -1247,7 +1247,8 @@ describe('who may push', () => {
       const input = state.stored.get(step.name);
       if (step.kind !== 'agent' || input === undefined) continue;
       const before = state.log.length;
-      expect(Object.keys(step.task(input))).toEqual(['prompt', 'agent']);
+      const keys = Object.keys(step.task(input));
+      expect(keys.filter((key) => key !== 'timeoutMinutes')).toEqual(['prompt', 'agent']);
       expect(state.log).toHaveLength(before);
     }
     expect(state.prompts.join('\n')).not.toContain('token');

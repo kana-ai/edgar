@@ -171,9 +171,11 @@ export const mergeWaitSeconds = 14 * 24 * 60 * 60;
 /** How long a run waits for its merged fix to run before the engine gives up; past the longest `wait_days` a project can name, so the deploy watch says it is overdue first. */
 export const deployWaitSeconds = 30 * 24 * 60 * 60;
 
+/** The minutes one turn of a stage may run when its project names none, as the configuration's default stage timeout. */
+const defaultTimeoutMinutes = 240;
+
 /**
- * Builds an agent step whose output is the model's last reply; a reply sent back to it gets its problems after the prompt, and the agent and timeout the project's `[stages]` name for it, as the run's first step kept them, run it in place of the step's own.
- * shortcut: a stage with no `[stages.<step>]` table when the run started keeps no timeout, so its sessions read the project file; keep the default too if a table added mid-run must not apply.
+ * Builds an agent step whose output is the model's last reply; a reply sent back to it gets its problems after the prompt, and the agent and timeout the project's `[stages]` name for it, as the run's first step kept them, run it in place of the step's own; a stage with no table when the run started keeps the default timeout, so a table added later does not move it.
  * @param name The step name.
  * @param stage The stage.
  * @param agent The agent.
@@ -203,12 +205,12 @@ export function agentStep<
     output: Reply,
     task: (value) => {
       const settings = value.project?.stages[name];
+      const kept = settings === undefined ? defaultTimeoutMinutes : settings.timeoutMinutes;
+      const timeoutMinutes = value.project === undefined ? undefined : kept;
       return {
         prompt: reasked(name, value.reask, prompt(value)),
         agent: settings?.agent ?? agent,
-        ...(settings?.timeoutMinutes === undefined
-          ? {}
-          : { timeoutMinutes: settings.timeoutMinutes }),
+        ...(timeoutMinutes === undefined ? {} : { timeoutMinutes }),
       };
     },
   });

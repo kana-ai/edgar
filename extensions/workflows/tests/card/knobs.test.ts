@@ -74,6 +74,11 @@ describe('knobProblems', () => {
     expect(found.map((entry) => entry.code)).toEqual(['error_workflow_knob_invalid']);
     expect(found[0]?.message).toContain(key);
   });
+
+  test('refuses an empty table of a workflow that takes no knobs', () => {
+    const found = knobProblems('edgar.toml', { 'card.revise': {} });
+    expect(found.map((entry) => entry.code)).toEqual(['error_workflow_knob_invalid']);
+  });
 });
 
 describe('knobsOf', () => {

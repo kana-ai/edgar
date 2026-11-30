@@ -212,6 +212,24 @@ describe('stage settings in a run', () => {
     expect(task.timeoutMinutes).toBe(30);
   });
 
+  test('a stage with no table when the run started keeps the default timeout, so a table added during the run does not move it', async () => {
+    const state = staged({});
+    state.effects.triage = [
+      (next) => {
+        next.project = {
+          ...next.project,
+          stages: { implement: { ...running, timeoutMinutes: 30 } },
+        };
+      },
+    ];
+    const workflow = flow(state);
+    await drive(workflow, state, team);
+    const implement = workflow.steps.find((step) => step.name === 'implement');
+    if (implement?.kind !== 'agent') throw new Error('no implement step');
+    const task = implement.task(implement.input.parse(state.stored.get('implement')));
+    expect(task.timeoutMinutes).toBe(240);
+  });
+
   test('a run kept before stage timeouts names none, so its session reads the project file', async () => {
     const state = staged({ implement: running });
     const workflow = flow(state);

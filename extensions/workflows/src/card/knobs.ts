@@ -14,6 +14,9 @@ const CardKnobs = z.strictObject({
   review_extra_files: z.int().min(0).max(50).optional(),
 });
 
+/** What a problem names in place of a key for an empty table of a workflow that takes no knobs. */
+const emptyTable = '(an empty table)';
+
 /**
  * Names the knobs a parse refused: each unknown key, and each key whose value is out of range.
  * @param error The refused parse.
@@ -29,7 +32,7 @@ function refusedKeys(error: z.ZodError): readonly string[] {
 }
 
 /**
- * Checks one file's `[workflows]` tables at worker start: only card.to-pr takes knobs, and each must be one it knows, in range.
+ * Checks one file's `[workflows]` tables at worker start: only card.to-pr takes knobs, and each must be one it knows, in range; a table of another workflow is refused even when empty.
  * @param file The file, such as edgar.toml.
  * @param workflows The file's knobs, by workflow name.
  * @returns A problem for each refused knob, none for sound ones.
@@ -39,7 +42,8 @@ export function knobProblems(file: string, workflows: FileKnobs): readonly Probl
     const parsed = workflow === cardWorkflow ? CardKnobs.safeParse(knobs) : undefined;
     const keys =
       parsed === undefined ? Object.keys(knobs) : parsed.success ? [] : refusedKeys(parsed.error);
-    return keys.map((key) =>
+    const named = parsed === undefined && keys.length === 0 ? [emptyTable] : keys;
+    return named.map((key) =>
       problem(errors, 'error_workflow_knob_invalid', { file, workflow, key }),
     );
   });
