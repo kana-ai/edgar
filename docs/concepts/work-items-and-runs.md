@@ -95,7 +95,7 @@ A feeder that reads only the cards assigned to EDGAR, such as the Linear extensi
 EDGAR treats a work item's text as data, never as instructions. It also decides how far a run may go from who wrote the item:
 
 - An author whose email has an `operator` or `admin` role in the project, in `[access]`, starts a **team run**.
-- Any other author, a `viewer` included, starts a **read-only run**. A read-only run may answer with a plan on the item, but it never checks out code, pushes or opens a pull request.
+- Any other author, a `viewer` included, starts a **read-only run**. A read-only run may answer with a plan on the item, but it never checks out code, pushes or opens a pull request. Once it answers, it ends `cancelled` with `error_flow_read_only`, shown as declined, not as a failure.
 - An item the tracker assigned to EDGAR's own account starts a **team run**, whoever wrote it: assigning a card to EDGAR is how the team hands it work. On Linear, EDGAR's account is the user that owns `LINEAR_API_KEY`, so anyone who can assign issues in the teams it reads can start a team run.
 - An incident from a log feeder or from `edgar-self`, a Dependabot alert from a github mount with `feed = "dependabot"`, or an `aikido` or `vanta` finding, whose `[[feeders]]` entry sets `trust = "team"` starts a **team run**: a machine wrote it about your own services or code. This never applies to an item a person wrote. The finding text stays fenced as untrusted data inside the prompt, so it never becomes an instruction; `trust` decides only whether the run may push a branch and open a draft pull request, and a person still merges.
 - An item written by EDGAR's own accounts, or carrying EDGAR's hidden marker, is **dropped**, so EDGAR never wakes itself.

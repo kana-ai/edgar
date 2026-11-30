@@ -1173,11 +1173,11 @@ describe('card status', () => {
 });
 
 describe('who may push', () => {
-  test("an outside author's run answers read-only after the plan and never reaches a push step", async () => {
+  test("an outside author's run answers read-only after the plan, then ends declined without a checkout", async () => {
     const state = world();
     const driven = await drive(flow(state), state, { ...team, trust: 'outside' });
-    expect(driven.reached.at(-1)).toBe('slot');
-    expect(driven.failure?.code).toBe('error_flow_read_only');
+    expect(driven.reached).not.toContain('slot');
+    expect([driven.failure, driven.cancelled?.code]).toEqual([undefined, 'error_flow_read_only']);
     expect(
       state.log.filter((entry) => entry.startsWith('forge:') || entry.startsWith('slot:')),
     ).toEqual([]);
