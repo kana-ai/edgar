@@ -21,7 +21,7 @@ export const commitId = z.string().regex(/^[0-9a-f]{40}$/);
 /** A check's verdict. */
 export const checkVerdict = z.enum(['passed', 'failed', 'pending', 'unavailable']);
 
-/** The card a feeder run carries, as the engine's poll builds it, with where and when it was seen, and what stays the same across its sightings, when it is a sighting.; `comments` are its newest comments, newest first, and `links` its attachment and linked-card links, each absent on a card with none and on a run stored before they existed. */
+/** The card a feeder run carries, as the engine's poll builds it, with where and when it was seen, and what stays the same across its sightings, when it is a sighting.; `comments` are its newest comments, newest first, `links` its attachment and linked-card links, and `findings` the stable keys of the findings a scanner card holds, each absent on a card with none and on a run stored before they existed. */
 const CardItem = z.strictObject({
   upstreamId,
   key: z.string().min(1).max(100).exactOptional(),
@@ -41,6 +41,7 @@ const CardItem = z.strictObject({
   fingerprint: z.string().min(1).max(200).exactOptional(),
   comments: z.array(z.string()).max(50).exactOptional(),
   links: z.array(z.string()).max(50).exactOptional(),
+  findings: z.array(z.string().max(500)).max(100).exactOptional(),
 });
 
 /** A run that is one part of a change across repositories: the run that planned the change, triage's reason, this repository's plan, and the repositories of the other parts. */
