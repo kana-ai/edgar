@@ -323,25 +323,29 @@ async function resumedSession(
   });
 }
 
+/** A session the step opens or reopens: its id, the opened runtime, whether it resumes, and its hard cap. */
+interface StartedSession {
+  readonly id: SessionId;
+  readonly opened: OpenedSession;
+  readonly resumed: boolean;
+  readonly cap: MicroUsd;
+}
+
 /**
  * Starts the step under the fence and opens its session row, or reopens the session a crash or a budget stop left, with the new cap.
  * @param open The transaction.
  * @param execution The execution.
  * @param row The step row.
- * @param session The session id, the opened runtime, whether it resumes, its hard cap, and the silent session it replaces, which is closed.
+ * @param session The session.
+ * @param replaces The silent session a new one replaces, which is closed.
  * @returns The step row, running at its current attempt, or the refusal that rolls back.
  */
 async function startSession(
   open: DatabaseTransaction,
   execution: Execution,
   row: StepRow,
-  session: {
-    readonly id: SessionId;
-    readonly opened: OpenedSession;
-    readonly resumed: boolean;
-    readonly cap: MicroUsd;
-    readonly replaces: SessionId | undefined;
-  },
+  session: StartedSession,
+  replaces: SessionId | undefined,
 ): Promise<Result<StepRow, Problem>> {
   const started = await commit(open, {
     ...commitBase(execution),
@@ -360,11 +364,32 @@ async function startSession(
     unlessCancelled: true,
   });
   if (!started.ok) return started;
-  if (session.replaces !== undefined)
+  await writeSession(open, execution, row, session, replaces);
+  const attempt = row.status === 'pending' ? row.attempt + 1 : row.attempt;
+  return ok({ ...row, status: 'running', attempt });
+}
+
+/**
+ * Writes the step's session row: closes the silent session a new one replaces, then raises a resumed session's cap or inserts the new session.
+ * @param open The transaction.
+ * @param execution The execution.
+ * @param row The step row.
+ * @param session The session.
+ * @param replaces The silent session a new one replaces.
+ * @returns Once written.
+ */
+async function writeSession(
+  open: DatabaseTransaction,
+  execution: Execution,
+  row: StepRow,
+  session: StartedSession,
+  replaces: SessionId | undefined,
+): Promise<void> {
+  if (replaces !== undefined)
     await open
       .updateTable('sessions')
       .set({ status: 'closed', outcome: 'cancelled', closed_at: sql<Date>`now()` })
-      .where('id', '=', session.replaces)
+      .where('id', '=', replaces)
       .execute();
   const opened = session.opened;
   await (session.resumed
@@ -386,8 +411,6 @@ async function startSession(
           cap_micro_usd: session.cap,
         })
         .execute());
-  const attempt = row.status === 'pending' ? row.attempt + 1 : row.attempt;
-  return ok({ ...row, status: 'running', attempt });
 }
 
 /**
@@ -661,15 +684,9 @@ async function runSession(
       ? err(leaseLost(fence))
       : failNow(execution, row, opened.error);
   await using handle = opened.value.handle;
-  const session = {
-    id,
-    opened: opened.value,
-    resumed: resumed !== undefined,
-    cap: remaining,
-    replaces: step.replaces,
-  };
+  const session = { id, opened: opened.value, resumed: resumed !== undefined, cap: remaining };
   const started = await transaction(database, (open) =>
-    startSession(open, execution, row, session),
+    startSession(open, execution, row, session, step.replaces),
   );
   if (!started.ok) return started;
   const target = {
