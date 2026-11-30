@@ -58,7 +58,7 @@ describe('deliverNotice', () => {
 
   test('gives up at once on an unreadable notice written before this worker started, since no newer release wrote it, and retries one written since', async () => {
     const broken = { kind: 'question', question: 'Which way?' };
-    const before = Bun.randomUUIDv7('hex', new Date(Date.now() - 60_000));
+    const before = Bun.randomUUIDv7('hex', new Date(performance.timeOrigin - 60_000));
     const since = Bun.randomUUIDv7('hex', new Date(Date.now() + 60_000));
     const old = await deliverNotice(
       database,
