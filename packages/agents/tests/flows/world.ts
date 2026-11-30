@@ -128,6 +128,7 @@ export interface World {
   readonly prompts: string[];
   parent: unknown;
   logTail: Result<string, ProviderError>;
+  rerun: Result<void, ProviderError>;
   readonly threads: ThreadReply[];
   readonly replied: Map<string, ThreadReply>;
   limits: RunLimits;
@@ -243,6 +244,7 @@ export function world(): World {
     prompts: [],
     parent: undefined,
     logTail: ok('error: unused variable x'),
+    rerun: ok(undefined),
     threads: [],
     replied: new Map(),
     limits: {
@@ -324,7 +326,10 @@ function forge(state: World): Forge {
     },
     checks: async (_repository, sha) =>
       logged(state, `forge:checks:${sha === base ? 'base' : 'head'}`, nextChecks(state)),
-    rerun: async (_repository, check) => logged(state, `forge:rerun:${check}`, undefined),
+    rerun: async (_repository, check) => {
+      state.log.push(`forge:rerun:${check}`);
+      return state.rerun;
+    },
     log: async (_repository, check) => {
       state.log.push(`forge:log:${check}`);
       return state.logTail;
