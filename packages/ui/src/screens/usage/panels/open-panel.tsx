@@ -10,8 +10,8 @@ export type OpenPanelProps = {
   /** An Admin gets the run limit choices. */
   canManage: boolean;
   onPanel: (panel: UsagePanel | undefined) => void;
-  onStopRun: (ticket: string) => void;
-  onAddToRun: (ticket: string) => void;
+  onStopRun?: ((ticket: string) => void) | undefined;
+  onAddToRun?: ((ticket: string) => void) | undefined;
 };
 
 /** The side panel the page has open: the held runs, a run at its limit, or one day. */

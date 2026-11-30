@@ -67,8 +67,8 @@ const meta = {
     onSetup: fn<UsageScreenProps['onSetup']>(),
     onOpenRun: fn<UsageScreenProps['onOpenRun']>(),
     onRunsPage: fn<UsageScreenProps['onRunsPage']>(),
-    onStopRun: fn<UsageScreenProps['onStopRun']>(),
-    onAddToRun: fn<UsageScreenProps['onAddToRun']>(),
+    onStopRun: fn<(ticket: string) => void>(),
+    onAddToRun: fn<(ticket: string) => void>(),
     onRaiseLimit: fn<UsageScreenProps['onRaiseLimit']>(),
   },
 } satisfies Meta<typeof Stateful>;

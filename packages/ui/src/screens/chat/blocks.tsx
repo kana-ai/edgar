@@ -18,10 +18,10 @@ import type { Block, StateTone } from './types';
 /** What a block can do; the screen hands these down from its actions. */
 export type BlockActions = {
   readonly canAct: boolean;
-  readonly onRetry: () => void;
+  readonly onRetry?: (() => void) | undefined;
   readonly onCopy: (code: string) => void;
-  readonly onAnswer: (id: string) => void;
-  readonly onDecideOutside: (decision: 'in' | 'out') => void;
+  readonly onAnswer?: ((id: string) => void) | undefined;
+  readonly onDecideOutside?: ((decision: 'in' | 'out') => void) | undefined;
 };
 
 const STATE_LOOK = {
@@ -88,7 +88,7 @@ export const BlockView = ({
               <b className="font-medium text-ink">{block.lead}</b> {block.text}
             </span>
           </p>
-          {block.retry === true ? (
+          {block.retry === true && actions.onRetry !== undefined ? (
             <div>
               <Button startIcon={<Icon icon={RefreshIcon} size={14} />} onClick={actions.onRetry}>
                 Retry

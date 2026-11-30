@@ -7,7 +7,7 @@ import { StateLine, useSaveKeys } from '#ui/screens/config-edit/index';
 import { Crumb, HREF, PageHeader, ScreenFrame, type ScreenNav } from '#ui/screens/frame/index';
 import type { ConfirmationOutcome } from '#ui/surfaces/index';
 import { RetireDialog } from './retire-dialog';
-import type { Access, AgentPage, InstructionsEdit } from './types';
+import type { Access, AgentPage, InstructionsActions, InstructionsEdit } from './types';
 
 export type AgentScreenProps = {
   nav: ScreenNav;
@@ -17,30 +17,37 @@ export type AgentScreenProps = {
   agent: AgentPage;
   /** Instructions open in the editor; standing agents only. */
   edit?: InstructionsEdit | undefined;
-  onEdit: () => void;
-  onDraftChange: (text: string) => void;
-  onCancelEdit: () => void;
-  onSaveEdit: () => void;
-  onKeep: () => void;
+  /** Edits the instructions; without it there is no Edit instructions and no editor. */
+  instructions?: InstructionsActions | undefined;
+  /** Keeps a temporary agent; without it there is no Keep as standing agent. */
+  onKeep?: (() => void) | undefined;
   onRetire: (id: string) => ConfirmationOutcome | Promise<ConfirmationOutcome>;
   /** The retire dialog already open. */
   initialRetireOpen?: boolean | undefined;
   onMore: () => void;
   onOpenRuns: () => void;
   onOpenIntegrations: () => void;
-  onRetryRuns: () => void;
+  /** Retries a failing agent's runs; without it there is no retry button. */
+  onRetryRuns?: (() => void) | undefined;
 };
 
 /** One agent: what it is told, what it can use, how its recent work went; Admins edit it here. */
 export const AgentScreen = (props: AgentScreenProps) => {
-  const { agent, edit } = props;
+  const { agent, edit, instructions } = props;
   const [retireOpen, setRetireOpen] = useState(props.initialRetireOpen === true);
-  const editing = edit !== undefined && agent.kind === 'standing' ? { agent, edit } : undefined;
+  const editing =
+    edit !== undefined && instructions !== undefined && agent.kind === 'standing'
+      ? { agent, edit, on: instructions }
+      : undefined;
   useSaveKeys({
     enabled: editing !== undefined && editing.edit.state !== 'saving',
     save: 'Enter',
-    onSave: props.onSaveEdit,
-    onCancel: props.onCancelEdit,
+    onSave: () => {
+      editing?.on.onSaveEdit();
+    },
+    onCancel: () => {
+      editing?.on.onCancelEdit();
+    },
   });
   return (
     <ScreenFrame
@@ -58,6 +65,7 @@ export const AgentScreen = (props: AgentScreenProps) => {
         end={
           <AgentActions
             {...props}
+            edit={editing?.edit}
             openRetire={() => {
               setRetireOpen(true);
             }}
@@ -93,7 +101,7 @@ export const AgentScreen = (props: AgentScreenProps) => {
         <InstructionsEditor
           agent={editing.agent}
           edit={editing.edit}
-          onDraftChange={props.onDraftChange}
+          onDraftChange={editing.on.onDraftChange}
         />
       )}
       {agent.kind === 'temporary' ? (

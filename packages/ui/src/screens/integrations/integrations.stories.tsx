@@ -84,7 +84,7 @@ const meta = {
       linkTo('Screens/Integrations', 'A feeder and its triage')();
     }),
     onAction: fn<IntegrationsScreenProps['onAction']>(),
-    onFeeder: fn<IntegrationsScreenProps['onFeeder']>(),
+    onFeeder: fn<(id: string, on: boolean) => void>(),
     onCheckAll: fn<IntegrationsScreenProps['onCheckAll']>(),
     onAdd: fn<IntegrationsScreenProps['onAdd']>(),
     onCancelAdd: fn<IntegrationsScreenProps['onCancelAdd']>(),
