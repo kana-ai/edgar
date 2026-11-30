@@ -21,7 +21,8 @@ export type AgentRow = {
   readonly runsThisWeek: number;
   /** "93%", or "—" before any run finished. */
   readonly success: string;
-  readonly costCents: number;
+  /** Left out for a person who may not see costs. */
+  readonly costCents?: number | undefined;
   readonly lastRun: string;
 };
 
@@ -62,7 +63,8 @@ export type Round = {
   /** The page of the round's run; with it the ticket is a link. */
   readonly href?: string | undefined;
   readonly title: string;
-  readonly costCents: number;
+  /** Left out for a person who may not see costs. */
+  readonly costCents?: number | undefined;
   /** A round still working shows its cost so far. */
   readonly approximate?: boolean | undefined;
   readonly detail: string;

@@ -7,7 +7,7 @@ describe('threadOf', () => {
   test('shows a new person the first visit: an empty workspace thread with questions to start', () => {
     expect(threadOf(undefined, now, zone)).toEqual({
       kind: 'workspace',
-      spend: 'This thread **$0.00**',
+      spend: undefined,
       messages: [],
       examples: [
         'What is running right now?',
@@ -15,6 +15,24 @@ describe('threadOf', () => {
         'What did runs cost this week?',
       ],
     });
+  });
+
+  test('shows no cost and no thread spend when edgard sent none, as to a person who is no Admin', () => {
+    const page = {
+      threadId: thread().threadId,
+      run: null,
+      messages: [message({ costCents: null })],
+      nextCursor: null,
+    };
+    const shown = threadOf(page, now, zone);
+    expect(
+      shown.kind === 'workspace'
+        ? [
+            shown.spend,
+            shown.messages.flatMap((entry) => (entry.kind === 'agent' ? [entry.meta] : [])),
+          ]
+        : shown.kind,
+    ).toEqual([undefined, ['']]);
   });
 
   test("shows each question as the person's message, then Edgar's answer with how long it worked, each tool call, what it read and its cost", () => {
@@ -26,7 +44,7 @@ describe('threadOf', () => {
     };
     expect(threadOf(page, now, zone)).toEqual({
       kind: 'workspace',
-      spend: 'This thread **$0.12**',
+      spend: 'This thread, est. **$0.12**',
       examples: [
         'What is running right now?',
         'Why did the last failed run fail?',
@@ -39,7 +57,7 @@ describe('threadOf', () => {
           kind: 'agent',
           id: `${message().messageId}:answer`,
           name: 'Edgar',
-          meta: '$0.12',
+          meta: 'Est. $0.12',
           blocks: [
             {
               kind: 'tool',
@@ -106,7 +124,7 @@ describe('threadOf', () => {
       [
         ['', 'working', []],
         [
-          '$2.5K',
+          'Est. $2.5K',
           undefined,
           [
             { kind: 'text', text: 'Maybe.' },
@@ -114,12 +132,12 @@ describe('threadOf', () => {
           ],
         ],
         [
-          '$0.12',
+          'Est. $0.12',
           undefined,
           [{ kind: 'state', tone: 'failed', lead: 'No answer.', text: 'The model refused.' }],
         ],
         [
-          '$0.12',
+          'Est. $0.12',
           undefined,
           [
             {

@@ -493,6 +493,19 @@ describe('filters', () => {
   });
 });
 
+describe('costs hidden from a person who is no Admin', () => {
+  test('a run row, Home row and history show no cost when edgard sent none', () => {
+    const hidden = listItem({ costCents: null, budgetCents: null });
+    const history = historyOf('OCT-12', [hidden], now, zone);
+    expect([
+      rowOf(hidden, now, zone).costCents,
+      listItemOf(hidden, now, zone).end,
+      history.title,
+      history.runs.map((run) => run.costCents),
+    ]).toEqual([undefined, '12 min', '1 run', [undefined]]);
+  });
+});
+
 describe('historyOf', () => {
   test('chains every run of a ticket with its cost; a working run is approximate', () => {
     const history = historyOf(

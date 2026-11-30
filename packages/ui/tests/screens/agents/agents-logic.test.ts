@@ -4,11 +4,18 @@ import { AGENTS, AGENTS_RETIRED } from '#ui/screens/fixtures/agents';
 
 describe('agentsSummary', () => {
   test('counts every live agent and the spend of the last 7 days', () => {
-    expect(agentsSummary(AGENTS.agents)).toBe('6 agents · $412.80 in the last 7 days');
+    expect(agentsSummary(AGENTS.agents)).toBe('6 agents · $412.80 estimated in the last 7 days');
   });
 
   test('a retired agent leaves the count but keeps its spend', () => {
-    expect(agentsSummary(AGENTS_RETIRED.agents)).toBe('5 agents · $412.80 in the last 7 days');
+    expect(agentsSummary(AGENTS_RETIRED.agents)).toBe(
+      '5 agents · $412.80 estimated in the last 7 days',
+    );
+  });
+
+  test('counts the agents only, with no spend, for a person who may not see costs', () => {
+    const hidden = AGENTS.agents.map((agent) => ({ ...agent, costCents: undefined }));
+    expect(agentsSummary(hidden)).toBe('6 agents');
   });
 
   test('one agent is singular', () => {

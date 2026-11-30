@@ -14,6 +14,7 @@ export default function Loading() {
       notes={{}}
       address={{ tab: 'all', ticket: '', ...firstPage }}
       waitingCount={0}
+      costs={false}
     />
   );
 }

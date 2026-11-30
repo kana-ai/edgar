@@ -21,7 +21,7 @@ export type HomeLoad = {
   readonly home: Remote<HomeData, 'unavailable'>;
   readonly mine: HomeData | undefined;
   readonly mineCount: number | undefined;
-  readonly spend: { readonly today: string };
+  readonly spend: { readonly today: string } | undefined;
   readonly project: string | undefined;
   readonly projects: readonly string[];
   readonly selected: Selected | undefined;
@@ -111,12 +111,24 @@ function countOf(groups: HomeGroups): number | undefined {
 }
 
 /**
+ * Says what Finished today ends with: today's estimated spend, that it did not load, or nothing for a person who may not see costs.
+ * @param hidden Whether the person may not see costs.
+ * @param cents Today's spend, or undefined when it did not load.
+ * @returns The words.
+ */
+function spentOf(hidden: boolean, cents: number | undefined): string {
+  if (hidden) return '';
+  return cents === undefined ? 'Spend didn’t load' : `Est. ${formatCents(cents)} spent today`;
+}
+
+/**
  * Reads Home: the first page of each open group, everyone's and the person's, in the project shown, today's spend, the projects the menu offers, and the selected run.
- * Today's spend is the project's when one is shown, counted in the display zone; the person's own runs show none, since spend is not recorded per person. edgar.toml sets no money limit, so none is shown.
+ * Today's estimated spend is the project's when one is shown, counted in the display zone; the person's own runs show none, since spend is not recorded per person. edgar.toml sets no money limit, so none is shown. Only an Admin may read spend, so no one else is shown any and Usage is not asked.
  * @param client The client for this request.
  * @param address The project shown and the run selected, from the address.
  * @param now The moment the page is drawn.
  * @param zone The zone clocks are shown in.
+ * @param costs Whether the person may see costs.
  * @returns What Home shows.
  */
 export async function loadHome(
@@ -124,18 +136,19 @@ export async function loadHome(
   address: HomeAddress,
   now: Date,
   zone: string,
+  costs: boolean,
 ): Promise<HomeLoad> {
   const today = dayOf(now, zone);
   const { project, run: selected } = address;
   const [everyone, own, usage, panel] = await Promise.all([
     groupsOf(client, undefined, project, midnightOf(now, zone)),
     groupsOf(client, 'me', project, midnightOf(now, zone)),
-    client.call('usage', { from: today, to: today, project, zone, by: 'day' }),
+    costs ? client.call('usage', { from: today, to: today, project, zone, by: 'day' }) : undefined,
     selected === undefined ? undefined : selectedOf(client, selected, now, zone),
   ]);
   const seen = everyone.ok ? everyone.value.waiting.projects : [];
-  const cents = usage.ok ? usage.value.totalCents : undefined;
-  const spent = cents === undefined ? 'Spend didn’t load' : `${formatCents(cents)} spent today`;
+  const cents = usage?.ok === true ? usage.value.totalCents : undefined;
+  const spent = spentOf(usage === undefined, cents);
   const home = remoteOf(
     everyone.ok ? { ok: true, value: homeOf(everyone.value, spent, { now, zone }) } : everyone,
   );
@@ -143,7 +156,8 @@ export async function loadHome(
     home,
     mine: own.ok ? homeOf(own.value, '', { now, zone }) : undefined,
     mineCount: own.ok ? countOf(own.value) : undefined,
-    spend: { today: cents === undefined ? '—' : formatCents(cents) },
+    spend:
+      usage === undefined ? undefined : { today: cents === undefined ? '—' : formatCents(cents) },
     project,
     projects: project === undefined || seen.includes(project) ? seen : [project, ...seen],
     selected: panel,

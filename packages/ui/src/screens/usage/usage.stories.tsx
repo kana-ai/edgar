@@ -104,6 +104,11 @@ const scrollersAbove = (element: HTMLElement): number => {
 export const Light: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
+    await expect(
+      canvas.getByText(
+        'Costs are estimates at API list prices. Runs on a Claude or ChatGPT subscription are not billed per token.',
+      ),
+    ).toBeVisible();
     await expect(canvas.getByRole('meter', { name: /Today/ })).toBeVisible();
     await expect(canvas.getByText('27% · $3.25 of it estimated')).toBeVisible();
     await expect(canvas.getByText('62% · on pace for $2,051 by Nov 30')).toBeVisible();

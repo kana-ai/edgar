@@ -160,15 +160,11 @@ export const routes = {
   usage: {
     method: 'GET',
     path: '/v1/usage',
-    role: 'viewer',
+    role: 'admin',
     input: UsageQuery,
     output: Usage,
     refusals: readRefusals,
-    mcp: {
-      name: 'usage_get',
-      description:
-        'Read spend and tokens for a window of calendar days in a time zone, for one project or all, grouped by day, project, agent, runtime, run, step or model.',
-    },
+    mcp: false,
     cli: { command: ['usage'] },
   },
   releases: {

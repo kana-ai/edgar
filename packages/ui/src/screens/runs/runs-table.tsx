@@ -53,7 +53,21 @@ const META = 'text-meta text-muted';
 /** How much room the table has: every column, Started by left out, or a phone's title, status and cost. */
 export type Fit = 'wide' | 'narrow' | 'phone';
 
-const phoneColumns: readonly Column<RunRow>[] = [
+/** The estimated cost at API list prices, shown only to a person who may see costs. */
+const costColumns = (costs: boolean, width: string): readonly Column<RunRow>[] =>
+  costs
+    ? [
+        {
+          id: 'cost',
+          header: <span className="whitespace-nowrap">Est. cost</span>,
+          width,
+          align: 'end',
+          cell: (r) => (r.costCents === undefined ? DASH : formatCents(r.costCents)),
+        },
+      ]
+    : [];
+
+const phoneColumns = (costs: boolean): readonly Column<RunRow>[] => [
   { id: 'title', header: 'Title', primary: true, cell: (r) => r.title },
   {
     id: 'status',
@@ -61,16 +75,10 @@ const phoneColumns: readonly Column<RunRow>[] = [
     width: '112px',
     cell: (r) => <StatusChip size="sm" state={r.status.state} label={r.status.label} />,
   },
-  {
-    id: 'cost',
-    header: 'Cost',
-    width: '64px',
-    align: 'end',
-    cell: (r) => (r.costCents === undefined ? DASH : formatCents(r.costCents)),
-  },
+  ...costColumns(costs, '64px'),
 ];
 
-const columns = (narrow: boolean): readonly Column<RunRow>[] => [
+const columns = (narrow: boolean, costs: boolean): readonly Column<RunRow>[] => [
   {
     id: 'started',
     header: 'Started',
@@ -127,13 +135,7 @@ const columns = (narrow: boolean): readonly Column<RunRow>[] => [
     align: 'end',
     cell: (r) => (r.tookSeconds === undefined ? DASH : formatDuration(r.tookSeconds)),
   },
-  {
-    id: 'cost',
-    header: 'Cost',
-    width: '76px',
-    align: 'end',
-    cell: (r) => (r.costCents === undefined ? DASH : formatCents(r.costCents)),
-  },
+  ...costColumns(costs, '76px'),
 ];
 
 /** Whether a run has anything to show under its row: its ticket's link, its owner or its pull request. */
@@ -198,6 +200,8 @@ export type RunsTableProps = {
   rows: readonly RunRow[];
   /** Started by gives way in a narrow window; a phone keeps the title, status and cost. */
   fit: Fit;
+  /** Whether the Est. cost column shows: only to a person who may see costs. */
+  costs: boolean;
   onOpen: (id: string) => void;
   page: RunsPage;
   onPageChange: (page: number) => void;
@@ -212,6 +216,7 @@ export type RunsTableProps = {
 export const RunsTable = ({
   rows,
   fit,
+  costs,
   onOpen,
   page,
   onPageChange,
@@ -237,7 +242,9 @@ export const RunsTable = ({
       <div className="min-h-0 flex-1 overflow-y-auto px-2">
         <Table
           label="Runs"
-          columns={fit === 'phone' ? phoneColumns : [...columns(fit === 'narrow'), footer]}
+          columns={
+            fit === 'phone' ? phoneColumns(costs) : [...columns(fit === 'narrow', costs), footer]
+          }
           rows={rows}
           rowKey={(r) => r.id}
           onSelect={onOpen}

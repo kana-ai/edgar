@@ -17,7 +17,8 @@ export type RunSummary = {
   readonly status: { readonly state: ShownState; readonly label: string; readonly stage: string };
   readonly startedBy: string;
   readonly started: string;
-  readonly cost: string;
+  /** The estimated cost; left out for a person who may not see costs. */
+  readonly cost?: string | undefined;
   readonly stages: StageProgress;
   readonly happened: readonly Happened[];
   readonly decided?: { readonly question: string; readonly answer: string } | undefined;
@@ -51,7 +52,7 @@ const Details = ({ summary }: { summary: RunSummary }) => (
         },
         { label: 'Started by', value: summary.startedBy },
         { label: 'Started', value: summary.started },
-        { label: 'Cost', value: summary.cost },
+        ...(summary.cost === undefined ? [] : [{ label: 'Est. cost', value: summary.cost }]),
       ]}
     />
     <StageList progress={summary.stages} />

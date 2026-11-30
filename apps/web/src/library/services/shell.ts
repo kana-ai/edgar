@@ -13,6 +13,8 @@ export type Shell = {
   readonly email: string;
   readonly role: Role;
   readonly viewer: boolean;
+  /** Whether the person is a workspace Admin, the only role that sees costs. */
+  readonly admin: boolean;
 };
 
 /** Who the sidebar's account button and menu name: the account, its workspace role when edgard read it, where Sign out goes when IAP signed the person in, and the running counts of Runs and each project. */
@@ -56,6 +58,7 @@ export async function shellOf(client: Client): Promise<Outcome<Shell>> {
       email,
       role,
       viewer: role === 'viewer',
+      admin: role === 'admin',
     },
   };
 }

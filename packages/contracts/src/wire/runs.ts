@@ -28,7 +28,7 @@ export const RunOutcome = z.enum(['review', 'merged', 'closed', 'declined', 'rep
 /** A parsed run outcome. */
 export type RunOutcome = z.output<typeof RunOutcome>;
 
-/** One row of a run list; `ticket` is the tracker's id that filters and the ticket's other runs go by, `ticketKey` the short name people know the card by, such as ENG-412, when the run or another run of its ticket kept one, `ticketUrl` the ticket's page in its tracker, when one of them stored it, `source` what started the run, the first word of its trigger key (`linear`, `revise`, `retry`), `origin` for a retry the source of its ticket's first run, such as `google-cloud-logging`, `revision` which revision of its ticket the run is, from 1, `outcome` what the run came to, when that says more than its state, `stoppedAt` the step a failed run stopped at, `waitingSince` when a wait on a person began, `onBehalf` the person whose request the card is, `ticketOwner` the person the card belongs to in its tracker, its assignee or else its creator, and `pullUrl` the pull request the run opened, once it opened one. */
+/** One row of a run list; `ticket` is the tracker's id that filters and the ticket's other runs go by, `ticketKey` the short name people know the card by, such as ENG-412, when the run or another run of its ticket kept one, `ticketUrl` the ticket's page in its tracker, when one of them stored it, `source` what started the run, the first word of its trigger key (`linear`, `revise`, `retry`), `origin` for a retry the source of its ticket's first run, such as `google-cloud-logging`, `revision` which revision of its ticket the run is, from 1, `outcome` what the run came to, when that says more than its state, `stoppedAt` the step a failed run stopped at, `waitingSince` when a wait on a person began, `onBehalf` the person whose request the card is, `ticketOwner` the person the card belongs to in its tracker, its assignee or else its creator, `pullUrl` the pull request the run opened, once it opened one, and `costCents` and `budgetCents` what the run spent and its cap, estimated at API list prices; both are null unless the reader is an Admin, and the cap is also null when the run has none. */
 export const RunListItem = z.strictObject({
   runId: Identifier,
   version: Version,
@@ -45,7 +45,7 @@ export const RunListItem = z.strictObject({
   who: z.string().max(120),
   project: ProjectSlug,
   stage: z.strictObject({ current: z.number().int().min(0), total: z.number().int().min(0) }),
-  costCents: z.number().int().min(0),
+  costCents: z.number().int().min(0).nullable(),
   budgetCents: z.number().int().min(0).nullable(),
   elapsedSeconds: z.number().min(0),
   createdAt: Instant,

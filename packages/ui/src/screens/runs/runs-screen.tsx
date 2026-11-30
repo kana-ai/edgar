@@ -30,6 +30,8 @@ export type RunsScreenProps = {
   /** The signed-in person at the foot of the sidebar. */
   accountName: string;
   runs: Remote<RunsData, 'unavailable'>;
+  /** Whether the table shows each run's estimated cost: only to an Admin. */
+  costs: boolean;
   tab: RunsTab;
   onTabChange: (tab: RunsTab) => void;
   query: string;
@@ -188,6 +190,7 @@ const RunsBody = (props: RunsScreenProps & { fit: Fit }) => {
         <RunsTable
           rows={data.rows}
           fit={props.fit}
+          costs={props.costs}
           onOpen={props.onOpenRun}
           page={data.page}
           onPageChange={props.onPageChange}

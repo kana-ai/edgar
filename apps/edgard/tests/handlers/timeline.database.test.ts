@@ -195,6 +195,7 @@ const viewer = await contextOf('viewer@example.com', {
   default_role: 'none',
   grants: [{ email: 'viewer@example.com', role: 'viewer', project: 'alpha' }],
 });
+const admin = await contextOf('admin@example.com', { default_role: 'admin' });
 const timeline = createRunsTimeline({ database });
 const step = createRunsStep({ database });
 
@@ -273,7 +274,7 @@ describe('runsTimeline', () => {
 
 describe('runsStep', () => {
   test('answers where a step ran, its tokens and its cost', async () => {
-    const answer = await step({ runId: run, stepId: plan }, viewer);
+    const answer = await step({ runId: run, stepId: plan }, admin);
     if (!answer.ok) throw new Error(`the step failed: ${answer.error.code}`);
     expect(routes.runsStep.output.parse(answer.value)).toMatchObject({
       stepId: plan,
@@ -285,7 +286,7 @@ describe('runsStep', () => {
   });
 
   test("lists the step's requests newest last, with who paid and never a row of another run", async () => {
-    const answer = await step({ runId: run, stepId: review }, viewer);
+    const answer = await step({ runId: run, stepId: review }, admin);
     if (!answer.ok) throw new Error(`the step failed: ${answer.error.code}`);
     const parsed = routes.runsStep.output.parse(answer.value);
     expect(parsed.tokens).toEqual({ input: 600, output: 30 });
@@ -314,6 +315,16 @@ describe('runsStep', () => {
         complete: false,
         paidBy: { kind: 'lent', owner: 'grace@example.com' },
       },
+    ]);
+  });
+
+  test('shows a viewer no step cost and no request cost', async () => {
+    const answer = await step({ runId: run, stepId: review }, viewer);
+    if (!answer.ok) throw new Error(`the step failed: ${answer.error.code}`);
+    const parsed = routes.runsStep.output.parse(answer.value);
+    expect([parsed.costCents, parsed.requests?.map((request) => request.costMicroUsd)]).toEqual([
+      null,
+      [null, null, null],
     ]);
   });
 

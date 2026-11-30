@@ -8,7 +8,7 @@ import { loadUsage } from '#web/library/services/usage';
 import { shellOf } from '#web/library/services/shell';
 
 /**
- * Usage: this month's spend by run, step, model and day, with today and the month beside the per-run limit.
+ * Usage: this month's estimated spend by run, step, model and day, with today and the month beside the per-run limit; only an Admin may read it, so anyone else sees the closed door.
  * @param props The address's query, which holds the page of runs.
  * @returns The Usage page.
  */
@@ -24,6 +24,16 @@ export default async function Page(props: {
         title="Usage"
         state={refusalStateOf(shell.error)}
         sentence={sentenceOf(shell.error)}
+      />
+    );
+  }
+  if (!shell.value.admin) {
+    return (
+      <Refused
+        current="usage"
+        title="Usage"
+        state="denied"
+        sentence="Only an Admin sees what runs cost."
       />
     );
   }

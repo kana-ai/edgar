@@ -106,7 +106,7 @@ await seedRun(database, hidden, {
  * @returns The facts.
  */
 async function factsOf(projects: ReadonlyMap<string, string> = visible): Promise<string> {
-  const facts = await workspaceFacts(database, projects, now);
+  const facts = await workspaceFacts(database, projects, now, true);
   if (!facts.ok) throw new Error(facts.error.code);
   return facts.value;
 }
@@ -116,6 +116,13 @@ describe('workspaceFacts', () => {
     const facts = await factsOf();
     expect(facts).toContain('- web: today $1.00, this week $3.00, last 7 days $7.00');
     expect(facts).toContain('- api: today $0.00, this week $0.25, last 7 days $0.25');
+  });
+
+  test('shows no spend to an asker who may not see costs', async () => {
+    const facts = await workspaceFacts(database, visible, now, false);
+    if (!facts.ok) throw new Error(facts.error.code);
+    expect(facts.value).not.toContain('$');
+    expect(facts.value).toContain('Spend is shown only to Admins.');
   });
 
   test('lists the runs running or waiting now, without chat runs', async () => {
@@ -175,7 +182,7 @@ describe('runFacts', () => {
       status: 'succeeded',
     });
     await seedStep(database, run, { ...ended, name: 'verify', seq: 2, stage: 1, status: 'failed' });
-    const facts = await runFacts(database, run);
+    const facts = await runFacts(database, run, true);
     if (!facts.ok) throw new Error(facts.error.code);
     expect(facts.value.split('\n')).toEqual([
       `Run ${run} in web: WEB-9 "Fix the cache", failed.`,

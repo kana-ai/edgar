@@ -19,6 +19,8 @@ import { useShell } from '#web/components/shell/provider';
 export type RunsViewProps = RunsLoad & {
   readonly address: RunsAddress;
   readonly waitingCount: number;
+  /** Whether the table shows each run's estimated cost: only to an Admin. */
+  readonly costs: boolean;
 };
 
 /**
@@ -70,6 +72,7 @@ export function RunsView(props: RunsViewProps) {
       accountName={accountName}
       waitingCount={props.waitingCount}
       runs={props.runs}
+      costs={props.costs}
       tab={address.tab}
       query={query}
       onQueryChange={(next) => {

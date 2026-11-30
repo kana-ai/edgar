@@ -66,6 +66,7 @@ const meta = {
     waitingCount: 4,
     accountName: 'Ada Park',
     runs: loaded(RUNS),
+    costs: true,
     tab: 'all',
     onTabChange: fn<RunsScreenProps['onTabChange']>(),
     query: '',
@@ -104,6 +105,7 @@ export const Light: Story = {
       'page',
     );
     await expect(canvas.queryByRole('columnheader', { name: 'Run' })).toBeNull();
+    await expect(canvas.getByRole('columnheader', { name: 'Est. cost' })).toBeVisible();
     const ticket = canvas.getByRole('link', { name: 'web#212' });
     await expect(ticket).toHaveAttribute('href', 'https://github.com/acme/web/issues/212');
     await expect(ticket).toHaveAttribute('target', '_blank');
@@ -117,6 +119,17 @@ export const Light: Story = {
 
 export const Dark: Story = {
   globals: { colorScheme: 'dark' },
+};
+
+export const WithoutCosts: Story = {
+  name: 'Without costs, as a person who is no Admin sees it',
+  args: { costs: false },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getAllByRole('row')).toHaveLength(11);
+    await expect(canvas.queryByRole('columnheader', { name: /cost/i })).toBeNull();
+    await expect(canvas.getByRole('table', { name: 'Runs' })).not.toHaveTextContent('$');
+  },
 };
 
 export const TicketOwner: Story = {

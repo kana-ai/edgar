@@ -116,7 +116,10 @@ function workedOf(messageId: string, answer: Answer): readonly Block[] {
  */
 function replyOf(message: Message): ChatMessage {
   const base = { kind: 'agent', id: `${message.messageId}:answer`, name: 'Edgar' } as const;
-  const meta = message.costCents > 0 ? formatCents(message.costCents) : '';
+  const meta =
+    message.costCents !== null && message.costCents > 0
+      ? `Est. ${formatCents(message.costCents)}`
+      : '';
   if (message.state === null)
     return { ...base, meta, blocks: [{ kind: 'note', text: 'This answer is past retention.' }] };
   const { answer } = message;
@@ -134,7 +137,7 @@ function replyOf(message: Message): ChatMessage {
 }
 
 /**
- * Maps one thread page onto the kit's thread: each day's messages under that day, and each question as the person's message followed by Edgar's reply; no page is the empty workspace thread a new person sees.
+ * Maps one thread page onto the kit's thread: each day's messages under that day, and each question as the person's message followed by Edgar's reply; no page is the empty workspace thread a new person sees. The workspace thread shows its estimated spend only when it has messages and every one carries a cost, which edgard sends only to an Admin.
  * @param page The messages edgard sent, oldest first, or undefined when the person has no workspace thread yet.
  * @param now The moment the page is drawn.
  * @param zone The zone times are shown in.
@@ -158,8 +161,11 @@ export function threadOf(page: Messages | undefined, now: Date, zone: string): C
   );
   const run = page?.run ?? null;
   if (run !== null) return { kind: 'run', line: `in **${run.project}**`, messages };
-  const spent = items.reduce((sum, message) => sum + message.costCents, 0);
-  return { kind: 'workspace', spend: `This thread **${formatCents(spent)}**`, messages, examples };
+  const costs = items.flatMap((message) => (message.costCents === null ? [] : [message.costCents]));
+  const spent = costs.reduce((sum, cost) => sum + cost, 0);
+  const shown = items.length > 0 && costs.length === items.length;
+  const spend = shown ? `This thread, est. **${formatCents(spent)}**` : undefined;
+  return { kind: 'workspace', spend, messages, examples };
 }
 /**
  * Lists the runs of a thread page still answering, which the page waits on.

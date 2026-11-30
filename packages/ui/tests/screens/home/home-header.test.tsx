@@ -17,7 +17,7 @@ describe('HomeHeader', () => {
         }}
       />,
     );
-    expect(screen.getByText(/^Today/).textContent).toBe('Today $4.10');
+    expect(screen.getByText(/^Today/).textContent).toBe('Today, est. $4.10');
     fireEvent.click(screen.getByRole('button', { name: 'payments' }));
     await act(async () => undefined);
     const choices = screen.getAllByRole('menuitemradio');
@@ -42,6 +42,18 @@ describe('HomeHeader', () => {
         onProjectChange={() => undefined}
       />,
     );
-    expect(screen.getByText(/^Today/).textContent).toBe('Today $4.10 of $150');
+    expect(screen.getByText(/^Today/).textContent).toBe('Today, est. $4.10 of $150');
+  });
+
+  test('shows no spend to a person who may not see costs', () => {
+    render(
+      <HomeHeader
+        filter="everyone"
+        onFilterChange={() => undefined}
+        projects={[]}
+        onProjectChange={() => undefined}
+      />,
+    );
+    expect(screen.queryByText(/Today/)).toBeNull();
   });
 });

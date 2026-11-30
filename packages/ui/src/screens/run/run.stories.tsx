@@ -6,6 +6,7 @@ import {
   BILLING_EXPORTS_QUEUED,
   BILLING_RUN,
   DATEPICKER_RUN,
+  ROUND_1,
   SCROLL_RUN,
   STEP_REQUESTS,
   storyNav,
@@ -112,6 +113,40 @@ export const Requests: Story = {
     await expect(within(table).getAllByRole('row')).toHaveLength(5);
     /* The panel fades in, so wait for it to arrive. */
     await waitFor(() => expect(within(table).getByText('incomplete')).toBeVisible());
+    await expect(
+      within(table).getByRole('columnheader', { name: 'Est. cost, paid by' }),
+    ).toBeVisible();
+    await expect(within(canvasElement).getByText('Est. cost')).toBeVisible();
+  },
+};
+
+export const RequestsWithoutCosts: Story = {
+  name: 'Requests without costs, as a person who is no Admin sees them',
+  args: {
+    run: loaded({
+      ...AUDIT_RUN,
+      metrics: AUDIT_RUN.metrics.filter((metric) => metric.label !== 'Est. cost'),
+      steps: {
+        'review-1': {
+          ...ROUND_1,
+          properties: ROUND_1.properties.filter((property) => property.label !== 'Est. cost'),
+        },
+      },
+      requests: {
+        'review-1': STEP_REQUESTS.map((request) => ({ ...request, costMicroUsd: undefined })),
+      },
+    }),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.queryByText(/cost/i)).toBeNull();
+    const panel = canvas.getByRole('complementary', { name: 'Step details' });
+    await userEvent.click(await within(panel).findByRole('tab', { name: 'Requests 3' }));
+    const table = await within(panel).findByRole('table', { name: 'Model requests' });
+    await waitFor(() => expect(within(table).getByText('incomplete')).toBeVisible());
+    await expect(within(table).getByRole('columnheader', { name: 'Paid by' })).toBeVisible();
+    await expect(table).not.toHaveTextContent('$');
+    await expect(canvas.queryByText(/cost/i)).toBeNull();
   },
 };
 

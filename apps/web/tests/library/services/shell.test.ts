@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createClient } from '@edgar/contracts';
-import { accountOf, findRuns, signedInOf } from '#web/library/services/shell';
+import { accountOf, findRuns, shellOf, signedInOf } from '#web/library/services/shell';
 import { detail, listItem, runId, runPage } from '#tests/fixtures/runs';
 
 /**
@@ -24,6 +24,31 @@ function fakeClient(body: unknown, status = 200) {
 }
 
 const refusal = { ok: false, error: { code: 'not_authenticated', message: 'Sign in.' } };
+
+describe('shellOf', () => {
+  test('marks only an Admin as one who sees costs', async () => {
+    const roles = ['viewer', 'operator', 'admin'] as const;
+    const shells = await Promise.all(
+      roles.map((role) => {
+        const account = {
+          email: 'lena@example.com',
+          role,
+          waitingOnYou: 0,
+          running: 0,
+          projects: [],
+        };
+        return shellOf(fakeClient({ ok: true, value: account }).client);
+      }),
+    );
+    expect(
+      shells.map((shell) => (shell.ok ? [shell.value.viewer, shell.value.admin] : [])),
+    ).toEqual([
+      [true, false],
+      [false, false],
+      [false, true],
+    ]);
+  });
+});
 
 describe('signedInOf', () => {
   test('takes the email IAP vouched for, without its prefix', () => {

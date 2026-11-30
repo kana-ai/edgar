@@ -101,7 +101,7 @@ A variable name is upper case letters, digits and underscores, starting with a l
 
 ### [access]
 
-`[access]` is the only place roles come from. A role is `viewer` (reads), `operator` (also acts on runs) or `admin` (also edits settings). `none` means no access.
+`[access]` is the only place roles come from. A role is `viewer` (reads), `operator` (also acts on runs) or `admin` (also edits settings and sees what runs cost). `none` means no access. Only a workspace `admin` sees costs: on the Usage page, in `edgar usage`, and beside runs, steps, agents and Chat messages. Every cost is an estimate at API list prices, even for a request a Claude or ChatGPT subscription served.
 
 | Key            | Type                                    | Default | Meaning                                                       |
 | -------------- | --------------------------------------- | ------- | ------------------------------------------------------------- |
