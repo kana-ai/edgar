@@ -1,4 +1,4 @@
-import type { OutputOf, RunState } from '@edgar/contracts';
+import type { OutputOf, Refusal, RunState } from '@edgar/contracts';
 import { formatCents, formatDuration } from '@edgar/ui/data-display';
 import type {
   MetaPart,
@@ -13,6 +13,7 @@ import type {
 import type { LogStage, Turn } from '@edgar/ui/data-display';
 import type { TimelineStage } from '@edgar/ui/timeline';
 import { clockOf } from './format';
+import { refusalCauses } from './outcome';
 import { starterOf, ticketOf } from './runs';
 import { plainTimeline, shownStateOf, stagesOf, stoppedIndexOf } from './summary';
 import { askedBlocksOf, headerStatusOf, heardLabelsOf, waitBlocksOf } from './wait';
@@ -27,8 +28,8 @@ export type RunParts = {
   readonly transcript: OutputOf<'runsTranscript'> | undefined;
   /** The step open in the panel, when the address names one and it loaded. */
   readonly step?: OutputOf<'runsStep'> | undefined;
-  /** The tabs whose part was refused, which offer Try again instead of their empty text. */
-  readonly failed?: readonly RunTab[] | undefined;
+  /** The tabs whose part was refused, each with its refusal; they offer Try again instead of their empty text. */
+  readonly failed?: readonly { readonly tab: RunTab; readonly refusal: Refusal }[] | undefined;
 };
 
 /** What the header offers in each state. */
@@ -577,7 +578,7 @@ export function pageOf(parts: RunParts, zone: string): RunPage {
     changes: changesOf(parts),
     checks: checksOf(parts.checks),
     transcript: transcriptOf(parts.transcript, zone, detail.runId, parts.timeline, timeline),
-    failed: parts.failed,
+    failed: parts.failed?.map(({ tab, refusal }) => ({ tab, cause: refusalCauses[refusal.code] })),
     queue:
       detail.state === 'pending'
         ? {

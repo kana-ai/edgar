@@ -41,13 +41,17 @@ const props = (overrides: Partial<RunTabsProps>): RunTabsProps => ({
 });
 
 describe('RunTabs', () => {
-  test('a tab whose data did not load says so and offers Try again, not its empty text', () => {
+  test('a tab whose data did not load names why and offers Try again, not its empty text', () => {
     const reloads: string[] = [];
     render(
       <RunTabs
         {...props({
           tab: 'checks',
-          run: { ...RUN, checks: undefined, failed: ['checks'] },
+          run: {
+            ...RUN,
+            checks: undefined,
+            failed: [{ tab: 'checks', cause: 'Your role may not read it.' }],
+          },
           onReload: () => {
             reloads.push('reload');
           },
@@ -55,6 +59,7 @@ describe('RunTabs', () => {
       />,
     );
     expect(screen.getByRole('heading', { name: 'Checks didn’t load' })).toBeVisible();
+    expect(screen.getByText(/Your role may not read it\./)).toBeVisible();
     expect(screen.queryByText('No checks have run yet.')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(reloads).toEqual(['reload']);

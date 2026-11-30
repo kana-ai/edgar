@@ -43,9 +43,10 @@ type LoadedProps = {
   children: ReactNode;
 };
 
-/** The tab's content, or, when its data did not load, the plug figure and Try again. */
+/** The tab's content, or, when its data did not load, the plug figure, why it did not load, and Try again. */
 const Loaded = ({ run, tab, onReload, children }: LoadedProps) => {
-  if (run.failed?.includes(tab) !== true) return children;
+  const failed = run.failed?.find((part) => part.tab === tab);
+  if (failed === undefined) return children;
   const label = TABS.find(([value]) => value === tab)?.[1] ?? tab;
   return (
     <StatePage
@@ -56,7 +57,7 @@ const Loaded = ({ run, tab, onReload, children }: LoadedProps) => {
       title={`${label} didn’t load`}
       action={<Button onClick={onReload}>Try again</Button>}
     >
-      The server didn’t answer. The run keeps going without this page.
+      {`${failed.cause} The run keeps going without this page.`}
     </StatePage>
   );
 };

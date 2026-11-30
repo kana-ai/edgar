@@ -84,11 +84,19 @@ export const Running: Story = {
 
 /** A tab whose data did not load says so and offers Try again, instead of reading as empty. */
 export const ChecksDidNotLoad: Story = {
-  args: { run: loaded({ ...AUDIT_RUN, failed: ['checks'] }) },
+  args: {
+    run: loaded({
+      ...AUDIT_RUN,
+      failed: [
+        { tab: 'checks', cause: 'The server hit an error while reading this part of the run.' },
+      ],
+    }),
+  },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
     await userEvent.click(canvas.getByRole('tab', { name: /Checks/ }));
     await expect(canvas.getByRole('heading', { name: 'Checks didn’t load' })).toBeVisible();
+    await expect(canvas.getByText(/The server hit an error while reading/)).toBeVisible();
     await expect(canvas.queryByText('No checks have run yet.')).toBeNull();
     await userEvent.click(canvas.getByRole('button', { name: 'Try again' }));
     await expect(args.onReload).toHaveBeenCalled();
