@@ -1,6 +1,7 @@
 import { jsonb } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
+import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createHealth } from '../../src/handlers/health';
 import { contextOf, seedProject, seedRun } from './seed';
@@ -127,6 +128,14 @@ describe('the health counters', () => {
     });
     await database.insertInto('claim_holds').values({ reason: 'deploy' }).execute();
     const held = await createHealth({ database })({}, admin);
-    expect(held.ok && [held.value.claimsHeld, held.value.runsFreeGb]).toEqual([true, null]);
+    const lost = await createHealth({
+      database,
+      runsRoot: join(import.meta.dir, 'no-such-folder'),
+    })({}, admin);
+    expect([held.ok && held.value.claimsHeld, held.ok && held.value.runsFreeGb]).toEqual([
+      true,
+      null,
+    ]);
+    expect(lost.ok && lost.value.runsFreeGb).toBeNull();
   });
 });

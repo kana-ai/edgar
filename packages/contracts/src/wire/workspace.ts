@@ -234,7 +234,7 @@ const HealthFeeder = z.strictObject({
   lastFailure: z.strictObject({ code: z.string().nullable(), at: Instant.nullable() }).nullable(),
 });
 
-/** What an Admin reads to notice trouble without the logs: each feeder's last failure, the messages that died and the writes that failed in the last 24 hours, the runs whose holder's lease expired, the parked runs, whether claims are held, and the free gigabytes of the runs folder when it is set. */
+/** What an Admin reads to notice trouble without the logs: each feeder's last failure, the messages that died and the writes that failed in the last 24 hours, the runs whose holder's lease expired, the parked runs, whether claims are held, and the free gigabytes of the runs folder on the disk of the host that serves the API, null when the runs folder is unset or cannot be read. */
 export const HealthCounters = z.strictObject({
   feeders: z.array(HealthFeeder).max(200),
   deadMessages: z.int().min(0),

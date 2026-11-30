@@ -1,7 +1,7 @@
 import type { OutputOf } from '@edgar/contracts';
 import { ok } from '@edgar/core';
 import { read, type Database } from '@edgar/database';
-import { expiredRunLeases, holdState } from '@edgar/engine';
+import { expiredRunLeases } from '@edgar/engine';
 import { sql } from 'kysely';
 import type { Handler } from '../http/pipeline';
 import { freeGigabytes } from '../process/disk';
@@ -92,7 +92,15 @@ async function countsOf(reader: Database) {
 export function createHealth(dependencies: HealthDependencies): Handler<'health'> {
   return async () => {
     const counted = await read(dependencies.database, (reader) =>
-      Promise.all([feedersOf(reader), countsOf(reader), holdState(reader)]),
+      Promise.all([
+        feedersOf(reader),
+        countsOf(reader),
+        reader
+          .selectFrom('claim_holds')
+          .select('id')
+          .where('released_at', 'is', null)
+          .executeTakeFirst(),
+      ]),
     );
     if (!counted.ok) return counted;
     const [feeders, counts, hold] = counted.value;
@@ -101,7 +109,7 @@ export function createHealth(dependencies: HealthDependencies): Handler<'health'
     return ok({
       feeders,
       ...counts,
-      claimsHeld: hold.open !== undefined,
+      claimsHeld: hold !== undefined,
       runsFreeGb: free === undefined ? null : Math.round(free * 10) / 10,
     });
   };
