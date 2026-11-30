@@ -46,7 +46,6 @@ export const SettingsPageView = ({
           invites={data.invites}
           editing={editing}
           narrow={narrow}
-          openOwnRole={props.openOwnRole}
           onRoleChange={props.onRoleChange}
           onInvite={() => {
             setDialog({ kind: 'invite' });
