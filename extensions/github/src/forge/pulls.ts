@@ -20,7 +20,15 @@ const Pull = z.object({
   merge_commit_sha: Sha.nullable().default(null),
   mergeable: z.boolean().nullable().default(null),
   mergeable_state: z.string().max(50).nullable().default(null),
-  head: z.object({ ref: z.string().max(255), sha: Sha }),
+  head: z.object({
+    ref: z.string().max(255),
+    sha: Sha,
+    repo: z
+      .object({ full_name: z.string().max(140) })
+      .nullable()
+      .default(null),
+  }),
+  user: z.object({ id: z.int() }).nullable().default(null),
   base: z.object({ repo: z.object({ private: z.boolean().optional() }) }).optional(),
   body: z.string().nullable().default(null),
 });
@@ -44,7 +52,7 @@ function mergeableOf(pull: z.output<typeof Pull>): NonNullable<PullRequest['merg
 }
 
 /**
- * Maps GitHub's pull request to the port's; merged only when GitHub gives a merge time, and only then with the commit it merged as, since GitHub also names a test merge for an open one; private when its base repository is.
+ * Maps GitHub's pull request to the port's; merged only when GitHub gives a merge time, and only then with the commit it merged as, since GitHub also names a test merge for an open one; private when its base repository is; the head's repository and the author's id only when GitHub names them, never for a deleted fork or account.
  * @param pull The pull request as GitHub sends it.
  * @returns The pull request.
  */
@@ -55,6 +63,8 @@ function toPull(pull: z.output<typeof Pull>): PullRequest {
     url: pull.html_url,
     head: pull.head.ref,
     headSha: pull.head.sha,
+    ...(pull.head.repo === null ? {} : { headRepository: pull.head.repo.full_name }),
+    ...(pull.user === null ? {} : { author: String(pull.user.id) }),
     draft: pull.draft,
     state: pull.merged_at === null ? pull.state : 'merged',
     mergeable: mergeableOf(pull),

@@ -3,12 +3,15 @@ import {
   ok,
   operationId,
   problem,
+  protectedPaths,
   type CallFailure,
   type NoticePull,
+  type PullRequest,
   type RepositoryName,
   type Result,
 } from '@edgar/core';
 import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { errors } from '@edgar/agents';
 import { decided } from '../card/loop';
@@ -16,7 +19,7 @@ import { freeze, type Plan } from '../card/plan';
 import { forgeOf, pushed, pushFound, type PushTarget } from '../card/push';
 import { carried, commentSlot, halted, teamOnly } from '../card/steps';
 import { reviewDone } from '../shared/messages';
-import type { CardPorts, SlotFacts } from '../shared/ports';
+import type { CardPorts, MergeFacts, SlotFacts } from '../shared/ports';
 import {
   commitId,
   Halt,
@@ -30,12 +33,13 @@ import {
   type ProjectFacts,
 } from '../shared/state';
 
-/** The pull request pr.review works on: its number, link, branch, and the head it checked out, which a fix is pushed onto. */
+/** The pull request pr.review works on: its number, link, branch, the head it checked out, which a fix is pushed onto, and the sha256 of each protected path it changes as the checkout held it, null for a deleted one. */
 const ReviewedPull = z.strictObject({
   number: z.int().min(1),
   url: z.string(),
   branch: z.string().min(1),
   head: commitId,
+  written: z.record(z.string(), z.string().nullable()),
 });
 
 /** After the checkout of the pull request's head with its base merged in: card.to-pr's state before its checks, with the pull request. */
@@ -48,7 +52,68 @@ export const Unreviewable = z.strictObject({
   reason: z.string().min(1),
 });
 
-const pullNumber = /#([1-9][0-9]{0,9})$/;
+const pullId = /^(.+)#([1-9][0-9]{0,9})$/;
+
+/**
+ * Reads the pull request's number from the item's upstream id, refused unless the pull request is in the project's own repository, so a multi-repository mount never reviews one repository's pull request in another's checkout.
+ * @param upstreamId The item's upstream id, as "owner/name#number".
+ * @param repository The project's repository.
+ * @returns The number, or the stop.
+ */
+function numberIn(upstreamId: string, repository: RepositoryName): Result<number, CallFailure> {
+  const [, named, number] = pullId.exec(upstreamId) ?? [];
+  if (named === undefined || number === undefined)
+    return err(stop(problem(errors, 'error_flow_state_invalid', { step: 'slot' })));
+  if (named.toLowerCase() !== repository.toLowerCase())
+    return err(
+      stop(problem(errors, 'error_pull_repository_mismatch', { target: upstreamId, repository })),
+    );
+  return ok(Number(number));
+}
+
+/**
+ * Refuses a pull request whose head is not a branch of the project's repository, or that the item's author did not open; a forge that names neither is refused too.
+ * @param pull The pull request as the forge reports it.
+ * @param repository The project's repository.
+ * @param author The item author's stable id.
+ * @returns Nothing, or the stop.
+ */
+function ownPull(
+  pull: PullRequest,
+  repository: RepositoryName,
+  author: string,
+): Result<void, CallFailure> {
+  const head = pull.headRepository ?? 'an unnamed repository';
+  if (head.toLowerCase() !== repository.toLowerCase())
+    return err(stop(problem(errors, 'error_pull_fork', { number: pull.number, head, repository })));
+  if (pull.author !== author)
+    return err(stop(problem(errors, 'error_pull_author_mismatch', { number: pull.number })));
+  return ok(undefined);
+}
+
+/**
+ * Reads the sha256 of each protected path among the given ones, as the checkout holds it now, null for a deleted one.
+ * @param ports The ports.
+ * @param slot The checkout.
+ * @param globs The project's protected globs.
+ * @param paths The paths.
+ * @returns Each protected path's digest, or the failure to read one.
+ */
+async function digests(
+  ports: CardPorts,
+  slot: SlotFacts,
+  globs: readonly string[],
+  paths: readonly string[],
+): Promise<Result<Record<string, string | null>, CallFailure>> {
+  const found: Record<string, string | null> = {};
+  for (const path of protectedPaths(slot.path, globs, paths)) {
+    const contents = await ports.read(slot, path);
+    if (!contents.ok) return contents;
+    found[path] =
+      contents.value === null ? null : createHash('sha256').update(contents.value).digest('hex');
+  }
+  return ok(found);
+}
 
 /**
  * Builds card.to-pr's state before its checks from a person's pull request: its change stands in for the plan, so the checks, the review loop and the fixer read it as they read Edgar's own.
@@ -98,16 +163,17 @@ export async function checkedOut(
 ): Promise<Result<z.infer<typeof Opened> | z.infer<typeof Unreviewable>, CallFailure>> {
   const team = teamOnly({ input });
   if (!team.ok) return team;
-  const number = Number(pullNumber.exec(input.item.upstreamId)?.[1]);
-  if (!Number.isInteger(number))
-    return err(stop(problem(errors, 'error_flow_state_invalid', { step: 'slot' })));
   const project = await ports.project(context);
   if (!project.ok) return project;
   const { mount, repository, defaultBranch } = project.value;
+  const number = numberIn(input.item.upstreamId, repository);
+  if (!number.ok) return number;
   const forge = forgeOf(ports, mount);
   if (!forge.ok) return forge;
-  const pull = await forge.value.pull(repository, number, signal);
+  const pull = await forge.value.pull(repository, number.value, signal);
   if (!pull.ok) return pull;
+  const own = ownPull(pull.value, repository, input.item.authorId);
+  if (!own.ok) return own;
   const base = await forge.value.head(repository, defaultBranch, signal);
   if (!base.ok) return base;
   if (base.value === undefined)
@@ -115,18 +181,55 @@ export async function checkedOut(
   const commits = { head: pull.value.headSha, base: base.value };
   const merged = await ports.merge(context, repository, commits, signal);
   if (!merged.ok) return merged;
-  const { conflicts } = merged.value;
-  if (conflicts.length > 0) {
-    const paths = conflicts.slice(0, 20).join(', ');
+  return opened(
+    ports,
+    input,
+    project.value,
+    { ...merged.value, base: base.value },
+    pull.value,
+    signal,
+  );
+}
+
+/**
+ * Builds the state for the checks from the merged checkout, or says why the pull request cannot be reviewed: it conflicts with its base, or changes no file against it.
+ * @param ports The ports.
+ * @param input The run input.
+ * @param project The project.
+ * @param merged The merged checkout, with the base commit it merged.
+ * @param pull The pull request as the forge reports it.
+ * @param signal Stops the reads.
+ * @returns The state for the checks, the pull request that cannot be reviewed, or the failure.
+ */
+async function opened(
+  ports: CardPorts,
+  input: RunInput,
+  project: ProjectFacts,
+  merged: MergeFacts & { readonly base: string },
+  pull: PullRequest,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Opened> | z.infer<typeof Unreviewable>, CallFailure>> {
+  const { number } = pull;
+  const { defaultBranch } = project;
+  if (merged.conflicts.length > 0) {
+    const paths = merged.conflicts.slice(0, 20).join(', ');
     return ok({ input, number, reason: `it conflicts with ${defaultBranch} in ${paths}` });
   }
-  const slot = { path: merged.value.path, base: base.value };
+  const slot = { path: merged.path, base: merged.base };
   const tree = await ports.tree(slot, signal);
   if (!tree.ok) return tree;
   if (tree.value.changed.length === 0)
     return ok({ input, number, reason: `it changes no file against ${defaultBranch}` });
-  const reviewed = { number, url: pull.value.url, branch: pull.value.head, head: commits.head };
-  return ok(openedState(input, project.value, slot, tree.value.changed, reviewed));
+  const written = await digests(ports, slot, project.protected, tree.value.changed);
+  if (!written.ok) return written;
+  const reviewed = {
+    number,
+    url: pull.url,
+    branch: pull.head,
+    head: pull.headSha,
+    written: written.value,
+  };
+  return ok(openedState(input, project, slot, tree.value.changed, reviewed));
 }
 
 /**
@@ -194,11 +297,11 @@ export async function settled(
 }
 
 /**
- * Names where the fixes go: the pull request's own branch, onto the head the run checked out, as a merge commit with the base when that head does not hold it yet; the protected paths the pull request itself changes go through, since a person wrote them.
+ * Names where the fixes go: the pull request's own branch, never the default branch, onto the head the run checked out, as a merge commit with the base when that head does not hold it yet; the protected paths the pull request itself changes go through only while the fixer left them as the checkout held them, since a person wrote them.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The reviewed state.
- * @param signal Stops the read.
+ * @param signal Stops the reads.
  * @returns The push target, or the failure.
  */
 async function pushTarget(
@@ -209,7 +312,13 @@ async function pushTarget(
 ): Promise<Result<PushTarget, CallFailure>> {
   const opened = await carried(ports, context, 'checked-out', Opened);
   if (!opened.ok) return opened;
-  const { pull, plan } = opened.value;
+  const { pull } = opened.value;
+  if (pull.branch === state.project.defaultBranch)
+    return err(
+      stop(
+        problem(errors, 'error_pull_default_branch', { number: pull.number, branch: pull.branch }),
+      ),
+    );
   const forge = forgeOf(ports, state.project.mount);
   if (!forge.ok) return forge;
   const repository: RepositoryName = state.project.repository;
@@ -218,8 +327,13 @@ async function pushTarget(
       ? ok(false)
       : await forge.value.contains(repository, state.slot.base, pull.head, signal);
   if (!holds.ok) return holds;
+  const now = await digests(ports, state.slot, state.project.protected, Object.keys(pull.written));
+  if (!now.ok) return now;
+  const cleared = Object.keys(pull.written).filter(
+    (path) => now.value[path] === pull.written[path],
+  );
   const merge = holds.value ? {} : { merge: state.slot.base };
-  return ok({ ...state, branch: pull.branch, onto: pull.head, cleared: plan.paths, ...merge });
+  return ok({ ...state, branch: pull.branch, onto: pull.head, cleared, ...merge });
 }
 
 /**

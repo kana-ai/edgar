@@ -330,6 +330,29 @@ export const errors = {
     description: 'Pull request #{number} cannot be reviewed: #{reason}.',
     fix: 'Merge its base branch into it so that it changes files and merges cleanly; editing its title or description then starts a new review.',
   },
+  error_pull_repository_mismatch: {
+    kind: 'denied',
+    description: '#{target} is not a pull request of the project repository #{repository}.',
+    fix: 'Point the feeder that runs pr.review at a mount whose repositories each have their own project.',
+  },
+  error_pull_fork: {
+    kind: 'denied',
+    description:
+      'Pull request #{number} comes from #{head}, not from #{repository}, so Edgar does not check it out or push to it.',
+    fix: 'Open the pull request from a branch of #{repository} itself.',
+  },
+  error_pull_author_mismatch: {
+    kind: 'denied',
+    description:
+      'Pull request #{number} was not opened by the author the work item names, so Edgar does not check it out or push to it.',
+    fix: 'Nothing to do; the next version of the pull request starts a new review under its real author.',
+  },
+  error_pull_default_branch: {
+    kind: 'denied',
+    description:
+      'Pull request #{number} comes from #{branch}, the default branch, so Edgar does not push fixes to it.',
+    fix: 'Open the pull request from its own branch, not from #{branch}.',
+  },
   error_embedding_unexpected: {
     kind: 'internal',
     description: 'The embedding provider answered with status #{status}.',

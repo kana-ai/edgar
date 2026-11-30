@@ -22,12 +22,14 @@ export interface CommitRequest {
   readonly merge?: string;
 }
 
-/** A pull request as the forge reports it; `mergeCommit` is the commit a merge put on the base branch, set only once the forge says it was merged; `mergeable` is whether it merges into its base, unknown while the forge works it out, and absent from a forge that does not say; `private` is whether the repository it goes into is private, absent from a forge that does not say. */
+/** A pull request as the forge reports it; `headRepository` is the "owner/name" of the repository its head branch is in and `author` the stable id of the account that opened it, each absent when the forge does not say; `mergeCommit` is the commit a merge put on the base branch, set only once the forge says it was merged; `mergeable` is whether it merges into its base, unknown while the forge works it out, and absent from a forge that does not say; `private` is whether the repository it goes into is private, absent from a forge that does not say. */
 export interface PullRequest {
   readonly number: number;
   readonly url: string;
   readonly head: string;
   readonly headSha: string;
+  readonly headRepository?: string;
+  readonly author?: string;
   readonly draft: boolean;
   readonly state: 'open' | 'closed' | 'merged';
   readonly mergeCommit?: string;

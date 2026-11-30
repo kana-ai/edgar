@@ -47,9 +47,10 @@ const forbidden = [
 /**
  * Builds a forge over the world that answers the pull request and fails the test on any approval, merge or other write but the push.
  * @param state The world.
+ * @param shape Changes what the forge says of the pull request.
  * @returns The forge.
  */
-function guarded(state: World): Forge {
+function guarded(state: World, shape: (pull: PullRequest) => PullRequest): Forge {
   const inner = ports(state).forges.get('github');
   if (inner === undefined) throw new Error('the world has no forge');
   const pull: PullRequest = {
@@ -57,6 +58,8 @@ function guarded(state: World): Forge {
     url: team.item.url,
     head: 'move-button',
     headSha: head,
+    headRepository: 'octo/example',
+    author: 'member-1',
     draft: false,
     state: 'open',
   };
@@ -72,7 +75,7 @@ function guarded(state: World): Forge {
     ...inner,
     pull: async () => {
       state.log.push('forge:pull');
-      return ok(pull);
+      return ok(shape(pull));
     },
     ...refused,
   };
@@ -80,12 +83,61 @@ function guarded(state: World): Forge {
 }
 
 /**
+ * Leaves the pull request as the forge said it.
+ * @param pull The pull request.
+ * @returns The same pull request.
+ */
+function same(pull: PullRequest): PullRequest {
+  return pull;
+}
+
+/**
+ * Says the pull request comes from a fork.
+ * @param pull The pull request.
+ * @returns The pull request from a fork.
+ */
+function forked(pull: PullRequest): PullRequest {
+  return { ...pull, headRepository: 'outsider/example' };
+}
+
+/**
+ * Leaves out the repository the pull request's head is in.
+ * @param pull The pull request.
+ * @returns The pull request without it.
+ */
+function headless(pull: PullRequest): PullRequest {
+  const { headRepository: _headRepository, ...rest } = pull;
+  return rest;
+}
+
+/**
+ * Says another person opened the pull request.
+ * @param pull The pull request.
+ * @returns The pull request by another author.
+ */
+function stranger(pull: PullRequest): PullRequest {
+  return { ...pull, author: 'member-2' };
+}
+
+/**
+ * Leaves out who opened the pull request.
+ * @param pull The pull request.
+ * @returns The pull request without its author.
+ */
+function nameless(pull: PullRequest): PullRequest {
+  const { author: _author, ...rest } = pull;
+  return rest;
+}
+
+/**
  * Builds pr.review over a world's fakes, with the guarded forge.
  * @param state The world.
+ * @param shape Changes what the forge says of the pull request.
  * @returns The workflow.
  */
-function flow(state: World): Workflow {
-  const built = pullReview({ ...ports(state), forges: new Map([['github', guarded(state)]]) });
+function flow(state: World, shape: (pull: PullRequest) => PullRequest = same): Workflow {
+  const forges = new Map([['github', guarded(state, shape)]]);
+  const built = pullReview({ ...ports(state), forges });
   if (!built.ok) throw new Error(built.error.code);
   return built.value;
 }
@@ -156,6 +208,69 @@ describe('pullReview', () => {
     expect(driven.reached).toEqual(['slot']);
     expect(driven.failure?.code).toBe('error_flow_read_only');
     expect([state.log, state.commits, state.notified]).toEqual([[], [], []]);
+  });
+
+  test.each([
+    ['in another repository', 'outsider/example#12', same, 'error_pull_repository_mismatch'],
+    ['from a fork', team.item.upstreamId, forked, 'error_pull_fork'],
+    ['from a head the forge does not name', team.item.upstreamId, headless, 'error_pull_fork'],
+    ['opened by another author', team.item.upstreamId, stranger, 'error_pull_author_mismatch'],
+    [
+      'whose author the forge does not name',
+      team.item.upstreamId,
+      nameless,
+      'error_pull_author_mismatch',
+    ],
+  ])(
+    'a pull request %s is never checked out or pushed to',
+    async (_name, upstreamId, shape, code) => {
+      const state = world();
+      state.replies.bounce = upheld;
+      state.effects.fix = [fixTo('tree-2', clean)];
+      const input = { ...team, item: { ...team.item, upstreamId } };
+      const driven = await drive(flow(state, shape), state, input);
+      expect(driven.reached).toEqual(['slot']);
+      expect(driven.failure?.code).toBe(code);
+      expect(state.log.some((entry) => entry.startsWith('merge:'))).toBe(false);
+      expect(state.commits).toEqual([]);
+    },
+  );
+
+  test("never pushes fixes to the project's default branch", async () => {
+    const state = world();
+    state.replies.bounce = upheld;
+    state.effects.fix = [fixTo('tree-2', clean)];
+    const driven = await drive(
+      flow(state, (pull) => ({ ...pull, head: 'main' })),
+      state,
+      team,
+    );
+    expect(driven.failure?.code).toBe('error_pull_default_branch');
+    expect(state.commits).toEqual([]);
+  });
+
+  test('lets through a protected path the pull request changes while the fixer left it as the pull request wrote it', async () => {
+    const state = world();
+    state.project = { ...state.project, protected: ['src/**'] };
+    state.replies.bounce = upheld;
+    state.effects.fix = [fixTo('tree-2', clean)];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.commits.map(({ branch }) => branch)).toEqual(['move-button']);
+  });
+
+  test('refuses a protected path the fixer changed after the pull request wrote it', async () => {
+    const state = world();
+    state.project = { ...state.project, protected: ['src/**'] };
+    state.replies.bounce = upheld;
+    const edited = (each: World) => {
+      each.contents.set('src/button.ts', 'the fixer wrote this');
+    };
+    const fixed = fixTo('tree-2', clean);
+    state.effects.fix = [(each) => [edited, fixed].forEach((effect) => effect(each))];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure?.code).toBe('error_protected_path');
+    expect(state.commits).toEqual([]);
   });
 
   test('a clean first round pushes nothing and says so on the pull request', async () => {

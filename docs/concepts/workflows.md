@@ -72,6 +72,8 @@ Before each stage that can change, a `stage-<step>` step decides:
 
 Only a team member's pull request is checked out, reviewed and fixed. An outside author's pull request ends at `slot` with `error_flow_read_only`: reading it needs a checkout of code that no team member vouched for, and `[[setup]]` would run in it. A review by comments only, with no checkout, is not yet built.
 
+A pull request is checked out only when it is in the project's own repository (`error_pull_repository_mismatch` otherwise), its head is a branch of that repository and not a fork (`error_pull_fork`), and the forge says the item's author opened it (`error_pull_author_mismatch`). Fixes are never pushed to the project's default branch (`error_pull_default_branch`). A protected path the pull request changes is pushed only while the fixer left it as the checkout held it; a fixer's edit of it ends the run with `error_protected_path`.
+
 A new push while the review runs starts no second run: the new version of the pull request links to the run that is under way. A merged or closed pull request closes its item.
 
 ## Being built

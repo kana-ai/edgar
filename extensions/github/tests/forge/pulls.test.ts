@@ -26,6 +26,8 @@ const draft = {
   url: 'https://github.com/octo/example/pull/42',
   head: 'edgar/run-1',
   headSha: '7638417db6d59f3c431d3e1f261cc637155684cd',
+  headRepository: 'octo/example',
+  author: '1000001',
   draft: true,
   state: 'open',
   mergeable: 'unknown',
@@ -99,6 +101,23 @@ describe('pull', () => {
     });
     const read = await pull(silent, 'octo/example', 43, signal);
     expect(read.ok && 'private' in read.value).toBe(false);
+  });
+
+  test("reads the head's repository and the author's id, and leaves them out for a deleted fork or account", async () => {
+    const found = await captured('forge/pulls/open');
+    const body = z.record(z.string(), z.unknown()).parse(found.body);
+    const head = z.record(z.string(), z.unknown()).parse(body['head']);
+    const gone = contextWith([answer(200, { ...body, head: { ...head, repo: null }, user: null })]);
+    const named = contextWith([await fixture('forge/pulls/open')]).context;
+    expect(await pull(named, 'octo/example', 43, signal)).toMatchObject({
+      ok: true,
+      value: { headRepository: 'octo/example', author: '1000001' },
+    });
+    const read = await pull(gone.context, 'octo/example', 43, signal);
+    expect(read.ok && ['headRepository' in read.value, 'author' in read.value]).toEqual([
+      false,
+      false,
+    ]);
   });
 
   test('maps a missing pull request to a permanent not found', async () => {
