@@ -521,11 +521,27 @@ function namedNotifier(name: string, posted: string[]): Notifier {
 
 describe('mountHost', () => {
   test('gives each mount its own state on the database, which another worker reads', async () => {
-    const host = mountHost({}, current().database, []);
+    const host = mountHost({}, current().database, [], createLogger());
     expect(await host.state?.('mail').write('sent', ['op-1'], null)).toEqual(ok({ version: 1 }));
-    const other = mountHost({}, current().database, []);
+    const other = mountHost({}, current().database, [], createLogger());
     expect(await other.state?.('mail').read('sent')).toEqual(ok({ value: ['op-1'], version: 1 }));
     expect(await other.state?.('chat').read('sent')).toEqual(ok(null));
+  });
+
+  test("writes a mount's log lines to the worker's log, at their level", () => {
+    const lines: string[] = [];
+    const logger = createLogger((line) => {
+      lines.push(line);
+    });
+    const host = mountHost({}, current().database, [], logger);
+    host.log?.info('rerun asked', { path: 'actions.rerun_job' });
+    host.log?.warn('send not remembered', { code: 'error_test_unavailable' });
+    host.log?.error('post failed', {});
+    expect(lines.map((line): unknown => JSON.parse(line))).toMatchObject([
+      { level: 'info', message: 'rerun asked', path: 'actions.rerun_job' },
+      { level: 'warn', message: 'send not remembered', code: 'error_test_unavailable' },
+      { level: 'error', message: 'post failed' },
+    ]);
   });
 });
 

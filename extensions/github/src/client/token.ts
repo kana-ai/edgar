@@ -279,10 +279,10 @@ export function appCredential(app: GithubApp, fetch: Fetcher, now: () => number)
       });
       return login;
     },
-    writes: async (permission) => {
+    grants: async () => {
       const token = cached === undefined ? await refresh() : ok(cached.token);
       if (!token.ok) return token;
-      return ok(cached?.permissions[permission] === 'write');
+      return ok(cached?.permissions ?? {});
     },
   };
 }

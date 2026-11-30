@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { generateKeyPairSync, verify } from 'node:crypto';
-import { Secret, type MountContext, type ProviderError, type Result } from '@edgar/core';
+import { ok, Secret, type MountContext, type ProviderError, type Result } from '@edgar/core';
 import { rest } from '../../src/client/rest';
 import {
   accountPath,
@@ -76,7 +76,7 @@ function valueOf(result: Result<Secret, ProviderError>): string {
 }
 
 describe('the granted permissions', () => {
-  test("reads the installation's write permissions from its token answer, once", async () => {
+  test("reads the installation's grants from its token answer, once", async () => {
     const world = appWith([
       answer(201, {
         token: 'ghs_kept',
@@ -84,23 +84,15 @@ describe('the granted permissions', () => {
         permissions: { actions: 'read', checks: 'read', contents: 'write' },
       }),
     ]);
-    const writes = world.credential.writes;
-    expect(writes).toBeDefined();
-    const read = await Promise.all(
-      ['actions', 'checks', 'contents'].map(async (name) => writes?.(name)),
-    );
-    expect([read, world.sent.length]).toEqual([
-      [
-        { ok: true, value: false },
-        { ok: true, value: false },
-        { ok: true, value: true },
-      ],
-      1,
-    ]);
+    const grants = world.credential.grants;
+    expect(grants).toBeDefined();
+    const read = await Promise.all([grants?.(), grants?.()]);
+    const listed = ok({ actions: 'read', checks: 'read', contents: 'write' });
+    expect([read, world.sent.length]).toEqual([[listed, listed], 1]);
   });
 
   test('a token lists no grants', () => {
-    expect(fixedCredential(new Secret('ghp_x')).writes).toBeUndefined();
+    expect(fixedCredential(new Secret('ghp_x')).grants).toBeUndefined();
   });
 });
 

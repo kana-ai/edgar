@@ -76,8 +76,8 @@ Each capability builder gets a `CapabilityContext`:
 - `mountId`, the parsed `options` and the parsed `environment`.
 - `fetch`: `guardedFetch` over the declared hosts. It throws `FetchRefused` for any other URL, and never follows a redirect.
 - `connect`: opens a websocket, only `wss` to a declared host; a refusal is `error_extension_socket_refused`.
-- `state`: the mount's own key-value store. `read(key)` returns the value and its version; `write(key, value, expectedVersion)` replaces it only at that version (`null` for a new key). Outside edgard every call answers `error_extension_state_unavailable`.
-- `log`: `info`, `warn` and `error` with plain values only, so it cannot print a `Secret`.
+- `state`: the mount's own key-value store. `read(key)` returns the value and its version; `write(key, value, expectedVersion)` replaces it only at that version (`null` for a new key). edgard keeps it in its database, up to 1 MiB of JSON per value under a key of 1 to 200 characters; a write at a stale version answers `error_extension_state_conflict`, and a value that is not JSON or too large `error_extension_state_invalid`. Outside edgard every call answers `error_extension_state_unavailable`.
+- `log`: `info`, `warn` and `error` with plain values only, so it cannot print a `Secret`. edgard writes each line to its own log, at its level.
 
 A capability is built once per host context. A builder that throws becomes `error_capability_invalid`. The configuration check that `edgar doctor` runs builds each capability and checks it against its port (`capabilityProblems`, called from `packages/configuration/src/extensions/check.ts`).
 
