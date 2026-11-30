@@ -52,7 +52,8 @@ import type { RunEnvironments } from '../cards/environments';
 import { goModCache, projectCaches } from '../cards/toolchains';
 import { judgedReviewer } from '../sessions/judge';
 import type { ProjectLog } from '../sessions/logs';
-import { createAgentPort, type PortDependencies, type RunAccess } from '../sessions/port';
+import type { PortDependencies, RunAccess } from '../sessions/opening';
+import { createAgentPort } from '../sessions/port';
 import {
   startModelProxy,
   vendorEnvironment,

@@ -11,7 +11,7 @@ import {
 import type { AgentRequest } from '@edgar/engine';
 import { redactor, reviewerAsker, type Judge } from '@edgar/runtime';
 import { z } from 'zod';
-import type { ReviewerFactory } from './port';
+import type { ReviewerFactory } from './opening';
 import type { ModelProxy } from './proxy';
 
 /**

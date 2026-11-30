@@ -47,7 +47,8 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { errors } from '../../src/error';
 import type { HostEffects } from '../../src/sessions/host';
-import { createAgentPort, type PortDependencies, type RunAccess } from '../../src/sessions/port';
+import type { PortDependencies, RunAccess } from '../../src/sessions/opening';
+import { createAgentPort } from '../../src/sessions/port';
 import { startModelProxy } from '../../src/sessions/proxy';
 
 /**
