@@ -12,6 +12,7 @@ import { read, transaction, type Database, type DatabaseFailure } from '@edgar/d
 import { sql } from 'kysely';
 import { followThread } from '../delivery/notify';
 import { cancelRun } from '../store/cancel';
+import { startedBy } from './family';
 
 /** What the journal keeps as the reason a run was cancelled when a person took its card. */
 const takenReason = 'A person took the card.';
@@ -29,7 +30,7 @@ interface CheckedFeed {
 }
 
 /**
- * Reads the unfinished runs that wait on a person for a card of the mount, in every project with a feed on it: the run the card started and the retries of a run of the card, never a retry of a ticket the mount did not start, which its feeder would not know.
+ * Reads the unfinished runs that wait on a person for a card of the mount, in every project with a feed on it: the runs the card started and the retries of a run of the card, never a retry of a ticket the mount did not start, which its feeder would not know.
  * @param database The typed database.
  * @param feed The polled feed.
  * @returns Each run with its card, or the database failure.
@@ -56,7 +57,7 @@ async function waitingRuns(
       )
       .where((where) =>
         where.or([
-          where('trigger_key', '=', sql<string>`${`${feed.extension}:`} || runs.ticket`),
+          startedBy('trigger_key', sql<string>`${`${feed.extension}:`} || runs.ticket`),
           where.and([
             where('retry_of', 'is not', null),
             sql<boolean>`EXISTS (SELECT 1 FROM runs card WHERE card.project_id = runs.project_id AND card.ticket = runs.ticket AND card.trigger_key = ${`${feed.extension}:`} || runs.ticket)`,
