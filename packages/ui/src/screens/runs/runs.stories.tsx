@@ -13,6 +13,7 @@ import {
   storyNav,
 } from '#ui/screens/fixtures/index';
 import type { ActiveFilters } from './filter-bar';
+import type { RunActions } from './run-footer';
 import { type RunsData, RunsScreen, type RunsScreenProps } from './runs-screen';
 
 const loaded = (value: RunsData): RunsScreenProps['runs'] => ({
@@ -76,6 +77,13 @@ const meta = {
     onClearFilter: fn<RunsScreenProps['onClearFilter']>(),
     onClearAll: fn<RunsScreenProps['onClearAll']>(),
     onOpenRun: fn<RunsScreenProps['onOpenRun']>(),
+    actions: {
+      onNavigate: fn<RunActions['onNavigate']>(),
+      onStop: fn<RunActions['onStop']>(async () => ({ ok: true })),
+      onRetry: fn<RunActions['onRetry']>(),
+      onCopyLink: fn<RunActions['onCopyLink']>(),
+      canAct: true,
+    },
     onPageChange: fn<RunsScreenProps['onPageChange']>(),
     onPageSizeChange: fn<RunsScreenProps['onPageSizeChange']>(),
     onSetup: fn<RunsScreenProps['onSetup']>(),
@@ -120,37 +128,117 @@ export const Dark: Story = {
 };
 
 export const TicketOwner: Story = {
-  name: 'A run opened to show its ticket owner and pull request',
+  name: 'A run opened to show its ticket, owner, pull request and log',
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(canvas.getAllByRole('row')).toHaveLength(11);
     for (const toggle of canvas.getAllByRole('button', {
-      name: /^Show the ticket and links of /,
+      name: /^Show links and shortcuts for /,
     })) {
       const cell = toggle.closest('td');
       await expect(cell === null ? -1 : cell.scrollWidth - cell.clientWidth).toBe(0);
     }
     await userEvent.click(
-      canvas.getByRole('button', { name: 'Show the ticket and links of Upgrade the payments SDK' }),
+      canvas.getByRole('button', { name: 'Show links and shortcuts for Upgrade the payments SDK' }),
     );
     await expect(canvas.getAllByRole('row')).toHaveLength(12);
     await expect(canvas.getByText('Created by Hana Sato')).toBeVisible();
-    await expect(canvas.getByRole('link', { name: 'Pull request' })).toHaveAttribute(
+    await expect(canvas.getByRole('link', { name: 'Pull request #409' })).toHaveAttribute(
       'href',
       'https://github.com/acme/platform/pull/409',
+    );
+    await expect(canvas.getByRole('link', { name: 'Logs' })).toHaveAttribute(
+      'href',
+      '/runs/R-2484?tab=transcript',
     );
     await expect(args.onOpenRun).not.toHaveBeenCalled();
     await userEvent.click(
       canvas.getByRole('button', {
-        name: 'Show the ticket and links of Retry webhooks with backoff',
+        name: 'Show links and shortcuts for Retry webhooks with backoff',
       }),
     );
     await expect(canvas.getByText('Assigned to Mei Chen')).toBeVisible();
     await userEvent.click(
-      canvas.getByRole('button', { name: 'Hide the ticket and links of Upgrade the payments SDK' }),
+      canvas.getByRole('button', { name: 'Hide links and shortcuts for Upgrade the payments SDK' }),
     );
     await expect(canvas.queryByText('Created by Hana Sato')).toBeNull();
     await expect(canvas.getAllByRole('row')).toHaveLength(12);
+  },
+};
+
+export const Shortcuts: Story = {
+  name: 'A waiting run answered, stopped and read from its line, by button and by key',
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    const toggle = canvas.getByRole('button', {
+      name: 'Show links and shortcuts for Move sessions to the new store',
+    });
+    await userEvent.click(toggle);
+    const line = within(canvas.getByRole('link', { name: 'Logs' }).closest('td') ?? canvasElement);
+    await expect(
+      line.getAllByRole('button').map((button) => button.textContent),
+    ).toStrictEqual(['↵Open', 'AAnswer', 'SStop', 'LLogs', '⌘CCopy link']);
+    await userEvent.click(line.getByRole('button', { name: 'Answer' }));
+    await expect(args.actions.onNavigate).toHaveBeenLastCalledWith('/runs/R-2489/answer');
+    toggle.focus();
+    await userEvent.keyboard('l');
+    await expect(args.actions.onNavigate).toHaveBeenLastCalledWith('/runs/R-2489?tab=transcript');
+    await userEvent.keyboard('r');
+    await expect(args.actions.onRetry).not.toHaveBeenCalled();
+    await userEvent.keyboard('s');
+    await expect(await page.findByRole('dialog', { name: 'Stop this run?' })).toBeVisible();
+    await userEvent.type(page.getByRole('textbox', { name: 'Why (optional)' }), 'slow');
+    await userEvent.click(page.getByRole('button', { name: 'Stop run' }));
+    await waitFor(() =>
+      expect(args.actions.onStop).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'R-2489' }),
+        'slow',
+      ),
+    );
+    await userEvent.click(
+      canvas.getByRole('button', { name: 'Show links and shortcuts for Retry webhooks with backoff' }),
+    );
+    canvas
+      .getByRole('button', { name: 'Hide links and shortcuts for Retry webhooks with backoff' })
+      .focus();
+    await userEvent.keyboard('r');
+    await expect(args.actions.onRetry).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'R-2486' }),
+    );
+    await userEvent.keyboard('{Meta>}c{/Meta}');
+    await expect(args.actions.onCopyLink).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'R-2486' }),
+    );
+  },
+};
+
+export const ShortcutsForAViewer: Story = {
+  name: 'A viewer opens a waiting run: no Answer, Stop or Retry',
+  args: {
+    actions: {
+      onNavigate: fn<RunActions['onNavigate']>(),
+      onStop: fn<RunActions['onStop']>(async () => ({ ok: true })),
+      onRetry: fn<RunActions['onRetry']>(),
+      onCopyLink: fn<RunActions['onCopyLink']>(),
+      canAct: false,
+    },
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    const toggle = canvas.getByRole('button', {
+      name: 'Show links and shortcuts for Move sessions to the new store',
+    });
+    await userEvent.click(toggle);
+    const line = within(canvas.getByRole('link', { name: 'Logs' }).closest('td') ?? canvasElement);
+    await expect(
+      line.getAllByRole('button').map((button) => button.textContent),
+    ).toStrictEqual(['↵Open', 'LLogs', '⌘CCopy link']);
+    toggle.focus();
+    await userEvent.keyboard('s');
+    await expect(within(canvasElement.ownerDocument.body).queryByRole('dialog')).toBeNull();
+    await userEvent.keyboard('l');
+    await expect(args.actions.onNavigate).toHaveBeenCalledWith('/runs/R-2489?tab=transcript');
   },
 };
 

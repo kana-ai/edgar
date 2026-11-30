@@ -161,6 +161,7 @@ const row = (
   cents?: number,
 ): RunRow => ({
   id,
+  version: 1,
   started,
   ticket: ticket.includes('#')
     ? { label: ticket, href: `https://github.com/acme/${ticket.replace('#', '/issues/')}` }
@@ -197,17 +198,20 @@ export const RUN_ROWS: readonly RunRow[] = [
     m(6),
     192,
   ),
-  row(
-    'R-2489',
-    '09:33',
-    'PLAT-418',
-    'Move sessions to the new store',
-    '3. Implement',
-    { state: 'waiting' },
-    'Ada Park',
-    m(14),
-    312,
-  ),
+  {
+    ...row(
+      'R-2489',
+      '09:33',
+      'PLAT-418',
+      'Move sessions to the new store',
+      '3. Implement',
+      { state: 'waiting' },
+      'Ada Park',
+      m(14),
+      312,
+    ),
+    needs: 'question',
+  },
   row(
     'R-2488',
     '09:20',
