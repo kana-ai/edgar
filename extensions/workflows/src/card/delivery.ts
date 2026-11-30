@@ -15,7 +15,8 @@ import { cardAgents, cardAnswers, deployWaitSeconds, mergeWaitSeconds } from './
 import { behind, cycled, ended, merged, opened, readied, rechecked, watched } from './cycle';
 import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shared/define';
 import { deployed } from './deploy';
-import { again, conflicted, recycled, repaired, resolved, unparked, unstuck } from './loop';
+import { again, conflicted, resolved, unstuck } from './catchup';
+import { recycled, repaired, unparked } from './ci';
 import type { CardPorts } from '../shared/ports';
 import { catchUpPrompt, repairPrompt } from '../shared/prompts';
 import {

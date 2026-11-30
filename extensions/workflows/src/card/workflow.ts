@@ -12,19 +12,9 @@ import { cardAgents, cardAnswers, cardWorkflow } from './catalog';
 import { collected } from './collect';
 import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shared/define';
 import { catchUpSteps, ciSteps, draftSteps, endSteps, mergeSteps, repairSteps } from './delivery';
-import {
-  answered,
-  asked,
-  checked,
-  Confirmed,
-  confirmed,
-  decided,
-  fixed,
-  released,
-  triaged,
-  unblocked,
-  vetted,
-} from './loop';
+import { answered, checked, decided, fixed, unblocked } from './loop';
+import { asked, Confirmed, confirmed, triaged } from './triage';
+import { released, vetted } from './vetting';
 import type { CardPorts } from '../shared/ports';
 import {
   analyzePrompt,
