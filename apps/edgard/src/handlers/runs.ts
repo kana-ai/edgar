@@ -901,7 +901,7 @@ const KeptReason = z.object({
 });
 
 /**
- * Reads why the watch a run waits on cannot check it: the newest reason that watch kept on the run, while the run still waits on it.
+ * Reads why the watch a run waits on cannot check it: the newest reason that watch kept on the run and has not cleared since, while the run still waits on it.
  * @param database The typed database.
  * @param run The run.
  * @returns The reason, undefined when there is none or the run waits on nothing a watch checks, or the database failure.
@@ -918,7 +918,7 @@ async function waitProblemOf(
       .select(['payload', 'created_at'])
       .where('run_id', '=', run.id)
       .where('name', '=', watchTroubleSignal)
-      .where(sql<boolean>`payload ->> 'watch' = ${watch}`)
+      .where(sql<boolean>`payload ->> 'watch' = ${watch} AND NOT payload ? 'cleared'`)
       .orderBy('created_at', 'desc')
       .limit(1)
       .executeTakeFirst(),
