@@ -1,0 +1,28 @@
+import type { MicroUsd, ProjectId } from '@edgar/core';
+import type { Workflow } from '../steps/define';
+import type { Routing } from './routes';
+import type { FeedSettings } from './sync';
+import type { TrustRules } from './trust';
+
+/** The feed a comment came from, as the poll tick claimed it, and the mount it was read from when that is not the feed's own: the forge that holds a watched pull request, so a reply goes back there. */
+export interface CommentFeed {
+  readonly feed_id: string;
+  readonly project_id: ProjectId;
+  readonly extension: string;
+  readonly mount?: string;
+  readonly name: string;
+  readonly slug: string;
+  readonly kind: string;
+  readonly created_at: Date;
+  readonly settings: FeedSettings;
+}
+
+/** What a comment's runs get: the workflows this release runs, who is on the team, the release, the budget, the deadline, and the routing of each mount several projects share. */
+export interface CommentOptions {
+  readonly workflows: readonly Workflow[];
+  readonly access: Omit<TrustRules, 'project' | 'kind' | 'teamIncidents'>;
+  readonly release: string;
+  readonly budget: MicroUsd;
+  readonly deadlineSeconds: number;
+  readonly routes?: ReadonlyMap<string, Routing> | undefined;
+}

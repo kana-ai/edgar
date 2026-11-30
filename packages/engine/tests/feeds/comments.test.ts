@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { mentioned, replyAnswer } from '../../src/feeds/comments';
+import { mentioned } from '../../src/feeds/comments';
+import { replyAnswer } from '../../src/feeds/questions';
 
 describe('mentioned', () => {
   test.each([
