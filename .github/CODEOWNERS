@@ -1,5 +1,5 @@
-# Every change needs the maintainer's review before it merges.
-* @oussamakana
+# Every change needs a maintainer's review before it merges.
+* @oussamakana @symbill
 
 # Paths that run code with the repository's rights, or that decide what gets installed or built.
 # They are listed on their own so they keep an explicit owner if the rule above ever widens.
