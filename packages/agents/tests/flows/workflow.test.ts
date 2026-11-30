@@ -1313,7 +1313,10 @@ describe('review loop', () => {
 
   test('blocking findings run the fixer, then verify and review again until clean, then the verifier', async () => {
     const state = world();
-    state.tree.text = `diff --git a/src/button.ts b/src/button.ts\n${'+  step();\n'.repeat(60)}`;
+    state.tree = {
+      ...state.tree,
+      text: `diff --git a/src/button.ts b/src/button.ts\n${'+  step();\n'.repeat(60)}`,
+    };
     state.replies.bounce = upheld;
     state.effects.fix = [fixTo('tree-2', clean)];
     const driven = await drive(flow(state), state, team);
