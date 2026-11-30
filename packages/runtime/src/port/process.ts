@@ -180,11 +180,28 @@ export async function readCommand(
       new Response(child.stderr).text(),
     ]);
     const code = await child.exited;
-    return { output, stderr: stderr.trim().slice(-2000), code, killed: child.killed };
+    return { output, stderr: stderr.trim().slice(-2000), code, signalCode: child.signalCode };
   }, describeThrown);
   if (!ran.ok) return ran;
-  if (ran.value.code === 0 && !ran.value.killed) return ok(ran.value.output);
-  return err(readFailure(ran.value));
+  return readOutcome(ran.value);
+}
+
+/** How a read host command ended. Bun's `killed` is true after a normal exit too, so only the signal says the time limit killed it. */
+export interface ReadEnded {
+  readonly code: number;
+  readonly signalCode: string | null;
+  readonly output: string;
+  readonly stderr: string;
+}
+
+/**
+ * Decides what a read host command gave.
+ * @param ended How it ended.
+ * @returns Its output when it exited 0, or why it did not.
+ */
+export function readOutcome(ended: ReadEnded): Result<string, string> {
+  if (ended.code === 0 && ended.signalCode === null) return ok(ended.output);
+  return err(readFailure({ code: ended.code, killed: ended.signalCode === 'SIGKILL', stderr: ended.stderr }));
 }
 
 /** The most bytes Linux takes in one argument, its terminating zero included (MAX_ARG_STRLEN). */
