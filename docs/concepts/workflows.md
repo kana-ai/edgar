@@ -52,7 +52,7 @@ A question after verify, after the review or before the pull request says which 
 
 ### Stage settings
 
-A project's `[stages.<step>]` can give a step its own agent, ask a person before a stage, or turn an optional stage off. The run reads these settings at its first step and keeps them in its state, so a change to the project file applies to the next run, never to one in flight. See [`[stages]`](../reference/configuration.md#stages).
+A project's `[stages.<step>]` can give a step its own agent or timeout, ask a person before a stage, or turn an optional stage off. The run reads these settings, and its [`[workflows."card.to-pr"]`](../reference/configuration.md#workflowscardto-pr) knobs, at its first step and keeps them in its state, so a change to the project file applies to the next run, never to one in flight. See [`[stages]`](../reference/configuration.md#stages).
 
 Before each stage that can change, a `stage-<step>` step decides:
 

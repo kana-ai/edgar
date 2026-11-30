@@ -6,7 +6,7 @@ import {
   type RunMode,
   type SkillCatalog,
 } from '@edgar/agents';
-import { stageProblems } from '@edgar/extension-workflows';
+import { knobProblems, stageProblems } from '@edgar/extension-workflows';
 import { repositoryPrivate, type Project, type Workspace } from '@edgar/configuration';
 import {
   describeThrown,
@@ -373,7 +373,29 @@ export function projectStageProblems(
 }
 
 /**
- * Loads the agents and the shared skills, then each project's own skills, which may not take a shared skill's name; a project whose `[stages]` turn off a stage every run needs, ask an approval no stage can wait for, or name an agent the registry did not load stops the start.
+ * Checks the `[workflows]` knobs of edgar.toml and of every project file against the workflows that take them.
+ * @param workspace The workspace's file and projects.
+ * @returns Every problem found, none when each knob is known and in range.
+ */
+export function workflowKnobProblems(workspace: {
+  readonly file: Pick<Workspace['file'], 'workflows'>;
+  readonly projects: readonly {
+    readonly file: {
+      readonly project: { readonly name: string };
+      readonly workflows: Project['file']['workflows'];
+    };
+  }[];
+}): Problems {
+  return [
+    ...knobProblems('edgar.toml', workspace.file.workflows),
+    ...workspace.projects.flatMap((project) =>
+      knobProblems(`projects/${project.file.project.name}/edgar.toml`, project.file.workflows),
+    ),
+  ];
+}
+
+/**
+ * Loads the agents and the shared skills, then each project's own skills, which may not take a shared skill's name; a project whose `[stages]` turn off a stage every run needs, ask an approval no stage can wait for, or name an agent the registry did not load, and a knob no workflow takes, stop the start.
  * @param workspace The workspace.
  * @returns The registry and the skills by project, or every problem found.
  */
@@ -388,7 +410,10 @@ async function catalogsOf(
   const registry = await loadRegistry(workspace.root, { forced: workspace.file.agents.skills });
   if (!registry.ok) return registry;
   const agents = new Set(registry.value.agents.map((agent) => agent.frontmatter.name));
-  const stages = projectStageProblems(workspace.projects, agents);
+  const stages = [
+    ...projectStageProblems(workspace.projects, agents),
+    ...workflowKnobProblems(workspace),
+  ];
   if (stages.length > 0) return err(stages);
   const projects = workspace.projects.map((project) => ({
     name: project.file.project.name,

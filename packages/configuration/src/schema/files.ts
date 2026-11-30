@@ -167,7 +167,24 @@ export const DEFAULT_APPLICATION_URL_VARIABLE = 'EDGAR_APPLICATION_DATABASE_URL'
 /** The port edgard listens on when edgar.toml names none. */
 export const DEFAULT_PORT = 4100;
 
-/** The root `edgar.toml` of a workspace. Unknown keys are refused. */
+const workflowName = z
+  .string()
+  .max(100)
+  .regex(/^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/, 'use a workflow name such as card.to-pr');
+
+/** `[workflows."<name>"]`: one table of knobs per workflow, such as `[workflows."card.to-pr"]`; each value is a number, a text or a boolean, and the worker checks every knob against its workflow's own schema at start. */
+const WorkflowKnobs = z.record(
+  workflowName,
+  z.record(
+    z.string().max(100),
+    z.union(
+      [z.number(), z.string().max(200), z.boolean()],
+      'set each workflow knob to a number, a text or true or false',
+    ),
+  ),
+);
+
+/** The root `edgar.toml` of a workspace. Unknown keys are refused; `[workflows."<name>"]` sets a workflow's knobs for every project. */
 export const WorkspaceFile = z.strictObject({
   workspace: z.strictObject({
     name: WorkspaceName,
@@ -202,14 +219,10 @@ export const WorkspaceFile = z.strictObject({
     .default({ skills: [] }),
   routing: z.strictObject({ default_project: ProjectName.optional() }).optional(),
   checks: ChecksSection.optional(),
+  workflows: WorkflowKnobs.default({}),
 });
 /** The root `edgar.toml` of a workspace, parsed. */
 export type WorkspaceFile = z.infer<typeof WorkspaceFile>;
-
-const workflowName = z
-  .string()
-  .max(100)
-  .regex(/^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/, 'use a workflow name such as card.to-pr');
 
 const stateName = z
   .string()
@@ -473,7 +486,7 @@ const ProjectStack = z
     path: ['screenshots'],
   });
 
-/** `projects/<name>/edgar.toml`. `protected` under `[project]` lists the path globs agents never edit: the session guard refuses an edit there, and a change that touches one waits for a person before its pull request; a repository without a branch uses its default branch, its `labels` go on every pull request Edgar opens there, and `private` lets those pull requests link the card; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; `[stages.<step>]` gives an agent step its own `timeout_minutes`, `agent`, `approval` and `enabled`; `[approvals]` `add` lists the gates a person must clear before Edgar acts, `push_branch` or `open_pr`, and only adds to the gates that always hold; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker; `[releases]` names the extension mount, service and environment a merged fix waits to run in, and how many days before the team is asked to check; `[slot_environment]` names the extension mount that gives each run of the project a running environment, such as a dev stack, once its checkout is set up; `[stack]` runs a dev stack for each run from the project folder's `compose.yaml`, on a slot leased from a pool, in place of `[slot_environment]`. */
+/** `projects/<name>/edgar.toml`. `protected` under `[project]` lists the path globs agents never edit: the session guard refuses an edit there, and a change that touches one waits for a person before its pull request; a repository without a branch uses its default branch, its `labels` go on every pull request Edgar opens there, and `private` lets those pull requests link the card; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; `[stages.<step>]` gives an agent step its own `timeout_minutes`, `agent`, `approval` and `enabled`; `[approvals]` `add` lists the gates a person must clear before Edgar acts, `push_branch` or `open_pr`, and only adds to the gates that always hold; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker; `[releases]` names the extension mount, service and environment a merged fix waits to run in, and how many days before the team is asked to check; `[slot_environment]` names the extension mount that gives each run of the project a running environment, such as a dev stack, once its checkout is set up; `[stack]` runs a dev stack for each run from the project folder's `compose.yaml`, on a slot leased from a pool, in place of `[slot_environment]`; `[workflows."<name>"]` sets a workflow's knobs for this project, over edgar.toml's. */
 export const ProjectFile = z
   .strictObject({
     project: z.strictObject({
@@ -554,6 +567,7 @@ export const ProjectFile = z
       ),
     routing: ProjectRouting.default({ aliases: [] }),
     stages: ProjectStages.default({}),
+    workflows: WorkflowKnobs.default({}),
     approvals: z
       .strictObject({
         add: z

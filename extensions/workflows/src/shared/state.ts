@@ -11,6 +11,7 @@ import { PullWatch } from '@edgar/engine';
 import { z } from 'zod';
 import { FactRef } from '@edgar/agents';
 import { Plan, type Json } from '../card/plan';
+import { reviewLimits } from '../verdicts/review';
 
 const json: z.ZodType<Json> = z.json();
 
@@ -62,16 +63,17 @@ export const RunInput = z.strictObject({
 /** The input a card.to-pr run starts with. */
 export type RunInput = z.infer<typeof RunInput>;
 
-/** One stage's settings as a run keeps them from the project's `[stages]`: the agent that runs it in place of the workflow's own, whether a person approves before it starts, and whether it runs at all. */
+/** One stage's settings as a run keeps them from the project's `[stages]`: the agent that runs it in place of the workflow's own, the minutes one turn may run, absent on a run kept before timeouts were, whose sessions read the project file, whether a person approves before it starts, and whether it runs at all. */
 export const StageSettings = z.strictObject({
   agent: z.string().min(1).max(40).exactOptional(),
+  timeoutMinutes: z.int().min(1).max(240).exactOptional(),
   approval: z.enum(['none', 'before']).default('none'),
   enabled: z.boolean().default(true),
 });
 /** One stage's settings as a run keeps them. */
 export type StageSettings = z.infer<typeof StageSettings>;
 
-/** What the workflow needs to know about the run's project: its forge, repository, checks, CI, whether its commits are signed off, the labels its pull requests get, the path globs a change to which waits for a person, the labels that mark a card a bug, the gates a person clears before the branch, whether its repository is private, so its pull requests may link the card, non-secret configuration, the workspace's other projects with their repositories, which a change may also need, where its releases are read when it waits for a merged fix to run, and its stage settings, which the first step keeps for the whole run; a state stored before sign-off, labels, protected paths, privacy or stage settings existed reads as not signed off, unlabeled, protecting nothing, public and running every stage as the workflow does. */
+/** What the workflow needs to know about the run's project: its forge, repository, checks, CI, whether its commits are signed off, the labels its pull requests get, the path globs a change to which waits for a person, the labels that mark a card a bug, the gates a person clears before the branch, whether its repository is private, so its pull requests may link the card, non-secret configuration, the workspace's other projects with their repositories, which a change may also need, where its releases are read when it waits for a merged fix to run, its stage settings and its `[workflows."card.to-pr"]` knobs, which the first step keeps for the whole run; a state stored before sign-off, labels, protected paths, privacy, stage settings or knobs existed reads as not signed off, unlabeled, protecting nothing, public, running every stage as the workflow does and with the workflow's own knobs. */
 export const ProjectFacts = z.strictObject({
   mount: z.string().min(1),
   repository: PullWatch.shape.repository,
@@ -111,6 +113,9 @@ export const ProjectFacts = z.strictObject({
     })
     .optional(),
   stages: z.record(z.string().min(1).max(40), StageSettings).default({}),
+  knobs: z
+    .strictObject({ growthRatio: z.number().min(1).max(10), extraFiles: z.int().min(0).max(50) })
+    .default({ growthRatio: reviewLimits.maxGrowthRatio, extraFiles: reviewLimits.maxExtraFiles }),
 });
 /** What the workflow needs to know about the run's project. */
 export type ProjectFacts = z.infer<typeof ProjectFacts>;

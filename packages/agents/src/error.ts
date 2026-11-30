@@ -410,4 +410,10 @@ export const errors = {
       'Project #{project} runs the #{stage} stage with agent "#{agent}", but no loaded AGENT.md has that name.',
     fix: 'Add agents/#{agent}/AGENT.md to the workspace, or fix the agent name under [stages.#{stage}].',
   },
+  error_workflow_knob_invalid: {
+    kind: 'invalid',
+    description:
+      '#{file} sets #{key} under [workflows."#{workflow}"], which that workflow does not take, or to a value out of range.',
+    fix: 'Remove #{key} from [workflows."#{workflow}"] in #{file}, or set it in range; docs/reference/configuration.md lists the knobs card.to-pr takes.',
+  },
 } as const satisfies ErrorCatalog;

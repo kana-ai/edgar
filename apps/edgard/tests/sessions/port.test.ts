@@ -628,6 +628,30 @@ describe('createAgentPort open', () => {
     expect(asked).toEqual([90 * 60_000, 30 * 60_000, 240 * 60_000, 30 * 60_000]);
   });
 
+  test("watches a turn with the timeout the run kept, over the project file's", async () => {
+    const asked: number[] = [];
+    const { sessions } = portWith(() => ({
+      repositoryOf: () =>
+        Promise.resolve(
+          ok({
+            repository: { name: 'example', url: 'https://example.com/octo/example.git' },
+            project: 'example',
+            checks: [],
+            stages: { implement: { timeout_minutes: 90 } },
+          }),
+        ),
+      wait: (milliseconds) => {
+        asked.push(milliseconds);
+        return new Promise<void>(() => undefined);
+      },
+    }));
+    const request = { ...requestFor('coder'), step: 'implement', timeoutMinutes: 45 };
+    const opened = await sessions.port.open(request, signal);
+    if (opened.ok)
+      await Array.fromAsync(opened.value.handle.turn({ message: 'go', context: '' }, signal));
+    expect(asked).toEqual([45 * 60_000, 30 * 60_000]);
+  });
+
   test("watches a turn only until the run's deadline when it comes before the stage's timeout", async () => {
     const asked: number[] = [];
     const { sessions } = portWith(() => ({

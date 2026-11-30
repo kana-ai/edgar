@@ -41,6 +41,9 @@ const web = {
   }),
 };
 
+/** The database and edgar.toml's knobs every project port of these tests reads with. */
+const context = { database: fresh.database, knobs: {} };
+
 const projects = new Map<string, Promise<string>>();
 
 /**
@@ -132,7 +135,7 @@ describe('the stored port', () => {
 describe('the project port', () => {
   test("reads the run's project as the workspace configures it, on the one forge", async () => {
     const run = await runOf('web');
-    const project = projectOf({ database: fresh.database, projects: [web], forges: ['github'] });
+    const project = projectOf({ ...context, projects: [web], forges: ['github'] });
     expect(await project({ runId: run, step: 'seen' })).toEqual({
       ok: true,
       value: {
@@ -147,6 +150,7 @@ describe('the project port', () => {
         bugLabels: ['bug'],
         approvals: [],
         stages: {},
+        knobs: { growthRatio: 1.5, extraFiles: 2 },
         analyze: false,
         neighbours: [],
         private: false,
@@ -158,7 +162,7 @@ describe('the project port', () => {
     });
   });
 
-  test("reads each stage's agent, approval and whether it runs, and leaves the timeout to the session port", async () => {
+  test("reads each stage's agent, timeout, approval and whether it runs", async () => {
     const run = await runOf('web');
     const staged = {
       ...web,
@@ -171,15 +175,33 @@ describe('the project port', () => {
         },
       }),
     };
-    const project = projectOf({ database: fresh.database, projects: [staged], forges: ['github'] });
+    const project = projectOf({ ...context, projects: [staged], forges: ['github'] });
     expect(await project({ runId: run, step: 'seen' })).toMatchObject({
       ok: true,
       value: {
         stages: {
-          review: { agent: 'careful-reviewer', approval: 'before', enabled: true },
-          bounce: { approval: 'none', enabled: false },
+          review: { agent: 'careful-reviewer', approval: 'before', timeoutMinutes: 240 },
+          bounce: { approval: 'none', enabled: false, timeoutMinutes: 30 },
         },
       },
+    });
+  });
+
+  test("reads card.to-pr's knobs, the project file's over edgar.toml's", async () => {
+    const run = await runOf('web');
+    const tuned = {
+      ...web,
+      file: ProjectFile.parse({
+        project: { name: 'web' },
+        repositories: [{ url: 'https://github.com/octo/web.git' }],
+        workflows: { 'card.to-pr': { review_extra_files: 4 } },
+      }),
+    };
+    const knobs = { 'card.to-pr': { review_growth_ratio: 2, review_extra_files: 1 } };
+    const project = projectOf({ ...context, knobs, projects: [tuned], forges: ['github'] });
+    expect(await project({ runId: run, step: 'seen' })).toMatchObject({
+      ok: true,
+      value: { knobs: { growthRatio: 2, extraFiles: 4 } },
     });
   });
 
@@ -192,7 +214,7 @@ describe('the project port', () => {
         repositories: [{ url: 'https://github.com/octo/web.git', ci: false }],
       }),
     };
-    const project = projectOf({ database: fresh.database, projects: [quiet], forges: ['github'] });
+    const project = projectOf({ ...context, projects: [quiet], forges: ['github'] });
     expect(await project({ runId: run, step: 'seen' })).toMatchObject({
       ok: true,
       value: { ci: 'none', checks: [] },
@@ -202,7 +224,7 @@ describe('the project port', () => {
   test('refuses a workspace with no forge, and two forges when the repository names none', async () => {
     const run = await runOf('web');
     const read = (forges: readonly string[]) =>
-      projectOf({ database: fresh.database, projects: [web], forges })({
+      projectOf({ ...context, projects: [web], forges })({
         runId: run,
         step: 'seen',
       });
@@ -229,7 +251,7 @@ describe('the project port', () => {
     });
     const forges = ['github', 'github-public'];
     const read = (forge: string) =>
-      projectOf({ database: fresh.database, projects: [named(forge)], forges })({
+      projectOf({ ...context, projects: [named(forge)], forges })({
         runId: run,
         step: 'seen',
       });
@@ -245,7 +267,7 @@ describe('the project port', () => {
 
   test('refuses a run whose project the workspace no longer has', async () => {
     const run = await runOf('gone');
-    const project = projectOf({ database: fresh.database, projects: [web], forges: ['github'] });
+    const project = projectOf({ ...context, projects: [web], forges: ['github'] });
     expect(await project({ runId: run, step: 'seen' })).toMatchObject({
       ok: false,
       error: { code: 'error_run_not_found' },

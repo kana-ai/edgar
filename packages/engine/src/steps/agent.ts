@@ -72,13 +72,14 @@ export const BudgetAnswer = z.discriminatedUnion('decision', [
   z.strictObject({ decision: z.literal('stop') }),
 ]);
 
-/** What an agent step asks the host to open: one runtime session of an agent, its run's remaining budget as the hard cap; `step` is the step's name, which the project's `[stages]` may give a timeout; `resume` continues the session a crash, a budget stop or a retry left open. */
+/** What an agent step asks the host to open: one runtime session of an agent, its run's remaining budget as the hard cap; `step` is the step's name, which the project's `[stages]` may give a timeout; `timeoutMinutes` is that timeout as the run's settings kept it, absent for a run that kept none, so the host reads the project file; `resume` continues the session a crash, a budget stop or a retry left open. */
 export interface AgentRequest {
   readonly runId: RunId;
   readonly stepId: StepId;
   readonly step: string;
   readonly sessionId: SessionId;
   readonly agent: string;
+  readonly timeoutMinutes?: number;
   readonly capMicroUsd: MicroUsd;
   readonly deadline: Date;
   readonly resume: boolean;
@@ -662,24 +663,24 @@ async function answerUnknown(
   return ok(undefined);
 }
 
+/** What a session is opened for: the step's definition, the agent and timeout its task names, the step row, the remaining money and the session to resume. */
+interface SessionStep {
+  readonly definition: AgentStep<unknown, unknown>;
+  readonly agent: string;
+  readonly timeoutMinutes: number | undefined;
+  readonly row: StepRow;
+  readonly remaining: MicroUsd;
+  readonly resumed: Resumed | undefined;
+}
+
 /**
  * Builds what the step asks the host to open: its session under the remaining money as the hard cap, resumed when one is left open, with usage recorded under the fence as the proxy meters it.
  * @param execution The execution.
- * @param step The definition, the agent its task names, the step row, the remaining money and the session to resume.
+ * @param step The step the session is opened for.
  * @param id The session id.
  * @returns The request.
  */
-function sessionRequest(
-  execution: Execution,
-  step: {
-    readonly definition: AgentStep<unknown, unknown>;
-    readonly agent: string;
-    readonly row: StepRow;
-    readonly remaining: MicroUsd;
-    readonly resumed: Resumed | undefined;
-  },
-  id: SessionId,
-): AgentRequest {
+function sessionRequest(execution: Execution, step: SessionStep, id: SessionId): AgentRequest {
   const { database, fence } = execution;
   return {
     runId: fence.runId,
@@ -687,6 +688,7 @@ function sessionRequest(
     step: step.definition.name,
     sessionId: id,
     agent: step.agent,
+    ...(step.timeoutMinutes === undefined ? {} : { timeoutMinutes: step.timeoutMinutes }),
     capMicroUsd: step.remaining,
     deadline: execution.deadline,
     resume: step.resumed !== undefined,
@@ -700,19 +702,14 @@ function sessionRequest(
 /**
  * Opens the step's session under its hard cap, starts or reopens its row, answers the calls a crash cut off, plays one turn and settles the step; a turn a shutdown or a lost lease stopped records nothing, so its session stays open and the next holder resumes it.
  * @param execution The execution.
- * @param step The definition, the step row, the port, the task's prompt and agent, the remaining money, the session to resume, and the silent session a new one replaces.
+ * @param step The definition, the step row, the port, the task's prompt, agent and timeout, the remaining money, the session to resume, and the silent session a new one replaces.
  * @returns Where the step and run ended up, the session whose conversation the runtime lost on its resume, with the running step row, or a refusal or database failure.
  */
 async function runSession(
   execution: Execution,
-  step: {
-    readonly definition: AgentStep<unknown, unknown>;
-    readonly row: StepRow;
+  step: SessionStep & {
     readonly port: AgentPort;
     readonly prompt: string;
-    readonly agent: string;
-    readonly remaining: MicroUsd;
-    readonly resumed: Resumed | undefined;
     readonly replaces: SessionId | undefined;
   },
 ): Promise<Result<StepOutcome | Lost, Problem>> {
@@ -785,7 +782,13 @@ export async function runAgent(
   if (!resumed.ok) return resumed;
   const silent = resumed.value?.kept === false ? resumed.value.id : undefined;
   const made = definition.task(input.data);
-  const task = { definition, port, prompt: made.prompt, agent: made.agent ?? definition.agent };
+  const task = {
+    definition,
+    port,
+    prompt: made.prompt,
+    agent: made.agent ?? definition.agent,
+    timeoutMinutes: made.timeoutMinutes,
+  };
   const played = await runSession(execution, {
     ...task,
     row,

@@ -68,8 +68,30 @@ function accessLines(access: Preset['access']): string[] {
   return [...sectionOf('access', { default_role: access.default_role }), ...grants];
 }
 
+/** card.to-pr's knobs at the workflow's defaults, written commented out when a preset sets no knobs, so a person sees what they can change. */
+const knobDefaults = [
+  '# [workflows."card.to-pr"]',
+  '# review_growth_ratio = 1.5',
+  '# review_extra_files = 2',
+  '',
+];
+
 /**
- * Writes the root `edgar.toml`: every run limit, with the preset's values over the defaults, and the access, workers, routing, checks and agents sections the preset sets.
+ * Writes one `[workflows."<name>"]` table per workflow a file sets knobs for, each after a blank line.
+ * @param workflows The knobs, by workflow name.
+ * @returns The tables' lines.
+ */
+function knobLines(
+  workflows: Readonly<Record<string, Readonly<Record<string, TomlValue>>>>,
+): string[] {
+  return Object.entries(workflows).flatMap(([name, knobs]) => [
+    '',
+    ...sectionOf(`workflows.${toml(name)}`, knobs).slice(0, -1),
+  ]);
+}
+
+/**
+ * Writes the root `edgar.toml`: every run limit, with the preset's values over the defaults, the access, workers, routing, checks and agents sections the preset sets, and its workflow knobs, or card.to-pr's commented out.
  * @param preset The preset.
  * @returns The file's text.
  */
@@ -91,6 +113,9 @@ function rootToml(preset: Preset): string {
     ...(preset.skills === undefined || preset.skills.length === 0
       ? []
       : sectionOf('agents', { skills: preset.skills })),
+    ...(preset.workflows === undefined
+      ? knobDefaults
+      : [...knobLines(preset.workflows).slice(1), '']),
   ].join('\n');
 }
 
@@ -151,6 +176,19 @@ function stackLines(stack: PresetProject['stack']): string[] {
 }
 
 /**
+ * Writes a table of a project file after a blank line, when the preset sets it.
+ * @param header The table's name, such as releases.
+ * @param entry The table's keys and values, if any.
+ * @returns The table's lines, none when unset.
+ */
+function innerSection(
+  header: string,
+  entry: Readonly<Record<string, TomlValue | undefined>> | undefined,
+): string[] {
+  return entry === undefined ? [] : ['', ...sectionOf(header, entry).slice(0, -1)];
+}
+
+/**
  * Writes one [[repositories]] entry of a project file, with only the settings the preset gives it.
  * @param repository The repository.
  * @returns The entry's lines, after a blank one.
@@ -170,7 +208,7 @@ function repositoryToml(repository: PresetRepository): readonly string[] {
 }
 
 /**
- * Writes a project's `edgar.toml`, with its log investigations, releases, stage timeouts, added approvals, slot environment and dev stack when the preset sets them.
+ * Writes a project's `edgar.toml`, with its log investigations, releases, stage timeouts, added approvals, slot environment, dev stack and workflow knobs when the preset sets them.
  * @param project The project.
  * @returns The file's text.
  */
@@ -180,22 +218,10 @@ function projectToml(project: PresetProject): string {
   const setup = (project.setup ?? []).flatMap((step) => tableOf('setup', step));
   const checks = (project.checks ?? []).flatMap((check) => tableOf('checks', check));
   const investigate = (project.investigate ?? []).flatMap((entry) => tableOf('investigate', entry));
-  const releases =
-    project.releases === undefined
-      ? []
-      : ['', ...sectionOf('releases', project.releases).slice(0, -1)];
   const stages = Object.entries(project.stages ?? {}).flatMap(([step, stage]) => [
     '',
     ...sectionOf(`stages.${step}`, stage).slice(0, -1),
   ]);
-  const approvals =
-    project.approvals === undefined
-      ? []
-      : ['', ...sectionOf('approvals', project.approvals).slice(0, -1)];
-  const slotEnvironment =
-    project.slot_environment === undefined
-      ? []
-      : ['', ...sectionOf('slot_environment', project.slot_environment).slice(0, -1)];
   const aliases = project.routing?.aliases ?? [];
   return [
     '[project]',
@@ -208,12 +234,13 @@ function projectToml(project: PresetProject): string {
     ...setup,
     ...checks,
     ...investigate,
-    ...releases,
+    ...innerSection('releases', project.releases),
     ...stages,
-    ...approvals,
-    ...slotEnvironment,
+    ...innerSection('approvals', project.approvals),
+    ...innerSection('slot_environment', project.slot_environment),
     ...stackLines(project.stack),
     ...(aliases.length === 0 ? [] : ['', '[routing]', `aliases = ${valueOf(aliases)}`]),
+    ...knobLines(project.workflows ?? {}),
     '',
   ].join('\n');
 }
