@@ -1,4 +1,4 @@
-import { Secret } from '@edgar/core';
+import { Secret, type LogFields, type Logger } from '@edgar/core';
 import { generateKeyPairSync } from 'node:crypto';
 import { describe, expect, test } from 'bun:test';
 import { checks, log, maximumCheckPages, rerun } from '../../src/forge/checks';
@@ -18,6 +18,49 @@ function contextWith(answers: readonly (Response | Error)[]) {
   return {
     context: { environment: { GITHUB_TOKEN: new Secret(token) }, fetch: fake.fetch },
     sent: fake.sent,
+  };
+}
+
+/** One line the forge logged. */
+interface Line {
+  readonly message: string;
+  readonly fields: LogFields | undefined;
+}
+
+/**
+ * Builds a log that keeps every line, at any level.
+ * @param lines Where the lines go.
+ * @returns The log.
+ */
+function logInto(lines: Line[]): Logger {
+  const keep = (message: string, fields?: LogFields) => {
+    lines.push({ message, fields });
+  };
+  return { info: keep, warn: keep, error: keep };
+}
+
+/**
+ * Builds a forge context with a GitHub App credential over a fake fetcher, and a log that keeps its lines.
+ * @param answers The fetcher's answers, in order, the installation token first.
+ * @returns The context, what the fetcher received and the logged lines.
+ */
+function appContext(answers: readonly (Response | Error)[]) {
+  const { privateKey } = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  });
+  const fake = replay(answers);
+  const lines: Line[] = [];
+  const environment = {
+    GITHUB_APP_ID: '123456',
+    GITHUB_APP_INSTALLATION_ID: '42',
+    GITHUB_APP_PRIVATE_KEY: new Secret(privateKey),
+  };
+  return {
+    context: { environment, fetch: fake.fetch, log: logInto(lines) },
+    sent: fake.sent,
+    lines,
   };
 }
 
@@ -201,32 +244,84 @@ describe('rerun', () => {
     });
   });
 
-  test('refuses a rerun the App was granted no write for, with no call beyond its token', async () => {
-    const { privateKey } = generateKeyPairSync('rsa', {
-      modulusLength: 2048,
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-    });
-    const fake = replay([
+  test('refuses a rerun the App was granted no write for, with no call beyond its token, and logs its grants', async () => {
+    const app = appContext([
       answer(201, {
         token: 'ghs_read_only',
         expires_at: '2099-01-01T00:00:00Z',
         permissions: { actions: 'read', checks: 'read', contents: 'write' },
       }),
     ]);
-    const environment = {
-      GITHUB_APP_ID: '123456',
-      GITHUB_APP_INSTALLATION_ID: '42',
-      GITHUB_APP_PRIVATE_KEY: new Secret(privateKey),
-    };
-    expect(
-      await rerun({ environment, fetch: fake.fetch }, 'octo/example', '4003', signal),
-    ).toMatchObject({
+    expect(await rerun(app.context, 'octo/example', '4003', signal)).toMatchObject({
       ok: false,
       error: { code: 'error_github_rerun_not_permitted', kind: 'denied', progress: 'not_sent' },
     });
-    expect(fake.sent.map((entry) => new URL(entry.url).pathname)).toEqual([
+    expect(app.sent.map((entry) => new URL(entry.url).pathname)).toEqual([
       '/app/installations/42/access_tokens',
+    ]);
+    expect(app.lines).toEqual([
+      {
+        message: 'github rerun',
+        fields: {
+          repository: 'octo/example',
+          check: '4003',
+          path: 'refused',
+          actions: 'read',
+          checks: 'read',
+          code: 'error_github_rerun_not_permitted',
+        },
+      },
+    ]);
+  });
+
+  test("logs the path a rerun took and the installation's grants", async () => {
+    const app = appContext([
+      answer(201, {
+        token: 'ghs_actions_write',
+        expires_at: '2099-01-01T00:00:00Z',
+        permissions: { actions: 'write', contents: 'write' },
+      }),
+      await fixture('forge/checks/run'),
+      await fixture('forge/checks/rerequested'),
+    ]);
+    expect(await rerun(app.context, 'octo/example', '4003', signal)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(app.lines).toEqual([
+      {
+        message: 'github rerun',
+        fields: {
+          repository: 'octo/example',
+          check: '4003',
+          path: 'actions.rerun_job',
+          actions: 'write',
+          checks: 'none',
+          code: null,
+        },
+      },
+    ]);
+  });
+
+  test('logs a token, whose grants GitHub does not list, as token', async () => {
+    const { context } = contextWith([
+      answer(200, { id: 4004, app: { id: 9, slug: 'example-ci' } }),
+      answer(403, { message: 'Resource not accessible by integration' }),
+    ]);
+    const lines: Line[] = [];
+    await rerun({ ...context, log: logInto(lines) }, 'octo/example', '4004', signal);
+    expect(lines).toEqual([
+      {
+        message: 'github rerun',
+        fields: {
+          repository: 'octo/example',
+          check: '4004',
+          path: 'checks.rerequest',
+          actions: 'token',
+          checks: 'token',
+          code: 'error_github_denied',
+        },
+      },
     ]);
   });
 

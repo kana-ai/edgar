@@ -375,22 +375,29 @@ function stacksOf(
 }
 
 /**
- * Builds what the worker hands every mount: the workspace's variables, the network, its own state on the database, and Edgar's own failures for an edgar-self mount.
+ * Builds what the worker hands every mount: the workspace's variables, the network, its own state on the database, the worker's log, and Edgar's own failures for an edgar-self mount.
  * @param environment The workspace's variables.
  * @param database The worker's database.
  * @param mounts The mounted extensions.
+ * @param logger The worker's log.
  * @returns The host context, the same object for every capability.
  */
 export function mountHost(
   environment: Environment,
   database: Database,
   mounts: readonly ExtensionMount[],
+  logger: Logger,
 ): MountContext {
   return {
     environment,
     fetch: (target: string, init: RequestInit) => fetch(target, init),
     socket: openSocket,
     state: (mountId) => mountState(database, mountId),
+    log: {
+      info: (message, fields) => logger.log('info', message, fields),
+      warn: (message, fields) => logger.log('warn', message, fields),
+      error: (message, fields) => logger.log('error', message, fields),
+    },
     failures: ownFailures(mounts, (mountId) => failureLog(database, mountId)),
   };
 }
@@ -415,7 +422,7 @@ async function prepare(
 ): Promise<Result<Prepared, Problems>> {
   const mounts = await context.load(workspace.root, environment);
   if (!mounts.ok) return mounts;
-  const host = mountHost(environment, database, mounts.value);
+  const host = mountHost(environment, database, mounts.value, context.logger);
   const sources = sourcesOf(mounts.value, host, workspace.projects);
   if (!sources.ok) return sources;
   if (sources.value.refused.length > 0)
