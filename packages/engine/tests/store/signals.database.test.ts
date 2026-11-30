@@ -6,7 +6,15 @@ import { sql } from 'kysely';
 import { memberId } from '@edgar/core';
 import { cancelRun } from '../../src/store/cancel';
 import { consumeSignal, sendSignal, type SignalInput } from '../../src/store/signals';
-import { release, runningRun, seedCardThread, seedProject, seedRun, seedStep } from '../seed';
+import {
+  placeRun,
+  release,
+  runningRun,
+  seedCardThread,
+  seedProject,
+  seedRun,
+  seedStep,
+} from '../seed';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 
 const fresh: { current?: FreshDatabase } = {};
@@ -127,6 +135,7 @@ describe('sendSignal', () => {
 
   test('leaves the deadline alone when a cancel wins the run before a person answers', async () => {
     const run = await seedRun(database(), await seedProject(database()));
+    await placeRun(database(), run, 'running');
     await database()
       .updateTable('runs')
       .set({ status: 'waiting', waiting_on: 'person', wait_signal: 'answer' })
@@ -172,6 +181,7 @@ describe('sendSignal', () => {
     const stranger = await seedRun(database(), await seedProject(database()));
     for (const run of [answered, stranger]) {
       await seedCardThread(database(), run);
+      await placeRun(database(), run, 'running');
       await database()
         .updateTable('runs')
         .set({ status: 'waiting', waiting_on: 'person', wait_signal: 'answer' })

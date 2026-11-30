@@ -5,6 +5,7 @@ import {
   feedPosition,
   microUsd,
   ok,
+  runId,
   untrusted,
   upstreamId,
   type FeedItem,
@@ -26,7 +27,7 @@ import type { FixChecks } from '../../src/feeds/recurrence';
 import type { Routing } from '../../src/feeds/routes';
 import { syncFeeds, type FeederEntry } from '../../src/feeds/sync';
 import { cardClosedSignal } from '../../src/store/signals';
-import { release, seedProject, seedRun, seedStep, testWorkflow } from '../seed';
+import { placeRun, release, seedProject, seedRun, seedStep, testWorkflow } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
 
@@ -1066,6 +1067,7 @@ async function fixedRun(
   seeded: { readonly key?: string; readonly tracker?: string } = {},
 ): Promise<RunId> {
   const run = await seedRun(database(), project, seeded.key ?? `cards:${id}`);
+  await placeRun(database(), run, 'running');
   await database()
     .updateTable('runs')
     .set({
@@ -1097,6 +1099,7 @@ async function fixedRun(
  */
 async function fixedRetry(project: ProjectId, id: string, input: JsonValue): Promise<RunId> {
   const first = await seedRun(database(), project, `cards:${id}`);
+  await placeRun(database(), first, 'running');
   await database()
     .updateTable('runs')
     .set({
@@ -1447,6 +1450,13 @@ async function finish(
   project: ProjectId,
   status: 'succeeded' | 'failed' | 'cancelled',
 ): Promise<void> {
+  const pending = await database()
+    .selectFrom('runs')
+    .select('id')
+    .where('project_id', '=', project)
+    .where('status', '=', 'pending')
+    .execute();
+  for (const run of pending) await placeRun(database(), runId.parse(run.id), 'running');
   await database()
     .updateTable('runs')
     .set({
@@ -1455,7 +1465,7 @@ async function finish(
       ...(status === 'failed' ? { failure: jsonb({ code: 'error_test_failed' }) } : {}),
     })
     .where('project_id', '=', project)
-    .where('status', '=', 'pending')
+    .where('status', '=', 'running')
     .execute();
 }
 

@@ -77,7 +77,11 @@ export async function cancelRun(
     runId,
     actor: { ...by, epoch: epoch.parse(run.epoch) },
     release,
-    run: { from: status, to: 'cancelled', set: { waiting_on: null, wait_signal: null } },
+    run: {
+      from: status,
+      to: 'cancelled',
+      set: { waiting_on: null, wait_signal: null, park_reason: null },
+    },
     ...(step === undefined ? {} : { step: { ...step, to: 'cancelled' } }),
     event: { type: 'run_cancelled', data: { by: by.id, ...said } },
   });

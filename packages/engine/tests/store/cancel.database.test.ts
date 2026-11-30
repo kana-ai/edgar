@@ -6,6 +6,7 @@ import { cancelRun } from '../../src/store/cancel';
 import { commit } from '../../src/store/guard';
 import {
   endedNotice,
+  placeRun,
   release,
   runningRun,
   seedCardThread,
@@ -109,6 +110,21 @@ describe('cancelRun', () => {
     expect([asked, again]).toEqual([ok({ state: 'requested' }), ok({ state: 'requested' })]);
     expect(cancelled).toEqual(ok({ state: 'cancelled' }));
     expect(row).toEqual({ status: 'cancelled', epoch: 1 });
+  });
+
+  test('cancels a parked run and clears its park reason', async () => {
+    const run = await seedRun(database(), await seedProject(database()));
+    await placeRun(database(), run, 'parked');
+    const result = await transaction(database(), (open) =>
+      cancelRun(open, run, { kind: 'member', id: member }, release),
+    );
+    const row = await database()
+      .selectFrom('runs')
+      .select(['status', 'park_reason'])
+      .where('id', '=', run)
+      .executeTakeFirstOrThrow();
+    expect(result.ok ? result.value : result.error.code).toEqual({ state: 'cancelled' });
+    expect(row).toEqual({ status: 'cancelled', park_reason: null });
   });
 
   test('refuses an unknown run with error_run_not_found', async () => {
