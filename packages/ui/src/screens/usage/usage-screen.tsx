@@ -40,8 +40,10 @@ export type UsageScreenProps = {
   onOpenRun: (ticket: string) => void;
   /** Moves to a page of runs, or shows another number per page from the first. */
   onRunsPage: (page: number, size: number) => void;
-  onStopRun: (ticket: string) => void;
-  onAddToRun: (ticket: string) => void;
+  /** Stops the run at its limit; without it the panel offers no Stop. */
+  onStopRun?: ((ticket: string) => void) | undefined;
+  /** Raises the run's own limit; without it the panel offers no raise. */
+  onAddToRun?: ((ticket: string) => void) | undefined;
   onRaiseLimit: () => void;
 };
 
@@ -55,9 +57,7 @@ const Body = ({ props, narrow }: { props: UsageScreenProps; narrow: boolean }) =
       <>
         <UsageHeader canExport onExport={openExport} />
         <UsageRange range="This month" meta="Loading" />
-        <UsageSkeleton
-          tabs={<BreakdownTabs tab={props.tab} meta="" onTabChange={props.onTabChange} />}
-        />
+        <UsageSkeleton tabs={<BreakdownTabs tab={props.tab} onTabChange={props.onTabChange} />} />
       </>
     );
   }

@@ -31,12 +31,16 @@ const cardWorkflow = 'card.to-pr';
 /** card.to-pr's steps in plain words, by the step names the server sends. */
 const cardSteps: ReadonlyMap<string, string> = new Map([
   ['seen', 'Saw the card'],
+  ['stage-triage', 'Checked the triage settings'],
   ['triage', 'Decided whether to work on it'],
   ['confirmed', "Checked triage's facts"],
   ['triaged', 'Read the triage'],
   ['plan', 'Wrote the plan'],
   ['planned', 'Froze the plan'],
   ['slot', 'Made a fresh checkout'],
+  ['stage-implement', 'Checked the implement settings'],
+  ['approve-implement', 'Asked you to approve the implement'],
+  ['approved-implement', 'Read your approval'],
   ['implement', 'Implement'],
   ['implemented', 'Read the change'],
   ['base', 'Checked the test fails before the fix'],
@@ -44,8 +48,14 @@ const cardSteps: ReadonlyMap<string, string> = new Map([
   ['checked', 'Read the checks'],
   ['blocked', 'Asked you how to go on'],
   ['unblocked', 'Read your answer'],
+  ['stage-review', 'Checked the review settings'],
+  ['approve-review', 'Asked you to approve the review'],
+  ['approved-review', 'Read your approval'],
   ['review', 'Review'],
   ['reviewed', 'Listed the findings'],
+  ['stage-bounce', 'Checked the reproduction settings'],
+  ['approve-bounce', 'Asked you to approve the reproduction'],
+  ['approved-bounce', 'Read your approval'],
   ['bounce', 'Reproduce the findings'],
   ['bounced', 'Kept the findings that reproduce'],
   ['round', 'Compared the round with the last one'],
@@ -54,6 +64,9 @@ const cardSteps: ReadonlyMap<string, string> = new Map([
   ['fixed', 'Read the fix'],
   ['park', 'Asked you about a stuck review'],
   ['answered', 'Read your answer'],
+  ['stage-vet', 'Checked the final check settings'],
+  ['approve-vet', 'Asked you to approve the final check'],
+  ['approved-vet', 'Read your approval'],
   ['vet', 'Final check before the pull request'],
   ['vetted', 'Read what was not proved'],
   ['hold', 'Asked you to release it'],
@@ -151,6 +164,31 @@ const needNote = {
   approval: 'Needs an approval',
 } as const satisfies Record<'question' | 'approval', string>;
 
+/** A stage with its steps, as the timeline names them. */
+type NamedStage = {
+  readonly label: string;
+  readonly steps: readonly { readonly label: string }[];
+};
+
+/**
+ * Finds the stage a failed or declined run stopped in, by the step the server says it stopped at, since its stage count still reads the last stage.
+ * @param detail The run.
+ * @param stages The timeline's stages.
+ * @returns The stage's index, or -1 when the run did not stop or no stage holds that step.
+ */
+export function stoppedIndexOf(
+  detail: Pick<OutputOf<'runsGet'>, 'stoppedAt'>,
+  stages: readonly NamedStage[],
+): number {
+  const step = detail.stoppedAt?.toLowerCase();
+  if (step === undefined) return -1;
+  return stages.findIndex(
+    (stage) =>
+      stage.label.toLowerCase() === step ||
+      stage.steps.some((row) => row.label.toLowerCase() === step),
+  );
+}
+
 /**
  * Lists the stages and finds the one the run is on: the first that is not done, else the last.
  * @param detail The run.
@@ -163,10 +201,11 @@ export function stagesOf(
 ): StageProgress {
   const stages = timeline?.stages ?? [];
   const open = stages.findIndex((stage) => stage.state !== 'done');
+  const stopped = stoppedIndexOf(detail, stages);
   const waits = detail.state === 'waiting' || detail.needs !== null;
   return {
     names: stages.map((stage) => stage.label),
-    current: open === -1 ? Math.max(stages.length - 1, 0) : open,
+    current: stopped !== -1 ? stopped : open === -1 ? Math.max(stages.length - 1, 0) : open,
     tone: waits ? 'wait' : 'run',
     note: detail.needs === null ? undefined : needNote[detail.needs],
   };

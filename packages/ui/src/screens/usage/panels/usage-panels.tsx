@@ -91,11 +91,13 @@ export type OverrunPanelProps = {
   overrun: Overrun;
   canManage: boolean;
   onClose: () => void;
-  onStop: (ticket: string) => void;
-  onAdd: (ticket: string) => void;
+  /** Stops the run; the panel shows no Stop without it. */
+  onStop?: ((ticket: string) => void) | undefined;
+  /** Raises the run's limit; the panel shows no raise without it. */
+  onAdd?: ((ticket: string) => void) | undefined;
 };
 
-/** A run parked at its own limit: the same panel and choices as the Run page. */
+/** A run parked at its own limit: the same panel and choices as the Run page, each choice only when it has a handler. */
 export const OverrunPanel = ({ overrun, canManage, onClose, onStop, onAdd }: OverrunPanelProps) => (
   <DetailPanel
     open
@@ -129,23 +131,27 @@ export const OverrunPanel = ({ overrun, canManage, onClose, onStop, onAdd }: Ove
           </p>
         ),
       )}
-      {canManage ? (
+      {canManage && (onStop !== undefined || onAdd !== undefined) ? (
         <div className="flex gap-2">
-          <Button
-            onClick={() => {
-              onStop(overrun.ticket);
-            }}
-          >
-            Stop run
-          </Button>
-          <Button
-            variant="primary"
-            onClick={() => {
-              onAdd(overrun.ticket);
-            }}
-          >
-            {overrun.addLabel}
-          </Button>
+          {onStop === undefined ? null : (
+            <Button
+              onClick={() => {
+                onStop(overrun.ticket);
+              }}
+            >
+              Stop run
+            </Button>
+          )}
+          {onAdd === undefined ? null : (
+            <Button
+              variant="primary"
+              onClick={() => {
+                onAdd(overrun.ticket);
+              }}
+            >
+              {overrun.addLabel}
+            </Button>
+          )}
         </div>
       ) : null}
     </div>

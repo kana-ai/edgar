@@ -16,6 +16,7 @@ const usage = `Usage:
   edgar init <folder> [--preset starter|<file.toml>] [--force]   create a workspace
   edgar doctor [folder]                            check a workspace and its database
   edgar run demo [folder] [--hold <seconds>]       start a run of the built-in demo workflow
+  edgar run card <projectId> <cardId> [--mount <id>]   start a run for one card, as its feeder would
   edgar events <run id> [folder]                   print a run's events in order
   edgar guard --socket <path> [--shell <tool>]     answer a Claude Code PreToolUse hook from stdin
   edgar inspect tools                              print the tool schemas served on /mcp
@@ -144,7 +145,7 @@ function remote(match: CommandMatch): Promise<number> {
  */
 async function main(argv: readonly string[]): Promise<number> {
   const [name, ...rest] = argv;
-  const command = parseCommand(name);
+  const command = name === 'run' && rest[0] === 'card' ? undefined : parseCommand(name);
   if (command === undefined) {
     if (name === 'inspect' && rest[0] === 'tools') return inspectTools(terminal);
     const match = matchCommand(argv);

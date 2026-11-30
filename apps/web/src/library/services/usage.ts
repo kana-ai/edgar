@@ -1,4 +1,4 @@
-import type { Client, Outcome, OutputOf } from '@edgar/contracts';
+import type { Client, Outcome, OutputOf, Refusal } from '@edgar/contracts';
 import { formatCents } from '@edgar/ui/data-display';
 import type {
   Budget,
@@ -15,11 +15,14 @@ import type {
 import type { UsagePaging } from '#web/library/rules/address';
 import { dayOf } from '#web/library/rules/format';
 import { remoteOf } from '#web/library/rules/outcome';
-import { starterOf, ticketOf } from '#web/library/rules/runs';
+import { starterOf, statusOf, ticketOf, whenOf } from '#web/library/rules/runs';
 
 type Page = OutputOf<'usage'>;
 type Row = Page['rows'][number];
-type Run = OutputOf<'runsGet'>;
+type Run = OutputOf<'runsList'>['runs'][number];
+
+/** The moment the page is drawn and the zone its clocks are shown in. */
+type Clock = { readonly now: Date; readonly zone: string };
 
 /** The days Usage covers: the first of this month to today, in the shown zone. */
 export type UsageWindow = { readonly first: string; readonly today: string };
@@ -130,14 +133,16 @@ function tokensOf(entry: Row) {
 }
 
 /**
- * Names each run on the page by its short ticket, "No card" when it has none, and a count after the first run of the same name, so revisions of one card stay apart.
+ * Names each run on the page by its short ticket, "No card" when it has none, and a count after the first run of the same name, so revisions of one card stay apart; the Card cell shows the short name and the revision apart, and the status says what the run came to.
  * @param rows The run rows, costliest first.
  * @param runs The runs read for them.
+ * @param clock The moment and zone Started is written in.
  * @returns The table rows and the run behind each name.
  */
 function runsOf(
   rows: readonly Row[],
   runs: readonly Run[],
+  clock: Clock,
 ): { readonly table: readonly RunCost[]; readonly runIds: UsageShown['runIds'] } {
   const named: Record<string, string> = {};
   const seen = new Map<string, number>();
@@ -155,10 +160,14 @@ function runsOf(
     return [
       {
         ticket,
+        card: name,
+        note: link.meta,
         href: link.href,
         title: run.title,
+        project: run.project,
+        started: whenOf(run.createdAt, clock.now, clock.zone),
         startedBy: starterOf(run.who),
-        status: { state: run.state },
+        status: statusOf(run),
         tokens: `${tokensIn} / ${tokensOut}`,
         cents: entry.cents,
         estimate: run.state === 'running' || run.state === 'claimed',
@@ -224,11 +233,11 @@ function breakdownOf(answers: UsageAnswers): {
 
 /**
  * Maps this month's pages and one page of runs onto the Usage screen.
- * shortcut: a drilled day lists no runs yet; read them with the usage route for that one day when the day panel can show loading and failure.
  * @param window The window.
  * @param answers The pages by day, step and model, and the runs of the page shown.
  * @param runs The runs read for the run rows.
  * @param paging The page of runs shown and its size.
+ * @param clock The moment and zone run times are written in.
  * @returns The screen's data and the run behind each ticket.
  */
 export function usageOf(
@@ -236,9 +245,10 @@ export function usageOf(
   answers: UsageAnswers,
   runs: readonly Run[],
   paging: UsagePaging,
+  clock: Clock,
 ): UsageShown {
   const days = daysOf(window, answers.days);
-  const { table, runIds } = runsOf(answers.runs.rows, runs);
+  const { table, runIds } = runsOf(answers.runs.rows, runs, clock);
   const { stages, models } = breakdownOf(answers);
   const total = answers.days.totalCents;
   const count = answers.runs.count;
@@ -249,10 +259,10 @@ export function usageOf(
     budget: budgetOf(window, days, total),
     chart: chartOf(days),
     meta: {
-      run: `${count} ${count === 1 ? 'run' : 'runs'}`,
+      run: String(count),
+      day: String(days.length),
       stage: `${stages.length} ${stages.length === 1 ? 'stage' : 'stages'}`,
-      model: `${models.length} ${models.length === 1 ? 'model' : 'models'}`,
-      day: `${days.length} days`,
+      model: String(models.length),
     },
     runs: {
       kind: 'top',
@@ -343,8 +353,34 @@ async function runPageOf(
   };
 }
 
+/** The refusal when the run list leaves out a run that a usage row names, so no row is dropped silently. */
+const leftOut: Refusal = { code: 'unavailable', message: 'A run behind this usage did not load.' };
+
+/** The most run ids the run list takes in one call. */
+const idsPerCall = 100;
+
 /**
- * Reads this month's usage by day, every step and model, one page of runs by spend, and each run on that page, for the Usage screen; any refusal makes the whole page unavailable, so no row is dropped silently.
+ * Reads the runs behind run rows, up to 100 in each list call, one call after another.
+ * @param client The client for this request.
+ * @param rows The run rows, each keyed by its run id.
+ * @returns The runs, or the refusal, also when the list leaves out a run.
+ */
+async function runsNamed(client: Client, rows: readonly Row[]): Promise<Outcome<readonly Run[]>> {
+  const runs: Run[] = [];
+  for (let start = 0; start < rows.length; start += idsPerCall) {
+    const part = rows.slice(start, start + idsPerCall);
+    const listed = await client.call('runsList', {
+      ids: part.map((entry) => entry.key).join(','),
+      limit: part.length,
+    });
+    if (!listed.ok) return listed;
+    runs.push(...listed.value.runs);
+  }
+  return runs.length === rows.length ? { ok: true, value: runs } : { ok: false, error: leftOut };
+}
+
+/**
+ * Reads this month's usage by day, every step and model, one page of runs by spend, and the runs on that page in one list call, for the Usage screen; any refusal, or a run the list leaves out, makes the whole page unavailable, so no row is dropped silently.
  * @param client The client for this request.
  * @param now The moment the page is drawn.
  * @param zone The zone days are counted in.
@@ -368,47 +404,41 @@ export async function loadUsage(
   if (!days.ok || !runs.ok || !steps.ok || !models.ok) {
     return { usage: { state: 'loaded', result: { ok: false, error: 'unavailable' } }, runIds: {} };
   }
-  const read = await Promise.all(
-    runs.value.rows.map(async (entry) => client.call('runsGet', { runId: entry.key })),
-  );
-  if (!read.every((run) => run.ok)) {
+  const named = await runsNamed(client, runs.value.rows);
+  if (!named.ok) {
     return { usage: { state: 'loaded', result: { ok: false, error: 'unavailable' } }, runIds: {} };
   }
   const shown = usageOf(
     window,
     { days: days.value, runs: runs.value, steps: steps.value, models: models.value },
-    read.flatMap((run) => (run.ok ? [run.value] : [])),
+    named.value,
     paging,
+    { now, zone },
   );
   return { usage: remoteOf({ ok: true, value: shown.data }), runIds: shown.runIds };
 }
 
 /**
- * Reads every run that spent on one day, costliest first, for the day panel; a refused page or run refuses the day, so no row is dropped silently.
- * shortcut: reads each run of the day one by one, as the runs table does; read them in one call when the usage route answers with the run's facts.
+ * Reads every run that spent on one day, costliest first, for the day panel, its runs read 100 at a time; a refused page, or a run the list leaves out, refuses the day, so no row is dropped silently.
  * @param client The client for this request.
  * @param day The day, `YYYY-MM-DD` in the zone.
  * @param zone The zone days are counted in.
+ * @param now The moment the panel is drawn.
  * @returns The day's runs with their cost, or the refusal.
  */
 export async function dayRunsOf(
   client: Client,
   day: string,
   zone: string,
+  now: Date,
 ): Promise<Outcome<readonly CostLine[]>> {
   const rows = await pagesOf(client, { from: day, to: day, zone }, 'run', Number.POSITIVE_INFINITY);
   if (!rows.ok) return rows;
-  const read = await Promise.all(
-    rows.value.rows.map(async (entry) => client.call('runsGet', { runId: entry.key })),
-  );
-  const runs: Run[] = [];
-  for (const run of read) {
-    if (!run.ok) return run;
-    runs.push(run.value);
-  }
+  const runs = await runsNamed(client, rows.value.rows);
+  if (!runs.ok) return runs;
   return {
     ok: true,
-    value: runsOf(rows.value.rows, runs).table.map((line) => ({
+    value: runsOf(rows.value.rows, runs.value, { now, zone }).table.map((line) => ({
       ticket: line.ticket,
       title: line.title,
       state: line.status.state,

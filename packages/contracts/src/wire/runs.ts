@@ -64,13 +64,21 @@ export type RunListItem = z.output<typeof RunListItem>;
 /** Home's open groups: `waiting` waits on a person, `running` is claimed, running or waiting on a signal or a time, and `queued` waits for a worker. */
 const RunPhase = z.enum(['waiting', 'running', 'queued', 'finished']);
 
-/** The filters and page of a run list: `startedBy` keeps the runs the signed-in member (`me`) or the member with that email started, `repository` the runs whose ticket names that repository (`owner/name#12`), `since` the runs created at or after that time, and `offset` skips that many runs, so a page can be reached by its number. */
+/** Up to 100 run ids joined by commas, as a query string can carry them. */
+const RunIds = z
+  .string()
+  .max(3_699)
+  .regex(/^[0-9a-f-]{36}(?:,[0-9a-f-]{36}){0,99}$/i);
+
+/** The filters and page of a run list: `ids` keeps only the runs named, chat runs included, `startedBy` keeps the runs the signed-in member (`me`) or the member with that email started, `repository` the runs whose ticket names that repository (`owner/name#12`), `search` the runs whose ticket, card key or title holds that text in any case, `since` the runs created at or after that time, and `offset` skips that many runs, so a page can be reached by its number. */
 export const RunsQuery = z.strictObject({
+  ids: RunIds.optional(),
   state: RunState.optional(),
   phase: RunPhase.optional(),
   startedBy: z.union([z.literal('me'), z.email().max(320)]).optional(),
   project: ProjectSlug.optional(),
   ticket: z.string().max(40).optional(),
+  search: z.string().trim().min(1).max(100).optional(),
   repository: Repository.optional(),
   since: Instant.optional(),
   finishedSince: Instant.optional(),

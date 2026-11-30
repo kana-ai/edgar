@@ -20,6 +20,7 @@ import { jsonb, transaction, type Database, type DatabaseTransaction } from '@ed
 import {
   cardStage,
   enqueueNotice,
+  enqueueQuestion,
   feedStatuses,
   owe,
   PullWatch,
@@ -190,7 +191,25 @@ function neighboursOf(project: Project, projects: readonly Project[]): ProjectFa
 }
 
 /**
- * Reads what the workflow needs of a project: the workspace's other projects, its first repository, the forge mount it names or the only one mounted, whether its commits are signed off, the labels its pull requests get, whether it is private, its protected globs, its checks and the configuration a plan freezes.
+ * Reads a project's stage settings as a run keeps them: each stage's agent, approval and whether it runs; the timeout stays with the session port.
+ * @param project The project.
+ * @returns The settings, by step name.
+ */
+function stagesOf(project: Project): ProjectFacts['stages'] {
+  return Object.fromEntries(
+    Object.entries(project.file.stages).map(([stage, settings]) => [
+      stage,
+      {
+        approval: settings.approval,
+        enabled: settings.enabled,
+        ...(settings.agent === undefined ? {} : { agent: settings.agent }),
+      },
+    ]),
+  );
+}
+
+/**
+ * Reads what the workflow needs of a project: the workspace's other projects, its first repository, the forge mount it names or the only one mounted, whether its commits are signed off, the labels its pull requests get, whether it is private, its protected globs, its checks, its stage settings and the configuration a plan freezes.
  * shortcut: a repository with no branch is taken as main; add the default branch to the project file when a target needs it.
  * @param project The project.
  * @param forges The mounted forges by mount id.
@@ -234,6 +253,7 @@ function factsOf(
     neighbours: neighboursOf(project, projects),
     bugLabels: project.file.project.bug_labels,
     approvals: [...new Set(project.file.approvals.add)],
+    stages: stagesOf(project),
     private: first.private,
     configuration: { repository: { url: first.url, branch: first.branch ?? null }, checks },
     ...(releases === undefined
@@ -369,16 +389,16 @@ export function askOf(): CardPorts['ask'] {
 }
 
 /**
- * Builds the port that queues a notice for people in the step's own transaction, keyed by run so a replayed step queues it once.
+ * Builds the port that queues a notice for people in the step's own transaction, keyed by run so a replayed step queues it once; a question goes into the run's thread once a person answered there.
  * @returns The port.
  */
 export function notifyOf(): CardPorts['notify'] {
-  return (context, notice, key) =>
-    enqueueNotice(context.transaction, {
-      runId: context.runId,
-      dedupeKey: `${context.runId}:${key}`,
-      notice,
-    });
+  return (context, notice, key) => {
+    const queued = { runId: context.runId, dedupeKey: `${context.runId}:${key}` };
+    return notice.kind === 'question'
+      ? enqueueQuestion(context.transaction, { ...queued, notice })
+      : enqueueNotice(context.transaction, { ...queued, notice });
+  };
 }
 
 /**

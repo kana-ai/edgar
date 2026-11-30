@@ -77,6 +77,42 @@ describe('checks', () => {
     });
   });
 
+  test('keeps only the newest run of a check, so a cancelled run a newer one replaced does not fail the commit', async () => {
+    const { context } = contextWith([
+      answer(200, {
+        total_count: 3,
+        check_runs: [
+          { id: 9, name: 'package_versions', status: 'completed', conclusion: 'success' },
+          { id: 8, name: 'build', status: 'completed', conclusion: 'success' },
+          { id: 7, name: 'package_versions', status: 'completed', conclusion: 'cancelled' },
+        ],
+      }),
+    ]);
+    expect(await checks(context, 'octo/example', sha, signal)).toEqual({
+      ok: true,
+      value: [
+        { id: '9', name: 'package_versions', verdict: 'passed' },
+        { id: '8', name: 'build', verdict: 'passed' },
+      ],
+    });
+  });
+
+  test('a newer failing run of a check outweighs an older passing one', async () => {
+    const { context } = contextWith([
+      answer(200, {
+        total_count: 2,
+        check_runs: [
+          { id: 5, name: 'test', status: 'completed', conclusion: 'success' },
+          { id: 6, name: 'test', status: 'completed', conclusion: 'failure' },
+        ],
+      }),
+    ]);
+    expect(await checks(context, 'octo/example', sha, signal)).toEqual({
+      ok: true,
+      value: [{ id: '6', name: 'test', verdict: 'failed' }],
+    });
+  });
+
   test('reads every page until the total is reached', async () => {
     const run = (id: number) => ({
       id,
@@ -123,16 +159,45 @@ describe('checks', () => {
 });
 
 describe('rerun', () => {
-  test('rerequests the check run', async () => {
-    const { context, sent } = contextWith([await fixture('forge/checks/rerequested')]);
+  test('reruns the job of a check GitHub Actions runs, which the Checks API refuses to rerequest', async () => {
+    const { context, sent } = contextWith([
+      await fixture('forge/checks/run'),
+      await fixture('forge/checks/rerequested'),
+    ]);
     expect(await rerun(context, 'octo/example', '4003', signal)).toEqual({
       ok: true,
       value: undefined,
     });
-    expect(sent[0]?.init.method).toBe('POST');
-    expect(new URL(sent[0]?.url ?? '').pathname).toBe(
-      '/repos/octo/example/check-runs/4003/rerequest',
-    );
+    expect(sent.map((entry) => [entry.init.method, new URL(entry.url).pathname])).toEqual([
+      ['GET', '/repos/octo/example/check-runs/4003'],
+      ['POST', '/repos/octo/example/actions/jobs/4003/rerun'],
+    ]);
+  });
+
+  test('rerequests a check another app runs', async () => {
+    const { context, sent } = contextWith([
+      answer(200, { id: 4004, app: { id: 9, slug: 'example-ci' } }),
+      await fixture('forge/checks/rerequested'),
+    ]);
+    expect(await rerun(context, 'octo/example', '4004', signal)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(sent.map((entry) => [entry.init.method, new URL(entry.url).pathname])).toEqual([
+      ['GET', '/repos/octo/example/check-runs/4004'],
+      ['POST', '/repos/octo/example/check-runs/4004/rerequest'],
+    ]);
+  });
+
+  test('keeps a refused rerun as the denied failure it is', async () => {
+    const { context } = contextWith([
+      answer(200, { id: 4004, app: { id: 9, slug: 'example-ci' } }),
+      answer(403, { message: 'Resource not accessible by integration' }),
+    ]);
+    expect(await rerun(context, 'octo/example', '4004', signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_denied', kind: 'denied', operation: 'checks.rerequest' },
+    });
   });
 
   test('refuses a check id that is not a number without a request', async () => {

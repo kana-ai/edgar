@@ -13,6 +13,7 @@ import {
   type FeedPosition,
   type MicroUsd,
   type PollPage,
+  type Problem,
   type Result,
   type RunId,
   type Trust,
@@ -514,7 +515,7 @@ function itemInput(item: StoredItem) {
  * @returns The new run, and the card it files on its feed's tracker, if it files one.
  */
 function runOf(
-  feed: ClaimedFeed,
+  feed: Pick<ClaimedFeed, 'project_id' | 'extension' | 'name' | 'settings'>,
   item: StoredItem,
   trust: Trust,
   options: PollOptions,
@@ -569,7 +570,10 @@ function runOf(
  * @param options The tick's grants and Edgar's own accounts.
  * @returns The rules.
  */
-function rulesOf(feed: PolledFeed, options: PollOptions): TrustRules {
+function rulesOf(
+  feed: Pick<PolledFeed, 'slug' | 'kind' | 'settings'>,
+  options: PollOptions,
+): TrustRules {
   return {
     ...options.access,
     project: feed.slug,
@@ -608,11 +612,11 @@ async function targetOf(
 }
 
 /**
- * Cleans and bounds the text, labels, findings and context a feeder gave an item.
+ * Cleans and bounds the text of an item a feeder read, as it is stored and as its run carries it.
  * @param raw The item as the feeder read it.
- * @returns The item as it is stored.
+ * @returns The item, its text cleaned and clipped.
  */
-function storedOf(raw: FeedItem): StoredItem {
+function cleanedOf(raw: FeedItem): StoredItem {
   return {
     ...raw,
     title: clipBytes(clean(raw.title), titleBytes),
@@ -621,6 +625,81 @@ function storedOf(raw: FeedItem): StoredItem {
     findings: findingsOf(raw),
     ...contextOf(raw),
   };
+}
+
+/**
+ * Stores one version of an item under a feed, once.
+ * @param open The transaction.
+ * @param feed The feed that read it.
+ * @param item The item, its text cleaned.
+ * @param trust Whether its author is on the team.
+ * @returns The new row's id, or undefined when that version is stored already.
+ */
+async function insertItem(
+  open: DatabaseTransaction,
+  feed: Pick<PolledFeed, 'feed_id'>,
+  item: StoredItem,
+  trust: Trust,
+): Promise<{ readonly id: string } | undefined> {
+  return open
+    .insertInto('feed_items')
+    .values({
+      feed_id: feed.feed_id,
+      upstream_id: item.upstreamId,
+      upstream_version: item.version,
+      author_id: item.author.id,
+      trust,
+      title: item.title,
+      body: item.body,
+      state: item.state,
+      assigned_to_edgar: item.assignedToEdgar === true,
+    })
+    .onConflict((conflict) =>
+      conflict.columns(['feed_id', 'upstream_id', 'upstream_version']).doNothing(),
+    )
+    .returning('id')
+    .executeTakeFirst();
+}
+
+/** A feed one card is started on, as a card request reads it: what its run and its trust rules need. */
+export type CardFeed = Pick<
+  PolledFeed,
+  'feed_id' | 'project_id' | 'extension' | 'name' | 'settings' | 'slug' | 'kind'
+>;
+
+/**
+ * Starts the run of one card an Admin asked for, the way a poll does: the card is stored once per version under the feed, its trust comes from the feed's rules, and its run takes the trigger key a poll makes, so a later poll of the card finds that run and a card that has a run gets it back. It is worked alone, never batched, whatever its age.
+ * @param open The request's transaction.
+ * @param feed The feed the card comes from.
+ * @param raw The card as the feeder read it.
+ * @param options The workflows, release, budget and deadline.
+ * @returns The run and whether it started now, or error_card_own, error_card_closed or error_feed_item_invalid.
+ */
+export async function startCard(
+  open: DatabaseTransaction,
+  feed: CardFeed,
+  raw: FeedItem,
+  options: PollOptions,
+): Promise<Result<{ readonly runId: RunId; readonly started: boolean }, Problem>> {
+  const card = clean(raw.upstreamId);
+  const misfit = misfitOf(raw);
+  if (misfit !== undefined)
+    return err(problem(errors, 'error_feed_item_invalid', { item: card, field: misfit }));
+  const trust = intake(raw, rulesOf(feed, options));
+  if (trust === 'dropped') return err(problem(errors, 'error_card_own', { card }));
+  if (raw.state !== 'open') return err(problem(errors, 'error_card_closed', { card }));
+  const item = cleanedOf(raw);
+  await insertItem(open, feed, item, trust);
+  const run = await startRun(open, runOf(feed, item, trust, options, undefined));
+  await open
+    .updateTable('feed_items')
+    .set({ run_id: run.runId })
+    .where('feed_id', '=', feed.feed_id)
+    .where('upstream_id', '=', item.upstreamId)
+    .where('upstream_version', '=', item.version)
+    .where('run_id', 'is', null)
+    .execute();
+  return ok({ runId: run.runId, started: run.created });
 }
 
 /**
@@ -641,25 +720,8 @@ async function storeItem(
 ): Promise<'skipped' | 'stored' | 'started'> {
   const trust = intake(raw, rulesOf(feed, options));
   if (trust === 'dropped') return 'skipped';
-  const item = storedOf(raw);
-  const inserted = await open
-    .insertInto('feed_items')
-    .values({
-      feed_id: feed.feed_id,
-      upstream_id: item.upstreamId,
-      upstream_version: item.version,
-      author_id: item.author.id,
-      trust,
-      title: item.title,
-      body: item.body,
-      state: item.state,
-      assigned_to_edgar: item.assignedToEdgar === true,
-    })
-    .onConflict((conflict) =>
-      conflict.columns(['feed_id', 'upstream_id', 'upstream_version']).doNothing(),
-    )
-    .returning('id')
-    .executeTakeFirst();
+  const item = cleanedOf(raw);
+  const inserted = await insertItem(open, feed, item, trust);
   if (inserted === undefined) return 'skipped';
   if (closes(feed, item)) await cancelClosed(open, feed, item, options, page);
   if (!wakes(feed, item)) return 'stored';

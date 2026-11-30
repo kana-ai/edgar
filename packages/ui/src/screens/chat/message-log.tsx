@@ -13,7 +13,7 @@ export const Pill = ({ children, onClick }: { children: ReactNode; onClick: () =
 );
 
 /** A scrolled-up reader is told what arrived below, until the app clears the count. */
-export const useMessageLog = (newBelow: number, onJumpToLatest: () => void) => {
+export const useMessageLog = (newBelow: number, onJumpToLatest: (() => void) | undefined) => {
   const log = useRef<HTMLDivElement>(null);
   const jump =
     newBelow > 0 ? (
@@ -22,7 +22,7 @@ export const useMessageLog = (newBelow: number, onJumpToLatest: () => void) => {
           /* The log's scroll listener pins it again once it reaches the bottom. */
           const el = log.current;
           el?.scrollTo({ top: el.scrollHeight });
-          onJumpToLatest();
+          onJumpToLatest?.();
         }}
       >
         <Icon icon={ArrowDown02Icon} size={14} />

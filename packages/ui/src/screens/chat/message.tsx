@@ -35,7 +35,7 @@ const ReceiptLine = ({ receipt }: { receipt: Receipt }) => (
 export type MessageViewProps = {
   message: ChatMessage;
   actions: Omit<BlockActions, 'onRetry'>;
-  onRetry: (id: string) => void;
+  onRetry?: ((id: string) => void) | undefined;
 };
 
 /** One message in a thread: yours on the right, a person or an agent on the left. */
@@ -95,9 +95,12 @@ export const MessageView = ({ message, actions, onRetry }: MessageViewProps) => 
                 writing={message.state === 'writing' && i === last}
                 actions={{
                   ...actions,
-                  onRetry: () => {
-                    onRetry(message.id);
-                  },
+                  onRetry:
+                    onRetry === undefined
+                      ? undefined
+                      : () => {
+                          onRetry(message.id);
+                        },
                 }}
               />
             ))}

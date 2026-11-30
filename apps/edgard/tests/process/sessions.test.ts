@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { generateKeyPairSync } from 'node:crypto';
 import type { LogSource } from '@edgar/core';
-import { gitOptions, projectLogs } from '../../src/process/sessions';
+import { gitOptions, projectLogs, projectStageProblems } from '../../src/process/sessions';
 
 const { privateKey } = generateKeyPairSync('rsa', {
   modulusLength: 2048,
@@ -78,5 +78,28 @@ describe('projectLogs', () => {
 
   test('gives a public project no log source, so its public pull request never shows a log line', () => {
     expect(projectLogs(projects, new Map([['docker', source]]))('blog')).toEqual([]);
+  });
+});
+
+describe('projectStageProblems', () => {
+  const running = { approval: 'none', enabled: true } as const;
+
+  test('stops the start on a stage agent no AGENT.md defines, and on a required stage turned off', () => {
+    const projects = [
+      { file: { project: { name: 'shop' }, stages: { review: { ...running, agent: 'ghost' } } } },
+      { file: { project: { name: 'site' }, stages: { plan: { ...running, enabled: false } } } },
+    ];
+    expect(
+      projectStageProblems(projects, new Set(['reviewer'])).map((found) => found.code),
+    ).toEqual(['error_stage_agent_unknown', 'error_stage_required']);
+  });
+
+  test('lets a project start whose stage agents are loaded', () => {
+    const projects = [
+      {
+        file: { project: { name: 'shop' }, stages: { review: { ...running, agent: 'reviewer' } } },
+      },
+    ];
+    expect(projectStageProblems(projects, new Set(['reviewer']))).toEqual([]);
   });
 });

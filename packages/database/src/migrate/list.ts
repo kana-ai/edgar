@@ -28,7 +28,8 @@ import * as pauses from '../../migrations/0026_pauses';
 import * as publicImages from '../../migrations/0027_public_images';
 import * as eventOrder from '../../migrations/0028_event_order';
 import * as stackLeases from '../../migrations/0029_stack_leases';
-import * as feedItemStates from '../../migrations/0030_feed_item_states';
+import * as cardRequests from '../../migrations/0030_card_requests';
+import * as feedItemStates from '../../migrations/0031_feed_item_states';
 
 /** Every migration by name, imported statically so a bundled release carries them. */
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -61,5 +62,6 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0027_public_images': publicImages,
   '0028_event_order': eventOrder,
   '0029_stack_leases': stackLeases,
-  '0030_feed_item_states': feedItemStates,
+  '0030_card_requests': cardRequests,
+  '0031_feed_item_states': feedItemStates,
 };

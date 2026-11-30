@@ -46,6 +46,7 @@ import {
   failureLog,
   notifierSubscriber,
   pollFeed,
+  serveCards,
   silenceSubscriber,
   watchDeploys,
   watchPulls,
@@ -82,6 +83,7 @@ import {
   watchLoop,
   type Sources,
 } from './feeds';
+import { spendMilliseconds, watchSpend } from './spend';
 import { workerFloor, type DiskFloor } from './disk';
 import type { Logger } from './logger';
 import { askSubscriber, deliverAsk, type AskDelivery } from './asks';
@@ -519,6 +521,46 @@ interface RunOptions {
   readonly stacks: Stacks;
 }
 
+/** How long the loop that serves card requests sleeps between passes, so an Admin's ask is read within seconds. */
+const cardMilliseconds = 2_000;
+
+/**
+ * Starts the feed poll loop and the loop that serves the cards an Admin asked runs for, on the same options.
+ * @param database The worker's database.
+ * @param polled The poll's options, whose signal stops both loops.
+ * @param logger Where both loops log.
+ * @returns The two loops, settled once the signal aborted.
+ */
+function feedLoops(
+  database: Database,
+  polled: PollOptions,
+  logger: Logger,
+): readonly [Promise<void>, Promise<void>] {
+  const { signal } = polled;
+  return [
+    pollLoop(() => pollFeed(database, polled), signal, logger),
+    watchLoop('card', () => serveCards(database, polled), signal, logger, cardMilliseconds),
+  ];
+}
+
+/**
+ * Watches the workspace's money caps once a minute, when it sets any, so a reached cap is told once per window.
+ * @param database The worker's database.
+ * @param caps The workspace's money caps.
+ * @param signal Stops the watch.
+ * @param logger Where a failed look is logged.
+ * @returns The watch, done once stopped.
+ */
+function spendLoop(
+  database: Database,
+  caps: SpendCaps,
+  signal: AbortSignal,
+  logger: Logger,
+): Promise<void> {
+  if (caps.daily === undefined && caps.monthly === undefined) return Promise.resolve();
+  return watchLoop('spend', () => watchSpend(database, caps), signal, logger, spendMilliseconds);
+}
+
 /**
  * Builds what the engine of a worker runs on: its database, workflows, slots, delivery, retention, triage cap, disk floor and money caps.
  * @param options The worker's run options.
@@ -579,7 +621,7 @@ async function run(
     routes,
     fixes,
   };
-  const polling = pollLoop(() => pollFeed(database, polled), signal, logger);
+  const feeding = feedLoops(database, polled, logger);
   const watch = watchOf(sources, polled, release, signal);
   const watching = watchLoop('pull', () => watchPulls(database, watch), signal, logger);
   const deploys = { ...watch, releases: sources.releases, now: () => new Date(), held };
@@ -587,6 +629,7 @@ async function run(
   const slack = startReplies(sources, { ...options, logger }, signal);
   const sweeping = sweepOf(root, database, context, options, signal);
   const windowing = windowLoop(database, options.projects, { ...feeds, ...sources }, logger);
+  const capping = spendLoop(database, options.spend, signal, logger);
   const heartbeat = startHeartbeat(database, engine.value, { ...context, logger });
   return ok({
     check: () => engineCheck(engine.value, slack.state, options.disk),
@@ -594,7 +637,7 @@ async function run(
       clearInterval(heartbeat);
       await announce(database, { state: 'stopped', release, summary: stopText(release) }, context);
       controller.abort();
-      const loops = [polling, watching, deploying, slack.heard, sweeping, windowing];
+      const loops = [...feeding, watching, deploying, slack.heard, sweeping, windowing, capping];
       await Promise.all([engine.value.stopped, ...loops]);
     },
   });

@@ -28,7 +28,8 @@ export type IntegrationsScreenProps = {
   onSelect: (id: string | undefined) => void;
   onOpenFeeder: (id: string) => void;
   onAction: (id: string, action: string) => void;
-  onFeeder: (id: string, on: boolean) => void;
+  /** Turns a feeder on or off; without it a feeder row shows no switch. */
+  onFeeder?: ((id: string, on: boolean) => void) | undefined;
   onCheckAll: () => void;
   onAdd: () => void;
   onCancelAdd: () => void;

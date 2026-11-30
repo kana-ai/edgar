@@ -382,14 +382,14 @@ const outcomeLooks = {
 } as const satisfies Record<RunOutcome, { state: ShownState; label: string }>;
 
 /** How a run's chip shows it: a state, and the words that replace the state's own. */
-type RunStatus = { readonly state: ShownState; readonly label?: string | undefined };
+export type RunStatus = { readonly state: ShownState; readonly label?: string | undefined };
 
 /**
  * Reads how a run's chip shows it: what the run came to, when the server knows more than its state, else its state.
  * @param run The run's state and outcome.
  * @returns "Merged", "Ready for review", "Declined" and the like, or the state alone.
  */
-function statusOf(run: {
+export function statusOf(run: {
   readonly state: RunState;
   readonly outcome?: RunOutcome | undefined;
 }): RunStatus {
@@ -424,14 +424,30 @@ function issueOf(shown: string): { readonly label: string; readonly href: string
   };
 }
 
+/** What a run is named from where edgard may not say what started it. */
+export type RunNaming = Pick<TicketFacts, 'ticket' | 'ticketKey'> &
+  Partial<Pick<TicketFacts, 'source' | 'origin' | 'revision'>>;
+
 /**
  * Says which try at its ticket a run is.
  * @param run The run's ticket facts.
  * @returns "revision 2", "retry", or undefined for the card's own run.
  */
-function noteOf(run: TicketFacts): string | undefined {
+export function noteOf(run: RunNaming): string | undefined {
   if (run.revision !== undefined) return `revision ${run.revision}`;
   return run.source === 'retry' ? 'retry' : undefined;
+}
+
+/**
+ * Names a run for a place that shows one name: the card's short key or the GitHub issue, else what started it, or for a retry what started its ticket's first run, and "run", never a piece of its id.
+ * @param run The run's ticket facts; a run without its source is named "Run".
+ * @returns "ENG-412", "web#13", "Cloud Logging run" or "Run".
+ */
+export function runNameOf(run: RunNaming): string {
+  const card = issueOf(run.ticketKey ?? run.ticket)?.label ?? run.ticketKey;
+  if (card !== undefined) return card;
+  const source = sourceOf(run.origin ?? run.source ?? '');
+  return source === '' ? 'Run' : `${source} run`;
 }
 
 /**
@@ -478,7 +494,10 @@ export function rowOf(item: RunListItem, now: Date, zone: string): RunRow {
     started: whenOf(item.createdAt, now, zone),
     ticket: ticketOf(item),
     title: item.title,
-    stage: stageWords(item.stage),
+    stage:
+      item.stoppedAt === undefined
+        ? stageWords(item.stage)
+        : `Stopped at ${capitalOf(item.stoppedAt)}`,
     status: statusOf(item),
     startedBy: starterOf(item.who),
     tookSeconds: started ? item.elapsedSeconds : undefined,
@@ -514,12 +533,19 @@ export function runsOf(
 export type History = Omit<HistoryPanelProps, 'onClose' | 'failed'>;
 
 /**
- * Maps every run of one ticket to the history panel beside the run page.
- * @param ticket The ticket.
+ * Maps every run of one ticket to the history panel beside the run page; each run is named by its revision, or else when it started, and links to its page.
+ * @param ticket The ticket as the run page names it.
  * @param items Its runs, newest first.
+ * @param now The moment the page is drawn.
+ * @param zone The zone clocks are shown in.
  * @returns The panel's title, note and chain of runs; a run still working shows its cost as approximate.
  */
-export function historyOf(ticket: string, items: readonly RunListItem[]): History {
+export function historyOf(
+  ticket: string,
+  items: readonly RunListItem[],
+  now: Date,
+  zone: string,
+): History {
   const cents = items.reduce((sum, item) => sum + item.costCents, 0);
   const runs = items.length === 1 ? '1 run' : `${items.length} runs`;
   return {
@@ -530,7 +556,9 @@ export function historyOf(ticket: string, items: readonly RunListItem[]): Histor
         ? 'No runs of this ticket are left to show.'
         : 'Every run of this ticket, newest first.',
     runs: items.map((item) => ({
-      id: item.runId,
+      key: item.runId,
+      id: noteOf(item) ?? whenOf(item.createdAt, now, zone),
+      href: `/runs/${encodeURIComponent(item.runId)}`,
       state: item.state,
       title: item.title,
       costCents: item.costCents,

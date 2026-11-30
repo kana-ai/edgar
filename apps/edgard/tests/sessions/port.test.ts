@@ -1165,6 +1165,13 @@ describe('the checkout of the commit a problem was seen on', () => {
     expect(trace.git).toContain(`-C ${pinned} checkout --quiet --detach ${seenFull}`);
   });
 
+  test("opens a planning step on the pinned checkout, read-only, whichever agent the project's stages give it", async () => {
+    const { sessions, trace } = portWith(seenOn(seenFull));
+    await sessions.port.open({ ...requestFor('coder'), step: 'plan' }, signal);
+    expect(trace.specs[0]?.slot).not.toBe(`/srv/slots/${runId}`);
+    expect(trace.specs[0]).toMatchObject({ access: 'read-only' });
+  });
+
   test('keeps the implementer on the run checkout at its base', async () => {
     const { sessions, trace } = portWith(seenOn(seenFull));
     await sessions.port.open(requestFor('coder'), signal);
