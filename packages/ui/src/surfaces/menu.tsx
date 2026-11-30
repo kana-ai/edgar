@@ -1,5 +1,6 @@
 import { Menu as BaseMenu } from '@base-ui/react/menu';
 import type { ComponentPropsWithRef, ReactNode } from 'react';
+import { Kbd } from '#ui/button/index';
 import { Icon, type IconSvgElement, Tick02Icon } from '#ui/icon/index';
 import { cn, type Styled } from '#ui/styling/index';
 
@@ -43,6 +44,8 @@ export type MenuItemProps = Styled<
   title: string;
   description?: ReactNode | undefined;
   recommended?: boolean | undefined;
+  /** The keys that do the same from anywhere, shown at the end, such as "⌘,". */
+  keys?: string | undefined;
 };
 
 const MenuItem = ({
@@ -50,19 +53,23 @@ const MenuItem = ({
   title,
   description,
   recommended = false,
+  keys,
   className,
   ...props
 }: MenuItemProps) => (
   <BaseMenu.Item
     label={title}
     className={cn(
-      'grid cursor-default grid-cols-[20px_minmax(0,1fr)] gap-x-2.5 rounded-lg px-2.5 py-2 outline-none select-none',
+      'grid cursor-default gap-x-2.5 rounded-lg px-2.5 py-2 outline-none select-none',
+      keys === undefined
+        ? 'grid-cols-[20px_minmax(0,1fr)]'
+        : 'grid-cols-[20px_minmax(0,1fr)_auto] items-center',
       'data-[highlighted]:bg-hover data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50',
       className,
     )}
     {...props}
   >
-    <span>{lead === undefined ? null : <Lead lead={lead} />}</span>
+    <span className="flex">{lead === undefined ? null : <Lead lead={lead} />}</span>
     <span className="min-w-0">
       <span className="flex items-center gap-2 text-body font-medium text-ink">
         <span className="truncate">{title}</span>
@@ -76,6 +83,11 @@ const MenuItem = ({
         <span className="block text-meta text-muted">{description}</span>
       )}
     </span>
+    {keys === undefined ? null : (
+      <span aria-hidden="true" className="flex">
+        <Kbd className="text-muted">{keys}</Kbd>
+      </span>
+    )}
   </BaseMenu.Item>
 );
 
@@ -107,6 +119,37 @@ const MenuRadioItem = ({ lead, title, className, ...props }: MenuRadioItemProps)
     <BaseMenu.RadioItemIndicator className="inline-flex text-ink">
       <Icon icon={Tick02Icon} size={16} />
     </BaseMenu.RadioItemIndicator>
+  </BaseMenu.RadioItem>
+);
+
+/** One icon-only choice of a radio group: its title is its name for screen readers and its tooltip. */
+export type MenuIconRadioItemProps = Styled<
+  Omit<ComponentPropsWithRef<typeof BaseMenu.RadioItem>, 'children' | 'label'>
+> & {
+  icon: IconSvgElement;
+  title: string;
+};
+
+/**
+ * One choice of a row of icons, such as System, Light and Dark; the chosen one is drawn pressed and the menu stays open on a pick.
+ * @param props The icon, the title and the item's value.
+ * @returns The item.
+ */
+const MenuIconRadioItem = ({ icon, title, className, ...props }: MenuIconRadioItemProps) => (
+  <BaseMenu.RadioItem
+    label={title}
+    aria-label={title}
+    title={title}
+    closeOnClick={false}
+    className={cn(
+      'inline-flex size-6.5 cursor-default items-center justify-center rounded-[6px] text-muted outline-none select-none',
+      'transition-colors duration-140 ease-arrive motion-reduce:transition-none',
+      'data-[highlighted]:bg-hover data-[highlighted]:text-ink data-[checked]:bg-panel data-[checked]:text-ink data-[checked]:shadow-card',
+      className,
+    )}
+    {...props}
+  >
+    <Icon icon={icon} size={16} />
   </BaseMenu.RadioItem>
 );
 
@@ -146,5 +189,6 @@ export const Menu = {
   Label: MenuLabel,
   RadioGroup: BaseMenu.RadioGroup,
   RadioItem: MenuRadioItem,
+  IconRadioItem: MenuIconRadioItem,
   Separator: MenuSeparator,
 };

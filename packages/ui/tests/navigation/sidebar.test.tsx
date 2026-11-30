@@ -108,12 +108,15 @@ describe('Sidebar', () => {
         settings += 1;
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Account menu: Ada Park' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Account menu: Ada Park/ }));
     await act(async () => undefined);
     const appearance = screen.getByRole('group', { name: 'Appearance' });
     const choices = within(appearance).getAllByRole('menuitemradio');
     expect(
-      choices.map((choice) => [choice.textContent, choice.getAttribute('aria-checked')]),
+      choices.map((choice) => [
+        choice.getAttribute('aria-label'),
+        choice.getAttribute('aria-checked'),
+      ]),
     ).toEqual([
       ['System', 'false'],
       ['Light', 'true'],
@@ -125,10 +128,54 @@ describe('Sidebar', () => {
     expect(settings).toBe(1);
   });
 
+  test('the foot is one row with the name over the role, and Sign out is only in its menu, last', async () => {
+    const onSignOut = mock(() => undefined);
+    render(
+      <Sidebar
+        groups={GROUPS}
+        homeHref="/"
+        accountName="Ada Park"
+        accountDetail="Operator"
+        theme="system"
+        onSearch={() => undefined}
+        onSettings={() => undefined}
+        onTheme={() => undefined}
+        onSignOut={onSignOut}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
+    const row = screen.getByRole('button', { name: /^Account menu: Ada Park/ });
+    expect(within(row).getByText('Operator')).toBeInTheDocument();
+    fireEvent.click(row);
+    await act(async () => undefined);
+    const items = screen.getAllByRole('menuitem');
+    expect(items.at(-1)).toHaveAccessibleName('Sign out');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }));
+    expect(onSignOut).toHaveBeenCalledTimes(1);
+  });
+
+  test('Cmd+comma and Ctrl+comma open Settings from anywhere, and the menu shows the key', async () => {
+    let settings = 0;
+    renderSidebar({
+      onSettings: () => {
+        settings += 1;
+      },
+    });
+    fireEvent.keyDown(document, { key: ',', code: 'Comma', metaKey: true });
+    fireEvent.keyDown(document, { key: ',', code: 'Comma', ctrlKey: true });
+    fireEvent.keyDown(document, { key: ',', code: 'Comma' });
+    expect(settings).toBe(2);
+    fireEvent.click(screen.getByRole('button', { name: /^Account menu: Ada Park/ }));
+    await act(async () => undefined);
+    expect(
+      within(screen.getByRole('menuitem', { name: 'Settings' })).getByText('⌘,'),
+    ).toBeInTheDocument();
+  });
+
   test('without a collapse handler there is no collapse button', () => {
     renderSidebar();
     expect(screen.queryByRole('button', { name: 'Collapse sidebar' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Account menu: Ada Park' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Account menu: Ada Park/ })).toBeInTheDocument();
   });
 });
 

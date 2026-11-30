@@ -12,5 +12,12 @@ export {
   type DialogSectionProps,
   type DialogTitleProps,
 } from './dialog';
-export { Menu, type MenuItemProps, type MenuPopupProps, type MenuRadioItemProps } from './menu';
+export {
+  Menu,
+  type MenuIconRadioItemProps,
+  type MenuItemProps,
+  type MenuPopupProps,
+  type MenuRadioItemProps,
+} from './menu';
 export { Popover, type PopoverPopupProps } from './popover';
+export { Scroller, type ScrollerProps } from './scroller';
