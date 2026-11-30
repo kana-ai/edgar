@@ -358,9 +358,25 @@ A check needs no tool installed by hand. Each program a check or setup step star
 
 Optional. One table per agent step, such as `[stages.implement]`, named after the step: `triage`, `plan`, `implement`, `review`, `bounce`, `fix` and `vet` in `card.to-pr`.
 
-| Key               | Type                   | Default | Meaning                                                                                                                                    |
-| ----------------- | ---------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `timeout_minutes` | whole number, 1 to 240 | `240`   | How long one turn of the step's agent session may run. Past it, EDGAR stops the session and the step fails with `error_runtime_timed_out`. |
+| Key               | Type                   | Default            | Meaning                                                                                                                                               |
+| ----------------- | ---------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `timeout_minutes` | whole number, 1 to 240 | `240`              | How long one turn of the step's agent session may run. Past it, EDGAR stops the session and the step fails with `error_runtime_timed_out`.            |
+| `agent`           | agent name             | the workflow's own | The agent that runs the step, such as `careful-reviewer` for `agents/careful-reviewer/AGENT.md`.                                                      |
+| `approval`        | `"none"` or `"before"` | `"none"`           | `"before"` makes the run ask a person before the stage starts, once per run. Only `implement`, `review`, `bounce` and `vet` can wait for an approval. |
+| `enabled`         | true or false          | `true`             | `false` skips the stage. Only `triage`, `review`, `bounce` and `vet` can be turned off.                                                               |
+
+```toml
+[stages.review]
+agent = "careful-reviewer"
+approval = "before"
+
+[stages.bounce]
+enabled = false
+```
+
+A worker with agent sessions checks these settings when it starts, and does not start when one is wrong: a stage every run needs that is turned off gives `error_stage_required`, `bounce` without `review` gives `error_stage_needs`, an approval no stage can wait for gives `error_stage_approval_unsupported`, and an agent no `AGENT.md` defines gives `error_stage_agent_unknown`.
+
+A run reads its stage settings once, at its first step, and keeps them. A change to the project file never moves a run that has started. See [stage settings](../concepts/workflows.md#stage-settings).
 
 Every agent step has this limit, 240 minutes when its stage names none, which is also the most a session unit lives. When a step reaches it, the run ends and its card is told that the step ran out of time and that a higher `timeout_minutes` under its stage gives it more. A turn also stops at the run's deadline when that comes first; the run then fails with `error_run_deadline_passed`, as if the next step had found the deadline passed. A session that sends no event for 30 minutes, such as one stuck on a tool call that never returns, is stopped too: its turn ends with `error_runtime_silent`, and the step is tried again on its next attempt, resuming the same session.
 

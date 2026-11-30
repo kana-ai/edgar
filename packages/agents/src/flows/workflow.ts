@@ -74,6 +74,17 @@ import {
   repushFound,
 } from './push';
 import {
+  approvalWaits,
+  approved,
+  bounceGate,
+  implementGate,
+  reviewGate,
+  triageGate,
+  vetGate,
+  type ApprovableStage,
+} from './stages';
+import {
+  ApproveAnswer,
   AskAnswer,
   Asking,
   Bounced,
@@ -99,6 +110,7 @@ import {
   Triaged,
   Vetted,
   type Reask,
+  type StageSettings,
 } from './state';
 import {
   analyzed,
@@ -147,6 +159,10 @@ export const cardAnswers = {
   hold: HoldAnswer,
   'ci-park': RetryAnswer,
   'catch-up-park': RetryAnswer,
+  'approve-implement': ApproveAnswer,
+  'approve-review': ApproveAnswer,
+  'approve-bounce': ApproveAnswer,
+  'approve-vet': ApproveAnswer,
 };
 
 /** How long a run waits for a person to merge or close its pull request, past the run's deadline, so a team member's comments revise it all that time. */
@@ -156,7 +172,7 @@ export const mergeWaitSeconds = 14 * 24 * 60 * 60;
 export const deployWaitSeconds = 30 * 24 * 60 * 60;
 
 /**
- * Builds an agent step whose output is the model's last reply; a reply sent back to it gets its problems after the prompt.
+ * Builds an agent step whose output is the model's last reply; a reply sent back to it gets its problems after the prompt, and the agent the project's `[stages]` names for it, as the run's first step kept them, runs it in place of the step's own.
  * @param name The step name.
  * @param stage The stage.
  * @param agent The agent.
@@ -164,7 +180,12 @@ export const deployWaitSeconds = 30 * 24 * 60 * 60;
  * @param prompt Builds the prompt from the input.
  * @returns The agent step.
  */
-export function agentStep<I extends { readonly reask?: Reask | undefined }>(
+export function agentStep<
+  I extends {
+    readonly reask?: Reask | undefined;
+    readonly project?: { readonly stages: Readonly<Record<string, StageSettings>> };
+  },
+>(
   name: string,
   stage: number,
   agent: string,
@@ -179,7 +200,10 @@ export function agentStep<I extends { readonly reask?: Reask | undefined }>(
     retry: defaultRetryPolicy,
     input,
     output: Reply,
-    task: (value) => ({ prompt: reasked(name, value.reask, prompt(value)) }),
+    task: (value) => ({
+      prompt: reasked(name, value.reask, prompt(value)),
+      agent: value.project?.stages[name]?.agent ?? agent,
+    }),
   });
 }
 
@@ -245,12 +269,22 @@ export function carry<O, T extends string = never>(
 }
 
 /**
- * Triage, the check of the commits a decline cites, and the reading of triage's answer.
+ * The gate that skips triage when the project turns it off, triage, the check of the commits a decline cites, and the reading of triage's answer.
  * @param ports The ports.
  * @returns The steps.
  */
 function triageSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   return [
+    defineLocalStep({
+      name: 'stage-triage',
+      stage: 0,
+      kind: 'local',
+      show: true,
+      jumps: ['analyze', 'plan'],
+      input: Seen,
+      output: z.union([Seen, Triaged]),
+      run: (context, state) => triageGate(ports, context, state),
+    }),
     agentStep('triage', 0, cardAgents.triage, Seen, triagePrompt),
     idempotent(
       'confirmed',
@@ -328,6 +362,7 @@ function changeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 function implementSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   const outcome = z.union([Proved, Refused]);
   return [
+    ...gateSteps(ports, 'implement'),
     agentStep('implement', 3, cardAgents.implement, Slotted, implementPrompt),
     carry(
       'implemented',
@@ -400,6 +435,90 @@ export function personWait<I, O>(
   });
 }
 
+/** A stage gate: its stage number, the state it starts from and hands on, the steps it may jump to, and what it decides. */
+interface Gate<S, O, T extends string> {
+  readonly stage: number;
+  readonly input: z.ZodType<S>;
+  readonly output: z.ZodType<O>;
+  readonly jumps: readonly T[];
+  readonly run: (context: LocalContext, state: S) => Promise<Result<O | Jump<T, O>, CallFailure>>;
+}
+
+/**
+ * The steps before a stage a project may turn off or ask a person to approve first: the gate that starts it, skips it or asks, the wait for the person, and the reading of the answer, which starts the stage or ends the run.
+ * @param ports The ports.
+ * @param key The stage.
+ * @param gate The gate.
+ * @returns The steps.
+ */
+function approvalSteps<S extends z.infer<typeof Slotted>, O, T extends string>(
+  ports: CardPorts,
+  key: ApprovableStage,
+  gate: Gate<S, O, T>,
+): readonly Step<unknown, unknown>[] {
+  const { stage, input } = gate;
+  return [
+    defineLocalStep({ name: `stage-${key}`, kind: 'local', show: true, ...gate }),
+    personWait(approvalWaits[key], stage, input, ApproveAnswer),
+    defineLocalStep({
+      name: `approved-${key}`,
+      stage,
+      kind: 'local',
+      show: true,
+      jumps: ['ended'],
+      input: ApproveAnswer,
+      output: z.union([input, Halt]),
+      run: (context, answer) => approved(ports, context, key, input, answer),
+    }),
+  ];
+}
+
+/**
+ * The gate, the approval wait and the answer before one of the stages a project may turn off or ask approval for.
+ * @param ports The ports.
+ * @param key The stage.
+ * @returns The steps.
+ */
+function gateSteps(ports: CardPorts, key: ApprovableStage): readonly Step<unknown, unknown>[] {
+  switch (key) {
+    case 'implement':
+      return approvalSteps(ports, key, {
+        stage: 3,
+        input: Slotted,
+        output: Slotted,
+        jumps: ['implement'],
+        run: (context, state) => implementGate(ports, context, state),
+      });
+    case 'review':
+      return approvalSteps(ports, key, {
+        stage: 5,
+        input: Reviewable,
+        output: z.union([Reviewable, Bounced]),
+        jumps: ['review', 'round'],
+        run: (context, state) => reviewGate(ports, context, state),
+      });
+    case 'bounce':
+      return approvalSteps(ports, key, {
+        stage: 5,
+        input: Findings,
+        output: z.union([Findings, Bounced]),
+        jumps: ['bounce', 'round'],
+        run: (context, state) => bounceGate(ports, context, state),
+      });
+    case 'vet':
+      return approvalSteps(ports, key, {
+        stage: 6,
+        input: Reviewed,
+        output: z.union([Reviewed, Vetted]),
+        jumps: ['vet', 'evidence', 'hold'],
+        run: (context, state) => vetGate(ports, context, state),
+      });
+    default:
+      key satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
 /**
  * One review round: reviewer, bouncer, the round's facts and the decision after them.
  * @param ports The ports.
@@ -407,6 +526,7 @@ export function personWait<I, O>(
  */
 function reviewSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   return [
+    ...gateSteps(ports, 'review'),
     agentStep('review', 5, cardAgents.review, Reviewable, reviewPrompt),
     carry(
       'reviewed',
@@ -415,6 +535,7 @@ function reviewSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       (context, reply) => reviewed(ports, context, reply),
       ['round', 'review'],
     ),
+    ...gateSteps(ports, 'bounce'),
     agentStep('bounce', 5, cardAgents.bounce, Findings, bouncePrompt),
     carry(
       'bounced',
@@ -482,6 +603,7 @@ function fixSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
  */
 function vetSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   return [
+    ...gateSteps(ports, 'vet'),
     agentStep('vet', 6, cardAgents.verify, Reviewed, vetPrompt),
     carry(
       'vetted',

@@ -138,12 +138,38 @@ describe('the project port', () => {
         protected: [],
         bugLabels: ['bug'],
         approvals: [],
+        stages: {},
         analyze: false,
         neighbours: [],
         private: false,
         configuration: {
           repository: { url: 'https://github.com/octo/web.git', branch: null },
           checks: [{ name: 'unit', run: 'bun test' }],
+        },
+      },
+    });
+  });
+
+  test("reads each stage's agent, approval and whether it runs, and leaves the timeout to the session port", async () => {
+    const run = await runOf('web');
+    const staged = {
+      ...web,
+      file: ProjectFile.parse({
+        project: { name: 'web' },
+        repositories: [{ url: 'https://github.com/octo/web.git' }],
+        stages: {
+          review: { agent: 'careful-reviewer', approval: 'before' },
+          bounce: { enabled: false, timeout_minutes: 30 },
+        },
+      }),
+    };
+    const project = projectOf({ database: fresh.database, projects: [staged], forges: ['github'] });
+    expect(await project({ runId: run, step: 'seen' })).toMatchObject({
+      ok: true,
+      value: {
+        stages: {
+          review: { agent: 'careful-reviewer', approval: 'before', enabled: true },
+          bounce: { approval: 'none', enabled: false },
         },
       },
     });

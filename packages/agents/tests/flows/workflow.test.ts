@@ -116,6 +116,14 @@ function comments(state: World): readonly (readonly [string, string])[] {
 
 /** The steps only a loop or a park reaches, never a clean first pass. */
 const loopOnly = new Set([
+  'approve-implement',
+  'approved-implement',
+  'approve-review',
+  'approved-review',
+  'approve-bounce',
+  'approved-bounce',
+  'approve-vet',
+  'approved-vet',
   'ask',
   'asked',
   'blocked',
@@ -555,8 +563,9 @@ describe('cardToPr', () => {
       });
       const driven = await drive(flow(state), state, team);
       expect(driven.cancelled).toBeUndefined();
-      expect(driven.reached.slice(0, 5)).toEqual([
+      expect(driven.reached.slice(0, 6)).toEqual([
         'seen',
+        'stage-triage',
         'triage',
         'confirmed',
         'triaged',
@@ -575,7 +584,14 @@ describe('cardToPr', () => {
     });
     const driven = await drive(flow(state), state, team);
     expect(driven.cancelled).toBeUndefined();
-    expect(driven.reached.slice(0, 5)).toEqual(['seen', 'triage', 'confirmed', 'triaged', 'plan']);
+    expect(driven.reached.slice(0, 6)).toEqual([
+      'seen',
+      'stage-triage',
+      'triage',
+      'confirmed',
+      'triaged',
+      'plan',
+    ]);
     expect(state.prompts[1]).toContain('check run run-7 cannot be checked at triage');
   });
 
@@ -620,7 +636,14 @@ describe('cardToPr', () => {
     state.replies.triage = `\`\`\`json\n${reply}\n\`\`\``;
     const driven = await drive(flow(state), state, team);
     expect(driven.cancelled).toBeUndefined();
-    expect(driven.reached.slice(0, 5)).toEqual(['seen', 'triage', 'confirmed', 'triaged', 'plan']);
+    expect(driven.reached.slice(0, 6)).toEqual([
+      'seen',
+      'stage-triage',
+      'triage',
+      'confirmed',
+      'triaged',
+      'plan',
+    ]);
     expect(state.prompts[1]).toContain('eeeeeeeeeeee is not on main');
   });
 
@@ -637,6 +660,7 @@ describe('cardToPr', () => {
       expect([driven.failure, driven.cancelled?.code]).toEqual([undefined, 'error_flow_declined']);
       expect(driven.reached).toEqual([
         'seen',
+        'stage-triage',
         'triage',
         'confirmed',
         'triaged',
@@ -670,8 +694,9 @@ describe('cardToPr', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.reached.slice(0, 8)).toEqual([
+    expect(driven.reached.slice(0, 9)).toEqual([
       'seen',
+      'stage-triage',
       'triage',
       'confirmed',
       'triaged',
@@ -700,7 +725,7 @@ describe('cardToPr', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.reached.slice(4, 9)).toEqual(['plan', 'planned', 'plan', 'planned', 'slot']);
+    expect(driven.reached.slice(5, 10)).toEqual(['plan', 'planned', 'plan', 'planned', 'slot']);
     const plans = state.prompts.filter((prompt) => prompt.startsWith('Triage chose'));
     expect(plans).toHaveLength(2);
     expect(plans[0]).not.toContain('Your last reply');
@@ -718,7 +743,7 @@ describe('cardToPr', () => {
       summary: 's'.repeat(4001),
     });
     const driven = await drive(flow(state), state, team);
-    expect(driven.reached.slice(4)).toEqual(['plan', 'planned', 'plan', 'planned']);
+    expect(driven.reached.slice(5)).toEqual(['plan', 'planned', 'plan', 'planned']);
     expect(driven.failure?.code).toBe('error_flow_answer_invalid');
     expect(driven.failure?.message).toContain('summary');
     expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
@@ -808,6 +833,7 @@ describe('the analyst', () => {
     expect(driven.failure).toBeUndefined();
     expect(driven.reached.slice(0, driven.reached.indexOf('plan') + 1)).toEqual([
       'seen',
+      'stage-triage',
       'triage',
       'confirmed',
       'triaged',
@@ -1216,7 +1242,7 @@ describe('who may push', () => {
       const input = state.stored.get(step.name);
       if (step.kind !== 'agent' || input === undefined) continue;
       const before = state.log.length;
-      expect(Object.keys(step.task(input))).toEqual(['prompt']);
+      expect(Object.keys(step.task(input))).toEqual(['prompt', 'agent']);
       expect(state.log).toHaveLength(before);
     }
     expect(state.prompts.join('\n')).not.toContain('token');
@@ -1228,13 +1254,15 @@ describe('review loop', () => {
     const state = world();
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(fromReview(driven.reached).slice(0, 10)).toEqual([
+    expect(fromReview(driven.reached).slice(0, 12)).toEqual([
       'review',
       'reviewed',
+      'stage-bounce',
       'bounce',
       'bounced',
       'round',
       'decided',
+      'stage-vet',
       'vet',
       'vetted',
       'evidence',
@@ -1248,9 +1276,10 @@ describe('review loop', () => {
     state.effects.fix = [fixTo('tree-2', clean)];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(fromReview(driven.reached).slice(0, 17)).toEqual([
+    expect(fromReview(driven.reached).slice(0, 21)).toEqual([
       'review',
       'reviewed',
+      'stage-bounce',
       'bounce',
       'bounced',
       'round',
@@ -1259,12 +1288,15 @@ describe('review loop', () => {
       'fixed',
       'verify',
       'checked',
+      'stage-review',
       'review',
       'reviewed',
+      'stage-bounce',
       'bounce',
       'bounced',
       'round',
       'decided',
+      'stage-vet',
       'vet',
     ]);
     expect(state.stored.get('branch')).toMatchObject({
@@ -1451,7 +1483,7 @@ describe('review loop', () => {
     state.answers.push({ answer: 'one_more_round' });
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(fromReview(driven.reached).slice(0, 9)).toEqual([
+    expect(fromReview(driven.reached).slice(0, 10)).toEqual([
       'review',
       'reviewed',
       'round',
@@ -1460,6 +1492,7 @@ describe('review loop', () => {
       'answered',
       'verify',
       'checked',
+      'stage-review',
       'review',
     ]);
     expect(state.log).not.toContain('agent:fix');
@@ -1734,7 +1767,7 @@ describe('implementer retry', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.reached.slice(7, 16)).toEqual([
+    expect(driven.reached.slice(9, 18)).toEqual([
       'implement',
       'implemented',
       'base',

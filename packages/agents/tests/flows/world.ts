@@ -163,6 +163,7 @@ export function world(): World {
       configuration: { checks: ['unit'] },
       analyze: false,
       neighbours: [],
+      stages: {},
     },
     replies: {
       triage: JSON.stringify({ decision: 'work', reason: 'The button submits twice.', facts: [] }),

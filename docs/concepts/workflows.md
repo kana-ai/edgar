@@ -47,6 +47,15 @@ The loops are limited by `[limits]` in `edgar.toml`: `max_attempts` for verify, 
 
 A question after verify, after the review or before the pull request says which of its answers EDGAR recommends. The card and Slack show it in the question, and the web app marks it. After the review, EDGAR recommends one more round or stop, never shipping as it is. When the `verifier` holds a change, it writes the question a person must answer and the answer it would give. A hold without them goes back to the verifier once.
 
+### Stage settings
+
+A project's `[stages.<step>]` can give a step its own agent, ask a person before a stage, or turn an optional stage off. The run reads these settings at its first step and keeps them in its state, so a change to the project file applies to the next run, never to one in flight. See [`[stages]`](../reference/configuration.md#stages).
+
+Before each stage that can change, a `stage-<step>` step decides:
+
+- **Turned off.** The run skips the stage, and its timeline row says "Skipped: turned off". With `triage` off, every card is worked. With `bounce` off, every finding is kept as the reviewer gave it. With `review` off, the round counts as clean, and the pull request says no reviewer read the change. With `vet` off, nothing is marked unproven, and a protected path or a project approval still waits for a person before the branch.
+- **Approval before.** The run asks a person once, on the card and in Slack, and waits in `approve-<step>`. "Go on" starts the stage, with any instruction kept for later rounds. "Stop" ends the run with `error_flow_stopped`.
+
 ## Being built
 
 Three more agent roles are being built. Each will have its own step, and a workspace defines the agent in `agents/<name>/AGENT.md`. This section will say how each one starts when its step is in the engine.

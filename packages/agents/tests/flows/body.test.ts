@@ -63,6 +63,7 @@ const input: BodyInput = {
   parts: [],
   evidence: [],
   publicAddress: null,
+  reviewOff: false,
 };
 
 const rendered = [
@@ -212,6 +213,15 @@ describe('pullText', () => {
     );
     expect(body).not.toContain('The review found nothing to fix.');
     expect(body).not.toContain('internal-review');
+  });
+
+  test('a project that turns review off says no reviewer read the change, never that the review found nothing', () => {
+    const { body } = pullText({ ...input, rounds: [round(1)], reviewOff: true });
+    expect(body).toContain(
+      '## Code review\nReview is turned off for this project, so no reviewer read this change.\n\n## Risk',
+    );
+    expect(body).not.toContain('The review found nothing to fix.');
+    expect(body).not.toContain('review round');
   });
 
   test('a last review that could not read the final version says an earlier round reviewed an earlier one', () => {

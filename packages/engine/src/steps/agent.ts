@@ -588,7 +588,7 @@ async function answerUnknown(
 /**
  * Builds what the step asks the host to open: its session under the remaining money as the hard cap, resumed when one is left open, with usage recorded under the fence as the proxy meters it.
  * @param execution The execution.
- * @param step The definition, the step row, the remaining money and the session to resume.
+ * @param step The definition, the agent its task names, the step row, the remaining money and the session to resume.
  * @param id The session id.
  * @returns The request.
  */
@@ -596,6 +596,7 @@ function sessionRequest(
   execution: Execution,
   step: {
     readonly definition: AgentStep<unknown, unknown>;
+    readonly agent: string;
     readonly row: StepRow;
     readonly remaining: MicroUsd;
     readonly resumed: Resumed | undefined;
@@ -608,7 +609,7 @@ function sessionRequest(
     stepId: step.row.id,
     step: step.definition.name,
     sessionId: id,
-    agent: step.definition.agent,
+    agent: step.agent,
     capMicroUsd: step.remaining,
     deadline: execution.deadline,
     resume: step.resumed !== undefined,
@@ -622,7 +623,7 @@ function sessionRequest(
 /**
  * Opens the step's session under its hard cap, starts or reopens its row, answers the calls a crash cut off, plays one turn and settles the step; a turn a shutdown or a lost lease stopped records nothing, so its session stays open and the next holder resumes it.
  * @param execution The execution.
- * @param step The definition, the step row, the port, the task's prompt, the remaining money and the session to resume.
+ * @param step The definition, the step row, the port, the task's prompt and agent, the remaining money and the session to resume.
  * @returns Where the step and run ended up, or a refusal or database failure.
  */
 async function runSession(
@@ -632,6 +633,7 @@ async function runSession(
     readonly row: StepRow;
     readonly port: AgentPort;
     readonly prompt: string;
+    readonly agent: string;
     readonly remaining: MicroUsd;
     readonly resumed: Resumed | undefined;
   },
@@ -701,12 +703,13 @@ export async function runAgent(
   if ('outcome' in gate.value) return ok(gate.value.outcome);
   const resumed = await resumedSession(execution.database, row.id);
   if (!resumed.ok) return resumed;
-  const prompt = definition.task(input.data).prompt;
+  const task = definition.task(input.data);
   return runSession(execution, {
     definition,
     row,
     port,
-    prompt,
+    prompt: task.prompt,
+    agent: task.agent ?? definition.agent,
     remaining: gate.value.remaining,
     resumed: resumed.value,
   });

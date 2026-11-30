@@ -26,9 +26,10 @@ export interface LocalContext extends StepContext {
   readonly transaction: DatabaseTransaction;
 }
 
-/** The work an agent step hands to the runtime port; shortcut: only a prompt until the runtime chunk shapes it. */
+/** The work an agent step hands to the runtime port: the prompt, and the agent that runs it when the run's settings name one in place of the step's own. */
 export interface AgentTask {
   readonly prompt: string;
+  readonly agent?: string;
 }
 
 interface StepBase<I, O> {
