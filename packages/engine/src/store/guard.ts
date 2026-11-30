@@ -13,7 +13,7 @@ import { jsonb, type DatabaseTransaction, type JsonValue, type Tables } from '@e
 import { sql, type UpdateObject } from 'kysely';
 import { boardOfEnd, boardOfWait, showBoard } from '../delivery/board';
 import { errors } from '../error';
-import type { EventType, RunMove, RunStatus } from '../machine/run';
+import { moveRun, type EventType, type RunMove, type RunStatus } from '../machine/run';
 import { stepMoves, type StepStatus } from '../machine/step';
 import { tokenHash, type Fence } from './leases';
 
@@ -261,12 +261,17 @@ async function showMove<From extends RunStatus>(
  * The one guarded write: moves the run under its fence, moves the step, and appends the journal line, all in the caller's transaction.
  * @param transaction The caller's transaction; a refusal must roll it back.
  * @param intent The state change.
- * @returns The epoch and journal position, or why nothing was written.
+ * @returns The epoch and journal position, error_engine_move_refused for a move the run move table does not list, or why nothing was written.
  */
 export async function commit<From extends RunStatus>(
   transaction: DatabaseTransaction,
   intent: Intent<From>,
 ): Promise<Result<Committed, CommitRefusal>> {
+  const to = intent.run.to;
+  if (to !== undefined && to !== intent.run.from) {
+    const legal = moveRun(intent.run.from, to);
+    if (!legal.ok) return legal;
+  }
   const moved = await moveRunRow(transaction, intent);
   if (moved === undefined) return err(await refusal(transaction, intent));
   if (intent.step !== undefined && !(await moveStepRow(transaction, intent.runId, intent.step))) {

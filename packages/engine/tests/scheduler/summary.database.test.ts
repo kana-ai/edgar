@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { jsonb } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { summarizeDay } from '../../src/scheduler/summary';
-import { seedProject, seedRun } from '../seed';
+import { placeRun, seedProject, seedRun } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
 
@@ -44,6 +44,7 @@ async function seedRuns(runs: readonly (readonly [keyof typeof shapes, string])[
   const project = await seedProject(database());
   for (const [status, created] of runs) {
     const run = await seedRun(database(), project);
+    await placeRun(database(), run, 'running');
     await database()
       .updateTable('runs')
       .set({ ...shapes[status], status, created_at: new Date(created) })

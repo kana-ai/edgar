@@ -297,7 +297,7 @@ export async function startEngine(
   const lastSuccess = succeededAt(Date.now());
   const retention = { ...retentionBounds, read: options.retention, signal: options.signal };
   const passes = { ...options, lastSuccess };
-  const drains = { batch: 20, maxBatches: 1, signal: options.signal };
+  const drains = { batch: 20, maxBatches: 1, signal: options.signal, log: options.log };
   const redact = outwardRedactor(options.secrets);
   const outbox = outboxLane(options.deliver, options.release, redact);
   const owed = owedLane(options.owed, options.release, redact);

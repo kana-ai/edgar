@@ -16,7 +16,7 @@ import { pollFeed, type PollOptions } from '../../src/feeds/poll';
 import type { Routing } from '../../src/feeds/routes';
 import { syncFeeds } from '../../src/feeds/sync';
 import type { Workflow } from '../../src/steps/define';
-import { release, seedProject, seedRun, seedStep, testWorkflow } from '../seed';
+import { placeRun, release, seedProject, seedRun, seedStep, testWorkflow } from '../seed';
 
 /** The workflow a revising comment starts in these tests. */
 const reviseWorkflow = 'card.revise';
@@ -153,6 +153,7 @@ async function readyRun(
           wake_at: sql<Date>`now() + interval '1 day'`,
         } as const)
       : { park_reason: 'crash_budget' };
+  await placeRun(database(), run, 'running');
   await database()
     .updateTable('runs')
     .set({ status, ticket: 'CARD-1', ...stopped })
@@ -168,6 +169,7 @@ async function readyRun(
  */
 async function endedRun(project: ProjectId): Promise<RunId> {
   const run = await seedRun(database(), project, 'cards:CARD-1');
+  await placeRun(database(), run, 'running');
   await database()
     .updateTable('runs')
     .set({ status: 'succeeded', ticket: 'CARD-1', finished_at: new Date() })
@@ -315,6 +317,7 @@ describe('comments', () => {
       kind: 'wait',
       status: 'waiting',
     });
+    await placeRun(database(), run, 'running');
     await database()
       .updateTable('runs')
       .set({ status: 'waiting', ticket: 'CARD-1', waiting_on: 'person', wait_signal: 'review' })
@@ -369,6 +372,7 @@ describe('comments', () => {
       kind: 'wait',
       status: 'waiting',
     });
+    await placeRun(database(), run, 'running');
     await database()
       .updateTable('runs')
       .set({ status: 'waiting', ticket: 'CARD-1', waiting_on: 'person', wait_signal: 'review' })
@@ -415,6 +419,7 @@ describe('comments', () => {
           options: JSON.stringify(options),
         })
         .execute();
+      await placeRun(database(), run, 'running');
       await database()
         .updateTable('runs')
         .set({ status: 'waiting', ticket, waiting_on: 'person', wait_signal: 'blocked' })
@@ -468,6 +473,7 @@ describe('comments', () => {
       kind: 'wait',
       status: 'waiting',
     });
+    await placeRun(database(), run, 'running');
     await database()
       .updateTable('runs')
       .set({
