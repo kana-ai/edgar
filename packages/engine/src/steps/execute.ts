@@ -146,6 +146,8 @@ export async function executeStep(
     delivery: definition.kind === 'remote' ? definition.delivery : null,
   });
   if (recovery === 'done') return ok({ step: row.status, run: 'running' });
+  const late = await pastDeadline(execution, definition, row);
+  if (late !== undefined) return late;
   switch (definition.kind) {
     case 'local':
       return runLocal(execution, definition, row);
@@ -159,6 +161,28 @@ export async function executeStep(
       definition satisfies never;
       throw new Error('unreachable');
   }
+}
+
+/**
+ * Fails a local or remote step that has not started once its run is past its deadline, so a late run does no more outside work; a wait keeps its own limit, an agent step checks the deadline with the budget, and a call already in flight is still resolved first.
+ * @param execution The execution.
+ * @param definition The step definition.
+ * @param row The step row.
+ * @returns The failed outcome, or undefined when the step may run.
+ */
+async function pastDeadline(
+  execution: Execution,
+  definition: Step<unknown, unknown>,
+  row: StepRow,
+): Promise<Result<StepOutcome, Problem> | undefined> {
+  if (definition.kind !== 'local' && definition.kind !== 'remote') return undefined;
+  if (row.status !== 'pending' || Date.now() < execution.deadline.getTime()) return undefined;
+  const failure = problem(errors, 'error_run_deadline_passed', {
+    deadline: execution.deadline.toISOString(),
+  });
+  return transaction(execution.database, (open) =>
+    failStep(open, execution, { id: row.id, from: 'pending' }, failure),
+  );
 }
 
 /**
