@@ -113,6 +113,7 @@ export interface GithubApp {
 interface Issued {
   readonly token: Secret;
   readonly expiresAt: number;
+  readonly permissions: Readonly<Record<string, string>>;
 }
 
 const AppAnswer = z.object({ slug: z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/) });
@@ -120,6 +121,7 @@ const AppAnswer = z.object({ slug: z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/) }
 const IssuedAnswer = z.object({
   token: z.string().min(1).max(500),
   expires_at: z.iso.datetime(),
+  permissions: z.record(z.string().max(100), z.string().max(20)).default({}),
 });
 
 /**
@@ -211,7 +213,11 @@ async function installationToken(
   const parsed = IssuedAnswer.safeParse(answer.value);
   if (!parsed.success) return err(badAnswer(call, parsed.error.issues));
   const expiresAt = Date.parse(parsed.data.expires_at);
-  return ok({ token: new Secret(parsed.data.token), expiresAt });
+  return ok({
+    token: new Secret(parsed.data.token),
+    expiresAt,
+    permissions: parsed.data.permissions,
+  });
 }
 
 /**
@@ -236,7 +242,7 @@ async function botLogin(
 }
 
 /**
- * Builds a GitHub App credential: it fetches an installation token on first use, keeps it, replaces it when under five minutes are left, and runs one fetch at a time that every caller waiting shares. Each fetch uses the call timeout of its own, never a caller's signal, since the callers share it. The bot's login is read once and kept.
+ * Builds a GitHub App credential: it fetches an installation token on first use, keeps it, replaces it when under five minutes are left, and runs one fetch at a time that every caller waiting shares. Each fetch uses the call timeout of its own, never a caller's signal, since the callers share it. The bot's login is read once and kept, and the installation's grants are kept with its token.
  * @param app The App.
  * @param fetch The fetcher.
  * @param now The clock, in milliseconds since the epoch.
@@ -272,6 +278,11 @@ export function appCredential(app: GithubApp, fetch: Fetcher, now: () => number)
         return found;
       });
       return login;
+    },
+    writes: async (permission) => {
+      const token = cached === undefined ? await refresh() : ok(cached.token);
+      if (!token.ok) return token;
+      return ok(cached?.permissions[permission] === 'write');
     },
   };
 }
