@@ -263,6 +263,7 @@ function mountOf(runtime: object | undefined): ExtensionMount {
     releases: undefined,
     evidence: undefined,
     slotEnvironment: undefined,
+    secrets: undefined,
     runtime,
   };
 }

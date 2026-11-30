@@ -42,6 +42,10 @@ export {
 } from './extension/context';
 export { FetchRefused, guardedFetch, guardedSocket } from './extension/guard';
 export { Secret, secret } from './extension/secret';
+export { environmentSecrets } from './secrets/environment';
+export { memorySecrets } from './secrets/memory';
+export type { SecretStore } from './secrets/store';
+export { workspaceSecrets } from './secrets/workspace';
 export {
   fanOut,
   type FanOutFailure,

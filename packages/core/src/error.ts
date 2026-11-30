@@ -27,6 +27,23 @@ export const errors = {
     description: '#{mount} cannot open a websocket in this host.',
     fix: 'Run #{mount} under edgard, which gives each mount a websocket.',
   },
+  error_secret_not_found: {
+    kind: 'not_found',
+    description: 'The #{provider} secret store holds no value for #{name}.',
+    fix: 'Save #{name} in the #{provider} secret store, or name a secret it holds.',
+  },
+  error_secret_name_invalid: {
+    kind: 'invalid',
+    description:
+      'The environment secret store refuses a secret name that is not upper snake case of at most 128 characters.',
+    fix: 'Name the secret in upper snake case, such as ACME_TOKEN, and set it as EDGAR_SECRET_ACME_TOKEN.',
+  },
+  error_secret_providers_many: {
+    kind: 'invalid',
+    description:
+      'Mounts #{mounts} each provide a secret store, but a workspace keeps its secrets in one.',
+    fix: 'Mount only one of #{mounts} in edgar.config.ts.',
+  },
   error_capability_invalid: {
     kind: 'invalid',
     description: '#{mount}: its #{slot} capability does not match its port (#{reason}).',

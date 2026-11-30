@@ -603,6 +603,8 @@ Rules the loader checks:
 - Each mount id appears once.
 - Options must match the extension's schema, and every variable it needs must be set.
 
+At most one mount may have a `secrets` capability: it holds the workspace's secrets, and `edgard` refuses to start with two. With none, the secrets are the variables named `EDGAR_SECRET_<NAME>`, such as `EDGAR_SECRET_ACME_TOKEN` for the secret `ACME_TOKEN`; no other variable is readable as a secret. A remote store reads whatever its own credential allows, so scope that credential. See [Secrets](../concepts/extensions.md#secrets).
+
 EDGAR bundles `edgar.config.ts` with Bun. Every `@edgar/*` import points at the modules of the running EDGAR, so the workspace does not install them. Today those are `@edgar/core` and the eight built-in extensions: `@edgar/extension-github`, `-linear`, `-slack`, `-claude-code`, `-claude-sdk`, `-codex`, `-google-iap` and `-edgar-self`. Any other import must be installed in the workspace folder.
 
 `edgar.config.ts` is code that EDGAR runs. Treat it as trusted. See [Security model](../concepts/security-model.md).

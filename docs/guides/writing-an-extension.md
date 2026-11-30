@@ -32,11 +32,12 @@ A definition that breaks a rule throws `BrokenDefinition` when the module loads.
 
 ## 2. Build each capability from the context
 
-Each slot is a function of the context: `mountId`, `options`, `environment`, `fetch`, `connect`, `state` and `log`. Use them; do not reach around them.
+Each slot is a function of the context: `mountId`, `options`, `environment`, `fetch`, `connect`, `state`, `log` and `secrets`. Use them; do not reach around them.
 
 - `fetch` allows only https to `hosts`, and never follows a redirect. Any other URL throws `FetchRefused`.
 - `state` is a small key-value store for this mount only. A write names the version it replaces, so two workers never overwrite each other.
 - `log` takes plain values only, so it cannot print a secret.
+- `secrets` is the workspace's one secret store. `read(name, signal)` answers a `Secret`; a missing one is a failure of kind `not_found`. With no store mounted, `ACME_TOKEN` is read from the variable `EDGAR_SECRET_ACME_TOKEN` only. See [Secrets](../concepts/extensions.md#secrets).
 
 ## 3. Return failures as values
 

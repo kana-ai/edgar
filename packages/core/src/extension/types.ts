@@ -8,6 +8,7 @@ import type { Feeder } from '../sources/feeder';
 import type { Forge } from '../sources/forge';
 import type { Notifier } from '../sources/notifier';
 import type { Releases } from '../sources/releases';
+import type { SecretStore } from '../secrets/store';
 import type { SlotEnvironment } from '../sources/environment';
 import type { Tracker } from '../sources/tracker';
 import type {
@@ -86,6 +87,7 @@ export interface CapabilityContext<Options, Variables> {
   readonly state: ExtensionState;
   readonly log: Logger;
   readonly failures: LogSource;
+  readonly secrets: SecretStore;
 }
 
 /** A runtime adapter, opaque to core: `@edgar/runtime`'s definer makes it, and edgard reads it back typed through that definer, so core never validates or casts it. */
@@ -120,6 +122,9 @@ export interface ExtensionCapabilities<
   readonly slotEnvironment?: (
     context: CapabilityContext<z.output<Options>, z.output<Variables>>,
   ) => SlotEnvironment;
+  readonly secrets?: (
+    context: CapabilityContext<z.output<Options>, z.output<Variables>>,
+  ) => SecretStore;
   readonly tools?: readonly ToolDefinition<
     CapabilityContext<z.output<Options>, z.output<Variables>>
   >[];
@@ -140,6 +145,8 @@ export interface MountContext {
   readonly log?: Logger;
   /** Edgar's own failed runs as log lines; the host gives them only to an edgar-self mount, undefined to any other, and leaves out the runs that mount's feeds started. */
   readonly failures?: (mountId: string) => LogSource | undefined;
+  /** The workspace's one secret store; a mount reads the host environment when there is none. */
+  readonly secrets?: SecretStore;
 }
 
 /** A capability of a mount, built from the host's context, or absent when the extension declares none. */
@@ -163,6 +170,7 @@ export interface ExtensionMount<Name extends string = string> {
   readonly releases: MountCapability<Releases>;
   readonly evidence: MountCapability<EvidenceProvider>;
   readonly slotEnvironment: MountCapability<SlotEnvironment>;
+  readonly secrets: MountCapability<SecretStore>;
   readonly tools: MountCapability<readonly MountedTool[]>;
   readonly routes: MountCapability<readonly MountedRoute[]>;
   readonly skills: readonly SkillEntry[] | undefined;
