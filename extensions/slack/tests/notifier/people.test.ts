@@ -12,21 +12,39 @@ describe('accounts.mention', () => {
       environment: { SLACK_BOT_TOKEN: new Secret('xoxb-1') },
       fetch: fake.fetch,
     });
-    expect(await people.mention(' Ada@Example.com ', signal)).toBe('U0ADA00001');
-    expect(await people.mention('ada@example.com', signal)).toBe('U0ADA00001');
+    expect(await people.mention(' Ada@Example.com ', signal)).toEqual(ok('U0ADA00001'));
+    expect(await people.mention('ada@example.com', signal)).toEqual(ok('U0ADA00001'));
     expect(fake.sent).toHaveLength(1);
   });
 
-  test('keeps a miss, but asks again after a failure', async () => {
-    const fake = replay([new TypeError('down'), await fixture('nobody'), await fixture('lookup')]);
+  test('keeps a miss, but returns a failure that may pass as temporary and asks again', async () => {
+    const answers = [new TypeError('down'), await fixture('errors/ratelimited')];
+    const fake = replay([...answers, await fixture('nobody'), await fixture('lookup')]);
     const people = accounts({
       environment: { SLACK_BOT_TOKEN: new Secret('xoxb-1') },
       fetch: fake.fetch,
     });
-    expect(await people.mention('ada@example.com', signal)).toBeUndefined();
-    expect(await people.mention('ada@example.com', signal)).toBeUndefined();
-    expect(await people.mention('ada@example.com', signal)).toBeUndefined();
-    expect(fake.sent).toHaveLength(2);
+    expect(await people.mention('ada@example.com', signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_slack_unavailable', retry: 'temporary' },
+    });
+    expect(await people.mention('ada@example.com', signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_slack_rate_limited', retry: 'temporary' },
+    });
+    expect(await people.mention('ada@example.com', signal)).toEqual(ok(undefined));
+    expect(await people.mention('ada@example.com', signal)).toEqual(ok(undefined));
+    expect(fake.sent).toHaveLength(3);
+  });
+
+  test('names nobody, without keeping the miss, when Slack refuses the lookup for good', async () => {
+    const fake = replay([await fixture('errors/scope'), await fixture('lookup')]);
+    const people = accounts({
+      environment: { SLACK_BOT_TOKEN: new Secret('xoxb-1') },
+      fetch: fake.fetch,
+    });
+    expect(await people.mention('ada@example.com', signal)).toEqual(ok(undefined));
+    expect(await people.mention('ada@example.com', signal)).toEqual(ok('U0ADA00001'));
   });
 
   test('asks nothing for no address', async () => {
@@ -35,8 +53,8 @@ describe('accounts.mention', () => {
       environment: { SLACK_BOT_TOKEN: new Secret('xoxb-1') },
       fetch: fake.fetch,
     });
-    expect(await people.mention(undefined, signal)).toBeUndefined();
-    expect(await people.mention('  ', signal)).toBeUndefined();
+    expect(await people.mention(undefined, signal)).toEqual(ok(undefined));
+    expect(await people.mention('  ', signal)).toEqual(ok(undefined));
     expect(fake.sent).toHaveLength(0);
   });
 
@@ -67,7 +85,7 @@ function counting(running: { now: number; most: number }): Accounts {
       running.most = Math.max(running.most, running.now);
       await Bun.sleep(2);
       running.now -= 1;
-      return email;
+      return ok(email);
     },
     own: () => Promise.resolve(ok({ userId: 'U0EDGAR001', botId: 'B0EDGAR001' })),
   };
@@ -77,14 +95,26 @@ describe('mentions', () => {
   test('looks up at most four people at once, in order', async () => {
     const running = { now: 0, most: 0 };
     const emails = Array.from({ length: 20 }, (_, index) => `p${index}@example.com`);
-    expect(await mentions(counting(running), emails, signal)).toEqual(emails);
+    expect(await mentions(counting(running), emails, signal)).toEqual(ok(emails));
     expect(running.most).toBe(4);
   });
 
   test('names nobody once the lookups are cancelled', async () => {
     const running = { now: 0, most: 0 };
     const cancelled = AbortSignal.abort();
-    expect(await mentions(counting(running), ['ada@example.com'], cancelled)).toEqual([]);
+    expect(await mentions(counting(running), ['ada@example.com'], cancelled)).toEqual(ok([]));
     expect(running.most).toBe(0);
+  });
+
+  test('returns the first failed lookup', async () => {
+    const fake = replay([await fixture('errors/ratelimited')]);
+    const people = accounts({
+      environment: { SLACK_BOT_TOKEN: new Secret('xoxb-1') },
+      fetch: fake.fetch,
+    });
+    expect(await mentions(people, ['ada@example.com'], signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_slack_rate_limited', retry: 'temporary' },
+    });
   });
 });

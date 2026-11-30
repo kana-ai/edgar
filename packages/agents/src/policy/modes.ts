@@ -13,10 +13,10 @@ export const runModes = [
 /** The mode of a run. */
 export type RunMode = (typeof runModes)[number];
 
-/** The tools each run mode allows, sorted; outside text gets no write tool. */
+/** The tools each run mode allows, sorted; outside text gets no write tool and never reads the project's logs, so it cannot steer internal log lines into a public pull request. */
 export const modeTools = {
   interactive: ['fs.edit', 'fs.read', 'fs.search', 'memory.capture', 'memory.recall', 'shell'],
-  feeder_team: ['fs.edit', 'fs.read', 'fs.search', 'memory.recall', 'shell'],
+  feeder_team: ['fs.edit', 'fs.read', 'fs.search', 'logs.read', 'memory.recall', 'shell'],
   feeder_outside: ['fs.read', 'fs.search', 'memory.recall'],
   reviewer: ['fs.read', 'fs.search', 'shell.readonly'],
   bouncer: ['fs.read', 'fs.search', 'shell.scratch'],
