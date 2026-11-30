@@ -126,6 +126,7 @@ Each rule can be checked by a command or by reading the diff.
 
 - A change to behavior updates its page in `docs/`, its `README.md`, and any skill in `skills/` that describes it, in the same pull request.
 - A new error code appears in [docs/reference/errors.md](docs/reference/errors.md).
+- A change users notice adds its changelog entry as a new file under `changes/`, never as an edit to `CHANGELOG.md`. See [changelog entries](CONTRIBUTING.md#changelog-entries).
 - Anything planned but not built is written as "not yet built".
 
 ## Pull requests
