@@ -166,14 +166,17 @@ function useLater(props: RunViewProps) {
  * The side panel: the approval the run waits on, else the ticket's history when it is open.
  * @param props The run page's data.
  * @param onClose Sets whether the panel is open; the panel's close button sets it shut.
+ * @param onRetry Reads the page again, when the history did not load.
  * @returns The panel, or undefined for the step panel.
  */
 function Side({
   props,
   onClose: setOpen,
+  onRetry,
 }: {
   readonly props: RunViewProps;
   readonly onClose: (open: boolean) => void;
+  readonly onRetry: () => void;
 }) {
   const onClose = () => {
     setOpen(false);
@@ -194,7 +197,20 @@ function Side({
       />
     );
   }
-  return history === undefined ? undefined : <HistoryPanel {...history} onClose={onClose} />;
+  if (history === undefined) return undefined;
+  if ('unloaded' in history) {
+    return (
+      <HistoryPanel
+        ticket={history.unloaded}
+        title="History"
+        note=""
+        runs={[]}
+        failed={{ onRetry }}
+        onClose={onClose}
+      />
+    );
+  }
+  return <HistoryPanel {...history} onClose={onClose} />;
 }
 
 /**
@@ -281,7 +297,13 @@ export function RunView(props: RunViewProps) {
       side={
         sideOpen &&
         ((props.approval !== undefined && !props.viewer) || props.history !== undefined) ? (
-          <Side props={props} onClose={setSideOpen} />
+          <Side
+            props={props}
+            onClose={setSideOpen}
+            onRetry={() => {
+              router.refresh();
+            }}
+          />
         ) : undefined
       }
       onStop={async (reason) => stopRun(runId, version, reason)}
