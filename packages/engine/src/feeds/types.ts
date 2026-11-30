@@ -1,0 +1,104 @@
+import {
+  feedPosition,
+  projectId,
+  type FeedItem,
+  type Feeder,
+  type MicroUsd,
+  type RunId,
+} from '@edgar/core';
+import { z } from 'zod';
+import type { Workflow } from '../steps/define';
+import type { ProjectFeed, RouteNote, Routing } from './routes';
+import { feedSettings } from './sync';
+import type { FixChecks, Sighting } from './recurrence';
+import type { TrustRules } from './trust';
+
+/** A feeder and the extension it comes from, such as github, which decides whether its author ids are GitHub ids. */
+interface MountedFeeder {
+  readonly feeder: Feeder;
+  readonly kind: string;
+}
+
+/** What one poll tick needs: the feeders by mount, the workflows this release runs, who is on the team, what each run gets, the bounds of the tick, the routing of each mount several projects share, and what a sighting of a fixed card is checked against; with no checks, a sighting links to its card's run as any new version does. */
+export interface PollOptions {
+  readonly feeders: ReadonlyMap<string, MountedFeeder>;
+  readonly workflows: readonly Workflow[];
+  readonly access: Omit<TrustRules, 'project' | 'kind' | 'teamIncidents'>;
+  readonly release: string;
+  readonly budget: MicroUsd;
+  readonly deadlineSeconds: number;
+  readonly timeoutSeconds: number;
+  readonly maxPages: number;
+  readonly signal: AbortSignal;
+  readonly routes?: ReadonlyMap<string, Routing> | undefined;
+  readonly fixes?: FixChecks | undefined;
+}
+
+/** A sighting that started no run while the run that fixed its card writes back nowhere, so nobody was told: the item, the fixed run and why. */
+export interface UntoldNote {
+  readonly item: string;
+  readonly run: RunId;
+  readonly reason: string;
+}
+
+/** What one tick did to one feed: pages committed, items stored, runs started, how it ended, the items of a shared mount that routed nowhere or whose labels named two projects, the sightings told to no card, and the items closed upstream again on a person's earlier word, when there were any; `takenCheck` is the code of the failure that kept the tick from learning which waiting cards a person took. */
+export interface PollTally {
+  readonly feed: string;
+  readonly pages: number;
+  readonly stored: number;
+  readonly started: number;
+  readonly outcome: 'caught_up' | 'more' | 'lost' | 'failed';
+  readonly routing?: readonly RouteNote[];
+  readonly untold?: readonly UntoldNote[];
+  readonly renewed?: readonly string[];
+  readonly takenCheck?: string;
+}
+
+/** What the items of one page are routed with: each project's feed on the polled mount, by slug, the routes worth logging, the sightings of fixed cards decided before the page's transaction, those told to no card, and the items closed upstream again. */
+export interface PageRoutes {
+  readonly feeds: ReadonlyMap<string, ProjectFeed>;
+  readonly notes: RouteNote[];
+  readonly sightings: ReadonlyMap<string, Sighting>;
+  readonly untold: UntoldNote[];
+  readonly renewed: string[];
+}
+
+/** Where an item goes: the feed of the project that runs it, none when it routes nowhere, and the route worth logging, if any. */
+export interface Target {
+  readonly feed: PolledFeed | undefined;
+  readonly note: RouteNote | undefined;
+}
+
+/** What one committed page did. */
+export interface PageTally {
+  readonly stored: number;
+  readonly started: number;
+  readonly notes: readonly RouteNote[];
+  readonly untold: readonly UntoldNote[];
+  readonly renewed: readonly string[];
+}
+
+export const claimedFeed = z.strictObject({
+  feed_id: z.uuid(),
+  position: feedPosition.nullable(),
+  version: z.int().min(1),
+  failures: z.int().min(0),
+  project_id: projectId,
+  extension: z.string(),
+  name: z.string(),
+  settings: feedSettings,
+  poll_seconds: z.int().min(10),
+  slug: z.string(),
+  created_at: z.date(),
+});
+
+export type ClaimedFeed = z.output<typeof claimedFeed>;
+
+export type PolledFeed = ClaimedFeed & { readonly kind: string };
+
+export type StoredItem = Omit<FeedItem, 'title' | 'body' | 'comments' | 'links'> & {
+  readonly title: string;
+  readonly body: string;
+  readonly comments: readonly string[];
+  readonly links: readonly string[];
+};

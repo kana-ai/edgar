@@ -25,7 +25,8 @@ import {
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { errors } from '../error';
-import { startCard, type CardFeed, type PollOptions } from './poll';
+import { startCard, type CardFeed } from './start';
+import type { PollOptions } from './types';
 import { feedSettings } from './sync';
 
 /** Whether a feed is polled: active, or paused by an Admin. */

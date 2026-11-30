@@ -12,7 +12,8 @@ import {
 import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
-import { pollFeed, type PollOptions } from '../../src/feeds/poll';
+import { pollFeed } from '../../src/feeds/poll';
+import type { PollOptions } from '../../src/feeds/types';
 import type { Routing } from '../../src/feeds/routes';
 import { syncFeeds } from '../../src/feeds/sync';
 import type { Workflow } from '../../src/steps/define';

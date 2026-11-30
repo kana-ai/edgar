@@ -177,7 +177,9 @@ export { demoHoldLimitSeconds, demoSubscriber, demoWorkflow, startDemo } from '.
 export { defaultMentions, mentioned } from './feeds/comments';
 export { trackerMounts, trackerTarget } from './feeds/lanes';
 export { failureLog } from './feeds/failures';
-export { pollFeed, type PollOptions, type PollTally, type RunItem } from './feeds/poll';
+export { pollFeed } from './feeds/poll';
+export { type PollOptions, type PollTally } from './feeds/types';
+export { type RunItem } from './feeds/items';
 export { trackerCard } from './feeds/mirror';
 export {
   cardOutcome,
