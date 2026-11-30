@@ -2,6 +2,7 @@ import type { Client, Outcome, OutputOf } from '@edgar/contracts';
 import { formatCents } from '@edgar/ui/data-display';
 import type {
   Budget,
+  CostLine,
   DayCost,
   ExportGrain,
   ModelCost,
@@ -249,7 +250,7 @@ export function usageOf(
     chart: chartOf(days),
     meta: {
       run: `${count} ${count === 1 ? 'run' : 'runs'}`,
-      stage: `${stages.length} ${stages.length === 1 ? 'step' : 'steps'}`,
+      stage: `${stages.length} ${stages.length === 1 ? 'stage' : 'stages'}`,
       model: `${models.length} ${models.length === 1 ? 'model' : 'models'}`,
       day: `${days.length} days`,
     },
@@ -261,7 +262,6 @@ export function usageOf(
     stages,
     models,
     days,
-    dayRuns: {},
     export: {
       period: `This month, ${days[0]?.label ?? ''} to ${days.at(-1)?.label ?? ''}, all projects`,
       stageRows: stages.length,
@@ -381,4 +381,39 @@ export async function loadUsage(
     paging,
   );
   return { usage: remoteOf({ ok: true, value: shown.data }), runIds: shown.runIds };
+}
+
+/**
+ * Reads every run that spent on one day, costliest first, for the day panel; a refused page or run refuses the day, so no row is dropped silently.
+ * shortcut: reads each run of the day one by one, as the runs table does; read them in one call when the usage route answers with the run's facts.
+ * @param client The client for this request.
+ * @param day The day, `YYYY-MM-DD` in the zone.
+ * @param zone The zone days are counted in.
+ * @returns The day's runs with their cost, or the refusal.
+ */
+export async function dayRunsOf(
+  client: Client,
+  day: string,
+  zone: string,
+): Promise<Outcome<readonly CostLine[]>> {
+  const rows = await pagesOf(client, { from: day, to: day, zone }, 'run', Number.POSITIVE_INFINITY);
+  if (!rows.ok) return rows;
+  const read = await Promise.all(
+    rows.value.rows.map(async (entry) => client.call('runsGet', { runId: entry.key })),
+  );
+  const runs: Run[] = [];
+  for (const run of read) {
+    if (!run.ok) return run;
+    runs.push(run.value);
+  }
+  return {
+    ok: true,
+    value: runsOf(rows.value.rows, runs).table.map((line) => ({
+      ticket: line.ticket,
+      title: line.title,
+      state: line.status.state,
+      detail: line.startedBy,
+      cents: line.cents,
+    })),
+  };
 }

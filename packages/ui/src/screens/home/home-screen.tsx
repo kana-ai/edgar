@@ -11,7 +11,7 @@ import { type HomeNeed, NeedCard } from './need-card';
 import { type RunGroup, RunGroups } from './run-groups';
 
 /** The groups that show a first page and can hold more runs than it. */
-export type HomeMore = 'waiting' | 'running' | 'queued';
+export type HomeMore = 'waiting' | 'running' | 'queued' | 'finished';
 
 export type HomeData = {
   readonly waiting: readonly RunListItem[];
@@ -158,6 +158,7 @@ const groupsOf = (
     items: data.finished.items,
     end: data.finished.cost,
     startsOpen: false,
+    onSeeAll: seeAllOf(data, 'finished', onSeeAll),
   },
 ];
 
@@ -176,7 +177,7 @@ const HomeBody = (props: HomeScreenProps) => {
       <StatePage
         figure={<Figure name="plug" label="A plug pulled from its socket" />}
         title="Home didn’t load"
-        action={<Button onClick={props.onRetry}>Try again</Button>}
+        action={<Button onClick={props.onRetry}>Retry</Button>}
       >
         The server didn’t answer. Runs keep going without this page.
       </StatePage>
@@ -233,7 +234,7 @@ export const HomeScreen = (props: HomeScreenProps) => {
   return (
     <ScreenFrame
       current="home"
-      waitingCount={viewer ? 0 : props.waitingCount}
+      waitingCount={props.waitingCount}
       accountName={props.accountName}
       nav={props.nav}
       detail={

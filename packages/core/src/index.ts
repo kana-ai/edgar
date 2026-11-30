@@ -54,6 +54,7 @@ export {
   type Progress,
   type ProviderError,
   type Retry,
+  retryAtOf,
 } from './errors/provider';
 export { inside } from './git/inside';
 export { protectedPaths, recordedPaths, type RecordedPaths } from './git/paths';
@@ -66,6 +67,7 @@ export {
   savedPosition,
   silenceReason,
   upstreamId,
+  type Assignee,
   type FeedComment,
   type FeedItem,
   type FeedPosition,

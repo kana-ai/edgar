@@ -36,10 +36,16 @@ export type Asker = (
   readonly reason?: string;
 }>;
 
-/** The check commands a project declares and the folder they run in, which a session may run as they are. */
+/** One check a project declares: its command, and the folder inside the checkout it runs from when it names one. */
+export interface DeclaredCheck {
+  readonly run: string;
+  readonly cwd?: string | undefined;
+}
+
+/** The checks a project declares and the checkout they run in, which a session may run as they are. */
 export interface DeclaredChecks {
   readonly folder: string;
-  readonly commands: readonly string[];
+  readonly commands: readonly DeclaredCheck[];
 }
 
 /** How a session's guard decides and where its decisions go; `checks` are shell lines it allows without the policy or the asker. */
@@ -192,7 +198,7 @@ function policyReason(
 }
 
 /**
- * Tells whether a request runs a check the project declares: a shell tool the policy allows, with a command equal to the check's, or to `cd <its folder> && ` and the check's.
+ * Tells whether a request runs a check the project declares: a shell tool the policy allows, with a command equal to the check's, or to `cd <its folder> && ` and the check's, its folder being the checkout or, for a check that names one, its `cwd` as written, quoted or under the checkout.
  * @param options The guard's options, with the declared checks.
  * @param request The call.
  * @returns Whether it is a declared check.
@@ -205,7 +211,11 @@ function declaredCheck(options: GuardOptions, request: GuardRequest): boolean {
   const allowed = options.policy.rules.some(
     (rule) => rule.effect === 'allow' && rule.tool === request.tool && rule.args === undefined,
   );
-  const lines = checks.commands.flatMap((run) => [run, `cd ${checks.folder} && ${run}`]);
+  const lines = checks.commands.flatMap(({ run, cwd }) => {
+    const folders =
+      cwd === undefined ? [checks.folder] : [cwd, `'${cwd}'`, `${checks.folder}/${cwd}`];
+    return [run, ...folders.map((folder) => `cd ${folder} && ${run}`)];
+  });
   return allowed && lines.includes(command.trim());
 }
 

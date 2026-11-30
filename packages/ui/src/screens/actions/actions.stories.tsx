@@ -37,6 +37,7 @@ const runProps = (over: Partial<RunScreenProps> = {}): RunScreenProps => ({
   onStepAction: fn<RunScreenProps['onStepAction']>(),
   onCopy: fn<RunScreenProps['onCopy']>(),
   onDownloadTranscript: fn<RunScreenProps['onDownloadTranscript']>(),
+  onReload: fn<RunScreenProps['onReload']>(),
   ...over,
 });
 

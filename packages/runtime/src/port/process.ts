@@ -1,5 +1,7 @@
 import {
+  describeThrown,
   err,
+  fromPromise,
   fromThrowing,
   ok,
   type Problem,
@@ -12,7 +14,7 @@ import { createHash } from 'node:crypto';
 import { binaryMissing, commandTooLarge, failedOutcome, sandboxRefused } from './failure';
 import type { RuntimeEvent, TurnOutcome } from './types';
 
-/** A running session process: its stdout lines, its stderr, its exit code, and a kill for its whole group. */
+/** A running session process: its stdout lines, the end of its stderr, its exit code, and a kill for its whole group. */
 export interface ProcessHandle {
   readonly lines: AsyncIterable<string>;
   readonly stderr: Promise<string>;
@@ -72,6 +74,30 @@ export async function* splitLines(stream: ReadableStream<Uint8Array>): AsyncGene
   if (pending !== '') yield pending;
 }
 
+/** The most bytes of a session process's stderr kept: its end, where a CLI says why it failed. */
+export const stderrLimit = 65_536;
+
+/** What starts a kept stderr whose start was cut. */
+export const cutMark = '[the start of stderr was cut]\n';
+
+/**
+ * Reads a stream keeping only its last bytes, so a chatty or looping process cannot grow the worker's memory without bound.
+ * @param stream The stream.
+ * @returns The text of its last `stderrLimit` bytes, after `cutMark` when more came before them.
+ */
+export async function keepEnd(stream: ReadableStream<Uint8Array>): Promise<string> {
+  let kept = Buffer.alloc(0);
+  let cut = false;
+  for await (const chunk of stream) {
+    kept = Buffer.concat([kept, chunk]);
+    if (kept.length > stderrLimit) {
+      kept = kept.subarray(kept.length - stderrLimit);
+      cut = true;
+    }
+  }
+  return cut ? cutMark + kept.toString('utf8') : kept.toString('utf8');
+}
+
 /**
  * Spawns a session process with exactly the given environment, in its own process group.
  * @param runtime The runtime, for the failure.
@@ -99,7 +125,7 @@ export function spawnProcess(
   const child = spawned.value;
   return ok({
     lines: splitLines(child.stdout),
-    stderr: new Response(child.stderr).text(),
+    stderr: keepEnd(child.stderr),
     exited: child.exited,
     kill: () => {
       fromThrowing(
@@ -109,6 +135,75 @@ export function spawnProcess(
       return Promise.resolve();
     },
   });
+}
+
+/** How long a read, such as a tool install, a version read or a Go module fetch, may run before it is killed. */
+const readMilliseconds = 10 * 60_000;
+
+/**
+ * Says why a read host command gave no output: killed at its time limit, or its exit code, with the end of what it wrote to stderr.
+ * @param ended How it ended: its exit code, whether it was killed at the limit, and the end of its stderr.
+ * @returns The reason.
+ */
+export function readFailure(ended: {
+  readonly code: number;
+  readonly killed: boolean;
+  readonly stderr: string;
+}): string {
+  const why = ended.killed
+    ? `it ran past ${readMilliseconds / 60_000} minutes and was killed`
+    : `it exited ${ended.code}`;
+  return ended.stderr === '' ? why : `${why}: ${ended.stderr}`;
+}
+
+/**
+ * Runs one host command and reads its output; a command still running after ten minutes is killed.
+ * @param argv The command.
+ * @param environment Its environment.
+ * @returns The output of a command that exits 0, or why it did not, with the end of what it wrote to stderr.
+ */
+export async function readCommand(
+  argv: readonly string[],
+  environment: Readonly<Record<string, string>>,
+): Promise<Result<string, string>> {
+  const ran = await fromPromise(async () => {
+    const child = Bun.spawn([...argv], {
+      env: { ...environment },
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'pipe',
+      timeout: readMilliseconds,
+      killSignal: 'SIGKILL',
+    });
+    const [output, stderr] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    const code = await child.exited;
+    return { output, stderr: stderr.trim().slice(-2000), code, signalCode: child.signalCode };
+  }, describeThrown);
+  if (!ran.ok) return ran;
+  return readOutcome(ran.value);
+}
+
+/** How a read host command ended. Bun's `killed` is true after a normal exit too, so only the signal says the time limit killed it. */
+export interface ReadEnded {
+  readonly code: number;
+  readonly signalCode: NodeJS.Signals | number | null;
+  readonly output: string;
+  readonly stderr: string;
+}
+
+/**
+ * Decides what a read host command gave.
+ * @param ended How it ended.
+ * @returns Its output when it exited 0, or why it did not.
+ */
+export function readOutcome(ended: ReadEnded): Result<string, string> {
+  if (ended.code === 0 && ended.signalCode === null) return ok(ended.output);
+  return err(
+    readFailure({ code: ended.code, killed: ended.signalCode === 'SIGKILL', stderr: ended.stderr }),
+  );
 }
 
 /** The most bytes Linux takes in one argument, its terminating zero included (MAX_ARG_STRLEN). */

@@ -6,6 +6,8 @@ import { checkAgents, type LoadRegistry } from './agents';
 import { checkApplicationDatabase, checkDatabase, type InspectDatabase } from './database';
 import { checkEnvironment } from './environment';
 import { checkExtensions, type LoadConfiguration } from './extensions';
+import { checkHost, type HostProbes } from './host';
+import { checkPrices, type ReadPricedModels } from './prices';
 import { checkForges, checkProjects } from './projects';
 import { checkReplies } from './replies';
 import { checkScripts, checkWorkspace, type LoadWorkspace } from './workspace';
@@ -16,10 +18,12 @@ export interface DoctorDependencies {
   readonly loadConfiguration?: LoadConfiguration;
   readonly inspect?: InspectDatabase;
   readonly loadRegistry?: LoadRegistry;
+  readonly probes?: HostProbes;
+  readonly readPrices?: ReadPricedModels;
 }
 
 /**
- * Checks a workspace folder: its data files, project checks and scripts folder, its agents and skills, its extensions, the variables they read and who they admit, then its database. A bad setup is a report, never a throw.
+ * Checks a workspace folder: its data files, project checks and scripts folder, its agents and skills, its extensions, the variables they read and who they admit, what agent sessions need on this host, then its database and the prices of the models its agents name. A bad setup is a report, never a throw.
  * @param root The workspace root.
  * @param processEnvironment The process's own variables.
  * @param resolveHost Resolves an `@edgar/*` import to the host's own module.
@@ -53,13 +57,20 @@ export async function runDoctor(
     ...workspace.checks,
     ...checkProjects(workspace.workspace),
     ...(await checkScripts(workspace.workspace)),
-    ...agents,
+    ...agents.checks,
     ...extensions.checks,
     ...checkForges(workspace.workspace, extensions.forges),
     ...variables,
     ...access,
     ...checkReplies(extensions.extensions, environment),
+    ...(await checkHost(extensions.mounts, environment, dependencies.probes)),
     ...database,
+    ...(await checkPrices(
+      workspace.workspace,
+      agents.agents,
+      environment,
+      dependencies.readPrices,
+    )),
     ...checkApplicationDatabase(workspace.workspace, environment),
   ]);
 }

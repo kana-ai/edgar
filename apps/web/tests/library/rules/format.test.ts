@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { agoOf, clockOf, startedOf } from '#web/library/rules/format';
+import { agoOf, clockOf, midnightOf, startedOf } from '#web/library/rules/format';
 import { now } from '#tests/fixtures/runs';
 
 describe('clockOf', () => {
@@ -28,5 +28,21 @@ describe('agoOf', () => {
 
   test('a time after now reads as just now', () => {
     expect(agoOf('2026-11-28T10:05:00Z', now)).toBe('just now');
+  });
+});
+
+describe('midnightOf', () => {
+  test('finds the moment today began in a zone, summer and winter time alike', () => {
+    expect([
+      midnightOf(new Date('2026-11-28T10:00:00Z'), 'UTC'),
+      midnightOf(new Date('2026-11-28T03:00:00Z'), 'America/New_York'),
+      midnightOf(new Date('2026-07-01T12:00:00Z'), 'Europe/Paris'),
+      midnightOf(new Date('2026-03-29T12:00:00Z'), 'Europe/Paris'),
+    ]).toEqual([
+      '2026-11-28T00:00:00.000Z',
+      '2026-11-27T05:00:00.000Z',
+      '2026-06-30T22:00:00.000Z',
+      '2026-03-28T23:00:00.000Z',
+    ]);
   });
 });

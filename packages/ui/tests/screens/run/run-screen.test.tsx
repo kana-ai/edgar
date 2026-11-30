@@ -43,6 +43,7 @@ describe('RunScreen header', () => {
         onStepAction={() => undefined}
         onCopy={() => undefined}
         onDownloadTranscript={() => undefined}
+        onReload={() => undefined}
       />,
     );
     opensApart(screen.getByRole('link', { name: RUN.ticket }), ticketHref);

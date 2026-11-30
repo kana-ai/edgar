@@ -8,8 +8,15 @@ export type Shell = {
   readonly viewer: boolean;
 };
 
-/** Who the sidebar's account button and menu name: the account, and its workspace role when edgard read it. */
-export type Account = { readonly name: string; readonly detail?: string | undefined };
+/** Who the sidebar's account button and menu name: the account, its workspace role when edgard read it, and where Sign out goes when IAP signed the person in. */
+export type Account = {
+  readonly name: string;
+  readonly detail?: string | undefined;
+  readonly signOut?: string | undefined;
+};
+
+/** The address that clears IAP's sign-in cookie for this app, so the next page asks the person to sign in again. */
+const iapSignOut = '/?gcp-iap-mode=CLEAR_LOGIN_COOKIE';
 
 /** The words each workspace role shows under the account in its menu. */
 const roleWords = { admin: 'Admin', operator: 'Operator', viewer: 'Viewer' } as const;
@@ -50,37 +57,42 @@ export function signedInOf(incoming: Pick<Headers, 'get'>): string {
 }
 
 /**
- * Names the signed-in person at the foot of the sidebar on every page, with their workspace role for the account menu.
+ * Names the signed-in person at the foot of the sidebar on every page, with their workspace role for the account menu, and offers Sign out when IAP signed them in; without IAP there is no sign-in to end.
  * @param client The client for this request.
  * @param incoming The page request's headers.
- * @returns The account's email and role, or who the request names when edgard refuses.
+ * @returns The account's email and role, or who the request names when edgard refuses, and IAP's sign-out address.
  */
 export async function accountOf(client: Client, incoming: Pick<Headers, 'get'>): Promise<Account> {
   const account = await client.call('account', {});
-  if (!account.ok) return { name: signedInOf(incoming) };
-  return { name: account.value.email, detail: roleWords[account.value.role] };
+  const vouched = incoming.get(emailHeader);
+  const signOut = vouched === null || vouched === '' ? {} : { signOut: iapSignOut };
+  if (!account.ok) return { name: signedInOf(incoming), ...signOut };
+  return { name: account.value.email, detail: roleWords[account.value.role], ...signOut };
 }
 
 /**
- * Finds runs for the command menu: one run by its id, or the runs of a ticket as typed and in capitals.
- * shortcut: a ticket matches only whole, and a refusal finds nothing; search part of a ticket or a title once runsList takes free text.
+ * Finds runs for the command menu: one run by its id, or the runs of a ticket as typed and in capitals. A run id no run has finds nothing; any other refusal is passed on, so the menu never reads a failed search as no runs.
+ * shortcut: a ticket matches only whole; search part of a ticket or a title once runsList takes free text.
  * @param client The client for this request.
  * @param query The typed text.
- * @returns The runs found, each once.
+ * @returns The runs found, each once, or why edgard refused.
  */
-export async function findRuns(client: Client, query: string): Promise<readonly RunHit[]> {
+export async function findRuns(client: Client, query: string): Promise<Outcome<readonly RunHit[]>> {
   const wanted = query.trim();
-  if (wanted === '') return [];
+  if (wanted === '') return { ok: true, value: [] };
   if (Identifier.safeParse(wanted).success) {
     const run = await client.call('runsGet', { runId: wanted });
-    return run.ok ? [hitOf(run.value)] : [];
+    if (run.ok) return { ok: true, value: [hitOf(run.value)] };
+    return run.error.code === 'not_found' ? { ok: true, value: [] } : run;
   }
   const tickets = [...new Set([wanted, wanted.toUpperCase()])];
   const pages = await Promise.all(
     tickets.map(async (ticket) => client.call('runsList', { ticket, limit: 10 })),
   );
+  const refused = pages.find((page) => !page.ok);
+  if (refused !== undefined && !refused.ok) return refused;
   const runs = pages.flatMap((page) => (page.ok ? page.value.runs : []));
-  return [...new Map(runs.map((run) => [run.runId, hitOf(run)])).values()];
+  return { ok: true, value: [...new Map(runs.map((run) => [run.runId, hitOf(run)])).values()] };
 }
 
 /**

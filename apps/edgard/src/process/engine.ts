@@ -79,6 +79,7 @@ import {
   watchLoop,
   type Sources,
 } from './feeds';
+import { workerFloor, type DiskFloor } from './disk';
 import type { Logger } from './logger';
 import { askSubscriber, deliverAsk, type AskDelivery } from './asks';
 import { openSocket, repliesWarning, startReplies, type ReplyState } from './replies';
@@ -98,7 +99,7 @@ type LoadMounts = (
   environment: Environment,
 ) => Promise<Result<readonly ExtensionMount[], Problems>>;
 
-/** Where the engine logs, where a bug in a timer goes, how mounts load (tests replace it), where agent sessions live, when this worker runs them, how many worker processes the deployment runs, the web console's address, the address pull requests link kept images under, and the clock (tests replace it). */
+/** Where the engine logs, where a bug in a timer goes, the systemd watchdog each healthy heartbeat pings, how mounts load (tests replace it), where agent sessions live, when this worker runs them, how many worker processes the deployment runs, the web console's address, the address pull requests link kept images under, and the clock (tests replace it). */
 export interface EngineContext {
   readonly logger: Logger;
   readonly fatal: (thrown: unknown) => void;
@@ -108,6 +109,7 @@ export interface EngineContext {
   readonly web?: string | undefined;
   readonly publicAddress?: string | undefined;
   readonly now?: () => Date;
+  readonly watchdog?: (() => Promise<void>) | undefined;
 }
 
 /** How long the started and stopped notices of one deploy share a key: every worker of a rolling deploy starts inside it, and a later restart of the same release gets a pair of its own. */
@@ -239,16 +241,16 @@ async function migrate(
  * @param database The worker's database.
  * @param engine The running engine.
  * @param logger Where the heartbeat is logged.
- * @returns Once logged and stamped.
+ * @returns Whether the row was stamped.
  */
 export async function beat(
   database: Database,
   engine: Pick<Engine, 'workerId' | 'lagging'>,
   logger: Logger,
-): Promise<void> {
+): Promise<boolean> {
   const lagging = engine.lagging();
   logger.log('info', 'heartbeat', { worker: engine.workerId, lagging });
-  if (lagging.length > 0) return;
+  if (lagging.length > 0) return false;
   const stamped = await transaction(database, async (open) =>
     ok(
       await open
@@ -263,22 +265,25 @@ export async function beat(
       worker: engine.workerId,
       code: stamped.error.code,
     });
+  return stamped.ok;
 }
 
 /**
- * Beats every heartbeat interval until cleared; a bug in a beat goes to fatal.
+ * Beats every heartbeat interval until cleared, and pings the watchdog after each stamped beat, so systemd restarts a worker that is stuck or cannot reach its database; a bug in a beat goes to fatal.
  * @param database The worker's database.
  * @param engine The running engine.
- * @param context The logger, and where a bug goes.
+ * @param context The logger, the watchdog, and where a bug goes.
  * @returns The interval, which the stop clears.
  */
 function startHeartbeat(
   database: Database,
   engine: Pick<Engine, 'workerId' | 'lagging'>,
-  context: Pick<EngineContext, 'logger' | 'fatal'>,
+  context: Pick<EngineContext, 'logger' | 'fatal' | 'watchdog'>,
 ): ReturnType<typeof setInterval> {
   return setInterval(() => {
-    beat(database, engine, context.logger).then(undefined, context.fatal);
+    beat(database, engine, context.logger)
+      .then(async (stamped) => (stamped ? context.watchdog?.() : undefined))
+      .then(undefined, context.fatal);
   }, heartbeatMilliseconds);
 }
 
@@ -471,16 +476,17 @@ function silencingOf(sources: Sources): ReadonlyMap<string, Feeder> {
 }
 
 /**
- * Reports the engine's health from the passes that have not succeeded lately, and warns, never fails, while its Slack listener is stopped, so an outage of Slack never fails a deploy's health check.
+ * Reports the engine's health from the passes that have not succeeded lately, and warns, never fails, while the worker is low on disk or its Slack listener is stopped, so neither fails a deploy's health check.
  * @param engine The running engine.
  * @param replies The Slack listener's state.
+ * @param disk The worker's disk floor.
  * @returns The engine check.
  */
-function engineCheck(engine: Pick<Engine, 'lagging'>, replies: ReplyState): Check {
+function engineCheck(engine: Pick<Engine, 'lagging'>, replies: ReplyState, disk: DiskFloor): Check {
   const lagging = engine.lagging();
   if (lagging.length > 0)
     return { name: 'engine', status: 'fail', detail: `lagging: ${lagging.join(', ')}` };
-  const warning = repliesWarning(replies);
+  const warning = disk.warning() ?? repliesWarning(replies);
   return warning === undefined
     ? { name: 'engine', status: 'pass', detail: 'every pass succeeded lately' }
     : { name: 'engine', status: 'warn', detail: warning };
@@ -502,6 +508,7 @@ interface RunOptions {
   readonly routes: ReadonlyMap<string, MountRouting>;
   readonly chatAnswerUsd: number | undefined;
   readonly environments: RunEnvironments;
+  readonly disk: DiskFloor;
   readonly stacks: Stacks;
 }
 
@@ -532,6 +539,7 @@ async function run(
     log: logger.log,
     retention: () => retentionOf(root),
     cap,
+    room: options.disk.room,
     ...(agents === undefined ? {} : { agents }),
   });
   if (!engine.ok) return err([engine.error]);
@@ -550,9 +558,9 @@ async function run(
   const slack = startReplies(sources, { ...options, logger }, signal);
   const sweeping = sweepOf(root, database, context, options, signal);
   const windowing = windowLoop(database, options.projects, { ...feeds, ...sources }, logger);
-  const heartbeat = startHeartbeat(database, engine.value, { logger, fatal: context.fatal });
+  const heartbeat = startHeartbeat(database, engine.value, { ...context, logger });
   return ok({
-    check: () => engineCheck(engine.value, slack.state),
+    check: () => engineCheck(engine.value, slack.state, options.disk),
     stop: async () => {
       clearInterval(heartbeat);
       await announce(database, { state: 'stopped', release, summary: stopText(release) }, context);
@@ -677,6 +685,25 @@ function warnUnserved(
 }
 
 /**
+ * Joins the engine and its sessions, so one stop ends both, the engine first.
+ * @param engine The running engine.
+ * @param sessions The agent sessions, when this worker runs them.
+ * @returns The engine whose stop also stops the sessions.
+ */
+function stoppingBoth(
+  engine: DaemonEngine,
+  sessions: { readonly stop: () => Promise<void> } | undefined,
+): DaemonEngine {
+  return {
+    check: engine.check,
+    stop: async () => {
+      await engine.stop();
+      await sessions?.stop();
+    },
+  };
+}
+
+/**
  * Prepares the feeds and agents, starts the sessions and runs the engine; a failure stops what already started.
  * @param input The workspace, its variables, the database, its URL and the release.
  * @param context Where the engine logs, where a bug goes, the mount loader and the session settings.
@@ -719,6 +746,7 @@ async function launch(
       environments: prepared.value.environments,
       stacks: prepared.value.stacks,
       projects: workspace.projects,
+      disk: workerFloor(input, context),
     },
     context,
   );
@@ -726,13 +754,7 @@ async function launch(
     await sessions.value?.stop();
     return started;
   }
-  return ok({
-    check: started.value.check,
-    stop: async () => {
-      await started.value.stop();
-      await sessions.value?.stop();
-    },
-  });
+  return ok(stoppingBoth(started.value, sessions.value));
 }
 
 /**

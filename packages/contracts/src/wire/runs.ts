@@ -43,13 +43,14 @@ export const RunListItem = z.strictObject({
   elapsedSeconds: z.number().min(0),
   createdAt: Instant,
   startedAt: Instant.nullable(),
+  finishedAt: Instant.nullable(),
 });
 
 /** A parsed run list row. */
 export type RunListItem = z.output<typeof RunListItem>;
 
 /** Home's open groups: `waiting` waits on a person, `running` is claimed, running or waiting on a signal or a time, and `queued` waits for a worker. */
-const RunPhase = z.enum(['waiting', 'running', 'queued']);
+const RunPhase = z.enum(['waiting', 'running', 'queued', 'finished']);
 
 /** The filters and page of a run list: `startedBy` keeps the runs the signed-in member (`me`) or the member with that email started, `repository` the runs whose ticket names that repository (`owner/name#12`), `since` the runs created at or after that time, and `offset` skips that many runs, so a page can be reached by its number. */
 export const RunsQuery = z.strictObject({
@@ -60,6 +61,7 @@ export const RunsQuery = z.strictObject({
   ticket: z.string().max(40).optional(),
   repository: Repository.optional(),
   since: Instant.optional(),
+  finishedSince: Instant.optional(),
   cursor: Cursor.optional(),
   offset: z.coerce.number<string | number>().int().min(0).max(100_000).optional(),
   limit: Limit,
@@ -106,12 +108,16 @@ export const OpenApproval = z.strictObject({
   reason: z.string().max(2000),
 });
 
-/** One run with what the run page header needs; `pullUrl` is the pull request the run opened, once it opened one. */
+/** One run with what the run page header needs; `failureCode` is the code of the problem that ended it, such as `error_flow_declined` when Edgar declined the card, and `pullUrl` is the pull request the run opened, once it opened one. */
 export const RunDetail = z.strictObject({
   ...RunListItem.shape,
   workflow: z.string().max(120),
-  finishedAt: Instant.nullable(),
   failure: z.string().max(2000).nullable(),
+  failureCode: z
+    .string()
+    .max(80)
+    .regex(/^error_[a-z0-9_]+$/)
+    .optional(),
   retryOf: Identifier.nullable(),
   question: OpenQuestion.nullable(),
   approval: OpenApproval.nullable(),

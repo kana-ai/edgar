@@ -1,9 +1,12 @@
-import type { UsageData, UsagePanel } from '#ui/screens/usage/types';
+import type { Remote } from '#ui/screens/frame/index';
+import type { CostLine, UsageData, UsagePanel } from '#ui/screens/usage/types';
 import { DayPanel, HeldPanel, OverrunPanel } from './usage-panels';
 
 export type OpenPanelProps = {
   data: UsageData;
   panel?: UsagePanel | undefined;
+  /** The runs of the day open in the panel. */
+  dayRuns: Remote<readonly CostLine[], 'unavailable'> | undefined;
   /** An Admin gets the run limit choices. */
   canManage: boolean;
   onPanel: (panel: UsagePanel | undefined) => void;
@@ -15,6 +18,7 @@ export type OpenPanelProps = {
 export const OpenPanel = ({
   data,
   panel,
+  dayRuns,
   canManage,
   onPanel,
   onStopRun,
@@ -44,7 +48,7 @@ export const OpenPanel = ({
       return (
         <DayPanel
           day={day}
-          lines={data.dayRuns[day.key] ?? []}
+          lines={dayRuns ?? { state: 'loading' }}
           previous={data.days[at - 1]?.key}
           next={data.days[at + 1]?.key}
           onDay={(key) => {

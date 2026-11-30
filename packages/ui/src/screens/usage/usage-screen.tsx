@@ -8,7 +8,7 @@ import { BreakdownTabs } from './overview/breakdown';
 import { BudgetRow } from './overview/budget-row';
 import { SpendOverview } from './overview/spend-overview';
 import { OpenPanel } from './panels/open-panel';
-import type { UsageData, UsagePanel, UsageTab } from './types';
+import type { CostLine, UsageData, UsagePanel, UsageTab } from './types';
 import { UsageHeader, UsageRange } from './usage-header';
 import { UsageSkeleton } from './usage-skeleton';
 
@@ -26,6 +26,8 @@ export type UsageScreenProps = {
   onTabChange: (tab: UsageTab) => void;
   panel?: UsagePanel | undefined;
   onPanel: (panel: UsagePanel | undefined) => void;
+  /** The runs of the day open in the panel, read when the day opens. */
+  dayRuns?: Remote<readonly CostLine[], 'unavailable'> | undefined;
   exporting: boolean;
   onExportingChange: (open: boolean) => void;
   onExport: (grain: ExportGrain) => void;
@@ -67,7 +69,7 @@ const Body = ({ props, narrow }: { props: UsageScreenProps; narrow: boolean }) =
         <StatePage
           figure={<Figure name="plug" label="A plug pulled from its socket" />}
           title="Usage didn’t load"
-          action={<Button onClick={props.onRetry}>Try again</Button>}
+          action={<Button onClick={props.onRetry}>Retry</Button>}
         >
           The server didn’t answer. Limits still apply while this page is down; nothing is counted
           twice when it comes back.
@@ -165,6 +167,7 @@ export const UsageScreen = (props: UsageScreenProps) => {
           <OpenPanel
             data={loaded}
             panel={props.panel}
+            dayRuns={props.dayRuns}
             canManage={props.canChangeLimits}
             onPanel={props.onPanel}
             onStopRun={props.onStopRun}

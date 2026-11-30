@@ -152,6 +152,77 @@ describe('our own runtime loop', () => {
     expect(order).toEqual(expected);
   });
 
+  test('runs at most eight read-only calls of one step at once, and answers every one', async () => {
+    const running = { now: 0, most: 0 };
+    const counting: ToolDescriptor = {
+      name: 'a',
+      readsOnly: true,
+      irreversible: false,
+      call: async () => {
+        running.now += 1;
+        running.most = Math.max(running.most, running.now);
+        await Bun.sleep(2);
+        running.now -= 1;
+        return ok('done');
+      },
+    };
+    const calls = Array.from({ length: 20 }, (_, index) => call(`c${index}`, 'a'));
+    const turn = await play([reply('', calls)], {
+      tools: [counting],
+      limits: { ...limits, toolCalls: 20 },
+    });
+    expect(running.most).toBe(8);
+    expect(
+      turn.events.flatMap((event) => (event.type === 'tool.result' ? [event.status] : [])),
+    ).toEqual(Array.from({ length: 20 }, () => 'ok'));
+  });
+
+  test('read-only calls still running at the stall time end unknown, and the rest do not run', async () => {
+    const hanging: ToolDescriptor = {
+      name: 'a',
+      readsOnly: true,
+      irreversible: false,
+      call: () => new Promise(() => undefined),
+    };
+    const calls = Array.from({ length: 10 }, (_, index) => call(`c${index}`, 'a'));
+    const turn = await play([reply('', calls)], {
+      tools: [hanging],
+      limits: { ...limits, toolCalls: 10, stallMilliseconds: 20 },
+    });
+    expect(
+      turn.events.flatMap((event) => (event.type === 'tool.result' ? [event.status] : [])),
+    ).toEqual([
+      ...Array.from({ length: 8 }, (): 'outcome_unknown' => 'outcome_unknown'),
+      'error',
+      'error',
+    ]);
+    expect(turn.messages.filter((message) => message.role === 'tool')).toHaveLength(10);
+    expect(turn.events.at(-1)).toEqual({ type: 'turn.ended', outcome: 'completed' });
+  });
+
+  test('a cancel during read-only calls runs no call after it', async () => {
+    const controller = new AbortController();
+    const cancelling: ToolDescriptor = {
+      name: 'a',
+      readsOnly: true,
+      irreversible: false,
+      call: () => {
+        controller.abort();
+        return new Promise(() => undefined);
+      },
+    };
+    const calls = Array.from({ length: 10 }, (_, index) => call(`c${index}`, 'a'));
+    const turn = await play(
+      [reply('', calls)],
+      { tools: [cancelling], limits: { ...limits, toolCalls: 10 } },
+      controller.signal,
+    );
+    expect(
+      turn.events.flatMap((event) => (event.type === 'tool.result' ? [event.status] : [])),
+    ).toEqual(['outcome_unknown', ...Array.from({ length: 9 }, (): 'error' => 'error')]);
+    expect(turn.events.at(-1)).toEqual({ type: 'turn.ended', outcome: 'cancelled' });
+  });
+
   test.each([
     ['toolCalls', 2, 'completed'],
     ['toolCalls', 1, 'failed'],

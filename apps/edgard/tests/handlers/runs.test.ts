@@ -47,6 +47,7 @@ describe('listItem', () => {
       elapsedSeconds: 300,
       createdAt: '2026-01-01T10:00:00.000Z',
       startedAt: '2026-01-01T10:00:10.000Z',
+      finishedAt: null,
       source: 'feeder',
     });
   });
@@ -170,6 +171,26 @@ describe('runDetail', () => {
       question: null,
       approval: null,
     });
+    expect(detail.failureCode).toBeUndefined();
+  });
+
+  test('carries the code of the problem that ended the run, when it is a problem code', () => {
+    const declined = runRecord({
+      status: 'cancelled',
+      failure: {
+        code: 'error_flow_declined',
+        message: 'Edgar declined the card at triage: a duplicate',
+      },
+    });
+    const odd = runRecord({ status: 'failed', failure: { code: 'Checks Failed' } });
+    expect(
+      [declined, odd].map(
+        (run) =>
+          routes.runsGet.output.parse(
+            runDetail({ run, project: 'web', requester: null, steps }, now),
+          ).failureCode,
+      ),
+    ).toEqual(['error_flow_declined', undefined]);
   });
 });
 

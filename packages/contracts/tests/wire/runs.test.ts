@@ -18,6 +18,7 @@ const item = {
   elapsedSeconds: 312,
   createdAt: '2026-01-01T10:00:00.000Z',
   startedAt: null,
+  finishedAt: null,
 };
 
 describe('run wire types', () => {
@@ -69,7 +70,6 @@ describe('run wire types', () => {
     const detail = {
       ...item,
       workflow: 'card.to-pr',
-      finishedAt: null,
       failure: null,
       retryOf: null,
       question: null,
@@ -82,6 +82,12 @@ describe('run wire types', () => {
     expect(ticket('http://example.com/ENG-12')).toBe(false);
     expect(pull('https://github.com/acme/web/pull/7')).toBe(true);
     expect(pull('data:text/html,x')).toBe(false);
+    const code = (failureCode: string) => RunDetail.safeParse({ ...detail, failureCode }).success;
+    expect([code('error_flow_declined'), code('Checks failed'), code('error_')]).toEqual([
+      true,
+      false,
+      false,
+    ]);
   });
 
   it('reads an offset from a query string and refuses a negative one', () => {

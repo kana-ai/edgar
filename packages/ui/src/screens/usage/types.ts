@@ -1,4 +1,4 @@
-import type { AxisLabel, Bar, RunState } from '#ui/data-display/index';
+import type { AxisLabel, Bar, ShownState } from '#ui/data-display/index';
 
 export type UsageTab = 'run' | 'stage' | 'model' | 'day';
 
@@ -26,7 +26,7 @@ export type RunCost = {
   readonly href?: string | undefined;
   readonly title: string;
   readonly startedBy: string;
-  readonly status: { readonly state: RunState; readonly label?: string | undefined };
+  readonly status: { readonly state: ShownState; readonly label?: string | undefined };
   /** "9.8M / 412K". */
   readonly tokens: string;
   readonly cents: number;
@@ -40,7 +40,7 @@ export type LiveRun = {
   readonly ticket: string;
   readonly title: string;
   readonly stage: string;
-  readonly status: { readonly state: RunState; readonly label?: string | undefined };
+  readonly status: { readonly state: ShownState; readonly label?: string | undefined };
   readonly settledCents: number;
   readonly estimateCents: number;
 };
@@ -94,7 +94,7 @@ export type DayCost = {
 export type CostLine = {
   readonly ticket: string;
   readonly title: string;
-  readonly state: RunState;
+  readonly state: ShownState;
   /** "Parked after Implement", "Merged · Ada Park". */
   readonly detail: string;
   readonly cents: number;
@@ -162,8 +162,6 @@ export type UsageData = {
   readonly days: readonly DayCost[];
   readonly held?: readonly CostLine[] | undefined;
   readonly overrun?: Overrun | undefined;
-  /** Each drilled day's runs, by day key. */
-  readonly dayRuns: Readonly<Record<string, readonly CostLine[]>>;
   readonly export: ExportFacts;
 };
 

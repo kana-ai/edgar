@@ -12,6 +12,11 @@ const lines: readonly CostLine[] = Array.from({ length: 60 }, (_unused, i) => ({
   cents: 100,
 }));
 
+const loaded = (value: readonly CostLine[]) => ({
+  state: 'loaded' as const,
+  result: { ok: true as const, value },
+});
+
 const day = {
   key: '2026-11-25',
   label: 'Nov 25',
@@ -36,17 +41,29 @@ describe('usage side panels', () => {
   });
 
   test('more runs on a day than a page show one page, the day total of all, and a pager', () => {
-    render(<DayPanel day={day} lines={lines} onDay={() => undefined} onClose={() => undefined} />);
+    render(
+      <DayPanel
+        day={day}
+        lines={loaded(lines)}
+        onDay={() => undefined}
+        onClose={() => undefined}
+      />,
+    );
     const panel = screen.getByRole('complementary', { name: 'Wednesday, Nov 25' });
     expect(within(panel).getAllByRole('listitem')).toHaveLength(20);
-    expect(within(panel).getByText('60 rows, all settled')).toBeInTheDocument();
+    expect(within(panel).getByText('60 runs')).toBeInTheDocument();
     fireEvent.click(within(panel).getByRole('button', { name: 'Next page' }));
     expect(within(panel).getByText('21–40 of 60 runs')).toBeInTheDocument();
   });
 
   test('a short list keeps the pager on its one page, and an empty one shows none', () => {
     render(
-      <DayPanel day={day} lines={USAGE_NOV_25} onDay={() => undefined} onClose={() => undefined} />,
+      <DayPanel
+        day={day}
+        lines={loaded(USAGE_NOV_25)}
+        onDay={() => undefined}
+        onClose={() => undefined}
+      />,
     );
     expect(
       screen.getByText(`1–${USAGE_NOV_25.length} of ${USAGE_NOV_25.length} runs`),
@@ -55,5 +72,35 @@ describe('usage side panels', () => {
     render(<HeldPanel lines={[]} onClose={() => undefined} />);
     const held = screen.getByRole('complementary', { name: 'Held by the daily limit' });
     expect(within(held).queryByRole('button', { name: 'Next page' })).toBeNull();
+  });
+
+  test('runs that are still loading show grey bars, not an empty day', () => {
+    render(
+      <DayPanel
+        day={day}
+        lines={{ state: 'loading' }}
+        onDay={() => undefined}
+        onClose={() => undefined}
+      />,
+    );
+    expect(screen.getByLabelText('Loading the day’s runs')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByRole('listitem')).toBeNull();
+  });
+
+  test('runs that did not load say so, and Retry opens the same day', () => {
+    const opened: string[] = [];
+    render(
+      <DayPanel
+        day={day}
+        lines={{ state: 'loaded', result: { ok: false, error: 'unavailable' } }}
+        onDay={(key) => {
+          opened.push(key);
+        }}
+        onClose={() => undefined}
+      />,
+    );
+    expect(screen.getByRole('heading', { name: 'Runs didn’t load' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(opened).toEqual(['2026-11-25']);
   });
 });

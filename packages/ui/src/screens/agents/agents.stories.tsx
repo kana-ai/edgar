@@ -220,9 +220,7 @@ export const Light: Story = {
   render: light.render,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(
-      canvas.getByText('6 agents · $412.80 this week, the same figure as Usage'),
-    ).toBeVisible();
+    await expect(canvas.getByText('6 agents · $412.80 in the last 7 days')).toBeVisible();
     await userEvent.click(canvas.getByRole('button', { name: /^Reviewer/ }));
     await expect(light.props.onOpenAgent).toHaveBeenCalledWith('reviewer');
     await userEvent.type(canvas.getByRole('textbox', { name: 'Search agents' }), 'queue');
@@ -572,7 +570,7 @@ export const MemorySearchRefused: Story = {
       canvas.getByRole('heading', { name: 'Memory search didn’t answer' }),
     ).toBeVisible();
     await expect(canvas.getByText('You may not read this.')).toBeVisible();
-    await userEvent.click(canvas.getByRole('button', { name: 'Try again' }));
+    await userEvent.click(canvas.getByRole('button', { name: 'Retry' }));
     await expect(searchRefused.props.onSearchMemory).toHaveBeenCalledWith('staging');
   },
 };
@@ -688,7 +686,7 @@ export const LoadFailed: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(canvas.getByRole('heading', { name: 'Agents didn’t load' })).toBeVisible();
-    await userEvent.click(canvas.getByRole('button', { name: 'Try again' }));
+    await userEvent.click(canvas.getByRole('button', { name: 'Retry' }));
     await expect(loadFailed.props.onRetry).toHaveBeenCalledTimes(1);
   },
 };

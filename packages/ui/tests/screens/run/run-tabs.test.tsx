@@ -36,19 +36,38 @@ const props = (overrides: Partial<RunTabsProps>): RunTabsProps => ({
   selectedFile: undefined,
   onSelectFile: () => undefined,
   onDownloadTranscript: () => undefined,
+  onReload: () => undefined,
   ...overrides,
 });
 
 describe('RunTabs', () => {
-  test('the file list shows 20 files at a time, and Load more shows the rest', () => {
+  test('a tab whose data did not load says so and offers Try again, not its empty text', () => {
+    const reloads: string[] = [];
+    render(
+      <RunTabs
+        {...props({
+          tab: 'checks',
+          run: { ...RUN, checks: undefined, failed: ['checks'] },
+          onReload: () => {
+            reloads.push('reload');
+          },
+        })}
+      />,
+    );
+    expect(screen.getByRole('heading', { name: 'Checks didn’t load' })).toBeVisible();
+    expect(screen.queryByText('No checks have run yet.')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(reloads).toEqual(['reload']);
+  });
+
+  test('the file list pages 20 files at a time with the same pager as every list', () => {
     render(<RunTabs {...props({ tab: 'changes' })} />);
     const list = screen.getByRole('list', { name: 'Changed files' });
     expect(within(list).getAllByRole('button')).toHaveLength(20);
-    expect(screen.getByText('20 of 60 files').tagName).toBe('SPAN');
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
-    expect(within(list).getAllByRole('button')).toHaveLength(40);
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
-    expect(within(list).getAllByRole('button')).toHaveLength(60);
+    expect(screen.getByText('1–20 of 60 files')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Page 3' }));
+    expect(screen.getByText('41–60 of 60 files')).toBeInTheDocument();
+    expect(within(list).getByText('src/file-41.ts')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
   });
 

@@ -224,7 +224,7 @@ export const LoadFailed: Story = {
     panel: undefined,
   },
   play: async ({ args, canvasElement }) => {
-    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Try again' }));
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Retry' }));
     await expect(args.onRetry).toHaveBeenCalledOnce();
   },
 };
@@ -254,7 +254,9 @@ export const ViewerReadOnly: Story = {
     panels: { [PAYMENTS.key]: { summary: PAYMENTS_VIEWER, need: PAYMENTS_APPROVAL } },
   },
   play: async ({ canvasElement }) => {
-    const panel = within(canvasElement).getByRole('complementary', { name: 'Run details' });
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('link', { name: /Home\s*2 waiting on you/ })).toBeVisible();
+    const panel = canvas.getByRole('complementary', { name: 'Run details' });
     await expect(within(panel).queryByRole('button', { name: /Approve/ })).toBeNull();
     await expect(within(panel).getByText(/Only operators can approve/)).toBeVisible();
   },

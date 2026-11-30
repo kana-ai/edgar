@@ -53,6 +53,9 @@ export interface UnitLimits {
 /** The root-owned launcher that builds a session unit; edgard reaches it through sudo and passes checked values, never unit properties. */
 export const launcher = '/usr/local/sbin/edgar-session-run';
 
+/** The PATH agent sessions see when EDGAR_SESSION_PATH is unset. */
+export const defaultSessionPath = '/usr/local/bin:/usr/bin:/bin';
+
 /** A plain absolute path: no spaces, quotes or characters a unit property would read specially. */
 const plainPath = /^\/[A-Za-z0-9._/-]+$/;
 
@@ -121,10 +124,10 @@ function invalid(spec: UnitSpec): Problem | undefined {
       reason: `${name} is not a variable name`,
       field: 'environment',
     });
-  const broken = Object.entries(spec.environment).find(([, value]) => /[\n\r\0]/.test(value));
+  const broken = Object.entries(spec.environment).find(([, value]) => /[\r\0]/.test(value));
   if (broken !== undefined)
     return problem(errors, 'error_sandbox_invalid', {
-      reason: `the value of ${broken[0]} holds a line break`,
+      reason: `the value of ${broken[0]} holds a carriage return or a NUL`,
       field: 'environment',
     });
   return undefined;
