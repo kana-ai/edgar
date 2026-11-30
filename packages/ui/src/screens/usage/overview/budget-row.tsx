@@ -1,11 +1,11 @@
 import { BudgetMeter, formatCents } from '#ui/data-display/index';
 import { HREF } from '#ui/screens/frame/index';
-import { monthNote, todayNote, todayTone, wholeDollars } from '#ui/screens/usage/budget';
+import { hasLimit, monthNote, todayNote, todayTone, wholeDollars } from '#ui/screens/usage/budget';
 import type { Budget } from '#ui/screens/usage/types';
 
 export type BudgetRowProps = {
   budget: Budget;
-  /** An Admin gets the way to Settings; everyone else reads where limits change. */
+  /** An Admin gets the way to Settings, once a limit is set; everyone else reads where limits change. */
   canChange: boolean;
   runCount: number;
   onOpenRun: (ticket: string) => void;
@@ -28,7 +28,7 @@ const limitOf = (limit: number | null): string =>
 const shareOf = (cents: number, limit: number | null): number | undefined =>
   limit === null ? undefined : cents / limit;
 
-/** Budget first: today, this month and each run, each limit beside its spend. */
+/** Spend first: today and this month, each limit beside its spend when one is set, and each run's limit only when there is one. */
 export const BudgetRow = ({ budget: b, canChange, runCount, onOpenRun }: BudgetRowProps) => {
   const parked = b.parkedRun;
   const runNote =
@@ -53,10 +53,10 @@ export const BudgetRow = ({ budget: b, canChange, runCount, onOpenRun }: BudgetR
       </>
     );
   return (
-    <section aria-label="Budget">
+    <section aria-label="Spend">
       <div className="mb-1.5 flex items-center justify-between text-meta text-muted">
-        <h2 className="m-0 text-meta font-normal">Budget</h2>
-        {canChange ? (
+        <h2 className="m-0 text-meta font-normal">Spend</h2>
+        {!hasLimit(b) ? null : canChange ? (
           <a
             href={HREF.settings}
             className="rounded-[4px] text-muted no-underline outline-none hover-fine:hover:text-ink focus-visible:ring-2 focus-visible:ring-focus"
@@ -84,12 +84,14 @@ export const BudgetRow = ({ budget: b, canChange, runCount, onOpenRun }: BudgetR
           spent={shareOf(b.monthCents, b.monthlyLimitCents)}
           note={monthNote(b)}
         />
-        <BudgetMeter
-          label="Each run"
-          value={b.runLimitCents === null ? 'No limit' : wholeDollars(b.runLimitCents)}
-          limit={b.runLimitCents === null ? '' : 'a run'}
-          note={runNote}
-        />
+        {b.runLimitCents === null ? null : (
+          <BudgetMeter
+            label="Each run"
+            value={wholeDollars(b.runLimitCents)}
+            limit="a run"
+            note={runNote}
+          />
+        )}
       </div>
     </section>
   );

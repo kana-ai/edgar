@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   type Budget,
+  hasLimit,
   monthNote,
   todayNote,
   todayTone,
@@ -58,11 +59,22 @@ describe('without limits', () => {
 
   test('reads today plainly and never as a share of a limit', () => {
     expect(todayTone(open)).toBe('normal');
-    expect(todayNote(open)).toBe('No daily limit set');
-    expect(todayNote({ ...open, todayCents: 0 })).toBe('Nothing spent yet');
+    expect([
+      todayNote(open),
+      todayNote({ ...open, todayEstimateCents: 0 }),
+      todayNote({ ...open, todayCents: 0 }),
+    ]).toEqual(['No daily limit · $3.25 still running', 'No daily limit', 'Nothing spent yet']);
   });
 
   test('carries this month to its end without a share', () => {
-    expect(monthNote(open)).toBe('No monthly limit set · on pace for $2,051 by Nov 30');
+    expect(monthNote(open)).toBe('27 of 30 days · on pace for $2,051');
+  });
+
+  test('offers where limits change only once one is set', () => {
+    expect([hasLimit(open), hasLimit({ ...open, runLimitCents: 1200 }), hasLimit(BUDGET)]).toEqual([
+      false,
+      true,
+      true,
+    ]);
   });
 });

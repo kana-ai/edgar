@@ -53,6 +53,36 @@ const short = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short'
 const weekday = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short' });
 const long = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'long' });
 
+const monthName = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'UTC',
+  month: 'long',
+  year: 'numeric',
+});
+
+/**
+ * Names the month a day falls in.
+ * @param day The day as `YYYY-MM-DD`.
+ * @returns "November 2026".
+ */
+function monthOf(day: string): string {
+  return monthName.format(noonOf(day));
+}
+
+/**
+ * Writes when the figures were read, on the clock of the zone shown.
+ * @param clock The moment and zone.
+ * @returns "19:20 UTC", "20:20 GMT+1".
+ */
+function updatedOf(clock: Clock): string {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: clock.zone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZoneName: 'short',
+  }).format(clock.now);
+}
+
 /**
  * Reads a calendar day as noon UTC, so its labels never slip a day.
  * @param day The day as `YYYY-MM-DD`.
@@ -101,22 +131,23 @@ function daysOf(window: UsageWindow, days: Page): readonly DayCost[] {
  * @param days The days of the window.
  * @returns The chart; no limit line, since the workspace sets no daily limit.
  */
-function chartOf(days: readonly DayCost[]): UsageChart {
+function chartOf(days: readonly DayCost[], today: string): UsageChart {
   const highest = Math.max(100, ...days.map((day) => day.cents));
   const step = 10 ** Math.floor(Math.log10(highest));
   const max = Math.ceil(highest / step) * step;
   return {
-    caption: 'Spend per day, US dollars',
+    caption: 'Spend by day',
     bars: days.map((day) => ({
       key: day.key,
       label: `${weekday.format(noonOf(day.key))}, ${day.label}`,
       value: day.cents,
+      ...(day.key === today ? { today: true } : {}),
     })),
     axis: days.flatMap((day, index) => (index % 7 === 0 ? [{ index, label: day.label }] : [])),
     max,
     ticks: [0, max / 2, max],
     limit: false,
-    drill: false,
+    drill: true,
   };
 }
 
@@ -253,11 +284,11 @@ export function usageOf(
   const total = answers.days.totalCents;
   const count = answers.runs.count;
   const data: UsageData = {
-    range: 'This month',
-    summary: `${formatCents(total)} · ${count} ${count === 1 ? 'run' : 'runs'}`,
+    range: `${monthOf(window.today)} · days are ${clock.zone} days`,
+    summary: `Updated ${updatedOf(clock)}`,
     runCount: count,
     budget: budgetOf(window, days, total),
-    chart: chartOf(days),
+    chart: chartOf(days, window.today),
     meta: {
       run: String(count),
       day: String(days.length),

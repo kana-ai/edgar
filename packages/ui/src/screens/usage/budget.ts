@@ -23,11 +23,15 @@ export const todayTone = (b: Budget): MeterTone => {
   return b.todayCents >= limit * WARN_AT ? 'warn' : 'normal';
 };
 
-/** "27% · $3.25 of it estimated", "$1.84 over: working stages finished", "Nothing spent yet", "No daily limit set". */
+/** "27% · $3.25 of it estimated", "$1.84 over: working stages finished", "Nothing spent yet", "No daily limit · $3.25 still running". */
 export const todayNote = (b: Budget): string => {
   const limit = b.dailyLimitCents;
   if (b.todayCents === 0) return 'Nothing spent yet';
-  if (limit === null) return 'No daily limit set';
+  if (limit === null) {
+    return b.todayEstimateCents === 0
+      ? 'No daily limit'
+      : `No daily limit · ${formatCents(b.todayEstimateCents)} still running`;
+  }
   if (b.todayCents > limit) {
     return `${formatCents(b.todayCents - limit)} over: working stages finished`;
   }
@@ -37,11 +41,15 @@ export const todayNote = (b: Budget): string => {
     : `${share} · ${formatCents(b.todayEstimateCents)} of it estimated`;
 };
 
-/** "62% · on pace for $2,051 by Nov 30": this month's rate carried to its last day, against the monthly limit when one is set. */
+/** "62% · on pace for $2,051 by Nov 30" against a monthly limit, else "27 of 30 days · on pace for $2,051": this month's rate carried to its last day. */
 export const monthNote = (b: Budget): string => {
   if (b.monthCents === 0) return 'Nothing spent yet';
-  const pace = `on pace for ${wholeDollars((b.monthCents / b.dayOfMonth) * b.daysInMonth)} by ${b.monthEnd}`;
+  const projected = wholeDollars((b.monthCents / b.dayOfMonth) * b.daysInMonth);
   return b.monthlyLimitCents === null
-    ? `No monthly limit set · ${pace}`
-    : `${percent(b.monthCents, b.monthlyLimitCents)}% · ${pace}`;
+    ? `${b.dayOfMonth} of ${b.daysInMonth} days · on pace for ${projected}`
+    : `${percent(b.monthCents, b.monthlyLimitCents)}% · on pace for ${projected} by ${b.monthEnd}`;
 };
+
+/** Whether any money limit is set, so the page offers where limits change. */
+export const hasLimit = (b: Budget): boolean =>
+  b.dailyLimitCents !== null || b.monthlyLimitCents !== null || b.runLimitCents !== null;

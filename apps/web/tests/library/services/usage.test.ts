@@ -63,14 +63,16 @@ describe('usageOf', () => {
   };
   const shown = usageOf(window, answers, [run], firstPage, clock);
 
-  test('fills every day of the month so far, today included, and counts the runs', () => {
+  test('fills every day of the month so far, today marked, and says the month and when it was read', () => {
     expect([
+      shown.data.range,
       shown.data.summary,
       shown.data.runCount,
       shown.data.days,
       shown.data.chart.bars,
     ]).toEqual([
-      '$4.25 · 1 run',
+      'November 2026 · days are UTC days',
+      'Updated 12:00 UTC',
       1,
       [
         { key: '2026-11-01', label: 'Nov 1', long: 'Sunday, Nov 1', cents: 300, estimateCents: 0 },
@@ -80,7 +82,7 @@ describe('usageOf', () => {
       [
         { key: '2026-11-01', label: 'Sun, Nov 1', value: 300 },
         { key: '2026-11-02', label: 'Mon, Nov 2', value: 0 },
-        { key: '2026-11-03', label: 'Tue, Nov 3', value: 125 },
+        { key: '2026-11-03', label: 'Tue, Nov 3', value: 125, today: true },
       ],
     ]);
   });

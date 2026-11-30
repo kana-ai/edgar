@@ -269,7 +269,7 @@ export const ExportCsv: Story = {
   name: 'Export as CSV',
   globals: { colorScheme: 'dark' },
   play: async ({ args, canvasElement }) => {
-    const exportButton = within(canvasElement).getByRole('button', { name: 'Export CSV' });
+    const exportButton = within(canvasElement).getByRole('button', { name: 'Export' });
     await userEvent.click(exportButton);
     await expect(args.onExportingChange).toHaveBeenCalledWith(true);
     const first = await dialogOf(canvasElement);
