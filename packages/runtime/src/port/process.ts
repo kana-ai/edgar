@@ -189,7 +189,7 @@ export async function readCommand(
 /** How a read host command ended. Bun's `killed` is true after a normal exit too, so only the signal says the time limit killed it. */
 export interface ReadEnded {
   readonly code: number;
-  readonly signalCode: string | null;
+  readonly signalCode: NodeJS.Signals | number | null;
   readonly output: string;
   readonly stderr: string;
 }
