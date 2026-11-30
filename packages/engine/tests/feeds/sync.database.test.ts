@@ -145,6 +145,19 @@ describe('syncFeeds', () => {
     ]);
   });
 
+  test('keeps how many days a feeder may read nothing in the feed settings, and drops it when unset', async () => {
+    const project = await seedProject(database());
+    await sync([{ projectId: project, feeders: [entry({ silent_after_days: 30 })] }]);
+    expect((await feedsOf(project)).map((feed) => feed.settings)).toEqual([
+      { workflow: 'test.flow', tracker: 'none', silent_after_days: 30 },
+    ]);
+    const tally = await sync([{ projectId: project, feeders: [entry()] }]);
+    expect(tally).toEqual({ created: 0, updated: 1, archived: 0 });
+    expect((await feedsOf(project)).map((feed) => feed.settings)).toEqual([
+      { workflow: 'test.flow', tracker: 'none' },
+    ]);
+  });
+
   test('archives a renamed feeder and creates a new feed under its new name', async () => {
     const project = await seedProject(database());
     await sync([{ projectId: project, feeders: [entry()] }]);

@@ -59,7 +59,7 @@ const input: BodyInput = {
   proofSkipped: null,
   cause: 'The handler sends a request on every click.',
   vetting: { risk: 'low', riskReason: "Only the button's click handler changes" },
-  card: null,
+  card: undefined,
   parts: [],
   evidence: [],
   publicAddress: null,
@@ -67,29 +67,33 @@ const input: BodyInput = {
 };
 
 const rendered = [
-  '## Why',
-  'This change answers the request `The save button submits the form twice`.',
+  'Bug-fix',
   '',
-  '## Cause',
-  'The handler sends a request on every click.',
-  '',
-  '## What changed',
   'Stop the button from submitting twice.',
   '',
-  'The handler now ignores a second click while a request is in flight.',
+  '<details>',
+  '<summary>Verified - 2 things</summary>',
+  '',
+  '- **The fault was reproduced before the change, and is gone after it.**',
+  '- **test** passed',
+  '',
+  '</details>',
+  '',
+  '<details>',
+  '<summary>More details</summary>',
+  '',
+  '**Why.** This change answers the request `The save button submits the form twice`.',
+  '',
+  '**Cause.** The handler sends a request on every click.',
+  '',
+  '**What changed.** The handler now ignores a second click while a request is in flight.',
   '',
   '- `src/button.ts`',
   '- `tests/button.test.ts`',
   '',
-  '## How it was checked',
-  '- `test`: passed',
+  "**How it was checked.** Edgar marks this pull request ready for review only after the repository's CI passes.",
   '',
-  'The fault was reproduced before the change and is gone after it.',
-  '',
-  "Edgar marks this pull request ready for review only after the repository's CI passes.",
-  '',
-  '## Code review',
-  '2 review rounds: 1 finding upheld, 1 fixed, 1 dropped.',
+  '**Code review.** 2 review rounds: 1 finding upheld, 1 fixed, 1 dropped.',
   '',
   'Fixed after review:',
   '- `src/button.ts`: Double submit on Enter.',
@@ -97,18 +101,46 @@ const rendered = [
   'Set aside by a second reading, not fixed:',
   '- `src/button.css`: The colour is off.',
   '',
-  '## Risk',
-  "Low: Only the button's click handler changes.",
+  "**Risk.** Low: Only the button's click handler changes.",
   '',
-  '## What a reviewer should look at',
+  '**What a reviewer should look at.**',
+  '',
   '- The new test: the button submits once',
+  '',
+  '</details>',
+].join('\n');
+
+const opening = [
+  '[ABC-123](https://tracker.example.com/issue/ABC-123/save) (Bug-fix)',
+  '',
+  'Stop the button from submitting twice.',
+  '',
+  '<details>',
+  '<summary>Verified - 2 things</summary>',
+  '',
+  '- **The fault was reproduced before the change, and is gone after it.**',
+  '- **test** passed',
+  '',
+  '</details>',
+  '',
+  '<details>',
+  '<summary>Not verified - 1 thing</summary>',
+  '',
+  '- **The retry after a timeout.**',
+  '  No test makes the request time out.',
+  '',
+  '</details>',
+  '',
+  '<details>',
+  '<summary>More details</summary>',
+  '',
 ].join('\n');
 
 describe('the large-change notice', () => {
   test('sits right before what changed when the last diff is over the limit', () => {
     const { body } = pullText({ ...input, rounds: [round(1), round(2, { diffLines: 201 })] });
     expect(body).toContain(
-      '## Large change\n201 lines across 2 files. Read it in parts.\n\n## What changed',
+      '**Large change.** 201 lines across 2 files. Read it in parts.\n\n**What changed.**',
     );
   });
 
@@ -131,20 +163,20 @@ describe('the large-change notice', () => {
 });
 
 describe('pullText', () => {
-  test('renders why, the files changed once, the checks, the review, the risk and the tests', () => {
+  test('renders the kind of change, the gist, then folds with the checks, why, the files changed once, the review, the risk and the tests', () => {
     expect(pullText(input)).toEqual({
       title: 'Stop the button from submitting twice',
       body: rendered,
     });
   });
 
-  test('lists what the verifier found untested under Not verified, before the risk, and leaves the section out when empty', () => {
+  test('lists what the verifier found untested in the Not verified fold, before the details, and leaves the fold out when empty', () => {
     const untested = [
       { what: 'The retry after a timeout', why: 'No test makes the request time out' },
     ];
     const { body } = pullText({ ...input, untested });
     expect(body).toContain(
-      '## Not verified\n- The retry after a timeout: No test makes the request time out.\n\n## Risk',
+      '<summary>Not verified - 1 thing</summary>\n\n- **The retry after a timeout.**\n  No test makes the request time out.\n\n</details>\n\n<details>\n<summary>More details</summary>',
     );
     expect(pullText(input).body).not.toContain('Not verified');
     expect(pullText(input).body).not.toContain('Notes from the implementer');
@@ -159,15 +191,17 @@ describe('pullText', () => {
   test('says no test failed before the change when there was no base proof, with the reason when given', () => {
     const sentence = 'No test was shown to fail before the change';
     expect(pullText(input).body).not.toContain(sentence);
-    expect(pullText({ ...input, proof: 'not_a_bug' }).body).toContain(`${sentence}.`);
+    expect(pullText({ ...input, proof: 'not_a_bug' }).body).toContain(
+      `- **${sentence}.**\n\n</details>`,
+    );
     expect(
       pullText({ ...input, proof: 'not_a_bug', proofSkipped: 'the change only renames a setting' })
         .body,
-    ).toContain(`${sentence}: the change only renames a setting.`);
+    ).toContain(`- **${sentence}.**\n  The change only renames a setting.`);
   });
 
   test('claims the fault is gone only when the base proof failed and the checks passed', () => {
-    const sentence = 'The fault was reproduced before the change and is gone after it.';
+    const sentence = 'The fault was reproduced before the change, and is gone after it.';
     expect(pullText({ ...input, proof: 'not_a_bug' }).body).not.toContain(sentence);
     expect(pullText({ ...input, verify: { verdict: 'no_checks', checks: [] } }).body).not.toContain(
       sentence,
@@ -177,7 +211,7 @@ describe('pullText', () => {
   test('a review that found nothing says so, and open findings shipped as they are are named', () => {
     const clean = pullText({ ...input, rounds: [round(1)] }).body;
     expect(clean).toContain(
-      '## Code review\n1 review round: 0 findings upheld, 0 fixed, 0 dropped.\n\nThe review found nothing to fix.\n\n## Risk',
+      '**Code review.** 1 review round: 0 findings upheld, 0 fixed, 0 dropped.\n\nThe review found nothing to fix.\n\n**Risk.**',
     );
     const shipped = pullText({
       ...input,
@@ -188,8 +222,7 @@ describe('pullText', () => {
     }).body;
     expect(shipped).toContain(
       [
-        '## Code review',
-        '2 review rounds: 2 findings upheld, 1 fixed, 1 dropped.',
+        '**Code review.** 2 review rounds: 2 findings upheld, 1 fixed, 1 dropped.',
         '',
         'Fixed after review:',
         '- `src/button.ts`: Double submit on Enter.',
@@ -209,7 +242,7 @@ describe('pullText', () => {
       rounds: [round(1, { unreviewed: 'The internal-review guide was unavailable.' })],
     });
     expect(body).toContain(
-      '## Code review\nNo review read this change: the review could not run, and a person opened it as it is.\n\n## Risk',
+      '**Code review.** No review read this change: the review could not run, and a person opened it as it is.\n\n**Risk.**',
     );
     expect(body).not.toContain('The review found nothing to fix.');
     expect(body).not.toContain('internal-review');
@@ -218,7 +251,7 @@ describe('pullText', () => {
   test('a project that turns review off says no reviewer read the change, never that the review found nothing', () => {
     const { body } = pullText({ ...input, rounds: [round(1)], reviewOff: true });
     expect(body).toContain(
-      '## Code review\nReview is turned off for this project, so no reviewer read this change.\n\n## Risk',
+      '**Code review.** Review is turned off for this project, so no reviewer read this change.\n\n**Risk.**',
     );
     expect(body).not.toContain('The review found nothing to fix.');
     expect(body).not.toContain('review round');
@@ -234,8 +267,7 @@ describe('pullText', () => {
     });
     expect(body).toContain(
       [
-        '## Code review',
-        '1 review round: 1 finding upheld, 1 fixed, 0 dropped.',
+        '**Code review.** 1 review round: 1 finding upheld, 1 fixed, 0 dropped.',
         '',
         'The last review could not run on the final version, and a person opened it as it is; an earlier round reviewed an earlier version.',
         'Fixed after review:',
@@ -254,8 +286,7 @@ describe('pullText', () => {
     const { body } = pullText({ ...input, rounds: [round(1, { dropped })] });
     expect(body).toContain(
       [
-        '## Code review',
-        '1 review round: 0 findings upheld, 0 fixed, 2 dropped.',
+        '**Code review.** 1 review round: 0 findings upheld, 0 fixed, 2 dropped.',
         '',
         'Nothing was fixed after review.',
         '',
@@ -293,7 +324,7 @@ describe('pullText', () => {
 
   test('closes the issue the change answers when it is in the same repository, and only then', () => {
     expect(pullText({ ...input, closes: 18 }).body).toContain(
-      'This change answers the request `The save button submits the form twice`.\n\nCloses #18.\n\n## Cause',
+      'Stop the button from submitting twice.\n\nCloses #18.\n\n<details>',
     );
     expect(pullText(input).body).not.toContain('Closes');
   });
@@ -314,7 +345,7 @@ describe('pullText', () => {
     const summary = 'Fix ABC-123 seen in /Users/me/repo.';
     const { body } = pullText({ ...input, cardTitle: title, plan: { ...input.plan, summary } });
     expect(body).toContain('This change answers the request `run at see`.');
-    expect(body).toContain('## What changed\nFix seen in\n');
+    expect(body).toContain('Bug-fix\n\nFix seen in\n\n<details>');
     expect(body).not.toContain('[removed]');
     expect(body).not.toContain('<!--');
   });
@@ -343,7 +374,9 @@ describe('pullText', () => {
 
   test('a plan with no tests has no reviewer section', () => {
     const { body } = pullText({ ...input, plan: { ...input.plan, tests: [] } });
-    expect(body.endsWith("## Risk\nLow: Only the button's click handler changes.")).toBe(true);
+    expect(
+      body.endsWith("**Risk.** Low: Only the button's click handler changes.\n\n</details>"),
+    ).toBe(true);
   });
 });
 
@@ -354,9 +387,9 @@ describe('the deeper body', () => {
       cause: 'The handler fires twice.\n\nNothing guards it.',
     });
     expect(body).toContain(
-      '## Cause\nThe handler fires twice.\n\nNothing guards it.\n\n## What changed',
+      '**Cause.** The handler fires twice.\n\nNothing guards it.\n\n**What changed.**',
     );
-    expect(pullText({ ...input, cause: ' ' }).body).not.toContain('## Cause');
+    expect(pullText({ ...input, cause: ' ' }).body).not.toContain('**Cause.**');
   });
 
   test("shows the verifier's risk when it differs from the plan's, and only then", () => {
@@ -364,20 +397,10 @@ describe('the deeper body', () => {
     const { body } = pullText({ ...input, plan: { ...input.plan, tests: [] }, vetting });
     expect(
       body.endsWith(
-        "## Risk\nLow: Only the button's click handler changes.\n\nThe verifier rated it Medium: The retry path has no test.",
+        "**Risk.** Low: Only the button's click handler changes.\n\nThe verifier rated it Medium: The retry path has no test.\n\n</details>",
       ),
     ).toBe(true);
     expect(pullText(input).body).not.toContain('The verifier rated it');
-  });
-
-  test('links the card only when one is given, as the repository is private', () => {
-    const card = 'https://linear.app/acme/issue/ABC-123/save';
-    const { body } = pullText({ ...input, card });
-    expect(body).toContain(
-      'This change answers the request `The save button submits the form twice`.\n\nThe card: <https://linear.app/acme/issue/ABC-123/save>\n\n## Cause',
-    );
-    expect(pullText(input).body).not.toContain('The card:');
-    expect(pullText({ ...input, card: 'javascript:alert(1)' }).body).not.toContain('The card:');
   });
 
   test('gives no account of rounds when no review read the change', () => {
@@ -416,7 +439,7 @@ describe('the deeper body', () => {
 });
 
 describe('a change across repositories', () => {
-  test('links each other part by its pull request, or says it is not opened yet, right after why', () => {
+  test('links each other part by its pull request, or says it is not opened yet, right after the gist', () => {
     const { body } = pullText({
       ...input,
       parts: [
@@ -426,14 +449,13 @@ describe('a change across repositories', () => {
     });
     expect(body).toContain(
       [
-        '## One change across repositories',
-        'This pull request is one part of a change. Review and merge it together with the other parts:',
+        '**One change across repositories.** This pull request is one part of a change. Review and merge it together with the other parts:',
         '- `octo/api`: https://example.com/octo/api/pull/3',
         '- `octo/web`: not opened yet',
       ].join('\n'),
     );
-    expect(body.indexOf('## One change across repositories')).toBeLessThan(
-      body.indexOf('## What changed'),
+    expect(body.indexOf('**One change across repositories.**')).toBeLessThan(
+      body.indexOf('<details>'),
     );
   });
 
@@ -465,9 +487,9 @@ describe('evidence', () => {
     ].join('\n');
     const { body } = pullText({ ...input, evidence: [{ mount: 'screens', section, files: [] }] });
     expect(body).toContain(
-      '## Evidence\n### Screens\n\n![desktop](desktop-light.png) taken from  for `@octocat`\nMail ops@example.com.\n\n## Code review',
+      '**Evidence.**\n\n### Screens\n\n![desktop](desktop-light.png) taken from  for `@octocat`\nMail ops@example.com.\n\n**Code review.**',
     );
-    expect(body.indexOf('## How it was checked')).toBeLessThan(body.indexOf('## Evidence'));
+    expect(body.indexOf('**How it was checked.**')).toBeLessThan(body.indexOf('**Evidence.**'));
     expect(body).not.toContain('<!--');
     expect(body).not.toContain('/Users/');
   });
@@ -481,12 +503,12 @@ describe('evidence', () => {
       ],
     });
     expect(body).toContain(
-      '## Evidence\n- The evidence from `screens` could not be collected: `error_unexpected`.\n\n## Code review',
+      '**Evidence.**\n\n- The evidence from `screens` could not be collected: `error_unexpected`.\n\n**Code review.**',
     );
     expect(body).not.toContain('empty');
     expect(
       pullText({ ...input, evidence: [{ mount: 'empty', section: '', files: [] }] }).body,
-    ).not.toContain('## Evidence');
+    ).not.toContain('**Evidence.**');
   });
 
   const name = `${'a'.repeat(32)}.png`;
@@ -522,5 +544,55 @@ describe('evidence', () => {
     expect(body).toContain(kept);
     expect(body).not.toContain('evidence:');
     expect(body).not.toContain('/pub/');
+  });
+});
+
+describe('the layout reviewers asked for', () => {
+  const card = { key: 'ABC-123', url: 'https://tracker.example.com/issue/ABC-123/save' };
+  const untested = [
+    { what: 'The retry after a timeout', why: 'No test makes the request time out' },
+  ];
+
+  test('opens with the linked card key and the kind of change, then the gist, then the three folds', () => {
+    const { title, body } = pullText({ ...input, card, untested });
+    expect(title).toBe('ABC-123: Stop the button from submitting twice');
+    expect(body.startsWith(opening)).toBe(true);
+    expect(body.endsWith('\n\n</details>')).toBe(true);
+  });
+
+  test('links the source by the name in its address when the card has no key', () => {
+    const finding = { key: undefined, url: 'https://app.aikido.dev/issues/30/detail' };
+    const plan: BodyInput['plan'] = { ...input.plan, type: 'security-fix' };
+    const { title, body } = pullText({ ...input, plan, card: finding });
+    expect(body.split('\n')[0]).toBe(
+      '[aikido](https://app.aikido.dev/issues/30/detail) (Security-fix)',
+    );
+    expect(title).toBe('Stop the button from submitting twice');
+  });
+
+  test('names the key without a link when the body may not link the card, and only the kind with no card', () => {
+    expect(pullText({ ...input, card: { key: 'ABC-123', url: null } }).body.split('\n')[0]).toBe(
+      'ABC-123 (Bug-fix)',
+    );
+    expect(pullText(input).body.split('\n')[0]).toBe('Bug-fix');
+    expect(
+      pullText({ ...input, card: { key: undefined, url: 'javascript:alert(1)' } }).body.split(
+        '\n',
+      )[0],
+    ).toBe('Bug-fix');
+  });
+
+  test('leaves out a key that is not a short card key', () => {
+    const odd = { key: 'see [this](https://evil.example.com)', url: null };
+    const { title, body } = pullText({ ...input, card: odd });
+    expect(title).toBe('Stop the button from submitting twice');
+    expect(body.split('\n')[0]).toBe('Bug-fix');
+  });
+
+  test('counts one verified thing in the singular, and leaves out a fold with nothing in it', () => {
+    const { body } = pullText({ ...input, proof: 'not_a_bug' });
+    expect(body).toContain('<summary>Verified - 1 thing</summary>');
+    expect(body).toContain('<summary>Not verified - 1 thing</summary>');
+    expect(pullText(input).body).not.toContain('Not verified');
   });
 });

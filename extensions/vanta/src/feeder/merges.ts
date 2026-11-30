@@ -16,10 +16,15 @@ const searchPrefix = 'https://api.github.com/repos/';
 
 const Organization = z.object({
   public_repos: z.int().min(0),
-  total_private_repos: z.int().min(0).optional(),
+  total_private_repos: z.int().min(0).nullish(),
 });
 
 const RepositorySearch = z.object({ total_count: z.int().min(0), incomplete_results: z.boolean() });
+
+const Installation = z.object({
+  repository_selection: z.enum(['all', 'selected']),
+  repositories: z.array(z.object({ owner: z.object({ login: z.string().max(100) }) })).max(1),
+});
 
 const IssueSearch = z.object({
   total_count: z.int().min(0),
@@ -116,6 +121,26 @@ async function numberedMerge(
 }
 
 /**
+ * Tells whether the token is a GitHub App installation on every repository of an organization, for GitHub never gives an installation token the organization's private count; a token that is no installation, or any answer GitHub does not give, says no.
+ * @param github The reader.
+ * @param owner The organization.
+ * @param signal Cancels the call.
+ * @returns True only for an installation on all of the owner's repositories.
+ */
+async function installedOnAll(
+  github: GithubReader,
+  owner: string,
+  signal: AbortSignal,
+): Promise<Result<boolean, ProviderError>> {
+  const path = '/installation/repositories';
+  const call = { operation: 'github.installation', target: owner, path, query: { per_page: '1' } };
+  const installation = await read(github, call, Installation, signal);
+  const seen = installation.ok ? installation.value : undefined;
+  const login = seen?.repositories[0]?.owner.login.toLowerCase();
+  return ok(seen?.repository_selection === 'all' && login === owner.toLowerCase());
+}
+
+/**
  * Tells whether the token sees every repository of an organization: as many as the organization counts, public and private, so a title merged nowhere else it sees is merged nowhere else.
  * @param github The reader.
  * @param owner The organization.
@@ -131,7 +156,8 @@ async function reaches(
   const organization = await read(github, call, Organization, signal);
   if (!organization.ok) return organization;
   const counted = organization.value;
-  if (counted?.total_private_repos === undefined) return ok(false);
+  if (typeof counted?.total_private_repos !== 'number')
+    return installedOnAll(github, owner, signal);
   const query = { q: `user:${owner} fork:true`, per_page: '1' };
   const listing = {
     operation: 'github.repositories',

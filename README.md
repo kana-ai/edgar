@@ -17,7 +17,7 @@
 
 EDGAR reads a card from your tracker, works out what to change, and opens a pull request that passed your checks and a code review. A person merges it. When EDGAR is stuck, it stops and asks a person one clear question. It runs on your own server, works with the coding agent you already use (Claude Code, the Claude Agent SDK or Codex), and keeps everything in one Postgres database.
 
-**EDGAR has no published release yet.** The engine, the API, the command line, the sandbox, the card-to-pull-request workflow and the extensions work today. See [Status](#status).
+**EDGAR is early: get it from [Releases](https://github.com/kana-ai/edgar/releases).** The engine, the API, the command line, the sandbox, the card-to-pull-request workflow and the extensions work today. See [Status](#status).
 
 ## How it works
 

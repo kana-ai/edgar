@@ -63,7 +63,7 @@ From the Vanta developer documentation at developer.vanta.com:
 
 From the GitHub REST API documentation, with `internalPulls`:
 
-- `GET /orgs/{org}` and `GET /search/repositories?q=user:{org} fork:true`, to check that the token sees every repository of the organization.
+- `GET /orgs/{org}` and `GET /search/repositories?q=user:{org} fork:true`, to check that the token sees every repository of the organization, and `GET /installation/repositories` when GitHub hides the organization's private count, as it does from an App, to check that the App is installed on all of them.
 - `GET /search/issues?q="{title}" in:title is:pr is:merged user:{org}`, for a pull request Vanta names by its title.
 - `GET /repos/{owner}/{name}/pulls/{number}` and `GET /repos/{owner}/{name}/pulls/{number}/reviews`.
 

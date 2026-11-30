@@ -176,6 +176,47 @@ function setByThisOrOlder(release: string): RawBuilder<boolean> {
   )`;
 }
 
+/** The unfinished runs of one workflow that no loaded workflow has: how many, and the first few ids. */
+export interface UnknownWorkflowRuns {
+  readonly workflow: string;
+  readonly count: number;
+  readonly runs: readonly RunId[];
+}
+
+/**
+ * Lists the pending, waiting and parked runs whose workflow none of the given ones has, by workflow: no worker that runs only those claims or adopts them, so they wait for a worker that may never come.
+ * @param database The typed database.
+ * @param names The names of every workflow a worker of this release runs.
+ * @returns Each such workflow with its count and up to ten run ids, oldest first, or the database failure.
+ */
+export async function unknownWorkflowRuns(
+  database: Database,
+  names: readonly string[],
+): Promise<Result<readonly UnknownWorkflowRuns[], DatabaseFailure>> {
+  const rows = await read(database, (reader) =>
+    reader
+      .selectFrom('runs')
+      .select([
+        'workflow',
+        sql<string>`count(*)`.as('count'),
+        sql<string[]>`(array_agg(id ORDER BY id))[1:10]`.as('runs'),
+      ])
+      .where('status', 'in', stranded)
+      .where(sql<boolean>`workflow <> ALL(${[...names]}::text[])`)
+      .groupBy('workflow')
+      .orderBy('workflow')
+      .execute(),
+  );
+  if (!rows.ok) return rows;
+  return ok(
+    rows.value.map((row) => ({
+      workflow: row.workflow,
+      count: Number(row.count),
+      runs: row.runs.map((id) => runId.parse(id)),
+    })),
+  );
+}
+
 /**
  * Finds runs a deploy stranded, pending, waiting or parked under a workflow this release runs but with a fingerprint this release or an older one set, and adopts each one into the current definition or fails it with a plain reason; safe to run from many workers at once, each run in its own transaction.
  * @param database The typed database.
