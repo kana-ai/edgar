@@ -14,6 +14,26 @@ import {
 import { RunScreen, type RunScreenProps } from './run-screen';
 import type { RunPage } from './types';
 
+const FIRST_FILE = AUDIT_RUN_CHANGES.changes?.files[0]?.path ?? '';
+
+/** A long diff: 200 lines, and line 120 runs to 300 characters. */
+const LONG_DIFF: RunPage = {
+  ...AUDIT_RUN_CHANGES,
+  changes: {
+    files: AUDIT_RUN_CHANGES.changes?.files ?? [],
+    lines: {
+      [FIRST_FILE]: Array.from({ length: 200 }, (_, index) => ({
+        kind: index % 7 === 0 ? 'add' : 'context',
+        number: index + 1,
+        text:
+          index === 119
+            ? `const report = ${'"a long value", '.repeat(18)}"end";`.padEnd(300, ' ')
+            : `  line ${index + 1} of the audit stream`,
+      })),
+    },
+  },
+};
+
 const loaded = (value: RunPage): RunScreenProps['run'] => ({
   state: 'loaded',
   result: { ok: true, value },
@@ -188,6 +208,31 @@ export const ChangesTab: Story = {
     await userEvent.click(file);
     await expect(file).toHaveAttribute('aria-current', 'true');
     await userEvent.click(canvas.getByRole('button', { name: /src\/audit\/export\.ts/ }));
+  },
+};
+
+/** Only the code scrolls: down through 200 lines and sideways for a long line, while the file list, the file's header and the pager stay where they are; it ends on the long line. */
+export const ChangesLongDiff: Story = {
+  name: 'Changes tab, long diff',
+  args: { run: loaded(LONG_DIFF), initialTab: 'changes', initialStep: undefined },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const code = canvas.getByLabelText('Code');
+    const list = canvas.getByRole('list', { name: 'Changed files' });
+    const caption = canvas.getAllByText(FIRST_FILE).find((node) => node.closest('figcaption'));
+    const listTop = list.getBoundingClientRect().top;
+    const captionTop = caption?.getBoundingClientRect().top;
+    await expect(code.scrollHeight).toBeGreaterThan(code.clientHeight);
+    await expect(code.scrollWidth).toBeGreaterThan(code.clientWidth);
+    code.scrollTop = code.scrollHeight;
+    code.scrollLeft = code.scrollWidth;
+    await waitFor(() => expect(code.scrollTop).toBeGreaterThan(0));
+    await expect(code.scrollLeft).toBeGreaterThan(0);
+    await expect(list.getBoundingClientRect().top).toBe(listTop);
+    await expect(caption?.getBoundingClientRect().top).toBe(captionTop);
+    await expect(document.scrollingElement?.scrollTop ?? 0).toBe(0);
+    code.scrollLeft = 0;
+    code.scrollTop = code.scrollHeight * 0.5;
   },
 };
 

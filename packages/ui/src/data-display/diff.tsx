@@ -1,5 +1,5 @@
-import { ScrollArea } from '@base-ui/react/scroll-area';
 import { cn } from '#ui/styling/index';
+import { CodeScroll } from './code-well';
 
 export type DiffLine = { kind: 'context' | 'add' | 'remove'; number: number; text: string };
 
@@ -10,48 +10,46 @@ const LINE = {
 } as const satisfies Record<DiffLine['kind'], { sign: string; said: string; className: string }>;
 
 /**
- * A diff's lines: the numbers and signs hold still while only the code scrolls sideways, so a long line is never cut.
- * The code is a tab stop only while it is wider than its box.
+ * A diff's lines in the house code scroller: the numbers and signs hold still at the left while the code scrolls sideways, so a long line is never cut, and the code scrolls down when its box is shorter than the diff.
+ * @param props The lines, and classes for the box, such as `min-h-0 flex-1` to fill a column and scroll inside it.
+ * @returns The diff.
  */
-export const DiffBody = ({ lines }: { lines: readonly DiffLine[] }) => (
-  <div className="flex">
-    <div aria-hidden="true" className="shrink-0 tabular-nums">
-      {lines.map((line, i) => (
-        <div
-          key={`${i}-${line.number}`}
-          className={cn('grid h-5 grid-cols-[28px_14px]', LINE[line.kind].className)}
-        >
-          <span className="pe-1.5 text-end text-muted">{line.number}</span>
-          <span>{LINE[line.kind].sign}</span>
-        </div>
-      ))}
-    </div>
-    <ScrollArea.Root className="relative min-w-0 flex-1">
-      <ScrollArea.Viewport
-        aria-label="Code"
-        className="outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-inset"
-      >
-        <ScrollArea.Content>
-          <div className="w-max min-w-full">
-            {lines.map((line, i) => (
-              <div
-                key={`${i}-${line.number}`}
-                data-kind={line.kind}
-                className={cn('h-5 pe-2.5 whitespace-pre', LINE[line.kind].className)}
-              >
-                <span className="sr-only">{LINE[line.kind].said}</span>
-                <span>{line.text}</span>
-              </div>
-            ))}
+export const DiffBody = ({
+  lines,
+  className,
+}: {
+  lines: readonly DiffLine[];
+  className?: string | undefined;
+}) => (
+  <CodeScroll
+    label="Code"
+    className={cn('flex min-w-0 flex-col', className)}
+    viewportClassName="min-h-0 flex-1"
+  >
+    <div className="flex w-max min-w-full">
+      <div aria-hidden="true" className="sticky start-0 z-1 shrink-0 bg-panel tabular-nums">
+        {lines.map((line, i) => (
+          <div
+            key={`${i}-${line.number}`}
+            className={cn('grid h-5 grid-cols-[28px_14px]', LINE[line.kind].className)}
+          >
+            <span className="pe-1.5 text-end text-muted">{line.number}</span>
+            <span>{LINE[line.kind].sign}</span>
           </div>
-        </ScrollArea.Content>
-      </ScrollArea.Viewport>
-      <ScrollArea.Scrollbar
-        orientation="horizontal"
-        className="absolute inset-x-0 bottom-0 flex h-1.5 px-0.5 pb-0.5 opacity-0 transition-opacity duration-150 data-hovering:opacity-100 data-scrolling:opacity-100"
-      >
-        <ScrollArea.Thumb className="h-full rounded-full bg-muted/50" />
-      </ScrollArea.Scrollbar>
-    </ScrollArea.Root>
-  </div>
+        ))}
+      </div>
+      <div className="flex-1">
+        {lines.map((line, i) => (
+          <div
+            key={`${i}-${line.number}`}
+            data-kind={line.kind}
+            className={cn('h-5 pe-2.5 whitespace-pre', LINE[line.kind].className)}
+          >
+            <span className="sr-only">{LINE[line.kind].said}</span>
+            <span>{line.text}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  </CodeScroll>
 );

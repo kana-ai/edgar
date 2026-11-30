@@ -28,13 +28,18 @@ const Counts = ({ file }: { file: ChangedFile }) => (
   </>
 );
 
-/** The Changes tab: the changed files on the left, the selected file's diff on the right. */
+/** The Changes tab: the changed files on the left, the selected file's diff on the right; in a box of fixed height each column scrolls on its own, and in the diff only the code scrolls under the file's header. */
 export const Changes = ({ files, selectedKey, onSelect, lines, note, className }: ChangesProps) => {
   const selectedIndex = files.findIndex((file) => file.path === selectedKey);
   const selected = files[selectedIndex];
   return (
-    <div className={cn('grid grid-cols-[300px_minmax(0,1fr)] items-start gap-4', className)}>
-      <ul aria-label="Changed files" className="m-0 list-none p-0">
+    <div
+      className={cn(
+        'grid grid-cols-[300px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] items-start gap-4',
+        className,
+      )}
+    >
+      <ul aria-label="Changed files" className="m-0 max-h-full list-none overflow-y-auto p-0">
         {files.map((file, i) => (
           <li key={file.path} className={cn('relative', ruledAt(i, selectedIndex) && DASHED_RULE)}>
             <button
@@ -61,16 +66,16 @@ export const Changes = ({ files, selectedKey, onSelect, lines, note, className }
         ))}
       </ul>
       {selected !== undefined && (
-        <figure className="m-0 overflow-hidden rounded-[10px] font-mono text-meta leading-5 ring-1 ring-line ring-inset">
-          <figcaption className="flex h-8 items-center gap-2 border-b border-line px-2.5 text-meta text-ink tabular-nums">
+        <figure className="m-0 flex max-h-full min-h-0 flex-col overflow-hidden rounded-[10px] border border-line font-mono text-meta leading-5">
+          <figcaption className="flex h-8 shrink-0 items-center gap-2 border-b border-line px-2.5 text-meta text-ink tabular-nums">
             <span className="min-w-0 flex-1 truncate">{selected.path}</span>
             <span className="flex gap-2 font-sans">
               <Counts file={selected} />
             </span>
           </figcaption>
-          <DiffBody lines={lines} />
+          <DiffBody lines={lines} className="min-h-0 flex-1" />
           {note !== undefined && (
-            <p className="m-0 flex h-7 items-center border-t border-line px-2.5 font-sans text-meta text-muted">
+            <p className="m-0 flex h-7 shrink-0 items-center border-t border-line px-2.5 font-sans text-meta text-muted">
               {note}
             </p>
           )}
