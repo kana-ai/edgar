@@ -67,7 +67,7 @@ async function waitingRuns(
 }
 
 /**
- * Tells each thread that a person took its card and cancels its run, in one transaction; a run that stopped waiting on a person since it was read is left alone.
+ * Tells each thread that a person took its card and cancels its run, in one transaction; the taken update is keyed as the run's ending, so the cancel adds no second line that it was cancelled; a run that stopped waiting on a person since it was read is left alone.
  * @param database The typed database.
  * @param feed The polled feed.
  * @param taken Each run and the person who took its card.
@@ -91,7 +91,7 @@ async function endTaken(
         .forUpdate()
         .executeTakeFirst();
       if (waiting === undefined) continue;
-      await followThread(open, each.run, `${each.run}:taken`, { kind: 'taken', by: each.by });
+      await followThread(open, each.run, `${each.run}:ended`, { kind: 'taken', by: each.by });
       const cancelled = await cancelRun(open, each.run, by, release, takenReason);
       if (!cancelled.ok) throw new Error(`run ${each.run} of a taken card could not be cancelled`);
     }

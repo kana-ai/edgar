@@ -177,7 +177,7 @@ async function runsOf(project: ProjectId) {
 }
 
 /**
- * Reads the taken updates queued for a project's runs.
+ * Reads the thread updates queued for a project's runs: taken, and how each run ended.
  * @param project The project.
  * @returns Each update's dedupe key and payload.
  */
@@ -187,7 +187,12 @@ async function takenOf(project: ProjectId) {
     .innerJoin('runs', 'runs.id', 'outbox.run_id')
     .select(['outbox.dedupe_key', 'outbox.payload'])
     .where('runs.project_id', '=', project)
-    .where('outbox.dedupe_key', 'like', '%:taken')
+    .where((row) =>
+      row.or([
+        row('outbox.dedupe_key', 'like', '%:taken'),
+        row('outbox.dedupe_key', 'like', '%:ended'),
+      ]),
+    )
     .execute();
 }
 
@@ -197,7 +202,7 @@ const lead: Assignee = {
 };
 
 describe('pollFeed on cards a person took', () => {
-  test('tells the thread a person took the card and cancels its run, once, and leaves the cards still with EDGAR or with nobody alone', async () => {
+  test('tells the thread a person took the card and cancels its run, in one update and not a second that it was cancelled, and leaves the cards still with EDGAR or with nobody alone', async () => {
     const answers = new Map<UpstreamId, Assignee>([
       [upstreamId.parse('c-1'), lead],
       [upstreamId.parse('c-2'), { kind: 'edgar' }],
@@ -233,7 +238,7 @@ describe('pollFeed on cards a person took', () => {
     ]);
     expect(await takenOf(project)).toEqual([
       {
-        dedupe_key: `${taken}:taken`,
+        dedupe_key: `${taken}:ended`,
         payload: {
           kind: 'question_update',
           question: `${taken}:question`,
