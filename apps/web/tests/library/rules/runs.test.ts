@@ -284,6 +284,10 @@ describe('ticketOf', () => {
       meta: 'retry',
     });
     expect(ticketOf(facts({ source: 'retry' }))).toEqual({ label: 'Retry' });
+    expect(ticketOf(facts({ source: 'retry', origin: 'google-cloud-logging' }))).toEqual({
+      label: 'Cloud Logging',
+      meta: 'retry',
+    });
   });
 
   test("Home and Runs rows show the card's short key, not the tracker's internal id", () => {
