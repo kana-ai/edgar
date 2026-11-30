@@ -1,5 +1,15 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { err, ok, problem, Secret, type Problem, type Result } from '@edgar/core';
@@ -10,7 +20,9 @@ import {
   gitArgv,
   gitCommand,
   gitEnvironment,
+  heldLock,
   realFolder,
+  type Warn,
 } from '../../src/sandbox/git';
 import { cloneConfig } from '../../src/sandbox/slots';
 
@@ -25,6 +37,30 @@ const credentials = {
   token: new Secret('ghp_secret-token-value'),
 };
 const url = 'https://github.com/acme/web.git';
+
+/**
+ * Tells whether a path is there, without following a link.
+ * @param path The path.
+ * @returns True when it is.
+ */
+function there(path: string): Promise<boolean> {
+  return lstat(path).then(
+    () => true,
+    () => false,
+  );
+}
+
+/**
+ * Builds a warning sink that keeps the code of each warning.
+ * @returns The sink and the codes it was given.
+ */
+function warnings(): { readonly log: Warn; readonly codes: (string | undefined)[] } {
+  const codes: (string | undefined)[] = [];
+  const log: Warn = (_message, fields) => {
+    codes.push(fields['code']);
+  };
+  return { log, codes };
+}
 
 describe('the git port', () => {
   test.each([
@@ -168,4 +204,89 @@ describe('the git port', () => {
       ]);
     },
   );
+
+  test('runs work under a lock one holder at a time, and lets the lock go after', async () => {
+    const mirror = join(root, 'mirrors', 'octo', 'web.git');
+    const turn = { active: 0, most: 0 };
+    const work = async (): Promise<Result<string, Problem>> => {
+      turn.active += 1;
+      turn.most = Math.max(turn.most, turn.active);
+      await Bun.sleep(20);
+      turn.active -= 1;
+      return ok(mirror);
+    };
+    const held = await Promise.all([heldLock(mirror, work), heldLock(mirror, work)]);
+    const left = await lstat(`${mirror}.lock`).then(
+      () => true,
+      () => false,
+    );
+    expect([held, turn.most, left]).toEqual([[ok(mirror), ok(mirror)], 1, false]);
+  });
+
+  test('takes over a lock left long ago by a process that died', async () => {
+    const mirror = join(root, 'stale.git');
+    await mkdir(`${mirror}.lock`);
+    const old = new Date(Date.now() - 60 * 60 * 1000);
+    await utimes(`${mirror}.lock`, old, old);
+    expect(await heldLock(mirror, () => Promise.resolve(ok('fetched')))).toEqual(ok('fetched'));
+  });
+
+  test('fails with a typed error when the lock folder cannot be made', async () => {
+    const blocked = join(root, 'blocked');
+    await writeFile(blocked, '');
+    expect(
+      await heldLock(join(blocked, 'web.git'), () => Promise.resolve(ok('fetched'))),
+    ).toMatchObject({ ok: false, error: { code: 'error_git_failed' } });
+  });
+
+  test('leaves a lock whose age it cannot read where it is, and waits for it', async () => {
+    const mirror = join(root, 'unreadable.git');
+    const lock = `${mirror}.lock`;
+    await symlink(join(root, 'nowhere'), lock);
+    const held = heldLock(mirror, () => Promise.resolve(ok('fetched')));
+    await Bun.sleep(600);
+    const kept = await there(lock);
+    await rm(lock, { force: true });
+    expect([kept, await held]).toEqual([true, ok('fetched')]);
+  });
+
+  test('lets go only of its own lock, so a lock another holder took over stays', async () => {
+    const mirror = join(root, 'taken.git');
+    const lock = `${mirror}.lock`;
+    const { log, codes } = warnings();
+    const held = await heldLock(
+      mirror,
+      async () => {
+        await rename(lock, `${lock}.moved`);
+        await mkdir(lock);
+        await writeFile(join(lock, 'owner'), 'another holder');
+        return ok('fetched');
+      },
+      log,
+    );
+    expect([held, await there(lock), codes]).toEqual([ok('fetched'), true, []]);
+  });
+
+  test('lets the lock go when the work throws', async () => {
+    const mirror = join(root, 'thrown.git');
+    const thrown = await heldLock(mirror, () => Promise.reject(new Error('a bug'))).then(
+      () => false,
+      () => true,
+    );
+    expect([thrown, await there(`${mirror}.lock`)]).toEqual([true, false]);
+  });
+
+  test('keeps a good fetch when its lock cannot be let go, and warns with the code', async () => {
+    const mirror = join(root, 'lost.git');
+    const { log, codes } = warnings();
+    const held = await heldLock(
+      mirror,
+      async () => {
+        await rm(`${mirror}.lock`, { recursive: true });
+        return ok('fetched');
+      },
+      log,
+    );
+    expect([held, codes]).toEqual([ok('fetched'), ['error_git_failed']]);
+  });
 });
