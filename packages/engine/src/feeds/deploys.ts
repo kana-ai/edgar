@@ -11,7 +11,8 @@ import {
 import { transaction, type Database, type DatabaseFailure } from '@edgar/database';
 import { z } from 'zod';
 import { sendSignal } from '../store/signals';
-import { faultOf, PullWatch, waitingRuns, type WatchFailure, type WatchFault } from './pulls';
+import { faultOf, troubled, type WatchFailure, type WatchFault } from './faults';
+import { PullWatch, waitingRuns } from './pulls';
 
 /** The signal a run waits on until its merged fix runs in an environment, or the wait is overdue. */
 export const deploySignal = 'deploy.live';
@@ -67,6 +68,8 @@ export interface DeployOptions {
   readonly limit: number;
   readonly now: () => Date;
   readonly held: Map<string, boolean>;
+  /** The failed passes in a row by run, kept across passes; without it no reason is kept on a run. */
+  readonly streaks?: Map<string, number>;
 }
 
 /** Where a watched fix stands: running on every fleet, past its deadline without that, or still to wait for. */
@@ -223,6 +226,10 @@ export async function watchDeploys(
     tally.checked += 1;
     if (typeof outcome === 'object') failures.push({ ...outcome, runId: row.runId });
     else if (outcome !== 'waiting') tally[outcome] += 1;
+    const fault = typeof outcome === 'object' ? outcome : undefined;
+    const kept = await troubled(database, row.runId, 'deploy', fault, options);
+    if (kept !== undefined) failures.push({ ...kept, runId: row.runId });
   }
-  return ok({ ...tally, failed: failures.length, failures });
+  const failed = new Set(failures.map((failure) => failure.runId)).size;
+  return ok({ ...tally, failed, failures });
 }
