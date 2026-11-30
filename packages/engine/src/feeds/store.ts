@@ -1,0 +1,217 @@
+import {
+  ok,
+  runId,
+  silenceReason,
+  type FeedComment,
+  type FeedItem,
+  type PollPage,
+  type Result,
+} from '@edgar/core';
+import type { DatabaseTransaction } from '@edgar/database';
+import { sql } from 'kysely';
+import { enqueueSilence } from '../delivery/silence';
+import { storeComments } from './comments';
+import { feedsOf, ownerOf, routeOf, type RouteNote } from './routes';
+import { sightingKey, tell, type Sighting } from './recurrence';
+import { intake, trustOf } from './trust';
+import { cancelClosed } from './cancel';
+import { stampedFailure } from './claim';
+import { cleanedOf, closes, insertItem, misfitOf, skippedFacts, wakes } from './items';
+import { rulesOf, runFor } from './start';
+import type {
+  PageRoutes,
+  PageTally,
+  PolledFeed,
+  PollOptions,
+  StoredItem,
+  Target,
+  UntoldNote,
+} from './types';
+
+/**
+ * Owes closing a newer record of findings a person closed upstream again, with the same words, when the polled mount can close findings and a delivered decision covers every finding the item holds; the newest of those decisions gives the words, and the close is decided now, so the scanner takes the newer record.
+ * @param open The page's transaction.
+ * @param feed The polled feed, whose mount the decisions are kept on.
+ * @param item The item, its findings cleaned.
+ * @param options The feeders by mount.
+ * @param page The page's routes, whose renewed items it adds to.
+ * @returns Whether the close was owed instead of a run.
+ */
+async function renewed(
+  open: DatabaseTransaction,
+  feed: PolledFeed,
+  item: StoredItem,
+  options: PollOptions,
+  page: PageRoutes,
+): Promise<boolean> {
+  const findings = item.findings ?? [];
+  if (findings.length === 0 || options.feeders.get(feed.extension)?.feeder.silence === undefined)
+    return false;
+  const decisions = await open
+    .selectFrom('decisions')
+    .select(['note', 'reason', 'run_id'])
+    .where('extension', '=', feed.extension)
+    .where('finding', 'in', [...findings])
+    .orderBy('decided_at', 'desc')
+    .execute();
+  const newest = decisions[0];
+  const reason = silenceReason.safeParse(newest?.reason);
+  if (decisions.length < findings.length || newest === undefined || !reason.success) return false;
+  await enqueueSilence(open, {
+    runId: newest.run_id === null ? null : runId.parse(newest.run_id),
+    dedupeKey: `renew:${feed.extension}:${item.upstreamId}:${item.version}`,
+    mount: feed.extension,
+    silence: {
+      upstreamId: item.upstreamId,
+      note: newest.note,
+      reason: reason.data,
+      decidedAt: new Date().toISOString(),
+    },
+  });
+  page.renewed.push(item.upstreamId);
+  return true;
+}
+
+/**
+ * Finds the feed that runs an item: the polled feed on a mount no other project feeds from; on a shared mount, the project that already ran the card keeps it, and otherwise its route decides. A route to nowhere or by a label conflict is worth logging.
+ * @param open The page's transaction.
+ * @param feed The polled feed.
+ * @param item The item, its text cleaned.
+ * @param options The routing of each shared mount.
+ * @param page Each project's feed on the mount.
+ * @returns The target, its feed keeping the polled feed's row, cursor and mount.
+ */
+async function targetOf(
+  open: DatabaseTransaction,
+  feed: PolledFeed,
+  item: StoredItem,
+  options: PollOptions,
+  page: PageRoutes,
+): Promise<Target> {
+  const routing = options.routes?.get(feed.extension);
+  if (routing === undefined) return { feed, note: undefined };
+  const owner = await ownerOf(open, feed.extension, item.upstreamId, routing);
+  const route = owner === undefined ? routeOf(item, routing) : undefined;
+  const project = owner ?? route?.project;
+  const found = project === undefined ? undefined : page.feeds.get(project);
+  const noted = route !== undefined && (route.project === undefined || route.conflict === true);
+  return {
+    feed: found === undefined ? undefined : { ...feed, ...found },
+    note: noted ? { ...route, item: item.upstreamId } : undefined,
+  };
+}
+
+/**
+ * Stores one fitting item once per version under the polled feed, and starts its run, with the trust, workflow and tracker of the project it routes to, when it wakes one there; a replayed version, Edgar's own item and a self-wake are skipped.
+ * @param open The page's transaction.
+ * @param feed The polled feed.
+ * @param raw The item as the feeder read it.
+ * @param options The tick's options.
+ * @param page Each project's feed on the mount, where an item that routed nowhere or by a label conflict is noted, and the page's sightings of fixed cards.
+ * @returns skipped, stored (no run, routed nowhere, a sighting the fixed card is told of, or an existing run took the new version), or started.
+ */
+async function storeItem(
+  open: DatabaseTransaction,
+  feed: PolledFeed,
+  raw: FeedItem,
+  options: PollOptions,
+  page: PageRoutes,
+): Promise<'skipped' | 'stored' | 'started'> {
+  const trust = intake(raw, rulesOf(feed, options));
+  if (trust === 'dropped') return 'skipped';
+  const item = cleanedOf(raw);
+  const inserted = await insertItem(open, feed, item, trust);
+  if (inserted === undefined) return 'skipped';
+  if (closes(feed, item)) await cancelClosed(open, feed, item, options, page);
+  if (!wakes(feed, item)) return 'stored';
+  if (await renewed(open, feed, item, options, page)) return 'stored';
+  const target = await targetOf(open, feed, item, options, page);
+  if (target.note !== undefined) page.notes.push(target.note);
+  if (target.feed === undefined || !wakes(target.feed, item)) return 'stored';
+  const sighting = page.sightings.get(sightingKey(item));
+  if (sighting?.kind === 'told') {
+    if (sighting.fixed.card === undefined)
+      page.untold.push({ item: item.upstreamId, run: sighting.fixed.id, reason: sighting.reason });
+    else await tell(open, sighting, new Date());
+    return 'stored';
+  }
+  const owned = trustOf(raw, rulesOf(target.feed, options));
+  const feeds = { polled: feed, runs: target.feed, recurrence: sighting };
+  return runFor(open, feeds, item, owned, options, inserted.id);
+}
+
+/**
+ * Stores a page's fitting items, then its comments, starting the runs they wake.
+ * @param open The page's transaction.
+ * @param feed The claimed feed.
+ * @param items The items that fit their columns.
+ * @param comments The page's comments.
+ * @param options The tick's options.
+ * @param sightings The page's sightings of fixed cards.
+ * @returns How many items and comments were stored and runs started, and the routes worth logging.
+ */
+async function storeAll(
+  open: DatabaseTransaction,
+  feed: PolledFeed,
+  items: readonly FeedItem[],
+  comments: readonly FeedComment[],
+  options: PollOptions,
+  sightings: ReadonlyMap<string, Sighting>,
+): Promise<PageTally> {
+  const notes: RouteNote[] = [];
+  const untold: UntoldNote[] = [];
+  const renewed: string[] = [];
+  const tally = { stored: 0, started: 0, notes, untold, renewed };
+  const routing = options.routes?.get(feed.extension);
+  const names = options.workflows.map((workflow) => workflow.name);
+  const feeds = await feedsOf(open, feed, routing, names);
+  const page = { feeds, notes, sightings, untold, renewed };
+  const outcomes = [];
+  for (const item of items) outcomes.push(await storeItem(open, feed, item, options, page));
+  outcomes.push(...(await storeComments(open, feed, comments, options, page.feeds)));
+  for (const outcome of outcomes) {
+    tally.stored += outcome === 'skipped' ? 0 : 1;
+    tally.started += outcome === 'started' ? 1 : 0;
+  }
+  return tally;
+}
+
+/**
+ * Commits one page in one transaction: moves the cursor first under compare-and-swap, then stores the fitting items and the comments and starts their runs; an item that does not fit its columns is skipped and left on the cursor as its last failure, which stays until a newer failure replaces it; a lost swap writes nothing.
+ * @param open The page's transaction.
+ * @param feed The claimed feed at the version this page was read from.
+ * @param page The page.
+ * @param dueSeconds When the feed is due again: the lease while the tick pages on, 0 when it stops with pages left, else its interval.
+ * @param options The tick's options.
+ * @param sightings The page's sightings of fixed cards, decided before this transaction.
+ * @returns How many items were stored and runs started with the routes worth logging, or undefined when another poller moved the cursor.
+ */
+export async function commitPage(
+  open: DatabaseTransaction,
+  feed: PolledFeed,
+  page: PollPage,
+  dueSeconds: number,
+  options: PollOptions,
+  sightings: ReadonlyMap<string, Sighting>,
+): Promise<Result<PageTally | undefined, never>> {
+  const checked = page.items.map((item) => ({ item, misfit: misfitOf(item) }));
+  const skipped = checked.find((entry) => entry.misfit !== undefined);
+  const moved = await open
+    .updateTable('cursors')
+    .set({
+      position: page.next,
+      version: sql<number>`version + 1`,
+      advanced_at: sql<Date>`now()`,
+      failures: 0,
+      ...(skipped?.misfit === undefined
+        ? {}
+        : { last_failure: stampedFailure(skippedFacts(skipped.item, skipped.misfit)) }),
+      due_at: sql<Date>`now() + make_interval(secs => ${dueSeconds})`,
+    })
+    .where('feed_id', '=', feed.feed_id)
+    .where('version', '=', feed.version)
+    .executeTakeFirst();
+  if (moved.numUpdatedRows !== 1n) return ok(undefined);
+  const fitting = checked.flatMap((entry) => (entry.misfit === undefined ? [entry.item] : []));
+  return ok(await storeAll(open, feed, fitting, page.comments ?? [], options, sightings));
+}

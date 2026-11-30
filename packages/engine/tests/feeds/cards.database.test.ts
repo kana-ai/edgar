@@ -22,7 +22,8 @@ import {
   type CardAsk,
   type FeedStatus,
 } from '../../src/feeds/cards';
-import { pollFeed, type PollOptions } from '../../src/feeds/poll';
+import { pollFeed } from '../../src/feeds/poll';
+import type { PollOptions } from '../../src/feeds/types';
 import { syncFeeds, type FeederEntry } from '../../src/feeds/sync';
 import { release, seedProject, testWorkflow } from '../seed';
 

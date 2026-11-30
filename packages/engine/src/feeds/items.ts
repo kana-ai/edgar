@@ -1,0 +1,189 @@
+import { problem, type FeedItem, type Trust } from '@edgar/core';
+import type { DatabaseTransaction } from '@edgar/database';
+import { errors } from '../error';
+import type { FailureFacts } from '../store/guard';
+import { clean, clipBytes } from './comments';
+import { seenOf } from './recurrence';
+import type { ClaimedFeed, PolledFeed, StoredItem } from './types';
+
+const titleBytes = 4096;
+const bodyBytes = 65_536;
+const commentBytes = 8192;
+const linkBytes = 2048;
+const findingBytes = 500;
+const findingLimit = 100;
+const contextItems = 50;
+const columnCharacters = 300;
+const nul = String.fromCodePoint(0);
+
+/**
+ * Finds the first field of an item that no cleaning makes fit its column: an id or version outside 1 to 300 characters or holding NUL, or a URL holding NUL.
+ * @param item The item as the feeder read it.
+ * @returns The field's name, or undefined when the item fits.
+ */
+export function misfitOf(item: FeedItem): string | undefined {
+  const columns = {
+    'upstream id': item.upstreamId,
+    version: item.version,
+    'author id': item.author.id,
+  };
+  const bad = Object.entries(columns).find(([, text]) => {
+    const length = Array.from(text).length;
+    return length < 1 || length > columnCharacters || text.includes(nul);
+  });
+  if (bad !== undefined) return bad[0];
+  return item.url.includes(nul) ? 'url' : undefined;
+}
+
+/**
+ * The failure a skipped item leaves on its cursor.
+ * @param item The item.
+ * @param field The field that does not fit.
+ * @returns The failure facts.
+ */
+export function skippedFacts(item: FeedItem, field: string): FailureFacts {
+  const skipped = problem(errors, 'error_feed_item_invalid', {
+    item: clean(item.upstreamId),
+    field,
+  });
+  return { ...skipped, retry: 'permanent', progress: 'refused' };
+}
+
+/**
+ * Whether an item starts a run: it is open, and it changed after the feed was created, so a new feed stores the history it sweeps without starting runs for it; both feeders version an item by its updated time, and a version that is not a time starts none.
+ * @param feed The claimed feed.
+ * @param item The item.
+ * @returns Whether to start a run.
+ */
+export function wakes(feed: ClaimedFeed, item: Pick<FeedItem, 'state' | 'version'>): boolean {
+  return item.state === 'open' && Date.parse(item.version) > feed.created_at.getTime();
+}
+
+/**
+ * Whether an item cancels the runs of its card: it is closed, and it changed after the feed was created, so a new feed's sweep of old closed cards cancels nothing.
+ * @param feed The claimed feed.
+ * @param item The item.
+ * @returns Whether to cancel its runs.
+ */
+export function closes(feed: ClaimedFeed, item: Pick<FeedItem, 'state' | 'version'>): boolean {
+  return item.state !== 'open' && Date.parse(item.version) > feed.created_at.getTime();
+}
+
+/**
+ * Cleans and bounds the comments and links a feeder gave an item.
+ * @param raw The item as the feeder read it.
+ * @returns The item's comments and links, none when the feeder gave none.
+ */
+function contextOf(raw: FeedItem): Pick<StoredItem, 'comments' | 'links'> {
+  return {
+    comments: (raw.comments ?? [])
+      .slice(0, contextItems)
+      .map((text) => clipBytes(clean(text), commentBytes)),
+    links: (raw.links ?? [])
+      .slice(0, contextItems)
+      .map((link) => clipBytes(clean(link), linkBytes)),
+  };
+}
+
+/**
+ * Cleans and bounds the stable keys of the findings a feeder gave an item, each once.
+ * @param raw The item as the feeder read it.
+ * @returns The keys, none when the feeder gave none.
+ */
+function findingsOf(raw: FeedItem): readonly string[] {
+  const keys = (raw.findings ?? []).map((key) => clipBytes(clean(key), findingBytes));
+  return [...new Set(keys)].filter((key) => key !== '').slice(0, findingLimit);
+}
+
+/**
+ * Whose request the item is, as a run carries it: their name and address cleaned and bounded, and nobody when no name is left.
+ * @param item The item.
+ * @returns The run's requestedBy, or nothing.
+ */
+function requestedOf(item: StoredItem) {
+  const person = item.requestedBy;
+  if (person === undefined) return {};
+  const name = clipBytes(clean(person.name), 200);
+  if (name.trim() === '') return {};
+  const email = person.email === undefined ? undefined : clipBytes(clean(person.email), 320);
+  return { requestedBy: { name, ...(email === undefined ? {} : { email }) } };
+}
+
+/** The card a feeder run carries in its input, so a workflow's input schema can be checked against every key the feed may store. */
+export type RunItem = ReturnType<typeof itemInput>;
+
+/**
+ * The item as a run carries it, its text plain stored text, with its short key, whose request it is, comments and links when the feeder gave them, so a run of an item with none carries the shape it had before they existed.
+ * @param item The item, its text clipped.
+ * @returns The run's copy of the item.
+ */
+export function itemInput(item: StoredItem) {
+  return {
+    upstreamId: item.upstreamId,
+    ...(item.key === undefined ? {} : { key: clipBytes(clean(item.key), 100) }),
+    version: item.version,
+    authorId: item.author.id,
+    title: item.title,
+    body: item.body,
+    labels: [...item.labels],
+    url: item.url,
+    state: item.state,
+    ...seenOf(item),
+    ...requestedOf(item),
+    ...(item.findings === undefined || item.findings.length === 0
+      ? {}
+      : { findings: [...item.findings] }),
+    ...(item.comments.length === 0 ? {} : { comments: [...item.comments] }),
+    ...(item.links.length === 0 ? {} : { links: [...item.links] }),
+  };
+}
+
+/**
+ * Cleans and bounds the text of an item a feeder read, as it is stored and as its run carries it.
+ * @param raw The item as the feeder read it.
+ * @returns The item, its text cleaned and clipped.
+ */
+export function cleanedOf(raw: FeedItem): StoredItem {
+  return {
+    ...raw,
+    title: clipBytes(clean(raw.title), titleBytes),
+    body: clipBytes(clean(raw.body), bodyBytes),
+    labels: raw.labels.map(clean),
+    findings: findingsOf(raw),
+    ...contextOf(raw),
+  };
+}
+
+/**
+ * Stores one version of an item under a feed, once.
+ * @param open The transaction.
+ * @param feed The feed that read it.
+ * @param item The item, its text cleaned.
+ * @param trust Whether its author is on the team.
+ * @returns The new row's id, or undefined when that version is stored already.
+ */
+export async function insertItem(
+  open: DatabaseTransaction,
+  feed: Pick<PolledFeed, 'feed_id'>,
+  item: StoredItem,
+  trust: Trust,
+): Promise<{ readonly id: string } | undefined> {
+  return open
+    .insertInto('feed_items')
+    .values({
+      feed_id: feed.feed_id,
+      upstream_id: item.upstreamId,
+      upstream_version: item.version,
+      author_id: item.author.id,
+      trust,
+      title: item.title,
+      body: item.body,
+      state: item.state,
+      assigned_to_edgar: item.assignedToEdgar === true,
+    })
+    .onConflict((conflict) =>
+      conflict.columns(['feed_id', 'upstream_id', 'upstream_version']).doNothing(),
+    )
+    .returning('id')
+    .executeTakeFirst();
+}
