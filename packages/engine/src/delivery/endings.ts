@@ -1,8 +1,9 @@
 import type { QuestionUpdate, RunId, Slot } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { z } from 'zod';
-import { enqueueHealth, enqueueNotice, postedQuestion, type RunPage } from './notify';
+import { enqueueHealth, enqueueNotice, followThread, postedQuestion, type RunPage } from './notify';
 import { owe } from './owe';
+import { trackerCard } from '../feeds/mirror';
 
 /** How a run's thread hears it ended. */
 type EndedOutcome = Extract<QuestionUpdate, { readonly kind: 'ended' }>['outcome'];
@@ -160,9 +161,6 @@ function linkName(stopped: Stopped): string {
   return `Open run${stopped.key === undefined ? '' : ` ${stopped.key}`}${step}`;
 }
 
-/** The part of a run's settings that names the tracker its card comments go to. */
-const RunTracker = z.object({ tracker: z.string().min(1) });
-
 /**
  * Names the card comment that says why a run ended; a workflow step that halts writes the same slot, so the card is told once.
  * @param run The run.
@@ -185,11 +183,9 @@ async function tellCard(open: DatabaseTransaction, run: RunId, text: string): Pr
     .select(['ticket', 'settings'])
     .where('id', '=', run)
     .executeTakeFirst();
-  const settings = RunTracker.safeParse(row?.settings);
-  if (row === undefined || row.ticket === null || !settings.success) return;
-  const extension = settings.data.tracker;
-  if (extension === 'none') return;
-  const write = { extension, target: row.ticket, slot: endedSlot(run) };
+  const card = row === undefined ? undefined : trackerCard(row.settings, row.ticket);
+  if (card === undefined) return;
+  const write = { ...card, slot: endedSlot(run) };
   const owed = await open
     .selectFrom('owed_writes')
     .select('id')
@@ -290,4 +286,14 @@ export async function tellEnded(
   await tellCard(open, run, url === undefined ? text : `${text}\n\n[${said.link}](${url})`);
   await tellPeople(open, run, said);
   if (ending === 'budget') await tellBudget(open, run);
+}
+
+/**
+ * Tells a cancelled run's latest thread, once, that it was cancelled, in the transaction that cancels it; a run that never posted a thread is told nothing, and its card is told by whoever cancelled it.
+ * @param open The transaction that cancels the run.
+ * @param run The run.
+ * @returns Once the update is queued or skipped.
+ */
+export async function tellCancelled(open: DatabaseTransaction, run: RunId): Promise<void> {
+  await followThread(open, run, `${run}:ended`, { kind: 'ended', outcome: 'cancelled' });
 }

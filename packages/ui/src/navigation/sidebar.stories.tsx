@@ -123,9 +123,22 @@ export const AccountMenu: Story = {
   },
 };
 
-/** With a way to sign out, the menu ends with Sign out; without one it has none. */
+/** With a way to sign out, Sign out sits beside the name; on the rail it ends the account menu instead. */
 export const SignOut: Story = {
   args: { className: 'flex-1', onSignOut: fn<NonNullable<SidebarProps['onSignOut']>>() },
+  play: async ({ args, canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Sign out' }));
+    await expect(args.onSignOut).toHaveBeenCalledOnce();
+  },
+};
+
+/** On the rail, Sign out is the account menu's last item. */
+export const SignOutOnTheRail: Story = {
+  args: {
+    className: 'flex-1',
+    collapsed: true,
+    onSignOut: fn<NonNullable<SidebarProps['onSignOut']>>(),
+  },
   play: async ({ args, canvasElement }) => {
     await userEvent.click(
       within(canvasElement).getByRole('button', { name: 'Account menu: Maya Chen' }),

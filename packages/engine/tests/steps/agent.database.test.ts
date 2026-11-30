@@ -463,6 +463,64 @@ describe('the agent step', () => {
     );
   });
 
+  test('a session a shutdown stopped before the model said anything opens again as a new session with the task, since the runtime may have kept no conversation to resume', async () => {
+    const fence = await runningRun(database);
+    const step = await stepOf(fence);
+    const silent = fakePort(async function* (_request, _input, signal) {
+      await new Promise((resolve) => {
+        if (signal.aborted) resolve(undefined);
+        else signal.addEventListener('abort', resolve, { once: true });
+      });
+      yield { type: 'turn.ended', outcome: 'cancelled' };
+    });
+    const controller = new AbortController();
+    const row = await database
+      .selectFrom('steps')
+      .select(['status', 'attempt', 'input'])
+      .where('id', '=', step)
+      .executeTakeFirstOrThrow();
+    const running = executeStep(
+      {
+        database,
+        fence,
+        release,
+        signal: controller.signal,
+        deadline: new Date(Date.now() + 3_600_000),
+        random: () => 0.5,
+        leaseUntil: () => Date.now() + 30_000,
+        agents: silent.port,
+      },
+      agentStep,
+      { id: step, status: row.status, attempt: row.attempt, callKey: null, input: row.input },
+    );
+    for (let tries = 0; tries < 100 && silent.seen.messages.length === 0; tries += 1)
+      await Bun.sleep(10);
+    controller.abort(shutdownReason);
+    await running;
+    const fresh = fakePort(scripted([{ type: 'model.text', text: 'Finished.' }]));
+    expect(await execute(fence, step, fresh.port)).toEqual({ step: 'succeeded', run: 'running' });
+    const first = String(silent.seen.requests[0]?.sessionId);
+    const second = String(fresh.seen.requests[0]?.sessionId);
+    expect([second === first, fresh.seen.requests[0]?.resume, fresh.seen.messages[0]]).toEqual([
+      false,
+      false,
+      silent.seen.messages[0],
+    ]);
+    const sessions = await database
+      .selectFrom('sessions')
+      .select(['id', 'status', 'outcome'])
+      .where('step_id', '=', step)
+      .execute();
+    expect(
+      new Map(sessions.map((session) => [session.id, [session.status, session.outcome]])),
+    ).toEqual(
+      new Map([
+        [first, ['closed', 'cancelled']],
+        [second, ['closed', 'completed']],
+      ]),
+    );
+  });
+
   test('budget_stopped leaves the run waiting on a person with a question recommending the original cap; continue raises the cap and resumes the session', async () => {
     const fence = await runningRun(database);
     const step = await stepOf(fence);

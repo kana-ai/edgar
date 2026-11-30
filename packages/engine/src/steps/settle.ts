@@ -10,7 +10,7 @@ import {
 import { jsonb, type Database, type DatabaseTransaction, type JsonValue } from '@edgar/database';
 import { sql } from 'kysely';
 import { z } from 'zod';
-import { tellEnded, type Ending } from '../delivery/endings';
+import { tellCancelled, tellEnded, type Ending } from '../delivery/endings';
 import type { RunPage } from '../delivery/notify';
 import { errors } from '../error';
 import type { RunStatus } from '../machine/run';
@@ -215,11 +215,13 @@ export async function cancelOn(
     step: { id: step, from: 'pending', to: 'cancelled' },
     event: { type: 'run_cancelled', data: json },
   });
-  return left.ok ? ok({ step: 'cancelled', run: 'cancelled' }) : left;
+  if (!left.ok) return left;
+  await tellCancelled(open, execution.fence.runId);
+  return ok({ step: 'cancelled', run: 'cancelled' });
 }
 
 /**
- * Cancels a held run after a member's cancel, with its unfinished step, and releases the lease; `possibly_sent` stays, so the UI says an effect may have landed.
+ * Cancels a held run after a member's cancel, with its unfinished step, tells its latest thread once, and releases the lease; `possibly_sent` stays, so the UI says an effect may have landed.
  * @param open The transaction.
  * @param execution The execution.
  * @returns The cancelled outcome, or the refusal that rolls back.
@@ -235,7 +237,9 @@ export async function cancelHeld(
     ...(step === undefined ? {} : { step: { ...step, to: 'cancelled' } }),
     event: { type: 'run_cancelled', data: step === undefined ? {} : { step: step.id } },
   });
-  return left.ok ? ok({ step: 'cancelled', run: 'cancelled' }) : left;
+  if (!left.ok) return left;
+  await tellCancelled(open, execution.fence.runId);
+  return ok({ step: 'cancelled', run: 'cancelled' });
 }
 
 /**

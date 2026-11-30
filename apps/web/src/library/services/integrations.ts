@@ -1,4 +1,4 @@
-import type { Client, OutputOf, Refusal } from '@edgar/contracts';
+import type { Client, Outcome, OutputOf, Refusal } from '@edgar/contracts';
 import type {
   AddCheck,
   AddChoice,
@@ -12,6 +12,7 @@ import type {
   Remote,
   RowEnd,
 } from '@edgar/ui/screens';
+import { everyPage } from '#web/library/api/pages';
 import { importLineOf, mountChange } from '#web/library/rules/mount';
 import { refusalStateOf, remoteOf } from '#web/library/rules/outcome';
 
@@ -21,8 +22,6 @@ export type IntegrationsLoad =
   | {
       readonly kind: 'loaded';
       readonly integrations: Remote<IntegrationsData, 'unavailable'>;
-      readonly nextCursor: string | null;
-      readonly count: number;
       /** The built-in extensions still to add, each with its change to edgar.config.ts. */
       readonly choices: readonly AddChoice[];
     };
@@ -219,13 +218,30 @@ export function addCheckOf(
 }
 
 /**
- * Reads the first page of the mounted extensions for the Integrations screen, and edgar.config.ts for the change that adds one; the extensions route runs the doctor for each, and the settings route answers only an admin.
+ * Reads every mounted extension, a page after another.
  * @param client The client for this request.
- * @returns The screen's data with the cursor of the next page, the count of every extension and the extensions still to add, or the refusal that denies the page.
+ * @returns Every extension as one answer, or the refusal.
+ */
+async function everyExtension(client: Client): Promise<Outcome<OutputOf<'extensions'>>> {
+  const pages = await everyPage(async (cursor) =>
+    client.call('extensions', { limit: 200, ...(cursor === undefined ? {} : { cursor }) }),
+  );
+  if (!pages.ok) return pages;
+  const [first] = pages.value;
+  return {
+    ok: true,
+    value: { ...first, mounts: pages.value.flatMap((page) => page.mounts), nextCursor: null },
+  };
+}
+
+/**
+ * Reads every mounted extension for the Integrations screen, and edgar.config.ts for the change that adds one; the extensions route runs the doctor for each, and the settings route answers only an admin.
+ * @param client The client for this request.
+ * @returns The screen's data and the extensions still to add, or the refusal that denies the page.
  */
 export async function loadIntegrations(client: Client): Promise<IntegrationsLoad> {
   const [extensions, settings] = await Promise.all([
-    client.call('extensions', { limit: 20 }),
+    everyExtension(client),
     client.call('settings', {}),
   ]);
   if (!extensions.ok && refusalStateOf(extensions.error) === 'denied') {
@@ -239,8 +255,6 @@ export async function loadIntegrations(client: Client): Promise<IntegrationsLoad
     integrations: remoteOf(
       extensions.ok ? { ok: true, value: integrationsOf(extensions.value) } : extensions,
     ),
-    nextCursor: extensions.ok ? extensions.value.nextCursor : null,
-    count: extensions.ok ? extensions.value.count : 0,
     choices: extensions.ok ? choicesOf(extensions.value.available, file) : [],
   };
 }
