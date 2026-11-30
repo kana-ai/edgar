@@ -285,6 +285,7 @@ export interface Runs {
   input: Json;
   internal_retries: Generated<number>;
   park_reason: string | null;
+  priority: Generated<number>;
   project_id: string;
   ready_at: Generated<Timestamp>;
   release: string;

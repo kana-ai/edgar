@@ -316,6 +316,30 @@ describe('pollFeed', () => {
     expect(stored.runs[1]?.input).not.toHaveProperty('item.links');
   });
 
+  test('starts the run of an item with the priority its feeder read, and normal for an item without one', async () => {
+    const project = await oneFeed();
+    const source = feeder([
+      ok(
+        page(
+          [card('c-1', { priority: 'urgent' }), card('c-2'), card('c-3', { priority: 'low' })],
+          'p-1',
+        ),
+      ),
+    ]);
+    await pollFeed(database(), options(source.feeder));
+    const runs = await database()
+      .selectFrom('runs')
+      .select(['ticket', 'priority'])
+      .where('project_id', '=', project)
+      .orderBy('ticket')
+      .execute();
+    expect(runs).toEqual([
+      { ticket: 'c-1', priority: 0 },
+      { ticket: 'c-2', priority: 2 },
+      { ticket: 'c-3', priority: 3 },
+    ]);
+  });
+
   test('carries whose request an item is into its run, cleaned, and nobody for an item without a name left', async () => {
     const project = await oneFeed();
     const source = feeder([

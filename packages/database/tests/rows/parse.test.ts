@@ -53,6 +53,7 @@ const run = {
   input: [1, 2],
   failure: null,
   park_reason: null,
+  priority: 2,
   created_at: at,
   started_at: null,
   finished_at: null,

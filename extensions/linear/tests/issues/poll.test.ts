@@ -3,6 +3,7 @@ import {
   feedPosition,
   type FeedPosition,
   type Fetcher,
+  type Priority,
   Secret,
   untrusted,
   upstreamId,
@@ -146,6 +147,7 @@ describe('linearFeeder', () => {
         labels: ['edgar', 'bug'],
         url: 'https://linear.app/example/issue/ENG-101/export-fails-on-an-empty-list',
         state: 'open',
+        priority: 'urgent',
       },
       expect.objectContaining({
         upstreamId: '5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c02',
@@ -155,6 +157,33 @@ describe('linearFeeder', () => {
       }),
     ]);
     expect(result.value.complete).toBe(false);
+  });
+
+  test.each<[number | undefined, Priority | undefined]>([
+    [1, 'urgent'],
+    [2, 'high'],
+    [3, undefined],
+    [4, 'low'],
+    [0, undefined],
+    [undefined, undefined],
+  ])('reads Linear priority %p as the feed priority %p', async (priority, expected) => {
+    const body = z
+      .looseObject({
+        data: z.looseObject({ issues: z.looseObject({ nodes: z.array(z.looseObject({})) }) }),
+      })
+      .parse((await captured('feed')).body);
+    const nodes = body.data.issues.nodes.map(({ priority: _priority, ...node }) =>
+      priority === undefined ? node : { ...node, priority },
+    );
+    const { feeder, sent } = feederWith([
+      answer(200, { ...body, data: { ...body.data, issues: { ...body.data.issues, nodes } } }),
+    ]);
+    const result = await feeder.poll(null, signal);
+    expect(result.ok && result.value.items.map((item) => item.priority)).toEqual([
+      expected,
+      expected,
+    ]);
+    expect(JSON.stringify(sent[0]?.body)).toContain('priority');
   });
 
   test('asks for the configured teams and label, newest changes, one bounded page', async () => {

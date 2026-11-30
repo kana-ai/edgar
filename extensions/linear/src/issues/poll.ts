@@ -13,6 +13,7 @@ import {
   type Feeder,
   type Fetcher,
   type PollPage,
+  type Priority,
   type ProviderError,
   type Result,
   type Secret,
@@ -44,6 +45,13 @@ const linearHost = 'https://linear.app';
 
 const closedTypes: ReadonlySet<string> = new Set(['completed', 'canceled', 'duplicate']);
 
+/** Linear's priority numbers that are not normal; 3, and 0 for no priority, read as normal. */
+const priorities: ReadonlyMap<number, Priority> = new Map([
+  [1, 'urgent'],
+  [2, 'high'],
+  [4, 'low'],
+]);
+
 const feedQuery = `query Feed($filter: IssueFilter!, $first: Int!, $after: String, $comments: CommentFilter!, $commentsAfter: String) {
   viewer { id displayName }
   issues(filter: $filter, orderBy: updatedAt, first: $first, after: $after) {
@@ -55,6 +63,7 @@ const feedQuery = `query Feed($filter: IssueFilter!, $first: Int!, $after: Strin
       url
       updatedAt
       state { type }
+      priority
       creator { id email name }
       assignee { id email }
       labels(first: 50) { nodes { name } }
@@ -167,6 +176,7 @@ const Issue = z.object({
   url: z.url().max(2048),
   updatedAt: z.iso.datetime(),
   state: z.object({ type: z.string().max(50) }),
+  priority: z.number().optional(),
   creator: Person.nullable(),
   assignee: z.object({ id: z.string().min(1).max(100), email: z.string().max(320) }).nullable(),
   labels: z.object({ nodes: z.array(z.object({ name: z.string().max(200) })).max(50) }),
@@ -402,12 +412,13 @@ function requested(
 }
 
 /**
- * Maps one Linear issue to a feed item, with its text untrusted, its short key such as ENG-412, and its link rebuilt on linear.app, flagged when it is assigned to the API key's own user.
+ * Maps one Linear issue to a feed item, with its text untrusted, its short key such as ENG-412, its priority when it is not normal, and its link rebuilt on linear.app, flagged when it is assigned to the API key's own user.
  * @param issue The issue.
  * @param viewer The id of the API key's user.
  * @returns The feed item.
  */
 function toItem(issue: Issue, viewer: string): FeedItem {
+  const priority = priorities.get(issue.priority ?? 0);
   return {
     ...(issue.assignee?.id === viewer ? { assignedToEdgar: true } : {}),
     upstreamId: upstreamId.parse(issue.id),
@@ -419,6 +430,7 @@ function toItem(issue: Issue, viewer: string): FeedItem {
     labels: issue.labels.nodes.map((label) => label.name),
     url: new URL(new URL(issue.url).pathname, linearHost).href,
     state: closedTypes.has(issue.state.type) ? 'closed' : 'open',
+    ...(priority === undefined ? {} : { priority }),
   };
 }
 

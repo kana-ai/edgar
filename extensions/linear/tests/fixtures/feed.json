@@ -20,6 +20,7 @@
             "state": {
               "type": "started"
             },
+            "priority": 1,
             "creator": {
               "id": "0c9e2a51-3b7d-4e8f-a1c6-5d2b8f0e7a11",
               "email": "ada@example.com",
@@ -50,6 +51,7 @@
             "state": {
               "type": "unstarted"
             },
+            "priority": 0,
             "creator": {
               "id": "0c9e2a51-3b7d-4e8f-a1c6-5d2b8f0e7a12",
               "email": "alan@example.com"
@@ -72,6 +74,7 @@
             "state": {
               "type": "canceled"
             },
+            "priority": 4,
             "creator": {
               "id": "0c9e2a51-3b7d-4e8f-a1c6-5d2b8f0e7a11",
               "email": "ada@example.com"
