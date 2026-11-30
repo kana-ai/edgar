@@ -26,7 +26,7 @@ import {
 import { z } from 'zod';
 import { errors } from '@edgar/agents';
 import { pullTitle } from '../card/body';
-import { raise } from '../card/loop';
+import { raise } from '../card/questions';
 import {
   pullLink,
   reviewDone,

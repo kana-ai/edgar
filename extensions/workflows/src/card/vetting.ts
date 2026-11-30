@@ -1,0 +1,102 @@
+import { ok, problem, type CallFailure, type Result } from '@edgar/core';
+import { Jump, type LocalContext } from '@edgar/engine';
+import { z } from 'zod';
+import { errors } from '@edgar/agents';
+import { approvalQuestion, holdQuestion, stoppedText } from '../shared/messages';
+import type { CardPorts } from '../shared/ports';
+import { touchedProtected } from './push';
+import { HoldOption, Reviewed, Vetted, Vetting, type Halt, type HoldAnswer } from '../shared/state';
+import { halted, moved } from './tracker';
+import { carried, Reply, reread } from '../shared/reply';
+import { advised, ask, heard, optionsOf } from './questions';
+
+/** What the verifier must answer: a hold also names the question a person must answer and the answer it recommends, so a hold without them goes back to the verifier. */
+const VetReply = z.discriminatedUnion('verdict', [
+  Vetting.extend({ verdict: z.literal('ship') }),
+  Vetting.extend({
+    verdict: z.literal('hold'),
+    question: Vetting.shape.question.unwrap(),
+    recommendation: HoldOption,
+  }),
+]);
+
+/**
+ * Reads the verifier's reply: ship goes on to the evidence and the branch with what no check proved; hold, a change to a protected path, or a project whose approvals ask a person before the branch or the pull request, owes one plain question with the answer Edgar recommends and parks on a person before any branch: a hold says the verifier's own question and recommendation, and the others recommend ship, since the verifier cleared the change.
+ * shortcut: `push_branch` and `open_pr` share this one wait before the branch, so nothing reaches the forge unapproved; split them once a project needs the branch pushed before a person approves the pull request.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the question joins.
+ * @param reply The verifier's reply.
+ * @returns The state for the hold wait, a jump to the evidence, the jump back to the verifier for a reply that does not match, or the failure.
+ */
+export async function vetted(
+  ports: CardPorts,
+  context: LocalContext,
+  reply: Reply,
+): Promise<
+  Result<
+    | z.infer<typeof Vetted>
+    | Jump<'evidence' | 'vet', z.infer<typeof Vetted> | z.infer<typeof Reviewed>>,
+    CallFailure
+  >
+> {
+  const stored = await carried(ports, context, 'vet', Reviewed);
+  if (!stored.ok) return stored;
+  const read = reread('vet', reply, VetReply, stored.value);
+  if (!read.ok) return read;
+  if (read.value instanceof Jump) return ok(read.value);
+  const { value: vetting, state } = read.value;
+  return ok(await cleared(ports, context, { ...state, vetting }));
+}
+
+/**
+ * Decides what a vetted change needs before the branch: it goes on to the evidence when the verifier ships it, it touches no protected path and the project asks no approval; otherwise it owes one plain question with the answer Edgar recommends and parks on a person.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the question joins.
+ * @param next The vetted state.
+ * @returns The jump to the evidence, or the state for the hold wait.
+ */
+export async function cleared(
+  ports: CardPorts,
+  context: LocalContext,
+  next: z.infer<typeof Vetted> & { readonly vetting: z.infer<typeof VetReply> },
+): Promise<z.infer<typeof Vetted> | Jump<'evidence', z.infer<typeof Vetted>>> {
+  const { vetting } = next;
+  const touched = touchedProtected(next);
+  const approval = next.project.approvals.length > 0;
+  if (vetting.verdict === 'ship' && touched.length === 0 && !approval)
+    return new Jump('evidence', next);
+  const reason =
+    touched.length === 0
+      ? vetting.riskReason
+      : problem(errors, 'error_protected_path', { paths: touched.join(', ') }).message;
+  const advice =
+    vetting.verdict === 'hold'
+      ? advised(holdQuestion(reason, vetting.question), vetting.recommendation)
+      : advised(touched.length === 0 ? approvalQuestion : holdQuestion(reason), 'ship');
+  const options = optionsOf(HoldOption.options);
+  return ask(ports, context, next, { waitStep: 'hold', options, ...advice });
+}
+
+/**
+ * Follows a person's answer to a held change: ship goes on to the evidence and the branch, stop tells the card and ends the run.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param answer The person's answer.
+ * @returns The state for the branch, the jump to the end, or the failure.
+ */
+export async function released(
+  ports: CardPorts,
+  context: LocalContext,
+  answer: z.infer<typeof HoldAnswer>,
+): Promise<Result<z.infer<typeof Vetted> | Jump<'ended', z.infer<typeof Halt>>, CallFailure>> {
+  const state = await carried(ports, context, 'hold', Vetted);
+  if (!state.ok) return state;
+  if (answer.answer === 'ship') {
+    await moved(ports, context, state.value, 'working');
+    return ok(heard(state.value, answer.text));
+  }
+  const found = problem(errors, 'error_flow_stopped', {
+    step: 'the question about the unproven change',
+  });
+  return ok(await halted(ports, context, state.value, stoppedText, found));
+}
