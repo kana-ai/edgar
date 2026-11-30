@@ -10,7 +10,7 @@ Lets Edgar talk with people in Slack.
 - Tags the people an ask names; a run's question names nobody yet.
 - Ends every message and thread reply with one line naming EDGAR, each open pull request the message does not already list, and the run's page when `edgard` has `EDGAR_WEB_URL` set.
 - Hears answers wherever they come: a button, a reply in the question's thread, or a direct message.
-- Reminds people under the question when nobody answered for `reminderHours` (8 by default), then again each time that long passes.
+- Reminds people under the question when nobody answered for `reminderHours` (8 by default), then again each time that long passes, until the question is answered in Slack, or its thread says it was answered by a member, taken, moved on or ended.
 - Labels everyone whose email domain is not in `domains` as outside the team. Their text is passed on as untrusted and never starts a code change.
 
 It listens with Socket Mode, so Edgar needs no public URL. When Slack drops the connection, Edgar connects again, waiting longer after each failure (from one second up to five minutes) and logging each failure once. An event Slack sends again after a reconnect is handled once: the channel remembers the last 1,000 events it heard.

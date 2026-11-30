@@ -81,3 +81,12 @@ export function openAskOf(notice: Notice, thread: string, now: number): OpenAsk 
     at: now,
   };
 }
+
+/**
+ * Tells whether a posted notice closes the open asks of its thread: every update but asking again says the run stopped waiting there, as it was answered anywhere, taken, moved on or ended.
+ * @param notice The notice.
+ * @returns True for an update that is not asking again.
+ */
+export function closesAsks(notice: Notice): boolean {
+  return notice.kind === 'question_update' && notice.update.kind !== 'asked_again';
+}

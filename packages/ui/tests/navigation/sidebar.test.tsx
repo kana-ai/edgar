@@ -178,7 +178,7 @@ describe('Sidebar folding', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     fireEvent.click(toggle);
     expect(handlers.onCollapse).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('Search').classList.contains('sr-only')).toBe(false);
+    expect(screen.getByText('Search cards and runs').classList.contains('sr-only')).toBe(false);
   });
 
   test('collapsed, it is an icon rail whose controls keep their names', () => {
@@ -191,7 +191,7 @@ describe('Sidebar folding', () => {
     );
     expect(screen.getByRole('link', { name: 'Runs' })).toHaveAttribute('href', '/runs');
     expect(screen.getByText('Runs')).toHaveClass('sr-only');
-    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Search cards and runs' }));
     expect(handlers.onSearch).toHaveBeenCalledTimes(1);
     fireEvent.click(toggle);
     expect(handlers.onCollapse).toHaveBeenCalledTimes(1);

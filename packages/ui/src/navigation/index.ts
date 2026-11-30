@@ -5,7 +5,7 @@ export {
   type CommandMenuProps,
 } from './command-menu';
 export { Kbd } from '#ui/button/index';
-export type { NavGroup, NavItem } from './nav-group';
+export type { DotTone, NavGroup, NavItem } from './nav-group';
 export { Pagination, type PaginationProps, usePaged } from './pagination';
 export { Sidebar, type SidebarProps, type Theme } from './sidebar';
 export {

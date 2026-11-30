@@ -130,6 +130,7 @@ describe('usage', () => {
           runs: 1,
           runtimes: ['claude-code'],
           steps: ['plan'],
+          costliestStep: { name: 'plan', cents: 1 },
         },
         {
           key: '2026-01-02',
@@ -140,6 +141,7 @@ describe('usage', () => {
           runs: 1,
           runtimes: ['claude-code'],
           steps: ['plan'],
+          costliestStep: { name: 'plan', cents: 0 },
         },
       ],
       count: 2,

@@ -161,8 +161,9 @@ describe('reapLease', () => {
     });
   });
 
-  test('cancels a run whose cancel was requested before its holder died', async () => {
+  test('cancels a run whose cancel was requested before its holder died, and tells its thread', async () => {
     const fence = await runningRun(database());
+    await seedCardThread(database(), fence.runId);
     await database()
       .updateTable('runs')
       .set({ cancel_requested_at: sql<Date>`now()` })
@@ -178,5 +179,8 @@ describe('reapLease', () => {
       .where('id', '=', fence.runId)
       .executeTakeFirstOrThrow();
     expect(run.status).toBe('cancelled');
+    expect((await toldOf(database(), fence.runId)).notices).toEqual([
+      endedNotice(fence.runId, 'cancelled'),
+    ]);
   });
 });
