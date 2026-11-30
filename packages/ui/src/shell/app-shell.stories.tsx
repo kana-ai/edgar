@@ -215,7 +215,7 @@ export const Collapsed: Story = {
     await expect(canvas.queryByRole('link', { name: 'EDGAR, go to Home' })).toBeNull();
     await expect(canvas.getByRole('link', { current: 'page' })).toHaveAccessibleName('Runs');
     await expect(
-      canvas.getByRole('button', { name: 'Account menu: Maya Chen' }),
+      canvas.getByRole('button', { name: /^Account menu: Maya Chen/ }),
     ).toBeInTheDocument();
     await userEvent.click(canvas.getByRole('button', { name: 'Expand sidebar' }));
     await expect(args.onCollapse).toHaveBeenCalledOnce();

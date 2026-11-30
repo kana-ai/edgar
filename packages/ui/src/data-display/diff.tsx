@@ -1,5 +1,5 @@
 import { cn } from '#ui/styling/index';
-import { CodeScroll } from './code-well';
+import { Scroller } from '#ui/surfaces/index';
 
 export type DiffLine = { kind: 'context' | 'add' | 'remove'; number: number; text: string };
 
@@ -10,7 +10,7 @@ const LINE = {
 } as const satisfies Record<DiffLine['kind'], { sign: string; said: string; className: string }>;
 
 /**
- * A diff's lines in the house code scroller: the numbers and signs hold still at the left while the code scrolls sideways, so a long line is never cut, and the code scrolls down when its box is shorter than the diff.
+ * A diff's lines in the house scroller: the numbers and signs hold still at the left while the code scrolls sideways, so a long line is never cut, and the code scrolls down when its box is shorter than the diff.
  * @param props The lines, and classes for the box, such as `min-h-0 flex-1` to fill a column and scroll inside it.
  * @returns The diff.
  */
@@ -21,7 +21,7 @@ export const DiffBody = ({
   lines: readonly DiffLine[];
   className?: string | undefined;
 }) => (
-  <CodeScroll
+  <Scroller
     label="Code"
     className={cn('flex min-w-0 flex-col', className)}
     viewportClassName="min-h-0 flex-1"
@@ -51,5 +51,5 @@ export const DiffBody = ({
         ))}
       </div>
     </div>
-  </CodeScroll>
+  </Scroller>
 );

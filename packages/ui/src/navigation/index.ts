@@ -7,7 +7,8 @@ export {
 export { Kbd } from '#ui/button/index';
 export type { DotTone, NavGroup, NavItem } from './nav-group';
 export { Pagination, type PaginationProps, usePaged } from './pagination';
-export { Sidebar, type SidebarProps, type Theme } from './sidebar';
+export type { Theme } from './account';
+export { Sidebar, type SidebarProps } from './sidebar';
 export {
   Tab,
   TabList,

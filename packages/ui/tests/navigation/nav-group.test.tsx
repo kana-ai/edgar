@@ -1,5 +1,5 @@
-import { describe, expect, test } from 'bun:test';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { Home01Icon } from '#ui/icon/index';
 import { type NavGroup, NavGroupList } from '#ui/navigation/nav-group';
@@ -33,6 +33,45 @@ const Projects = ({
   });
   return group === undefined ? null : <NavGroupList group={group} collapsed={collapsed} />;
 };
+
+afterEach(() => {
+  mock.restore();
+});
+
+const many: NavGroup = {
+  label: 'Projects',
+  items: Array.from({ length: 30 }, (_, i) => ({
+    id: `project:p${i}`,
+    label: `p${i}`,
+    href: `/runs?project=p${i}`,
+    dot: 'ok' as const,
+  })),
+  fold: { open: true, onToggle: () => undefined },
+};
+
+describe('NavGroupList that scrolls', () => {
+  test('an open fold puts its links in a list of their own and brings the page on screen into view', () => {
+    const seen = spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => undefined);
+    render(<NavGroupList group={many} current="project:p25" />);
+    const list = screen.getByLabelText('Projects list');
+    expect(within(list).getAllByRole('link')).toHaveLength(30);
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(seen.mock.calls[0]?.[0]).toEqual({ block: 'nearest' });
+  });
+
+  test('on the rail the links still scroll on their own', () => {
+    render(<NavGroupList group={many} collapsed />);
+    expect(within(screen.getByLabelText('Projects list')).getAllByRole('link')).toHaveLength(30);
+  });
+
+  test('a shut fold and a group without a fold have no list of their own', () => {
+    render(<NavGroupList group={{ ...many, fold: { open: false, onToggle: () => undefined } }} />);
+    expect(screen.queryByLabelText('Projects list')).toBeNull();
+    const { fold: _fold, ...plain } = many;
+    render(<NavGroupList group={plain} />);
+    expect(screen.queryByLabelText('Projects list')).toBeNull();
+  });
+});
 
 describe('NavGroupList with a fold', () => {
   test('the Projects heading is a button that reads Projects and opens by default', () => {
