@@ -19,7 +19,7 @@ const LEGEND = [
   ['model', 'Model'],
   ['tool', 'Tool'],
   ['stage', 'Stage'],
-  ['wait', 'Waiting on you'],
+  ['wait', 'Waiting'],
   ['bad', 'Failed'],
 ] as const satisfies readonly (readonly [BarTone, string])[];
 
