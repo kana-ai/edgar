@@ -4,7 +4,7 @@ import { transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { z } from 'zod';
-import { adoptRuns } from '../../src/scheduler/adopt';
+import { adoptRuns, unknownWorkflowRuns } from '../../src/scheduler/adopt';
 import {
   defineLocalStep,
   defineWaitStep,
@@ -352,5 +352,31 @@ describe('adoptRuns', () => {
     const resumed = (await journal(run)).filter((line) => line.type === 'run_resumed');
     expect(adopted.toSorted((left, right) => left - right)).toEqual([0, 1]);
     expect(resumed).toHaveLength(1);
+  });
+});
+
+describe('unknownWorkflowRuns', () => {
+  test('lists the unfinished runs whose workflow no loaded workflow has, by workflow', async () => {
+    const project = await seedProject(database());
+    const gone = await seedRun(database(), project);
+    const known = await seedRun(database(), project);
+    const finished = await seedRun(database(), project);
+    const { workflow } = await database()
+      .selectFrom('runs')
+      .select('workflow')
+      .where('id', '=', known)
+      .executeTakeFirstOrThrow();
+    await database()
+      .updateTable('runs')
+      .set({ workflow: 'card.gone' })
+      .where('id', 'in', [gone, finished])
+      .execute();
+    await placeRun(database(), finished, 'succeeded');
+    const listed = await unknownWorkflowRuns(database(), [workflow]);
+    if (!listed.ok) throw new Error('the read failed', { cause: listed.error });
+    expect(listed.value.filter((group) => group.workflow === 'card.gone')).toEqual([
+      { workflow: 'card.gone', count: 1, runs: [gone] },
+    ]);
+    expect(listed.value.some((group) => group.workflow === workflow)).toBe(false);
   });
 });

@@ -1,4 +1,4 @@
-import { triageCap, windowInvestigate } from '@edgar/extension-workflows';
+import { cardWorkflow, triageCap, windowInvestigate } from '@edgar/extension-workflows';
 import { routesOf, type Workspace } from '@edgar/configuration';
 import {
   err,
@@ -10,7 +10,13 @@ import {
   type Tracker,
 } from '@edgar/core';
 import type { Database, DatabaseURL } from '@edgar/database';
-import { checkTriggers, builtInWorkflows, spendCapsOf, type Workflow } from '@edgar/engine';
+import {
+  checkTriggers,
+  builtInWorkflows,
+  spendCapsOf,
+  unknownWorkflowRuns,
+  type Workflow,
+} from '@edgar/engine';
 import { cardWorkflows, secretsOf } from '../cards/ports';
 import { unservedFeeders, unservedWindows } from './feeds';
 import { workerFloor } from './disk';
@@ -102,31 +108,54 @@ function workflowsOf(
 }
 
 /**
- * Warns once at start about the feeders this worker leaves unpolled and the `[[investigate]]` entries it leaves unrun, as a worker without agent sessions does, since their items and windows would otherwise wait for a worker that never comes, with no word; and on a worker that runs them, about the entries whose tracker cannot file findings, whose windows never start a run.
+ * Warns once at start about the unfinished runs whose workflow no worker of this release runs, since nothing claims or adopts them and they would wait with no word; a worker that runs every workflow calls it.
+ * @param database The typed database.
+ * @param names The names of every workflow this worker runs.
+ * @param logger The logger.
+ * @returns Nothing; a failed read is logged with its code.
+ */
+export async function warnStranded(
+  database: Database,
+  names: readonly string[],
+  logger: Logger,
+): Promise<void> {
+  const stranded = await unknownWorkflowRuns(database, names);
+  if (!stranded.ok) {
+    logger.log('warn', 'stranded runs not checked', { code: stranded.error.code });
+    return;
+  }
+  if (stranded.value.length === 0) return;
+  logger.log('warn', 'runs stranded', {
+    workflows: stranded.value,
+    fix: 'No worker of this release runs these workflows, so their runs wait forever. Start a worker of a release that runs them, or stop each run with edgar runs stop.',
+  });
+}
+
+/**
+ * Warns once at start about the runs no worker of this release can carry, on a worker that runs the card workflows and so knows them all, and about the feeders this worker leaves unpolled and the `[[investigate]]` entries it leaves unrun, as a worker without agent sessions does, since their items and windows would otherwise wait for a worker that never comes, with no word; and on a worker that runs them, about the entries whose tracker cannot file findings, whose windows never start a run.
+ * @param database The typed database.
  * @param projects The workspace's projects.
  * @param workflows The workflows this worker runs.
  * @param logger The logger.
  * @param trackers Every tracker built, by mount id.
+ * @returns Nothing, once every warning is logged.
  */
-function warnUnserved(
+async function warnUnserved(
+  database: Database,
   projects: Workspace['projects'],
   workflows: readonly Workflow[],
   logger: Logger,
   trackers: ReadonlyMap<string, Tracker>,
-): void {
-  const unserved = unservedFeeders(
-    projects,
-    workflows.map((workflow) => workflow.name),
-  );
+): Promise<void> {
+  const names = workflows.map((workflow) => workflow.name);
+  if (names.includes(cardWorkflow)) await warnStranded(database, names, logger);
+  const unserved = unservedFeeders(projects, names);
   if (unserved.length > 0)
     logger.log('warn', 'feeders not polled', {
       feeders: unserved,
       fix: 'Give this worker the session variables, so it runs the card workflows, or start a worker that has them.',
     });
-  const unrun = unservedWindows(
-    projects,
-    workflows.map((workflow) => workflow.name),
-  );
+  const unrun = unservedWindows(projects, names);
   if (unrun.length > 0)
     logger.log('warn', 'investigate entries not run', {
       entries: unrun,
@@ -184,7 +213,7 @@ export async function launch(
     return err([workflows.error]);
   }
   const { trackers } = prepared.value.sources;
-  warnUnserved(workspace.projects, workflows.value, context.logger, trackers);
+  await warnUnserved(database, workspace.projects, workflows.value, context.logger, trackers);
   const started = await run(
     {
       database,

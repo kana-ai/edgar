@@ -28,6 +28,7 @@ import { holdRun, type EngineLog, type HolderContext } from './holder';
 import { reap } from './reaper';
 import { purgeExpired, type ReadRetention } from './retention';
 import { summarizeDay } from './summary';
+import { noticeSilentFeeds } from '../feeds/silent';
 import type { RunPage } from '../delivery/notify';
 import { openWaker, pause, wakeDue, type Waker } from './wake';
 
@@ -262,6 +263,18 @@ async function adoptAgain(
 }
 
 /**
+ * Runs the daily pass: queues the day's summary of runs when it is due, then a notice for each feed that went silent.
+ * @param database The typed database.
+ * @returns Nothing, or the database failure of the first part that failed.
+ */
+async function daily(database: Database): Promise<Result<void, DatabaseFailure>> {
+  const now = new Date();
+  const summarized = await summarizeDay(database, now);
+  if (!summarized.ok) return summarized;
+  return noticeSilentFeeds(database, now);
+}
+
+/**
  * Counts every pass as having succeeded at one time, as the engine does when it starts.
  * @param now The time.
  * @returns The last successes.
@@ -280,7 +293,7 @@ function succeededAt(now: number): LastSuccess {
 }
 
 /**
- * Starts the engine: opens the wake listener, registers the worker, adopts or fails the runs a deploy stranded, then runs the claim loop, the reaper, the waker, both delivery drains, the daily summary and, from shortly after start, the daily retention pass until the signal aborts.
+ * Starts the engine: opens the wake listener, registers the worker, adopts or fails the runs a deploy stranded, then runs the claim loop, the reaper, the waker, both delivery drains, the daily summary with the silent-feed notices and, from shortly after start, the daily retention pass until the signal aborts.
  * @param options The engine options; aborting `signal` stops it, and `stopped` settles once every holder let go.
  * @returns The running engine, or the database failure that kept it from starting.
  */
@@ -318,7 +331,7 @@ export async function startEngine(
     ),
     every('outbox', engineIntervals.drain, passes, () => drain(options.database, outbox, drains)),
     every('owed', engineIntervals.drain, passes, () => drain(options.database, owed, drains)),
-    every('daily', engineIntervals.daily, passes, () => summarizeDay(options.database, new Date())),
+    every('daily', engineIntervals.daily, passes, () => daily(options.database)),
     pause(engineIntervals.retentionStart, options.signal).then(async () =>
       every('retention', engineIntervals.retention, passes, () =>
         purgeExpired(options.database, retention),

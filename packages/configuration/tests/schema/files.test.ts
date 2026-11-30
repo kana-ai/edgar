@@ -136,6 +136,29 @@ describe('feeders in a project file', () => {
     });
   });
 
+  test('keep how many days a feeder may read nothing, and leave it out when unset', () => {
+    const plain = `${project}[[feeders]]\nmount = "logs"\nworkflow = "card.to-pr"\n`;
+    const watched = `${plain}silent_after_days = 30\n`;
+    const parsed = parseTomlFile('projects/qa/edgar.toml', plain, ProjectFile);
+    expect(parsed.ok && parsed.value.feeders[0]?.silent_after_days).toBeUndefined();
+    expect(parseTomlFile('projects/qa/edgar.toml', watched, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { feeders: [{ silent_after_days: 30 }] },
+    });
+  });
+
+  test.each([
+    ['0 days', '0'],
+    ['more than a year', '366'],
+    ['part of a day', '1.5'],
+  ])('refuse a silence of %s', (_case, days) => {
+    const text = `${project}[[feeders]]\nmount = "logs"\nworkflow = "card.to-pr"\nsilent_after_days = ${days}\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_invalid_value' }],
+    });
+  });
+
   test.each([
     ['a poll interval above a day', 'poll_seconds = 86401\nworkflow = "card.to-pr"\n'],
     ['a bad workflow name', 'workflow = "Card To PR"\n'],

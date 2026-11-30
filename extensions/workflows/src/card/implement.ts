@@ -2,7 +2,7 @@ import { err, ok, problem, type CallFailure, type Problem, type Result } from '@
 import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '@edgar/agents';
-import { planRejectedText } from '../shared/messages';
+import { cutAtWord, planRejectedText } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import {
   Implemented,
@@ -65,13 +65,25 @@ export async function slotted(
   });
 }
 
+/**
+ * Text the commit or the pull request shows, cut at a word past its limit, so a long note never throws finished work away.
+ * @param limit The most characters kept.
+ * @returns The schema.
+ */
+function prose(limit: number) {
+  return z
+    .string()
+    .min(1)
+    .transform((text) => cutAtWord(text, limit) || text.slice(0, limit));
+}
+
 /** What the implementer answers: the test it added, what of the plan it left undone, a commit message and notes for the pull request, or why the plan is wrong. */
 const ImplementAnswer = z.union([
   Implemented.pick({ test: true }).extend({
     notDone: z.array(z.string().min(1).max(300)).max(20).default([]),
-    commitMessage: z.string().min(1).max(72).optional(),
-    notes: z.string().min(1).max(2000).optional(),
-    proofSkipped: z.string().min(1).max(300).optional(),
+    commitMessage: prose(72).optional(),
+    notes: prose(2000).optional(),
+    proofSkipped: prose(300).optional(),
   }),
   z.strictObject({ replan: z.string().min(1).max(1000) }),
 ]);
