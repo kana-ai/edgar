@@ -41,6 +41,7 @@ Tests assert on codes, never on messages. Messages may change; codes stay.
 - [google-iap extension](#google-iap-extension)
 - [docker extension](#docker-extension)
 - [google-cloud-logging extension](#google-cloud-logging-extension)
+- [google-cloud-secret-manager extension](#google-cloud-secret-manager-extension)
 - [aikido extension](#aikido-extension)
 - [vanta extension](#vanta-extension)
 - [uptimerobot extension](#uptimerobot-extension)
@@ -582,6 +583,25 @@ Source: `extensions/google-cloud-logging/src/error.ts`
 | `error_google_logging_unexpected`          | internal        | Google answered <operation> with status <status> and code <code>, which Edgar does not classify. | Report it with the logged cause so the mapping table can learn it.                                            |
 | `error_google_logging_credentials_invalid` | invalid         | GOOGLE_APPLICATION_CREDENTIALS_JSON is not a service account key Edgar can use.                  | Set it to the whole JSON key file of a service account, as Google Cloud downloads it.                         |
 | `error_google_logging_cursor_invalid`      | invalid         | The saved Google Cloud Logging cursor cannot be read.                                            | Reset the feed cursor; the next read starts from the last few minutes.                                        |
+
+## google-cloud-secret-manager extension
+
+Source: `extensions/google-cloud-secret-manager/src/error.ts`
+
+| Code                                   | Kind            | Meaning                                                                                                        | Fix                                                                                                                                                     |
+| -------------------------------------- | --------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `error_google_secret_name_invalid`     | invalid         | The secret name is not projects/PROJECT/secrets/SECRET, with an optional /versions/NUMBER or /versions/latest. | Name the secret by its full Secret Manager resource name, such as projects/acme-edgar/secrets/github-token.                                             |
+| `error_google_secret_unauthenticated`  | unauthenticated | Google refused the service account token for <operation>.                                                      | Set GOOGLE_APPLICATION_CREDENTIALS_JSON to a valid service account key that has not been deleted or disabled.                                           |
+| `error_google_secret_denied`           | denied          | The service account may not run <operation>.                                                                   | Give the service account the Secret Manager Secret Accessor role (roles/secretmanager.secretAccessor) on the secret, and check the project in the name. |
+| `error_google_secret_not_found`        | not_found       | Secret Manager found no secret or no version for <operation>.                                                  | Create the secret and add a version with its value, or fix the name.                                                                                    |
+| `error_google_secret_version_disabled` | not_found       | The secret version that <operation> asked for is disabled or destroyed.                                        | Enable the version in Secret Manager, or add a new version with the value.                                                                              |
+| `error_google_secret_invalid`          | invalid         | Google refused <operation> as invalid.                                                                         | Check the secret name; if it is right, report it with the logged cause.                                                                                 |
+| `error_google_secret_rate_limited`     | rate_limited    | Google rate limited <operation>.                                                                               | Wait and read the secret again; raise the Secret Manager access quota if this repeats.                                                                  |
+| `error_google_secret_unavailable`      | unavailable     | Google did not answer <operation>.                                                                             | Wait and read the secret again; check the Google Cloud status page if it lasts.                                                                         |
+| `error_google_secret_fetch_refused`    | internal        | Edgar refused to send <operation>: its URL is not a declared https host.                                       | Report it with the URL in the logged cause; the extension called a host it does not declare.                                                            |
+| `error_google_secret_bad_answer`       | internal        | Google answered <operation> with a body Edgar cannot read.                                                     | Report it with the logged cause; the Secret Manager API may have changed.                                                                               |
+| `error_google_secret_value_invalid`    | invalid         | The value of the secret is <reason>.                                                                           | Add a new version whose value is UTF-8 text of 1 byte to 64 KiB.                                                                                        |
+| `error_google_secret_unexpected`       | internal        | Google answered <operation> with status <status> and code <code>, which Edgar does not classify.               | Report it with the logged cause so the mapping table can learn it.                                                                                      |
 
 ## aikido extension
 

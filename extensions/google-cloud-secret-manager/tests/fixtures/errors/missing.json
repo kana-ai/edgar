@@ -1,0 +1,13 @@
+{
+  "status": 404,
+  "headers": {
+    "content-type": "application/json; charset=UTF-8"
+  },
+  "body": {
+    "error": {
+      "code": 404,
+      "message": "Secret [projects/123456789012/secrets/edgar-probe] not found or has no versions.",
+      "status": "NOT_FOUND"
+    }
+  }
+}

@@ -12,6 +12,7 @@ const optIn: ReadonlySet<BuiltInName> = new Set([
   'vanta',
   'uptimerobot',
   'google-cloud-logging',
+  'google-cloud-secret-manager',
   'docker',
 ]);
 

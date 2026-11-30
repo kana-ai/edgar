@@ -1,0 +1,13 @@
+{
+  "status": 429,
+  "headers": {
+    "content-type": "application/json; charset=UTF-8"
+  },
+  "body": {
+    "error": {
+      "code": 429,
+      "message": "Quota exceeded for quota metric 'Access requests' and limit 'Access requests per minute per project' of service 'secretmanager.googleapis.com' for consumer 'project_number:123456789012'.",
+      "status": "RESOURCE_EXHAUSTED"
+    }
+  }
+}

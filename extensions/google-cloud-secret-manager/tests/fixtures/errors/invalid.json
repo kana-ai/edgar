@@ -1,0 +1,13 @@
+{
+  "status": 400,
+  "headers": {
+    "content-type": "application/json; charset=UTF-8"
+  },
+  "body": {
+    "error": {
+      "code": 400,
+      "message": "Invalid resource field value in the request.",
+      "status": "INVALID_ARGUMENT"
+    }
+  }
+}

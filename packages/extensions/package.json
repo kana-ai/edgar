@@ -29,6 +29,7 @@
     "@edgar/extension-email": "workspace:*",
     "@edgar/extension-github": "workspace:*",
     "@edgar/extension-google-cloud-logging": "workspace:*",
+    "@edgar/extension-google-cloud-secret-manager": "workspace:*",
     "@edgar/extension-google-iap": "workspace:*",
     "@edgar/extension-linear": "workspace:*",
     "@edgar/extension-slack": "workspace:*",

@@ -1,0 +1,39 @@
+{
+  "status": 403,
+  "headers": {
+    "content-type": "application/json; charset=UTF-8"
+  },
+  "body": {
+    "error": {
+      "code": 403,
+      "message": "Permission denied on resource project acme-edgar.",
+      "status": "PERMISSION_DENIED",
+      "details": [
+        {
+          "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+          "reason": "CONSUMER_INVALID",
+          "domain": "googleapis.com",
+          "metadata": {
+            "containerInfo": "acme-edgar",
+            "service": "secretmanager.googleapis.com",
+            "consumer": "projects/acme-edgar"
+          }
+        },
+        {
+          "@type": "type.googleapis.com/google.rpc.LocalizedMessage",
+          "locale": "en-US",
+          "message": "Permission denied on resource project acme-edgar."
+        },
+        {
+          "@type": "type.googleapis.com/google.rpc.Help",
+          "links": [
+            {
+              "description": "Google developers console",
+              "url": "https://console.developers.google.com"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -24,23 +24,24 @@ Every page describes the code as it is today. Anything planned but not built say
 
 ## Guides
 
-| Page                                                   | What it covers                                           |
-| ------------------------------------------------------ | -------------------------------------------------------- |
-| [GitHub](guides/github.md)                             | Issues as work items, branches and draft pull requests.  |
-| [Linear](guides/linear.md)                             | Linear issues as work items.                             |
-| [Slack](guides/slack.md)                               | Notices for people. Hearing answers is not built yet.    |
-| [Email](guides/email.md)                               | The same notices by email, through SendGrid.             |
-| [Claude Code](guides/claude-code.md)                   | Agent sessions with the Claude Code command line.        |
-| [Claude Agent SDK](guides/claude-sdk.md)               | Agent sessions in process with the Claude Agent SDK.     |
-| [Codex](guides/codex.md)                               | Agent sessions with the Codex command line.              |
-| [Google IAP](guides/google-iap.md)                     | Signing in every request behind Google's identity proxy. |
-| [EDGAR self](guides/edgar-self.md)                     | EDGAR's own failed runs to incidents it can fix.         |
-| [Aikido](guides/aikido.md)                             | Open security issues as work items.                      |
-| [Vanta](guides/vanta.md)                               | Failing compliance tests as work items.                  |
-| [UptimeRobot](guides/uptimerobot.md)                   | Monitors that are down as incidents.                     |
-| [Docker logs](guides/docker.md)                        | Container logs to incidents.                             |
-| [Google Cloud Logging](guides/google-cloud-logging.md) | Cloud log entries to incidents.                          |
-| [Writing an extension](guides/writing-an-extension.md) | Your own feeder, tracker or tool, step by step.          |
+| Page                                                                 | What it covers                                           |
+| -------------------------------------------------------------------- | -------------------------------------------------------- |
+| [GitHub](guides/github.md)                                           | Issues as work items, branches and draft pull requests.  |
+| [Linear](guides/linear.md)                                           | Linear issues as work items.                             |
+| [Slack](guides/slack.md)                                             | Notices for people. Hearing answers is not built yet.    |
+| [Email](guides/email.md)                                             | The same notices by email, through SendGrid.             |
+| [Claude Code](guides/claude-code.md)                                 | Agent sessions with the Claude Code command line.        |
+| [Claude Agent SDK](guides/claude-sdk.md)                             | Agent sessions in process with the Claude Agent SDK.     |
+| [Codex](guides/codex.md)                                             | Agent sessions with the Codex command line.              |
+| [Google IAP](guides/google-iap.md)                                   | Signing in every request behind Google's identity proxy. |
+| [EDGAR self](guides/edgar-self.md)                                   | EDGAR's own failed runs to incidents it can fix.         |
+| [Aikido](guides/aikido.md)                                           | Open security issues as work items.                      |
+| [Vanta](guides/vanta.md)                                             | Failing compliance tests as work items.                  |
+| [UptimeRobot](guides/uptimerobot.md)                                 | Monitors that are down as incidents.                     |
+| [Docker logs](guides/docker.md)                                      | Container logs to incidents.                             |
+| [Google Cloud Logging](guides/google-cloud-logging.md)               | Cloud log entries to incidents.                          |
+| [Google Cloud Secret Manager](guides/google-cloud-secret-manager.md) | The workspace's secrets, read from Secret Manager.       |
+| [Writing an extension](guides/writing-an-extension.md)               | Your own feeder, tracker or tool, step by step.          |
 
 ## Reference
 

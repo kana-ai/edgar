@@ -93,28 +93,28 @@ On a subscription token, the proxy adds the `oauth-2025-04-20` beta flag and put
 
 Each extension declares its variables in its environment schema. A mount can read a variable under another name (see [Configuration](configuration.md#edgarconfigts)).
 
-| Variable                              | Extension                   | Required         | Meaning                                                                                                             |
-| ------------------------------------- | --------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `GITHUB_TOKEN`                        | `github`                    | one of the two   | A GitHub token, at most 500 characters.                                                                             |
-| `GITHUB_APP_ID`                       | `github`                    | one of the two   | A GitHub App's id. Set with `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_PRIVATE_KEY`, never with `GITHUB_TOKEN`.   |
-| `GITHUB_APP_INSTALLATION_ID`          | `github`                    | one of the two   | The id of the App's installation on the account that owns the repositories.                                         |
-| `GITHUB_APP_PRIVATE_KEY`              | `github`                    | one of the two   | A private key of the App, as PEM text; a literal `\n` counts as a line break.                                       |
-| `LINEAR_API_KEY`                      | `linear`                    | yes              | A Linear API key, at most 200 characters.                                                                           |
-| `SLACK_BOT_TOKEN`                     | `slack`                     | yes              | A Slack bot token. It starts with `xoxb-`.                                                                          |
-| `SLACK_APP_TOKEN`                     | `slack`                     | no               | A Slack app-level token for Socket Mode. It starts with `xapp-`. Without it, EDGAR posts but does not hear answers. |
-| `SENDGRID_API_KEY`                    | `email`                     | yes              | A SendGrid API key with the Mail Send permission. It starts with `SG.`.                                             |
-| `EDGAR_EMAIL_FROM`                    | `email`                     | yes              | The verified sender address of every mail.                                                                          |
-| `CLAUDE_CODE_OAUTH_TOKEN`             | `claude-code`, `claude-sdk` | one of the three | A Claude subscription token.                                                                                        |
-| `CLAUDE_CODE_OAUTH_TOKENS`            | `claude-code`, `claude-sdk` | one of the three | Several Claude subscription tokens, separated by commas or newlines.                                                |
-| `ANTHROPIC_API_KEY`                   | `claude-code`, `claude-sdk` | one of the three | An Anthropic API key.                                                                                               |
-| `OPENAI_API_KEY`                      | `codex`                     | yes              | An OpenAI API key.                                                                                                  |
-| `GOOGLE_IAP_AUDIENCE`                 | `google-iap`                | yes              | `/projects/<project number>/global/backendServices/<backend service id>`.                                           |
-| `GOOGLE_APPLICATION_CREDENTIALS_JSON` | `google-cloud-logging`      | yes              | A service account key, as JSON text.                                                                                |
-| `AIKIDO_CLIENT_ID`                    | `aikido`                    | yes              | The id of an Aikido REST API client with the `issues:read` right.                                                   |
-| `AIKIDO_CLIENT_SECRET`                | `aikido`                    | yes              | The secret of that client.                                                                                          |
-| `VANTA_CLIENT_ID`                     | `vanta`                     | yes              | The client id of a Manage Vanta API application.                                                                    |
-| `VANTA_CLIENT_SECRET`                 | `vanta`                     | yes              | The secret of that application.                                                                                     |
-| `UPTIMEROBOT_API_KEY`                 | `uptimerobot`               | yes              | The account's read-only UptimeRobot API key.                                                                        |
+| Variable                              | Extension                                             | Required         | Meaning                                                                                                             |
+| ------------------------------------- | ----------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `GITHUB_TOKEN`                        | `github`                                              | one of the two   | A GitHub token, at most 500 characters.                                                                             |
+| `GITHUB_APP_ID`                       | `github`                                              | one of the two   | A GitHub App's id. Set with `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_PRIVATE_KEY`, never with `GITHUB_TOKEN`.   |
+| `GITHUB_APP_INSTALLATION_ID`          | `github`                                              | one of the two   | The id of the App's installation on the account that owns the repositories.                                         |
+| `GITHUB_APP_PRIVATE_KEY`              | `github`                                              | one of the two   | A private key of the App, as PEM text; a literal `\n` counts as a line break.                                       |
+| `LINEAR_API_KEY`                      | `linear`                                              | yes              | A Linear API key, at most 200 characters.                                                                           |
+| `SLACK_BOT_TOKEN`                     | `slack`                                               | yes              | A Slack bot token. It starts with `xoxb-`.                                                                          |
+| `SLACK_APP_TOKEN`                     | `slack`                                               | no               | A Slack app-level token for Socket Mode. It starts with `xapp-`. Without it, EDGAR posts but does not hear answers. |
+| `SENDGRID_API_KEY`                    | `email`                                               | yes              | A SendGrid API key with the Mail Send permission. It starts with `SG.`.                                             |
+| `EDGAR_EMAIL_FROM`                    | `email`                                               | yes              | The verified sender address of every mail.                                                                          |
+| `CLAUDE_CODE_OAUTH_TOKEN`             | `claude-code`, `claude-sdk`                           | one of the three | A Claude subscription token.                                                                                        |
+| `CLAUDE_CODE_OAUTH_TOKENS`            | `claude-code`, `claude-sdk`                           | one of the three | Several Claude subscription tokens, separated by commas or newlines.                                                |
+| `ANTHROPIC_API_KEY`                   | `claude-code`, `claude-sdk`                           | one of the three | An Anthropic API key.                                                                                               |
+| `OPENAI_API_KEY`                      | `codex`                                               | yes              | An OpenAI API key.                                                                                                  |
+| `GOOGLE_IAP_AUDIENCE`                 | `google-iap`                                          | yes              | `/projects/<project number>/global/backendServices/<backend service id>`.                                           |
+| `GOOGLE_APPLICATION_CREDENTIALS_JSON` | `google-cloud-logging`, `google-cloud-secret-manager` | yes              | A service account key, as JSON text.                                                                                |
+| `AIKIDO_CLIENT_ID`                    | `aikido`                                              | yes              | The id of an Aikido REST API client with the `issues:read` right.                                                   |
+| `AIKIDO_CLIENT_SECRET`                | `aikido`                                              | yes              | The secret of that client.                                                                                          |
+| `VANTA_CLIENT_ID`                     | `vanta`                                               | yes              | The client id of a Manage Vanta API application.                                                                    |
+| `VANTA_CLIENT_SECRET`                 | `vanta`                                               | yes              | The secret of that application.                                                                                     |
+| `UPTIMEROBOT_API_KEY`                 | `uptimerobot`                                         | yes              | The account's read-only UptimeRobot API key.                                                                        |
 
 The `docker` extension reads no variables.
 

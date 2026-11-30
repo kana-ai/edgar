@@ -1,0 +1,29 @@
+{
+  "name": "@edgar/extension-google-cloud-secret-manager",
+  "private": true,
+  "homepage": "https://github.com/kana-ai/edgar/tree/main/extensions/google-cloud-secret-manager#readme",
+  "bugs": "https://github.com/kana-ai/edgar/issues",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kana-ai/edgar.git",
+    "directory": "extensions/google-cloud-secret-manager"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check": "tsrs --noEmit -p tsconfig.json",
+    "test": "bun test --randomize"
+  },
+  "dependencies": {
+    "@edgar/core": "workspace:*",
+    "@edgar/extension-google-cloud-logging": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@edgar/typescript-config": "workspace:*",
+    "@types/bun": "catalog:"
+  }
+}

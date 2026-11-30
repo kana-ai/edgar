@@ -185,6 +185,18 @@
         "@types/bun": "catalog:",
       },
     },
+    "extensions/google-cloud-secret-manager": {
+      "name": "@edgar/extension-google-cloud-secret-manager",
+      "dependencies": {
+        "@edgar/core": "workspace:*",
+        "@edgar/extension-google-cloud-logging": "workspace:*",
+        "zod": "catalog:",
+      },
+      "devDependencies": {
+        "@edgar/typescript-config": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
     "extensions/google-iap": {
       "name": "@edgar/extension-google-iap",
       "dependencies": {
@@ -376,6 +388,7 @@
         "@edgar/extension-email": "workspace:*",
         "@edgar/extension-github": "workspace:*",
         "@edgar/extension-google-cloud-logging": "workspace:*",
+        "@edgar/extension-google-cloud-secret-manager": "workspace:*",
         "@edgar/extension-google-iap": "workspace:*",
         "@edgar/extension-linear": "workspace:*",
         "@edgar/extension-slack": "workspace:*",
@@ -627,6 +640,8 @@
     "@edgar/extension-github": ["@edgar/extension-github@workspace:extensions/github"],
 
     "@edgar/extension-google-cloud-logging": ["@edgar/extension-google-cloud-logging@workspace:extensions/google-cloud-logging"],
+
+    "@edgar/extension-google-cloud-secret-manager": ["@edgar/extension-google-cloud-secret-manager@workspace:extensions/google-cloud-secret-manager"],
 
     "@edgar/extension-google-iap": ["@edgar/extension-google-iap@workspace:extensions/google-iap"],
 
