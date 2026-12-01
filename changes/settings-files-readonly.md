@@ -1,0 +1,3 @@
+### Changed
+
+- Settings › Files now only shows the files this deployment reads at start, and no longer edits them. `edgar.config.ts` and `edgar.toml` open read-only under their row with View, and `.env` lists, with View names, the variables the configuration declares and whether each is set, never a value. A file the deployment does not hold says "Not in this deployment". Change the files where EDGAR is deployed; `edgar config preview` and `edgar config apply` still work, and the settings rows still write `edgar.toml`. `edgar config show` now also returns `variables`, each with its name and whether it is set.

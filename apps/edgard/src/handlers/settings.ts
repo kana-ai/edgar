@@ -7,6 +7,7 @@ import {
   fromPromise,
   ok,
   problem,
+  type Environment,
   type Problem,
   type Result,
 } from '@edgar/core';
@@ -19,9 +20,11 @@ import { reportOf, type DoctorRun } from './doctor';
 import { changedLeaves } from './leaves';
 import { memberOf } from './pause';
 
-/** What the settings handlers need: the workspace root edgar.toml lives in, and the doctor. */
+/** What the settings handlers need: the workspace root edgar.toml lives in, the doctor, the variables the configuration declares by name, and the variables edgard started with. */
 export interface SettingsDependencies extends DoctorRun {
   readonly root: string;
+  readonly variables: readonly string[];
+  readonly environment: Environment;
 }
 
 /** This deployment as Settings shows it: the release it runs and the public address its links start with, when it has one. */
@@ -42,6 +45,7 @@ const context = 3;
 const largestTable = 1_000_000;
 const lockName = `${fileName}.lock`;
 const staleLock = 30_000;
+const mostVariables = 500;
 
 const restart = {
   name: 'restart',
@@ -350,7 +354,23 @@ export function diffText(before: string, after: string): string {
 }
 
 /**
- * Builds the handler that answers edgar.toml and, when the root holds one, edgar.config.ts, each with its hash, and the doctor's report run anew. The route is for admins; edgar.config.ts is answered to read, since a change to it is refused as code. No other file is read: variables live in the environment and the doctor names them, set or not, never their values.
+ * Lists declared variables by name, sorted and each once, with whether edgard started with a non-empty value; the value itself never leaves this test.
+ * @param names The declared names.
+ * @param environment The variables edgard started with.
+ * @returns The variables, at most 500.
+ */
+function variablesOf(
+  names: readonly string[],
+  environment: Environment,
+): OutputOf<'settings'>['variables'] {
+  return [...new Set(names)]
+    .toSorted((left, right) => (left < right ? -1 : 1))
+    .slice(0, mostVariables)
+    .map((name) => ({ name, set: (environment[name] ?? '') !== '' }));
+}
+
+/**
+ * Builds the handler that answers edgar.toml and, when the root holds one, edgar.config.ts, each with its hash, the declared variables by name and whether each is set, and the doctor's report run anew. The route is for admins; edgar.config.ts is answered to read, since a change to it is refused as code. No other file is read: .env is never opened here, and no variable's value is answered.
  * shortcut: a literal written in edgar.config.ts reaches an admin's browser; keep secrets in the environment, and redact literals here if workspaces start writing them in code.
  * @param dependencies The workspace root, the doctor, the release and the public address.
  * @returns The handler.
@@ -370,7 +390,8 @@ export function createSettings(
     if (code.value !== undefined) files.push({ file: codeName, ...code.value });
     const { release, publicAddress } = dependencies;
     const deployment = publicAddress === undefined ? { release } : { release, publicAddress };
-    return ok({ deployment, files, report });
+    const variables = variablesOf(dependencies.variables, dependencies.environment);
+    return ok({ deployment, files, variables, report });
   };
 }
 
@@ -432,7 +453,7 @@ async function keepChanges(
  * @returns The handler.
  */
 export function createSettingsChange(
-  dependencies: SettingsDependencies & AuditKeeping,
+  dependencies: Pick<SettingsDependencies, 'root' | 'runDoctor'> & AuditKeeping,
 ): Handler<'settingsChange'> {
   return async (input, context) => {
     const written = await editSettings(dependencies.root, async (saved) => {
