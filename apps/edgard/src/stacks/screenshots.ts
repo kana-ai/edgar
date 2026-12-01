@@ -16,6 +16,7 @@ import type { DatabaseFailure } from '@edgar/database';
 import { join } from 'node:path';
 import type { RunVariables } from '../cards/environments';
 import { errors } from '../error';
+import type { Logger } from '../process/logger';
 import {
   callHelper,
   captureRoot,
@@ -30,10 +31,11 @@ import { stackVariables, type StackSection } from './template';
 /** The mount id the screenshots of the stacks give their evidence under. */
 export const screenshotMount = 'stack-screenshots';
 
-/** What the screenshots of a worker's stacks need: the host's capture, the lease a run holds, and a reader of the files the helper wrote. */
+/** What the screenshots of a worker's stacks need: the host's capture, the lease a run holds, a reader of the files the helper wrote, and the logger that keeps why a screenshot failed. */
 export interface ScreenshotContext extends HelperContext {
   readonly held: (run: RunId) => Promise<Result<StackLease | undefined, DatabaseFailure>>;
   readonly read: (path: string) => Promise<Result<Uint8Array, string>>;
+  readonly logger: Logger;
 }
 
 /** One `[[stack.screenshots]]` entry. */
@@ -93,7 +95,27 @@ function touchedShots(shots: readonly Screenshot[], request: EvidenceRequest): S
 }
 
 /**
- * Takes the screenshots of a run's stack once it is healthy, and shows them as a section that refers to each image as `evidence:<name>.png` and names each one it could not take with its code. A screenshot with `paths` is taken only when the change touched one of them. A run that holds no lease, such as one an outside author started, or whose change touched no screenshot's paths, shows nothing and runs nothing. Every helper call stops with the step that asked.
+ * Logs why a run's screenshot, or all of them, could not be taken, since the pull request shows only the code.
+ * @param context The screenshots' context.
+ * @param run The run.
+ * @param failure The failure.
+ * @param shot The screenshot that failed, or none when the whole set did.
+ * @returns The failure.
+ */
+function warned(
+  context: ScreenshotContext,
+  run: RunId,
+  failure: ProviderError,
+  shot?: string,
+): ProviderError {
+  const named = shot === undefined ? {} : { shot };
+  const fields = { run, ...named, code: failure.code, reason: failure.message };
+  context.logger.log('warn', 'stack screenshot failed', fields);
+  return failure;
+}
+
+/**
+ * Takes the screenshots of a run's stack once it is healthy, and shows them as a section that refers to each image as `evidence:<name>.png` and names each one it could not take with its code. A screenshot with `paths` is taken only when the change touched one of them. A run that holds no lease, such as one an outside author started, or whose change touched no screenshot's paths, shows nothing and runs nothing. Every helper call stops with the step that asked, and each failure is logged with its full text.
  * @param stacks The `[stack]` of each project, by name.
  * @param context The screenshots' context.
  * @param request The run asking.
@@ -104,19 +126,23 @@ async function screenshotsOf(
   context: ScreenshotContext,
   request: EvidenceRequest,
 ): Promise<Result<RunEvidence, ProviderError>> {
-  const held = await context.held(request.runId);
-  if (!held.ok)
-    return err(stackFailure(held.error, 'capture', held.error.retry, held.error.progress));
+  const run = request.runId;
+  const held = await context.held(run);
+  if (!held.ok) {
+    const { retry, progress } = held.error;
+    return err(warned(context, run, stackFailure(held.error, 'capture', retry, progress)));
+  }
   const stack = held.value === undefined ? undefined : stacks.get(held.value.project);
   const shots = touchedShots(stack?.screenshots ?? [], request);
   if (held.value === undefined || stack === undefined || shots.length === 0)
     return ok({ section: '', files: [] });
-  const target = { project: held.value.project, slot: held.value.slot, run: request.runId };
+  const target = { project: held.value.project, slot: held.value.slot, run };
   const variables = stackVariables(stack, target.slot);
   const stopping = { ...context, stop: request.signal };
   const health = await callHelper(stopping, 'health', target, variables);
-  if (!health.ok) return health;
-  if (health.value.code !== 0) return err(helperFailed('health', target, health.value));
+  if (!health.ok) return err(warned(context, run, health.error));
+  if (health.value.code !== 0)
+    return err(warned(context, run, helperFailed('health', target, health.value)));
   const files: RunEvidence['files'] = [];
   const images: string[] = [];
   const missed: string[] = [];
@@ -128,7 +154,8 @@ async function screenshotsOf(
       images.push(`![${shot.name}](evidence:${taken.value.name})`);
       continue;
     }
-    first ??= taken.error;
+    const failure = warned(context, run, taken.error, shot.name);
+    first ??= failure;
     missed.push(`- ${shot.name} was not taken (\`${taken.error.code}\`).`);
   }
   if (first !== undefined && files.length === 0) return err(first);
