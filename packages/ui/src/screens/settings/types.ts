@@ -52,13 +52,17 @@ export type BudgetsData = {
   readonly spentCents?: number | undefined;
 };
 
+/** The workspace's reminders for runs that wait on a person, as edgar.toml writes them. */
 export type RemindersData = {
-  readonly slackChannel: string;
-  readonly email: boolean;
-  readonly after: string;
-  readonly afterOptions: readonly SelectOption[];
-  readonly outsideHours: string;
-  readonly example: string;
+  readonly enabled: boolean;
+  /** How long a run waits before its first reminder: "1h". */
+  readonly firstAfter: string;
+  /** How long between the reminders after it: "4h". */
+  readonly every: string;
+  /** The hours with no reminders, "20:00-08:00", or "off". */
+  readonly quiet: string;
+  /** The zone quiet hours follow, with its offset: "Europe/Berlin · UTC+1". */
+  readonly zone: string;
 };
 
 export type Role = 'admin' | 'operator' | 'viewer';

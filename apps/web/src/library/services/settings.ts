@@ -10,6 +10,7 @@ import type {
   ModelKey,
   PauseData,
   ProfileData,
+  RemindersData,
   Remote,
   Role,
   SaveMark,
@@ -18,7 +19,7 @@ import type {
   SettingsFile,
   WorkspaceKey,
 } from '@edgar/ui/screens';
-import { BUDGET_KEYS, budgetProblemOf, diffLines } from '@edgar/ui/screens';
+import { BUDGET_KEYS, budgetProblemOf, diffLines, REMINDER_KEYS } from '@edgar/ui/screens';
 import { clockOf, dayOf, startedOf, zoneLabelOf } from '#web/library/rules/format';
 import { everyPage } from '#web/library/api/pages';
 import { refusalStateOf, remoteOf, sentenceOf, valueOf } from '#web/library/rules/outcome';
@@ -37,6 +38,7 @@ export type ShownPage =
   | 'members'
   | 'models'
   | 'budgets'
+  | 'reminders'
   | 'keys'
   | 'pause'
   | 'files';
@@ -53,6 +55,7 @@ export const adminPages = [
   'members',
   'models',
   'budgets',
+  'reminders',
   'pause',
   'files',
 ] as const satisfies ShownPages;
@@ -263,6 +266,33 @@ export function budgetsOf(content: string, usage: OutputOf<'usage'> | undefined)
   };
 }
 
+/**
+ * Reads one setting of `[reminders]` in edgar.toml from its Settings key.
+ * @param text The TOML text.
+ * @param key The key, such as reminders.every.
+ * @param shape The value's pattern, with the part to read captured.
+ * @returns The value as written, or undefined when it is not set.
+ */
+function reminderIn(text: string, key: string, shape: string): string | undefined {
+  return tomlValue(text, 'reminders', key.slice('reminders.'.length), shape);
+}
+
+/**
+ * Maps `[reminders]` of edgar.toml onto the Reminders page, with the defaults edgard applies to a key that is not set: off, a first reminder after 1h, then every 4h, and no quiet hours.
+ * @param content edgar.toml as saved.
+ * @param zone The workspace's zone with its offset, which quiet hours follow.
+ * @returns What the Reminders page shows.
+ */
+export function remindersOf(content: string, zone: string): RemindersData {
+  return {
+    enabled: reminderIn(content, REMINDER_KEYS.enabled, '(true|false)\\s*(?:#.*)?$') === 'true',
+    firstAfter: reminderIn(content, REMINDER_KEYS.firstAfter, quoted) ?? '1h',
+    every: reminderIn(content, REMINDER_KEYS.every, quoted) ?? '4h',
+    quiet: reminderIn(content, REMINDER_KEYS.quiet, quoted) ?? 'off',
+    zone,
+  };
+}
+
 const checkStates = {
   pass: 'ok',
   skip: 'skip',
@@ -407,7 +437,7 @@ function filesOf(settings: OutputOf<'settings'>): readonly SettingsFile[] {
 
 /**
  * Maps the settings route, the members and today's spend onto the Settings screen; model keys are added apart, by keysOf.
- * shortcut: reminders have no route, so their data is empty and the kit does not list that page; working hours and sign-in are in no route, so General hides them.
+ * shortcut: working hours and sign-in are in no route, so General hides them.
  * @param settings The settings route's answer.
  * @param members Every member, when they loaded.
  * @param profile The signed-in person.
@@ -445,14 +475,7 @@ export function settingsOf(
       ...(doctor === undefined ? {} : { checks: checkRowsOf(doctor.checks) }),
     },
     budgets: budgetsOf(content, usage),
-    reminders: {
-      slackChannel: '',
-      email: false,
-      after: '',
-      afterOptions: [],
-      outsideHours: '',
-      example: '',
-    },
+    reminders: remindersOf(content, workspaceZone),
     members: membersOf(members?.members ?? [], profile.email, grants),
     invites: invitesOf(members, grants),
     pause: {},

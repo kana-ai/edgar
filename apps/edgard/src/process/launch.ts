@@ -23,11 +23,13 @@ import { unservedFeeders, unservedWindows } from './feeds';
 import { workerFloor } from './disk';
 import { warningsOf, type Logger } from './logger';
 import { gitOptions, startSessions, type RunningSessions } from './sessions';
+import { reminderPlanOf } from './reminders';
 import { reportRestart } from './watchdog';
 import { filingTrackers, unfiledWindows, windowPorts } from './windows';
 import type { DaemonEngine, EngineContext } from './context';
 import { silencingOf } from './delivery';
 import { run } from './loops';
+import type { RunOptions } from './options';
 import { loadMounts, prepare, type Prepared } from './mounts';
 
 /** What a worker's engine starts from once its database is migrated. */
@@ -190,6 +192,23 @@ function stoppingBoth(
 }
 
 /**
+ * Reads what the worker's watches take from edgar.toml: the workspace's money caps, each new run's money cap and the reminder plan.
+ * @param file The parsed edgar.toml.
+ * @param zone The workspace's time zone, which quiet hours follow.
+ * @returns Those settings.
+ */
+function watchedOf(
+  file: Workspace['file'],
+  zone: string,
+): Pick<RunOptions, 'spend' | 'runBudget' | 'reminders'> {
+  return {
+    spend: spendCapsOf(file.limits),
+    runBudget: runBudgetOf(file.limits),
+    reminders: reminderPlanOf(file.reminders, zone),
+  };
+}
+
+/**
  * Prepares the feeds and agents, starts the sessions and runs the engine; a failure stops what already started.
  * @param input The workspace, its variables, the database, its URL and the release.
  * @param context Where the engine logs, where a bug goes, the mount loader and the session settings.
@@ -233,8 +252,7 @@ export async function launch(
       stacks: prepared.value.stacks,
       projects: workspace.projects,
       disk: workerFloor(input, context),
-      spend: spendCapsOf(workspace.file.limits),
-      runBudget: runBudgetOf(workspace.file.limits),
+      ...watchedOf(workspace.file, context.timeZone ?? 'UTC'),
       secrets: secretsOf(environment),
     },
     context,

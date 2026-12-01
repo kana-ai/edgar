@@ -34,6 +34,18 @@ describe('parseConfiguration', () => {
     });
   });
 
+  test('takes the workspace time zone, UTC when unset, and refuses one that is not an IANA zone', () => {
+    expect(parseConfiguration({ EDGAR_TIME_ZONE: 'Europe/Berlin' })).toMatchObject({
+      ok: true,
+      value: { timeZone: 'Europe/Berlin' },
+    });
+    expect(parseConfiguration({})).toMatchObject({ ok: true, value: { timeZone: 'UTC' } });
+    expect(parseConfiguration({ EDGAR_TIME_ZONE: 'Mars/Olympus' })).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_configuration_invalid' }],
+    });
+  });
+
   test('refuses a port that is not a port and a host that is not an address', () => {
     expect(parseConfiguration({ EDGAR_PORT: '99999', EDGAR_HOST: 'not a host' })).toMatchObject({
       ok: false,

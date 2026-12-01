@@ -23,6 +23,7 @@ import type { Sources } from './feeds';
 import type { DiskFloor } from './disk';
 import type { EngineContext } from './context';
 import { deliveryOf, silencingOf } from './delivery';
+import type { ReminderPlan } from './reminders';
 
 /**
  * Builds the pull watch's options: the forges, the release, the stop signal, the pass size, and the comment intake that reads the comments on the pull requests it watches as the feeds' poll reads them.
@@ -62,7 +63,7 @@ export async function slotDaysOf(root: string): Promise<Result<number, Problems>
   return loaded.ok ? ok(loaded.value.file.retention.slot_days) : loaded;
 }
 
-/** What the engine of a worker runs on: its database, URL, release, slots, sources, `[access]`, agent port, workflows, triage cap, money caps, each new run's money cap, the routing of each shared feeder mount and the projects whose windows it starts. */
+/** What the engine of a worker runs on: its database, URL, release, slots, sources, `[access]`, agent port, workflows, triage cap, money caps, each new run's money cap, the reminder plan, the routing of each shared feeder mount and the projects whose windows it starts. */
 export interface RunOptions {
   readonly database: Database;
   readonly projects: Workspace['projects'];
@@ -81,6 +82,7 @@ export interface RunOptions {
   readonly disk: DiskFloor;
   readonly spend: SpendCaps;
   readonly runBudget: MicroUsd;
+  readonly reminders: ReminderPlan | undefined;
   readonly stacks: Stacks;
   readonly secrets: readonly string[];
 }
