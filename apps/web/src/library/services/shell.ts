@@ -66,30 +66,43 @@ export async function shellOf(client: Client): Promise<Outcome<Shell>> {
 }
 
 /**
+ * Reads the email IAP vouched for on this request.
+ * @param incoming The page request's headers.
+ * @returns The email, or undefined when IAP signed nobody in.
+ */
+function vouchedOf(incoming: Pick<Headers, 'get'>): string | undefined {
+  const vouched = incoming.get(emailHeader);
+  return vouched === null || vouched === '' ? undefined : vouched.slice(vouched.indexOf(':') + 1);
+}
+
+/**
  * Names the person IAP signed in for this request, for a frame whose account edgard refused.
  * @param incoming The page request's headers.
  * @returns Their email, or "Not signed in" when IAP named nobody.
  */
 export function signedInOf(incoming: Pick<Headers, 'get'>): string {
-  const vouched = incoming.get(emailHeader);
-  if (vouched === null || vouched === '') return 'Not signed in';
-  return vouched.slice(vouched.indexOf(':') + 1);
+  return vouchedOf(incoming) ?? 'Not signed in';
 }
 
 /**
  * Builds the Profile page from the account and how the request was signed in.
  * @param shell The signed-in email and role.
  * @param incoming The page request's headers.
- * @returns The email and role, with Google and the email's domain when IAP signed the person in.
+ * shortcut: the domains IAP admits are in edgar.config.ts, which no route serves, so the domain is the one IAP vouched for this person; read the workspace's list when a sign-in route serves it.
+ * @returns The email and role, with Google and the domain IAP signed the person in from.
  */
 export function profileOf(
   shell: Pick<Shell, 'email' | 'role'>,
   incoming: Pick<Headers, 'get'>,
 ): ProfileData {
   const { email, role } = shell;
-  const vouched = incoming.get(emailHeader);
-  if (vouched === null || vouched === '') return { email, role };
-  return { email, role, signIn: { method: 'Google', domain: email.slice(email.indexOf('@') + 1) } };
+  const vouched = vouchedOf(incoming);
+  if (vouched === undefined) return { email, role };
+  return {
+    email,
+    role,
+    signIn: { method: 'Google', domain: vouched.slice(vouched.indexOf('@') + 1) },
+  };
 }
 
 /**
@@ -100,8 +113,7 @@ export function profileOf(
  */
 export async function accountOf(client: Client, incoming: Pick<Headers, 'get'>): Promise<Account> {
   const account = await client.call('account', {});
-  const vouched = incoming.get(emailHeader);
-  const signOut = vouched === null || vouched === '' ? {} : { signOut: iapSignOut };
+  const signOut = vouchedOf(incoming) === undefined ? {} : { signOut: iapSignOut };
   if (!account.ok) return { name: signedInOf(incoming), costs: false, ...signOut };
   return {
     name: account.value.email,

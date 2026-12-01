@@ -30,7 +30,7 @@ export const ProfileSection = ({
 }) => (
   <>
     <PageTitle title="Profile" editing={{ ...editing, readOnly: false }}>
-      How teammates see you on runs and answers.
+      How teammates see you on runs, answers and in the audit log.
     </PageTitle>
     <Section title="You">
       <Row

@@ -1,11 +1,19 @@
 import type { SelectOption } from '@edgar/ui/field';
-import { isZone } from '#web/library/api/configuration';
 
 /** The cookie that keeps the zone this browser shows times in. */
 export const zoneCookie = 'edgar-time-zone';
 
 /** The cookie that keeps the page EDGAR opens on in this browser. */
 export const startCookie = 'edgar-start-page';
+
+/**
+ * Tells whether times can be shown in a zone.
+ * @param zone The IANA zone name.
+ * @returns True for UTC and every zone the runtime knows.
+ */
+export function isZone(zone: string): boolean {
+  return zone === 'UTC' || Intl.supportedValuesOf('timeZone').includes(zone);
+}
 
 /** The time zone choice that follows the workspace's zone. */
 const workspaceChoice = 'workspace';
@@ -81,11 +89,11 @@ export function preferenceCookieOf(name: string, value: string): string {
   return `${name}=${value}; Path=/; Max-Age=31536000; SameSite=Lax`;
 }
 
-/** The fetch sites of a request that comes from outside the app: a typed address, a bookmark, or a sign-in page. */
-const outside = new Set(['none', 'cross-site', 'same-site']);
+/** The fetch sites of a request a sign-in page sends back to EDGAR; a typed address, a bookmark and a reload send `none` and stay where they are. */
+const fromSignIn = new Set(['cross-site', 'same-site']);
 
 /**
- * Finds where Home sends a browser that chose another start page: only when EDGAR is opened from outside at its bare address, so Home inside the app stays Home.
+ * Finds where Home sends a browser that chose another start page: only when a sign-in page sends it back to EDGAR's bare address, so Home stays Home inside the app, on reload and from a bookmark.
  * shortcut: a browser that sends no `Sec-Fetch-Site` always gets Home; read a first-visit cookie when such browsers matter.
  * @param start The chosen start page.
  * @param fetchSite The request's `Sec-Fetch-Site` header.
@@ -97,6 +105,6 @@ export function startRedirectOf(
   fetchSite: string | null,
   query: Readonly<Record<string, unknown>>,
 ): string | undefined {
-  if (start === 'home' || fetchSite === null || !outside.has(fetchSite)) return undefined;
+  if (start === 'home' || fetchSite === null || !fromSignIn.has(fetchSite)) return undefined;
   return Object.keys(query).length === 0 ? starts[start].path : undefined;
 }

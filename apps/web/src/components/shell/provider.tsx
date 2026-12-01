@@ -15,7 +15,8 @@ import {
 import type { RunHit } from '#web/library/services/shell';
 import { commandGroupsOf } from './commands';
 import { sidebarCookieOf } from './fold';
-import { followTheme, themeCookieOf } from './theme';
+import { preferenceCookieOf } from '#web/library/rules/preferences';
+import { followTheme, themeCookie } from './theme';
 
 /** What every page's frame shares: the signed-in person, the sidebar's fold, the appearance and the command menu. */
 type Shell = {
@@ -103,7 +104,7 @@ function useTheme(initial: Theme): readonly [Theme, (theme: Theme) => void] {
     [theme],
   );
   const choose = useCallback((next: Theme) => {
-    document.cookie = themeCookieOf(next);
+    document.cookie = preferenceCookieOf(themeCookie, next);
     setTheme(next);
   }, []);
   return [theme, choose];
