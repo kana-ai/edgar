@@ -40,11 +40,11 @@ const Settings = z.object({ mount: z.string() });
 /** What the written step stores: the document. */
 const Written = z.object({ text: z.string() });
 
-/** What the writing ports need: the database, the release a run names, and the cap of one Chat answer, which a writing run shares. */
+/** What the writing ports need: the database, the release a run names, and the cap of one writing run in dollars, absent for none. */
 export interface WritingDependencies {
   readonly database: Database;
   readonly release: string;
-  readonly chatAnswerUsd?: number | undefined;
+  readonly writeUsd?: number | undefined;
 }
 
 /**
@@ -81,7 +81,7 @@ export type Write = (
 const writerName = /^writer(-[a-z0-9]+)*$/;
 
 /**
- * Builds the start of a writing run: one document.write run per mount and key in the project the order names, requested by the caller and capped like a Chat answer.
+ * Builds the start of a writing run: one document.write run per mount and key in the project the order names, requested by the caller and capped at the writing cap.
  * The order's agent must be `writer` or a variant such as `writer-opus`, so an extension can only pick among the workspace's writers, each with its own model.
  * A prompt over `writePromptLimit` is refused here, since document.write's first step would refuse it and fail the run.
  * @param dependencies The database, the release and the cap.
@@ -89,7 +89,7 @@ const writerName = /^writer(-[a-z0-9]+)*$/;
  */
 export function createWrite(dependencies: WritingDependencies): Write {
   const { database, release } = dependencies;
-  const budget = answerBudget(dependencies.chatAnswerUsd);
+  const budget = answerBudget(dependencies.writeUsd);
   return async (mountId, scope, order) => {
     if (order.agent !== undefined && !writerName.test(order.agent))
       return err(problem(errors, 'error_write_agent_invalid', { agent: order.agent.slice(0, 40) }));

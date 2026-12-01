@@ -290,11 +290,11 @@ function servingOf(
   const host = { ...mountHost(environment, database, mounts, logger), ...api.context };
   const declared = workspaceDependencies(workspace, environment, mounts).variables;
   const secrets = shareSecrets(environment, declared);
-  const chatAnswerUsd = workspace.file.limits.chat_answer_usd;
+  const { limits } = workspace.file;
   const serving = {
     entries: extensionEntries(mounts, host, logger),
     name: createFindName(database),
-    write: createWrite({ database, release, chatAnswerUsd }),
+    write: createWrite({ database, release, writeUsd: limits.write_usd ?? limits.chat_answer_usd }),
     writing: createWriting({ database }),
     share: createShare({ database, publicAddress, secrets }),
     unshare: createUnshare({ database }),
