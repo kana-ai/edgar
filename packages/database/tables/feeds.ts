@@ -37,7 +37,7 @@ export interface CursorsTable {
   readonly last_failure: Json | null;
 }
 
-/** The `feed_items` table: each version of an upstream item stored once, with its untrusted text, its state and whether it was assigned to Edgar; versions stored before migration 0031 keep no state or assignment, and a sighting of a problem, such as a log incident, keeps its fingerprint, how many times it was seen and when first and last, from migration 0053. */
+/** The `feed_items` table: each version of an upstream item stored once, with its untrusted text, its state and whether it was assigned to Edgar; versions stored before migration 0031 keep no state or assignment, and a sighting of a problem, such as a log incident, keeps its fingerprint, how many times it was seen and when first and last, from migration 0054. */
 export interface FeedItemsTable {
   readonly id: Generated<string>;
   readonly feed_id: string;
