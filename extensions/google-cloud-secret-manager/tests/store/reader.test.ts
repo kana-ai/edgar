@@ -112,8 +112,21 @@ describe('secretManager', () => {
   });
 
   test.each([
-    ['an empty value', ''],
-    ['only a line ending', '\n'],
+    ['an empty value', accessed('')],
+    ['only a line ending', accessed('\n')],
+    [
+      'an empty payload, whose data Google leaves out',
+      Response.json({ name: 'projects/123456789012/secrets/edgar-probe/versions/3', payload: {} }),
+    ],
+  ])('answers %s as not found, as every secret store does', async (_case, answer) => {
+    const { store } = await storeOf([answer]);
+    expect(await store.read(name, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_google_secret_not_found', kind: 'not_found', retry: 'permanent' },
+    });
+  });
+
+  test.each([
     ['a value over 64 KiB', 'a'.repeat(65_537)],
     ['a value that is not UTF-8', new Uint8Array([0xff, 0xfe, 0x41])],
   ])('refuses %s as invalid', async (_case, payload) => {
@@ -138,8 +151,11 @@ describe('secretManager', () => {
     });
   });
 
-  test('maps a body without payload.data to a bad answer', async () => {
-    const { store } = await storeOf([Response.json({ name, payload: {} })]);
+  test.each([
+    ['without a payload', { name }],
+    ['with data that is not base64', { name, payload: { data: 'not base64!' } }],
+  ])('maps a body %s to a bad answer', async (_case, body) => {
+    const { store } = await storeOf([Response.json(body)]);
     expect(await store.read(name, signal)).toMatchObject({
       ok: false,
       error: { code: 'error_google_secret_bad_answer', retry: 'permanent' },
