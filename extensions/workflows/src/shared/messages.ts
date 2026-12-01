@@ -40,10 +40,8 @@ const longestBrief = 240;
 export function briefOf(choice: string, ...happened: readonly string[]): string {
   const ask = `${choice.charAt(0).toLowerCase()}${choice.slice(1)}`;
   for (const said of happened) {
-    const head = said
-      .replace(/\s+/g, ' ')
-      .trim()
-      .replace(/[\s.]+$/, '');
+    let head = said.replace(/\s+/g, ' ').trim();
+    while (head.endsWith('.') || head.endsWith(' ')) head = head.slice(0, -1);
     const joined = `${head}; ${ask}`;
     if (head !== '' && joined.length <= longestBrief) return joined;
   }
