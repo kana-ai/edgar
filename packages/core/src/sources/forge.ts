@@ -1,4 +1,5 @@
 import type { ProviderError } from '../errors/provider';
+import type { Secret } from '../extension/secret';
 import type { Result } from '../result/value';
 import type { FeedComment } from './feeder';
 
@@ -150,10 +151,19 @@ export interface CheckRun {
   readonly verdict: CheckVerdict;
 }
 
+/** How git signs in to a forge's host to clone or fetch a private repository: the host, the user name, and the token, asked for at each call that reaches the host so a short-lived one is never stale. */
+export interface GitAccess {
+  readonly host: string;
+  readonly username: string;
+  readonly token: () => Promise<Result<Secret, ProviderError>>;
+}
+
 /** Pushes, opens draft pull requests and reads checks; Edgar never merges; a person always does. */
 export interface Forge {
   /** The paths the forge itself reads as its own configuration, such as its workflow and code-owner files, which a review never changes in a person's pull request; optional, since a forge may read none. */
   readonly configuration?: readonly string[];
+  /** How git signs in to the forge's host for private repositories; optional, since a forge may serve only public ones or let git in another way. */
+  readonly git?: GitAccess;
   /** The commit a branch points at, or undefined when there is no such branch; how a lost answer is looked up. */
   readonly head: (
     repository: RepositoryName,
