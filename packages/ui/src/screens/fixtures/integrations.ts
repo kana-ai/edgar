@@ -468,151 +468,100 @@ export const ADD_GITHUB_MOUNTED: AddExtension = {
 /** After Check: GitHub is still not mounted. */
 export const ADD_GITHUB_MISSING: AddExtension = { ...ADD_GITHUB, check: { kind: 'missing' } };
 
-const STARTED = { kind: 'run', label: 'Started a run' } as const;
-const MERGED = { kind: 'merged', label: 'Merged into a ticket' } as const;
+const RUNNING = { kind: 'run', label: 'Running' } as const;
+const DONE = { kind: 'merged', label: 'Done' } as const;
+const NOTHING = { kind: 'ignored', label: 'Nothing to do' } as const;
+const NO_RUN = { kind: 'held', label: 'No run' } as const;
 
 const FEED = [
   {
-    id: 'ACME-API-3F1',
+    id: 'item-api',
     cameIn: '10:21',
-    title: 'TypeError: cannot read “id” of undefined',
-    sub: 'ACME-API-3F1 · 212 events · 38 users',
-    triage: STARTED,
-    result: 'PLAT-421 · R-2492',
+    title: 'api.acme.dev is down',
+    sub: 'acme · incidents',
+    triage: RUNNING,
+    result: 'Run 0193a4f2',
   },
   {
-    id: 'ACME-API-3E7',
+    id: 'item-web',
     cameIn: '10:05',
-    title: 'Timeout calling the billing queue',
-    sub: 'ACME-API-3E7 · 48 events',
-    triage: MERGED,
-    result: 'API-29',
+    title: 'acme.dev answers slowly',
+    sub: 'acme · incidents',
+    triage: { kind: 'asked', label: 'Pull request to review' },
+    result: 'Run 0193a4e7',
   },
   {
-    id: 'ACME-API-3F0',
+    id: 'item-docs',
     cameIn: '09:58',
-    title: 'TypeError: cannot read “id” of undefined',
-    sub: 'ACME-API-3F0 · 9 events',
-    triage: { kind: 'ignored', label: 'Ignored, duplicate' },
-    result: 'Same as ACME-API-3F1',
+    title: 'docs.acme.dev is down',
+    sub: 'acme · incidents',
+    triage: NOTHING,
+    result: 'Run 0193a4d1',
   },
   {
-    id: 'ACME-API-3D2',
+    id: 'item-status',
     cameIn: '09:40',
-    title: 'Rate limit exceeded on /v1/export',
-    sub: 'ACME-API-3D2 · 1,204 events',
-    triage: { kind: 'asked', label: 'Asked a question' },
-    result: 'In #eng-agents, 40m',
+    title: 'status.acme.dev certificate expires in 6 days',
+    sub: 'acme · incidents',
+    triage: DONE,
+    result: 'Run 0193a4c9',
   },
   {
-    id: 'ACME-API-3C8',
-    cameIn: '09:12',
-    title: 'ResizeObserver loop limit exceeded',
-    sub: 'ACME-API-3C8 · 30 events',
-    triage: { kind: 'ignored', label: 'Ignored' },
-    result: 'Browser noise',
-  },
-  {
-    id: 'ACME-API-3C1',
-    cameIn: '08:55',
-    title: 'Null value in the invoice PDF render',
-    sub: 'ACME-API-3C1 · 17 events · 4 users',
-    triage: STARTED,
-    result: 'API-34 · R-2489',
-  },
-  {
-    id: 'ACME-API-3B9',
-    cameIn: '08:31',
-    title: 'Payment webhook signature mismatch',
-    sub: 'ACME-API-3B9 · 6 events',
-    triage: MERGED,
-    result: 'PLAT-405',
+    id: 'item-cdn',
+    cameIn: 'Nov 28',
+    title: 'cdn.acme.dev is down',
+    sub: 'acme · incidents',
+    triage: NO_RUN,
+    result: 'Closed upstream',
   },
 ] as const satisfies FeederData['items'];
 
-const HELD = { kind: 'held', label: 'Held, paused' } as const;
-const WAITS = 'Waits for Resume';
-
-const SENTRY_META = '`@edgar/sentry 0.9.2` · project acme-api · added by Ada Park on 18 Nov';
-const SENTRY_FOOTNOTE =
-  'Triage decides each item, for Sentry. An operator can change any decision from the item.';
-
-export const SENTRY_FEEDER: FeederData = {
-  id: 'sentry',
-  name: 'Sentry',
-  meta: SENTRY_META,
-  title: 'Errors from Sentry',
-  tiles: [
-    { label: 'Came in today', value: '14' },
-    { label: 'Started a run', value: '3' },
-    { label: 'Merged', value: '4' },
-    { label: 'Ignored', value: '6' },
-    { label: 'Asked', value: '1' },
-  ],
-  items: FEED,
-  footnote: SENTRY_FOOTNOTE,
-  details: {
-    'ACME-API-3F1': {
-      sub: 'ACME-API-3F1 · came in 10:21',
-      properties: [
-        { label: 'Events', value: '212 in the last hour' },
-        { label: 'Users', value: '38' },
-        { label: 'First seen', value: 'With release api@4.2.0' },
-        { label: 'Ticket', value: 'PLAT-421, opened by triage' },
-        { label: 'Run', value: 'R-2492 · Plan' },
-      ],
-      why: 'No open ticket matched this error. It started with release 4.2.0 and hits sign-in for 38 users, so triage opened PLAT-421 and started a run.',
-      alsoMatched: [{ text: 'ACME-API-3F0, ignored as a duplicate', time: '09:58' }],
-    },
+const UPTIME_DETAILS: FeederData['details'] = {
+  'item-api': {
+    sub: 'acme · incidents · came in 10:21',
+    properties: [
+      { label: 'Came in', value: '10:21' },
+      { label: 'Upstream', value: 'Open' },
+      { label: 'Run', value: '0193a4f2 · Running' },
+    ],
+    text: 'The api.acme.dev monitor stopped answering at 10:19. It was down 3 times in the last 24 hours.',
+    runId: '0193a4f2-5b7e-7c41-9a6d-2f8e1c3b4a50',
+  },
+  'item-cdn': {
+    sub: 'acme · incidents · came in Nov 28',
+    properties: [
+      { label: 'Came in', value: 'Nov 28, 08:12' },
+      { label: 'Upstream', value: 'Closed' },
+    ],
+    text: 'The cdn.acme.dev monitor stopped answering at 08:10 and was back at 08:14.',
   },
 };
 
-export const SENTRY_FEEDER_PAUSED: FeederData = {
-  ...SENTRY_FEEDER,
+/** The UptimeRobot feeder of project acme, taking new items. */
+export const UPTIME_FEEDER: FeederData = {
+  id: 'uptimerobot',
+  name: 'uptimerobot',
+  meta: 'project `acme` · read 2 minutes ago',
+  title: 'What uptimerobot brought in',
   tiles: [
-    { label: 'Came in today', value: '18' },
-    { label: 'Started a run', value: '3' },
-    { label: 'Merged', value: '4' },
-    { label: 'Ignored', value: '6' },
-    { label: 'Waiting', value: '4' },
+    { label: 'Came in, 7 days', value: '14' },
+    { label: 'Started a run', value: '6' },
+    { label: 'Nothing to do', value: '3' },
+    { label: 'No run yet', value: '2' },
   ],
-  items: [
-    {
-      id: 'ACME-API-3F9',
-      cameIn: '10:44',
-      title: 'Slow query on /v1/reports',
-      sub: 'ACME-API-3F9 · 22 events',
-      triage: HELD,
-      result: WAITS,
-    },
-    {
-      id: 'ACME-API-3F1-more',
-      cameIn: '10:39',
-      title: 'TypeError in sessions/store.ts',
-      sub: 'ACME-API-3F1 · 31 more events',
-      triage: HELD,
-      result: WAITS,
-    },
-    {
-      id: 'ACME-API-3F6',
-      cameIn: '10:31',
-      title: 'Redis connection reset',
-      sub: 'ACME-API-3F6 · 8 events',
-      triage: HELD,
-      result: WAITS,
-    },
-    {
-      id: 'ACME-API-3F4',
-      cameIn: '10:26',
-      title: 'Unhandled rejection in the export job',
-      sub: 'ACME-API-3F4 · 3 events',
-      triage: HELD,
-      result: WAITS,
-    },
-    ...FEED.slice(0, 3),
-  ],
+  items: FEED,
+  page: { index: 2, size: 10, total: 15 },
+  details: UPTIME_DETAILS,
+  project: 'acme',
+  projects: ['acme'],
+};
+
+/** The same feeder, paused by an Admin with a reason, on a mount that feeds two projects. */
+export const UPTIME_FEEDER_PAUSED: FeederData = {
+  ...UPTIME_FEEDER,
   paused:
-    'Paused by Ada Park at 10:22, “load test on staging until 11:00”. New items are kept but not triaged: 4 waiting. On Resume, triage takes them oldest first. Nothing is dropped.',
+    'Paused by Ada Park at 10:22: “load test on staging until 11:00”. Nothing new is read until you resume; then it reads what changed while it was off.',
+  projects: ['acme', 'billing'],
 };
 
 export const SENTRY_ERRORS: ErrorsData = {

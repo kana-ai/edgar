@@ -1,3 +1,4 @@
+import { memberId } from '@edgar/core';
 import { jsonb } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
@@ -14,7 +15,16 @@ afterAll(async () => {
 const pause = createFeedsPause({ database });
 const resume = createFeedsResume({ database });
 const run = createCardsRun({ database });
-const admin = await contextOf('admin@example.com', { default_role: 'admin' });
+const member = await database
+  .insertInto('members')
+  .values({ identity: 'admin-identity', email: 'admin@example.com', display_name: 'Admin' })
+  .returning('id')
+  .executeTakeFirstOrThrow();
+const admin = await contextOf(
+  'admin@example.com',
+  { default_role: 'admin' },
+  memberId.parse(member.id),
+);
 const acme = await seedProject(database, 'acme');
 await seedProject(database, 'gone');
 await database

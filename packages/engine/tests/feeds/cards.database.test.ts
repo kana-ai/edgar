@@ -152,8 +152,12 @@ async function project(): Promise<ProjectId> {
  * @returns The switch's result.
  */
 function turn(id: ProjectId, status: FeedStatus, mount: string = 'cards') {
+  const change =
+    status === 'paused'
+      ? ({ status, member: null, reason: null } as const)
+      : ({ status, member: null } as const);
   return transaction(database(), (open) =>
-    switchFeeds(open, { projectId: id, project: 'acme', mount }, status),
+    switchFeeds(open, { projectId: id, project: 'acme', mount }, change),
   );
 }
 
@@ -221,6 +225,60 @@ describe('switchFeeds', () => {
     const resumed = await pollFeed(database(), options(fake.source));
     expect(resumed.ok && resumed.value?.feed).toBe('cards');
     expect(fake.polled).toEqual([null]);
+  });
+
+  test('keeps who paused a feed, when and why, clears it on resume, and logs each change once', async () => {
+    const id = await project();
+    await database()
+      .insertInto('members')
+      .values({ identity: 'pauser-identity', email: 'pauser@example.com', display_name: 'Pauser' })
+      .onConflict((conflict) => conflict.doNothing())
+      .execute();
+    const pauser = await database()
+      .selectFrom('members')
+      .select('id')
+      .where('email', '=', 'pauser@example.com')
+      .executeTakeFirstOrThrow();
+    const member = memberId.parse(pauser.id);
+    const target = { projectId: id, project: 'acme', mount: 'cards' };
+    const pause = { status: 'paused', member, reason: 'Noisy after the deploy' } as const;
+    await transaction(database(), (open) => switchFeeds(open, target, pause));
+    await transaction(database(), (open) =>
+      switchFeeds(open, target, { ...pause, reason: 'A second pause changes nothing' }),
+    );
+    const paused = await database()
+      .selectFrom('feeds')
+      .select(['paused_by', 'pause_reason', 'paused_at'])
+      .where('project_id', '=', id)
+      .executeTakeFirstOrThrow();
+    await transaction(database(), (open) =>
+      switchFeeds(open, target, { status: 'active', member }),
+    );
+    const resumed = await database()
+      .selectFrom('feeds')
+      .select(['paused_by', 'pause_reason', 'paused_at'])
+      .where('project_id', '=', id)
+      .executeTakeFirstOrThrow();
+    const logged = await database()
+      .selectFrom('audit_log')
+      .select(['actor', 'action', 'target', 'detail'])
+      .where('target', '=', 'acme/cards')
+      .where('actor', '=', member)
+      .orderBy('at')
+      .orderBy('id')
+      .execute();
+    expect(paused).toMatchObject({ paused_by: member, pause_reason: 'Noisy after the deploy' });
+    expect(paused.paused_at).toBeInstanceOf(Date);
+    expect(resumed).toEqual({ paused_by: null, pause_reason: null, paused_at: null });
+    expect(logged).toEqual([
+      {
+        actor: member,
+        action: 'feed.paused',
+        target: 'acme/cards',
+        detail: { reason: 'Noisy after the deploy' },
+      },
+      { actor: member, action: 'feed.resumed', target: 'acme/cards', detail: {} },
+    ]);
   });
 
   test('refuses a mount the project has no feeder on', async () => {

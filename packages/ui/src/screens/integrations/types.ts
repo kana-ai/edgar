@@ -145,41 +145,48 @@ export type SetupStep = {
   readonly primary: boolean;
 };
 
-/** What triage did with an item a feeder brought in. */
+/** What came of an item a feeder brought in: a run under way, a run done, nothing to do, a run waiting on a person, or no run yet. */
 export type TriageKind = 'run' | 'merged' | 'ignored' | 'asked' | 'held';
 
 export type Triage = { readonly kind: TriageKind; readonly label: string };
 
 export type FeedItem = {
   readonly id: string;
-  /** "10:21". */
+  /** "10:21", or "2 Dec" for an older one. */
   readonly cameIn: string;
   readonly title: string;
+  /** "acme · incidents". */
   readonly sub: string;
   readonly triage: Triage;
+  /** The run it started, "R-2492", or what keeps it waiting. */
   readonly result: string;
 };
 
-/** The panel behind an item: its facts, why triage decided, and what else matched. */
+/** The panel behind an item: its facts, the text it came with, and the run it started. */
 export type FeedItemDetail = {
   readonly sub: string;
   readonly properties: readonly { readonly label: string; readonly value: string }[];
-  readonly why: string;
-  readonly alsoMatched: readonly { readonly text: string; readonly time: string }[];
+  readonly text: string;
+  readonly runId?: string | undefined;
 };
 
 export type FeederData = {
+  /** The mount id, such as uptimerobot. */
   readonly id: string;
   readonly name: string;
-  /** "`@edgar/sentry 0.9.2` · project acme-api · added by Ada Park on 18 Nov". */
+  /** "Feeder · project `acme` · read 2 minutes ago". */
   readonly meta: string;
   readonly title: string;
   readonly tiles: readonly { readonly label: string; readonly value: string }[];
   readonly items: readonly FeedItem[];
-  readonly footnote: string;
-  /** Set while the feeder is paused: who, when, why, and what waits. */
+  /** The page on screen from 1, its size, and how many items there are in all. */
+  readonly page: { readonly index: number; readonly size: number; readonly total: number };
+  /** Set while the feeder is paused: who, when, why, and what happens on Resume. */
   readonly paused?: string | undefined;
   readonly details: Readonly<Record<string, FeedItemDetail>>;
+  /** The project shown, and every project the mount feeds when it feeds several. */
+  readonly project: string;
+  readonly projects: readonly string[];
 };
 
 /** One error on the screen the Sentry extension adds. */

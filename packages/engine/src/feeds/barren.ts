@@ -1,5 +1,10 @@
 import { ok, type Result } from '@edgar/core';
-import { transaction, type Database, type DatabaseFailure } from '@edgar/database';
+import {
+  transaction,
+  type Database,
+  type DatabaseFailure,
+  type DatabaseTransaction,
+} from '@edgar/database';
 import { sql } from 'kysely';
 import { enqueueHealth } from '../delivery/notify';
 
@@ -20,6 +25,31 @@ interface BarrenFeed {
  */
 function pausedText(feed: BarrenFeed): string {
   return `EDGAR paused the ${feed.extension} feed ${feed.name} of project ${feed.slug}: its last ${feed.cards} cards changed nothing. Check what it reads, then run edgar feeds resume ${feed.slug} ${feed.extension}.`;
+}
+
+/**
+ * Pauses one feed whose last cards changed nothing, with EDGAR's reason and no member, and queues its notice.
+ * @param open The check's transaction.
+ * @param feed The feed.
+ * @returns Once paused and told.
+ */
+async function pauseBarren(open: DatabaseTransaction, feed: BarrenFeed): Promise<void> {
+  await open
+    .updateTable('feeds')
+    .set({
+      status: 'paused',
+      paused_by: null,
+      paused_at: new Date(),
+      pause_reason: `Its last ${feed.cards} cards changed nothing.`,
+    })
+    .where('id', '=', feed.id)
+    .execute();
+  await enqueueHealth(open, {
+    runId: null,
+    dedupeKey: `health:nothing:${feed.id}:${feed.newest.toISOString()}`,
+    state: 'unhealthy',
+    summary: pausedText(feed),
+  });
 }
 
 /**
@@ -63,15 +93,7 @@ export async function pauseBarrenFeeds(database: Database): Promise<Result<void,
       ) last
       WHERE last.ended = w.cards AND NOT last.changed
       ORDER BY w.id`.execute(open);
-    for (const feed of barren.rows) {
-      await open.updateTable('feeds').set({ status: 'paused' }).where('id', '=', feed.id).execute();
-      await enqueueHealth(open, {
-        runId: null,
-        dedupeKey: `health:nothing:${feed.id}:${feed.newest.toISOString()}`,
-        state: 'unhealthy',
-        summary: pausedText(feed),
-      });
-    }
+    for (const feed of barren.rows) await pauseBarren(open, feed);
     return ok(undefined);
   });
 }

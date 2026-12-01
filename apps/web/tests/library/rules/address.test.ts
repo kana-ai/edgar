@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  feederHref,
   firstOf,
   firstPage,
   homeAddressOf,
@@ -10,7 +11,7 @@ import {
   runsHref,
   seeAllHref,
   usageHref,
-  usagePagingOf,
+  pagingOf,
   withFilter,
   type RunsAddress,
 } from '#web/library/rules/address';
@@ -91,9 +92,9 @@ describe('withFilter', () => {
   });
 });
 
-describe('usagePagingOf and usageHref', () => {
+describe('pagingOf and usageHref', () => {
   test('starts on the first page of ten and keeps the defaults out of the address', () => {
-    expect([usagePagingOf({}), usageHref({ page: 1, size: 10 })]).toEqual([
+    expect([pagingOf({}), usageHref({ page: 1, size: 10 })]).toEqual([
       { page: 1, size: 10 },
       '/usage',
     ]);
@@ -101,10 +102,20 @@ describe('usagePagingOf and usageHref', () => {
 
   test('reads a page and an offered size back, and drops a size not offered', () => {
     expect([
-      usagePagingOf({ page: '3', size: '50' }),
-      usagePagingOf({ page: '0', size: '40' }),
+      pagingOf({ page: '3', size: '50' }),
+      pagingOf({ page: '0', size: '40' }),
       usageHref({ page: 3, size: 50 }),
     ]).toEqual([{ page: 3, size: 50 }, { page: 1, size: 10 }, '/usage?page=3&size=50']);
+  });
+
+  test('keeps the project of a feeder and only the page and size that differ from the first', () => {
+    expect([
+      feederHref('uptimerobot', 'acme', { page: 1, size: 10 }),
+      feederHref('log source', 'billing', { page: 2, size: 20 }),
+    ]).toEqual([
+      '/integrations/feeders/uptimerobot?project=acme',
+      '/integrations/feeders/log%20source?project=billing&page=2&size=20',
+    ]);
   });
 });
 

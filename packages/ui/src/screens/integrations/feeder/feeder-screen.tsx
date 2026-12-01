@@ -1,19 +1,27 @@
 import { Button } from '#ui/button/index';
 import { KindTile, Metrics, PropertyList, Table } from '#ui/data-display/index';
+import { StatePage } from '#ui/feedback/index';
 import { Switch } from '#ui/field/index';
+import { Icon, PauseCircleIcon, PlayCircleIcon, RssIcon } from '#ui/icon/index';
+import { Pagination } from '#ui/navigation/index';
+import { PickOne } from '#ui/picker/index';
+import { Figure } from '#ui/screens/figures/index';
 import {
-  Bug01Icon,
-  Icon,
-  MoreHorizontalIcon,
-  PauseCircleIcon,
-  PlayCircleIcon,
-} from '#ui/icon/index';
-import { Crumb, HREF, PageHeader, ScreenFrame, type ScreenNav } from '#ui/screens/frame/index';
-import { DetailPanel } from '#ui/surfaces/index';
+  Crumb,
+  HREF,
+  PageHeader,
+  ScreenFrame,
+  type Remote,
+  type ScreenNav,
+  useFit,
+} from '#ui/screens/frame/index';
 import { CodeText } from '#ui/screens/integrations/code-text';
 import { HealthChip, TriageChip } from '#ui/screens/integrations/marks';
 import type { FeederData } from '#ui/screens/integrations/types';
-import { FEED_COLUMNS } from './feed-columns';
+import { DetailPanel } from '#ui/surfaces/index';
+import { useEffect } from 'react';
+import { feedColumns } from './feed-columns';
+import { FeederSkeleton } from './feeder-skeleton';
 import { PauseDialog } from './pause-dialog';
 
 export type FeederScreenProps = {
@@ -21,27 +29,45 @@ export type FeederScreenProps = {
   waitingCount: number;
   /** The signed-in person at the foot of the sidebar. */
   accountName: string;
-  canManage: boolean;
-  feeder: FeederData;
+  feeder: Remote<FeederData, 'unavailable'>;
   selectedItemId?: string | undefined;
   confirmingPause: boolean;
+  /** A pause or a resume is on its way: the switch waits for it. */
+  switching?: boolean | undefined;
   onConfirmingPauseChange: (open: boolean) => void;
   onSelectItem: (id: string | undefined) => void;
   onPause: (reason: string) => void;
   onResume: () => void;
-  onChangeDecision: (id: string) => void;
-  onOpenRun: (id: string) => void;
-  onMore: () => void;
+  onOpenRun: (runId: string) => void;
+  onPageChange: (page: number) => void;
+  onPageSizeChange: (size: number) => void;
+  onProjectChange: (project: string) => void;
+  onRetry: () => void;
 };
 
-const MUTED = 'text-meta text-muted';
-
-export const FeederScreen = (props: FeederScreenProps) => {
-  const { feeder, canManage } = props;
+/** A loaded feeder: what it brought in, what came of each item, and the switch that pauses it, with who paused it and why; Escape closes an open item. */
+const LoadedFeeder = (
+  props: Omit<FeederScreenProps, 'feeder'> & { readonly feeder: FeederData },
+) => {
+  const { feeder } = props;
+  const [box, fit] = useFit();
   const paused = feeder.paused !== undefined;
   const item = feeder.items.find((i) => i.id === props.selectedItemId);
   const detail =
     props.selectedItemId === undefined ? undefined : feeder.details[props.selectedItemId];
+  const runId = detail?.runId;
+  const { onSelectItem } = props;
+  const closable = item !== undefined;
+  useEffect(() => {
+    if (!closable) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onSelectItem(undefined);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [closable, onSelectItem]);
   return (
     <ScreenFrame
       current="integrations"
@@ -56,10 +82,9 @@ export const FeederScreen = (props: FeederScreenProps) => {
               props.onSelectItem(undefined);
             }}
             label="Item details"
-            className="w-95"
             tile={
               <KindTile tone="tool">
-                <Icon icon={Bug01Icon} size={14} />
+                <Icon icon={RssIcon} size={14} />
               </KindTile>
             }
             title={item.title}
@@ -67,40 +92,23 @@ export const FeederScreen = (props: FeederScreenProps) => {
             status={<TriageChip triage={item.triage} />}
           >
             <PropertyList items={detail.properties} />
-            <section aria-label="Why">
-              <h3 className="m-0 mb-1 text-meta font-normal text-muted">Why</h3>
-              <p className="m-0 text-body text-text">{detail.why}</p>
-            </section>
-            <section aria-label="Also matched">
-              <h3 className="m-0 mb-1 text-meta font-normal text-muted">Also matched</h3>
-              <ul className="m-0 list-none p-0">
-                {detail.alsoMatched.map((m) => (
-                  <li key={m.text} className="flex h-6 items-center gap-2 text-body text-ink">
-                    <span aria-hidden="true" className="size-0.75 rounded-full bg-faint" />
-                    <span className="flex-1 truncate">{m.text}</span>
-                    <span className={MUTED}>{m.time}</span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-            {canManage ? (
+            {detail.text === '' ? null : (
+              <section aria-label="What it said">
+                <h3 className="m-0 mb-1 text-meta font-normal text-muted">What it said</h3>
+                <p className="m-0 text-body whitespace-pre-line text-text">{detail.text}</p>
+              </section>
+            )}
+            {runId === undefined ? null : (
               <div className="flex gap-2">
                 <Button
                   onClick={() => {
-                    props.onChangeDecision(item.id);
-                  }}
-                >
-                  Change decision
-                </Button>
-                <Button
-                  onClick={() => {
-                    props.onOpenRun(item.id);
+                    props.onOpenRun(runId);
                   }}
                 >
                   Open run
                 </Button>
               </div>
-            ) : null}
+            )}
           </DetailPanel>
         )
       }
@@ -108,24 +116,27 @@ export const FeederScreen = (props: FeederScreenProps) => {
       <PageHeader
         end={
           <>
-            <span className="me-1.5 flex items-center gap-2 text-body text-text">
-              {paused ? 'Paused' : 'Taking new items'}
+            {feeder.projects.length > 1 ? (
+              <PickOne
+                label="Project"
+                placeholder="Choose a project"
+                value={feeder.project}
+                options={feeder.projects.map((project) => ({ value: project, label: project }))}
+                onValueChange={props.onProjectChange}
+              />
+            ) : null}
+            <span className="flex items-center gap-2 text-body text-text">
+              <span className="max-md:sr-only">{paused ? 'Paused' : 'Taking new items'}</span>
               <Switch
                 aria-label={`Take new items from ${feeder.name}`}
                 checked={!paused}
-                disabled={!canManage}
+                disabled={props.switching === true}
                 onCheckedChange={(on: boolean) => {
                   if (on) props.onResume();
                   else props.onConfirmingPauseChange(true);
                 }}
               />
             </span>
-            <Button
-              variant="quiet"
-              iconOnly={{ label: 'More actions' }}
-              startIcon={<Icon icon={MoreHorizontalIcon} size={16} className="text-muted" />}
-              onClick={props.onMore}
-            />
           </>
         }
       >
@@ -136,7 +147,10 @@ export const FeederScreen = (props: FeederScreenProps) => {
           after={<HealthChip health={{ kind: paused ? 'paused' : 'healthy' }} />}
         />
       </PageHeader>
-      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 pt-3 pb-6">
+      <div
+        ref={box}
+        className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 pt-3 pb-6 max-md:px-4"
+      >
         <div>
           <p className="m-0 text-meta text-muted">
             <b className="font-medium text-ink">Feeder</b> · <CodeText text={feeder.meta} />
@@ -148,38 +162,89 @@ export const FeederScreen = (props: FeederScreenProps) => {
             <div className="mt-3 flex items-start gap-2 text-body text-ink">
               <Icon icon={PauseCircleIcon} size={16} className="mt-0.5 shrink-0 text-muted" />
               <p className="m-0 flex-1">{feeder.paused}</p>
-              {canManage ? (
-                <Button
-                  variant="primary"
-                  className="-mt-1"
-                  startIcon={<Icon icon={PlayCircleIcon} size={14} />}
-                  onClick={props.onResume}
-                >
-                  Resume
-                </Button>
-              ) : null}
+              <Button
+                variant="primary"
+                className="-mt-1"
+                busy={props.switching === true}
+                startIcon={<Icon icon={PlayCircleIcon} size={14} />}
+                onClick={props.onResume}
+              >
+                Resume
+              </Button>
             </div>
           )}
         </div>
         <Metrics items={feeder.tiles} />
-        <div className="-mx-2.5">
-          <Table
-            label={`Items from ${feeder.name}`}
-            columns={FEED_COLUMNS}
-            rows={feeder.items}
-            rowKey={(r) => r.id}
-            selectedKey={props.selectedItemId}
-            onSelect={props.onSelectItem}
-          />
-        </div>
-        <p className="m-0 text-meta text-muted">{feeder.footnote}</p>
+        {feeder.items.length === 0 ? (
+          <StatePage
+            size="section"
+            className="pt-6"
+            figure={<Figure name="basket" label="An empty basket" />}
+            title="Nothing came in yet"
+          >
+            What {feeder.name} brings in for {feeder.project} shows here once it reads something.
+          </StatePage>
+        ) : (
+          <div className="-mx-2.5">
+            <Table
+              label={`Items from ${feeder.name}`}
+              columns={feedColumns(fit)}
+              rows={feeder.items}
+              rowKey={(r) => r.id}
+              selectedKey={props.selectedItemId}
+              onSelect={props.onSelectItem}
+            />
+          </div>
+        )}
       </div>
+      {feeder.items.length === 0 ? null : (
+        <Pagination
+          page={feeder.page.index}
+          size={feeder.page.size}
+          total={feeder.page.total}
+          noun={feeder.page.total === 1 ? 'item' : 'items'}
+          onPageChange={props.onPageChange}
+          onSizeChange={props.onPageSizeChange}
+        />
+      )}
       <PauseDialog
         name={feeder.name}
+        project={feeder.project}
         open={props.confirmingPause}
         onOpenChange={props.onConfirmingPauseChange}
         onPause={props.onPause}
       />
+    </ScreenFrame>
+  );
+};
+
+/** One feeder mount: its skeleton while it loads, a Retry when the server did not answer, else the feeder. */
+export const FeederScreen = (props: FeederScreenProps) => {
+  const { feeder } = props;
+  if (feeder.state === 'loaded' && feeder.result.ok) {
+    return <LoadedFeeder {...props} feeder={feeder.result.value} />;
+  }
+  return (
+    <ScreenFrame
+      current="integrations"
+      waitingCount={props.waitingCount}
+      accountName={props.accountName}
+      nav={props.nav}
+    >
+      <PageHeader>
+        <Crumb parent="Integrations" parentHref={HREF.integrations} current="Feeder" />
+      </PageHeader>
+      {feeder.state === 'loading' ? (
+        <FeederSkeleton />
+      ) : (
+        <StatePage
+          figure={<Figure name="plug" label="A plug pulled from its socket" />}
+          title="The feeder didn’t load"
+          action={<Button onClick={props.onRetry}>Retry</Button>}
+        >
+          The server didn’t answer. What the feeder brought in is kept; nothing is lost.
+        </StatePage>
+      )}
     </ScreenFrame>
   );
 };
