@@ -5,7 +5,6 @@ import { pullSignal } from '@edgar/engine';
 import { sql } from 'kysely';
 import { errors } from '../error';
 import type { Handler, HandlerContext } from '../http/pipeline';
-import { decodeCursor, encodeCursor, type Position } from './cursor';
 import { failureCodeOf } from './format';
 import { canSee } from './projects';
 
@@ -126,18 +125,18 @@ interface ItemRow {
   readonly wait_signal: string | null;
 }
 
-/** Which items a page reads: the mount, the projects the caller may see among those asked for, where the page starts, and how many rows to read. */
+/** Which items a page reads: the mount, the projects the caller may see among those asked for, how many items to skip, and how many to read. */
 interface ItemPage {
   readonly mount: string;
   readonly projects: readonly string[];
-  readonly after: Position | undefined;
+  readonly offset: number;
   readonly limit: number;
 }
 
 /**
  * Reads one page of a mount's items, newest first, and how many items the projects hold in all.
  * @param reader The typed database.
- * @param page The mount, the projects, where the page starts and how many rows.
+ * @param page The mount, the projects, how many to skip and how many to read.
  * @returns The rows and the count.
  */
 async function itemRows(
@@ -153,12 +152,8 @@ async function itemRows(
     .where('f.archived_at', 'is', null)
     .where('p.archived_at', 'is', null)
     .where('p.slug', 'in', page.projects);
-  const { after } = page;
   const [rows, total] = await Promise.all([
-    (after === undefined
-      ? query
-      : query.where(sql<boolean>`(i.received_at, i.id) < (${after.createdAt}, ${after.id})`)
-    )
+    query
       .select([
         'i.id',
         'p.slug as project',
@@ -174,6 +169,7 @@ async function itemRows(
       ])
       .orderBy('i.received_at', 'desc')
       .orderBy('i.id', 'desc')
+      .offset(page.offset)
       .limit(page.limit)
       .execute(),
     query.select(sql<number>`count(*)::int`.as('n')).executeTakeFirstOrThrow(),
@@ -242,33 +238,24 @@ function itemOf(row: ItemRow): OutputOf<'feederItems'>['items'][number] {
 }
 
 /**
- * Builds the handler that lists what a feeder mount brought in, newest first, in the projects the caller may see, kept to one when named; a page one item longer than asked tells whether another follows.
+ * Builds the handler that lists one page of what a feeder mount brought in, newest first, in the projects the caller may see, kept to one when named, with how many items there are in all.
  * @param dependencies The database.
  * @returns The handler.
  */
 function createFeederItems(dependencies: FeederDependencies): Handler<'feederItems'> {
   return async (input, context) => {
-    const position = input.cursor === undefined ? undefined : decodeCursor(input.cursor);
-    if (position !== undefined && !position.ok) return position;
     const loaded = await read(dependencies.database, async (reader) => {
       const projects = await visibleProjects(reader, input.mountId, context, input.project);
       if (projects.length === 0) return { rows: [], count: 0 };
       return itemRows(reader, {
         mount: input.mountId,
         projects,
-        after: position?.value,
-        limit: input.limit + 1,
+        offset: input.offset ?? 0,
+        limit: input.limit,
       });
     });
     if (!loaded.ok) return loaded;
-    const shown = loaded.value.rows.slice(0, input.limit);
-    const last = shown.at(-1);
-    const more = loaded.value.rows.length > input.limit && last !== undefined;
-    return ok({
-      items: shown.map(itemOf),
-      count: loaded.value.count,
-      nextCursor: more ? encodeCursor({ createdAt: last.received_at, id: last.id }) : null,
-    });
+    return ok({ items: loaded.value.rows.map(itemOf), count: loaded.value.count });
   };
 }
 

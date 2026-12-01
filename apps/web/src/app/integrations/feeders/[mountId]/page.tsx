@@ -1,13 +1,13 @@
 import { FeederView } from '#web/components/screens/feeder';
 import { Refused } from '#web/components/shell/states';
 import { requestClient, requestZone } from '#web/library/api/client';
-import { firstOf } from '#web/library/rules/address';
+import { firstOf, pagingOf } from '#web/library/rules/address';
 import { refusalStateOf, sentenceOf } from '#web/library/rules/outcome';
 import { loadFeeder } from '#web/library/services/feeder';
 import { shellOf } from '#web/library/services/shell';
 
 /**
- * One feeder: what it brought in to a project, `?project=` or its first, what came of each item, and its pause switch; only an Admin may read it.
+ * One feeder: what it brought in to a project, `?project=` or its first, a page at a time by `?page=` and `?size=`, what came of each item, and its pause switch; only an Admin may read it.
  * @param props The mount id and the address's query.
  * @returns The feeder page.
  */
@@ -47,6 +47,7 @@ export default async function Page(props: {
     client,
     params.mountId,
     firstOf(query['project']),
+    pagingOf(query),
     new Date(),
     await requestZone(),
   );
@@ -62,11 +63,6 @@ export default async function Page(props: {
     );
   }
   return (
-    <FeederView
-      key={feeder.feeder.project}
-      feeder={feeder.feeder}
-      cursor={feeder.cursor}
-      waitingCount={waitingCount}
-    />
+    <FeederView key={feeder.feeder.project} feeder={feeder.feeder} waitingCount={waitingCount} />
   );
 }

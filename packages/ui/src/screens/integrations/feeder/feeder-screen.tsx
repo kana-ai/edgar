@@ -1,8 +1,11 @@
 import { Button } from '#ui/button/index';
-import { KindTile, LoadMore, Metrics, PropertyList, Table } from '#ui/data-display/index';
+import { KindTile, Metrics, PropertyList, Table } from '#ui/data-display/index';
+import { StatePage } from '#ui/feedback/index';
 import { Switch } from '#ui/field/index';
 import { Icon, PauseCircleIcon, PlayCircleIcon, RssIcon } from '#ui/icon/index';
+import { Pagination } from '#ui/navigation/index';
 import { PickOne } from '#ui/picker/index';
+import { Figure } from '#ui/screens/figures/index';
 import { Crumb, HREF, PageHeader, ScreenFrame, type ScreenNav } from '#ui/screens/frame/index';
 import { CodeText } from '#ui/screens/integrations/code-text';
 import { HealthChip, TriageChip } from '#ui/screens/integrations/marks';
@@ -21,14 +24,13 @@ export type FeederScreenProps = {
   confirmingPause: boolean;
   /** A pause or a resume is on its way: the switch waits for it. */
   switching?: boolean | undefined;
-  /** The next page of items is on its way. */
-  loadingMore?: boolean | undefined;
   onConfirmingPauseChange: (open: boolean) => void;
   onSelectItem: (id: string | undefined) => void;
   onPause: (reason: string) => void;
   onResume: () => void;
   onOpenRun: (runId: string) => void;
-  onLoadMore: () => void;
+  onPageChange: (page: number) => void;
+  onPageSizeChange: (size: number) => void;
   onProjectChange: (project: string) => void;
 };
 
@@ -144,25 +146,38 @@ export const FeederScreen = (props: FeederScreenProps) => {
           )}
         </div>
         <Metrics items={feeder.tiles} />
-        <div className="-mx-2.5">
-          <Table
-            label={`Items from ${feeder.name}`}
-            columns={FEED_COLUMNS}
-            rows={feeder.items}
-            rowKey={(r) => r.id}
-            selectedKey={props.selectedItemId}
-            onSelect={props.onSelectItem}
-          />
-          {feeder.items.length === 0 ? (
-            <p className="m-0 px-2.5 py-3 text-body text-muted">
-              Nothing came in from {feeder.name} yet.
-            </p>
-          ) : null}
-          {feeder.more === undefined ? null : (
-            <LoadMore note={feeder.more} busy={props.loadingMore} onLoad={props.onLoadMore} />
-          )}
-        </div>
+        {feeder.items.length === 0 ? (
+          <StatePage
+            size="section"
+            className="pt-6"
+            figure={<Figure name="basket" label="An empty basket" />}
+            title="Nothing came in yet"
+          >
+            What {feeder.name} brings in for {feeder.project} shows here once it reads something.
+          </StatePage>
+        ) : (
+          <div className="-mx-2.5">
+            <Table
+              label={`Items from ${feeder.name}`}
+              columns={FEED_COLUMNS}
+              rows={feeder.items}
+              rowKey={(r) => r.id}
+              selectedKey={props.selectedItemId}
+              onSelect={props.onSelectItem}
+            />
+          </div>
+        )}
       </div>
+      {feeder.items.length === 0 ? null : (
+        <Pagination
+          page={feeder.page.index}
+          size={feeder.page.size}
+          total={feeder.page.total}
+          noun={feeder.page.total === 1 ? 'item' : 'items'}
+          onPageChange={props.onPageChange}
+          onSizeChange={props.onPageSizeChange}
+        />
+      )}
       <PauseDialog
         name={feeder.name}
         project={feeder.project}

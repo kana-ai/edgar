@@ -1,23 +1,16 @@
 import type { Client, OutputOf, Refusal, RunState } from '@edgar/contracts';
 import type { FeedItem, FeedItemDetail, FeederData, Triage } from '@edgar/ui/screens';
+import type { Paging } from '#web/library/rules/address';
 import { agoOf, clockOf, startedOf } from '#web/library/rules/format';
 
 /** One feeder for its page, or the refusal that denies it. */
 export type FeederLoad =
   | { readonly kind: 'refused'; readonly refusal: Refusal }
-  | {
-      readonly kind: 'loaded';
-      readonly feeder: FeederData;
-      /** Where the next page of items starts, null on the last page. */
-      readonly cursor: string | null;
-    };
+  | { readonly kind: 'loaded'; readonly feeder: FeederData };
 
 type Project = OutputOf<'feeder'>['projects'][number];
 
 type Item = OutputOf<'feederItems'>['items'][number];
-
-/** How many items a page of the feeder holds. */
-export const feederPage = 50;
 
 /** What a run in each state means for the item that started it. */
 const runTriage = {
@@ -122,7 +115,7 @@ function detailOf(item: Item, now: Date, zone: string): FeedItemDetail {
  * @param zone The reader's IANA zone.
  * @returns The rows and the panel behind each.
  */
-export function itemsOf(
+function itemsOf(
   items: readonly Item[],
   now: Date,
   zone: string,
@@ -150,10 +143,11 @@ export function pausedOf(project: Project, now: Date, zone: string): string | un
 }
 
 /**
- * Maps a feeder and the first page of its items onto the feeder screen, for one of the projects it feeds.
+ * Maps a feeder and one page of its items onto the feeder screen, for one of the projects it feeds.
  * @param feeder The feeder route's answer.
  * @param project The project shown.
- * @param items The first page of its items.
+ * @param items The page of its items.
+ * @param paging The page's number and size.
  * @param now The moment the page is drawn.
  * @param zone The reader's IANA zone.
  * @returns What the feeder screen shows.
@@ -162,6 +156,7 @@ export function feederOf(
   feeder: OutputOf<'feeder'>,
   project: Project,
   items: OutputOf<'feederItems'>,
+  paging: Paging,
   now: Date,
   zone: string,
 ): FeederData {
@@ -183,7 +178,7 @@ export function feederOf(
       { label: 'No run yet', value: String(project.week.waiting) },
     ],
     ...itemsOf(items.items, now, zone),
-    ...(items.nextCursor === null ? {} : { more: `${items.items.length} of ${items.count} items` }),
+    page: { index: paging.page, size: paging.size, total: items.count },
     ...(paused === undefined ? {} : { paused }),
     project: project.project,
     projects: feeder.projects.map((each) => each.project),
@@ -191,10 +186,11 @@ export function feederOf(
 }
 
 /**
- * Reads one feeder mount and the first page of what it brought in to the project asked for, or to the first it feeds.
+ * Reads one feeder mount and one page of what it brought in to the project asked for, or to the first it feeds.
  * @param client The client for this request.
  * @param mount The mount id.
  * @param asked The project the address names, if any.
+ * @param paging The page's number and size.
  * @param now The moment the page is drawn.
  * @param zone The reader's IANA zone.
  * @returns The feeder, or the refusal.
@@ -203,6 +199,7 @@ export async function loadFeeder(
   client: Client,
   mount: string,
   asked: string | undefined,
+  paging: Paging,
   now: Date,
   zone: string,
 ): Promise<FeederLoad> {
@@ -218,12 +215,12 @@ export async function loadFeeder(
   const items = await client.call('feederItems', {
     mountId: mount,
     project: project.project,
-    limit: feederPage,
+    limit: paging.size,
+    offset: (paging.page - 1) * paging.size,
   });
   if (!items.ok) return { kind: 'refused', refusal: items.error };
   return {
     kind: 'loaded',
-    feeder: feederOf(feeder.value, project, items.value, now, zone),
-    cursor: items.value.nextCursor,
+    feeder: feederOf(feeder.value, project, items.value, paging, now, zone),
   };
 }

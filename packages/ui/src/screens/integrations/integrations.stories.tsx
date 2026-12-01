@@ -348,7 +348,8 @@ const feederProps = (): Omit<FeederScreenProps, 'feeder'> => ({
   onPause: fn<FeederScreenProps['onPause']>(),
   onResume: fn<FeederScreenProps['onResume']>(),
   onOpenRun: fn<FeederScreenProps['onOpenRun']>(),
-  onLoadMore: fn<FeederScreenProps['onLoadMore']>(),
+  onPageChange: fn<FeederScreenProps['onPageChange']>(),
+  onPageSizeChange: fn<FeederScreenProps['onPageSizeChange']>(),
   onProjectChange: fn<FeederScreenProps['onProjectChange']>(),
 });
 
@@ -374,15 +375,22 @@ const FeederStateful = (props: FeederScreenProps) => {
 };
 
 const feeder = { ...feederProps(), feeder: UPTIME_FEEDER };
-/** A feeder's items and what came of each; an item opens with its text and its run, the switch pauses it with a reason, and Load more asks for the next page. */
+/** A feeder's items and what came of each; an item opens with its text and its run, the switch pauses it with a reason, and the pager asks for another page or size. */
 export const Feeder: Story = {
   name: 'A feeder and what came of its items',
   render: () => <FeederStateful {...feeder} />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByText('5 of 14 items')).toBeVisible();
-    await userEvent.click(canvas.getByRole('button', { name: 'Load more' }));
-    await expect(feeder.onLoadMore).toHaveBeenCalledOnce();
+    await userEvent.click(canvas.getByRole('button', { name: 'Next page' }));
+    await expect(feeder.onPageChange).toHaveBeenCalledWith(2);
+    await userEvent.click(canvas.getByRole('combobox', { name: 'Rows per page' }));
+    await userEvent.click(
+      await within(canvasElement.ownerDocument.body).findByRole('option', { name: '50' }),
+    );
+    await expect(feeder.onPageSizeChange).toHaveBeenCalledWith(50);
+    await waitFor(() =>
+      expect(within(canvasElement.ownerDocument.body).queryByRole('listbox')).toBeNull(),
+    );
     await userEvent.click(canvas.getByRole('button', { name: /^api\.acme\.dev is down/ }));
     await expect(feeder.onSelectItem).toHaveBeenCalledWith('item-api');
     const panel = await panelOf(canvasElement, 'Item details');
@@ -416,6 +424,23 @@ export const FeederItemWithoutRun: Story = {
     const panel = await panelOf(canvasElement, 'Item details');
     await expect(panel.getByText(/back at 08:14/)).toBeVisible();
     await expect(panel.queryByRole('button', { name: 'Open run' })).toBeNull();
+  },
+};
+
+const empty = {
+  ...feederProps(),
+  feeder: { ...UPTIME_FEEDER, items: [], details: {}, page: { index: 1, size: 10, total: 0 } },
+};
+/** A feeder that has read nothing yet draws its empty figure in place of the table, with no pager. */
+export const FeederEmpty: Story = {
+  name: 'Feeder with nothing yet',
+  render: () => <FeederStateful {...empty} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText('Nothing came in yet')).toBeVisible();
+    await expect(canvas.getByRole('img', { name: 'An empty basket' })).toBeVisible();
+    await expect(canvas.queryByRole('table')).toBeNull();
+    await expect(canvas.queryByRole('navigation', { name: 'Pages' })).toBeNull();
   },
 };
 

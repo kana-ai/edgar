@@ -179,8 +179,8 @@ export type FeederData = {
   readonly title: string;
   readonly tiles: readonly { readonly label: string; readonly value: string }[];
   readonly items: readonly FeedItem[];
-  /** How many items show of how many, "50 of 212 items", while more can load. */
-  readonly more?: string | undefined;
+  /** The page on screen from 1, its size, and how many items there are in all. */
+  readonly page: { readonly index: number; readonly size: number; readonly total: number };
   /** Set while the feeder is paused: who, when, why, and what happens on Resume. */
   readonly paused?: string | undefined;
   readonly details: Readonly<Record<string, FeedItemDetail>>;

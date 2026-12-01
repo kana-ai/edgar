@@ -394,12 +394,12 @@ export const Feeder = z.strictObject({
 /** The feeder mount to read. */
 export const FeederTarget = z.strictObject({ mountId: Mount });
 
-/** A page of what a feeder mount brought in, newest first, kept to one project when one is named. */
+/** A page of what a feeder mount brought in, newest first, kept to one project when one is named; `offset` skips that many items, so a page can be reached by its number. */
 export const FeederItemsQuery = z.strictObject({
   mountId: Mount,
   project: ProjectSlug.optional(),
-  cursor: z.string().min(1).max(400).optional(),
   limit: Limit,
+  offset: z.coerce.number<string | number>().int().min(0).max(100_000).optional(),
 });
 
 /** What became of an item's run: its state, and what it came to when that says more, such as declined. */
@@ -421,10 +421,10 @@ const FeederItem = z.strictObject({
   run: FeederItemRun.nullable(),
 });
 
-/** A page of the items a feeder mount brought in. */
+/** A page of the items a feeder mount brought in, and how many there are in all. */
 export const FeederItems = z.strictObject({
   items: z.array(FeederItem).max(100),
-  ...PageTail,
+  count: z.number().int().min(0),
 });
 
 /** One card to start a run for: its project's slug, the card's id, key or link, and the mount it comes from when the project has feeders on several. */

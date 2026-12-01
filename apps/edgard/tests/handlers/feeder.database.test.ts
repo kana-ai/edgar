@@ -99,15 +99,10 @@ describe('the feeder handlers', () => {
 
   test('list the items newest first, a page at a time, with what each run came to', async () => {
     const first = await items({ mountId: 'uptimerobot', limit: 2 }, admin);
-    if (!first.ok || first.value.nextCursor === null) throw new Error('no second page');
-    const second = await items(
-      { mountId: 'uptimerobot', limit: 2, cursor: first.value.nextCursor },
-      admin,
-    );
-    if (!second.ok) throw new Error('the second page was refused', { cause: second.error });
+    const second = await items({ mountId: 'uptimerobot', limit: 2, offset: 2 }, admin);
+    if (!first.ok || !second.ok) throw new Error('a page was refused');
     const shown = [...first.value.items, ...second.value.items];
-    expect(first.value.count).toBe(4);
-    expect(second.value.nextCursor).toBeNull();
+    expect([first.value.count, second.value.count]).toEqual([4, 4]);
     expect(
       shown.map((entry) => [entry.title, entry.run?.state ?? null, entry.run?.outcome ?? null]),
     ).toEqual([
@@ -122,6 +117,6 @@ describe('the feeder handlers', () => {
     const read = await feeder({ mountId: 'github' }, admin);
     const listed = await items({ mountId: 'github', limit: 10 }, admin);
     expect(read.ok ? undefined : read.error.code).toBe('error_feeder_not_found');
-    expect(listed).toEqual({ ok: true, value: { items: [], count: 0, nextCursor: null } });
+    expect(listed).toEqual({ ok: true, value: { items: [], count: 0 } });
   });
 });
