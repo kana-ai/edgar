@@ -1,5 +1,6 @@
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 import type { Meta, StoryObj } from '#storybook/index';
+import { Rocket01Icon } from '#ui/icon/index';
 import { storyNav } from '#ui/screens/fixtures/index';
 import { PageHeader } from './page-header';
 import { ScreenFrame, type ScreenFrameProps } from './screen-frame';
@@ -127,9 +128,19 @@ export const Desktop: Story = {
   },
 };
 
-const NAV = storyNav({ onNavigate: fn<(href: string) => void>().mockName('onNavigate') });
+const NAV = storyNav({
+  onNavigate: fn<(href: string) => void>().mockName('onNavigate'),
+  screens: [
+    {
+      id: 'x:releases:releases',
+      label: 'Releases',
+      href: '/x/releases/releases',
+      icon: Rocket01Icon,
+    },
+  ],
+});
 
-/** The sidebar as the canvas draws it: Work, Build and Workspace under their names, no Projects list, and the account row at the foot with the page not scrolling. */
+/** The sidebar as the canvas draws it: Work, Build (with an extension's Releases screen at its end) and Workspace under their names, no Projects list, and the account row at the foot with the page not scrolling. */
 export const Groups: Story = {
   name: 'Work, Build and Workspace, account at the foot',
   args: { nav: NAV },
@@ -137,7 +148,7 @@ export const Groups: Story = {
     const canvas = within(canvasElement);
     const sidebar = canvas.getByRole('complementary', { name: 'Sidebar' });
     for (const [group, links] of [
-      ['Work', ['Home', 'Runs', 'Chat']],
+      ['Work', ['Home', 'Runs', 'Errors', 'Chat']],
       ['Build', ['Agents', 'Integrations', 'Releases']],
       ['Workspace', ['Usage', 'Settings']],
     ] as const) {

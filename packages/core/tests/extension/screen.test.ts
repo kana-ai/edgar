@@ -94,4 +94,19 @@ describe('a screen document', () => {
     });
     expect(parsed.success).toBe(false);
   });
+
+  test('refuses a table column with no name, which a screen reader could not say', () => {
+    const parsed = ScreenDocument.safeParse({
+      title: 'Releases',
+      blocks: [
+        {
+          kind: 'table',
+          columns: [{ label: 'Release' }, { label: '' }],
+          rows: [],
+          empty: { kind: 'state', figure: 'drawer', title: 'None', text: 'None yet.' },
+        },
+      ],
+    });
+    expect(parsed.success).toBe(false);
+  });
 });
