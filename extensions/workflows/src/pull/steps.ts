@@ -360,6 +360,26 @@ export async function pullChecked(
 }
 
 /**
+ * Names a refusal that kept the checks from running at all: a program a check runs that is missing, or a check environment the run could not get, such as a stack slot another run holds; no change to the pull request fixes either, so neither reads as a failing check.
+ * @param refusal The refusal.
+ * @returns The problem the run ends with, or undefined when the checks ran.
+ */
+function unrunChecks(refusal: {
+  readonly code: string;
+  readonly message: string;
+}): Problem | undefined {
+  const { message } = refusal;
+  if (refusal.code === 'error_check_command_missing') {
+    const { kind, fix } = errors.error_check_command_missing;
+    return { code: refusal.code, kind, message, fix };
+  }
+  if (refusal.code !== 'error_slot_environment_failed') return undefined;
+  const fix =
+    'Ask me for the review again once the environment the checks run in is free or fixed.';
+  return { code: refusal.code, kind: 'unavailable', message, fix };
+}
+
+/**
  * Goes on to the review once the checks let it, or, after the fix the author chose, to the push; a check that could not start, or that the fix made fail, tells the pull request and ends the run, and nothing is pushed.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
@@ -383,17 +403,10 @@ export async function passed(
     return posted.ok ? ok(new Jump('push', posted.value)) : posted;
   }
   const { refusal } = state;
-  if (refusal.code === 'error_check_command_missing') {
-    const { kind, fix } = errors.error_check_command_missing;
-    const found: Problem = {
-      code: 'error_check_command_missing',
-      kind,
-      message: refusal.message,
-      fix,
-    };
-    return ok(
-      await halted(ports, context, state, `I stopped: ${refusal.message} ${fix}`, found, 'source'),
-    );
+  const unrun = unrunChecks(refusal);
+  if (unrun !== undefined) {
+    const text = `I could not run the checks, so I stopped the review: ${refusal.message} ${unrun.fix}`;
+    return ok(await halted(ports, context, state, text, unrun, 'source'));
   }
   const failing = (state.verify?.checks ?? []).filter((check) => check.verdict !== 'passed');
   const checks = failing.map((check) => check.name).join(', ') || refusal.message;
