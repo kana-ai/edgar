@@ -1,8 +1,9 @@
-import { memberId } from '@edgar/core';
+import { defineExtension, memberId } from '@edgar/core';
 import { jsonb } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
+import { z } from 'zod';
 import { feederHandlers } from '../../src/handlers/feeder';
 import { createFeedsPause } from '../../src/handlers/feeds';
 import { contextOf, seedProject, seedRun } from './seed';
@@ -20,7 +21,21 @@ const ada = await database
   .returning('id')
   .executeTakeFirstOrThrow();
 const admin = await contextOf('ada@example.com', { default_role: 'admin' }, memberId.parse(ada.id));
-const { feeder, feederItems: items } = feederHandlers({ database });
+const selfWatch = defineExtension({
+  name: 'self-watch',
+  version: '0.1.0',
+  options: z.strictObject({}).default({}),
+  environment: z.object({}),
+  logs: ({ failures }) => failures,
+});
+const quiet = defineExtension({
+  name: 'quiet',
+  version: '0.1.0',
+  options: z.strictObject({}).default({}),
+  environment: z.object({}),
+});
+const mounts = [selfWatch(undefined, { id: 'edgar-self' }), quiet(undefined, { id: 'quiet' })];
+const { feeder, feederItems: items } = feederHandlers({ database, mounts });
 const pause = createFeedsPause({ database });
 const acme = await seedProject(database, 'acme');
 const feed = await database
@@ -113,10 +128,21 @@ describe('the feeder handlers', () => {
     ]);
   });
 
-  test('refuse a mount no project has a feeder on', async () => {
-    const read = await feeder({ mountId: 'github' }, admin);
+  test('refuse a mount that is not mounted, or that cannot feed', async () => {
+    const missing = await feeder({ mountId: 'github' }, admin);
+    const quietly = await feeder({ mountId: 'quiet' }, admin);
     const listed = await items({ mountId: 'github', limit: 10 }, admin);
-    expect(read.ok ? undefined : read.error.code).toBe('error_feeder_not_found');
+    expect([missing, quietly].map((read) => (read.ok ? undefined : read.error.code))).toEqual([
+      'error_feeder_not_found',
+      'error_feeder_not_found',
+    ]);
     expect(listed).toEqual({ ok: true, value: { items: [], count: 0 } });
+  });
+
+  test('answer no projects for a mount that can feed but no project reads from', async () => {
+    expect(await feeder({ mountId: 'edgar-self' }, admin)).toEqual({
+      ok: true,
+      value: { mount: 'edgar-self', projects: [] },
+    });
   });
 });

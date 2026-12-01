@@ -376,8 +376,8 @@ export const errors = {
   },
   error_feeder_not_found: {
     kind: 'not_found',
-    description: 'No project you can see has a feeder on the #{mount} mount.',
-    fix: 'Check the mount id on Integrations, or ask an admin for a role in the project.',
+    description: 'No mount #{mount} brings in items.',
+    fix: 'Check the mount id on Integrations: only a mount that feeds or reads logs has a feeder page.',
   },
   error_project_not_found: {
     kind: 'not_found',
