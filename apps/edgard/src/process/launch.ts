@@ -60,8 +60,8 @@ async function sessionsOf(
   const { workspace, environment, database } = input;
   const logger = context.logger;
   const { mounts, environments } = prepared;
-  const logs = prepared.sources.logs;
-  const sessions = { workspace, environment, database, mounts, logger, environments, logs };
+  const { logs, forges } = prepared.sources;
+  const sessions = { workspace, environment, database, mounts, forges, logger, environments, logs };
   return startSessions(context.sessions, sessions);
 }
 
@@ -92,7 +92,7 @@ function workflowsOf(
     evidence: new Map([...sources.evidence, ...prepared.stacks.evidence]),
     silences: new Set(silencingOf(sources).keys()),
     git: {
-      ...gitOptions(environment, (target: string, init: RequestInit) => fetch(target, init)),
+      ...gitOptions(sources.forges),
       warn: warningsOf(context.logger),
     },
     logger: context.logger,
