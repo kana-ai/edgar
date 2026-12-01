@@ -78,7 +78,7 @@ export function releaseBefore(
 
 /**
  * Builds the slot environments of a worker's runs.
- * shortcut: leases live in this worker's memory, so a lease acquired before a restart is released only when the provider hands it back to a later acquire of the run; store leases with the run if providers need it.
+ * shortcut: leases live in this worker's memory, so a lease acquired before a restart is released only when the provider hands it back to a later acquire of the run, or, for a stack, when the run has ended and another run leases its slot; store leases with the run if other providers need it.
  * @param providers The slot environment of each project that names one, by project name.
  * @param logger Where a failed acquire or release is logged.
  * @returns The run environments.

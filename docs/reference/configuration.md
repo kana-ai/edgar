@@ -607,7 +607,7 @@ In a template, `{slot}` is the slot's number, from 1, and `{port:N}` is port N m
 
 Only a run the team started gets a stack: one from a card a team member wrote, or from a feeder with `trust = "team"`. A run an outside author started fails its verify with `error_stack_untrusted`, since a stack runs the run's code with network access. Once a run's checkout is set up, EDGAR leases the lowest free slot of the pool to the run, starts the stack (`up`), and asks for its health every five seconds until it is healthy. A stack is healthy when every service of `compose.yaml` runs, and is `healthy` when it has a health check, or has exited with 0. The lease is kept in the database, so a worker that restarts finds the run's slot again, and no slot is leased twice. When the run's slot is removed, EDGAR takes the stack down with its volumes (`down`) and frees the slot. These cases fail the verify with `error_slot_environment_failed`, naming the reason:
 
-- every slot is leased (`error_stack_pool_full`);
+- every slot is leased to a run still going (`error_stack_pool_full`); a slot whose run ended without giving it back, as when its worker restarted during the run, is free again;
 - the host has less free disk or memory than `needs` (`error_stack_room_short`), checked before a new lease;
 - `up` or `health` failed (`error_stack_helper_failed`), with the last line of its output;
 - `up` or `health` still ran after 10 minutes, so EDGAR killed it (`error_stack_helper_timed_out`);
