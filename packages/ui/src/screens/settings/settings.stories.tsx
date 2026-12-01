@@ -48,6 +48,7 @@ const WHERE = {
   notifications: 'Notifications',
   general: 'General',
   members: 'Members',
+  signin: 'Sign-in',
   models: 'Model access',
   budgets: 'Budgets',
   keys: 'Model keys',
@@ -492,6 +493,48 @@ export const Reminders: Story = {
     await expect(
       canvas.getByText(/No reminders between these times, in Europe\/Berlin · UTC\+1\./),
     ).toBeVisible();
+  },
+};
+
+export const SignIn: Story = {
+  name: 'Sign-in, methods and who can join',
+  args: { page: 'signin' },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('heading', { name: 'Sign-in' })).toBeVisible();
+    await expect(canvas.getByText('Google IAP')).toBeVisible();
+    await expect(canvas.getByText('Local CLI')).toBeVisible();
+    await expect(canvas.getAllByText('Working')).toHaveLength(2);
+    await expect(
+      canvas.getByRole('switch', { name: 'Join without an invitation' }),
+    ).not.toBeChecked();
+    await expect(canvas.queryByRole('combobox', { name: 'Role for people who join' })).toBeNull();
+    await expect(
+      canvas.getByRole('combobox', { name: 'Invitations expire after' }),
+    ).toHaveTextContent('7 days');
+  },
+};
+
+export const SignInOpenJoin: Story = {
+  name: 'Sign-in, let people join without an invitation',
+  globals: { colorScheme: 'dark' },
+  args: { page: 'signin' },
+  play: async ({ args, canvasElement }) => {
+    await userEvent.click(
+      within(canvasElement).getByRole('switch', { name: 'Join without an invitation' }),
+    );
+    await expect(args.onEdit).toHaveBeenLastCalledWith('access.default_role', 'viewer');
+  },
+};
+
+export const SignInPhone: Story = {
+  name: 'Sign-in, on a phone',
+  args: { page: 'signin' },
+  parameters: PHONE,
+  globals: { viewport: { value: 'phone' } },
+  play: async ({ canvasElement }) => {
+    const days = within(canvasElement).getByRole('combobox', { name: 'Invitations expire after' });
+    await expect(days.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
   },
 };
 

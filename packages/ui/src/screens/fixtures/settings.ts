@@ -118,6 +118,18 @@ export const SETTINGS: SettingsData = {
     quiet: '20:00-08:00',
     zone: 'Europe/Berlin · UTC+1',
   },
+  signIn: {
+    methods: [
+      { name: 'Google IAP', source: 'Extension google-iap', state: 'pass' },
+      {
+        name: 'Local CLI',
+        source: 'Built in · the edgar command on the machine that runs EDGAR',
+        state: 'pass',
+      },
+    ],
+    defaultRole: 'none',
+    invitationDays: '7',
+  },
   members: [
     {
       id: 'ada',

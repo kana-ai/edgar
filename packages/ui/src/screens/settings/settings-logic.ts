@@ -162,6 +162,7 @@ export const pageMeta = (
     case 'general':
     case 'budgets':
     case 'reminders':
+    case 'signin':
     case 'pause':
       return data.lastChanged;
     default:
@@ -169,3 +170,22 @@ export const pageMeta = (
       throw new Error('unreachable');
   }
 };
+
+/** The edgar.toml key each Sign-in setting writes. */
+export const ACCESS_KEYS = {
+  defaultRole: 'access.default_role',
+  invitationDays: 'access.invitation_days',
+} as const;
+
+/** The roles someone who joins without an invitation can get, as edgar.toml writes them. */
+export const JOIN_ROLES = [
+  { value: 'viewer', label: 'Viewer' },
+  { value: 'operator', label: 'Operator' },
+  { value: 'admin', label: 'Admin' },
+] as const;
+
+/** The days an invitation can last, 1 to 7, as edgar.toml writes them. */
+export const INVITATION_DAYS = ['1', '2', '3', '4', '5', '6', '7'].map((days) => ({
+  value: days,
+  label: plural(Number(days), 'day', 'days'),
+}));

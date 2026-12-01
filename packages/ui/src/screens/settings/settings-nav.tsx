@@ -10,6 +10,7 @@ import {
   PaintBoardIcon,
   PauseCircleIcon,
   Settings01Icon,
+  SquareLock02Icon,
   UserGroupIcon,
   UserIcon,
   Wallet01Icon,
@@ -32,6 +33,7 @@ const ACCOUNT = [
 const WORKSPACE = [
   ['general', 'General', Settings01Icon],
   ['members', 'Members', UserGroupIcon],
+  ['signin', 'Sign-in', SquareLock02Icon],
   ['models', 'Model access', AiBrain01Icon],
   ['budgets', 'Budgets', Wallet01Icon],
   ['reminders', 'Reminders', Notification01Icon],
