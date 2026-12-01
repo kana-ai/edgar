@@ -1,10 +1,11 @@
-# Workflows
+# @edgar/extension-workflows
 
-The workflows that take a card to a pull request, with agent sessions:
+The workflows that take a card to a pull request with agent sessions: `card.to-pr`, `card.revise`, `card.answer`, `pr.review`, `window.investigate` and `document.write`. `edgard` registers them on every worker that runs agent sessions. You do not mount this package; a project's feeder names the workflow instead:
 
-- `card.to-pr`: triage, plan, implement, verify, review, open the pull request, watch CI and the merge.
-- `card.revise`: change an open pull request after a review comment, push, and reply.
-- `card.answer`: answer a question on a card or a pull request.
-- `window.investigate`: read a window of logs and incidents, and file what it finds as cards.
+```toml
+[[feeders]]
+mount = "github"
+workflow = "card.to-pr"
+```
 
-A worker loads them only when it has the session variables. See [Workflows](../../docs/concepts/workflows.md).
+Full guide: [docs/guides/workflows.md](https://github.com/kana-ai/edgar/blob/main/docs/guides/workflows.md)
