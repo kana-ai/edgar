@@ -23,7 +23,18 @@ export const Confirmed = Reply.extend({
 });
 
 /**
- * Checks the facts a "nothing" decline rests on before the run ends on it: each commit it cites must be in the project's repository and on its default branch, read through the forge, and any other fact it cites cannot be checked here, so it is listed. A decline that cites no fact, and every other decision, passes as it is. A temporary forge failure is returned, so the step is tried again; anything else that cannot be confirmed is listed.
+ * Says how many facts a decline cited that could not be read.
+ * @param count How many.
+ * @returns The clause.
+ */
+function unreadableFacts(count: number): string {
+  return count === 1
+    ? 'one fact it cited could not be read'
+    : `${count} facts it cited could not be read`;
+}
+
+/**
+ * Checks the facts a "nothing" decline rests on before the run ends on it: each commit it cites must be in the project's repository and on its default branch, read through the forge, and any other fact it cites cannot be checked here, so it is listed, as is a fact that could not be read. A decline that cites no fact, and every other decision, passes as it is. A temporary forge failure is returned, so the step is tried again; anything else that cannot be confirmed is listed.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply Triage's reply.
@@ -43,6 +54,7 @@ export async function confirmed(
   const unconfirmed = verdict.facts.flatMap((fact) =>
     fact.kind === 'commit' ? [] : [`${factName(fact)} cannot be checked at triage`],
   );
+  if (verdict.unreadable > 0) unconfirmed.push(unreadableFacts(verdict.unreadable));
   if (commits.length === 0) return ok({ text: reply.text, unconfirmed });
   const stored = await carried(ports, context, 'triage', Seen);
   if (!stored.ok) return stored;

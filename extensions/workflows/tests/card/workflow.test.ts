@@ -596,6 +596,19 @@ describe('cardToPr', () => {
     expect(state.prompts[1]).toContain('check run run-7 cannot be checked at triage');
   });
 
+  test('works a card triage declined on a fact it could not read, instead of declining it', async () => {
+    const state = world();
+    state.replies.triage = JSON.stringify({
+      decision: 'nothing',
+      reason: 'Already fixed',
+      facts: [{ kind: 'pull', number: 12 }],
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached).toContain('plan');
+    expect(state.prompts[1]).toContain('one fact it cited could not be read');
+  });
+
   test('keeps the facts triage cited when it works the card, and shows them to the planner', async () => {
     const state = world();
     const fact = { kind: 'commit', repository: 'octo/example', sha: 'a'.repeat(40) } as const;

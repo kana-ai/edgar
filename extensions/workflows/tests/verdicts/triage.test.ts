@@ -7,23 +7,41 @@ const commit = { kind: 'commit', repository: 'octo/example', sha: 'a'.repeat(40)
 describe('parseTriage', () => {
   test('a well-formed answer keeps its decision, reason and facts', () => {
     const answer = { decision: 'work' as const, reason: 'The button is broken.', facts: [commit] };
-    expect(parseTriage(answer)).toEqual({ ...answer, issues: [] });
+    expect(parseTriage(answer)).toEqual({ ...answer, unreadable: 0, issues: [] });
   });
 
   test('a malformed answer goes to a person, with the issue paths and never the values', () => {
-    const verdict = parseTriage({ decision: 'hidden-value', reason: '', facts: [{ kind: 'x' }] });
+    const verdict = parseTriage({ decision: 'hidden-value', reason: '', facts: [] });
     expect(verdict.decision).toBe('person');
     expect(verdict.reason).toStartWith('The triage answer could not be read (');
     expect(verdict.reason).toEndWith(
       '), so a person should decide whether Edgar works on the card.',
     );
     expect(verdict.facts).toEqual([]);
-    expect(verdict.issues.map((issue) => issue.path).toSorted()).toEqual([
-      'decision',
-      'facts.0.kind',
-      'reason',
-    ]);
+    expect(verdict.issues.map((issue) => issue.path).toSorted()).toEqual(['decision', 'reason']);
     expect(JSON.stringify(verdict)).not.toContain('hidden-value');
+  });
+
+  test('a fact that matches no kind is left out and counted, and the decision stands', () => {
+    const verdict = parseTriage({
+      decision: 'nothing',
+      reason: 'Already fixed.',
+      facts: [commit, { kind: 'pull', number: 12 }, 'a commit'],
+    });
+    expect(verdict).toEqual({
+      decision: 'nothing',
+      reason: 'Already fixed.',
+      facts: [commit],
+      unreadable: 2,
+      issues: [],
+    });
+  });
+
+  test('a reason past 1000 characters is cut at a word, never refused', () => {
+    const verdict = parseTriage({ decision: 'work', reason: 'word '.repeat(400), facts: [] });
+    expect(verdict.decision).toBe('work');
+    expect(verdict.issues).toEqual([]);
+    expect(verdict.reason.length).toBeLessThanOrEqual(1000);
   });
 
   test('an unknown key and a non-object answer are malformed too', () => {
@@ -45,7 +63,7 @@ describe('parseTriage', () => {
       reason: 'Which form should it submit? 1. Login 2. Signup',
       facts: [],
     };
-    expect(parseTriage(answer)).toEqual({ ...answer, issues: [] });
+    expect(parseTriage(answer)).toEqual({ ...answer, unreadable: 0, issues: [] });
   });
 
   test.each(['decline', 'ask'])(
