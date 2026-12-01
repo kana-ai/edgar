@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This file is for a coding agent that changes the EDGAR repository. A person reads the same rules, with more detail, in [CONTRIBUTING.md](CONTRIBUTING.md). Reviewers use [REVIEW.md](REVIEW.md).
+This file is for a coding agent that changes the EDGAR repository. Claude Code loads it through `CLAUDE.md`; Codex, Cursor, Copilot and other agents read it directly. A person reads the same rules, with more detail, in [CONTRIBUTING.md](CONTRIBUTING.md). Reviewers use [REVIEW.md](REVIEW.md).
 
 ## What EDGAR is
 
@@ -143,6 +143,7 @@ Each rule can be checked by a command or by reading the diff.
 ## Pull requests
 
 - One problem per pull request. An accepted issue comes first for anything beyond a small fix.
+- Without write access to this repository, fork it and open the pull request from a branch of your fork.
 - Do not name a branch `edgar/...`: EDGAR uses that prefix for its own branches.
 - Commit subject: one plain sentence that says what changes for the user. The body says why.
 - Sign off each commit: `git commit -s`.
