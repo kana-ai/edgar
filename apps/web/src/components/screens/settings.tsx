@@ -20,6 +20,12 @@ import { applySettings } from '#web/library/actions/settings/apply';
 import { pauseNewWork, resumeNewWork } from '#web/library/actions/settings/pause';
 import { leaveWorkspace, nameAccount } from '#web/library/actions/settings/account';
 import { addKey, removeKey, testKey, testWorkspaceKey } from '#web/library/actions/settings/keys';
+import {
+  linkSlack,
+  setNotify,
+  testEmail,
+  unlinkSlack,
+} from '#web/library/actions/settings/notifications';
 import { previewSettings } from '#web/library/actions/settings/preview';
 import { readSaved } from '#web/library/actions/settings/saved';
 import { confirmationOf, sentenceOf } from '#web/library/rules/outcome';
@@ -68,6 +74,7 @@ type Draft = { readonly text: string; readonly problem: CodeProblem | undefined 
 const whereOf = {
   profile: 'Profile',
   preferences: 'Preferences',
+  notifications: 'Notifications',
   general: 'General',
   members: 'Members',
   models: 'Model access',
@@ -265,6 +272,37 @@ function useWorkspaceKeys(): Pick<SettingsScreenProps, 'onTestWorkspaceKey'> {
 }
 
 /**
+ * Changes your notifications through their actions, then reloads Settings, where the page shows the change; a refusal, such as no Slack account using your address, is said in a toast.
+ * @returns Notifications' handlers.
+ */
+function useNotifications(): Pick<
+  SettingsScreenProps,
+  'onNotify' | 'onSlackLink' | 'onSlackUnlink' | 'onEmailTest'
+> {
+  const router = useRouter();
+  const settle = (outcome: Outcome<unknown>) => {
+    if (!outcome.ok) say(sentenceOf(outcome.error), true);
+    else router.refresh();
+  };
+  return {
+    onNotify: (event, channel, on) => {
+      setNotify({ event, channel, on }).then(settle, reportError);
+    },
+    onSlackLink: () => {
+      linkSlack().then(settle, reportError);
+    },
+    onSlackUnlink: () => {
+      unlinkSlack().then(settle, reportError);
+    },
+    onEmailTest: () =>
+      testEmail().then((outcome) => {
+        const sent = outcome.ok ? `A test email is on its way to ${outcome.value.sentTo}.` : '';
+        say(outcome.ok ? sent : sentenceOf(outcome.error), !outcome.ok);
+      }),
+  };
+}
+
+/**
  * Holds this browser's preferences: the appearance is the account menu's own, and the time zone and start page are kept in cookies; a new zone reloads the page so its times follow.
  * @param chosen What the cookies held when the page was drawn.
  * @returns The Preferences page's data and handlers.
@@ -419,7 +457,7 @@ function withDraft(
 }
 
 /**
- * Settings wired to the address and the settings actions: Profile, Preferences and Model keys for everyone, and General, Members, Model access, Budgets, Reminders, Pause new work and Files for an admin, with one change at a time saved to edgar.toml and members' roles as its [access] grants.
+ * Settings wired to the address and the settings actions: Profile, Preferences, Notifications and Model keys for everyone, and General, Members, Model access, Budgets, Reminders, Pause new work and Files for an admin, with one change at a time saved to edgar.toml and members' roles as its [access] grants.
  * @param props Settings' data and the page.
  * @returns The Settings screen.
  */
@@ -445,6 +483,7 @@ export function SettingsView(props: SettingsViewProps) {
   const keys = useKeys(props.chosen.zone);
   const workspaceKeys = useWorkspaceKeys();
   const account = useAccount();
+  const notifications = useNotifications();
   const preferences = usePreferences(props.chosen);
   return (
     <SettingsScreen
@@ -457,6 +496,7 @@ export function SettingsView(props: SettingsViewProps) {
       {...keys}
       {...workspaceKeys}
       {...account}
+      {...notifications}
       {...preferences}
       nav={nav}
       waitingCount={props.waitingCount}

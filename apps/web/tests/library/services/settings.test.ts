@@ -1,5 +1,5 @@
 import type { Outcome, OutputOf } from '@edgar/contracts';
-import type { SaveMark, SaveStep } from '@edgar/ui/screens';
+import type { NotificationsData, SaveMark, SaveStep } from '@edgar/ui/screens';
 import { describe, expect, test } from 'bun:test';
 import { accepted, refused, routedClient } from '#tests/fixtures/runs';
 import {
@@ -156,6 +156,7 @@ describe('pages', () => {
       [
         'profile',
         'preferences',
+        'notifications',
         'keys',
         'general',
         'members',
@@ -165,7 +166,7 @@ describe('pages', () => {
         'pause',
         'files',
       ],
-      ['profile', 'preferences', 'keys'],
+      ['profile', 'preferences', 'notifications', 'keys'],
     ]);
   });
 });
@@ -884,7 +885,7 @@ describe('loadSettings', () => {
     ).toBeUndefined();
   });
 
-  test('reads only the keys of a member who is not an admin, asking for nothing else', async () => {
+  test('reads only the keys and notifications of a member who is not an admin, asking for nothing else', async () => {
     const { client, asked } = routedClient(
       answer(accepted(settings), accepted({ credentials: [credential()] })),
     );
@@ -904,8 +905,43 @@ describe('loadSettings', () => {
           },
         },
       },
-      ['/v1/credentials'],
+      ['/v1/credentials', '/v1/account/notifications'],
     ]);
+  });
+
+  test('gives everyone their notifications, and leaves them out when their route refuses', async () => {
+    const slackOnly = { slack: true, email: false };
+    const shown: NotificationsData = {
+      slack: { linked: true, handle: 'ada' },
+      email: 'ada@example.com',
+      when: {
+        waiting: slackOnly,
+        finished: slackOnly,
+        failed: { slack: true, email: true },
+        keyRefused: { slack: false, email: true },
+        dailySummary: { slack: false, email: false },
+      },
+    };
+    const notificationsOf = async (
+      role: 'admin' | 'viewer',
+      notificationsAnswer: { body: unknown; status: number },
+    ) => {
+      const { client } = routedClient((path) =>
+        path.startsWith('/v1/account/notifications')
+          ? notificationsAnswer
+          : answer(accepted(settings), accepted({ credentials: [] }))(path),
+      );
+      const load = await loadSettings(client, { ...ada, role }, now, 'UTC', 'UTC');
+      return load.kind === 'loaded' && load.settings.state === 'loaded' && load.settings.result.ok
+        ? load.settings.result.value.notifications
+        : 'not loaded';
+    };
+    expect([
+      await notificationsOf('admin', accepted(shown)),
+      await notificationsOf('viewer', accepted(shown)),
+      await notificationsOf('admin', refused),
+      await notificationsOf('viewer', refused),
+    ]).toEqual([shown, shown, undefined, undefined]);
   });
 
   test('refuses the page for a viewer when their keys do not load', async () => {

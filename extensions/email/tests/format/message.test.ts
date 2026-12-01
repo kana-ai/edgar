@@ -173,6 +173,7 @@ describe('mailOf', () => {
     ['unhealthy', 'EDGAR: Unhealthy'],
     ['paused', 'EDGAR: Feed paused'],
     ['daily', 'EDGAR: Daily summary'],
+    ['test', 'EDGAR: Test email'],
   ] as const)('names the %s health state in its subject', (state, subject) => {
     expect(mailOf({ kind: 'health', state, summary: 'It happened.' }).subject).toBe(subject);
   });
