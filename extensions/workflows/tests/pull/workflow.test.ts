@@ -580,7 +580,7 @@ describe('pullReview', () => {
         '- `Apply` and the finding ids, such as `Apply F1 F3`, to apply only those.',
         '- `Skip` to apply none.',
         '',
-        "Or reply `Apply` under a finding's note to apply only that one.",
+        "Or reply `fix it` or `skip` under a finding's note to apply or leave only that one.",
         '',
         'Ask me anything about a finding in a reply, and I will answer here. Only the author of this pull request can approve changes.',
         '',
@@ -923,6 +923,26 @@ describe('pullReview', () => {
     expect(state.log).not.toContain('agent:discuss');
     expect(driven.failure).toBeUndefined();
     expect(state.commits[0]?.message.split('\n')[0]).toBe(`Apply the review suggestions ${ids}`);
+  });
+
+  test('"fix it" in a finding\'s thread approves that finding, and "skip F2" leaves F2 with no discussion', async () => {
+    const state = world();
+    reviewing(state, [onHunk, onLine(12), onLine(13)]);
+    state.answers.push(
+      { answer: 'discuss', text: 'skip F2', by: 'member-1' },
+      { answer: 'discuss', text: 'Fix it!', by: 'member-1', thread: '1' },
+    );
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(flow(state), state, team);
+    expect(state.log).not.toContain('agent:discuss');
+    expect(driven.waiting).toBe('apply');
+    expect(state.commits.map((each) => each.message.split('\n')[0])).toEqual([
+      'Apply the review suggestions F1',
+    ]);
+    const question = state.owed.findLast((write) => write.slot.startsWith('comment:question'));
+    expect(question?.desired).toEndWith(
+      'F3 is still open. Reply `Apply F3` to apply it, or `Skip` to leave it open.',
+    );
   });
 
   test("Skip under a finding's note applies nothing", async () => {

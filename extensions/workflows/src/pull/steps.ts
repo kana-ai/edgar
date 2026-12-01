@@ -38,7 +38,7 @@ import {
   type Reviewable,
   type RunInput,
 } from '../shared/state';
-import { appliedText, doneText, listed, movedText, openIds } from './answers';
+import { appliedText, askIds, doneText, listed, movedText, openIds } from './answers';
 import { Opened, Posted, type ReviewedPull, type Unreviewable } from './state';
 
 const pullId = /^(.+)#([1-9][0-9]{0,9})$/;
@@ -760,7 +760,7 @@ export async function replied(
     return ok(await halted(ports, context, state, movedText, found, 'source'));
   }
   const { chosen = [], text: _text, moved: _moved, ...review } = state.review;
-  if (chosen.length > 0 && openIds(review).length > 0)
+  if (chosen.length > 0 && askIds(review).length > 0)
     return ok(new Jump('noted', { ...state, review }));
   const lines = summaryOf(state.review);
   const ended = [...lines, doneText].join(' ');

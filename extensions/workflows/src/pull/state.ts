@@ -53,7 +53,7 @@ const Landed = z.strictObject({
   commit: commitId.exactOptional(),
 });
 
-/** The review Edgar posted and what came of it: its id and link, its findings, the exchanges so far with the discussion's turns, the revised suggestions still to post, when the pull request's comments were last read for an answer no question waited for, the findings the author applied by a reply under their notes until that read joins them with the author's other answers, and, once the author chose, the ids this round applies with their words and whether the branch moved before the fix or the push; across rounds, the findings applied so far, the newest commit Edgar pushed, which the next round goes onto and the moved check compares with, and the tree's fingerprint that push left; and why the last answer was refused, which the next question starts with. */
+/** The review Edgar posted and what came of it: its id and link, its findings, the exchanges so far with the discussion's turns, the revised suggestions still to post, when the pull request's comments were last read for an answer no question waited for, the findings the author applied by a reply under their notes until that read joins them with the author's other answers, and, once the author chose, the ids this round applies with their words and whether the branch moved before the fix or the push; across rounds, the findings applied so far, the newest commit Edgar pushed, which the next round goes onto and the moved check compares with, and the tree's fingerprint that push left; why the last answer was refused, which the next question starts with; and the findings the author left open, which no question asks about again. */
 const Discussion = z.strictObject({
   id: z.string().min(1).max(100),
   url: z.string().max(2048),
@@ -70,6 +70,7 @@ const Discussion = z.strictObject({
   done: z.array(Landed).max(upheldLimit).exactOptional(),
   tree: z.string().min(1).max(200).exactOptional(),
   said: z.string().min(1).max(1000).exactOptional(),
+  left: z.array(z.string().min(1).max(100)).max(upheldLimit).exactOptional(),
 });
 
 /** After the review was posted on the pull request: the reviewed state with the pull request, the change's diff the discussion reads, and the review. */

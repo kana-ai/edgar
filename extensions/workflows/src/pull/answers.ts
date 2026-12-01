@@ -10,6 +10,7 @@ import type { CardPorts } from '../shared/ports';
 import { carried, reread, type Reply } from '../shared/reply';
 import { ApplyAnswer, ApplyOption, type Halt, upheldLimit } from '../shared/state';
 import { exchangeLimit, Posted } from './state';
+import { idsIn, plainAnswer, type PlainAnswer } from './words';
 
 /** The answers the question after a review offers as buttons; applying some findings is written as `Apply F1 F3`, since a button carries no finding ids. */
 const OfferedOption = ApplyOption.exclude(['apply']);
@@ -34,7 +35,7 @@ const applyComment = [
   '- `Apply` and the finding ids, such as `Apply F1 F3`, to apply only those.',
   '- `Skip` to apply none.',
   '',
-  "Or reply `Apply` under a finding's note to apply only that one.",
+  "Or reply `fix it` or `skip` under a finding's note to apply or leave only that one.",
   '',
   'Ask me anything about a finding in a reply, and I will answer here. Only the author of this pull request can approve changes.',
   '',
@@ -138,13 +139,23 @@ export function openIds(review: Posted['review']): readonly string[] {
 }
 
 /**
+ * Lists the open findings the review still asks about: those no fix round applied and the author did not leave.
+ * @param review The posted review.
+ * @returns Their ids.
+ */
+export function askIds(review: Posted['review']): readonly string[] {
+  const left = new Set(review.left ?? []);
+  return openIds(review).filter((id) => !left.has(id));
+}
+
+/**
  * Says which findings are still open and how to apply or skip them, after what came before.
  * @param review The posted review.
  * @param lead The sentences before it.
  * @returns The comment.
  */
 function openText(review: Posted['review'], lead: readonly string[]): string {
-  const open = openIds(review);
+  const open = askIds(review);
   const only = open.length === 1 ? open[0] : undefined;
   const how =
     only === undefined
@@ -240,8 +251,8 @@ async function approver(
   return ports.admin(context, by);
 }
 
-/** An Apply all, Apply with ids or Skip read from a comment, as the review keeps the author's choice. */
-type Missed = Pick<Posted['review'], 'chosen' | 'text'>;
+/** An Apply all, Apply with ids or Skip read from a comment, as the review keeps the author's choice, and the findings the author left. */
+type Missed = Pick<Posted['review'], 'chosen' | 'text' | 'left'>;
 
 /**
  * Reads what the pull request's author or a workspace Admin answered in the comments written since the comments were last read, oldest first; anyone else's comments are left.
@@ -297,12 +308,25 @@ function inFindingOrder(
 }
 
 /**
- * Joins the author's answers into one choice: every finding an `Apply` under its note applied, the one that woke the run among them, together with the newest Apply all, Apply with ids or Skip in the conversation; a Skip counts only when no note was applied.
+ * Joins the author's answers into one choice: every finding an `Apply` under its note applied, the one that woke the run among them, together with the newest Apply all, Apply with ids or Skip in the conversation; a Skip counts only when no note was applied. Every finding the author left is kept left.
  * @param review The review, with the findings a reply under their notes applied.
  * @param choices The author's choices read since the last read, oldest first.
  * @returns The choice, nothing when there is none.
  */
 function joined(review: Posted['review'], choices: readonly Choice[]): Missed {
+  const leaves = choices.flatMap((choice) => (choice.kind === 'leave' ? choice.ids : []));
+  const left = new Set([...(review.left ?? []), ...leaves]);
+  const kept = leaves.length === 0 ? {} : { left: inFindingOrder(review.findings, left) };
+  return { ...kept, ...choiceJoined(review, choices) };
+}
+
+/**
+ * Joins the author's applies and skips into one choice, as `joined` says.
+ * @param review The review, with the findings a reply under their notes applied.
+ * @param choices The author's choices read since the last read, oldest first.
+ * @returns The choice, nothing when there is none.
+ */
+function choiceJoined(review: Posted['review'], choices: readonly Choice[]): Missed {
   const woke = review.applied ?? [];
   const threads = choices.flatMap((choice) =>
     choice.kind === 'apply' && choice.threaded === true ? [choice] : [],
@@ -472,6 +496,8 @@ export async function offered(
   const next = { ...state, review };
   if (review.findings.length === 0) return ok(new Jump('replied', next));
   if (review.chosen !== undefined) return ok(await followed(ports, context, next, review.chosen));
+  if (askIds(review).length === 0)
+    return ok(new Jump('replied', { ...next, review: { ...review, chosen: [] } }));
   return ok(await asked(ports, context, next, said === undefined ? undefined : [said]));
 }
 
@@ -485,7 +511,7 @@ function turn(from: 'person' | 'edgar', text: string): Posted['review']['turns']
   return { from, text: text.slice(0, 4000) };
 }
 
-/** What an answer to the question after a review asks for; an apply `threaded` came as a reply under its finding's note. */
+/** What an answer to the question after a review asks for; an apply `threaded` came as a reply under its finding's note, and a leave keeps the findings it names open without asking about them again. */
 type Choice =
   | {
       readonly kind: 'apply';
@@ -494,21 +520,9 @@ type Choice =
       readonly threaded?: boolean;
     }
   | { readonly kind: 'skip' }
+  | { readonly kind: 'leave'; readonly ids: readonly string[] }
   | { readonly kind: 'unclear' }
   | { readonly kind: 'discuss'; readonly text: string };
-
-/**
- * Reads finding ids from a line, each matched to a posted finding whatever its case, with `and` read as a separator.
- * @param line The line, such as "F1 F3", "f1, f3" or "f1 and f3", as `answerWords` folds it.
- * @param ids The posted findings' ids.
- * @returns The matched ids, or nothing when a word names no finding.
- */
-function idsIn(line: string, ids: readonly string[]): readonly string[] | undefined {
-  const words = line.split(/[\s,]+/).filter((word) => word !== '' && word !== 'and');
-  const matched = words.map((word) => ids.find((id) => id.toLowerCase() === word.toLowerCase()));
-  const found = matched.filter((id) => id !== undefined);
-  return words.length === 0 || found.length < words.length ? undefined : [...new Set(found)];
-}
 
 /**
  * Splits a text into its first line and the lines after it, trimmed.
@@ -541,7 +555,20 @@ function applyChoice(words: string, ids: readonly string[], rest: string | undef
 }
 
 /**
- * Reads what an answer in the conversation asks for: every finding, the findings an `Apply` names on its next line, or on its own line as `Apply F1 F3`, none, or a discussion; @handles and marks are read past, as the engine reads an answer, so `@edgar Apply: F1.` names F1; an `Apply` that names no posted finding is unclear.
+ * Reads a plain-words answer in the conversation: an approval alone applies every finding, with the lines after it as the author's words, and `only` with ids applies those; a leave alone applies none, and `not` or `skip` with ids leaves those.
+ * @param said The plain-words answer.
+ * @param ids The posted findings' ids.
+ * @param rest The lines after the first.
+ * @returns The choice.
+ */
+function plainChoice(said: PlainAnswer, ids: readonly string[], rest: string | undefined): Choice {
+  if (said.kind === 'leave')
+    return said.ids === undefined ? { kind: 'skip' } : { kind: 'leave', ids: said.ids };
+  return { kind: 'apply', ids: said.ids ?? ids, ...(rest === undefined ? {} : { text: rest }) };
+}
+
+/**
+ * Reads what an answer in the conversation asks for: every finding, the findings an `Apply` names on its next line, or on its own line as `Apply F1 F3`, none, plain words such as `fix it`, `skip` or `not F2`, or a discussion; @handles and marks are read past, as the engine reads an answer, so `@edgar Apply: F1.` names F1; an `Apply` that names no posted finding is unclear.
  * @param answer The answer.
  * @param findings The posted findings.
  * @returns The choice.
@@ -561,6 +588,8 @@ function conversationChoice(
     case 'apply':
       return applyChoice(`apply ${answerWords(head)}`, ids, rest);
     case 'discuss': {
+      const said = plainAnswer(head, ids);
+      if (said !== undefined) return plainChoice(said, ids, rest);
       const words = answerWords(head);
       if (words.split(' ')[0] !== 'apply') return { kind: 'discuss', text: answer.text ?? '' };
       return applyChoice(words, ids, rest);
@@ -572,7 +601,7 @@ function conversationChoice(
 }
 
 /**
- * Reads what an answer asks for. A reply under a finding's note whose first line is a bare `Apply` applies that finding alone, with the lines after it as the author's words; one that reads as an answer in the conversation, such as `Apply all`, `Skip` or `Apply F2 F3`, is read as that answer; anything else is a discussion about the finding. A reply under any other note is read as a comment.
+ * Reads what an answer asks for. A reply under a finding's note whose first line approves alone, such as `Apply`, `fix it` or `yes`, applies that finding alone, with the lines after it as the author's words, and one that leaves alone, such as `Skip`, `no` or `leave it`, leaves that finding; one that reads as an answer in the conversation, such as `Apply all` or `Apply F2 F3`, is read as that answer; anything else is a discussion about the finding. A reply under any other note is read as a comment.
  * @param answer The answer.
  * @param findings The posted findings, with their notes.
  * @returns The choice.
@@ -583,19 +612,39 @@ function choiceOf(
 ): Choice {
   const noted = findings.find((each) => answer.thread !== undefined && each.note === answer.thread);
   const { head, rest } = firstLine(answer.text ?? '');
-  const bare = answer.answer === 'discuss' && answerWords(head) === 'apply';
-  if (noted !== undefined && (answer.answer === 'apply' || bare)) {
-    const said = bare ? rest : answer.text;
+  const ids = findings.map((finding) => finding.id);
+  const said = answer.answer === 'discuss' ? plainAnswer(head, ids) : undefined;
+  const bare = said?.ids === undefined ? said?.kind : undefined;
+  if (noted !== undefined && (answer.answer === 'skip' || bare === 'leave'))
+    return { kind: 'leave', ids: [noted.id] };
+  if (noted !== undefined && (answer.answer === 'apply' || bare === 'approve')) {
+    const words = bare === undefined ? answer.text : rest;
     return {
       kind: 'apply',
       ids: [noted.id],
       threaded: true,
-      ...(said === undefined ? {} : { text: said }),
+      ...(words === undefined ? {} : { text: words }),
     };
   }
   const choice = conversationChoice(answer, findings);
   if (noted === undefined || choice.kind !== 'discuss') return choice;
   return { kind: 'discuss', text: `About ${noted.id}: ${choice.text}` };
+}
+
+/**
+ * Keeps the findings the author left open, so no question asks about them again; once none is left to ask about, goes to the reply as a Skip would.
+ * @param state The posted state.
+ * @param ids The findings the author left.
+ * @returns The jump to the read of the comments before the next question, or to the reply.
+ */
+function leftOut(state: Posted, ids: readonly string[]): Jump<'noted' | 'replied', Posted> {
+  const left = inFindingOrder(
+    state.review.findings,
+    new Set([...(state.review.left ?? []), ...ids]),
+  );
+  const review = { ...state.review, left };
+  if (askIds(review).length > 0) return new Jump('noted', { ...state, review });
+  return new Jump('replied', { ...state, review: { ...review, chosen: [] } });
 }
 
 /**
@@ -654,6 +703,7 @@ export async function chosen(
   }
   if (choice.kind === 'skip')
     return ok(new Jump('replied', { ...state, review: { ...state.review, chosen: [] } }));
+  if (choice.kind === 'leave') return ok(leftOut(state, choice.ids));
   const text = choice.text === undefined ? {} : { text: choice.text };
   const listed = inFindingOrder(state.review.findings, new Set(choice.ids));
   const ids = choice.threaded === true ? { applied: listed } : { chosen: listed };
