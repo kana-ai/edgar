@@ -2,8 +2,7 @@
 
 import type { Outcome } from '@edgar/contracts';
 import type { CostLine } from '@edgar/ui/screens';
-import { requestClient } from '#web/library/api/client';
-import { zoneOf } from '#web/library/api/configuration';
+import { requestClient, requestZone } from '#web/library/api/client';
 import { dayRunsOf } from '#web/library/services/usage';
 
 /**
@@ -13,5 +12,5 @@ import { dayRunsOf } from '#web/library/services/usage';
  */
 export async function loadUsageDay(day: string): Promise<Outcome<readonly CostLine[]>> {
   const client = await requestClient();
-  return dayRunsOf(client, day, zoneOf(process.env), new Date());
+  return dayRunsOf(client, day, await requestZone(), new Date());
 }

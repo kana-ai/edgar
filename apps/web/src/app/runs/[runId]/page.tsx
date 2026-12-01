@@ -1,7 +1,6 @@
 import { RunView } from '#web/components/screens/run';
 import { Refused } from '#web/components/shell/states';
-import { requestClient } from '#web/library/api/client';
-import { zoneOf } from '#web/library/api/configuration';
+import { requestClient, requestZone } from '#web/library/api/client';
 import { firstOf } from '#web/library/rules/address';
 import { refusalStateOf, sentenceOf } from '#web/library/rules/outcome';
 import {
@@ -21,7 +20,7 @@ import { shellOf } from '#web/library/services/shell';
  */
 async function turnsAfter(runId: string, cursor: string): Promise<TurnsPage> {
   'use server';
-  return loadTurns(await requestClient(), runId, cursor, zoneOf(process.env));
+  return loadTurns(await requestClient(), runId, cursor, await requestZone());
 }
 
 /**
@@ -53,7 +52,7 @@ export default async function Page(props: {
   const step = firstOf(query['step']);
   const [shell, run] = await Promise.all([
     shellOf(client),
-    loadRun(client, params.runId, history, step, new Date(), zoneOf(process.env)),
+    loadRun(client, params.runId, history, step, new Date(), await requestZone()),
   ]);
   if (!shell.ok) {
     return (

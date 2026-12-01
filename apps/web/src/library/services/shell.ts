@@ -5,6 +5,7 @@ import {
   type Role,
   type RunListItem,
 } from '@edgar/contracts';
+import type { ProfileData } from '@edgar/ui/screens';
 
 /** What the frame around every screen shows: who is signed in and how much waits on them. */
 export type Shell = {
@@ -69,6 +70,22 @@ export function signedInOf(incoming: Pick<Headers, 'get'>): string {
   const vouched = incoming.get(emailHeader);
   if (vouched === null || vouched === '') return 'Not signed in';
   return vouched.slice(vouched.indexOf(':') + 1);
+}
+
+/**
+ * Builds the Profile page from the account and how the request was signed in.
+ * @param shell The signed-in email and role.
+ * @param incoming The page request's headers.
+ * @returns The email and role, with Google and the email's domain when IAP signed the person in.
+ */
+export function profileOf(
+  shell: Pick<Shell, 'email' | 'role'>,
+  incoming: Pick<Headers, 'get'>,
+): ProfileData {
+  const { email, role } = shell;
+  const vouched = incoming.get(emailHeader);
+  if (vouched === null || vouched === '') return { email, role };
+  return { email, role, signIn: { method: 'Google', domain: email.slice(email.indexOf('@') + 1) } };
 }
 
 /**

@@ -1,7 +1,6 @@
 import { AgentsView, AgentView } from '#web/components/screens/agents';
 import { Refused } from '#web/components/shell/states';
-import { requestClient } from '#web/library/api/client';
-import { zoneOf } from '#web/library/api/configuration';
+import { requestClient, requestZone } from '#web/library/api/client';
 import { firstOf } from '#web/library/rules/address';
 import { refusalStateOf, sentenceOf } from '#web/library/rules/outcome';
 import { loadAgent, loadAgents } from '#web/library/services/agents';
@@ -31,7 +30,7 @@ export default async function Page(props: {
   const { waitingCount, viewer } = shell.value;
   const access = viewer ? 'viewer' : 'operator';
   const name = firstOf(query['agent']);
-  const [now, zone] = [new Date(), zoneOf(process.env)];
+  const [now, zone] = [new Date(), await requestZone()];
   if (name === undefined) {
     const { agents, projects } = await loadAgents(client, now, zone);
     return (

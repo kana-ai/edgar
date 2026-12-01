@@ -5,9 +5,11 @@ import {
   type IconSvgElement,
   Key01Icon,
   Notification01Icon,
+  PaintBoardIcon,
   PauseCircleIcon,
   Settings01Icon,
   UserGroupIcon,
+  UserIcon,
   Wallet01Icon,
 } from '#ui/icon/index';
 import { cn } from '#ui/styling/index';
@@ -16,7 +18,11 @@ import type { SettingsPage } from './types';
 type Link = readonly [SettingsPage, string, IconSvgElement];
 
 /** The pages every member has, about their own account. */
-const ACCOUNT = [['keys', 'Model keys', Key01Icon]] as const satisfies readonly Link[];
+const ACCOUNT = [
+  ['profile', 'Profile', UserIcon],
+  ['preferences', 'Preferences', PaintBoardIcon],
+  ['keys', 'Model keys', Key01Icon],
+] as const satisfies readonly Link[];
 
 /** The pages only an admin has, about the whole workspace. */
 const WORKSPACE = [
