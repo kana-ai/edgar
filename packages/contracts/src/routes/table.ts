@@ -128,25 +128,25 @@ export const routes = {
     mcp: false,
     cli: { command: ['account', 'notifications', 'when'] },
   },
-  accountSlackLink: {
+  accountChatLink: {
     method: 'POST',
-    path: '/v1/account/notifications/slack',
+    path: '/v1/account/notifications/chat',
     role: 'viewer',
     input: nothing,
     output: Notifications,
     refusals: findRefusals,
     mcp: false,
-    cli: { command: ['account', 'notifications', 'slack', 'link'] },
+    cli: { command: ['account', 'notifications', 'chat', 'link'] },
   },
-  accountSlackUnlink: {
+  accountChatUnlink: {
     method: 'DELETE',
-    path: '/v1/account/notifications/slack',
+    path: '/v1/account/notifications/chat',
     role: 'viewer',
     input: nothing,
     output: Notifications,
     refusals: readRefusals,
     mcp: false,
-    cli: { command: ['account', 'notifications', 'slack', 'unlink'] },
+    cli: { command: ['account', 'notifications', 'chat', 'unlink'] },
   },
   accountNotificationsTest: {
     method: 'POST',

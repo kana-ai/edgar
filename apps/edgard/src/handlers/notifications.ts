@@ -30,7 +30,7 @@ type Shown = OutputOf<'accountNotifications'>;
 const testSummary =
   'This is a test from EDGAR. The notices you choose in Settings › Notifications reach this address.';
 
-/** The direct message that confirms a Slack link. */
+/** The direct message that confirms a chat link. */
 const linkedSummary =
   'Linked. EDGAR will message you here about the runs you chose in Settings › Notifications.';
 
@@ -45,16 +45,20 @@ function askerOf(context: HandlerContext): Result<MemberId, Problem> {
 }
 
 /**
- * Reads where a person hears notices and what they chose for each event, every choice they never changed at its default.
- * @param database The database.
+ * Reads where a person hears notices and what they chose for each event, every choice they never changed at its default, with the name of the chat service when a chat extension is mounted.
+ * @param dependencies The database and the personal senders.
  * @param member The person.
  * @returns Their notifications, or the database failure; a person who left has none.
  */
-async function shownOf(database: Database, member: MemberId): Promise<Result<Shown, Problem>> {
+async function shownOf(
+  dependencies: NotificationsDependencies,
+  member: MemberId,
+): Promise<Result<Shown, Problem>> {
+  const { database } = dependencies;
   const found = await read(database, async (reader) => {
     const row = await reader
       .selectFrom('members')
-      .select(['email', 'slack_handle'])
+      .select(['email', 'chat_handle'])
       .where('id', '=', member)
       .executeTakeFirst();
     const choices = await choicesOf(reader, [member]);
@@ -64,9 +68,10 @@ async function shownOf(database: Database, member: MemberId): Promise<Result<Sho
   const { row, when } = found.value;
   if (row === undefined || when === undefined)
     return err(problem(errors, 'error_account_member_only'));
-  const slack: Shown['slack'] =
-    row.slack_handle === null ? { linked: false } : { linked: true, handle: row.slack_handle };
-  return ok({ slack, email: row.email, when });
+  const chat: Shown['chat'] =
+    row.chat_handle === null ? { linked: false } : { linked: true, handle: row.chat_handle };
+  const chatService = senderOf(dependencies.senders, 'chat')?.service ?? null;
+  return ok({ chat, chatService, email: row.email, when });
 }
 
 /**
@@ -83,26 +88,26 @@ function senderOf(
 }
 
 /**
- * Builds the handler that answers the caller's own notifications: their linked Slack handle, their sign-in address and their choices.
- * @param dependencies The database.
+ * Builds the handler that answers the caller's own notifications: their linked chat handle and the chat service's name, their sign-in address and their choices.
+ * @param dependencies The database and the personal senders.
  * @returns The handler.
  */
 export function createAccountNotifications(
-  dependencies: Pick<NotificationsDependencies, 'database'>,
+  dependencies: NotificationsDependencies,
 ): Handler<'accountNotifications'> {
   return async (_input, context) => {
     const member = askerOf(context);
-    return member.ok ? shownOf(dependencies.database, member.value) : member;
+    return member.ok ? shownOf(dependencies, member.value) : member;
   };
 }
 
 /**
  * Builds the handler that turns one event on or off in one place for the caller only, then answers their notifications.
- * @param dependencies The database.
+ * @param dependencies The database and the personal senders.
  * @returns The handler.
  */
 export function createAccountNotificationsWhen(
-  dependencies: Pick<NotificationsDependencies, 'database'>,
+  dependencies: NotificationsDependencies,
 ): Handler<'accountNotificationsWhen'> {
   return async (input, context) => {
     const member = askerOf(context);
@@ -124,63 +129,68 @@ export function createAccountNotificationsWhen(
         .execute();
       return ok(undefined);
     });
-    return stored.ok ? shownOf(dependencies.database, member.value) : stored;
+    return stored.ok ? shownOf(dependencies, member.value) : stored;
   };
 }
 
 /**
- * Builds the handler that links the caller's Slack account: Slack looks up the address they signed in with, the account it finds gets one direct message straight through the Slack sender, not through the outbox, and only once Slack took it is the account kept on their member row only.
+ * Builds the handler that links the caller's chat account: the chat extension looks up the address they signed in with, the account it finds gets one direct message straight through the chat sender, not through the outbox, and only once the chat service took it is the account kept on their member row only.
  * @param dependencies The database and the personal senders.
- * @returns The handler; no Slack account with that address is not found, and no Slack sender, a failed lookup or a refused message is unavailable.
+ * @returns The handler; no chat account with that address is not found, and no chat sender, a failed lookup or a refused message is unavailable.
  */
-export function createAccountSlackLink(
+export function createAccountChatLink(
   dependencies: NotificationsDependencies,
-): Handler<'accountSlackLink'> {
+): Handler<'accountChatLink'> {
   const { database } = dependencies;
-  const sender = senderOf(dependencies.senders, 'slack');
+  const sender = senderOf(dependencies.senders, 'chat');
+  const service = sender?.service ?? 'Chat';
   const lookup = sender?.lookup;
   return async (_input, context) => {
     const member = askerOf(context);
     if (!member.ok) return member;
     if (sender === undefined || lookup === undefined) {
-      const reason = 'no Slack extension is mounted';
-      return err(problem(errors, 'error_notifier_unavailable', { reason }));
+      const reason = 'no chat extension is mounted';
+      return err(problem(errors, 'error_notifier_unavailable', { service, reason }));
     }
-    const shown = await shownOf(database, member.value);
+    const shown = await shownOf(dependencies, member.value);
     if (!shown.ok) return shown;
     const email = shown.value.email;
     const found = await lookup(email, context.signal);
     if (!found.ok)
-      return err(problem(errors, 'error_notifier_unavailable', { reason: found.error.code }));
+      return err(
+        problem(errors, 'error_notifier_unavailable', { service, reason: found.error.code }),
+      );
     if (found.value === undefined)
-      return err(problem(errors, 'error_slack_user_not_found', { email }));
+      return err(problem(errors, 'error_chat_user_not_found', { service, email }));
     const account = found.value;
     const notice: Notice = { kind: 'health', state: 'test', summary: linkedSummary };
     const delivery = { operationId: `link:${member.value}:${crypto.randomUUID()}`, notice };
-    const to = { slackUser: account.user, email };
+    const to = { chatUser: account.user, email };
     const sent = await sender.send(delivery, to, context.signal);
     if (!sent.ok)
-      return err(problem(errors, 'error_notifier_unavailable', { reason: sent.error.code }));
+      return err(
+        problem(errors, 'error_notifier_unavailable', { service, reason: sent.error.code }),
+      );
     const linked = await transaction(database, async (open) => {
       await open
         .updateTable('members')
-        .set({ slack_user: account.user, slack_handle: account.handle })
+        .set({ chat_user: account.user, chat_handle: account.handle })
         .where('id', '=', member.value)
         .execute();
       return ok(undefined);
     });
-    return linked.ok ? shownOf(database, member.value) : linked;
+    return linked.ok ? shownOf(dependencies, member.value) : linked;
   };
 }
 
 /**
- * Builds the handler that unlinks the caller's Slack account from their member row only; their Slack choices are kept for a later link.
- * @param dependencies The database.
+ * Builds the handler that unlinks the caller's chat account from their member row only; their chat choices are kept for a later link.
+ * @param dependencies The database and the personal senders.
  * @returns The handler.
  */
-export function createAccountSlackUnlink(
-  dependencies: Pick<NotificationsDependencies, 'database'>,
-): Handler<'accountSlackUnlink'> {
+export function createAccountChatUnlink(
+  dependencies: NotificationsDependencies,
+): Handler<'accountChatUnlink'> {
   const { database } = dependencies;
   return async (_input, context) => {
     const member = askerOf(context);
@@ -188,12 +198,12 @@ export function createAccountSlackUnlink(
     const unlinked = await transaction(database, async (open) => {
       await open
         .updateTable('members')
-        .set({ slack_user: null, slack_handle: null })
+        .set({ chat_user: null, chat_handle: null })
         .where('id', '=', member.value)
         .execute();
       return ok(undefined);
     });
-    return unlinked.ok ? shownOf(database, member.value) : unlinked;
+    return unlinked.ok ? shownOf(dependencies, member.value) : unlinked;
   };
 }
 
@@ -206,7 +216,6 @@ export function createAccountSlackUnlink(
 export function createAccountNotificationsTest(
   dependencies: NotificationsDependencies,
 ): Handler<'accountNotificationsTest'> {
-  const { database } = dependencies;
   const sender = senderOf(dependencies.senders, 'email');
   return async (_input, context) => {
     const member = askerOf(context);
@@ -215,12 +224,12 @@ export function createAccountNotificationsTest(
       const reason = 'no email extension is mounted';
       return err(problem(errors, 'error_email_unavailable', { reason }));
     }
-    const shown = await shownOf(database, member.value);
+    const shown = await shownOf(dependencies, member.value);
     if (!shown.ok) return shown;
     const email = shown.value.email;
     const notice: Notice = { kind: 'health', state: 'test', summary: testSummary };
     const delivery = { operationId: `test:${member.value}:${crypto.randomUUID()}`, notice };
-    const sent = await sender.send(delivery, { slackUser: undefined, email }, context.signal);
+    const sent = await sender.send(delivery, { chatUser: undefined, email }, context.signal);
     if (!sent.ok)
       return err(problem(errors, 'error_email_unavailable', { reason: sent.error.code }));
     return ok({ sentTo: email });

@@ -476,15 +476,15 @@ export const errors = {
     description: '#{variable} is not set in the workspace environment, so there is no key to test.',
     fix: 'Set #{variable} in .env, then restart edgard.',
   },
-  error_slack_user_not_found: {
+  error_chat_user_not_found: {
     kind: 'not_found',
-    description: 'No Slack account uses #{email}.',
-    fix: 'Use #{email} as your address in Slack, or sign in to EDGAR with your Slack address, then link again.',
+    description: 'No #{service} account uses #{email}.',
+    fix: 'Use #{email} as your address in #{service}, or sign in to EDGAR with your #{service} address, then link again.',
   },
   error_notifier_unavailable: {
     kind: 'unavailable',
-    description: 'Slack cannot link your account right now (#{reason}).',
-    fix: 'Try again in a moment. If it keeps failing, ask an admin to check the Slack extension and its token.',
+    description: '#{service} cannot link your account right now (#{reason}).',
+    fix: 'Try again in a moment. If it keeps failing, ask an admin to check the #{service} extension and its token.',
   },
   error_email_unavailable: {
     kind: 'unavailable',

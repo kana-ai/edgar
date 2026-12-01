@@ -82,7 +82,7 @@ describe('personal notices', () => {
     await fresh.database
       .insertInto('member_notifications')
       .values([
-        { member_id: bo, event: 'failed', channel: 'slack', enabled: false },
+        { member_id: bo, event: 'failed', channel: 'chat', enabled: false },
         { member_id: bo, event: 'failed', channel: 'email', enabled: true },
       ])
       .execute();
@@ -101,7 +101,7 @@ describe('personal notices', () => {
     await queue();
     expect(await queuedFor('failed:1')).toEqual(
       [
-        personalSubscriber(ada, 'slack'),
+        personalSubscriber(ada, 'chat'),
         personalSubscriber(ada, 'email'),
         personalSubscriber(bo, 'email'),
       ].toSorted(),
@@ -120,7 +120,7 @@ describe('personal notices', () => {
     expect(
       await runStatement(
         fresh.database,
-        sql`INSERT INTO member_notifications (member_id, event, channel, enabled) VALUES (${ada}, 'lunch', 'slack', true)`,
+        sql`INSERT INTO member_notifications (member_id, event, channel, enabled) VALUES (${ada}, 'lunch', 'chat', true)`,
       ),
     ).toMatchObject({
       ok: false,
@@ -141,6 +141,7 @@ function recording(channel: NotifyChannel) {
   const sent: NoticeRecipient[] = [];
   const sender: PersonalSender = {
     channel,
+    service: channel === 'chat' ? 'Teamchat' : 'Email',
     send: async (_delivery, to) => {
       sent.push(to);
       return ok(undefined);
@@ -181,26 +182,26 @@ describe('delivering a personal notice', () => {
     expect(
       await deliverPersonal(fresh.database, [email.sender], rowFor(ada, 'email', 2), signal),
     ).toEqual({ ok: true, value: undefined });
-    expect(email.sent).toEqual([{ email: 'ada-mail@example.com', slackUser: undefined }]);
+    expect(email.sent).toEqual([{ email: 'ada-mail@example.com', chatUser: undefined }]);
   });
 
-  test('skips Slack for a person who linked no account, and sends to the one they linked', async () => {
+  test('skips chat for a person who linked no account, and sends to the one they linked', async () => {
     const bo = await personNamed('bo-slack');
-    const slack = recording('slack');
+    const slack = recording('chat');
     const signal = new AbortController().signal;
     expect(
-      await deliverPersonal(fresh.database, [slack.sender], rowFor(bo, 'slack'), signal),
+      await deliverPersonal(fresh.database, [slack.sender], rowFor(bo, 'chat'), signal),
     ).toEqual({
       ok: true,
       value: 'skipped',
     });
     await fresh.database
       .updateTable('members')
-      .set({ slack_user: 'U0BO000001', slack_handle: 'bo' })
+      .set({ chat_user: 'U0BO000001', chat_handle: 'bo' })
       .where('id', '=', bo)
       .execute();
-    await deliverPersonal(fresh.database, [slack.sender], rowFor(bo, 'slack'), signal);
-    expect(slack.sent).toEqual([{ email: 'bo-slack@example.com', slackUser: 'U0BO000001' }]);
+    await deliverPersonal(fresh.database, [slack.sender], rowFor(bo, 'chat'), signal);
+    expect(slack.sent).toEqual([{ email: 'bo-slack@example.com', chatUser: 'U0BO000001' }]);
   });
 
   test('skips a person who left, and a channel no notifier serves', async () => {
@@ -215,7 +216,7 @@ describe('delivering a personal notice', () => {
       value: 'skipped',
     });
     expect(
-      await deliverPersonal(fresh.database, [email.sender], rowFor(ada, 'slack'), signal),
+      await deliverPersonal(fresh.database, [email.sender], rowFor(ada, 'chat'), signal),
     ).toEqual({
       ok: true,
       value: 'skipped',

@@ -283,7 +283,7 @@ describe('emailNotifier personal sender', () => {
     const fake = replay([answer(202, null)]);
     const notifier = emailNotifier(contextOf(fake.fetch, memoryState().state));
     const delivery = { operationId: 'op-p1', notice: budget };
-    const to = { slackUser: undefined, email: 'ada@example.com' };
+    const to = { chatUser: undefined, email: 'ada@example.com' };
     expect(await notifier.personal?.find?.(delivery, signal)).toEqual({ ok: true, value: false });
     expect(await notifier.personal?.send(delivery, to, signal)).toEqual({
       ok: true,

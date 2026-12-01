@@ -3,15 +3,13 @@ import { Button } from '#ui/button/index';
 import { type Column, Table } from '#ui/data-display/index';
 import { StatePage } from '#ui/feedback/index';
 import { Switch } from '#ui/field/index';
-import { Icon, type IconSvgElement, Mail01Icon, SlackIcon } from '#ui/icon/index';
+import { BubbleChatIcon, Icon, type IconSvgElement, Mail01Icon, SlackIcon } from '#ui/icon/index';
 import { Figure } from '#ui/screens/figures/index';
 import { type Editing, PageTitle, Row, Section } from '#ui/screens/settings/sections/settings-rows';
 import type { NotificationsData, NotifyChannel, NotifyEvent } from '#ui/screens/settings/types';
 
-const CHANNEL_NAMES = { slack: 'Slack', email: 'Email' } as const satisfies Record<
-  NotifyChannel,
-  string
->;
+/** The brand icon of a chat service people know by name; any other service shows a chat bubble. */
+const SERVICE_ICONS: ReadonlyMap<string, IconSvgElement> = new Map([['Slack', SlackIcon]]);
 
 type Event = readonly [NotifyEvent, string];
 
@@ -58,14 +56,14 @@ export type NotificationsSectionProps = {
   data: NotificationsData | undefined;
   editing: Editing;
   onNotify: (event: NotifyEvent, channel: NotifyChannel, on: boolean) => void;
-  onSlackLink: () => void;
-  onSlackUnlink: () => void;
+  onChatLink: () => void;
+  onChatUnlink: () => void;
   onEmailTest: () => Promise<void>;
   onRetry: () => void;
 };
 
 /**
- * What EDGAR tells you and where: your Slack account and email, then a switch per event and place; Slack's switches stay off until Slack is linked.
+ * What EDGAR tells you and where: your chat account and email, then a switch per event and place; the chat switches stay off until a chat account is linked.
  * @param props Your choices, the editing state, read only for the title's locked line, and what changes each.
  * @returns The Notifications page.
  */
@@ -73,8 +71,8 @@ export const NotificationsSection = ({
   data,
   editing,
   onNotify,
-  onSlackLink,
-  onSlackUnlink,
+  onChatLink,
+  onChatUnlink,
   onEmailTest,
   onRetry,
 }: NotificationsSectionProps) => {
@@ -99,13 +97,15 @@ export const NotificationsSection = ({
       </>
     );
   }
+  const chatName = data.chatService ?? 'Chat';
+  const names: Readonly<Record<NotifyChannel, string>> = { chat: chatName, email: 'Email' };
   const switchOf =
     (channel: NotifyChannel) =>
     ([event, label]: Event) => (
       <Switch
-        aria-label={`${CHANNEL_NAMES[channel]}: ${label}`}
+        aria-label={`${names[channel]}: ${label}`}
         checked={data.when[event][channel]}
-        disabled={channel === 'slack' && !data.slack.linked}
+        disabled={channel === 'chat' && !data.chat.linked}
         onCheckedChange={(on: boolean) => {
           onNotify(event, channel, on);
         }}
@@ -113,33 +113,33 @@ export const NotificationsSection = ({
     );
   const columns: readonly Column<Event>[] = [
     { id: 'event', header: 'Event', cell: ([, label]) => label },
-    { id: 'slack', header: CHANNEL_NAMES.slack, width: '84px', cell: switchOf('slack') },
-    { id: 'email', header: CHANNEL_NAMES.email, width: '84px', cell: switchOf('email') },
+    { id: 'chat', header: names.chat, width: '84px', cell: switchOf('chat') },
+    { id: 'email', header: names.email, width: '84px', cell: switchOf('email') },
   ];
   return (
     <>
       {title}
       <Section title="Where">
         <Row
-          lead={<Tile icon={SlackIcon} />}
-          label="Slack"
+          lead={<Tile icon={SERVICE_ICONS.get(chatName) ?? BubbleChatIcon} />}
+          label={chatName}
           help={
-            data.slack.linked
-              ? `Direct messages from the EDGAR app, as @${data.slack.handle}`
-              : 'Direct messages from the EDGAR app, once you link your Slack account'
+            data.chat.linked
+              ? `Direct messages from the EDGAR app, as @${data.chat.handle}`
+              : `Direct messages from the EDGAR app, once you link your ${chatName} account`
           }
         >
-          {data.slack.linked ? (
+          {data.chat.linked ? (
             <>
               <span className="inline-flex h-5 items-center rounded-chip bg-ok-soft px-1.5 text-meta font-medium text-ok">
                 Linked
               </span>
-              <Button variant="quiet" onClick={onSlackUnlink}>
+              <Button variant="quiet" onClick={onChatUnlink}>
                 Unlink
               </Button>
             </>
           ) : (
-            <Button onClick={onSlackLink}>Link</Button>
+            <Button onClick={onChatLink}>Link</Button>
           )}
         </Row>
         <Row

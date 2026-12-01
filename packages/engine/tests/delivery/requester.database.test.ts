@@ -95,7 +95,7 @@ describe('notices for the person who started a run', () => {
     await end(run, 'succeeded');
     expect(await personalRows(run)).toEqual([
       {
-        subscriber: `person:${ada}:slack`,
+        subscriber: `person:${ada}:chat`,
         key: `${run}:requester-ended`,
         payload: {
           kind: 'ended',
@@ -113,7 +113,7 @@ describe('notices for the person who started a run', () => {
     await end(run, 'failed');
     expect((await personalRows(run)).map((row) => row.subscriber)).toEqual([
       `person:${bo}:email`,
-      `person:${bo}:slack`,
+      `person:${bo}:chat`,
     ]);
   });
 
@@ -144,7 +144,7 @@ describe('notices for the person who started a run', () => {
       return ok(undefined);
     });
     expect((await personalRows(run)).map(({ subscriber, key }) => ({ subscriber, key }))).toEqual([
-      { subscriber: `person:${cy}:slack`, key: 'asked' },
+      { subscriber: `person:${cy}:chat`, key: 'asked' },
     ]);
   });
 

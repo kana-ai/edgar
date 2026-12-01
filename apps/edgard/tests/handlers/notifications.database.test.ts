@@ -18,8 +18,8 @@ import {
   createAccountNotifications,
   createAccountNotificationsTest,
   createAccountNotificationsWhen,
-  createAccountSlackLink,
-  createAccountSlackUnlink,
+  createAccountChatLink,
+  createAccountChatUnlink,
 } from '../../src/handlers/notifications';
 import { contextOf, unreachableDatabase } from './seed';
 
@@ -88,7 +88,8 @@ function slackSender(
   const asked: string[] = [];
   const sent: { readonly delivery: NoticeDelivery; readonly to: NoticeRecipient }[] = [];
   const sender: PersonalSender = {
-    channel: 'slack',
+    channel: 'chat',
+    service: 'Slack',
     send: async (delivery, to) => {
       sent.push({ delivery, to });
       return answer;
@@ -110,6 +111,7 @@ function emailSender(answer: Result<void, ProviderError>) {
   const sent: { readonly delivery: NoticeDelivery; readonly to: NoticeRecipient }[] = [];
   const sender: PersonalSender = {
     channel: 'email',
+    service: 'Email',
     send: async (delivery, to) => {
       sent.push({ delivery, to });
       return answer;
@@ -121,17 +123,21 @@ function emailSender(answer: Result<void, ProviderError>) {
 describe('accountNotifications', () => {
   test('answers the defaults, unlinked Slack and the sign-in address to a member who chose nothing', async () => {
     const ada = await seedMember('ada');
-    const answer = await createAccountNotifications({ database })({}, await asMember(ada));
+    const answer = await createAccountNotifications({ database, senders: [] })(
+      {},
+      await asMember(ada),
+    );
     if (!answer.ok) throw new Error(`the notifications failed: ${answer.error.code}`);
     expect(routes.accountNotifications.output.parse(answer.value)).toEqual({
-      slack: { linked: false },
+      chat: { linked: false },
+      chatService: null,
       email: ada.email,
       when: notifyDefaults,
     });
   });
 
   test('refuses the local socket, which speaks for nobody', async () => {
-    const answer = await createAccountNotifications({ database })(
+    const answer = await createAccountNotifications({ database, senders: [] })(
       {},
       { scope: localScope(), signal },
     );
@@ -140,7 +146,7 @@ describe('accountNotifications', () => {
 
   test('returns the database failure when the database is down', async () => {
     const ada = await seedMember('ada');
-    const answer = await createAccountNotifications({ database: unreachable })(
+    const answer = await createAccountNotifications({ database: unreachable, senders: [] })(
       {},
       await asMember(ada),
     );
@@ -151,13 +157,13 @@ describe('accountNotifications', () => {
 describe('accountNotificationsWhen', () => {
   test('stores a choice, then changes it in place, on the caller only', async () => {
     const [ada, bob] = await Promise.all([seedMember('ada'), seedMember('bob')]);
-    const when = createAccountNotificationsWhen({ database });
+    const when = createAccountNotificationsWhen({ database, senders: [] });
     const context = await asMember(ada);
     const on = await when({ event: 'dailySummary', channel: 'email', on: true }, context);
-    const off = await when({ event: 'failed', channel: 'slack', on: false }, context);
+    const off = await when({ event: 'failed', channel: 'chat', on: false }, context);
     const again = await when({ event: 'dailySummary', channel: 'email', on: false }, context);
     expect(on).toMatchObject({ ok: true, value: { when: { dailySummary: { email: true } } } });
-    expect(off).toMatchObject({ ok: true, value: { when: { failed: { slack: false } } } });
+    expect(off).toMatchObject({ ok: true, value: { when: { failed: { chat: false } } } });
     expect(again).toMatchObject({ ok: true, value: { when: { dailySummary: { email: false } } } });
     const rows = await database
       .selectFrom('member_notifications')
@@ -167,12 +173,12 @@ describe('accountNotificationsWhen', () => {
       .execute();
     expect(rows).toEqual([
       { member_id: ada.id, event: 'dailySummary', channel: 'email', enabled: false },
-      { member_id: ada.id, event: 'failed', channel: 'slack', enabled: false },
+      { member_id: ada.id, event: 'failed', channel: 'chat', enabled: false },
     ]);
   });
 
   test('refuses the local socket', async () => {
-    const answer = await createAccountNotificationsWhen({ database })(
+    const answer = await createAccountNotificationsWhen({ database, senders: [] })(
       { event: 'waiting', channel: 'email', on: true },
       { scope: localScope(), signal },
     );
@@ -180,13 +186,16 @@ describe('accountNotificationsWhen', () => {
   });
 });
 
-describe('accountSlackLink', () => {
+describe('accountChatLink', () => {
   test("links the Slack account Slack finds for the caller's sign-in address, on their row only", async () => {
     const [ada, bob] = await Promise.all([seedMember('ada'), seedMember('bob')]);
     const slack = slackSender(ok({ user: 'U0ADA00001', handle: 'ada' }));
-    const link = createAccountSlackLink({ database, senders: [slack.sender] });
+    const link = createAccountChatLink({ database, senders: [slack.sender] });
     const answer = await link({}, await asMember(ada));
-    expect(answer).toMatchObject({ ok: true, value: { slack: { linked: true, handle: 'ada' } } });
+    expect(answer).toMatchObject({
+      ok: true,
+      value: { chat: { linked: true, handle: 'ada' }, chatService: 'Slack' },
+    });
     expect(slack.asked).toEqual([ada.email]);
     expect(slack.sent[0]?.delivery.operationId.startsWith(`link:${ada.id}:`)).toBe(true);
     expect(slack.sent).toMatchObject([
@@ -199,28 +208,28 @@ describe('accountSlackLink', () => {
               'Linked. EDGAR will message you here about the runs you chose in Settings › Notifications.',
           },
         },
-        to: { slackUser: 'U0ADA00001', email: ada.email },
+        to: { chatUser: 'U0ADA00001', email: ada.email },
       },
     ]);
     const rows = await database
       .selectFrom('members')
-      .select(['id', 'slack_user', 'slack_handle'])
+      .select(['id', 'chat_user', 'chat_handle'])
       .where('id', 'in', [ada.id, bob.id])
       .execute();
     expect(rows.toSorted((left) => (left.id === ada.id ? -1 : 1))).toEqual([
-      { id: ada.id, slack_user: 'U0ADA00001', slack_handle: 'ada' },
-      { id: bob.id, slack_user: null, slack_handle: null },
+      { id: ada.id, chat_user: 'U0ADA00001', chat_handle: 'ada' },
+      { id: bob.id, chat_user: null, chat_handle: null },
     ]);
   });
 
   test('refuses as not found when no Slack account uses the address', async () => {
     const ada = await seedMember('ada');
     const slack = slackSender(ok(undefined));
-    const answer = await createAccountSlackLink({ database, senders: [slack.sender] })(
+    const answer = await createAccountChatLink({ database, senders: [slack.sender] })(
       {},
       await asMember(ada),
     );
-    expect(answer).toMatchObject({ ok: false, error: { code: 'error_slack_user_not_found' } });
+    expect(answer).toMatchObject({ ok: false, error: { code: 'error_chat_user_not_found' } });
   });
 
   test('refuses as unavailable when Slack fails or no Slack sender can look people up', async () => {
@@ -229,8 +238,8 @@ describe('accountSlackLink', () => {
     const failing = slackSender(err(slackDown));
     const email = emailSender(ok(undefined));
     const answers = [
-      await createAccountSlackLink({ database, senders: [failing.sender] })({}, context),
-      await createAccountSlackLink({ database, senders: [email.sender] })({}, context),
+      await createAccountChatLink({ database, senders: [failing.sender] })({}, context),
+      await createAccountChatLink({ database, senders: [email.sender] })({}, context),
     ];
     expect(answers).toMatchObject([
       { ok: false, error: { code: 'error_notifier_unavailable' } },
@@ -242,7 +251,7 @@ describe('accountSlackLink', () => {
     const ada = await seedMember('ada');
     const refused = { ...slackDown, operation: 'chat.postMessage' };
     const slack = slackSender(ok({ user: 'U0ADA00001', handle: 'ada' }), err(refused));
-    const answer = await createAccountSlackLink({ database, senders: [slack.sender] })(
+    const answer = await createAccountChatLink({ database, senders: [slack.sender] })(
       {},
       await asMember(ada),
     );
@@ -256,15 +265,15 @@ describe('accountSlackLink', () => {
     expect(slack.sent).toHaveLength(1);
     const row = await database
       .selectFrom('members')
-      .select(['slack_user', 'slack_handle'])
+      .select(['chat_user', 'chat_handle'])
       .where('id', '=', ada.id)
       .executeTakeFirstOrThrow();
-    expect(row).toEqual({ slack_user: null, slack_handle: null });
+    expect(row).toEqual({ chat_user: null, chat_handle: null });
   });
 
   test('refuses the local socket', async () => {
     const slack = slackSender(ok({ user: 'U0ADA00001', handle: 'ada' }));
-    const answer = await createAccountSlackLink({ database, senders: [slack.sender] })(
+    const answer = await createAccountChatLink({ database, senders: [slack.sender] })(
       {},
       { scope: localScope(), signal },
     );
@@ -273,31 +282,31 @@ describe('accountSlackLink', () => {
   });
 });
 
-describe('accountSlackUnlink', () => {
+describe('accountChatUnlink', () => {
   test("unlinks the caller's Slack account and keeps their choices", async () => {
     const ada = await seedMember('ada');
     const context = await asMember(ada);
     const slack = slackSender(ok({ user: 'U0ADA00001', handle: 'ada' }));
-    await createAccountSlackLink({ database, senders: [slack.sender] })({}, context);
-    await createAccountNotificationsWhen({ database })(
-      { event: 'finished', channel: 'slack', on: false },
+    await createAccountChatLink({ database, senders: [slack.sender] })({}, context);
+    await createAccountNotificationsWhen({ database, senders: [] })(
+      { event: 'finished', channel: 'chat', on: false },
       context,
     );
-    const answer = await createAccountSlackUnlink({ database })({}, context);
+    const answer = await createAccountChatUnlink({ database, senders: [] })({}, context);
     expect(answer).toMatchObject({
       ok: true,
-      value: { slack: { linked: false }, when: { finished: { slack: false } } },
+      value: { chat: { linked: false }, when: { finished: { chat: false } } },
     });
     const row = await database
       .selectFrom('members')
-      .select(['slack_user', 'slack_handle'])
+      .select(['chat_user', 'chat_handle'])
       .where('id', '=', ada.id)
       .executeTakeFirstOrThrow();
-    expect(row).toEqual({ slack_user: null, slack_handle: null });
+    expect(row).toEqual({ chat_user: null, chat_handle: null });
   });
 
   test('refuses the local socket', async () => {
-    const answer = await createAccountSlackUnlink({ database })(
+    const answer = await createAccountChatUnlink({ database, senders: [] })(
       {},
       { scope: localScope(), signal },
     );
@@ -317,7 +326,7 @@ describe('accountNotificationsTest', () => {
     );
     expect(answer).toEqual(ok({ sentTo: ada.email }));
     expect(email.sent).toHaveLength(1);
-    expect(email.sent[0]?.to).toEqual({ slackUser: undefined, email: ada.email });
+    expect(email.sent[0]?.to).toEqual({ chatUser: undefined, email: ada.email });
     expect(email.sent[0]?.delivery.notice).toMatchObject({ kind: 'health', state: 'test' });
     const queued = await database
       .selectFrom('outbox')
