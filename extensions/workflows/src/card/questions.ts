@@ -24,13 +24,14 @@ export const answerLabels = {
   string
 >;
 
-/** The question a person wait shows: the wait, its text, the one sentence a chat channel shows, its answers, and the answer Edgar recommends, which the text also says. */
+/** The question a person wait shows: the wait, its text, the one sentence a chat channel shows, its answers, the answer Edgar recommends, which the text also says, and the comment it is posted as when the wait words its own. */
 interface Question {
   readonly waitStep: z.infer<typeof Slotted>['asked'][number];
   readonly prompt: string;
   readonly brief: string;
   readonly options: readonly QuestionOption[];
   readonly recommendation?: keyof typeof answerLabels;
+  readonly comment?: string;
 }
 
 /**
@@ -59,11 +60,11 @@ export function optionsOf(
 }
 
 /**
- * Asks a person before a wait: records the question the wait shows, owes it on the card it came from, on its feed's own mount, as a comment that lists its answers and says how a reply answers it, keyed on the run, the wait and the count so each question is posted once, and queues its Slack notice, all landing with the step's commit; the first question for a wait is posted, a repeat goes into its thread.
+ * Asks a person before a wait: records the question the wait shows, owes it on the card it came from, on its feed's own mount, as a comment that lists its answers and says how a reply answers it, or as the wait's own comment when it words one, keyed on the run, the wait and the count so each question is posted once, and queues its Slack notice, all landing with the step's commit; the first question for a wait is posted, a repeat goes into its thread.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param item The card the question goes on.
- * @param question The wait it is for, its text, its options, how many questions that wait asked with this one, and the run's open pull requests the notice lists.
+ * @param question The wait it is for, its text, its options, how many questions that wait asked with this one, the run's open pull requests the notice lists, and the wait's own comment, if it words one.
  * @returns Nothing.
  */
 export async function raise(
@@ -74,9 +75,10 @@ export async function raise(
     readonly brief: string;
     readonly count: number;
     readonly pulls?: readonly NoticePull[];
+    readonly comment?: string;
   },
 ): Promise<void> {
-  const { count, pulls, brief, ...asked } = question;
+  const { count, pulls, brief, comment, ...asked } = question;
   await ports.ask(context, asked);
   await ports.owe(
     context,
@@ -84,7 +86,7 @@ export async function raise(
       operationId: operationId(`${context.runId}:question:${asked.waitStep}`, count),
       target: item.upstreamId,
       slot: `comment:question:${context.runId}:${asked.waitStep}:${count}`,
-      desired: questionComment(asked.prompt, asked.options),
+      desired: comment ?? questionComment(asked.prompt, asked.options),
       queuedAt: ports.now(),
     },
     'source',

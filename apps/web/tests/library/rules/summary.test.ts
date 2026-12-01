@@ -29,6 +29,28 @@ describe('plainTimeline', () => {
     expect(labels('other.flow')).toEqual(['review, round 1', 'bounce', 'review, round 2', 'vet']);
   });
 
+  test("pr.review's steps after the review read in plain words", () => {
+    const step = (id: string, label: string) => ({ id, label, state: 'done', kind: 'tool' });
+    const sent = Timeline.parse({
+      now: 60,
+      stages: [
+        {
+          id: 'stage-5',
+          label: 'Review',
+          number: 5,
+          state: 'done',
+          steps: [step('a', 'posted'), step('b', 'apply'), step('c', 'discuss'), step('d', 'push')],
+        },
+      ],
+    });
+    expect(plainTimeline('pr.review', sent)?.stages[0]?.steps.map((row) => row.label)).toEqual([
+      'Posted the review on the pull request',
+      'Waiting for the author',
+      'Answer on the pull request',
+      'Pushed the changes',
+    ]);
+  });
+
   test("a stage reads as the server labels it, whatever the workflow's number for it", () => {
     const sent = Timeline.parse({
       now: 60,

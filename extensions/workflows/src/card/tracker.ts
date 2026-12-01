@@ -35,6 +35,7 @@ export function commentSlot(event: string, run: string): Slot {
  * @param state Any state with the run input.
  * @param event The event, such as opened or declined.
  * @param text What the comment says.
+ * @param to With `source`, the comment goes on the item the run came from, on its feed's own mount, such as a pull request under review, in place of the tracker the run's feed names.
  * @returns Nothing.
  */
 export async function comment(
@@ -43,15 +44,17 @@ export async function comment(
   state: { readonly input: RunInput },
   event: string,
   text: string,
+  to?: 'source',
 ): Promise<void> {
   for (const card of cardsOf(state.input)) {
-    await ports.owe(context, {
+    const write = {
       operationId: operationId(`${context.runId}:comment:${event}${card.suffix}`, 0),
       target: card.target,
       slot: commentSlot(event, context.runId),
       desired: text,
       queuedAt: ports.now(),
-    });
+    };
+    await ports.owe(context, write, to);
   }
 }
 

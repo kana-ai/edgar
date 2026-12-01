@@ -1,6 +1,6 @@
 import type { UntrustedText } from '@edgar/core';
 import type { ReadyAction } from '../verdicts/ci';
-import { cutAtWord, sentence } from '../shared/messages';
+import { code, cutAtWord, plain, scrub, sentence, stripped } from '../shared/messages';
 import type { Plan } from './plan';
 import type { Finding, RoundFacts } from '../verdicts/review';
 import type { EvidenceEntry } from '../shared/state';
@@ -40,15 +40,6 @@ export interface BodyInput {
   readonly reviewOff: boolean;
 }
 
-const denied = [
-  /<!--[\s\S]*?(-->|$)/g,
-  /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
-  /(?<![\w.-])\/(srv|home|Users)\/\S*/g,
-  /https?:\/\/(?:[\w-]+\.)*(?:linear\.app|atlassian\.net|asana\.com|trello\.com|clickup\.com|youtrack\.cloud)(?:\/\S*)?/gi,
-  /\b(?!(?:UTF|SHA|ISO|RFC|CVE|GHSA)-)[A-Z][A-Z0-9]{1,9}-\d+\b/g,
-  /edgar:\S*/gi,
-];
-
 const typePrefix =
   /^(?:feat|fix|chore|docs|refactor|perf|test|build|ci|style|revert|bug-fix|improvement|security-fix|performance-fix)(?:\([^)]*\))?!?:\s*/i;
 
@@ -81,45 +72,6 @@ const riskNames = { low: 'Low', medium: 'Medium', high: 'High' } satisfies Recor
   Plan['risk'],
   string
 >;
-
-/**
- * Drops what must never reach a pull request: HTML comments, run ids, internal paths, tracker URLs,
- * card ids and Edgar markers. Drops instead of refusing, so a card title that carries such text still gets a pull request.
- * @param text The text.
- * @returns The text with each match removed, its lines kept.
- */
-function stripped(text: string): string {
-  return denied.reduce((clean, pattern) => clean.replace(pattern, ''), text);
-}
-
-/**
- * Drops what must never reach a pull request, then folds whitespace to one line.
- * @param text The text.
- * @returns The text with each match removed, on one line.
- */
-function scrub(text: string): string {
-  return stripped(text).replace(/\s+/g, ' ').trim();
-}
-
-/**
- * Puts text in an inline code span, where mentions, links and HTML do nothing.
- * @param text The text.
- * @returns The scrubbed text in backticks.
- */
-function code(text: string): string {
-  return `\`${scrub(text).replaceAll('`', "'")}\``;
-}
-
-/**
- * Makes model text inert as markdown: escapes markup characters and puts mentions in code spans.
- * @param text The text.
- * @returns The scrubbed, escaped text.
- */
-function plain(text: string): string {
-  return scrub(text)
-    .replace(/[\\`*_[\]<>#!|~]/g, (mark) => `\\${mark}`)
-    .replace(/@[\w-]+/g, (mention) => `\`${mention}\``);
-}
 
 /**
  * Makes a model's summary inert as markdown and keeps its paragraphs.

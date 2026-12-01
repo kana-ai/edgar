@@ -310,6 +310,12 @@ export const errors = {
     description: 'No forge is mounted as #{mount}.',
     fix: 'Mount a forge extension under #{mount}, or fix the project file.',
   },
+  error_forge_review_unsupported: {
+    kind: 'invalid',
+    description:
+      'The forge mounted as #{mount} cannot post a review, so Edgar did not review pull request #{number}.',
+    fix: 'Mount a forge extension that posts reviews under #{mount}, or stop asking Edgar to review its pull requests.',
+  },
   error_base_missing: {
     kind: 'not_found',
     description: '#{repository} has no branch #{branch}.',

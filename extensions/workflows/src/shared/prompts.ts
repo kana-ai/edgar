@@ -5,6 +5,7 @@ import { factName } from '../verdicts/triage';
 import { siblingsOf } from '../card/parts';
 import type { Finding, RoundFacts } from '../verdicts/review';
 import { advisoryText, failsOnBaseText } from '../verdicts/verify';
+import type { Posted } from '../pull/state';
 import {
   diffLimit,
   reaskReplyLimit,
@@ -450,6 +451,75 @@ export function pullReviewPrompt(state: z.infer<typeof Reviewable>): string {
     voice,
     'Reply with one JSON object: {"findings": [{"id": string, "path": string, "line"?: {"start": number, "end": number}, "severity": "blocker" | "major" | "suggestion", "summary": string, "why": string, "suggestion"?: string}]}. If you could not read the change, reply {"unreviewed": string} saying what stopped you instead; never report that as a finding.',
     fence(untrusted(`${title}\n\n${body}`), 'the pull request'),
+  ].join('\n\n');
+}
+
+/**
+ * Lists review findings for a prompt, each with why and the code it suggests for its lines.
+ * @param findings The findings.
+ * @returns The lines.
+ */
+function suggested(findings: Posted['review']['findings']): string {
+  return findings
+    .flatMap((finding) => [
+      `- ${findingLine(finding)}`,
+      ...(finding.why === undefined ? [] : [`  Why: ${finding.why}`]),
+      ...(finding.suggestion === undefined
+        ? []
+        : [`  Suggested code for those lines:\n${finding.suggestion}`]),
+    ])
+    .join('\n');
+}
+
+/**
+ * The prompt that answers a person on a posted review: the findings as posted, the discussion so far, the person's newest words, the diff, and the pull request last.
+ * @param state The posted state, whose last turn is the person's.
+ * @returns The prompt.
+ */
+export function discussPrompt(state: Posted): string {
+  const { turns, findings } = state.review;
+  const earlier = turns
+    .slice(0, -1)
+    .map((turn) => `${turn.from === 'edgar' ? 'You' : 'Person'}: ${turn.text}`);
+  const { text, cut } = state.diff;
+  const { title, body } = state.input.item;
+  return [
+    'You reviewed this pull request, and a person replied on it. Answer them as its reviewer: explain a finding, or change your mind when they are right. Do not edit anything.',
+    'Your findings as you posted them:',
+    fence(untrusted(suggested(findings) || 'No findings.'), 'your review'),
+    ...(earlier.length === 0
+      ? []
+      : [
+          'The discussion so far, oldest first:',
+          fence(untrusted(earlier.join('\n\n')), 'the discussion'),
+        ]),
+    'The person wrote:',
+    fence(untrusted(turns.at(-1)?.text ?? ''), 'the person'),
+    ...(cut ? ['The diff is cut at a line; read the rest in the checkout.'] : []),
+    fence(untrusted(text || 'The diff is empty.'), 'the diff', { maxBytes: diffLimit * 3 }),
+    voice,
+    'Reply with one JSON object: {"reply": string, "revised": [{"id": string, "suggestion": string, "why": string}]}. "reply" answers the person in a few short sentences. Put in "revised" each finding whose suggested code you change, by its id, with the whole new text of its lines and why; leave it [] otherwise.',
+    fence(untrusted(`${title}\n\n${body}`), 'the pull request'),
+  ].join('\n\n');
+}
+
+/**
+ * The prompt that applies the review findings the pull request's author chose, with their suggested code as guidance and the author's words.
+ * @param state The posted state, with the chosen ids.
+ * @returns The prompt.
+ */
+export function applyPrompt(state: Posted): string {
+  const chosen = new Set(state.review.chosen ?? []);
+  const findings = state.review.findings.filter((finding) => chosen.has(finding.id));
+  return [
+    'The author of this pull request asked you to apply these review findings. Change the checkout so each is fixed. The suggested code is what the review proposed for those lines; use it as guidance. Change only what the findings need. Edit files only: do not commit or push.',
+    fence(untrusted(suggested(findings)), 'the review'),
+    ...instructed(
+      state.review.text === undefined ? [] : [state.review.text],
+      'The author wrote this with their choice; follow it within the findings.',
+    ),
+    voice,
+    'Reply with one JSON object: {"changed": string} saying what you changed, or {"refusal": string} with the reason when a finding cannot or should not be applied.',
   ].join('\n\n');
 }
 
