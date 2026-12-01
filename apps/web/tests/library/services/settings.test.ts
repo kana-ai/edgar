@@ -450,13 +450,15 @@ const credential = (overrides: Partial<CredentialRow> = {}): CredentialRow => ({
 const now = new Date('2026-11-28T10:00:00Z');
 
 describe('keysOf', () => {
-  test('keeps only your own keys, even for an Admin, shows clocks in the zone, and leaves a retired key out', () => {
+  test("keeps only your own keys, even for an Admin, shows clocks in the zone and an API key's last four characters, and leaves a retired key out", () => {
     const keys = keysOf(
       [
         credential(),
         credential({
           credentialId: '00000000-0000-4000-8000-0000000000c2',
           provider: 'openai',
+          kind: 'subscription',
+          hint: null,
           state: 'limited',
           limitedUntil: '2026-11-28T16:00:00.000Z',
           lastCheckedAt: null,
@@ -478,11 +480,12 @@ describe('keysOf', () => {
         kind: 'api_key',
         state: 'active',
         checked: '09:02',
+        hint: '4F2a',
       },
       {
         id: '00000000-0000-4000-8000-0000000000c2',
         provider: 'openai',
-        kind: 'api_key',
+        kind: 'subscription',
         state: 'limited',
         limitedUntil: '16:00',
       },

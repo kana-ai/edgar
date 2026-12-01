@@ -608,6 +608,8 @@ export const KeysAdmin: Story = {
     await expect(canvas.getAllByRole('button', { name: /^Test: / })).toHaveLength(4);
     await expect(canvas.getAllByRole('button', { name: /^Remove: / })).toHaveLength(4);
     await expect(canvas.getByText('1–4 of 4 keys')).toBeVisible();
+    await expect(canvas.getByText('API key · ends in 4F2a')).toBeVisible();
+    await expect(canvas.getByText('Subscription · pays only for runs you start')).toBeVisible();
   },
 };
 

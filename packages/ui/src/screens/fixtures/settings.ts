@@ -169,6 +169,7 @@ export const SETTINGS: SettingsData = {
       kind: 'api_key',
       state: 'active',
       checked: 'Yesterday',
+      hint: '9xQe',
     },
   ],
   pause: {
@@ -270,6 +271,7 @@ export const SETTINGS_KEYS_MIXED: SettingsData = {
       kind: 'api_key',
       state: 'limited',
       limitedUntil: '15:00',
+      hint: '7Lmd',
     },
     {
       id: 'cred_anthropic',
@@ -277,6 +279,7 @@ export const SETTINGS_KEYS_MIXED: SettingsData = {
       kind: 'api_key',
       state: 'broken',
       checked: 'Nov 29',
+      hint: '4F2a',
     },
     {
       id: 'cred_openai_2',
@@ -284,6 +287,7 @@ export const SETTINGS_KEYS_MIXED: SettingsData = {
       kind: 'api_key',
       state: 'active',
       checked: 'Nov 28',
+      hint: 'c81T',
     },
   ],
 };

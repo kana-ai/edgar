@@ -472,6 +472,7 @@ export function keysOf(
             ...(row.lastCheckedAt === null
               ? {}
               : { checked: startedOf(row.lastCheckedAt, now, zone) }),
+            ...(row.hint === null ? {} : { hint: row.hint }),
           },
         ],
   );
