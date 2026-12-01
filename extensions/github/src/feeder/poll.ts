@@ -31,6 +31,8 @@ export interface GithubFeedContext {
     readonly upstream?: boolean | undefined;
     readonly review_label?: string | undefined;
     readonly review_requests?: boolean | undefined;
+    readonly review_teams?: readonly string[] | undefined;
+    readonly review_mentions?: boolean | undefined;
   };
   readonly environment: GithubVariables;
   readonly fetch: Fetcher;
@@ -98,7 +100,10 @@ const Issue = z.object({
     .optional(),
 });
 
-const Viewer = z.object({ id: z.int() });
+const Viewer = z.object({ id: z.int(), login: z.string().max(100) });
+
+/** The account the token belongs to, the token's user or the App's bot: its id and its login. */
+export type Viewer = z.output<typeof Viewer>;
 
 type Issue = z.output<typeof Issue>;
 
@@ -112,12 +117,13 @@ const Comment = z.object({
   html_url: z.url().max(2048),
   issue_url: z.string().max(2048),
   body: z.string().max(1_048_576).nullable(),
-  user: z.object({ id: z.int() }).nullable(),
+  user: z.object({ id: z.int(), type: z.string().max(40).optional() }).nullable(),
   created_at: z.iso.datetime(),
   updated_at: z.iso.datetime(),
 });
 
-type Comment = z.output<typeof Comment>;
+/** One comment on an issue or pull request as GitHub lists it. */
+export type Comment = z.output<typeof Comment>;
 
 /** One page of issue or pull request comments as GitHub lists them. */
 export const Comments = z.array(Comment).max(commentPageSize);
@@ -369,27 +375,27 @@ export function toComment(repo: string, comment: Comment): FeedComment | undefin
 /**
  * Reads one page of a repository's issue and pull request comments changed since a time, oldest change first. A full page moves the time to its last change, or one second on when the whole page shares the time it started at (shortcut: a same-second burst over 100 comments loses the rest, raise the page size if GitHub ever shows one); a short page ends the sweep and re-covers the overlap next time.
  * @param context The token and the fetcher.
- * @param repo The repository.
+ * @param repository The repository.
  * @param since Where the comment sweep stands; null reads from the start.
  * @param signal Cancels the call.
- * @returns The comments, where the sweep stands next and whether it is done, or the classified failure.
+ * @returns The comments as GitHub sends them, where the sweep stands next and whether it is done, or the classified failure.
  */
-async function readComments(
-  context: GithubFeedContext,
-  repo: string,
+export async function readComments(
+  context: Pick<GithubFeedContext, 'environment' | 'fetch'>,
+  repository: string,
   since: string | null,
   signal: AbortSignal,
 ): Promise<
   Result<
     {
-      readonly comments: readonly FeedComment[];
+      readonly comments: readonly Comment[];
       readonly since: string | null;
       readonly done: boolean;
     },
     ProviderError
   >
 > {
-  const call: Call = { operation: 'issues.comments', target: repo, read: true };
+  const call: Call = { operation: 'issues.comments', target: repository, read: true };
   const query = new URLSearchParams({
     sort: 'updated',
     direction: 'asc',
@@ -397,7 +403,7 @@ async function readComments(
   });
   if (since !== null) query.set('since', since);
   const token = credentialOf(context);
-  const path = `/repos/${repo}/issues/comments?${query.toString()}`;
+  const path = `/repos/${repository}/issues/comments?${query.toString()}`;
   const answer = await rest(
     { ...call, method: 'GET', fetch: context.fetch, token, path, etag: null },
     signal,
@@ -405,7 +411,7 @@ async function readComments(
   if (!answer.ok) return answer;
   const page = Comments.safeParse(answer.value.body);
   if (!page.success) return err(badAnswer(call, page.error.issues));
-  const comments = page.data.flatMap((comment) => toComment(repo, comment) ?? []);
+  const comments = page.data;
   const stamps = page.data.map((comment) => Date.parse(comment.updated_at));
   const last = page.data.at(-1)?.updated_at;
   if (page.data.length === commentPageSize && last !== undefined) {
@@ -433,14 +439,24 @@ async function commentsAfter(
   sweep: Sweep,
   step: { readonly next: Sweep; readonly done: boolean },
   signal: AbortSignal,
-): ReturnType<typeof readComments> {
+): Promise<
+  Result<
+    {
+      readonly comments: readonly FeedComment[];
+      readonly since: string | null;
+      readonly done: boolean;
+    },
+    ProviderError
+  >
+> {
   if (!step.done) return ok({ comments: [], since: sweep.comments ?? null, done: false });
   const since = sweep.comments ?? step.next.since;
   const read = await readComments(context, repo, since, signal);
   if (!read.ok) return read;
   const reviews = await readReviews(context, repo, since, signal);
   if (!reviews.ok) return reviews;
-  return ok({ ...read.value, comments: [...read.value.comments, ...reviews.value] });
+  const comments = read.value.comments.flatMap((comment) => toComment(repo, comment) ?? []);
+  return ok({ ...read.value, comments: [...comments, ...reviews.value] });
 }
 
 /**
@@ -490,7 +506,7 @@ function sweepOf(position: Position, repo: string): Sweep {
  */
 async function pollPage(
   context: GithubFeedContext,
-  viewerOf: (signal: AbortSignal) => Promise<Result<number, ProviderError>>,
+  viewerOf: (signal: AbortSignal) => Promise<Result<Viewer, ProviderError>>,
   position: FeedPosition | null,
   signal: AbortSignal,
 ): Promise<Result<PollPage, ProviderError>> {
@@ -525,7 +541,7 @@ async function pollPage(
   const anyAssigned = issues.some((issue) => (issue.assignees ?? []).length > 0);
   const viewer = anyAssigned ? await viewerOf(signal) : undefined;
   if (viewer !== undefined && !viewer.ok) return viewer;
-  const items = await itemsOf(context, repo, issues, viewer?.value, signal);
+  const items = await itemsOf(context, repo, issues, viewer?.value.id, signal);
   if (!items.ok) return items;
   const read = await commentsAfter(context, repo, sweep, step, signal);
   if (!read.ok) return read;
@@ -555,7 +571,7 @@ const issueKey = /^([^#\s/]+\/[^#\s/]+)#([1-9][0-9]{0,9})$/;
  */
 async function readCard(
   context: GithubFeedContext,
-  viewerOf: (signal: AbortSignal) => Promise<Result<number, ProviderError>>,
+  viewerOf: (signal: AbortSignal) => Promise<Result<Viewer, ProviderError>>,
   reference: string,
   signal: AbortSignal,
 ): Promise<Result<FeedItem | undefined, ProviderError>> {
@@ -574,7 +590,7 @@ async function readCard(
   if (issue.data.pull_request !== undefined) return ok(undefined);
   const viewer = (issue.data.assignees ?? []).length > 0 ? await viewerOf(signal) : undefined;
   if (viewer !== undefined && !viewer.ok) return viewer;
-  const items = await itemsOf(context, repo, [issue.data], viewer?.value, signal);
+  const items = await itemsOf(context, repo, [issue.data], viewer?.value.id, signal);
   return items.ok ? ok(items.value[0]) : items;
 }
 
@@ -592,14 +608,14 @@ export function githubFeeder(context: GithubFeedContext): Feeder {
 }
 
 /**
- * Builds the reader of the id of the account the token belongs to, the token's user or the App's bot, which reads it once and keeps it.
+ * Builds the reader of the account the token belongs to, the token's user or the App's bot, its id and login, which reads it once and keeps it.
  * @param context The token and the fetcher.
  * @returns The reader.
  */
 export function viewerReader(
   context: Pick<GithubFeedContext, 'environment' | 'fetch'>,
-): (signal: AbortSignal) => Promise<Result<number, ProviderError>> {
-  let viewer: number | undefined;
+): (signal: AbortSignal) => Promise<Result<Viewer, ProviderError>> {
+  let viewer: Viewer | undefined;
   return async (signal) => {
     if (viewer !== undefined) return ok(viewer);
     const call: Call = { operation: 'user.get', target: undefined, read: true };
@@ -613,7 +629,7 @@ export function viewerReader(
     if (!answer.ok) return answer;
     const parsed = Viewer.safeParse(answer.value.body);
     if (!parsed.success) return err(badAnswer(call, parsed.error.issues));
-    viewer = parsed.data.id;
+    viewer = parsed.data;
     return ok(viewer);
   };
 }

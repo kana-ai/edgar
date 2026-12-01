@@ -10,7 +10,8 @@ import {
 import { z } from 'zod';
 import { query, send, Sha, validNames, type GithubForgeContext } from './request';
 
-const Pull = z.object({
+/** A pull request as GitHub sends it, alone or in a list. */
+export const Pull = z.object({
   number: z.int().min(1),
   node_id: z.string().min(1).max(200),
   html_url: z.url().max(2000),

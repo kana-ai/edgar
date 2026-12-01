@@ -16,6 +16,7 @@ import { sightingKey, tell, type Sighting } from './recurrence';
 import { intake, trustOf } from './trust';
 import { cancelClosed } from './cancel';
 import { stampedFailure } from './claim';
+import { waits } from './family';
 import { cleanedOf, closes, insertItem, misfitOf, skippedFacts, wakes } from './items';
 import { rulesOf, runFor } from './start';
 import type {
@@ -102,7 +103,7 @@ async function targetOf(
 }
 
 /**
- * Stores one fitting item once per version under the polled feed, and starts its run, with the trust, workflow and tracker of the project it routes to, when it wakes one there; a replayed version, Edgar's own item and a self-wake are skipped.
+ * Stores one fitting item once per version under the polled feed, and starts its run, with the trust, workflow and tracker of the project it routes to, when it wakes one there; a replayed version, Edgar's own item, a self-wake and a version whose request waits for its card's run to end are skipped.
  * @param open The page's transaction.
  * @param feed The polled feed.
  * @param raw The item as the feeder read it.
@@ -120,6 +121,9 @@ async function storeItem(
   const trust = intake(raw, rulesOf(feed, options));
   if (trust === 'dropped') return 'skipped';
   const item = cleanedOf(raw);
+  const shared = options.routes?.has(feed.extension) === true;
+  const place = { extension: feed.extension, projectId: shared ? undefined : feed.project_id };
+  if (await waits(open, place, item)) return 'skipped';
   const inserted = await insertItem(open, feed, item, trust);
   if (inserted === undefined) return 'skipped';
   if (closes(feed, item)) await cancelClosed(open, feed, item, options, page);
