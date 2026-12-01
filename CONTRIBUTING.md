@@ -171,7 +171,17 @@ Every extension guide has these sections, in this order: What it does, Before yo
 - Show what the reader should see: a command's output, or the line of `edgar doctor` that passes.
 - Use `example.com`, `acme` and made-up ids. Never a real company, person, host, address or log.
 - Describe what EDGAR guarantees and what an operator sets. Report a weakness as [SECURITY.md](SECURITY.md) says, never in the docs.
-- Run `bun run format` before you commit. Every relative link and anchor must resolve.
+- Run `bun run format` before you commit.
+
+### What the checks enforce
+
+`bun run check` runs [`tools/docs`](tools/docs/README.md), which fails when:
+
+- a relative link or `#anchor` in a Markdown file leads nowhere;
+- a code in a `src/error.ts` catalog has no row in [errors.md](docs/reference/errors.md), or its row says something else, or a row names a code that is gone;
+- the source names an `EDGAR_` variable that [environment.md](docs/reference/environment.md) does not list.
+
+Each problem names the file and line, and the fix.
 
 ## Docs and skills change with the code
 

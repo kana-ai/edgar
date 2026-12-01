@@ -166,4 +166,8 @@ A session starts with an empty environment. EDGAR sets only the variables below,
 
 Project checks and `[[setup]]` steps get the same `PATH`, with the read-only copies of the workspace scripts first when [`[checks] scripts`](configuration.md#checks) is set, `HOME`, `LANG`, `TZ`, `EDGAR_AUTOMATED`, Go variables and `EDGAR_PROJECT_CACHE`, the registry tunnel as `HTTPS_PROXY` and, for Yarn 2 and later, `YARN_HTTPS_PROXY`, and no model variables. A check writes the checkout and reads `EDGAR_PROJECT_CACHE`; a setup step reads the checkout and writes `EDGAR_PROJECT_CACHE`.
 
+EDGAR's own Git commands, never a session or a check, get `EDGAR_GIT_USERNAME` and `EDGAR_GIT_TOKEN`: the code host's credentials, read by EDGAR's credential helper when Git reaches the remote. Do not set them yourself.
+
+The compose file of a project's [`[stack]`](configuration.md#stack) gets `EDGAR_STACK_SLOT` and `EDGAR_STACK_CHECKOUT`. A stack variable cannot start with `EDGAR_STACK_`, `COMPOSE_` or `DOCKER_`.
+
 A check of a run's change also gets `EDGAR_CHANGED_PATHS`: the paths the change touched, relative to the checkout, one per line, so a check can work only on the part that moved, such as building one service of many. It is set and empty when the change touched nothing. It is unset for a setup step and for a check on a copy of the base commit, where the change is not known: a check should then do everything.
