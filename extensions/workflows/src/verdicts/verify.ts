@@ -1,5 +1,5 @@
 import { problem, protectedPaths, type CheckVerdict, type Problem, type Result } from '@edgar/core';
-import { errors } from '@edgar/agents';
+import { errors } from '../error';
 
 /** One check from the project file: a name, the command it runs, and, when set, whether a failure blocks the change, how many seconds it may run, the path globs it watches and the repository folder it runs in. */
 export interface ProjectCheck {

@@ -19,7 +19,7 @@ import {
   type Workflow,
 } from '@edgar/engine';
 import { z } from 'zod';
-import { errors } from '@edgar/agents';
+import { errors } from '../error';
 import { answerText } from '../shared/messages';
 import { voice } from '../shared/prompts';
 import { forgeOf } from '../card/push';

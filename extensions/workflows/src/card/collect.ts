@@ -9,7 +9,7 @@ import {
 } from '@edgar/core';
 import type { StepContext } from '@edgar/engine';
 import type { z } from 'zod';
-import { errors } from '@edgar/agents';
+import { errors } from '../error';
 import type { CardPorts } from '../shared/ports';
 import type { EvidenceEntry, Vetted } from '../shared/state';
 

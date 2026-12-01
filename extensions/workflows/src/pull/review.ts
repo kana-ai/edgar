@@ -10,7 +10,7 @@ import {
 } from '@edgar/core';
 import type { StepContext } from '@edgar/engine';
 import type { z } from 'zod';
-import { errors } from '@edgar/agents';
+import { errors } from '../error';
 import { bounded } from '../card/checks';
 import { forgeOf } from '../card/push';
 import { carried } from '../shared/reply';
