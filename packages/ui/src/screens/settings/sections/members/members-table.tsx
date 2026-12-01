@@ -16,7 +16,7 @@ export type MembersTableProps = Pick<
   /** Admins in the workspace; the last one can't leave. */
   admins: number;
   readOnly: boolean;
-  /** Below about 700px the Added by column hides first. */
+  /** Below about 700px the Last active and Added by columns hide. */
   narrow: boolean;
 };
 
@@ -64,19 +64,19 @@ export const MembersTable = (props: MembersTableProps) => {
           </span>
         ),
     },
-    {
-      id: 'active',
-      header: 'Last active',
-      width: '124px',
-      cell: (entry) => (
-        <span className="text-meta text-muted">
-          {entry.kind === 'member' ? entry.member.lastActive : '—'}
-        </span>
-      ),
-    },
     ...(narrow
       ? []
       : [
+          {
+            id: 'active',
+            header: 'Last active',
+            width: '124px',
+            cell: (entry: Entry) => (
+              <span className="text-meta text-muted">
+                {entry.kind === 'member' ? entry.member.lastActive : '—'}
+              </span>
+            ),
+          },
           {
             id: 'added',
             header: 'Added by',

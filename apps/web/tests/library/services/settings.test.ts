@@ -117,8 +117,19 @@ describe('deniedOf', () => {
       deniedOf('keys', memberPages),
       deniedOf('members', adminPages),
       deniedOf('budgets', memberPages),
+      deniedOf('audit', memberPages),
+      deniedOf('signin', memberPages),
       deniedOf(undefined, memberPages),
-    ]).toEqual(['members', 'general', undefined, undefined, 'budgets', undefined]);
+    ]).toEqual([
+      'members',
+      'general',
+      undefined,
+      undefined,
+      'budgets',
+      'audit',
+      'signin',
+      undefined,
+    ]);
   });
 });
 
