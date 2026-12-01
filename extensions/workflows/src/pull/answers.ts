@@ -1,5 +1,5 @@
-import { ok, operationId, problem, type CallFailure, type Result } from '@edgar/core';
-import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
+import { ok, operationId, problem, type CallFailure, type Forge, type Result } from '@edgar/core';
+import { answerWords, Jump, replyAnswer, type LocalContext, type StepContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '@edgar/agents';
 import { forgeOf } from '../card/push';
@@ -8,7 +8,7 @@ import { comment, halted } from '../card/tracker';
 import { briefOf, plain, prose } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { carried, reread, type Reply } from '../shared/reply';
-import { ApplyOption, type ApplyAnswer, type Halt } from '../shared/state';
+import { ApplyAnswer, ApplyOption, type Halt } from '../shared/state';
 import { exchangeLimit, Posted } from './state';
 
 /** How each answer to the question after a review reads. */
@@ -17,6 +17,12 @@ const applyLabels = {
   apply: 'Apply',
   skip: 'Skip',
 } satisfies Record<z.infer<typeof ApplyOption>, string>;
+
+/** The answers the question after a review offers, as a comment or the web app names them. */
+const applyOptions = ApplyOption.options.map((option) => ({
+  optionId: option,
+  label: applyLabels[option],
+}));
 
 /** The question's comment the first time it is asked: how to answer, how to talk, and who approves. */
 const applyComment = [
@@ -43,8 +49,8 @@ const unclearText =
 /** What the run says when the discussion reached its limit. */
 const cappedText = `We have gone back and forth ${exchangeLimit} times, so I am stopping here and pushing nothing. Ask me for a new review when you are ready.`;
 
-/** What the run says when the branch moved between the review and the fix. */
-const movedText = 'The branch moved since my review; ask me again to review the new head.';
+/** What the run says when the branch moved between the review and the fix, or during the fix. */
+export const movedText = 'The branch moved since my review; ask me again to review the new head.';
 
 /** What the reviewer answers a person on its review: its reply, and each suggestion it changed. */
 const DiscussAnswer = z.strictObject({
@@ -79,23 +85,21 @@ async function headMoved(
 }
 
 /**
- * Posts each suggestion the reviewer changed in a discussion into its note's thread, once per exchange, and keeps it on its finding; a finding with no note, or a forge that cannot reply in a thread, keeps it only. Before a fix the author chose, it reads whether the branch moved since the review.
- * @param ports The ports.
+ * Posts each suggestion the reviewer changed in a discussion into its note's thread, once per exchange; a finding with no note, a note someone deleted, and a forge that cannot reply in a thread get none.
+ * @param forge The project's forge.
  * @param context The step's context.
  * @param state The posted state.
  * @param signal Stops the calls.
- * @returns The state with the suggestions kept, or the failure.
+ * @returns Nothing, or the failure.
  */
-export async function noted(
-  ports: CardPorts,
+async function revisionsSent(
+  forge: Forge,
   context: StepContext,
   state: Posted,
   signal: AbortSignal,
-): Promise<Result<Posted, CallFailure>> {
-  const forge = forgeOf(ports, state.project.mount);
-  if (!forge.ok) return forge;
+): Promise<Result<void, CallFailure>> {
   const { review } = state;
-  const reply = forge.value.replyNote;
+  const reply = forge.replyNote;
   for (const revision of review.revised) {
     const note = review.findings.find((finding) => finding.id === revision.id)?.note;
     if (note === undefined || reply === undefined) continue;
@@ -111,21 +115,82 @@ export async function noted(
       },
       signal,
     );
-    if (!sent.ok) return sent;
+    if (!sent.ok && sent.error.kind !== 'not_found') return sent;
   }
+  return ok(undefined);
+}
+
+/** An Apply all, Apply with ids or Skip read from a comment, as the review keeps the author's choice. */
+type Missed = Pick<Posted['review'], 'chosen' | 'text'>;
+
+/**
+ * Reads the comments the pull request's author wrote since the comments were last read, for an Apply all, Apply with ids or Skip that came while no question waited, such as while the reviewer answered, since only a waiting run is handed a comment; the newest counts. Other words in them, and anyone else's, are left: a person who wants an answer asks again.
+ * shortcut: a comment written between this read and the question that follows it is handed to no run; read again after the question is asked if that is ever seen.
+ * @param forge The project's forge.
+ * @param state The posted state.
+ * @param signal Stops the read.
+ * @returns The choice, nothing when there is none, or the failure.
+ */
+async function missedChoice(
+  forge: Forge,
+  state: Posted,
+  signal: AbortSignal,
+): Promise<Result<Missed, CallFailure>> {
+  const { review } = state;
+  if (review.chosen !== undefined || review.read === undefined || forge.comments === undefined)
+    return ok({});
+  const since = new Date(review.read);
+  const listed = await forge.comments(state.project.repository, state.pull.number, since, signal);
+  if (!listed.ok) return listed;
+  const ids = review.findings.map((finding) => finding.id);
+  const choices = listed.value
+    .filter((comment) => comment.author.id === state.input.item.authorId)
+    .filter((comment) => Date.parse(comment.createdAt) > since.getTime())
+    .flatMap((comment) => {
+      const said = replyAnswer(comment.body, applyOptions);
+      const answer = ApplyAnswer.safeParse({ ...said, by: comment.author.id });
+      return answer.success ? [choiceOf(answer.data, ids)] : [];
+    });
+  const last = choices.filter((choice) => choice.kind === 'apply' || choice.kind === 'skip').at(-1);
+  if (last === undefined) return ok({});
+  if (last.kind === 'skip') return ok({ chosen: [] });
+  return ok({ chosen: [...last.ids], ...(last.text === undefined ? {} : { text: last.text }) });
+}
+
+/**
+ * Posts each suggestion the reviewer changed in a discussion into its note's thread and keeps it on its finding, then reads whether the author chose while no question waited. Before a fix the author chose, it reads whether the branch moved since the review.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The posted state.
+ * @param signal Stops the calls.
+ * @returns The state with the suggestions kept, the time the comments were read and any choice read from them, or the failure.
+ */
+export async function noted(
+  ports: CardPorts,
+  context: StepContext,
+  state: Posted,
+  signal: AbortSignal,
+): Promise<Result<Posted, CallFailure>> {
+  const forge = forgeOf(ports, state.project.mount);
+  if (!forge.ok) return forge;
+  const read = new Date().toISOString();
+  const sent = await revisionsSent(forge.value, context, state, signal);
+  if (!sent.ok) return sent;
+  const missed = await missedChoice(forge.value, state, signal);
+  if (!missed.ok) return missed;
+  const { review } = state;
   const findings = review.findings.map((finding) => {
     const revision = review.revised.find((entry) => entry.id === finding.id);
     return revision === undefined ? finding : { ...finding, ...revision, id: finding.id };
   });
-  const kept = { ...review, findings, revised: [] };
-  if (review.chosen === undefined || review.chosen.length === 0)
-    return ok({ ...state, review: kept });
+  const kept = { ...review, findings, revised: [], read, ...missed.value };
+  if (kept.chosen === undefined || kept.chosen.length === 0) return ok({ ...state, review: kept });
   const moved = await headMoved(ports, state, signal);
   return moved.ok ? ok({ ...state, review: { ...kept, moved: moved.value } }) : moved;
 }
 
 /**
- * Goes on after the review or a discussion: a review with no finding goes to the reply, a choice the author made goes to the fix unless the branch moved, which ends the run declined, and otherwise the question is asked, in full the first time and in one line after.
+ * Goes on after the review or a discussion: a review with no finding, and a Skip, go to the reply, a choice the author made goes to the fix unless the branch moved, which ends the run declined, and otherwise the question is asked, in full the first time and in one line after.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param state The posted state.
@@ -141,16 +206,13 @@ export async function offered(
   const { review } = state;
   if (review.findings.length === 0) return ok(new Jump('replied', state));
   if (review.chosen !== undefined) {
+    if (review.chosen.length === 0) return ok(new Jump('replied', state));
     if (review.moved !== true) return ok(new Jump('fix', state));
     const reason = 'the branch moved since the review';
     const found = problem(errors, 'error_flow_declined', { step: 'apply', reason });
-    return ok(await halted(ports, context, state, movedText, found));
+    return ok(await halted(ports, context, state, movedText, found, 'source'));
   }
   const first = !state.asked.includes('apply');
-  const options = ApplyOption.options.map((option) => ({
-    optionId: option,
-    label: applyLabels[option],
-  }));
   const question =
     'I posted my review. Which findings should I apply? Answer Apply all, Apply with the finding ids, or Skip.';
   const brief = briefOf(
@@ -163,7 +225,7 @@ export async function offered(
       waitStep: 'apply',
       prompt: question,
       brief,
-      options,
+      options: applyOptions,
       comment,
     }),
   );
@@ -211,7 +273,7 @@ function firstLine(text: string): { readonly head: string; readonly rest?: strin
 }
 
 /**
- * Reads what an answer asks for: every finding, the findings an `Apply` names on its next line, or on its own line as `Apply F1 F3`, none, or a discussion; an `Apply` that names no posted finding is unclear.
+ * Reads what an answer asks for: every finding, the findings an `Apply` names on its next line, or on its own line as `Apply F1 F3`, none, or a discussion; @handles and marks are read past, as the engine reads an answer, so `@edgar Apply: F1.` names F1; an `Apply` that names no posted finding is unclear.
  * @param answer The answer.
  * @param ids The posted findings' ids.
  * @returns The choice.
@@ -225,15 +287,15 @@ function choiceOf(answer: z.infer<typeof ApplyAnswer>, ids: readonly string[]): 
       return { kind: 'skip' };
     case 'apply': {
       const { head, rest } = firstLine(answer.text ?? '');
-      const named = idsIn(head, ids);
+      const named = idsIn(answerWords(head), ids);
       if (named === undefined) return { kind: 'unclear' };
       return { kind: 'apply', ids: named, ...(rest === undefined ? {} : { text: rest }) };
     }
     case 'discuss': {
       const text = answer.text ?? '';
       const { head, rest } = firstLine(text);
-      const [word, ...after] = head.split(/\s+/);
-      const named = word?.toLowerCase() === 'apply' ? idsIn(after.join(' '), ids) : undefined;
+      const [word, ...after] = answerWords(head).split(' ');
+      const named = word === 'apply' ? idsIn(after.join(' '), ids) : undefined;
       if (named === undefined) return { kind: 'discuss', text };
       return { kind: 'apply', ids: named, ...(rest === undefined ? {} : { text: rest }) };
     }
@@ -259,7 +321,7 @@ async function exchanged(
   if (exchanges <= exchangeLimit) return { ...state, review: { ...state.review, exchanges } };
   const reason = `the discussion reached ${exchangeLimit} exchanges`;
   const found = problem(errors, 'error_flow_declined', { step: 'apply', reason });
-  return halted(ports, context, state, cappedText, found);
+  return halted(ports, context, state, cappedText, found, 'source');
 }
 
 /**
@@ -308,7 +370,32 @@ export async function chosen(
 }
 
 /**
- * Reads the reviewer's answer to a person: owes its reply on the pull request, escaped, keeps it as a turn, and hands the suggestions it changed on to be posted in their threads; a reply that does not match goes back to the reviewer once.
+ * Puts code in a fence longer than every run of backticks inside it, so the code cannot close the fence early, as a forge fences a suggestion.
+ * @param code The code.
+ * @returns The fenced block.
+ */
+function fenced(code: string): string {
+  const longest = (code.match(/`+/g) ?? []).reduce((most, run) => Math.max(most, run.length), 0);
+  const fence = '`'.repeat(Math.max(3, longest + 1));
+  return `${fence}\n${code === '' || code.endsWith('\n') ? code : `${code}\n`}${fence}`;
+}
+
+/**
+ * Shows a suggestion the reviewer changed for a finding with no note, which has no thread to go in: why, escaped, then the code, fenced.
+ * shortcut: the reply holds every such suggestion in full, so one past the forge's comment limit is refused; cut them if a reviewer ever revises that much at once.
+ * @param revision The changed suggestion.
+ * @returns The text.
+ */
+function suggestionText(revision: {
+  readonly id: string;
+  readonly suggestion: string;
+  readonly why: string;
+}): string {
+  return `Here is a new suggestion for ${revision.id}. ${plain(revision.why)}\n\n${fenced(revision.suggestion)}`;
+}
+
+/**
+ * Reads the reviewer's answer to a person: owes its reply on the pull request, escaped, with each suggestion it changed for a finding with no note in a code block after it, keeps it as a turn, and hands the suggestions it changed on to be posted in their threads; a reply that does not match goes back to the reviewer once.
  * @param ports The ports.
  * @param context The step's context, whose transaction the reply joins.
  * @param reply The reviewer's reply.
@@ -331,10 +418,14 @@ export async function discussed(
     .map(plain)
     .filter((paragraph) => paragraph !== '')
     .join('\n\n');
-  const event = `discussed-${review.exchanges}`;
-  await comment(ports, context, state, event, text || 'I have nothing to add.', 'source');
   const ids = new Set(review.findings.map((finding) => finding.id));
   const revised = said.revised.filter((entry) => ids.has(entry.id));
+  const unnoted = revised.filter(
+    (entry) => review.findings.find((finding) => finding.id === entry.id)?.note === undefined,
+  );
+  const shown = [text || 'I have nothing to add.', ...unnoted.map(suggestionText)];
+  const event = `discussed-${review.exchanges}`;
+  await comment(ports, context, state, event, shown.join('\n\n'), 'source');
   const turns = [...review.turns, turn('edgar', said.reply)];
   return ok(new Jump('noted', { ...state, review: { ...review, turns, revised } }));
 }

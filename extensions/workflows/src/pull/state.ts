@@ -39,7 +39,7 @@ const Turn = z.strictObject({
   text: z.string().min(1).max(4000),
 });
 
-/** The review Edgar posted and what came of it: its id and link, its findings, the exchanges so far with the discussion's turns, the revised suggestions still to post, and, once the author chose, the ids to apply with their words, whether the branch moved before the fix, and the commit that applied them. */
+/** The review Edgar posted and what came of it: its id and link, its findings, the exchanges so far with the discussion's turns, the revised suggestions still to post, when the pull request's comments were last read for an answer no question waited for, and, once the author chose, the ids to apply with their words, whether the branch moved before the fix or the push, and the commit that applied them. */
 const Discussion = z.strictObject({
   id: z.string().min(1).max(100),
   url: z.string().max(2048),
@@ -47,6 +47,7 @@ const Discussion = z.strictObject({
   exchanges: z.int().min(0).max(exchangeLimit),
   turns: z.array(Turn).max(exchangeLimit * 2),
   revised: z.array(Revision).max(70),
+  read: z.iso.datetime().exactOptional(),
   chosen: z.array(z.string().min(1).max(100)).max(70).exactOptional(),
   text: z.string().min(1).max(4000).exactOptional(),
   moved: z.boolean().exactOptional(),

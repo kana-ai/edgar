@@ -78,7 +78,8 @@ describe('person answers', () => {
       text: 'Keep the API',
       by: '583231',
     });
-    expect(RetryAnswer.safeParse({ answer: 'stop', by: 'x'.repeat(101) }).success).toBe(false);
+    expect(RetryAnswer.safeParse({ answer: 'stop', by: 'x'.repeat(300) }).success).toBe(true);
+    expect(RetryAnswer.safeParse({ answer: 'stop', by: 'x'.repeat(301) }).success).toBe(false);
   });
 
   test("the question after a pull request's review reads an option, an Apply with ids, or words alone as a discussion, each with who answered", () => {

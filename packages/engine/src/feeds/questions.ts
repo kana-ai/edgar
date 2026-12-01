@@ -31,6 +31,15 @@ function folded(text: string): string {
     .trim();
 }
 
+/**
+ * Reads a reply's line as an answer reads it: each @handle dropped, then folded, so `@edgar Apply: F1.` reads as `apply f1`.
+ * @param line The line.
+ * @returns The folded words.
+ */
+export function answerWords(line: string): string {
+  return folded(line.replaceAll(/(^|\s)@[\w.-]+/g, ' '));
+}
+
 /** The longest instruction a person wait takes beside or instead of an answer. */
 const longestInstruction = 4000;
 
@@ -47,7 +56,7 @@ export function replyAnswer(
   const lines = body.split('\n').filter((line) => !line.trim().startsWith('>'));
   const first = lines.findIndex((line) => line.trim() !== '');
   if (first === -1) return undefined;
-  const words = folded((lines[first] ?? '').replaceAll(/(^|\s)@[\w.-]+/g, ' '));
+  const words = answerWords(lines[first] ?? '');
   const picked = options.find((option) =>
     [option.label, option.optionId].some((name) => folded(name) === words),
   );

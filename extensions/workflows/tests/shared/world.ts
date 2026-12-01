@@ -59,7 +59,7 @@ export const made = 'b'.repeat(40);
 const pullUrl = 'https://example.com/octo/example/pull/7';
 
 /** A forge failure the fakes give where a test expects no call. */
-const unexpected: ProviderError = {
+export const unexpected: ProviderError = {
   code: 'error_unexpected',
   kind: 'internal',
   message: 'unexpected call',
@@ -129,6 +129,7 @@ export interface World {
   readonly edits: BodyEdit[];
   readonly reviews: ReviewRequest[];
   readonly noteReplies: NoteReply[];
+  noteReply: Result<void, ProviderError>;
   pullHead: string | undefined;
   readonly labeled: { readonly number: number; readonly labels: readonly string[] }[];
   label: Result<void, ProviderError>;
@@ -256,6 +257,7 @@ export function world(): World {
     edits: [],
     reviews: [],
     noteReplies: [],
+    noteReply: ok(undefined),
     pullHead: undefined,
     labeled: [],
     label: ok(undefined),
@@ -395,12 +397,14 @@ function forge(state: World): Forge {
       const notes = (first ?? request).notes.map((note, index) => ({
         path: note.path,
         start: note.start,
+        end: note.end,
         id: `${index + 1}`,
       }));
       return ok({ id: 'r1', url: `${pullUrl}#review-1`, notes });
     },
     replyNote: async (reply) => {
       state.log.push('forge:replyNote');
+      if (!state.noteReply.ok) return state.noteReply;
       if (!state.noteReplies.some((entry) => entry.operationId === reply.operationId))
         state.noteReplies.push(reply);
       return ok({ id: `reply-${state.noteReplies.length}`, url: `${pullUrl}#reply` });

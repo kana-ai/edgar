@@ -38,6 +38,7 @@ import {
   type Reviewed,
   type RunInput,
 } from '../shared/state';
+import { movedText } from './answers';
 import { Opened, Posted, type ReviewedPull, type Unreviewable } from './state';
 
 const pullId = /^(.+)#([1-9][0-9]{0,9})$/;
@@ -322,7 +323,9 @@ export async function started(
     number: state.number,
     reason: state.reason,
   });
-  return ok(await halted(ports, context, state, `I did not review this: ${state.reason}.`, found));
+  return ok(
+    await halted(ports, context, state, `I did not review this: ${state.reason}.`, found, 'source'),
+  );
 }
 
 /**
@@ -390,7 +393,9 @@ export async function passed(
       message: refusal.message,
       fix,
     };
-    return ok(await halted(ports, context, state, `I stopped: ${refusal.message} ${fix}`, found));
+    return ok(
+      await halted(ports, context, state, `I stopped: ${refusal.message} ${fix}`, found, 'source'),
+    );
   }
   const failing = (state.verify?.checks ?? []).filter((check) => check.verdict !== 'passed');
   const checks = failing.map((check) => check.name).join(', ') || refusal.message;
@@ -398,7 +403,7 @@ export async function passed(
   const text = fixed
     ? `I made the changes, but these checks did not pass after them: ${checks}. I pushed nothing.`
     : `I stopped the review, because these checks did not pass: ${checks}.`;
-  return ok(await halted(ports, context, state, text, found));
+  return ok(await halted(ports, context, state, text, found, 'source'));
 }
 
 /**
@@ -427,7 +432,7 @@ export async function applied(
   if ('refusal' in said) {
     const found = problem(errors, 'error_flow_declined', { step: 'fix', reason: said.refusal });
     const text = `I did not apply them: ${plain(said.refusal)} I pushed nothing.`;
-    return ok(await halted(ports, context, state, text, found));
+    return ok(await halted(ports, context, state, text, found, 'source'));
   }
   const { verify: _verify, pull: _pull, diff: _diff, review: _review, ...proved } = state;
   return ok(new Jump('verify', proved));
@@ -488,7 +493,7 @@ function runTrailer(runId: string): string {
  * @param context The step's context.
  * @param state The posted state.
  * @param signal Stops the calls.
- * @returns The state with the pushed commit, the same state when nothing changed, or the failure.
+ * @returns The state with the pushed commit, the same state when nothing changed, the state marked moved when the forge refused the push because the branch moved, or the failure.
  */
 export async function pushedFixes(
   ports: CardPorts,
@@ -507,15 +512,18 @@ export async function pushedFixes(
   const ids = (state.review.chosen ?? []).join(' ');
   const message = `Apply the review suggestions ${ids}\n\n${runTrailer(context.runId)}`;
   const head = await pushed(ports, target.value, message, signal);
-  return head.ok ? ok({ ...state, review: { ...state.review, pushed: head.value } }) : head;
+  if (head.ok) return ok({ ...state, review: { ...state.review, pushed: head.value } });
+  if (head.error.kind === 'conflict')
+    return ok({ ...state, review: { ...state.review, moved: true } });
+  return head;
 }
 
 /**
- * Looks up a push of the fixes whose answer was lost: the branch still at the head the run checked out had none, and a branch at a commit on that head that names the run in its trailer had this run's; any other commit, or a forge that cannot read one, is someone else's push and a conflict.
+ * Looks up a push of the fixes whose answer was lost: the branch still at the head the run checked out had none, and a branch at a commit on that head that names the run in its trailer had this run's; any other commit, or a forge that cannot read one, is someone else's push, so the branch moved.
  * @param ports The ports.
  * @param context The step's context.
  * @param signal Stops the reads.
- * @returns The state with the pushed commit, absent, or the failure.
+ * @returns The state with the pushed commit, the state marked moved, absent, or the failure.
  */
 export async function fixesFound(
   ports: CardPorts,
@@ -533,9 +541,7 @@ export async function fixesFound(
   const forge = forgeOf(ports, project.mount);
   if (!forge.ok) return forge;
   const at = found.value.head;
-  const moved = err(
-    stop(problem(errors, 'error_pull_branch_moved', { branch: target.value.branch, head: at })),
-  );
+  const moved = ok({ ...state.value, review: { ...review, moved: true } });
   if (forge.value.commitOf === undefined) return moved;
   const commit = await forge.value.commitOf(project.repository, at, signal);
   if (!commit.ok) return commit;
@@ -546,7 +552,7 @@ export async function fixesFound(
 }
 
 /**
- * Replies "Applied in" with the pushed commit in the thread of each applied finding's note, once per finding; a finding with no note, a push that changed nothing, and a forge that cannot reply in a thread get none.
+ * Replies "Applied in" with the pushed commit in the thread of each applied finding's note, once per finding; a finding with no note, a note someone deleted, a push that changed nothing, and a forge that cannot reply in a thread get none.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The posted state.
@@ -576,7 +582,7 @@ export async function threaded(
       },
       signal,
     );
-    if (!sent.ok) return sent;
+    if (!sent.ok && sent.error.kind !== 'not_found') return sent;
   }
   return ok(state);
 }
@@ -613,17 +619,22 @@ function summaryOf(review: Posted['review']): readonly string[] {
 }
 
 /**
- * Owes the summary of the review on the pull request, escaped, and queues the review_done notice with it; a review with no finding said all on the pull request already.
+ * Owes the summary of the review on the pull request, escaped, and queues the review_done notice with it; a review with no finding said all on the pull request already. A push the branch's move refused says so on the pull request and ends the run declined.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment and the notice join.
  * @param state The posted state.
- * @returns The same state.
+ * @returns The same state, or the jump that ends the run.
  */
 export async function replied(
   ports: CardPorts,
   context: LocalContext,
   state: Posted,
-): Promise<Result<Posted, CallFailure>> {
+): Promise<Result<Posted | Jump<'ended', z.infer<typeof Halt>>, CallFailure>> {
+  if (state.review.moved === true) {
+    const reason = 'the branch moved during the fix';
+    const found = problem(errors, 'error_flow_declined', { step: 'push', reason });
+    return ok(await halted(ports, context, state, movedText, found, 'source'));
+  }
   const lines = summaryOf(state.review);
   if (lines.length > 0) await comment(ports, context, state, 'reviewed', lines.join(' '), 'source');
   const { number, url } = state.pull;

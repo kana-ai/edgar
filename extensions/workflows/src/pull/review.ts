@@ -142,7 +142,7 @@ function failingLine(state: z.infer<typeof Reviewed>): string[] {
 }
 
 /**
- * The review's own text: its heading, each finding that is not a note with where it is, the checks that did not pass, and where to answer; a review that could not read the change says why.
+ * The review's own text: its heading, every finding with where it is, whether or not it is also a note, the checks that did not pass, and where to answer; a review that could not read the change says why.
  * @param state The reviewed state.
  * @param head The pull request's head commit.
  * @param findings The posted findings, with whether each went on its lines.
@@ -158,12 +158,10 @@ function reviewBody(
     return [`I could not review ${head.slice(0, 7)}: ${plain(unread)}`, ...failingLine(state)].join(
       '\n\n',
     );
-  const listed = findings
-    .filter((entry) => !entry.note)
-    .map(
-      ({ finding }) => `- ${findingLabel(finding)} ${placeOf(finding)} ${plain(finding.summary)}`,
-    );
   const all = findings.map((entry) => entry.finding);
+  const listed = all.map(
+    (finding) => `- ${findingLabel(finding)} ${placeOf(finding)} ${plain(finding.summary)}`,
+  );
   return [
     headingOf(head, all),
     ...(listed.length === 0 ? [] : [listed.join('\n')]),
@@ -185,7 +183,7 @@ function noteBody(finding: z.infer<typeof Finding>): string {
 }
 
 /**
- * Builds the request of the review: a note for each finding that lies on lines of the change, every other finding in its text, asking for changes when one is a blocker.
+ * Builds the request of the review: every finding in its text, and a note for each that lies on lines of the change, asking for changes when one is a blocker.
  * @param state The reviewed state.
  * @param head The pull request's head commit.
  * @param findings The findings, numbered, with whether each goes on its lines.
@@ -250,7 +248,7 @@ async function linesOf(
 }
 
 /**
- * Posts the review on the pull request's head, once per run: the last round's upheld findings, numbered F1, F2 and on, each on its lines when the forge shows them, the rest in its text; a review with no finding only comments. It never approves.
+ * Posts the review on the pull request's head, once per run: the last round's upheld findings, numbered F1, F2 and on, all in its text and each also on its lines when the forge shows them; a review with no finding only comments. It never approves. Only a finding sent as a note is paired with a placed note, by path, first and last line, in order.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The reviewed state.
@@ -289,12 +287,17 @@ export async function posted(
   );
   if (!review.ok) return review;
   const placed = [...review.value.notes];
-  const kept = numbered.map((finding) => {
-    const at = placed.findIndex(
-      (note) => note.path === finding.path && note.start === finding.line?.start,
-    );
-    const [note] = at === -1 ? [] : placed.splice(at, 1);
-    return note === undefined ? finding : { ...finding, note: note.id };
+  const kept = findings.map(({ finding, note }) => {
+    const { line } = finding;
+    const at =
+      !note || line === undefined
+        ? -1
+        : placed.findIndex(
+            (entry) =>
+              entry.path === finding.path && entry.start === line.start && entry.end === line.end,
+          );
+    const [found] = at === -1 ? [] : placed.splice(at, 1);
+    return found === undefined ? finding : { ...finding, note: found.id };
   });
   const { id, url } = review.value;
   const discussion = { id, url, findings: kept, exchanges: 0, turns: [], revised: [] };

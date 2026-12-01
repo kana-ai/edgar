@@ -476,7 +476,7 @@ export const Drafted = Committed.extend({
 const instruction = z.string().trim().min(1).max(4000);
 
 /** Who answered: the forge or tracker account id of the comment that carried the answer, absent for an answer from the web app; a wait that does not ask who answered ignores it. */
-const answeredBy = z.string().min(1).max(100).exactOptional();
+const answeredBy = z.string().min(1).max(300).exactOptional();
 
 /**
  * An answer that picks one of a wait's options, with an optional instruction beside it and who answered.

@@ -189,8 +189,9 @@ function replySteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 6,
       kind: 'local',
       show: true,
+      jumps: ['ended'],
       input: Posted,
-      output: Posted,
+      output: z.union([Posted, Halt]),
       run: (context, state) => replied(ports, context, state),
     }),
     defineLocalStep({

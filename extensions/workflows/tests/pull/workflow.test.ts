@@ -10,9 +10,10 @@ import {
 import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { authorOnlyText } from '../../src/pull/answers';
+import { Posted } from '../../src/pull/state';
 import { pullReview } from '../../src/pull/workflow';
 import type { TreeFacts } from '../../src/shared/ports';
-import { base, drive, made, ports, run, world, type World } from '../shared/world';
+import { base, drive, made, ports, run, unexpected, world, type World } from '../shared/world';
 
 /** The head of the pull request under review. */
 const head = 'c'.repeat(40);
@@ -56,6 +57,17 @@ function comment(index: number, body: string): FeedComment {
     createdAt: '2026-01-02T03:04:05Z',
     source: 'pull',
   };
+}
+
+/**
+ * A comment on the pull request written after every question the run asked so far.
+ * @param author Who wrote it.
+ * @param body What it says.
+ * @returns The comment.
+ */
+function later(author: string, body: string): FeedComment {
+  const at = new Date(Date.now() + 60_000).toISOString();
+  return { ...comment(9, body), author: { id: author, email: undefined }, createdAt: at };
 }
 
 /**
@@ -371,7 +383,7 @@ describe('pullReview', () => {
     ]);
   });
 
-  test('a finding on lines a hunk shows becomes a note with its suggestion, and one outside a hunk, with no lines, or on a file the base changed goes in the text', async () => {
+  test('a finding on lines a hunk shows becomes a note with its suggestion, one outside a hunk, with no lines, or on a file the base changed does not, and the text lists them all', async () => {
     const state = world();
     const elsewhere = { ...onHunk, id: 'd', path: 'src/menu.ts' };
     reviewing(state, [onHunk, offHunk, wholeFile, elsewhere]);
@@ -391,7 +403,7 @@ describe('pullReview', () => {
     expect(review?.body).toBe(
       [
         `Reviewed ${head.slice(0, 7)}: 1 blocker, 2 major, 1 suggestion.`,
-        '- **F2 · suggestion** `src/button.ts:40-42` Double submit on Enter.\n- **F3 · blocker** `src/form.ts` Drops the data.\n- **F4 · major** `src/menu.ts:11` Double submit on Enter.',
+        '- **F1 · major** `src/button.ts:11` Double submit on Enter.\n- **F2 · suggestion** `src/button.ts:40-42` Double submit on Enter.\n- **F3 · blocker** `src/form.ts` Drops the data.\n- **F4 · major** `src/menu.ts:11` Double submit on Enter.',
         'These checks did not pass: `build` (pending).',
         'Tell me in a reply to my question below which of these I should apply.',
       ].join('\n\n'),
@@ -510,6 +522,8 @@ describe('pullReview', () => {
   test.each([
     ['Apply and ids on the next line', byAuthor('apply', 'f2\nKeep the old name.'), 'F2'],
     ['Apply with ids on its own line', byAuthor(undefined, 'Apply F2, F1'), 'F2 F1'],
+    ['Apply after a mention', byAuthor(undefined, '@edgar Apply F2.'), 'F2'],
+    ['Apply with a colon', byAuthor(undefined, 'Apply: F2'), 'F2'],
   ])('%s applies only the findings named', async (_name, answer, ids) => {
     const state = world();
     reviewing(state, [onHunk, offHunk]);
@@ -600,6 +614,55 @@ describe('pullReview', () => {
     expect(state.noteReplies).toEqual([]);
   });
 
+  test('a revised suggestion for a finding with no note is shown in the answer, in a fence longer than any backtick run in it', async () => {
+    const state = world();
+    reviewing(state, [offHunk]);
+    state.answers.push(byAuthor(undefined, 'Can it be shorter?'));
+    state.replies.discuss = JSON.stringify({
+      reply: 'Yes.',
+      revised: [{ id: 'F1', suggestion: 'const fence = "```";', why: 'Shorter.' }],
+    });
+    await drive(flow(state), state, team);
+    const answered = state.owed.find((write) => write.slot === `comment:discussed-1:${run}`);
+    expect(answered?.desired).toBe(
+      'Yes.\n\nHere is a new suggestion for F1. Shorter.\n\n````\nconst fence = "```";\n````',
+    );
+    expect(state.noteReplies).toEqual([]);
+  });
+
+  test('pairs a placed note only with the finding sent as that note, by its path and both lines', async () => {
+    const state = world();
+    reviewing(state, [{ ...onHunk, id: 'x', line: { start: 11, end: 40 } }, onHunk]);
+    state.answers.push(byAuthor(undefined, 'Shorter?'));
+    state.replies.discuss = JSON.stringify({
+      reply: 'Yes.',
+      revised: [
+        { id: 'F1', suggestion: 'a', why: 'One.' },
+        { id: 'F2', suggestion: 'b', why: 'Two.' },
+      ],
+    });
+    await drive(flow(state), state, team);
+    expect(state.noteReplies.map(({ note, body }) => [note, body])).toEqual([
+      ['1', 'Here is a new suggestion for F2. Two.'],
+    ]);
+  });
+
+  test('a note deleted on the pull request skips its reply in the thread instead of failing the run', async () => {
+    const state = world();
+    reviewing(state, [onHunk]);
+    state.answers.push(byAuthor(undefined, 'Shorter?'), byAuthor('apply_all'));
+    state.replies.discuss = JSON.stringify({
+      reply: 'Yes.',
+      revised: [{ id: 'F1', suggestion: '  if (busy) return;', why: 'Shorter.' }],
+    });
+    state.noteReply = { ok: false, error: { ...unexpected, kind: 'not_found' } };
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.commits).toHaveLength(1);
+    expect(state.log.filter((entry) => entry === 'forge:replyNote')).toHaveLength(2);
+  });
+
   test('the discussion ends the run declined past its limit, with nothing pushed', async () => {
     const state = world();
     reviewing(state, [onHunk]);
@@ -625,8 +688,46 @@ describe('pullReview', () => {
     expect(state.owed.at(-1)?.desired).toBe(
       'The branch moved since my review; ask me again to review the new head.',
     );
+    expect(state.toSource).toContain(`comment:ended:${run}`);
     expect(state.log).not.toContain('agent:fix');
   });
+
+  test('a branch that moved during the fix refuses the push, says so on the pull request and ends declined', async () => {
+    const state = world();
+    reviewing(state, [onHunk]);
+    state.answers.push(byAuthor('apply_all'));
+    state.effects.fix = [fixTo('tree-2')];
+    state.commit = { ok: false, error: { ...unexpected, kind: 'conflict' } };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.owed.at(-1)?.desired).toBe(
+      'The branch moved since my review; ask me again to review the new head.',
+    );
+    expect(state.toSource).toContain(`comment:ended:${run}`);
+    expect(state.noteReplies).toEqual([]);
+  });
+
+  test.each([
+    ['the author is applied', 'member-1', 1, 1],
+    ['another team member is not', 'member-2', 0, 2],
+  ])(
+    'an Apply posted while the reviewer answered, so no question waited: from %s',
+    async (_name, author, commits, asked) => {
+      const state = world();
+      reviewing(state, [onHunk]);
+      state.answers.push(byAuthor(undefined, 'Why?'));
+      state.replies.discuss = JSON.stringify({ reply: 'It submits twice.', revised: [] });
+      state.effects.discuss = [
+        (each) => {
+          conversations.set(each, [later(author, 'Why?'), later(author, '@edgar Apply F1')]);
+        },
+      ];
+      state.effects.fix = [fixTo('tree-2')];
+      await drive(flow(state), state, team);
+      expect(state.commits).toHaveLength(commits);
+      expect(state.asked).toHaveLength(asked);
+    },
+  );
 
   test('a fixer that will not apply the findings says why and ends declined', async () => {
     const state = world();
@@ -638,6 +739,7 @@ describe('pullReview', () => {
     expect(state.owed.at(-1)?.desired).toBe(
       'I did not apply them: It would break the \\*API\\*. I pushed nothing.',
     );
+    expect(state.toSource).toContain(`comment:ended:${run}`);
     expect(state.commits).toEqual([]);
   });
 
@@ -774,8 +876,8 @@ describe('pullReview', () => {
   test.each([
     ['the commit the run pushed', made, every, 'found'],
     ['the head the run checked out', head, every, 'absent'],
-    ['a commit a person pushed', 'e'.repeat(40), every, 'error_pull_branch_moved'],
-    ['a commit the forge cannot describe', made, undescribed, 'error_pull_branch_moved'],
+    ['a commit a person pushed', 'e'.repeat(40), every, 'moved'],
+    ['a commit the forge cannot describe', made, undescribed, 'moved'],
   ])(
     'a lost push answer with the branch at %s is read right',
     async (_name, at, dropped, expected) => {
@@ -798,7 +900,9 @@ describe('pullReview', () => {
       const read = found.ok
         ? found.value === 'absent'
           ? 'absent'
-          : 'found'
+          : Posted.safeParse(found.value).data?.review.moved === true
+            ? 'moved'
+            : 'found'
         : 'code' in found.error
           ? found.error.code
           : found.error.kind;

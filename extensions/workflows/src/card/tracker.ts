@@ -93,6 +93,7 @@ export async function moved(
  * @param state Any state with the run input.
  * @param text What the comment says.
  * @param found The problem the run ends with.
+ * @param to `source` to say it where the run's item came from, such as the pull request a review is on, instead of on the card.
  * @returns The jump to the last step.
  */
 export async function halted(
@@ -101,7 +102,8 @@ export async function halted(
   state: { readonly input: RunInput },
   text: string,
   found: Problem,
+  to?: 'source',
 ): Promise<Jump<'ended', z.infer<typeof Halt>>> {
-  await comment(ports, context, state, 'ended', text);
+  await comment(ports, context, state, 'ended', text, to);
   return new Jump('ended', { halt: found });
 }
