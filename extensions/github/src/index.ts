@@ -8,13 +8,7 @@ import { githubForge } from './forge/port';
 import { githubTracker } from './tracker/write';
 
 export { type GithubCredential } from './client/rest';
-export {
-  appCredential,
-  fixedCredential,
-  gitCredential,
-  githubAppVariables,
-  type GithubApp,
-} from './client/token';
+export { appCredential, fixedCredential, githubAppVariables, type GithubApp } from './client/token';
 export { alertsFeeder } from './feeder/alerts';
 export { githubFeeder, type GithubFeedContext } from './feeder/poll';
 export { reviewLabel } from './forge/comments';

@@ -7,6 +7,7 @@ import {
   type CallFailure,
   type FeedComment,
   type Forge,
+  type NoteReplies,
   type NoticePull,
   type Problem,
   type PullRequest,
@@ -627,7 +628,83 @@ export async function fixesFound(
 }
 
 /**
- * Replies "Applied in" with the round's commit in the thread of each note the round applied, once per finding; a finding with no note, a note someone deleted, a push that changed nothing, and a forge that cannot reply in a thread get none.
+ * Builds the "Applied in" reply with the round's commit for each note the round applied, once per finding; a finding with no note, and a push that changed nothing, get none.
+ * @param context The step's context.
+ * @param review The posted review.
+ * @returns The replies, without their repository and pull request.
+ */
+function appliedReplies(context: StepContext, review: Posted['review']): NoteReplies['replies'] {
+  const { done = [], chosen = [], findings } = review;
+  return findings.flatMap((finding) => {
+    const commit = done.find((each) => each.id === finding.id)?.commit;
+    if (finding.note === undefined || commit === undefined || !chosen.includes(finding.id))
+      return [];
+    const operation = operationId(`${context.runId}:note:${finding.id}:applied`, 0);
+    return [
+      { note: finding.note, body: `Applied in ${commit.slice(0, 7)}.`, operationId: operation },
+    ];
+  });
+}
+
+/**
+ * Replies in the thread of each note, as one review where the forge can, else one reply each; a note someone deleted, and a forge that cannot reply in a thread, get none.
+ * @param forge The project's forge.
+ * @param state The posted state.
+ * @param replies The replies.
+ * @param signal Stops the calls.
+ * @returns Nothing, or the failure.
+ */
+async function noteReplies(
+  forge: Forge,
+  state: Posted,
+  replies: NoteReplies['replies'],
+  signal: AbortSignal,
+): Promise<Result<void, CallFailure>> {
+  const { repository } = state.project;
+  const pull = state.pull.number;
+  if (replies.length === 0) return ok(undefined);
+  if (forge.replyNotes !== undefined) {
+    const sent = await forge.replyNotes({ repository, pull, replies }, signal);
+    return !sent.ok && sent.error.kind !== 'not_found' ? sent : ok(undefined);
+  }
+  if (forge.replyNote === undefined) return ok(undefined);
+  for (const reply of replies) {
+    const sent = await forge.replyNote({ ...reply, repository, pull }, signal);
+    if (!sent.ok && sent.error.kind !== 'not_found') return sent;
+  }
+  return ok(undefined);
+}
+
+/**
+ * Withdraws the review's request for changes once a push left no blocker open, naming Edgar's newest commit; it never approves. A review with no blocker, a forge that cannot withdraw a review, and a refusal, such as a branch protection that keeps the review, change nothing and say nothing; only a failure worth trying again fails the step.
+ * @param forge The project's forge.
+ * @param state The posted state.
+ * @param signal Stops the call.
+ * @returns Nothing, or the failure to try again.
+ */
+async function withdrawn(
+  forge: Forge,
+  state: Posted,
+  signal: AbortSignal,
+): Promise<Result<void, CallFailure>> {
+  const { review } = state;
+  const blockers = review.findings.filter((finding) => finding.severity === 'blocker');
+  const open = new Set(openIds(review));
+  const dismiss = forge.dismissReview;
+  if (dismiss === undefined || review.pushed === undefined || blockers.length === 0)
+    return ok(undefined);
+  if (blockers.some((finding) => open.has(finding.id))) return ok(undefined);
+  const message = `The blockers are applied in ${review.pushed.slice(0, 7)}.`;
+  const { repository } = state.project;
+  const done = await dismiss(
+    { repository, pull: state.pull.number, review: review.id, message },
+    signal,
+  );
+  return !done.ok && done.error.retry === 'temporary' ? done : ok(undefined);
+}
+
+/**
+ * Replies "Applied in" with the round's commit in the thread of each note the round applied, as one review where the forge can, which also resolves those threads, then withdraws the review's request for changes once no blocker is open.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The posted state.
@@ -640,28 +717,12 @@ export async function threaded(
   state: Posted,
   signal: AbortSignal,
 ): Promise<Result<Posted, CallFailure>> {
-  const { done = [], chosen = [], findings } = state.review;
   const forge = forgeOf(ports, state.project.mount);
   if (!forge.ok) return forge;
-  const reply = forge.value.replyNote;
-  if (reply === undefined) return ok(state);
-  for (const finding of findings) {
-    const commit = done.find((each) => each.id === finding.id)?.commit;
-    if (finding.note === undefined || commit === undefined || !chosen.includes(finding.id))
-      continue;
-    const sent = await reply(
-      {
-        repository: state.project.repository,
-        pull: state.pull.number,
-        note: finding.note,
-        body: `Applied in ${commit.slice(0, 7)}.`,
-        operationId: operationId(`${context.runId}:note:${finding.id}:applied`, 0),
-      },
-      signal,
-    );
-    if (!sent.ok && sent.error.kind !== 'not_found') return sent;
-  }
-  return ok(state);
+  const sent = await noteReplies(forge.value, state, appliedReplies(context, state.review), signal);
+  if (!sent.ok) return sent;
+  const dismissed = await withdrawn(forge.value, state, signal);
+  return dismissed.ok ? ok(state) : dismissed;
 }
 
 /**

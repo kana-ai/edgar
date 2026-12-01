@@ -197,6 +197,72 @@ describe('post', () => {
     });
   });
 
+  describe('an ask of a person wait', () => {
+    const findings: Notice = {
+      kind: 'ask',
+      card: { id: 'acme/app#16', url: undefined, title: 'Fix the login', source: undefined },
+      question: 'I reviewed pull request #16; which findings should I apply?',
+      ask: {
+        kind: 'question',
+        questionId: 'step-2',
+        options: [
+          { id: 'apply', label: 'Apply all' },
+          { id: 'skip', label: 'Skip' },
+        ],
+        recommended: undefined,
+      },
+      people: [],
+      thread,
+    };
+    const pressed = [
+      { k: 'answer', q: 'step-2', o: 'apply' },
+      { k: 'answer', q: 'step-2', o: 'skip' },
+    ];
+
+    /**
+     * Reads what each button of a posted message carries back.
+     * @param body The message's body.
+     * @returns The buttons' values.
+     */
+    function valuesOf(body: unknown): unknown[] {
+      const Blocks = z.object({
+        blocks: z.array(
+          z.object({ elements: z.array(z.object({ value: z.string().optional() })) }).partial(),
+        ),
+      });
+      const elements = Blocks.parse(body).blocks.flatMap((block) => block.elements ?? []);
+      return elements.flatMap(({ value }): unknown[] =>
+        value === undefined ? [] : [JSON.parse(value)],
+      );
+    }
+
+    test('asked again is one message in the thread with the new buttons, naming whoever answered, and no card', async () => {
+      const notice: Notice = { ...findings, again: { name: 'Ada', email: 'ada@example.com' } };
+      const { result, sent } = await post(notice, [
+        await fixture('lookup'),
+        await fixture('posted'),
+      ]);
+      expect(result).toEqual({ ok: true, value: { thread } });
+      const posts = sent.filter((request) => request.url.endsWith('/chat.postMessage'));
+      expect(posts).toHaveLength(1);
+      const text =
+        'Requires a human again (<@U0ADA00001>): I reviewed pull request #16; which findings should I apply?';
+      expect(posts[0]?.body).toMatchObject({ text, thread_ts: '1795701157.992089' });
+      expect(valuesOf(posts[0]?.body)).toEqual(pressed);
+      expect(JSON.stringify(posts[0]?.body)).not.toContain('Fix the login');
+    });
+
+    test('asked first is the full card in the thread, with its buttons', async () => {
+      const { sent } = await post(findings, [await fixture('posted')]);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.body).toMatchObject({
+        text: 'acme/app#16 - Fix the login\nRequires a human: I reviewed pull request #16; which findings should I apply?',
+        thread_ts: '1795701157.992089',
+      });
+      expect(valuesOf(sent[0]?.body)).toEqual(pressed);
+    });
+  });
+
   test('fails for now, instead of finding nobody to ask, when the lookup of whoever answered fails', async () => {
     const update: Notice = {
       kind: 'question_update',

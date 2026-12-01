@@ -56,9 +56,6 @@ export const askLines = {
   failed: 'I could not file that as a card; the reason is in my log.',
 } as const;
 
-/** A mention of a Slack user, as Slack writes it in a message. */
-const mentions = /<@[A-Z0-9]+>/g;
-
 /** The most characters a card title from an ask keeps. */
 const titleLength = 80;
 
@@ -66,12 +63,12 @@ const titleLength = 80;
 const askLength = 4000;
 
 /**
- * Writes a card title from an ask: its words without the mentions, on one line, cut to 80 characters.
+ * Writes a card title from an ask: its words on one line, cut to 80 characters; the chat channel has already taken its own mentions out.
  * @param text What the person wrote.
  * @returns The title, empty when the ask is only a mention.
  */
 export function titleOf(text: string): string {
-  const plain = text.replace(mentions, '').replace(/\s+/g, ' ').trim();
+  const plain = text.replace(/\s+/g, ' ').trim();
   return plain.length <= titleLength ? plain : `${plain.slice(0, titleLength - 1).trimEnd()}…`;
 }
 
@@ -128,7 +125,7 @@ export async function takeAsk(
     return 'refused';
   }
   await reply(event.thread, askLines.working);
-  const text = event.text.replace(mentions, '').trim().slice(0, askLength);
+  const text = event.text.trim().slice(0, askLength);
   const card = { key: `chat:${event.id}`, title, body: `${text}\n\n${askedLine(email)}` };
   const channel = { thread: event.thread, card };
   const ask = { messageId: messageIdOf(event.id), text, channel };

@@ -1,4 +1,5 @@
 import type { ProviderError } from '../errors/provider';
+import type { Secret } from '../extension/secret';
 import type { Result } from '../result/value';
 import type { FeedComment } from './feeder';
 
@@ -118,6 +119,28 @@ export interface NoteReply {
   readonly operationId: string;
 }
 
+/** Replies Edgar posts in the threads of several review notes of one pull request, each once per its own operation id; the threads they close are marked resolved. */
+export interface NoteReplies {
+  /** The repository the pull request goes into. */
+  readonly repository: RepositoryName;
+  /** The pull request's number. */
+  readonly pull: number;
+  /** Each reply, with the note whose thread it goes into and its operation id. */
+  readonly replies: readonly Omit<NoteReply, 'repository' | 'pull'>[];
+}
+
+/** Edgar's own review that asks for changes, withdrawn with a short message once its blockers are applied. */
+export interface ReviewDismissal {
+  /** The repository the pull request goes into. */
+  readonly repository: RepositoryName;
+  /** The pull request's number. */
+  readonly pull: number;
+  /** The review's id on the forge. */
+  readonly review: string;
+  /** Why it is withdrawn. */
+  readonly message: string;
+}
+
 /** A check's verdict; a check with no conclusion yet is pending, and one the forge could not report is unavailable, never passed. */
 export type CheckVerdict = 'passed' | 'failed' | 'pending' | 'unavailable';
 
@@ -128,10 +151,19 @@ export interface CheckRun {
   readonly verdict: CheckVerdict;
 }
 
+/** How git signs in to a forge's host to clone or fetch a private repository: the host, the user name, and the token, asked for at each call that reaches the host so a short-lived one is never stale. */
+export interface GitAccess {
+  readonly host: string;
+  readonly username: string;
+  readonly token: () => Promise<Result<Secret, ProviderError>>;
+}
+
 /** Pushes, opens draft pull requests and reads checks; Edgar never merges; a person always does. */
 export interface Forge {
   /** The paths the forge itself reads as its own configuration, such as its workflow and code-owner files, which a review never changes in a person's pull request; optional, since a forge may read none. */
   readonly configuration?: readonly string[];
+  /** How git signs in to the forge's host for private repositories; optional, since a forge may serve only public ones or let git in another way. */
+  readonly git?: GitAccess;
   /** The commit a branch points at, or undefined when there is no such branch; how a lost answer is looked up. */
   readonly head: (
     repository: RepositoryName,
@@ -236,6 +268,16 @@ export interface Forge {
     reply: NoteReply,
     signal: AbortSignal,
   ) => Promise<Result<{ readonly id: string; readonly url: string }, ProviderError>>;
+  /** Replies in the threads of several review notes once per operation id each, as one review where the forge can, and marks each of those threads resolved; a note the forge no longer has gets none. Optional, since not every forge threads notes; without it each reply goes through `replyNote`. */
+  readonly replyNotes?: (
+    batch: NoteReplies,
+    signal: AbortSignal,
+  ) => Promise<Result<void, ProviderError>>;
+  /** Withdraws Edgar's own review that asks for changes; a review that no longer asks for changes is success with no write. It never approves. Optional, since not every forge can withdraw a review. */
+  readonly dismissReview?: (
+    dismissal: ReviewDismissal,
+    signal: AbortSignal,
+  ) => Promise<Result<void, ProviderError>>;
   /** Marks a draft ready for review; a pull request already ready is success. */
   readonly ready: (
     repository: RepositoryName,

@@ -62,7 +62,7 @@ export async function runDoctor(
     ...checkForges(workspace.workspace, extensions.forges),
     ...variables,
     ...access,
-    ...checkReplies(extensions.extensions, environment),
+    ...checkReplies(extensions.mounts ?? [], environment),
     ...(await checkHost(
       extensions.mounts,
       environment,

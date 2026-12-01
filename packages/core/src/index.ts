@@ -129,10 +129,13 @@ export {
   type CommitRequest,
   type DraftRequest,
   type Forge,
+  type GitAccess,
+  type NoteReplies,
   type NoteReply,
   type PostedReview,
   type PullRequest,
   type RepositoryName,
+  type ReviewDismissal,
   type ReviewNote,
   type ReviewRequest,
 } from './sources/forge';

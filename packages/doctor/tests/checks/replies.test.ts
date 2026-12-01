@@ -1,45 +1,53 @@
-import type { LoadedExtension } from '@edgar/configuration';
 import { describe, expect, test } from 'bun:test';
+import { ok, type Channel, type ExtensionMount } from '@edgar/core';
 import { checkReplies } from '../../src/checks/replies';
 
-const slack: LoadedExtension = {
-  mountId: 'team-chat',
-  name: 'slack',
-  version: '0.1.0',
-  options: {},
-  variables: ['SLACK_BOT_TOKEN', 'SLACK_APP_TOKEN'],
+/** A channel that listens in a chat called Chat. */
+const listening: Channel = {
+  service: 'Chat',
+  listen: async () => ok(undefined),
+  reply: async () => ok(undefined),
 };
 
+/**
+ * Builds a mount whose channel listens only when the variable LISTEN is set.
+ * @param mountId The mount's id.
+ * @returns The mount.
+ */
+function chat(mountId: string): Pick<ExtensionMount, 'mountId' | 'channel'> {
+  return {
+    mountId,
+    channel: (context) => ok(context.environment['LISTEN'] === undefined ? undefined : listening),
+  };
+}
+
 describe('checkReplies', () => {
-  test('says nothing without a Slack mount', () => {
-    expect(checkReplies([], { SLACK_APP_TOKEN: 'xapp-1' })).toEqual([]);
+  test('says nothing without a chat mount', () => {
+    expect(checkReplies([{ mountId: 'mail', channel: undefined }], { LISTEN: '1' })).toEqual([]);
   });
 
-  test('says Slack replies are on when the app token is set', () => {
-    expect(checkReplies([slack], { SLACK_APP_TOKEN: 'xapp-1' })).toEqual([
+  test('says chat replies are on with the first mount whose channel listens', () => {
+    expect(checkReplies([chat('team-chat'), chat('second')], { LISTEN: '1' })).toEqual([
       {
-        name: 'slack replies',
+        name: 'chat replies',
         status: 'pass',
-        detail: 'on: a worker listens for answers in Slack',
+        detail: 'on: a worker listens for answers in Chat',
         mount: 'team-chat',
       },
     ]);
   });
 
-  test.each([[{}], [{ SLACK_APP_TOKEN: '' }]])(
-    'warns that replies are off with %p',
-    (environment) => {
-      expect(checkReplies([slack], environment)).toEqual([
-        {
-          name: 'slack replies',
-          status: 'warn',
-          detail:
-            'Slack replies are off: SLACK_APP_TOKEN is not set, so Edgar cannot hear answers in Slack.',
-          fix: 'Create an app-level token with connections:write and set SLACK_APP_TOKEN to it (it starts with xapp-).',
-          code: 'error_slack_replies_off',
-          mount: 'team-chat',
-        },
-      ]);
-    },
-  );
+  test('warns on the first chat mount that replies are off when no channel listens', () => {
+    expect(checkReplies([chat('team-chat'), chat('second')], {})).toEqual([
+      {
+        name: 'chat replies',
+        status: 'warn',
+        detail:
+          'Chat replies are off: the team-chat mount does not listen with the variables it has, so Edgar cannot hear answers in chat.',
+        fix: 'Set the variables the team-chat mount needs to listen, as its extension guide says.',
+        code: 'error_chat_replies_off',
+        mount: 'team-chat',
+      },
+    ]);
+  });
 });

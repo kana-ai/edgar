@@ -173,7 +173,7 @@ describe('replyHandler', () => {
     const thread = 'C0ASKS00001:1795701157.992089';
     const mention = (email: string): ChannelEvent => ({
       kind: 'message',
-      text: untrusted('<@U0BOT00001> Add the uptime to the health check.'),
+      text: untrusted('Add the uptime to the health check.'),
       actor: actor(email),
       thread,
       id: thread,
@@ -237,7 +237,7 @@ describe('replyHandler', () => {
     const who = actor('ana@example.com');
     const ask: ChannelEvent = {
       kind: 'message',
-      text: untrusted('<@U0EDGAR> fix the build'),
+      text: untrusted('fix the build'),
       actor: who,
       thread: 't',
       id: 't',
@@ -361,7 +361,7 @@ describe('hearReplies', () => {
     expect(waited).toEqual([5000, 10_000, 20_000]);
     expect(unwell).toEqual(['error_question_closed']);
     expect(state).toEqual({ service: 'Slack', stopped: true, code: 'error_question_closed' });
-    const stops = lines.filter((line) => line.includes('slack replies stopped'));
+    const stops = lines.filter((line) => line.includes('chat replies stopped'));
     expect(stops).toHaveLength(3);
     expect(stops[0]).toContain('error_question_closed');
   });
@@ -378,7 +378,7 @@ describe('hearReplies', () => {
     };
     await hearReplies(channel, async () => 'refused', controller.signal, cared);
     expect(unwell).toEqual([undefined]);
-    expect(lines.filter((line) => line.includes('slack replies stopped'))).toHaveLength(2);
+    expect(lines.filter((line) => line.includes('chat replies stopped'))).toHaveLength(2);
     expect(lines.join('\n')).not.toContain('xapp-secret');
   });
 
