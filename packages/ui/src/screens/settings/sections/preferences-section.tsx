@@ -1,16 +1,9 @@
 import { Radio } from '@base-ui/react/radio';
 import { RadioGroup } from '@base-ui/react/radio-group';
 import { Select } from '#ui/field/index';
-import type { Theme } from '#ui/navigation/index';
+import { THEMES, type Theme } from '#ui/navigation/index';
 import { type Editing, PageTitle, Row, Section } from '#ui/screens/settings/sections/settings-rows';
 import type { PreferencesData } from '#ui/screens/settings/types';
-
-/** The appearances in the order the account menu shows them, with their names. */
-const THEMES = [
-  ['system', 'System'],
-  ['light', 'Light'],
-  ['dark', 'Dark'],
-] as const satisfies readonly (readonly [Theme, string])[];
 
 /**
  * The appearance as three side-by-side choices, the chosen one filled.
@@ -22,18 +15,18 @@ const ThemeChoice = ({ theme, onTheme }: { theme: Theme; onTheme: (theme: Theme)
     aria-label="Theme"
     value={theme}
     onValueChange={(next: unknown) => {
-      const picked = THEMES.find(([value]) => value === next);
-      if (picked !== undefined) onTheme(picked[0]);
+      const picked = THEMES.find((choice) => choice.value === next);
+      if (picked !== undefined) onTheme(picked.value);
     }}
     className="inline-flex gap-0.5"
   >
-    {THEMES.map(([value, label]) => (
+    {THEMES.map(({ value, title }) => (
       <Radio.Root
         key={value}
         value={value}
         className="inline-flex h-6.5 cursor-pointer items-center rounded-[6px] border-0 bg-transparent px-2.5 text-body text-muted outline-none focus-visible:ring-2 focus-visible:ring-focus data-[checked]:bg-selected data-[checked]:font-medium data-[checked]:text-ink"
       >
-        {label}
+        {title}
       </Radio.Root>
     ))}
   </RadioGroup>
@@ -67,7 +60,7 @@ export const PreferencesSection = ({
       <Row label="Theme" help="Also in the account menu. Saved in this browser.">
         <ThemeChoice theme={data.theme} onTheme={onTheme} />
       </Row>
-      <Row label="Time zone" help="For times on runs, chat and usage. Saved in this browser.">
+      <Row label="Time zone" help="For times on runs and in the audit log.">
         <Select
           label="Time zone"
           value={data.timeZone}
@@ -75,7 +68,7 @@ export const PreferencesSection = ({
           onValueChange={onTimeZone}
         />
       </Row>
-      <Row label="Start page" help="Where EDGAR opens after you sign in or follow a link to it.">
+      <Row label="Start page" help="Where EDGAR opens after you sign in.">
         <Select
           label="Start page"
           value={data.startPage}

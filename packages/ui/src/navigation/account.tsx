@@ -16,7 +16,8 @@ import { Tooltip } from './tooltip';
 /** How the app is drawn: following the system setting, or always light or dark. */
 export type Theme = 'system' | 'light' | 'dark';
 
-const THEMES = [
+/** The appearances in the order every theme choice lists them. */
+export const THEMES = [
   { value: 'system', title: 'System', icon: ComputerIcon },
   { value: 'light', title: 'Light', icon: Sun03Icon },
   { value: 'dark', title: 'Dark', icon: Moon02Icon },

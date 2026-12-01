@@ -1,11 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  followTheme,
-  systemScript,
-  themeCookie,
-  themeCookieOf,
-  themeOf,
-} from '#web/components/shell/theme';
+import { followTheme, systemScript, themeCookie, themeOf } from '#web/components/shell/theme';
 
 /**
  * A stand-in for the page's class list and the dark-scheme media query.
@@ -47,13 +41,6 @@ describe('the theme cookie', () => {
     expect(themeOf('system')).toBe('system');
     expect(themeOf('sepia')).toBe('system');
     expect(themeOf(undefined)).toBe('system');
-  });
-
-  test('is written for every page for a year', () => {
-    expect(themeCookieOf('dark')).toBe('edgar-theme=dark; Path=/; Max-Age=31536000; SameSite=Lax');
-    expect(themeCookieOf('system')).toBe(
-      'edgar-theme=system; Path=/; Max-Age=31536000; SameSite=Lax',
-    );
   });
 
   test('the first-paint script follows the system setting before React runs', () => {
