@@ -15,7 +15,7 @@ The base every other package builds on: results and problems, ids, secrets, outs
 ## Depends on
 
 - Uses no other `@edgar/*` package, only `@edgar/typescript-config` for its TypeScript settings.
-- Used by every extension, by `@edgar/cli`, `@edgar/edgard` and `@edgar/release`, and by every package in `packages/` except `@edgar/ui`.
+- Used by every extension, by `@edgar/cli`, `@edgar/edgard`, `@edgar/docs` and `@edgar/release`, and by every package in `packages/` except `@edgar/ui`.
 
 ## Errors
 

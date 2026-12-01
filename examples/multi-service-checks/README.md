@@ -20,15 +20,15 @@ multi-service-checks/
 | Checks per project | at most 20                                                          |
 | Name               | lowercase with dashes, at most 40 characters, each one different    |
 | Command            | 1 to 500 characters; put a longer one in a script in the repository |
-| When a run goes on | every check passed, or the project has none                         |
+| When a run goes on | every required check passed, or the project has none                |
 
 A failed check sends the run back to the implementer with the names and results of the checks. A project with no checks gets a warning from `edgar doctor`.
 
 ## Checks by path
 
-EDGAR runs every check on every run. It has no setting that runs a check only when some paths change.
+A check with `paths` runs only when the change touches a path one of its globs matches, such as `paths = ["web/**"]`. A check with `required = false` is advisory: its failure shows on the run and in the pull request, and does not stop the change. See [`[[checks]]`](../../docs/reference/configuration.md#checks).
 
-If your suite is slow, do the selection in a script of your own, as the `changed-only` check does here. The script lives in your repository, so you choose how it finds the changed files and which tests to run.
+For a finer choice than paths, do the selection in a script of your own, as the `changed-only` check does here. The script lives in your repository, so you choose how it finds the changed files and which tests to run.
 
 ## Try it
 

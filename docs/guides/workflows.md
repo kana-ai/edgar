@@ -15,7 +15,7 @@ A worker that runs agent sessions registers six workflows from this package. Eac
 
 ### Agents each workflow runs
 
-Each agent is an `agents/<name>/AGENT.md` in the workspace. `edgar init` writes them all. A project's [`[stages]`](../reference/configuration.md#stages) can give a step another agent.
+Each agent is an `agents/<name>/AGENT.md` in the workspace. `edgar init` writes all of them except `writer`, which `document.write` needs. A project's [`[stages]`](../reference/configuration.md#stages) can give a step another agent.
 
 | Workflow             | Agents                                                                                              |
 | -------------------- | --------------------------------------------------------------------------------------------------- |
@@ -40,7 +40,7 @@ The `analyst` runs only when the project sets `analyze = true` under [`[project]
 
 - A worker with agent sessions. Set the six session variables of `edgard`, as [Environment](../reference/environment.md#edgard) says. A worker without them loads none of these workflows. It says so at start: a `feeders not polled` warning names each feeder it skips, and an `investigate entries not run` warning names each `[[investigate]]` entry.
 - A mounted coding-agent runtime, such as [Claude Code](claude-code.md), [Claude Agent SDK](claude-sdk.md) or [Codex](codex.md).
-- An `agents/<name>/AGENT.md` in the workspace for each agent these workflows run. `edgar init` writes them all. See [Agents and skills](../reference/configuration.md#agentsnameagentmd).
+- An `agents/<name>/AGENT.md` in the workspace for each agent these workflows run. `edgar init` writes all of them except `writer`, which `document.write` needs. See [Agents and skills](../reference/configuration.md#agentsnameagentmd).
 - A mounted forge, such as [GitHub](github.md), for `card.to-pr`, `card.revise` and `pr.review`.
 - For `window.investigate`, a mount with a `logs` slot and a tracker that can file cards and list them by label, such as [Linear](linear.md).
 
