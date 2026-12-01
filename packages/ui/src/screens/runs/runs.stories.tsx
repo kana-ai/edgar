@@ -180,6 +180,34 @@ export const TicketOwner: Story = {
   },
 };
 
+export const RowClickOpensLine: Story = {
+  name: 'A click on a run opens its line, with a gap before the next run',
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    const titles = [...canvasElement.querySelectorAll<HTMLButtonElement>('[data-row-target]')];
+    const [first, second] = titles;
+    if (first === undefined || second === undefined) throw new Error('two runs expected');
+    await userEvent.click(first);
+    await userEvent.click(second);
+    await expect(args.onOpenRun).not.toHaveBeenCalled();
+    await expect(canvas.getAllByRole('link', { name: 'Logs' })).toHaveLength(2);
+    const rowsOf = (title: HTMLElement) => {
+      const key = title.closest('tr')?.dataset['row'] ?? '';
+      return [...canvasElement.querySelectorAll<HTMLElement>(`tr[data-row="${key}"]`)];
+    };
+    // The grey fill of the first run's line: its box, or the cell itself when the cell is the box.
+    const line = rowsOf(first).at(-1);
+    const fill = line?.querySelector('td > div') ?? line?.querySelector('td');
+    const next = rowsOf(second).at(0);
+    if (fill === null || fill === undefined || next === undefined) throw new Error('rows expected');
+    await expect(
+      next.getBoundingClientRect().top - fill.getBoundingClientRect().bottom,
+    ).toBeGreaterThanOrEqual(4);
+    await userEvent.click(first);
+    await expect(canvas.getAllByRole('link', { name: 'Logs' })).toHaveLength(1);
+  },
+};
+
 export const Shortcuts: Story = {
   name: 'A waiting run answered, stopped and read from its line, by button and by key',
   play: async ({ args, canvasElement }) => {
@@ -302,7 +330,8 @@ export const FailedKeyboard: Story = {
     const title = canvas.getByRole('button', { name: 'Move the billing job to the new queue' });
     await waitFor(() => expect(title).toHaveFocus());
     await userEvent.keyboard('{Enter}');
-    await expect(args.onOpenRun).toHaveBeenCalledWith('R-2483');
+    await expect(args.actions.onNavigate).toHaveBeenCalledWith('/runs/R-2483');
+    await expect(args.onOpenRun).not.toHaveBeenCalled();
   },
 };
 

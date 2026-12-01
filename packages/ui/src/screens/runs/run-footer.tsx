@@ -84,7 +84,7 @@ const LETTERS: ReadonlyMap<string, Shortcut['id']> = new Map([
   ['l', 'logs'],
 ]);
 
-/** Which shortcut a key press asks for, if any: a letter alone, or ⌘C / Ctrl+C with no text selected. */
+/** Which shortcut a key press asks for, if any: a letter alone, Enter on a run's title, or ⌘C / Ctrl+C with no text selected. */
 const pressed = (event: KeyboardEvent): Shortcut['id'] | undefined => {
   if (event.altKey || event.shiftKey) return undefined;
   const key = event.key.toLowerCase();
@@ -92,6 +92,11 @@ const pressed = (event: KeyboardEvent): Shortcut['id'] | undefined => {
     const selected = window.getSelection()?.toString() ?? '';
     return key === 'c' && selected === '' ? 'copy' : undefined;
   }
+  // A click on the title opens the run's line; Enter on it opens the run, as the line's ↵ cap says.
+  if (key === 'enter')
+    return event.target instanceof HTMLElement && event.target.hasAttribute('data-row-target')
+      ? 'open'
+      : undefined;
   return LETTERS.get(key);
 };
 
