@@ -125,7 +125,7 @@ export const NotificationsSection = ({
           label={chatName}
           help={
             data.chat.linked
-              ? `Direct messages from the EDGAR app, as @${data.chat.handle}`
+              ? `Direct messages from the EDGAR app, as ${data.chat.handle}`
               : `Direct messages from the EDGAR app, once you link your ${chatName} account`
           }
         >
