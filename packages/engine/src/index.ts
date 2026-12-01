@@ -227,6 +227,7 @@ export {
   DeployHeard,
   deploySignal,
   DeployWatch,
+  type DeployTarget,
   watchDeploys,
   type DeployOptions,
   type DeployTally,
