@@ -407,6 +407,16 @@ describe('[limits] in a workspace file', () => {
     ]).toEqual([undefined, 0.5]);
   });
 
+  test('leave a writing run to the chat cap unless the section caps it in dollars', () => {
+    const absent = parseTomlFile('edgar.toml', workspace, WorkspaceFile);
+    const text = `${workspace}[limits]\nwrite_usd = 50\n`;
+    const set = parseTomlFile('edgar.toml', text, WorkspaceFile);
+    expect([
+      absent.ok && absent.value.limits.write_usd,
+      set.ok && set.value.limits.write_usd,
+    ]).toEqual([undefined, 50]);
+  });
+
   test('leave the day and the month uncapped unless the section caps them in dollars', () => {
     const absent = parseTomlFile('edgar.toml', workspace, WorkspaceFile);
     const text = `${workspace}[limits]\ndaily_usd = 25\nmonthly_usd = 400.5\nrun_usd = 25\n`;
@@ -456,6 +466,8 @@ describe('[limits] in a workspace file', () => {
     ['an unknown key', 'max_cost = 12', 'error_unknown_key'],
     ['a chat answer cap of zero', 'chat_answer_usd = 0', 'error_invalid_value'],
     ['a chat answer cap over the ceiling', 'chat_answer_usd = 1001', 'error_invalid_value'],
+    ['a writing cap of zero', 'write_usd = 0', 'error_invalid_value'],
+    ['a writing cap over the ceiling', 'write_usd = 1001', 'error_invalid_value'],
     ['a negative large_diff_lines', 'large_diff_lines = -1', 'error_invalid_value'],
     ['a large_diff_lines over the ceiling', 'large_diff_lines = 100001', 'error_invalid_value'],
     ['a daily cap of zero', 'daily_usd = 0', 'error_invalid_value'],

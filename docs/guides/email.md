@@ -20,7 +20,7 @@ Some states nobody notices by watching a queue. With `health` in `on`, EDGAR mai
 | `started`   | `EDGAR: Worker started`                             |
 | `stopped`   | `EDGAR: Worker stopped`                             |
 | `unhealthy` | `EDGAR: Unhealthy`                                  |
-| `paused`    | `EDGAR: Feed paused`                                |
+| `paused`    | `EDGAR: New work paused or resumed`                 |
 | `budget`    | `EDGAR: Run out of budget`                          |
 | `daily`     | `EDGAR: Daily summary`                              |
 | `test`      | `EDGAR: Test email`                                 |

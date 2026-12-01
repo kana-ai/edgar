@@ -222,7 +222,7 @@ describe('mailOf', () => {
     ['started', 'EDGAR: Worker started'],
     ['stopped', 'EDGAR: Worker stopped'],
     ['unhealthy', 'EDGAR: Unhealthy'],
-    ['paused', 'EDGAR: Feed paused'],
+    ['paused', 'EDGAR: New work paused or resumed'],
     ['daily', 'EDGAR: Daily summary'],
     ['test', 'EDGAR: Test email'],
   ] as const)('names the %s health state in its subject', (state, subject) => {

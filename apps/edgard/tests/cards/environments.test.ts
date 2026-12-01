@@ -115,6 +115,32 @@ describe('runEnvironments', () => {
     expect(lines).toEqual(['slot environment failed']);
   });
 
+  test('answers an acquire the provider refused before starting anything, as when every stack slot is leased, with error_slot_environment_busy and logs why', async () => {
+    const lines: string[] = [];
+    const logger = {
+      log: (_level: string, message: string, fields?: Readonly<Record<string, unknown>>) => {
+        lines.push(`${message} ${String(fields?.['reason'])}`);
+      },
+    };
+    const full: ProviderError = {
+      ...down,
+      code: 'error_stack_pool_full',
+      message: 'Every one of the 1 stack slots of project web is leased to another run.',
+      progress: 'not_sent',
+    };
+    const provider: SlotEnvironment = { acquire: async () => err(full) };
+    const environments = runEnvironments(new Map([['web', provider]]), logger);
+    const found = await environments.acquire({
+      project: 'web',
+      runId: run,
+      checkout: slot.path,
+      signal,
+    });
+    expect(found.ok ? undefined : found.error.code).toBe('error_slot_environment_busy');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(`error_stack_pool_full: ${full.message}`);
+  });
+
   test('refuses variables a unit could not take, and gives that lease back at once', async () => {
     const log: string[] = [];
     const bad = [{ 'api-url': 'x' }, { API_URL: 'one\ntwo' }];

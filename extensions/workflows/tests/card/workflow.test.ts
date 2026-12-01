@@ -1928,6 +1928,28 @@ describe('implementer retry', () => {
     expect(state.stored.get('blocked')).toMatchObject({ failures: [failed, failed] });
   });
 
+  test('a run whose slot environment is busy, as when another run holds the only stack slot, waits and verifies again rather than failing', async () => {
+    const state = world();
+    const busy: Problem = {
+      code: 'error_slot_environment_busy',
+      kind: 'unavailable',
+      message: 'Every stack slot is leased to another run.',
+      fix: 'Wait for a slot.',
+    };
+    const built = cardToPr({ ...ports(state), checks: () => async () => err(busy) });
+    if (!built.ok) throw new Error(built.error.code);
+    const driven = await drive(built.value, state, team);
+    expect(driven.failure).toMatchObject({
+      code: 'error_slot_environment_busy',
+      kind: 'unavailable',
+      retry: 'temporary',
+      progress: 'not_sent',
+    });
+    expect(driven.reached.at(-1)).toBe('verify');
+    expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(1);
+    expect(state.asked).toEqual([]);
+  });
+
   test("a check whose command is missing keeps each check's verdict, exit code and seconds in verify's output", async () => {
     const state = world();
     state.verifyExit = { exitCode: 127, timedOut: false, seconds: 0 };
