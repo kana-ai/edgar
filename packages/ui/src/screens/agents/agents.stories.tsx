@@ -50,6 +50,7 @@ const listProps = (over: Partial<AgentsScreenProps> = {}): AgentsScreenProps => 
   agents: ok(AGENTS),
   memory: undefined,
   onSearchMemory: fn<AgentsScreenProps['onSearchMemory']>(),
+  onClearMemory: fn<AgentsScreenProps['onClearMemory']>(),
   projects: MEMORY_PROJECTS,
   onProposeMemory: fn(done),
   onOpenAgent: fn<AgentsScreenProps['onOpenAgent']>(),
@@ -81,6 +82,10 @@ const ListFlow = (props: AgentsScreenProps) => {
       onSearchMemory={(words) => {
         setMemory(ok({ ...MEMORY_RESULTS, query: words }));
         props.onSearchMemory(words);
+      }}
+      onClearMemory={() => {
+        setMemory(undefined);
+        props.onClearMemory();
       }}
     />
   );
@@ -229,8 +234,9 @@ export const Light: Story = {
   render: light.render,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByText('6 agents · $412.80 estimated in the last 7 days')).toBeVisible();
+    await expect(canvas.getByText('7 agents · $412.80 estimated in the last 7 days')).toBeVisible();
     await expect(canvas.getByRole('columnheader', { name: 'Est. cost' })).toBeVisible();
+    await expect(canvas.getByText('22 completed, 5 failed, 1 still working')).toBeInTheDocument();
     await userEvent.click(canvas.getByRole('button', { name: /^Reviewer/ }));
     await expect(light.props.onOpenAgent).toHaveBeenCalledWith('reviewer');
     await userEvent.type(canvas.getByRole('textbox', { name: 'Search agents' }), 'queue');
@@ -250,7 +256,7 @@ export const WithoutCosts: Story = {
   render: costless.render,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByText('6 agents')).toBeVisible();
+    await expect(canvas.getByText('7 agents')).toBeVisible();
     await expect(canvas.queryByRole('columnheader', { name: /cost/i })).toBeNull();
     await expect(canvas.getByRole('table', { name: 'Agents' })).not.toHaveTextContent('$');
   },
@@ -278,14 +284,14 @@ export const ManyAgents: Story = {
   render: many.render,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByText('1–10 of 64 agents')).toBeVisible();
+    await expect(canvas.getByText('1–10 of 65 agents')).toBeVisible();
     await expect(groupOf(canvasElement, /^Temporary 60/)).toBeVisible();
-    await expect(canvas.getByRole('button', { name: /^Checker 6\b/ })).toBeVisible();
-    await expect(canvas.queryByRole('button', { name: /^Checker 7\b/ })).toBeNull();
+    await expect(canvas.getByRole('button', { name: /^Checker 5\b/ })).toBeVisible();
+    await expect(canvas.queryByRole('button', { name: /^Checker 6\b/ })).toBeNull();
     await userEvent.click(canvas.getByRole('button', { name: 'Next page' }));
-    await expect(canvas.getByText('11–20 of 64 agents')).toBeVisible();
+    await expect(canvas.getByText('11–20 of 65 agents')).toBeVisible();
     await expect(canvas.queryByRole('button', { name: /^Triage/ })).toBeNull();
-    await expect(canvas.getByRole('button', { name: /^Checker 16\b/ })).toBeVisible();
+    await expect(canvas.getByRole('button', { name: /^Checker 15\b/ })).toBeVisible();
   },
 };
 
@@ -298,10 +304,10 @@ export const ManyAgentsDark: Story = {
     const canvas = within(canvasElement);
     await userEvent.click(canvas.getByRole('combobox', { name: 'Rows per page' }));
     await userEvent.click(await body(canvasElement).findByRole('option', { name: '50' }));
-    await expect(canvas.getByText('1–50 of 64 agents')).toBeVisible();
+    await expect(canvas.getByText('1–50 of 65 agents')).toBeVisible();
     await waitFor(() => expect(body(canvasElement).queryByRole('listbox')).toBeNull());
     await userEvent.click(canvas.getByRole('button', { name: 'Page 2' }));
-    await expect(canvas.getByText('51–64 of 64 agents')).toBeVisible();
+    await expect(canvas.getByText('51–65 of 65 agents')).toBeVisible();
   },
 };
 
@@ -318,10 +324,64 @@ export const NarrowWindow: Story = {
   ],
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await waitFor(() => expect(canvas.queryByRole('columnheader', { name: 'Runs on' })).toBeNull());
-    await expect(canvas.queryByRole('columnheader', { name: 'Success' })).toBeNull();
-    const role = canvas.getByRole('columnheader', { name: 'Role' });
-    await expect(role.getBoundingClientRect().width).toBeGreaterThan(100);
+    await waitFor(() => expect(canvas.queryByRole('columnheader', { name: 'Success' })).toBeNull());
+    await expect(canvas.queryByRole('columnheader', { name: 'Last run' })).toBeNull();
+    const agent = canvas.getByRole('columnheader', { name: 'Agent' });
+    await expect(agent.getBoundingClientRect().width).toBeGreaterThan(300);
+  },
+};
+
+const filtered = list();
+export const FilterAgents: Story = {
+  name: 'Filter by model and activity',
+  render: filtered.render,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const page = within(document.body);
+    await userEvent.click(canvas.getByRole('button', { name: 'Model' }));
+    await userEvent.click(await page.findByRole('combobox', { name: 'Model' }));
+    await userEvent.click(await page.findByRole('option', { name: 'sonnet · 3' }));
+    await userEvent.click(page.getByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(page.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(canvas.queryByRole('button', { name: /^Planner/ })).toBeNull());
+    await expect(canvas.getByRole('button', { name: /^Answerer/ })).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Activity' }));
+    await userEvent.click(await page.findByRole('combobox', { name: 'Activity' }));
+    await userEvent.click(await page.findByRole('option', { name: 'Idle this week' }));
+    await userEvent.click(page.getByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(page.queryByRole('dialog')).toBeNull());
+    await waitFor(() =>
+      expect(canvas.queryByRole('button', { name: /^Migration checker/ })).toBeNull(),
+    );
+    await expect(canvas.getByRole('button', { name: /^Answerer/ })).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Clear filters' }));
+    await expect(canvas.getByRole('button', { name: /^Planner/ })).toBeVisible();
+  },
+};
+
+const filteredEmpty = list();
+export const FilteredEmpty: Story = {
+  name: 'Nothing left after the filters',
+  globals: { colorScheme: 'dark' },
+  render: filteredEmpty.render,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const page = within(document.body);
+    await userEvent.click(canvas.getByRole('button', { name: 'Runs on' }));
+    await userEvent.click(await page.findByRole('combobox', { name: 'Runs on' }));
+    await userEvent.click(await page.findByRole('option', { name: 'codex · 1' }));
+    await userEvent.click(page.getByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(page.queryByRole('dialog')).toBeNull());
+    await userEvent.click(canvas.getByRole('button', { name: 'Activity' }));
+    await userEvent.click(await page.findByRole('combobox', { name: 'Activity' }));
+    await userEvent.click(await page.findByRole('option', { name: 'Idle this week' }));
+    await userEvent.click(page.getByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(page.queryByRole('dialog')).toBeNull());
+    await expect(
+      await canvas.findByRole('heading', { name: 'No agent matches these filters' }),
+    ).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Show every agent' }));
+    await expect(canvas.getByRole('button', { name: /^Reviewer/ })).toBeVisible();
   },
 };
 
@@ -355,9 +415,16 @@ export const AnAgent: Story = {
   render: reviewer.render,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByRole('list', { name: 'Recent rounds' })).toBeVisible();
+    await expect(canvas.getByRole('list', { name: 'Recent runs' })).toBeVisible();
     await expect(canvas.getByText('≈ $0.71')).toBeVisible();
     await expect(canvas.getByText('Est. cost, last 7 days')).toBeVisible();
+    await expect(canvas.getByText('codex · gpt-5-codex')).toBeVisible();
+    await expect(canvas.getByText('memory.recall')).toBeVisible();
+    await userEvent.click(canvas.getByRole('tab', { name: 'Instructions' }));
+    await expect(canvas.getByLabelText('Reviewer instructions')).toBeVisible();
+    await userEvent.click(canvas.getByRole('tab', { name: /^Skills/ }));
+    await expect(canvas.getByRole('list', { name: 'Skills' })).toBeVisible();
+    await userEvent.click(canvas.getByRole('tab', { name: /^Recent runs/ }));
     await userEvent.click(canvas.getByRole('button', { name: 'All in Runs' }));
     await expect(reviewer.props.onOpenRuns).toHaveBeenCalledTimes(1);
     await userEvent.click(canvas.getByRole('button', { name: 'Edit instructions' }));
@@ -381,9 +448,9 @@ export const AnAgentWithoutCosts: Story = {
   render: reviewerWithoutCosts.render,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByRole('list', { name: 'Recent rounds' })).toBeVisible();
+    await expect(canvas.getByRole('list', { name: 'Recent runs' })).toBeVisible();
     await expect(canvas.queryByText(/cost/i)).toBeNull();
-    await expect(canvas.getByRole('list', { name: 'Recent rounds' })).not.toHaveTextContent('$');
+    await expect(canvas.getByRole('list', { name: 'Recent runs' })).not.toHaveTextContent('$');
   },
 };
 
@@ -465,7 +532,7 @@ export const RetireConfirm: Story = {
     await expect(dialog.getByRole('heading', { name: 'Retire Queue load tester?' })).toBeVisible();
     await userEvent.click(dialog.getByRole('button', { name: 'Retire agent' }));
     await expect(onRetire).toHaveBeenCalledTimes(1);
-    await expect(await within(canvasElement).findByText(/^5 agents/)).toBeVisible();
+    await expect(await within(canvasElement).findByText(/^6 agents/)).toBeVisible();
   },
 };
 
@@ -479,10 +546,10 @@ export const Retired: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(groupOf(canvasElement, /^Retired/)).toBeVisible();
-    await expect(canvas.getByText(/^5 agents · \$412\.80/)).toBeVisible();
+    await expect(canvas.getByText(/^6 agents · \$412\.80/)).toBeVisible();
     await userEvent.click(await body(canvasElement).findByRole('button', { name: 'Undo' }));
     await expect(onUndoRetired).toHaveBeenCalledTimes(1);
-    await expect(await canvas.findByText(/^6 agents/)).toBeVisible();
+    await expect(await canvas.findByText(/^7 agents/)).toBeVisible();
     await expect(canvas.queryByRole('button', { name: /^Retired/ })).toBeNull();
   },
 };
@@ -556,6 +623,8 @@ export const MemoryNoMatch: Story = {
     await expect(clear).toBeDefined();
     if (clear !== undefined) await userEvent.click(clear);
     await expect(noMatch.props.onQueryChange).toHaveBeenLastCalledWith('');
+    await expect(noMatch.props.onClearMemory).toHaveBeenCalled();
+    await expect(canvas.queryByRole('heading', { name: /Nothing in memory matches/ })).toBeNull();
   },
 };
 
@@ -566,7 +635,7 @@ export const MemoryDegraded: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(canvas.getByText(/Matched on words only/)).toBeVisible();
-    await expect(canvas.getByText(/embedding_unavailable/)).toBeVisible();
+    await expect(canvas.queryByText(/embedding_unavailable/)).toBeNull();
   },
 };
 

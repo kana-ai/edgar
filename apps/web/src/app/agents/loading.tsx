@@ -5,7 +5,5 @@ import { AgentsView } from '#web/components/screens/agents';
  * @returns The loading Agents page.
  */
 export default function Loading() {
-  return (
-    <AgentsView agents={{ state: 'loading' }} projects={[]} access="viewer" waitingCount={0} />
-  );
+  return <AgentsView agents={{ state: 'loading' }} projects={[]} access="admin" waitingCount={0} />;
 }
