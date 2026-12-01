@@ -290,7 +290,7 @@ function care(controller: AbortController, pauses: number) {
   const unwell: (string | undefined)[] = [];
   const well: string[] = [];
   const waited: number[] = [];
-  const state: ReplyState = { stopped: false, code: undefined };
+  const state: ReplyState = { service: 'Slack', stopped: false, code: undefined };
   const cared: ReplyCare = {
     logger: createLogger((line) => {
       lines.push(line);
@@ -325,6 +325,7 @@ describe('hearReplies', () => {
     const stopped: boolean[] = [];
     const { cared, unwell, waited } = care(controller, 1);
     const channel: Channel = {
+      service: 'Slack',
       listen: async (handler, signal) => {
         const ended = new Promise<Result<void, ProviderError>>((resolve) => {
           signal.addEventListener('abort', () => {
@@ -348,6 +349,7 @@ describe('hearReplies', () => {
     const { cared, lines, unwell, waited, state } = care(controller, 3);
     let listens = 0;
     const channel: Channel = {
+      service: 'Slack',
       listen: async () => {
         listens += 1;
         return err(stopped);
@@ -358,7 +360,7 @@ describe('hearReplies', () => {
     expect(listens).toBe(3);
     expect(waited).toEqual([5000, 10_000, 20_000]);
     expect(unwell).toEqual(['error_question_closed']);
-    expect(state).toEqual({ stopped: true, code: 'error_question_closed' });
+    expect(state).toEqual({ service: 'Slack', stopped: true, code: 'error_question_closed' });
     const stops = lines.filter((line) => line.includes('slack replies stopped'));
     expect(stops).toHaveLength(3);
     expect(stops[0]).toContain('error_question_closed');
@@ -368,6 +370,7 @@ describe('hearReplies', () => {
     const controller = new AbortController();
     const { cared, lines, unwell } = care(controller, 2);
     const channel: Channel = {
+      service: 'Slack',
       listen: async () => {
         throw new Error('xapp-secret');
       },
@@ -385,6 +388,7 @@ describe('hearReplies', () => {
     const seen: boolean[] = [];
     let listens = 0;
     const channel: Channel = {
+      service: 'Slack',
       listen: async (_handler, _signal, connected) => {
         listens += 1;
         if (listens === 1) return err(stopped);
@@ -403,13 +407,14 @@ describe('hearReplies', () => {
       ['error_question_closed'],
       ['heard again'],
     ]);
-    expect(state).toEqual({ stopped: false, code: undefined });
+    expect(state).toEqual({ service: 'Slack', stopped: false, code: undefined });
   });
 
   test('waits at most ten minutes between listens', async () => {
     const controller = new AbortController();
     const { cared, waited } = care(controller, 12);
     const channel: Channel = {
+      service: 'Slack',
       listen: async () => err(stopped),
       reply: async () => ok(undefined),
     };
@@ -419,10 +424,13 @@ describe('hearReplies', () => {
 });
 
 describe('repliesWarning', () => {
-  test('says nothing while listening or with no channel, and names the code while stopped', () => {
-    expect(repliesWarning({ stopped: false, code: undefined })).toBeUndefined();
-    expect(repliesWarning({ stopped: true, code: 'error_slack_auth' })).toEqual(
+  test('says nothing while listening or with no channel, and names the chat service and the code while stopped', () => {
+    expect(repliesWarning({ service: 'Slack', stopped: false, code: undefined })).toBeUndefined();
+    expect(repliesWarning({ service: 'Slack', stopped: true, code: 'error_slack_auth' })).toEqual(
       'Slack replies stopped (error_slack_auth); listening again on its own',
+    );
+    expect(repliesWarning({ service: 'Teamchat', stopped: true, code: 'error_chat_auth' })).toEqual(
+      'Teamchat replies stopped (error_chat_auth); listening again on its own',
     );
   });
 });

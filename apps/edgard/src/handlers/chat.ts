@@ -60,7 +60,7 @@ const answerSeconds = 86_400;
  * @param chatAnswerUsd The cap in dollars, if the workspace sets one.
  * @returns The cap in micro-dollars.
  */
-function answerBudget(chatAnswerUsd: number | undefined): MicroUsd {
+export function answerBudget(chatAnswerUsd: number | undefined): MicroUsd {
   return microUsd.parse(
     chatAnswerUsd === undefined ? Number.MAX_SAFE_INTEGER : Math.round(chatAnswerUsd * 1_000_000),
   );

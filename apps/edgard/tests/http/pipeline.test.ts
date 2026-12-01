@@ -19,6 +19,7 @@ const account: OutputOf<'account'> = {
   waitingOnYou: 0,
   running: 0,
   projects: [],
+  screens: [],
 };
 
 /**
