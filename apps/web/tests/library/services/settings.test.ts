@@ -57,6 +57,7 @@ type CredentialRow = OutputOf<'credentialsList'>['credentials'][number];
 const sha256 = 'a'.repeat(64);
 const rule = 'Use lowercase letters, digits and dashes, starting with a letter or digit.';
 const settings: OutputOf<'settings'> = {
+  deployment: { release: '2.14.0', publicAddress: 'https://edgar.example.com' },
   files: [{ file: 'edgar.toml', sha256, content }],
   report: {
     ok: false,
@@ -198,7 +199,7 @@ describe('pauseReasonOf', () => {
 
 describe('settingsOf', () => {
   test('reads the name from edgar.toml, counts the checks with the skipped ones, and lists members and invites from the grants', () => {
-    const data = settingsOf(settings, members, ada, doctor);
+    const data = settingsOf(settings, members, ada, doctor, 'Europe/Berlin');
     expect({
       profile: data.profile,
       lastChanged: data.lastChanged,
@@ -212,7 +213,9 @@ describe('settingsOf', () => {
       lastChanged: 'edgar.toml',
       general: {
         name: 'acme',
-        nameRule: rule,
+        publicAddress: 'https://edgar.example.com',
+        timeZone: 'Europe/Berlin',
+        version: '2.14.0',
         lastCheck: '1 of 4 passed, 1 to look at, 1 skipped',
         lastCheckFailed: true,
         lastCheckWarned: true,
@@ -269,6 +272,7 @@ describe('settingsOf', () => {
     const code = 'export default {};\n';
     const data = settingsOf(
       {
+        deployment: { release: '2.14.0' },
         files: [
           { file: 'edgar.toml', sha256, content },
           { file: 'edgar.config.ts', sha256: 'b'.repeat(64), content: code },
@@ -278,6 +282,7 @@ describe('settingsOf', () => {
       undefined,
       ada,
       undefined,
+      'UTC',
     );
     expect(data.files[1]).toEqual({
       name: 'edgar.config.ts',
@@ -287,20 +292,49 @@ describe('settingsOf', () => {
     });
   });
 
+  test('shows the title people read, in the page and the profile, and keeps the slug apart', () => {
+    const data = settingsOf(
+      {
+        deployment: { release: '2.14.0' },
+        files: [
+          {
+            file: 'edgar.toml',
+            sha256,
+            content: '[workspace]\nname = "acme"\ntitle = "Acme Robotics"\n',
+          },
+        ],
+        report: { ok: true, checks: [] },
+      },
+      undefined,
+      ada,
+      undefined,
+      'UTC',
+    );
+    expect([data.general.name, data.general.title, data.profile.workspace]).toEqual([
+      'acme',
+      'Acme Robotics',
+      'Acme Robotics',
+    ]);
+  });
+
   test('reads an empty name when edgar.toml names none and lists no members when they were refused', () => {
     const data = settingsOf(
       {
+        deployment: { release: '2.14.0' },
         files: [{ file: 'edgar.toml', sha256, content: '[server]\nname = "x"\n' }],
         report: { ok: true, checks: [] },
       },
       undefined,
       ada,
       undefined,
+      'UTC',
     );
     expect([data.general, data.members]).toEqual([
       {
         name: '',
-        nameRule: rule,
+        publicAddress: null,
+        timeZone: 'UTC',
+        version: '2.14.0',
         lastCheck: '0 of 0 passed',
         lastCheckFailed: false,
         lastCheckWarned: false,
@@ -317,7 +351,16 @@ describe('settingProblemOf', () => {
       settingProblemOf('workspace.name', ''),
       settingProblemOf('workspace.name', 'acme'),
       settingProblemOf('workspace.time_zone', 'ACME'),
-    ]).toEqual([rule, rule, undefined, undefined]);
+      settingProblemOf('workspace.title', ' '),
+      settingProblemOf('workspace.title', 'Acme Robotics'),
+    ]).toEqual([
+      rule,
+      rule,
+      undefined,
+      undefined,
+      'Give workspace.title at least one character.',
+      undefined,
+    ]);
   });
 });
 
@@ -627,7 +670,7 @@ describe('loadSettings', () => {
         }),
       ),
     );
-    const load = await loadSettings(client, ada, now, 'UTC');
+    const load = await loadSettings(client, ada, now, 'UTC', 'UTC');
     expect(load).toMatchObject({
       kind: 'loaded',
       pages: adminPages,
@@ -665,7 +708,7 @@ describe('loadSettings', () => {
       }
       return answer(accepted(settings), accepted({ credentials: [] }))(path);
     });
-    const load = await loadSettings(client, ada, now, 'UTC');
+    const load = await loadSettings(client, ada, now, 'UTC', 'UTC');
     const data =
       load.kind === 'loaded' && load.settings.state === 'loaded' && load.settings.result.ok
         ? load.settings.result.value
@@ -715,7 +758,7 @@ describe('loadSettings', () => {
 
   test('leaves the keys out for an admin when the credentials route refuses', async () => {
     const { client } = routedClient(answer(accepted(settings), refused));
-    const load = await loadSettings(client, ada, now, 'UTC');
+    const load = await loadSettings(client, ada, now, 'UTC', 'UTC');
     expect(
       load.kind === 'loaded' && load.settings.state === 'loaded' && load.settings.result.ok
         ? load.settings.result.value.keys
@@ -727,7 +770,7 @@ describe('loadSettings', () => {
     const { client, asked } = routedClient(
       answer(accepted(settings), accepted({ credentials: [credential()] })),
     );
-    const load = await loadSettings(client, { ...ada, role: 'operator' }, now, 'UTC');
+    const load = await loadSettings(client, { ...ada, role: 'operator' }, now, 'UTC', 'UTC');
     expect([load, asked]).toMatchObject([
       {
         kind: 'loaded',
@@ -749,13 +792,13 @@ describe('loadSettings', () => {
 
   test('refuses the page for a viewer when their keys do not load', async () => {
     const { client } = routedClient(answer(accepted(settings), refused));
-    const load = await loadSettings(client, { ...ada, role: 'viewer' }, now, 'UTC');
+    const load = await loadSettings(client, { ...ada, role: 'viewer' }, now, 'UTC', 'UTC');
     expect(load.kind === 'refused' ? load.refusal.code : load.kind).toBe('not_permitted');
   });
 
   test('gives an admin the settings route refuses only their own keys', async () => {
     const { client } = routedClient(answer(refused, accepted({ credentials: [credential()] })));
-    const load = await loadSettings(client, ada, now, 'UTC');
+    const load = await loadSettings(client, ada, now, 'UTC', 'UTC');
     expect(load).toMatchObject({
       kind: 'loaded',
       pages: memberPages,
@@ -769,7 +812,7 @@ describe('loadSettings', () => {
 
   test('refuses the page when both the settings and the credentials routes refuse', async () => {
     const { client } = routedClient(answer(refused, refused));
-    const load = await loadSettings(client, ada, now, 'UTC');
+    const load = await loadSettings(client, ada, now, 'UTC', 'UTC');
     expect(load.kind === 'refused' ? load.refusal.code : load.kind).toBe('not_permitted');
   });
 });

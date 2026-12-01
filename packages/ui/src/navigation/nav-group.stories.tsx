@@ -117,7 +117,10 @@ export const WorkspaceWithHeading: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(canvas.getByRole('navigation', { name: 'Workspace' })).toBeVisible();
-    await expect(canvas.getByText('Workspace')).toBeVisible();
+    const heading = canvas.getByText('Workspace');
+    await expect(heading).toBeVisible();
+    await expect(getComputedStyle(heading).textTransform).toBe('uppercase');
+    await expect(getComputedStyle(heading).fontSize).toBe('10px');
   },
 };
 

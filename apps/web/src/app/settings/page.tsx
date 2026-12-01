@@ -34,7 +34,13 @@ export default async function Page(props: {
   }
   const { waitingCount } = shell.value;
   const profile = profileOf(shell.value, incoming);
-  const settings = await loadSettings(client, profile, new Date(), chosen.zone);
+  const settings = await loadSettings(
+    client,
+    profile,
+    new Date(),
+    chosen.zone,
+    chosen.workspaceZone,
+  );
   if (settings.kind === 'refused') {
     return (
       <Refused

@@ -22,7 +22,14 @@ export {
   Role,
   WorkspaceFile,
 } from './schema/files';
-export { MountId, nameRule, ProjectName, VariableName, WorkspaceName } from './schema/names';
+export {
+  MountId,
+  nameRule,
+  ProjectName,
+  VariableName,
+  WorkspaceName,
+  WorkspaceTitle,
+} from './schema/names';
 export { readWorkspaceEnvironment } from './workspace/environment';
 export { forgeProblems, repositoryForge, repositoryPrivate } from './workspace/forges';
 export { withGrant } from './workspace/grants';

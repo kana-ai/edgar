@@ -52,6 +52,7 @@ import {
   createSettings,
   createSettingsChange,
   createSettingsPreview,
+  type DeploymentFacts,
   type SettingsDependencies,
 } from './settings';
 import { createChatThreads } from './threads';
@@ -64,6 +65,7 @@ export type HandlerDependencies = AccountDependencies &
   RunFiles &
   ActionDependencies &
   SettingsDependencies &
+  DeploymentFacts &
   ExtensionsDependencies &
   AgentsDependencies &
   CredentialsDependencies &

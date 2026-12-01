@@ -125,14 +125,11 @@ export const SETTINGS: SettingsData = {
   },
   lastChanged: 'edgar.toml · last changed by Sam Ortiz, 2h ago',
   general: {
-    name: 'Acme',
-    timeZone: 'Europe/Berlin',
-    timeZones: [
-      { value: 'Europe/Berlin', label: 'Europe/Berlin, UTC+1' },
-      { value: 'Europe/London', label: 'Europe/London, UTC+0' },
-      { value: 'America/New_York', label: 'America/New_York, UTC−5' },
-      { value: 'UTC', label: 'UTC' },
-    ],
+    name: 'acme',
+    title: 'Acme Robotics',
+    publicAddress: 'https://edgar.acme.dev',
+    signIn: 'Google IAP, local CLI',
+    timeZone: 'Europe/Berlin · UTC+1',
     workingHours: 'Mon-Fri 09:00-18:00',
     hours: [
       { value: 'Mon-Fri 08:30-17:30', label: 'Mon–Fri, 08:30–17:30' },
@@ -140,7 +137,7 @@ export const SETTINGS: SettingsData = {
       { value: 'Mon-Fri 10:00-19:00', label: 'Mon–Fri, 10:00–19:00' },
       { value: 'Mon-Sun 00:00-24:00', label: 'Every day, all day' },
     ],
-    version: '2.0.3',
+    version: '2.14.0',
     lastCheck: '11 of 11 passed · 10:02',
   },
   budgets: BUDGETS,

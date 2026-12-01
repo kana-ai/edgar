@@ -207,6 +207,7 @@ export async function startApi(
     handlers: createHandlers({
       database,
       release: configuration.value.release,
+      publicAddress: configuration.value.publicAddress,
       rolesOf: (email) => rolesOf(access, email),
       ...(runsRoot === undefined ? {} : { runsRoot }),
       ...workspaceDependencies(workspace, environment, mounts.value),
