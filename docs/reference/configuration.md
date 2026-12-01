@@ -178,7 +178,7 @@ Optional. Reminders for a run that waits on a person, such as a question or an a
 | `every`       | minutes or hours, from `15m` to `168h` | `"4h"`  | How long between the reminders after the first, until someone answers or the run stops waiting.                                                                                                                                                                                       |
 | `quiet`       | `"off"`, or `"HH:MM-HH:MM"`            | `"off"` | The hours with no reminders, such as `"20:00-08:00"`, which runs past midnight. A reminder due in them waits for the end of the window, and only the latest one due is sent, not each one missed. The times are in the zone `EDGAR_TIME_ZONE` names for edgard, UTC when it is unset. |
 
-A worker looks once a minute. Each reminder is queued once, however many workers look, on the channels the person chose for a run that waits on them in Settings › Notifications. Only the person who started the run is reminded, since a run does not record who else may answer. Sending a reminder to one person by Slack or email is not yet built: until it is, reminders wait in the outbox.
+A worker looks once a minute. Each reminder is queued once, however many workers look, on the channels the person chose for a run that waits on them in Settings › Notifications. Only the person who started the run is reminded, since a run does not record who else may answer. A reminder reaches them as a Slack direct message or an email, the way every notice for one person does, and repeats the question the run waits on.
 
 ### [agents]
 
