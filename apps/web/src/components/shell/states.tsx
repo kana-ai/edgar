@@ -176,7 +176,9 @@ export function Unfed(props: {
         </Button>
       }
     >
-      {`No project you can see reads from ${props.mount}. A project starts when its file has a [[feeders]] entry with mount = "${props.mount}".`}
+      No project you can see reads from {props.mount}. A project reads from {props.mount} once its
+      file has a <code className="font-mono text-meta">[[feeders]]</code> entry with{' '}
+      <code className="font-mono text-meta">mount = &quot;{props.mount}&quot;</code>.
     </Framed>
   );
 }

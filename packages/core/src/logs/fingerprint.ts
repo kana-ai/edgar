@@ -7,6 +7,7 @@ const placeholders: readonly (readonly [RegExp, string])[] = [
   [/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})?/g, '<time>'],
   [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<uuid>'],
   [/\b\d{1,3}(\.\d{1,3}){3}(:\d+)?\b/g, '<ip>'],
+  [/(?<![\w-])-(?=\d)/g, ''],
   [/\b(0x)?(?=[0-9a-f]*\d)[0-9a-f]{8,}\b/gi, '<hex>'],
   [/"([^"\\]|\\.)*"|(?<!\w)'[^'\n]*'(?!\w)/g, '<string>'],
   [/\d+(\.\d+)?/g, '<number>'],
@@ -14,7 +15,7 @@ const placeholders: readonly (readonly [RegExp, string])[] = [
 ];
 
 /**
- * Reduces a log line to its message template: the first line, with times, uuids, addresses, long hex, quoted strings and numbers replaced by placeholders, spaces collapsed and the length capped.
+ * Reduces a log line to its message template: the first line, with times, uuids, addresses, long hex, quoted strings and numbers replaced by placeholders, a minus sign dropped from a number that stands alone so `-42` and `42` read alike, spaces collapsed and the length capped.
  * @param text The log line.
  * @returns The template.
  */
