@@ -74,7 +74,7 @@ function runOf(
       feed: feed.name,
       tracker,
       ...(mirror === undefined ? {} : { card: mirror.id }),
-      ...(machineWritten(item) ? { source: feed.extension } : {}),
+      ...(machineWritten(item) ? { source: feed.settings.label ?? feed.extension } : {}),
       ...(batching === undefined ? {} : { batch: batching.kind }),
     },
     input: {

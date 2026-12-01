@@ -5,6 +5,8 @@ import type { CodeProblem } from '@edgar/ui/field';
 import {
   editConfig,
   SettingsScreen,
+  type AuditData,
+  type AuditQuery,
   type ConfigChange,
   type Remote,
   type NewModelKey,
@@ -17,6 +19,7 @@ import type { ConfirmationOutcome } from '@edgar/ui/surfaces';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { applySettings } from '#web/library/actions/settings/apply';
+import { readAudit } from '#web/library/actions/settings/audit';
 import { pauseNewWork, resumeNewWork } from '#web/library/actions/settings/pause';
 import { leaveWorkspace, nameAccount } from '#web/library/actions/settings/account';
 import {
@@ -56,6 +59,7 @@ import {
   type ShownPage,
   type ShownPages,
 } from '#web/library/services/settings';
+import { auditInputOf, auditOf } from '#web/library/services/audit';
 import { copyText, useScreenNav } from '#web/components/shell/navigation';
 import { useShell } from '#web/components/shell/provider';
 import { say } from '#web/components/shell/toasts';
@@ -89,6 +93,7 @@ const whereOf = {
   keys: 'Model keys',
   pause: 'Pause new work',
   files: 'Files',
+  audit: 'Audit log',
 } as const satisfies Record<ShownPage, string>;
 
 const restartNote = 'Saved to edgar.toml. edgard uses it after a restart.';
@@ -295,7 +300,7 @@ function useWorkspaceKeys(): Pick<SettingsScreenProps, 'onTestWorkspaceKey'> {
 }
 
 /**
- * Changes your notifications through their actions, then reloads Settings, where the page shows the change; a refusal, such as no Slack account using your address, is said in a toast.
+ * Changes your notifications through their actions, then reloads Settings, where the page shows the change; a refusal, such as no Slack account using your address, is said in a toast, and so is a link, whose confirming direct message is already on Slack.
  * @returns Notifications' handlers.
  */
 function useNotifications(): Pick<
@@ -312,7 +317,10 @@ function useNotifications(): Pick<
       setNotify({ event, channel, on }).then(settle, reportError);
     },
     onSlackLink: () => {
-      linkSlack().then(settle, reportError);
+      linkSlack().then((outcome) => {
+        if (outcome.ok) say('Linked. EDGAR sent you a direct message on Slack.', false);
+        settle(outcome);
+      }, reportError);
     },
     onSlackUnlink: () => {
       unlinkSlack().then(settle, reportError);
@@ -322,6 +330,33 @@ function useNotifications(): Pick<
         const sent = outcome.ok ? `A test email is on its way to ${outcome.value.sentTo}.` : '';
         say(outcome.ok ? sent : sentenceOf(outcome.error), !outcome.ok);
       }),
+  };
+}
+
+/**
+ * Loads the audit log with other filters or another page through its action, and keeps that page in place of the one Settings loaded; a refusal is said in a toast and the page on screen stays.
+ * @param loaded The page Settings loaded, when it did.
+ * @param zone The zone clocks are shown in.
+ * @returns The page on screen and Audit log's handler.
+ */
+function useAudit(
+  loaded: AuditData | undefined,
+  zone: string,
+): { readonly audit: AuditData | undefined; readonly onAudit: (query: AuditQuery) => void } {
+  const [shown, setShown] = useState<AuditData | undefined>(undefined);
+  const audit = shown ?? loaded;
+  return {
+    audit,
+    onAudit: (query) => {
+      const now = new Date();
+      readAudit(auditInputOf(query, now)).then((outcome) => {
+        if (!outcome.ok) {
+          say(sentenceOf(outcome.error), true);
+          return;
+        }
+        setShown(auditOf(outcome.value, query, audit?.people ?? [], now, zone));
+      }, reportError);
+    },
   };
 }
 
@@ -462,25 +497,32 @@ function useFileDraft(saved: SavedSettings | undefined, raise: Raise) {
 }
 
 /**
- * Puts the draft into the file the Files page shows.
+ * Puts what this page holds into Settings' data: the draft into the file the Files page shows, and the audit log's page on screen.
  * @param settings Settings' data.
  * @param draft The draft, when there is one.
- * @returns The data with the draft and its problem on edgar.toml.
+ * @param audit The audit log's page on screen, when it loaded.
+ * @returns The data with the draft and its problem on edgar.toml, and the audit page.
  */
-function withDraft(
+function withLocal(
   settings: Remote<SettingsData, 'unavailable'>,
   draft: Draft | undefined,
+  audit: AuditData | undefined,
 ): Remote<SettingsData, 'unavailable'> {
-  if (draft === undefined || settings.state === 'loading' || !settings.result.ok) return settings;
+  if (settings.state === 'loading' || !settings.result.ok) return settings;
   const data = settings.result.value;
-  const files = data.files.map((entry) =>
-    entry.name === 'edgar.toml' ? { ...entry, draft: draft.text, problem: draft.problem } : entry,
-  );
-  return { state: 'loaded', result: { ok: true, value: { ...data, files } } };
+  const files =
+    draft === undefined
+      ? data.files
+      : data.files.map((entry) =>
+          entry.name === 'edgar.toml'
+            ? { ...entry, draft: draft.text, problem: draft.problem }
+            : entry,
+        );
+  return { state: 'loaded', result: { ok: true, value: { ...data, files, audit } } };
 }
 
 /**
- * Settings wired to the address and the settings actions: Profile, Preferences, Notifications and Model keys for everyone, and General, Members, Model access, Budgets, Reminders, Pause new work and Files for an admin, with one change at a time saved to edgar.toml and members' roles as its [access] grants.
+ * Settings wired to the address and the settings actions: Profile, Preferences, Notifications and Model keys for everyone, and General, Members, Model access, Budgets, Reminders, Pause new work, Files and Audit log for an admin, with one change at a time saved to edgar.toml and members' roles as its [access] grants.
  * @param props Settings' data and the page.
  * @returns The Settings screen.
  */
@@ -508,6 +550,11 @@ export function SettingsView(props: SettingsViewProps) {
   const account = useAccount();
   const notifications = useNotifications();
   const preferences = usePreferences(props.chosen);
+  const loaded =
+    props.settings.state === 'loaded' && props.settings.result.ok
+      ? props.settings.result.value.audit
+      : undefined;
+  const audit = useAudit(loaded, props.chosen.zone);
   return (
     <SettingsScreen
       {...stale.handlers}
@@ -524,7 +571,8 @@ export function SettingsView(props: SettingsViewProps) {
       nav={nav}
       waitingCount={props.waitingCount}
       accountName={accountName}
-      settings={withDraft(props.settings, files.draft)}
+      settings={withLocal(props.settings, files.draft, audit.audit)}
+      onAudit={audit.onAudit}
       page={props.page}
       denied={props.denied}
       pages={props.pages}

@@ -269,14 +269,28 @@ export const Pause = z.strictObject({
 /** Why an Admin pauses new work, in their words. */
 export const PauseInput = z.strictObject({ reason: z.string().trim().min(1).max(500) });
 
-/** A page of the audit log, newest first: who did what to what, and when; `actor` is null for the server's own command line, `count` covers every entry, and `nextCursor` is null on the last page. */
+/** What an audit entry changed: a setting, a member, an invitation or a workspace key. */
+const AuditKind = z.enum(['setting', 'member', 'invitation', 'key']);
+
+/** The filters and page of the audit log: `person` keeps the changes the member with that email made, `kind` those of one kind, `since` those made at or after that time, and `offset` skips that many entries, so a page can be reached by its number. */
+export const AuditQuery = z.strictObject({
+  ...PageQuery.shape,
+  person: z.email().max(320).optional(),
+  kind: AuditKind.optional(),
+  since: Instant.optional(),
+  offset: z.coerce.number<string | number>().int().min(0).max(100_000).optional(),
+});
+
+/** A page of the audit log, newest first: who did what to what, and when; `actor` is null for the server's own command line, `actorEmail` names the same member by email so a change a member made to themself can be told, `kind` is null for an action of a subject the log does not know, `count` covers every entry the filters keep, and `nextCursor` is null on the last page. */
 export const AuditLog = z.strictObject({
   entries: z
     .array(
       z.strictObject({
         at: Instant,
         actor: z.string().max(320).nullable(),
+        actorEmail: z.string().max(320).nullable(),
         action: z.string().max(64),
+        kind: AuditKind.nullable(),
         target: z.string().max(200),
         detail: z.json(),
       }),

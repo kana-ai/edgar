@@ -12,6 +12,7 @@ const commentBytes = 8192;
 const linkBytes = 2048;
 const findingBytes = 500;
 const findingLimit = 100;
+const requestBytes = 200;
 const contextItems = 50;
 const columnCharacters = 300;
 const nul = String.fromCodePoint(0);
@@ -96,6 +97,16 @@ function findingsOf(raw: FeedItem): readonly string[] {
 }
 
 /**
+ * Cleans and bounds the request a feeder named for an item, and names none when nothing is left, so such an item runs again as one without a request does.
+ * @param named The request as the feeder named it, if it did.
+ * @returns The item's request, or nothing.
+ */
+function requestOf(named: string | undefined): Pick<StoredItem, 'request'> {
+  const request = clipBytes(clean(named ?? ''), requestBytes);
+  return request === '' ? {} : { request };
+}
+
+/**
  * Whose request the item is, as a run carries it: their name and address cleaned and bounded, and nobody when no name is left.
  * @param item The item.
  * @returns The run's requestedBy, or nothing.
@@ -124,7 +135,7 @@ function ownerOf(item: StoredItem) {
 export type RunItem = ReturnType<typeof itemInput>;
 
 /**
- * The item as a run carries it, its text plain stored text, with its short key, whose request it is, whom it belongs to, comments and links when the feeder gave them, so a run of an item with none carries the shape it had before they existed.
+ * The item as a run carries it, its text plain stored text, with its short key, whose request it is, whom it belongs to, comments, links and the request that asked for the run when the feeder gave them, so a run of an item with none carries the shape it had before they existed.
  * @param item The item, its text clipped.
  * @returns The run's copy of the item.
  */
@@ -147,6 +158,7 @@ export function itemInput(item: StoredItem) {
       : { findings: [...item.findings] }),
     ...(item.comments.length === 0 ? {} : { comments: [...item.comments] }),
     ...(item.links.length === 0 ? {} : { links: [...item.links] }),
+    ...(item.request === undefined ? {} : { request: item.request }),
   };
 }
 
@@ -156,12 +168,14 @@ export function itemInput(item: StoredItem) {
  * @returns The item, its text cleaned and clipped.
  */
 export function cleanedOf(raw: FeedItem): StoredItem {
+  const { request, ...rest } = raw;
   return {
-    ...raw,
+    ...rest,
     title: clipBytes(clean(raw.title), titleBytes),
     body: clipBytes(clean(raw.body), bodyBytes),
     labels: raw.labels.map(clean),
     findings: findingsOf(raw),
+    ...requestOf(request),
     ...contextOf(raw),
   };
 }

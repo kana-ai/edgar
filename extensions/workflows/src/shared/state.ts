@@ -22,7 +22,7 @@ export const commitId = z.string().regex(/^[0-9a-f]{40}$/);
 /** A check's verdict. */
 export const checkVerdict = z.enum(['passed', 'failed', 'pending', 'unavailable']);
 
-/** The card a feeder run carries, as the engine's poll builds it, with where and when it was seen, and what stays the same across its sightings, when it is a sighting.; `comments` are its newest comments, newest first, `links` its attachment and linked-card links, and `findings` the stable keys of the findings a scanner card holds, and `owner` the person the card belongs to in its tracker, each absent on a card with none and on a run stored before they existed. */
+/** The card a feeder run carries, as the engine's poll builds it, with where and when it was seen, and what stays the same across its sightings, when it is a sighting.; `comments` are its newest comments, newest first, `links` its attachment and linked-card links, and `findings` the stable keys of the findings a scanner card holds, `owner` the person the card belongs to in its tracker, and `request` what asked for the run, such as a pull request's head commit or the comment that mentioned Edgar, each absent on a card with none and on a run stored before they existed. */
 const CardItem = z.strictObject({
   upstreamId,
   key: z.string().min(1).max(100).exactOptional(),
@@ -46,6 +46,7 @@ const CardItem = z.strictObject({
   comments: z.array(z.string()).max(50).exactOptional(),
   links: z.array(z.string()).max(50).exactOptional(),
   findings: z.array(z.string().max(500)).max(100).exactOptional(),
+  request: z.string().min(1).max(200).exactOptional(),
 });
 
 /** A run that is one part of a change across repositories: the run that planned the change, triage's reason, this repository's plan, and the repositories of the other parts. */
@@ -78,7 +79,7 @@ export const StageSettings = z.strictObject({
 /** One stage's settings as a run keeps them. */
 export type StageSettings = z.infer<typeof StageSettings>;
 
-/** What the workflow needs to know about the run's project: its forge, repository, checks, CI, whether its commits are signed off, the labels its pull requests get, the path globs a change to which waits for a person, the labels that mark a card a bug, the gates a person clears before the branch, whether its repository is private, so its pull requests may link the card, non-secret configuration, the workspace's other projects with their repositories, which a change may also need, where its releases are read when it waits for a merged fix to run, its stage settings and its `[workflows."card.to-pr"]` knobs, which the first step keeps for the whole run; a state stored before sign-off, labels, protected paths, privacy, stage settings or knobs existed reads as not signed off, unlabeled, protecting nothing, public, running every stage as the workflow does and with the workflow's own knobs. */
+/** What the workflow needs to know about the run's project: its forge, repository, checks, CI, whether its commits are signed off, the labels its pull requests get, the path globs a change to which waits for a person, the lines its announcements carry when a change touches some paths, the labels that mark a card a bug, the gates a person clears before the branch, whether its repository is private, so its pull requests may link the card, non-secret configuration, the workspace's other projects with their repositories, which a change may also need, where its releases are read when it waits for a merged fix to run, its stage settings and its `[workflows."card.to-pr"]` knobs, which the first step keeps for the whole run; a state stored before sign-off, labels, protected paths, notices, privacy, stage settings or knobs existed reads as not signed off, unlabeled, protecting nothing, with no notices, public, running every stage as the workflow does and with the workflow's own knobs. */
 export const ProjectFacts = z.strictObject({
   mount: z.string().min(1),
   repository: PullWatch.shape.repository,
@@ -97,6 +98,15 @@ export const ProjectFacts = z.strictObject({
   signOff: z.boolean().default(false),
   labels: z.array(z.string().min(1).max(50)).max(10).default([]),
   protected: z.array(z.string().min(1).max(200)).max(50).default([]),
+  notices: z
+    .array(
+      z.strictObject({
+        paths: z.array(z.string().min(1).max(200)).min(1).max(20),
+        text: z.string().min(1).max(100),
+      }),
+    )
+    .max(10)
+    .default([]),
   bugLabels: z.array(z.string().min(1).max(50)).max(10).default(['bug']),
   approvals: z
     .array(z.enum(['push_branch', 'open_pr']))

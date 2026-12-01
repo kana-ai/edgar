@@ -387,6 +387,11 @@ const feeder = z
       .optional(),
     statuses: FeederStatuses.optional(),
     batch: FeederBatch.optional(),
+    label: z
+      .string()
+      .max(40, 'keep a label to 40 characters')
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'use a short label such as prod-error')
+      .optional(),
   })
   .transform((entry) => ({ ...entry, name: entry.name ?? entry.mount }));
 
@@ -592,7 +597,7 @@ const ProjectStack = z
     path: ['screenshots'],
   });
 
-/** `projects/<name>/edgar.toml`. `protected` under `[project]` lists the path globs agents never edit: the session guard refuses an edit there, and a change that touches one waits for a person before its pull request; a repository without a branch uses its default branch, its `labels` go on every pull request Edgar opens there, and `private` lets those pull requests link the card; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; `[stages.<step>]` gives an agent step its own `timeout_minutes`, `agent`, `approval` and `enabled`; `[approvals]` `add` lists the gates a person must clear before Edgar acts, `push_branch` or `open_pr`, and only adds to the gates that always hold; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker; `[releases]` names the extension mount, service and environment a merged fix waits to run in, and how many days before the team is asked to check; `[slot_environment]` names the extension mount that gives each run of the project a running environment, such as a dev stack, once its checkout is set up; `[stack]` runs a dev stack for each run from the project folder's `compose.yaml`, on a slot leased from a pool, in place of `[slot_environment]`; `[workflows."<name>"]` sets a workflow's knobs for this project, over edgar.toml's. */
+/** `projects/<name>/edgar.toml`. `protected` under `[project]` lists the path globs agents never edit: the session guard refuses an edit there, and a change that touches one waits for a person before its pull request; a repository without a branch uses its default branch, its `labels` go on every pull request Edgar opens there, and `private` lets those pull requests link the card; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; each `[[notices]]` entry is a line, such as Frontend affected, that the announcement of a ready pull request carries under its merge risk when the change touches one of its `paths`; `[stages.<step>]` gives an agent step its own `timeout_minutes`, `agent`, `approval` and `enabled`; `[approvals]` `add` lists the gates a person must clear before Edgar acts, `push_branch` or `open_pr`, and only adds to the gates that always hold; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker; `[releases]` names the extension mount, service and environment a merged fix waits to run in, and how many days before the team is asked to check; `[slot_environment]` names the extension mount that gives each run of the project a running environment, such as a dev stack, once its checkout is set up; `[stack]` runs a dev stack for each run from the project folder's `compose.yaml`, on a slot leased from a pool, in place of `[slot_environment]`; `[workflows."<name>"]` sets a workflow's knobs for this project, over edgar.toml's. */
 export const ProjectFile = z
   .strictObject({
     project: z.strictObject({
@@ -646,6 +651,22 @@ export const ProjectFile = z
         (checks) => new Set(checks.map((entry) => entry.name)).size === checks.length,
         'give each check its own name; rename or remove the duplicate',
       ),
+    notices: z
+      .array(
+        z.strictObject({
+          paths: z
+            .array(protectedGlob)
+            .min(1, 'name at least one path glob, such as web/**')
+            .max(20, 'name at most 20 path globs'),
+          text: z
+            .string()
+            .trim()
+            .min(1, 'say what people should know, such as Frontend affected')
+            .max(100, 'keep a notice to 100 characters'),
+        }),
+      )
+      .max(10, 'a project has at most 10 notices')
+      .default([]),
     setup: z
       .array(setupStep)
       .max(10, 'a project runs at most 10 setup steps; merge some into one script')

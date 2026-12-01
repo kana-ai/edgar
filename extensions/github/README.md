@@ -6,7 +6,7 @@ Connects EDGAR to GitHub with a token, or as a GitHub App.
 
 - **Feeder:** reads the issues of up to 25 repositories as work items, one request per poll, visiting the repositories in turn. It drops pull requests. With `feed: 'dependabot'` it reads their Dependabot alerts instead: one machine-written work item per alert, labelled `svc:<repository name>` so a shared mount routes it, and closed once the alert is dismissed or fixed. With `upstream: true` as well, it can dismiss one of those alerts when a team member asks EDGAR to, and a newer alert for the same repository, advisory and manifest is dismissed again instead of starting a run.
 - **Tracker:** writes comments, labels, status and the "seen" reaction back to an issue. A feeder's `statuses` names a label for each stage: the issue carries the label of its stage alone, and closes on `done`; a closed issue never moves. Each comment carries a hidden marker, so a lost answer is read back, not posted twice.
-- **Forge:** makes branches, commits and draft pull requests, adds the repository's `labels` to them, reads and reruns check runs, and marks a pull request ready. It tells which commit a merged pull request merged as, and whether one commit holds another, by GitHub's compare. It never merges.
+- **Forge:** makes branches, commits and draft pull requests, adds the repository's `labels` to them, reads and reruns check runs, and marks a pull request ready. It posts a review with a note on each line range and one-click suggestions, and replies inside a note's thread; it never approves. It tells which commit a merged pull request merged as, and whether one commit holds another, by GitHub's compare. It never merges.
 
 ## Options
 

@@ -17,11 +17,32 @@ export {
 } from './client/token';
 export { alertsFeeder } from './feeder/alerts';
 export { githubFeeder, type GithubFeedContext } from './feeder/poll';
-export { pullRequestState, type GithubPullContext } from './feeder/pulls';
 export { githubForge } from './forge/port';
 export { type GithubForgeContext } from './forge/request';
 export { type GithubTrackerContext } from './tracker/find';
 export { githubTracker } from './tracker/write';
+
+/** A team's slug, as GitHub names a team in a review request: lowercase letters, digits, hyphens and underscores. */
+const teamPattern = /^[a-z0-9][a-z0-9_-]{0,99}$/;
+
+/**
+ * Whether a mount's options hand any pull request to EDGAR: a review label, review requests to its own account, review teams or mentions.
+ * @param options The options.
+ * @returns True when one of them is set.
+ */
+function handsOver(options: {
+  readonly review_label?: string | undefined;
+  readonly review_requests: boolean;
+  readonly review_teams?: readonly string[] | undefined;
+  readonly review_mentions: boolean;
+}): boolean {
+  return (
+    options.review_label !== undefined ||
+    options.review_requests ||
+    options.review_teams !== undefined ||
+    options.review_mentions
+  );
+}
 
 /** GitHub: repositories, pull requests and checks, signed in with a token or as a GitHub App. */
 export const github = defineExtension({
@@ -44,6 +65,17 @@ export const github = defineExtension({
       upstream: z.boolean().default(false),
       review_label: z.string().min(1).max(50).optional(),
       review_requests: z.boolean().default(false),
+      review_teams: z
+        .array(
+          z
+            .string()
+            .max(100)
+            .regex(teamPattern, 'use the team slug as GitHub shows it, such as platform-reviewers'),
+        )
+        .min(1)
+        .max(20)
+        .optional(),
+      review_mentions: z.boolean().default(false),
     })
     .refine((options) => options.feed === 'issues' || options.label === undefined, {
       message: 'label filters issues only; remove it from a mount with feed = "dependabot"',
@@ -54,26 +86,17 @@ export const github = defineExtension({
         'upstream dismisses Dependabot alerts only; set it on a mount with feed = "dependabot"',
       path: ['upstream'],
     })
-    .refine(
-      (options) =>
-        options.feed === 'pulls' ||
-        (options.review_label === undefined && !options.review_requests),
-      {
-        message:
-          'review_label and review_requests pick pull requests to review; set them on a mount with feed = "pulls"',
-        path: ['feed'],
-      },
-    )
-    .refine(
-      (options) =>
-        options.feed !== 'pulls' || options.review_label !== undefined || options.review_requests,
-      {
-        message:
-          'a mount with feed = "pulls" offers no pull request on its own; set review_label, review_requests = true, or both',
-        path: ['review_label'],
-      },
-    )
-    .default({ feed: 'issues', upstream: false, review_requests: false }),
+    .refine((options) => options.feed === 'pulls' || !handsOver(options), {
+      message:
+        'review_label, review_requests, review_teams and review_mentions pick pull requests to review; set them on a mount with feed = "pulls"',
+      path: ['feed'],
+    })
+    .refine((options) => options.feed !== 'pulls' || handsOver(options), {
+      message:
+        'a mount with feed = "pulls" offers no pull request on its own; set review_label, review_requests = true, review_teams or review_mentions = true',
+      path: ['review_label'],
+    })
+    .default({ feed: 'issues', upstream: false, review_requests: false, review_mentions: false }),
   environment: githubVariables,
   hosts: ['api.github.com'],
   feeder: (context) => {

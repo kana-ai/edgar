@@ -104,7 +104,7 @@ export interface Configuration {
   readonly sessions: SessionSettings | undefined;
   readonly web: string | undefined;
   readonly publicAddress: string | undefined;
-  /** The workspace's IANA time zone, which reminders' quiet hours follow; UTC unless EDGAR_TIME_ZONE sets one. */
+  /** The workspace's IANA time zone, which reminders' quiet hours and each person's daily summary follow; UTC unless EDGAR_TIME_ZONE sets one. */
   readonly timeZone: string;
   /** The systemd invocation id of the worker the watchdog last killed, which the unit writes for the next start. */
   readonly watchdogKilled: string | undefined;
