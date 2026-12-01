@@ -66,9 +66,9 @@ async function sweepOf(
 }
 
 /**
- * Reports the engine's health from the passes that have not succeeded lately, and warns, never fails, while the worker is low on disk or its Slack listener is stopped, so neither fails a deploy's health check.
+ * Reports the engine's health from the passes that have not succeeded lately, and warns, never fails, while the worker is low on disk or its chat listener is stopped, so neither fails a deploy's health check.
  * @param engine The running engine.
- * @param replies The Slack listener's state.
+ * @param replies The chat listener's state.
  * @param disk The worker's disk floor.
  * @returns The engine check.
  */
@@ -309,7 +309,7 @@ export async function run(
   const watching = watchLoop('pull', () => watchPulls(database, watch), signal, logger);
   const fixed = { ...watch, releases: sources.releases, held };
   const deploying = deployLoop(database, fixed, options.projects, logger);
-  const slack = startReplies(sources, { ...options, logger }, signal);
+  const listening = startReplies(sources, { ...options, logger }, signal);
   const periodic = [
     sweepOf(root, database, context, options, signal),
     windowLoop(database, options.projects, { ...feeds, ...sources }, logger),
@@ -319,12 +319,12 @@ export async function run(
   ];
   const heartbeat = startHeartbeat(database, engine.value, { ...context, logger });
   return ok({
-    check: () => engineCheck(engine.value, slack.state, options.disk),
+    check: () => engineCheck(engine.value, listening.state, options.disk),
     stop: async () => {
       clearInterval(heartbeat);
       await announce(database, { state: 'stopped', release, summary: stopText(release) }, context);
       controller.abort();
-      const loops = [...feeding, watching, deploying, slack.heard, ...periodic];
+      const loops = [...feeding, watching, deploying, listening.heard, ...periodic];
       await Promise.all([engine.value.stopped, ...loops]);
     },
   });

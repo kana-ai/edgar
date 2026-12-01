@@ -23,14 +23,14 @@ afterAll(async () => {
 });
 
 describe('reportStop', () => {
-  test('queues one unhealthy notice per outage, naming the code and never logging a failure', async () => {
+  test('queues one unhealthy notice per outage, naming the chat service and the code and never logging a failure', async () => {
     const lines: string[] = [];
     const logger = createLogger((line) => {
       lines.push(line);
     });
     const { database } = current();
-    await reportStop(database, '0.2.0', 'error_slack_auth', logger);
-    await reportStop(database, '0.2.0', undefined, logger);
+    await reportStop(database, { release: '0.2.0', service: 'Slack' }, 'error_slack_auth', logger);
+    await reportStop(database, { release: '0.2.0', service: 'Teamchat' }, undefined, logger);
     const rows = await database
       .selectFrom('outbox')
       .select(['subscriber', 'dedupe_key', 'payload'])
@@ -53,7 +53,7 @@ describe('reportStop', () => {
           kind: 'health',
           state: 'unhealthy',
           summary:
-            'A worker of EDGAR 0.2.0 stopped hearing Slack, so answers and asks in Slack wait. It listens again on its own, waiting up to 10 minutes between tries.',
+            'A worker of EDGAR 0.2.0 stopped hearing Teamchat, so answers and asks in Teamchat wait. It listens again on its own, waiting up to 10 minutes between tries.',
         },
       ],
     ]);
@@ -66,7 +66,7 @@ describe('reportHeard', () => {
     const { database } = current();
     await reportHeard(
       database,
-      '0.3.0',
+      { release: '0.3.0', service: 'Slack' },
       createLogger(() => undefined),
     );
     const rows = await database

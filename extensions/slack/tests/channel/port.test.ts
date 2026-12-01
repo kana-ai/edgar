@@ -105,6 +105,13 @@ function build(
   return { channel, fake, memory, logger, sockets };
 }
 
+describe('slackChannel', () => {
+  test('names its service, so notices about the listener say Slack', () => {
+    const { channel } = build([], { clock: fakeClock(new AbortController()).clock });
+    expect(channel.service).toBe('Slack');
+  });
+});
+
 describe('slackChannel.listen', () => {
   test('acknowledges a button before handling it, closes its ask, and labels a team member', async () => {
     const stopper = new AbortController();
