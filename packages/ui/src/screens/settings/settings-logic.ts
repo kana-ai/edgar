@@ -81,6 +81,9 @@ export const pageMeta = (
   if (!settings.result.ok) return '';
   const data = settings.result.value;
   switch (page) {
+    case 'profile':
+    case 'preferences':
+      return '';
     case 'members':
       return membersMeta(data.members, data.invites);
     case 'keys':

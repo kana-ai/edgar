@@ -1,12 +1,12 @@
 import { SettingsView } from '#web/components/screens/settings';
-import { zoneOf } from '#web/library/api/configuration';
+import { requestChosen } from '#web/library/api/client';
 import { memberPages } from '#web/library/services/settings';
 
 /**
  * Settings while it loads: the screen's own skeleton, listing only the pages every member has, since the role is not known yet.
  * @returns The loading Settings page.
  */
-export default function Loading() {
+export default async function Loading() {
   return (
     <SettingsView
       settings={{ state: 'loading' }}
@@ -14,7 +14,7 @@ export default function Loading() {
       page="general"
       waitingCount={0}
       pages={memberPages}
-      zone={zoneOf(process.env)}
+      chosen={await requestChosen()}
     />
   );
 }

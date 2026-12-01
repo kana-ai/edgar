@@ -13,6 +13,8 @@ export type {
   NewModelKey,
   ParkedRun,
   PauseData,
+  PreferencesData,
+  ProfileData,
   RemindersData,
   Role,
   SettingsData,

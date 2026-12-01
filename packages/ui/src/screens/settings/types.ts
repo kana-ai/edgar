@@ -1,7 +1,10 @@
 import type { CodeLanguage, CodeProblem, SelectOption } from '#ui/field/index';
+import type { Theme } from '#ui/navigation/index';
 import type { DoctorCheck } from '#ui/screens/integrations/types';
 
 export type SettingsPage =
+  | 'profile'
+  | 'preferences'
   | 'general'
   | 'members'
   | 'budgets'
@@ -75,6 +78,23 @@ export type RemindersData = {
 };
 
 export type Role = 'admin' | 'operator' | 'viewer';
+
+/** Who you are in the workspace, as your sign-in and your grant say. */
+export type ProfileData = {
+  readonly email: string;
+  readonly role: Role;
+  /** How the workspace signs people in, such as Google for a domain; left out when nothing signs them in. */
+  readonly signIn?: { readonly method: string; readonly domain: string } | undefined;
+};
+
+/** Your own display choices, kept in this browser; each list's values are what the app stores. */
+export type PreferencesData = {
+  readonly theme: Theme;
+  readonly timeZone: string;
+  readonly timeZones: readonly SelectOption[];
+  readonly startPage: string;
+  readonly startPages: readonly SelectOption[];
+};
 
 export type Member = {
   readonly id: string;
@@ -154,6 +174,7 @@ export type SettingsFile = {
 };
 
 export type SettingsData = {
+  readonly profile: ProfileData;
   /** "edgar.toml · last changed by Sam Ortiz, 2h ago". */
   readonly lastChanged: string;
   /** A row just saved says so in place of its help. */

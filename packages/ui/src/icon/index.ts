@@ -58,6 +58,7 @@ export {
   Moon02Icon,
   MoreHorizontalIcon,
   Notification01Icon,
+  PaintBoardIcon,
   PauseCircleIcon,
   PencilEdit02Icon,
   PinIcon,
