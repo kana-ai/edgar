@@ -5,7 +5,21 @@ import { RunOutcome, RunState } from './runs';
 /** One project the person can see, and how many of its runs are running, as the Runs page counts them. */
 const ProjectRunning = z.strictObject({ name: ProjectSlug, running: z.number().int().min(0) });
 
-/** Who is signed in, the name they gave themselves or null, their role, how many runs wait on them, and how many run in each project they can see. */
+/** A screen an extension adds to the sidebar. */
+export const ExtensionScreen = z.strictObject({
+  id: z
+    .string()
+    .max(40)
+    .regex(/^[a-z][a-z0-9-]*$/),
+  label: z.string().max(60),
+  icon: z.string().max(80),
+  role: Role,
+});
+
+/** An extension screen a person may open, with the mount that serves it at `/x/<mountId>/<id>`. */
+const MountScreen = ExtensionScreen.extend({ mountId: z.string().max(60) });
+
+/** Who is signed in, the name they gave themselves or null, their role, how many runs wait on them, how many run in each project they can see, and the extension screens their role opens. */
 export const Account = z.strictObject({
   email: z.email().max(320),
   name: z.string().max(120).nullable(),
@@ -13,6 +27,7 @@ export const Account = z.strictObject({
   waitingOnYou: z.number().int().min(0),
   running: z.number().int().min(0),
   projects: z.array(ProjectRunning).max(500),
+  screens: z.array(MountScreen).max(64),
 });
 
 /** The name a person gives themselves: trimmed, 1 to 120 characters, with no control characters. */
@@ -108,17 +123,6 @@ export const DoctorPage = z.strictObject({
   ok: z.boolean(),
   checks: z.array(DoctorCheck).max(200),
   ...PageTail,
-});
-
-/** A screen an extension adds to the sidebar. */
-export const ExtensionScreen = z.strictObject({
-  id: z
-    .string()
-    .max(40)
-    .regex(/^[a-z][a-z0-9-]*$/),
-  label: z.string().max(60),
-  icon: z.string().max(80),
-  role: Role,
 });
 
 /** An extension this EDGAR ships that no mount uses: where to import it from, whether its call needs options, the variables it reads by name, with `set` only when the doctor checked that name, and the hosts it may reach. */

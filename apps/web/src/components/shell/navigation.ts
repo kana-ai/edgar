@@ -16,6 +16,7 @@ export function useScreenNav(): ScreenNav {
     signOut,
     running,
     costs,
+    screens,
     collapsed,
     onCollapse,
     onSearch,
@@ -38,6 +39,7 @@ export function useScreenNav(): ScreenNav {
       accountDetail,
       running,
       costs,
+      screens,
       onSignOut:
         signOut === undefined
           ? undefined
@@ -51,6 +53,7 @@ export function useScreenNav(): ScreenNav {
       signOut,
       running,
       costs,
+      screens,
       collapsed,
       onCollapse,
       onSearch,

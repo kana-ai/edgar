@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { DashboardSquare01Icon, Rocket01Icon } from '@hugeicons/core-free-icons';
 import { createClient } from '@edgar/contracts';
 import { accountOf, findRuns, profileOf, shellOf, signedInOf } from '#web/library/services/shell';
 import { detail, listItem, runId, runPage } from '#tests/fixtures/runs';
@@ -37,6 +38,7 @@ describe('shellOf', () => {
           waitingOnYou: 0,
           running: 0,
           projects: [],
+          screens: [],
         };
         return shellOf(fakeClient({ ok: true, value: account }).client);
       }),
@@ -100,6 +102,7 @@ describe('accountOf', () => {
         waitingOnYou: 2,
         running: 1,
         projects: [{ name: 'web-app', running: 1 }],
+        screens: [],
       },
     });
     expect(await accountOf(client, new Headers())).toEqual({
@@ -107,7 +110,41 @@ describe('accountOf', () => {
       detail: 'Operator',
       running: 1,
       costs: false,
+      screens: [],
     });
+  });
+
+  test('lists the extension screens it may open, each at its mount with its icon', async () => {
+    const { client } = fakeClient({
+      ok: true,
+      value: {
+        email: 'ada@example.com',
+        name: null,
+        role: 'admin',
+        waitingOnYou: 0,
+        running: 0,
+        projects: [],
+        screens: [
+          {
+            mountId: 'kana',
+            id: 'releases',
+            label: 'Releases',
+            icon: 'Rocket01Icon',
+            role: 'admin',
+          },
+          { mountId: 'kana', id: 'board', label: 'Board', icon: 'NoSuchIcon', role: 'viewer' },
+        ],
+      },
+    });
+    const { screens } = await accountOf(client, new Headers());
+    expect(screens.map(({ id, label, href }) => ({ id, label, href }))).toEqual([
+      { id: 'x:kana:releases', label: 'Releases', href: '/x/kana/releases' },
+      { id: 'x:kana:board', label: 'Board', href: '/x/kana/board' },
+    ]);
+    expect(screens.map((screen) => ('icon' in screen ? screen.icon : undefined))).toEqual([
+      Rocket01Icon,
+      DashboardSquare01Icon,
+    ]);
   });
 
   test('lets only an Admin see costs, and so Usage', async () => {
@@ -120,6 +157,7 @@ describe('accountOf', () => {
         waitingOnYou: 0,
         running: 0,
         projects: [],
+        screens: [],
       },
     });
     expect((await accountOf(client, new Headers())).costs).toBe(true);
@@ -135,6 +173,7 @@ describe('accountOf', () => {
         waitingOnYou: 2,
         running: 0,
         projects: [],
+        screens: [],
       },
     });
     const incoming = new Headers({
@@ -152,11 +191,13 @@ describe('accountOf', () => {
     expect(await accountOf(client, incoming)).toEqual({
       name: 'sam@example.com',
       costs: false,
+      screens: [],
       signOut: '/?gcp-iap-mode=CLEAR_LOGIN_COOKIE',
     });
     expect(await accountOf(client, new Headers())).toEqual({
       name: 'Not signed in',
       costs: false,
+      screens: [],
     });
   });
 });

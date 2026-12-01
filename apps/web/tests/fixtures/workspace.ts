@@ -12,4 +12,5 @@ export const account = Account.parse({
     { name: 'web-app', running: 2 },
     { name: 'workers', running: 0 },
   ],
+  screens: [],
 });

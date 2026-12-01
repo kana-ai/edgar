@@ -3,17 +3,7 @@ import { PlayListIcon } from '@edgar/ui/icon';
 import { commandGroupsOf } from '#web/components/shell/commands';
 import { runId } from '#tests/fixtures/runs';
 
-const pages = [
-  '/',
-  '/runs',
-  '/errors',
-  '/chat',
-  '/agents',
-  '/integrations',
-  '/releases',
-  '/usage',
-  '/settings',
-];
+const pages = ['/', '/runs', '/errors', '/chat', '/agents', '/integrations', '/usage', '/settings'];
 
 describe('commandGroupsOf', () => {
   test('leaves Errors, Agents, Integrations and Usage out for a person who may not see costs', () => {
@@ -21,6 +11,21 @@ describe('commandGroupsOf', () => {
     expect(goTo?.items.map((item) => item.id)).toEqual(
       pages.filter((page) => !['/errors', '/usage', '/agents', '/integrations'].includes(page)),
     );
+  });
+
+  test('lists the extension screens the person may open after the Build pages', () => {
+    const releases = {
+      id: 'x:kana:releases',
+      label: 'Releases',
+      href: '/x/kana/releases',
+      icon: PlayListIcon,
+    };
+    const [goTo] = commandGroupsOf([], true, [releases]);
+    expect(goTo?.items.map((item) => item.id)).toEqual([
+      ...pages.slice(0, 6),
+      '/x/kana/releases',
+      ...pages.slice(6),
+    ]);
   });
 
   test('lists every page, each opening its address', () => {
@@ -34,7 +39,6 @@ describe('commandGroupsOf', () => {
       'Chat',
       'Agents',
       'Integrations',
-      'Releases',
       'Usage',
       'Settings',
     ]);
