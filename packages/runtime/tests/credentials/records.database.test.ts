@@ -126,12 +126,31 @@ describe('stored credentials', () => {
     expect(listed.ok && listed.value.some((view) => view.id === id)).toBe(false);
   });
 
-  test("an admin lists every member's credentials", async () => {
+  test("a member lists only their own credentials, never another member's", async () => {
     await stored(credential(ada, 'sentinel-ada-key-3'));
     await stored(credential(grace, 'sentinel-grace-key-2'));
-    const listed = await listCredentials(database, undefined);
+    const listed = await listCredentials(database, grace);
     const owners = listed.ok ? listed.value.map((view) => view.owner) : [];
-    expect([...new Set(owners)].toSorted()).toEqual(['ada@example.com', 'grace@example.com']);
+    expect([...new Set(owners)]).toEqual(['grace@example.com']);
+  });
+
+  test('an API key keeps its last four characters as its hint, a subscription none, and the list reads it without the value', async () => {
+    const apiKey = await stored({
+      ...credential(ada, 'sentinel-ada-api-key-4F2a'),
+      kind: 'api_key',
+    });
+    const subscription = await stored(credential(ada, 'sentinel-ada-token-9Zq1'));
+    const listed = await listCredentials(database, ada);
+    const hints = listed.ok
+      ? listed.value
+          .filter((view) => view.id === apiKey || view.id === subscription)
+          .map((view) => [view.kind, view.hint])
+      : [];
+    expect(hints).toEqual([
+      ['api_key', '4F2a'],
+      ['subscription', null],
+    ]);
+    expect(JSON.stringify(listed)).not.toContain('sentinel-ada-api-key');
   });
 
   test('the owner reads the value back, and a wrong key cannot decrypt it', async () => {

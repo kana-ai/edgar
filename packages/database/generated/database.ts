@@ -101,6 +101,7 @@ export interface ConfigGenerations {
 
 export interface Credentials {
   created_at: Generated<Timestamp>;
+  hint: string | null;
   id: Generated<string>;
   kind: string;
   last_checked_at: Timestamp | null;

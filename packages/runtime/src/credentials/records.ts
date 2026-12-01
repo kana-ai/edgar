@@ -9,12 +9,13 @@ import { loginText, parseLogin, type ChatgptLogin } from './login';
 import type { Checked } from './probe';
 import type { Mark } from './rotation';
 
-/** A stored credential as its owner, or an admin, sees it: never its value. */
+/** A stored credential as its owner sees it: never its value, only an API key's hint. */
 export interface CredentialView {
   readonly id: string;
   readonly owner: string;
   readonly provider: Vendor;
   readonly kind: CredentialKind;
+  readonly hint: string | null;
   readonly state: 'active' | 'limited' | 'broken' | 'retired';
   readonly limitedUntil: Date | null;
   readonly lastCheckedAt: Date | null;
@@ -49,6 +50,7 @@ async function viewsOf(
       'members.email as owner',
       'credentials.provider',
       'credentials.kind',
+      'credentials.hint',
       'credentials.state',
       'credentials.limited_until as limitedUntil',
       'credentials.last_checked_at as lastCheckedAt',
@@ -76,7 +78,24 @@ function sealedValue(credential: NewCredential): Result<string, Problem> {
 }
 
 /**
- * Seals and stores a credential that passed its check.
+ * Reads the hint an owner knows a credential by: the last four characters of an API key, and none for a subscription, whose value is a token or a login.
+ * @param credential The credential.
+ * @returns The hint, or null.
+ */
+function hintOf(credential: Pick<NewCredential, 'kind' | 'value'>): string | null {
+  switch (credential.kind) {
+    case 'api_key':
+      return credential.value.slice(-4);
+    case 'subscription':
+      return null;
+    default:
+      credential.kind satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
+/**
+ * Seals and stores a credential that passed its check, with its hint.
  * @param database The typed database.
  * @param key The sealing key.
  * @param credential The credential and its check.
@@ -98,6 +117,7 @@ export async function storeCredential(
         provider: credential.provider,
         kind: credential.kind,
         sealed: seal(key, value.value),
+        hint: hintOf(credential),
         state: credential.checked.state,
         limited_until: limited,
         last_checked_at: credential.at,
@@ -112,18 +132,16 @@ export async function storeCredential(
 }
 
 /**
- * Lists the credentials that are not retired: a member's own, or everyone's for an admin.
+ * Lists a member's own credentials that are not retired; nobody lists another member's, an admin included.
  * @param database The typed database.
- * @param member The owner, or undefined for every member.
+ * @param member The owner.
  * @returns The views, or the database failure.
  */
 export function listCredentials(
   database: Database,
-  member: MemberId | undefined,
+  member: MemberId,
 ): Promise<Result<readonly CredentialView[], Problem>> {
-  return read(database, (reader) =>
-    viewsOf(reader, member === undefined ? { retired: false } : { member, retired: false }),
-  );
+  return read(database, (reader) => viewsOf(reader, { member, retired: false }));
 }
 
 /**

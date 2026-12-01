@@ -42,8 +42,10 @@ const State = ({ modelKey }: { modelKey: ModelKey }) => {
   }
 };
 
-const helpOf = (modelKey: ModelKey): string =>
-  modelKey.kind === 'api_key' ? 'API key' : 'Subscription · pays only for runs you start';
+const helpOf = (modelKey: ModelKey): string => {
+  if (modelKey.kind === 'subscription') return 'Subscription · pays only for runs you start';
+  return modelKey.hint === undefined ? 'API key' : `API key · ends in ${modelKey.hint}`;
+};
 
 const KeyRow = ({
   modelKey,

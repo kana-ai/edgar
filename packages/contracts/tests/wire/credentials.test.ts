@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { CredentialInput } from '../../src/wire/credentials';
+import { Credential, CredentialInput } from '../../src/wire/credentials';
 
 const authFile = JSON.stringify({ auth_mode: 'chatgpt', tokens: { access_token: 'a' } }, null, 2);
 
@@ -29,5 +29,30 @@ describe('CredentialInput', () => {
       lent: true,
     });
     expect(parsed.error?.issues.map((issue) => issue.code)).toEqual(['unrecognized_keys']);
+  });
+});
+
+describe('Credential', () => {
+  const stored = {
+    credentialId: '019ac8a0-0000-7000-8000-000000000001',
+    owner: 'ada@example.com',
+    provider: 'anthropic',
+    kind: 'api_key',
+    hint: '4F2a',
+    state: 'active',
+    limitedUntil: null,
+    lastCheckedAt: null,
+    createdAt: '2026-11-30T10:00:00.000Z',
+  };
+
+  it('shows at most the last four characters of a key as its hint, and no other field', () => {
+    const results = [
+      stored,
+      { ...stored, hint: null },
+      { ...stored, hint: '4F2a9' },
+      { ...stored, hint: '' },
+      { ...stored, value: 'sentinel-key' },
+    ].map((credential) => Credential.safeParse(credential).success);
+    expect(results).toEqual([true, true, false, false, false]);
   });
 });

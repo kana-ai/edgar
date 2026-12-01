@@ -7,6 +7,7 @@ const stored = {
   owner: 'ada@example.com',
   provider: 'anthropic',
   kind: 'api_key',
+  hint: '4F2a',
   state: 'active',
   limitedUntil: null,
   lastCheckedAt: '2026-11-28T09:02:00.000Z',

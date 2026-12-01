@@ -136,6 +136,8 @@ export type ModelKey = {
   readonly limitedUntil?: string | undefined;
   /** When it was last checked: "10:02", "Yesterday". */
   readonly checked?: string | undefined;
+  /** An API key's last four characters: "4F2a". */
+  readonly hint?: string | undefined;
 };
 
 /** A key to add; its value goes to the server once and is never shown again. */

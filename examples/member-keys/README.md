@@ -35,11 +35,11 @@ A run nobody started, such as one a feed started, skips the steps that name the 
 
 ## Manage keys
 
-| Command                                   | What it does                                                      |
-| ----------------------------------------- | ----------------------------------------------------------------- |
-| `edgar credentials list`                  | Your keys, without values. A workspace admin sees every member's. |
-| `edgar credentials test <credentialId>`   | Checks a key now and records `active`, `limited` or `broken`.     |
-| `edgar credentials remove <credentialId>` | Retires one of your keys. Only its owner can remove it.           |
+| Command                                   | What it does                                                                                         |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `edgar credentials list`                  | Your keys, without values, each API key with its last four characters. An admin sees only their own. |
+| `edgar credentials test <credentialId>`   | Checks a key now and records `active`, `limited` or `broken`.                                        |
+| `edgar credentials remove <credentialId>` | Retires one of your keys. Only its owner can remove it.                                              |
 
 To rotate a key, add the new one, then remove the old one. Requests already sent finish on the old key.
 

@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
 import * as noLending from '../../migrations/0042_no_lending';
+import * as credentialHints from '../../migrations/0045_credential_hints';
 import { freshDatabase, runStatement } from '../../src/harness';
 import { openMigrationDatabase } from '../../src/migrate/run';
 
@@ -32,6 +33,16 @@ const refusals = [
     'credentials_state_check',
     'error_database_check_violation',
     sql`INSERT INTO credentials (member_id, provider, kind, sealed, state) VALUES (${member.id}, 'anthropic', 'api_key', ${sealed}, 'lost')`,
+  ],
+  [
+    'credentials_hint_check',
+    'error_database_check_violation',
+    sql`INSERT INTO credentials (member_id, provider, kind, sealed, hint) VALUES (${member.id}, 'anthropic', 'subscription', ${sealed}, '4F2a')`,
+  ],
+  [
+    'credentials_hint_check',
+    'error_database_check_violation',
+    sql`INSERT INTO credentials (member_id, provider, kind, sealed, hint) VALUES (${member.id}, 'anthropic', 'api_key', ${sealed}, '4F2a9')`,
   ],
   [
     'credentials_member_fkey',
@@ -95,5 +106,24 @@ describe('the credentials table', () => {
       )
       .execute();
     expect([lent.rows, kept]).toEqual([[], [{ kind: 'api_key' }]]);
+  });
+
+  test('the 0045 migration adds an empty hint to every credential stored before, and down drops it', async () => {
+    await using migration = openMigrationDatabase(fresh.url);
+    await credentialHints.down(migration);
+    const before = await sql<{ id: string }>`
+      INSERT INTO credentials (member_id, provider, kind, sealed)
+      VALUES (${member.id}, 'anthropic', 'api_key', ${sealed}) RETURNING id`.execute(migration);
+    await credentialHints.up(migration);
+    const kept = await database
+      .selectFrom('credentials')
+      .select(['kind', 'hint'])
+      .where(
+        'id',
+        'in',
+        before.rows.map((row) => row.id),
+      )
+      .execute();
+    expect(kept).toEqual([{ kind: 'api_key', hint: null }]);
   });
 });
