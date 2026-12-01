@@ -126,7 +126,23 @@ function headingOf(head: string, findings: readonly z.infer<typeof Finding>[]): 
 }
 
 /**
- * Names the checks that did not pass on the pull request, Edgar's own on the checkout and the forge's on its head, apart from those still running when it reviewed, which have no verdict yet.
+ * Says how one of Edgar's checks that failed on the pull request ran on the base branch: the same failure, so it was failing there already, or another failure, so the environment it runs in is broken; nothing for one that fails only on the pull request, or a check on the forge.
+ * @param check The check's result.
+ * @returns The words after its verdict.
+ */
+function baseNote(check: {
+  readonly name: string;
+  readonly failsOnBase?: true | undefined;
+  readonly failsOnBaseDifferently?: true | undefined;
+}): string {
+  if (check.failsOnBase === true) return ', fails on the base branch too';
+  return check.failsOnBaseDifferently === true
+    ? ', fails without this change too: the check environment'
+    : '';
+}
+
+/**
+ * Names the checks that did not pass on the pull request, Edgar's own on the checkout, each with how it ran on the base branch, and the forge's on its head, apart from those still running when it reviewed, which have no verdict yet.
  * @param state The reviewed state.
  * @returns The sentences, none when every check passed.
  */
@@ -137,7 +153,7 @@ function failingLine(state: z.infer<typeof Reviewed>): string[] {
   ];
   const failed = unpassed
     .filter((check) => check.verdict !== 'pending')
-    .map((check) => `${code(check.name)} (${check.verdict})`);
+    .map((check) => `${code(check.name)} (${check.verdict}${baseNote(check)})`);
   const running = unpassed
     .filter((check) => check.verdict === 'pending')
     .map((check) => code(check.name));

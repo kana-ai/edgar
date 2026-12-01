@@ -1,7 +1,14 @@
-import { marker, Secret, type NoteReply, type ReviewNote, type ReviewRequest } from '@edgar/core';
+import {
+  marker,
+  Secret,
+  type NoteReply,
+  type ReviewDismissal,
+  type ReviewNote,
+  type ReviewRequest,
+} from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
-import { replyNote, review } from '../../src/forge/reviews';
+import { dismissReview, replyNote, review } from '../../src/forge/reviews';
 import { answer, captured, fixture, replay } from '../fixtures/replay';
 
 const signal = new AbortController().signal;
@@ -338,6 +345,67 @@ describe('replyNote', () => {
   test('refuses a note id that is not a number without a request', async () => {
     const { context, sent } = contextWith([]);
     expect(await replyNote(context, { ...reply, note: '../1' }, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_name_invalid' },
+    });
+    expect(sent).toEqual([]);
+  });
+});
+
+describe('dismissReview', () => {
+  const dismissal: ReviewDismissal = {
+    repository: 'acme/app',
+    pull: 7,
+    review: '80000001',
+    message: 'The blockers are applied in 1234567.',
+  };
+
+  /**
+   * Loads the captured review that asks for changes, in another state.
+   * @param state The review's state.
+   * @returns The answer.
+   */
+  async function reviewIn(state: string): Promise<Response> {
+    const found = await captured('forge/reviews/requested');
+    return answer(200, { ...z.record(z.string(), z.unknown()).parse(found.body), state });
+  }
+
+  test('withdraws its own review that asks for changes, with the message', async () => {
+    const { context, sent } = contextWith([
+      await fixture('forge/reviews/requested'),
+      await reviewIn('DISMISSED'),
+    ]);
+    expect(await dismissReview(context, dismissal, signal)).toEqual({ ok: true, value: undefined });
+    expect(sent.map((call) => [call.init.method, new URL(call.url).pathname])).toEqual([
+      ['GET', '/repos/acme/app/pulls/7/reviews/80000001'],
+      ['PUT', '/repos/acme/app/pulls/7/reviews/80000001/dismissals'],
+    ]);
+    expect(sent[1]?.body).toEqual({
+      message: 'The blockers are applied in 1234567.',
+      event: 'DISMISS',
+    });
+  });
+
+  test('writes nothing for a review that no longer asks for changes', async () => {
+    const { context, sent } = contextWith([await reviewIn('DISMISSED')]);
+    expect(await dismissReview(context, dismissal, signal)).toEqual({ ok: true, value: undefined });
+    expect(sent.map((call) => call.init.method)).toEqual(['GET']);
+  });
+
+  test("passes GitHub's refusal through as denied", async () => {
+    const { context } = contextWith([
+      await fixture('forge/reviews/requested'),
+      answer(403, { message: 'Resource not accessible by integration' }),
+    ]);
+    expect(await dismissReview(context, dismissal, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_denied', kind: 'denied', retry: 'permanent' },
+    });
+  });
+
+  test('refuses a review id that is not a number without a request', async () => {
+    const { context, sent } = contextWith([]);
+    expect(await dismissReview(context, { ...dismissal, review: '../1' }, signal)).toMatchObject({
       ok: false,
       error: { code: 'error_github_name_invalid' },
     });

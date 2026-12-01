@@ -4,7 +4,7 @@ import { cutAtWord } from './messages';
 import { factName } from '../verdicts/triage';
 import { siblingsOf } from '../card/parts';
 import type { Finding, RoundFacts } from '../verdicts/review';
-import { advisoryText, failsOnBaseText } from '../verdicts/verify';
+import { advisoryText, failsOnBaseDifferentlyText, failsOnBaseText } from '../verdicts/verify';
 import type { Posted } from '../pull/state';
 import {
   diffLimit,
@@ -409,7 +409,17 @@ export function reviewPrompt(state: z.infer<typeof Reviewable>): string {
 }
 
 /**
- * Lists the checks that did not pass on a person's pull request: Edgar's own, run on the checkout, and the forge's on its head.
+ * Says how a check that failed on a person's pull request ran on the base commit: the same failure, another failure, or nothing when it passed there or was not run there.
+ * @param check The check's result.
+ * @returns The words after its verdict.
+ */
+function onBase(check: z.infer<typeof Reviewable>['verify']['checks'][number]): string {
+  if (check.failsOnBase === true) return `, and ${failsOnBaseText}`;
+  return check.failsOnBaseDifferently === true ? `, and ${failsOnBaseDifferentlyText}` : '';
+}
+
+/**
+ * Lists the checks that did not pass on a person's pull request: Edgar's own, run on the checkout, each with how it ran on the base commit, and the forge's on its head.
  * @param state The verified state.
  * @returns The note and the fenced checks, or nothing when every check passed.
  */
@@ -418,14 +428,14 @@ function failingChecks(state: z.infer<typeof Reviewable>): string[] {
     .filter((check) => check.verdict !== 'passed')
     .map(
       (check) =>
-        `- ${check.name}: ${check.verdict}${check.failsOnBase === true ? `, and ${failsOnBaseText}` : ''}${check.advisory === true ? `, ${advisoryText}` : ''}`,
+        `- ${check.name}: ${check.verdict}${onBase(check)}${check.advisory === true ? `, ${advisoryText}` : ''}`,
     );
   const forge = (state.context?.checks ?? []).map(
     (check) => `- ${check.name}: ${check.verdict} on the forge`,
   );
   if (own.length + forge.length === 0) return [];
   return [
-    'These checks did not pass on this pull request, or have not finished. When the diff shows why one fails, report that as a finding on those lines; never report a check alone.',
+    'These checks did not pass on this pull request, or have not finished. When the diff shows why one fails, report that as a finding on those lines; never report a check alone. A check that also fails on the base commit fails without this change, because of the code already there or the environment the checks run in: never report a finding from a check that also fails on the base commit, nor from what its output says, such as refused connections or missing services.',
     fence(untrusted([...own, ...forge].join('\n')), 'the checks'),
   ];
 }

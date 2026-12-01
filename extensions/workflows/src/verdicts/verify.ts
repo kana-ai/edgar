@@ -45,6 +45,10 @@ export const advisoryText = 'advisory, so it does not block the change';
 /** How a pull request and the verifier's prompt name a check that was already failing on the base commit. */
 export const failsOnBaseText = 'fails the same way on the base commit';
 
+/** How the verifier's and the reviewer's prompts name a check that fails on the base commit another way, so the environment it runs in is broken. */
+export const failsOnBaseDifferentlyText =
+  'fails on the base commit too, another way, so the environment the checks run in is broken';
+
 /** The verdict of every check together; `no_checks` is not `passed`, and the caller decides what it means. */
 export interface VerifyOutcome {
   readonly verdict: CheckVerdict | 'no_checks';
