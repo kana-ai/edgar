@@ -155,8 +155,29 @@ export interface NoticeDelivery {
   readonly notice: Notice;
 }
 
-/** Posts notices where people read them, and reads back a post whose answer was lost; the thread a post returns is where its updates go. */
+/** Where one person hears a notice: the Slack account they linked, if any, and the address they signed in with. */
+export interface NoticeRecipient {
+  readonly slackUser: string | undefined;
+  readonly email: string;
+}
+
+/** Sends a notice to one person on the channel it serves; `find` says whether a send whose answer was lost went out, when the channel can tell. */
+export interface PersonalSender {
+  readonly channel: NotifyChannel;
+  readonly send: (
+    delivery: NoticeDelivery,
+    to: NoticeRecipient,
+    signal: AbortSignal,
+  ) => Promise<Result<void, ProviderError>>;
+  readonly find?: (
+    delivery: NoticeDelivery,
+    signal: AbortSignal,
+  ) => Promise<Result<boolean, ProviderError>>;
+}
+
+/** Posts notices where people read them, and reads back a post whose answer was lost; the thread a post returns is where its updates go; `personal` sends a notice to one person, on a notifier that can. */
 export interface Notifier {
+  readonly personal?: PersonalSender;
   readonly post: (
     delivery: NoticeDelivery,
     signal: AbortSignal,
