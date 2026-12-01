@@ -330,7 +330,7 @@ export async function startEngine(
     ),
     adoptAgain(passes),
     every('wake', engineIntervals.wake, passes, () =>
-      wakeDue(options.database, options.release, 50, options.runPage),
+      wakeDue(options.database, options.release, 50, options.runPage, options.workflows),
     ),
     every('outbox', engineIntervals.drain, passes, () => drain(options.database, outbox, drains)),
     every('owed', engineIntervals.drain, passes, () => drain(options.database, owed, drains)),

@@ -678,13 +678,13 @@ async function exchanged(
  * Follows a person's answer to the question after a review: Apply all, Apply with ids, or Skip counts only from the pull request's author or a workspace Admin, including a web or chat answer whose person's grant links their forge account, so any other is told so, and a web answer that names nobody is told its account is not linked; an Apply whose ids match no finding is told the ids that do. The reason goes at the start of the next question, so it is one comment. Either way the comments are read again before the question is asked again, so an answer the author wrote in the same moment, which the engine hands to no run once this one woke the wait, still counts. Words alone go to the reviewer, from anyone on the team. An `Apply` under a finding's note is kept as applied, so the next read joins it with the author's other answers. A refusal and a discussion each count toward the limit.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
- * @param answer The person's answer.
+ * @param answer The person's answer, or null once the question closed unanswered, which goes to the reply with what it asked still open.
  * @returns The jump to the reviewer, the read of the comments before the fix or the question, the reply or the end, or the failure.
  */
 export async function chosen(
   ports: CardPorts,
   context: LocalContext,
-  answer: z.infer<typeof ApplyAnswer>,
+  answer: z.infer<typeof ApplyAnswer> | null,
 ): Promise<
   Result<
     Jump<'discuss' | 'noted' | 'replied' | 'ended', Posted | z.infer<typeof Halt>>,
@@ -694,6 +694,10 @@ export async function chosen(
   const stored = await carried(ports, context, 'apply', Posted);
   if (!stored.ok) return stored;
   const state = stored.value;
+  if (answer === null)
+    return ok(
+      new Jump('replied', { ...state, review: { ...state.review, chosen: [], lapsed: true } }),
+    );
   const choice = choiceOf(answer, state.review.findings);
   const allowed = await approver(ports, context, state, answer.by);
   if (!allowed.ok) return allowed;

@@ -144,6 +144,8 @@ export interface WaitStep<I, O> extends StepBase<I, O> {
   readonly timeoutSeconds: number | null;
   /** The wait keeps its own limit past the run's deadline, which moves to the wait's end: for a wait on an outside party, such as a person merging a pull request, while the run spends nothing. A wait with no limit is unchanged. */
   readonly outlivesDeadline?: boolean;
+  /** A person wait with a limit that closes when the limit passes unanswered: the step ends with no answer, so the step after it gets null and goes on, in place of failing the run. A wait with no limit, and any other wait, is unchanged. */
+  readonly closes?: boolean;
 }
 
 /** Any step kind. */

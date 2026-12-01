@@ -3,6 +3,7 @@ import {
   defaultRetryPolicy,
   defineLocalStep,
   defineRemoteStep,
+  defineWaitStep,
   defineWorkflow,
   type Step,
   type Workflow,
@@ -20,7 +21,7 @@ import {
 } from '../shared/state';
 import { roundSteps, verifyStep } from '../card/workflow';
 import { cardAgents } from '../card/catalog';
-import { agentStep, checksSeconds, idempotent, personWait } from '../shared/define';
+import { agentStep, checksSeconds, idempotent } from '../shared/define';
 import { applyPrompt, discussPrompt, pullReviewPrompt } from '../shared/prompts';
 import { Reply } from '../shared/reply';
 import { chosen, discussed, noted, offered } from './answers';
@@ -42,6 +43,12 @@ import {
 
 /** The name pr.review runs under. */
 export const pullReviewWorkflow = 'pr.review';
+
+/** How long the question after a review waits for an answer before it closes, leaving what it asked about open. */
+const askSeconds = 24 * 3600;
+
+/** What the question after a review ends with: the person's answer, or null once it closed unanswered. */
+const Asked = z.union([ApplyAnswer, z.null()]);
 
 /**
  * The checkout of the pull request and card.to-pr's checks on it.
@@ -83,7 +90,7 @@ function openSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The review planned, and posted on the pull request at once when it fixes nothing first, the revised suggestions posted in their threads, the fix the plan names, and the question to the author about what is left, asked again after each discussion.
+ * The review planned, and posted on the pull request at once when it fixes nothing first, the revised suggestions posted in their threads, the fix the plan names, and the question to the author about what is left, asked again after each discussion and closed after 24 hours with no answer.
  * @param ports The ports.
  * @param level The level of the pull request's author.
  * @returns The steps.
@@ -114,14 +121,24 @@ function postSteps(ports: CardPorts, level: ReviewLevel): readonly Step<unknown,
       output: z.union([Posted, Halt]),
       run: (context, state) => offered(ports, context, state),
     }),
-    personWait('apply', 5, Posted, ApplyAnswer),
+    defineWaitStep({
+      name: 'apply',
+      stage: 5,
+      kind: 'wait',
+      on: 'person',
+      timeoutSeconds: askSeconds,
+      outlivesDeadline: true,
+      closes: true,
+      input: Posted,
+      output: Asked,
+    }),
     defineLocalStep({
       name: 'chosen',
       stage: 5,
       kind: 'local',
       show: true,
       jumps: ['discuss', 'noted', 'replied', 'ended'],
-      input: ApplyAnswer,
+      input: Asked,
       output: z.union([Posted, Halt]),
       run: (context, answer) => chosen(ports, context, answer),
     }),

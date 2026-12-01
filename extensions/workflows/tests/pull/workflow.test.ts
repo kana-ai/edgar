@@ -491,6 +491,31 @@ describe('pullReview', () => {
     expect(review?.verdict).toBe('changes');
   });
 
+  test('an unanswered question closes after 24 hours, and the review ends with what it asked still open', async () => {
+    const state = world();
+    reviewing(state, [onHunk, workflowFile]);
+    state.effects.fix = [fixTo('tree-2')];
+    state.answers.push(null);
+    const workflow = fixing(state);
+    const driven = await drive(workflow, state, team);
+    const wait = workflow.steps.find((step) => step.name === 'apply');
+    const limit =
+      wait?.kind === 'wait' ? [wait.timeoutSeconds, wait.closes, wait.outlivesDeadline] : [];
+    expect(limit).toEqual([86_400, true, true]);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.waiting).toBeUndefined();
+    expect(state.asked).toHaveLength(1);
+    expect(subjects(state)).toEqual(['Apply the review suggestions F1']);
+    const fixed = `I applied F1 in ${made.slice(0, 7)}.`;
+    expect(state.owed.at(-1)?.desired).toBe(
+      `${fixed} No answer came within 24 hours. F2 is still open. ${doneText}`,
+    );
+    expect(state.notified.at(-1)).toMatchObject({
+      key: `review_done:${run}`,
+      notice: { summary: `${fixed} No answer came within 24 hours. F2 is still open.` },
+    });
+  });
+
   test('a run stored before fix-first, waiting at apply with its review posted, still finishes under the new code', async () => {
     const state = world();
     reviewing(state, [onHunk]);
@@ -1359,7 +1384,7 @@ describe('pullReview', () => {
     );
   });
 
-  test('a review waits for its author with no time limit, and once every finding is applied it ends saying a later answer needs a new review', async () => {
+  test('a review waits for its author up to 24 hours, and once every finding is applied it ends saying a later answer needs a new review', async () => {
     const state = world();
     reviewing(state, [onHunk, onLine(12)]);
     state.answers.push(byAuthor('apply_all'));
@@ -1367,7 +1392,7 @@ describe('pullReview', () => {
     const workflow = flow(state);
     const driven = await drive(workflow, state, team);
     const wait = workflow.steps.find((step) => step.name === 'apply');
-    expect(wait?.kind === 'wait' ? wait.timeoutSeconds : 'none').toBeNull();
+    expect(wait?.kind === 'wait' ? wait.timeoutSeconds : 'none').toBe(86_400);
     expect(driven.waiting).toBeUndefined();
     expect(state.owed.at(-1)?.desired).toBe(
       `I applied F1 and F2 in ${made.slice(0, 7)}. ${doneText}`,

@@ -773,7 +773,7 @@ export async function threaded(
 }
 
 /**
- * Sums up a review on its pull request when it ends: what each round applied and in which commit, or that nothing was, or why a fix was not pushed, and what stays open.
+ * Sums up a review on its pull request when it ends: what each round applied and in which commit, or that nothing was, why a fix was not pushed or that no answer came in time, and what stays open.
  * @param review The posted review.
  * @returns The lines, none for a review with no finding.
  */
@@ -784,6 +784,8 @@ function summaryOf(review: Posted['review']): readonly string[] {
   const left =
     open.length === 0 ? [] : [`${listed(open)} ${open.length === 1 ? 'is' : 'are'} still open.`];
   if (review.stopped !== undefined) return [review.stopped, ...left];
+  if (review.lapsed === true)
+    return [...appliedText(done), 'No answer came within 24 hours.', ...left];
   if (done.length === 0) return ['I applied nothing, as you asked.'];
   return [...appliedText(done), ...left];
 }
