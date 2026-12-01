@@ -2,6 +2,7 @@ import { runId, type FeedComment, type RunId } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
 import { z } from 'zod';
+import { budgetSignal } from '../steps/budget';
 import { sendSignal } from '../store/signals';
 import { startedBy } from './family';
 import type { CommentFeed, CommentOptions } from './intake';
@@ -70,7 +71,7 @@ export function replyAnswer(
 }
 
 /**
- * Finds the run whose open question a comment answers, with the answers that question offers: in the feed's project, waiting on a person, and either about the card the comment is on (started from it, or a revise run of this feed whose card it is) or owning the pull request it is on.
+ * Finds the run whose open question a comment answers, with the answers that question offers: in the feed's project, waiting on a person at a question, never on its budget, which only the budget's own answer settles, and either about the card the comment is on (started from it, or a revise run of this feed whose card it is) or owning the pull request it is on.
  * @param open The page's transaction.
  * @param feed The comment's feed.
  * @param comment The comment.
@@ -93,6 +94,7 @@ export async function askingRun(
     .where('runs.project_id', '=', feed.project_id)
     .where('runs.status', '=', 'waiting')
     .where('runs.waiting_on', '=', 'person')
+    .where('runs.wait_signal', '<>', budgetSignal)
     .where('steps.status', 'in', ['waiting', 'running'])
     .where((where) =>
       where.or([

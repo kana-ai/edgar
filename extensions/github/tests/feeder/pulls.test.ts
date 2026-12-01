@@ -299,7 +299,7 @@ describe('reviewFeeder', () => {
     ]);
   });
 
-  test('offers no open draft and no pull request from a fork, but closes the item of a closed draft', async () => {
+  test('offers no open draft, but offers a handed pull request from a fork, so its run says why it is not reviewed, without reading who pushed it, and closes the item of a closed draft', async () => {
     const pulls = [
       await openPull({ ...labelled, draft: true }),
       await openPull({ ...labelled, number: 2, draft: true, state: 'closed' }),
@@ -311,9 +311,13 @@ describe('reviewFeeder', () => {
       await openPull({ ...labelled, number: 4, head: { ref: 'x', sha: head, repo: null } }),
     ];
     const { page, paths } = await review([answer(200, pulls), answer(200, []), answer(200, [])]);
-    expect(page.ok && page.value.items.map((item) => [item.key, item.state])).toEqual([
-      [`${repository}#2`, 'closed'],
-    ]);
+    expect(page.ok && page.value.items.map((item) => [item.key, item.state, item.request])).toEqual(
+      [
+        [`${repository}#2`, 'closed', head],
+        [`${repository}#3`, 'open', head],
+        [`${repository}#4`, 'open', head],
+      ],
+    );
     expect(paths).toEqual([
       `/repos/${repository}/pulls`,
       `/repos/${repository}/issues/comments`,
@@ -328,6 +332,60 @@ describe('reviewFeeder', () => {
     ];
     const { page } = await review([answer(200, pulls), answer(200, []), answer(200, [])]);
     expect(page.ok && page.value.items.map((item) => item.state)).toEqual(['merged', 'closed']);
+  });
+
+  test('closes the item of a merged or closed pull request that nothing hands over any more, so a review that waits on it is cancelled', async () => {
+    const pulls = [
+      await openPull({ state: 'closed', merged_at: '2026-01-02T03:00:00Z' }),
+      await openPull({ number: 2, state: 'closed' }),
+      await openPull({ number: 3 }),
+    ];
+    const { page } = await review([answer(200, pulls), answer(200, []), answer(200, [])]);
+    expect(page.ok && page.value.items.map((item) => [item.key, item.state])).toEqual([
+      [`${repository}#1347`, 'merged'],
+      [`${repository}#2`, 'closed'],
+    ]);
+  });
+
+  test("starts no second review of EDGAR's own push on a pull request its label and a kept mention hand over, and starts one for a mention found after it", async () => {
+    const pull = await openPull(labelled);
+    const commit = z.looseObject({}).parse((await captured('pulls/commit')).body);
+    const pushed = { ...commit, author: { id: edgar.id } };
+    const options = { review_label: 'edgar-review', review_mentions: true };
+    const mentions = await comments(['@example-bot review']);
+    const first = await review(
+      [
+        answer(200, [pull]),
+        answer(200, edgar),
+        answer(200, mentions),
+        answer(200, []),
+        await fixture('pulls/commit'),
+      ],
+      options,
+    );
+    if (!first.page.ok) throw new Error(first.page.error.code);
+    const later = async (found: readonly unknown[]) =>
+      requests(
+        (
+          await review(
+            [
+              answer(200, [pull]),
+              answer(200, edgar),
+              answer(200, found),
+              answer(200, []),
+              answer(200, pushed),
+            ],
+            options,
+            first.page.ok ? first.page.value.next : null,
+          )
+        ).page,
+      );
+    const again = mentions.map((each, index) => (index === 0 ? { ...each, id: 7000000002 } : each));
+    expect([requests(first.page), await later(mentions), await later(again)]).toEqual([
+      [[`${repository}#1347`, `${head} comment:7000000001`]],
+      [],
+      [[`${repository}#1347`, 'comment:7000000002']],
+    ]);
   });
 
   test('a new push keeps the one item of the pull request and moves its version and request', async () => {

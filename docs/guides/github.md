@@ -56,11 +56,11 @@ Mount the extension again with `feed: 'pulls'`, and point a feeder that runs `pr
 How a review goes:
 
 - Each pull request is one work item. An open draft is not offered; mark it ready for review first.
-- Only pull requests from a branch of the repository itself are offered. A pull request from a fork is never offered.
-- Each review answers one request. While the label or a review request hands the pull request over, the request is its head commit, so a new push starts a new review once the last one has ended. A new mention is a new request too. The same request starts nothing again, and EDGAR's own fixes pushed to the pull request start no second review.
+- A pull request from a fork is offered when it is handed over, but never checked out: its review stops at once and says on the pull request that EDGAR reviews only pull requests from a branch of the repository itself.
+- Each review answers one request. While the label or a review request hands the pull request over, the request is its head commit, so a new push starts a new review once the last one has ended. A new mention is a new request too. The same request starts nothing again, and EDGAR's own fixes pushed to the pull request start no second review, even when a mention or a card asked for the review. A new mention written after EDGAR's push asks for a new review of it.
 - A request that comes while a review of the same pull request is still going waits, and starts once that review has ended. A review that waits for its author's answer ends instead, and the new request starts at once.
-- The item's version is the time the pull request last changed. A merged or closed pull request closes it.
-- A team member's pull request is reviewed, even when its checks fail. An outside author's pull request is not reviewed: that is not yet built. See [the pr.review workflow](../concepts/workflows.md#the-prreview-workflow).
+- The item's version is the time the pull request last changed. A merged or closed pull request closes it, and ends a review that still waits on it, even when no label or review request hands it over any more.
+- A team member's pull request is reviewed, even when its checks fail. An outside author's pull request, such as one from Dependabot or Renovate, is not reviewed, and EDGAR says so on it: "I did not review this: its author is not on the team", with how to fix it. Add the author's numeric `github_id` to their grant in `[access]`; a new push or a new review mention then starts a review. A review of an outside author's pull request is not yet built. See [the pr.review workflow](../concepts/workflows.md#the-prreview-workflow).
 - EDGAR posts what it found as one review on the pull request. Every finding, the checks that did not pass, and those still running when EDGAR reviewed, are listed in the review's text, each in its own sentence. A finding on lines of the change is also a note on those lines, with a one-click suggestion whenever the fix fits in those lines. A fix that needs another file or other lines is described in the note instead. Findings are numbered F1, F2 and on.
 - The review asks for changes when a finding is a blocker, and only comments otherwise. EDGAR never approves or merges a pull request.
 - Then EDGAR asks, in a comment, which findings to apply. Reply with one of these on the first line: `Apply all`, `Apply` and the finding ids, such as `Apply F1 F3`, or `Skip`. The web app and chat show `Apply all` and `Skip` as buttons. A mention or marks around the answer change nothing: `@edgar Apply: F1.` reads as `Apply F1`. Ids can be joined by `and` or `&`, as in `Apply F1 and F3`. Words after `Apply all`, such as `Apply all, thanks`, change nothing, unless they take findings out, such as `Apply all but F2`. An `Apply` that names an id the review does not have, or takes findings out of `Apply all`, is not applied: EDGAR lists the review's ids and asks again.
@@ -265,7 +265,7 @@ On a mount it also feeds from, `edgard` writes only comments, its "seen" reactio
 - The alerts feeder reads every repository in turn, newest change first, one page of 50 per poll. It stops once it reaches what the last sweep saw. Each poll sends one request, so 25 repositories cost 25 requests a sweep, well inside GitHub's 5,000 an hour.
 - An alert item takes no comments: a run's question on one fails with `error_github_target_invalid`. Name a different `tracker` to have run comments go elsewhere.
 - For pull requests EDGAR opened, the feeder reads the reviews that ask for changes on the open pull requests of EDGAR's `edgar/` branches. It reads the 30 that changed last since its last visit: one request for the list, one per pull request and one per review that asks for changes.
-- The `pulls` feeder reads the 30 pull requests changed last in each repository, one repository per poll, one request each. It reads its own account once. For each open pull request the label or a review request hands over, it reads the head commit, one request each, to tell EDGAR's own pushes apart.
+- The `pulls` feeder reads the 30 pull requests changed last in each repository, one repository per poll, one request each. It reads its own account once. For each open pull request from a branch of the repository that the label or a review request hands over, it reads the head commit, one request each, to tell EDGAR's own pushes apart.
 - The `pulls` feeder also reads one page of 100 of the repository's comments changed since the last visit, and stays on the repository until they are all read. It reads one page of 100 of its line comments changed since the same time. Every comment on a pull request, and every reply in a line comment's thread, goes to the review waiting on it. More than 100 thread replies between two visits wait for the next visit's overlap.
 - With `review_mentions: true`, the feeder keeps the newest mention of up to 10 pull requests in each repository, so a mention that waits for a running review is not lost.
 - A commit reads at most 10 pages of 100 check runs. A commit with more fails with `error_github_checks_incomplete` and never counts as passed.
@@ -307,15 +307,15 @@ Every code is in [Error codes](../reference/errors.md#github-extension).
 
 ## Troubleshooting
 
-| You see                                                          | What to do                                                                                                  |
-| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `GITHUB_TOKEN is not set (needed by github)` from `edgar doctor` | Set `GITHUB_TOKEN`, or the three `GITHUB_APP_` variables, in the workspace `.env`.                          |
-| `GITHUB_TOKEN is set but not valid` from `edgar doctor`          | Both sign-ins are set. Remove `GITHUB_TOKEN` or the `GITHUB_APP_` variables.                                |
-| No work items arrive                                             | Check `repos`, `label` and the feeder's `workflow`.                                                         |
-| Issues from a person start read-only runs                        | Add their numeric `github_id` to their grant in `[access]`.                                                 |
-| A `pulls` mount offers nothing                                   | Check the pull request is not a draft, comes from a branch of the repository, and is handed over as set up. |
-| `review_requests` does nothing on an App mount                   | GitHub cannot ask an App for a review. Use `review_label`, `review_teams` or `review_mentions`.             |
-| `error_repository_forge_unnamed`                                 | Set `forge` on each `[[repositories]]` entry.                                                               |
-| Checks rerun with an empty commit                                | The App has no write on Actions or Checks. Grant it to rerun one check alone.                               |
+| You see                                                          | What to do                                                                                      |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `GITHUB_TOKEN is not set (needed by github)` from `edgar doctor` | Set `GITHUB_TOKEN`, or the three `GITHUB_APP_` variables, in the workspace `.env`.              |
+| `GITHUB_TOKEN is set but not valid` from `edgar doctor`          | Both sign-ins are set. Remove `GITHUB_TOKEN` or the `GITHUB_APP_` variables.                    |
+| No work items arrive                                             | Check `repos`, `label` and the feeder's `workflow`.                                             |
+| Issues from a person start read-only runs                        | Add their numeric `github_id` to their grant in `[access]`.                                     |
+| A `pulls` mount offers nothing                                   | Check the pull request is not a draft and is handed over as set up.                             |
+| `review_requests` does nothing on an App mount                   | GitHub cannot ask an App for a review. Use `review_label`, `review_teams` or `review_mentions`. |
+| `error_repository_forge_unnamed`                                 | Set `forge` on each `[[repositories]]` entry.                                                   |
+| Checks rerun with an empty commit                                | The App has no write on Actions or Checks. Grant it to rerun one check alone.                   |
 
 A worker polls only feeders whose workflow it loads, and it loads `card.to-pr` only with the session variables set.

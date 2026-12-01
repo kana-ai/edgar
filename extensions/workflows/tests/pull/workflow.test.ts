@@ -1064,12 +1064,14 @@ describe('pullReview', () => {
     expect(state.owed.at(-1)?.desired).toBe(`I found nothing to change for F1. ${doneText}`);
   });
 
-  test("an outside author's pull request is never checked out, reviewed or pushed to", async () => {
+  test("an outside author's pull request is never checked out, reviewed or pushed to, and the run says why on it", async () => {
     const state = world();
     const driven = await drive(flow(state), state, { ...team, trust: 'outside' });
-    expect(driven.reached).toEqual(['slot']);
-    expect(driven.failure?.code).toBe('error_flow_read_only');
-    expect([state.log, state.commits, state.notified]).toEqual([[], [], []]);
+    expect(driven.reached).toEqual(['slot', 'checked-out', 'ended']);
+    expect(driven.failure?.code).toBe('error_pull_unreviewable');
+    const ended = `comment:ended:${run}`;
+    expect([state.log, state.commits, state.notified]).toEqual([[`owe:${ended}`], [], []]);
+    expect(state.toSource).toEqual([ended]);
   });
 
   test.each([
@@ -1420,7 +1422,7 @@ describe('pullReview', () => {
       },
       'ended',
     ],
-    ['an outside author', { ...team, trust: 'outside' }, (_state: World) => undefined, 'slot'],
+    ['an outside author', { ...team, trust: 'outside' }, (_state: World) => undefined, 'ended'],
   ])(
     '%s never asks the forge to approve, merge or open anything',
     async (_name, input, setUp, last) => {

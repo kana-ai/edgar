@@ -18,7 +18,6 @@ import { z } from 'zod';
 import { errors } from '../error';
 import { freeze, type Plan } from '../card/plan';
 import { forgeOf, pushed, pushFound, type PushTarget } from '../card/push';
-import { teamOnly } from '../card/guards';
 import { bounded, verified } from '../card/checks';
 import { comment, halted } from '../card/tracker';
 import { FixAnswer } from '../card/loop';
@@ -216,8 +215,12 @@ async function contextOf(
   });
 }
 
+/** Why a pull request whose author is outside the team is not reviewed, and how a team makes its author a member. */
+const outsideReason =
+  "its author is not on the team, so I do not check out its code; an Admin can add the author's account id on this forge to their grant in [access], and then a new push or a new comment that asks for a review starts one";
+
 /**
- * Checks out a team member's pull request at its head with the base branch's head merged in, never a rebase, so the change reads against the base it will merge into; an outside author's pull request is never checked out.
+ * Checks out a team member's pull request at its head with the base branch's head merged in, never a rebase, so the change reads against the base it will merge into; an outside author's pull request is never checked out, and the run says why on it.
  * @param ports The ports.
  * @param context The step's context.
  * @param input The run input, whose item is the pull request.
@@ -230,8 +233,6 @@ export async function checkedOut(
   input: RunInput,
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Opened> | z.infer<typeof Unreviewable>, CallFailure>> {
-  const team = teamOnly({ input });
-  if (!team.ok) return team;
   const read = await ports.project(context);
   if (!read.ok) return read;
   const forge = forgeOf(ports, read.value.mount);
@@ -242,6 +243,7 @@ export async function checkedOut(
   const { repository, defaultBranch } = project;
   const number = numberIn(input.item.upstreamId, repository);
   if (!number.ok) return number;
+  if (input.trust !== 'team') return ok({ input, number: number.value, reason: outsideReason });
   const pull = await forge.value.pull(repository, number.value, signal);
   if (!pull.ok) return pull;
   const own = ownPull(pull.value, project, input.item.authorId);

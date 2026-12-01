@@ -112,47 +112,47 @@ None. Each workflow reaches the outside only through the mounts it uses: the for
 
 ## Errors
 
-| Code                               | When                                                                    | Fix                                                          |
-| ---------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `error_plan_invalid`               | The planner's plan does not match its schema.                           | The planner replies with one plan object.                    |
-| `error_plan_drifted`               | The project added a protected path or an approval after the plan froze. | Start a new run from the card.                               |
-| `error_flow_declined`              | EDGAR declined the card.                                                | Nothing; a changed card starts a new run.                    |
-| `error_plan_rejected`              | The plan turned out wrong twice.                                        | Say more about the change on the card, then start a new run. |
-| `error_flow_read_only`             | The card's author is outside the team.                                  | A team member opens the card again.                          |
-| `error_window_source_unknown`      | No log source is mounted under the entry's `source`.                    | Mount it, or fix `source` in `[[investigate]]`.              |
-| `error_flow_answer_invalid`        | An agent's reply could not be read twice in a row.                      | Retry the run from its page.                                 |
-| `error_flow_state_invalid`         | A step's stored state does not match its shape.                         | Report the run; the workflow changed under it.               |
-| `error_base_unproven`              | A bug's new test does not fail on the base commit.                      | Write a test that fails before the fix.                      |
-| `error_base_test_missing`          | A bug card has no test that shows the bug.                              | Add such a test and name its command.                        |
-| `error_verify_failed`              | A check did not pass.                                                   | Fix the change so every check passes.                        |
-| `error_work_unfinished`            | The implementer left part of the plan undone.                           | Finish it, or replan.                                        |
-| `error_check_command_missing`      | A check's program is missing or cannot run.                             | Install the program, or fix the check's command.             |
-| `error_flow_stopped`               | A person answered stop.                                                 | Start a new run when the card should be worked.              |
-| `error_paths_unrecorded`           | The change holds paths not recorded before the checks ran.              | Start a new run.                                             |
-| `error_scan_refused`               | The credential scan refused the push.                                   | Remove the credential from the change.                       |
-| `error_protected_path`             | The change touches a protected path.                                    | A person answers the question, or makes the change by hand.  |
-| `error_forge_unknown`              | No forge is mounted under the project's mount id.                       | Mount one, or fix the project file.                          |
-| `error_forge_review_unsupported`   | The forge cannot post a review.                                         | Mount a forge that posts reviews.                            |
-| `error_base_missing`               | The project's default branch does not exist.                            | Name a branch that exists.                                   |
-| `error_ci_pending`                 | CI still runs.                                                          | Wait; the run looks again.                                   |
-| `error_pulls_limited`              | The pull request pace ran out the run's time.                           | Raise `prs_per_hour` or `prs_per_day`, or retry later.       |
-| `error_ci_stopped`                 | CI stopped the pull request.                                            | Fix the failing checks, then start a new run.                |
-| `error_catch_up_stopped`           | A person answered stop when the pull request could not catch up.        | Resolve the conflicts by hand, or close the pull request.    |
-| `error_pull_closed`                | The pull request was closed without a merge.                            | Reopen the card to try again.                                |
-| `error_pull_unreviewable`          | A pull request conflicts with its base or changes no file.              | Merge its base into it; an edit then starts a new review.    |
-| `error_pull_repository_mismatch`   | The pull request is not in the project's repository.                    | Give each repository of the mount its own project.           |
-| `error_pull_fork`                  | The pull request comes from a fork.                                     | Open it from a branch of the repository.                     |
-| `error_pull_author_mismatch`       | The forge names another author than the work item.                      | Nothing; the next version starts a new review.               |
-| `error_pull_base_not_default`      | The pull request goes into another branch than the default.             | Review it by hand.                                           |
-| `error_pull_head_protected`        | The pull request comes from a protected branch.                         | Open it from a branch of its own.                            |
-| `error_pull_head_unchecked`        | The forge cannot tell whether the head branch is protected.             | Mount a forge that reads branch protection.                  |
-| `error_pull_default_branch`        | The pull request comes from the default branch.                         | Open it from a branch of its own.                            |
-| `error_evidence_invalid`           | An evidence provider broke its contract.                                | Update that extension; it is a bug there.                    |
-| `error_stage_required`             | A project turns off a stage every run needs.                            | Remove `enabled = false` from that stage.                    |
-| `error_stage_needs`                | A project runs a stage but turns off one it needs.                      | Turn both off, or turn the needed one on.                    |
-| `error_stage_approval_unsupported` | A project asks for approval before a stage that cannot wait.            | Remove `approval` from that stage.                           |
-| `error_stage_agent_unknown`        | A stage names an agent with no `AGENT.md`.                              | Add the agent, or fix its name.                              |
-| `error_workflow_knob_invalid`      | A `[workflows]` table sets an unknown knob or a value out of range.     | Remove the knob, or set it in range.                         |
+| Code                               | When                                                                                               | Fix                                                                                            |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `error_plan_invalid`               | The planner's plan does not match its schema.                                                      | The planner replies with one plan object.                                                      |
+| `error_plan_drifted`               | The project added a protected path or an approval after the plan froze.                            | Start a new run from the card.                                                                 |
+| `error_flow_declined`              | EDGAR declined the card.                                                                           | Nothing; a changed card starts a new run.                                                      |
+| `error_plan_rejected`              | The plan turned out wrong twice.                                                                   | Say more about the change on the card, then start a new run.                                   |
+| `error_flow_read_only`             | The card's author is outside the team.                                                             | A team member opens the card again.                                                            |
+| `error_window_source_unknown`      | No log source is mounted under the entry's `source`.                                               | Mount it, or fix `source` in `[[investigate]]`.                                                |
+| `error_flow_answer_invalid`        | An agent's reply could not be read twice in a row.                                                 | Retry the run from its page.                                                                   |
+| `error_flow_state_invalid`         | A step's stored state does not match its shape.                                                    | Report the run; the workflow changed under it.                                                 |
+| `error_base_unproven`              | A bug's new test does not fail on the base commit.                                                 | Write a test that fails before the fix.                                                        |
+| `error_base_test_missing`          | A bug card has no test that shows the bug.                                                         | Add such a test and name its command.                                                          |
+| `error_verify_failed`              | A check did not pass.                                                                              | Fix the change so every check passes.                                                          |
+| `error_work_unfinished`            | The implementer left part of the plan undone.                                                      | Finish it, or replan.                                                                          |
+| `error_check_command_missing`      | A check's program is missing or cannot run.                                                        | Install the program, or fix the check's command.                                               |
+| `error_flow_stopped`               | A person answered stop.                                                                            | Start a new run when the card should be worked.                                                |
+| `error_paths_unrecorded`           | The change holds paths not recorded before the checks ran.                                         | Start a new run.                                                                               |
+| `error_scan_refused`               | The credential scan refused the push.                                                              | Remove the credential from the change.                                                         |
+| `error_protected_path`             | The change touches a protected path.                                                               | A person answers the question, or makes the change by hand.                                    |
+| `error_forge_unknown`              | No forge is mounted under the project's mount id.                                                  | Mount one, or fix the project file.                                                            |
+| `error_forge_review_unsupported`   | The forge cannot post a review.                                                                    | Mount a forge that posts reviews.                                                              |
+| `error_base_missing`               | The project's default branch does not exist.                                                       | Name a branch that exists.                                                                     |
+| `error_ci_pending`                 | CI still runs.                                                                                     | Wait; the run looks again.                                                                     |
+| `error_pulls_limited`              | The pull request pace ran out the run's time.                                                      | Raise `prs_per_hour` or `prs_per_day`, or retry later.                                         |
+| `error_ci_stopped`                 | CI stopped the pull request.                                                                       | Fix the failing checks, then start a new run.                                                  |
+| `error_catch_up_stopped`           | A person answered stop when the pull request could not catch up.                                   | Resolve the conflicts by hand, or close the pull request.                                      |
+| `error_pull_closed`                | The pull request was closed without a merge.                                                       | Reopen the card to try again.                                                                  |
+| `error_pull_unreviewable`          | A pull request conflicts with its base, changes no file, or comes from an author outside the team. | Fix what the reason names; a new push or a new comment that asks for a review then starts one. |
+| `error_pull_repository_mismatch`   | The pull request is not in the project's repository.                                               | Give each repository of the mount its own project.                                             |
+| `error_pull_fork`                  | The pull request comes from a fork.                                                                | Open it from a branch of the repository.                                                       |
+| `error_pull_author_mismatch`       | The forge names another author than the work item.                                                 | Nothing; the next version starts a new review.                                                 |
+| `error_pull_base_not_default`      | The pull request goes into another branch than the default.                                        | Review it by hand.                                                                             |
+| `error_pull_head_protected`        | The pull request comes from a protected branch.                                                    | Open it from a branch of its own.                                                              |
+| `error_pull_head_unchecked`        | The forge cannot tell whether the head branch is protected.                                        | Mount a forge that reads branch protection.                                                    |
+| `error_pull_default_branch`        | The pull request comes from the default branch.                                                    | Open it from a branch of its own.                                                              |
+| `error_evidence_invalid`           | An evidence provider broke its contract.                                                           | Update that extension; it is a bug there.                                                      |
+| `error_stage_required`             | A project turns off a stage every run needs.                                                       | Remove `enabled = false` from that stage.                                                      |
+| `error_stage_needs`                | A project runs a stage but turns off one it needs.                                                 | Turn both off, or turn the needed one on.                                                      |
+| `error_stage_approval_unsupported` | A project asks for approval before a stage that cannot wait.                                       | Remove `approval` from that stage.                                                             |
+| `error_stage_agent_unknown`        | A stage names an agent with no `AGENT.md`.                                                         | Add the agent, or fix its name.                                                                |
+| `error_workflow_knob_invalid`      | A `[workflows]` table sets an unknown knob or a value out of range.                                | Remove the knob, or set it in range.                                                           |
 
 Every code is in [Error codes](../reference/errors.md#workflows-extension).
 
