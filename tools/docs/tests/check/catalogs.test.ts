@@ -47,23 +47,22 @@ describe('catalogDrift', () => {
   });
 
   test('names a missing row with the row to add', () => {
-    expect(catalogDrift(docOf(down), [catalog])).toMatchObject([
-      { code: 'error_docs_code_undocumented', fix: expect.stringContaining(denied) },
+    expect(catalogDrift(docOf(down), [catalog]).map((each) => [each.code, each.fix])).toEqual([
+      [
+        'error_docs_code_undocumented',
+        `Add this row to the section whose Source line names extensions/acme/src/error.ts: ${denied}`,
+      ],
     ]);
   });
 
   test('names a changed row by its line, and an extra row', () => {
     const changed = '| `error_acme_denied` | denied | Acme said no. | Check the token. |';
     const extra = '| `error_acme_gone` | not_found | Gone. | None. |';
-    expect(catalogDrift(docOf(down, changed, extra), [catalog])).toMatchObject([
-      {
-        code: 'error_docs_code_stale',
-        message: expect.stringContaining('errors.md:8 shows error_acme_denied'),
-      },
-      {
-        code: 'error_docs_code_orphan',
-        message: expect.stringContaining('errors.md:9 lists error_acme_gone'),
-      },
+    expect(
+      catalogDrift(docOf(down, changed, extra), [catalog]).map((each) => each.message),
+    ).toEqual([
+      'docs/reference/errors.md:8 shows error_acme_denied differently from extensions/acme/src/error.ts.',
+      'docs/reference/errors.md:9 lists error_acme_gone, which extensions/acme/src/error.ts does not have.',
     ]);
   });
 

@@ -41,11 +41,11 @@ describe('brokenLinks', () => {
 
   test('names the page and anchor of a link to a missing heading', () => {
     const page = { path: 'README.md', text: '[g](docs/guide.md#setup)' };
-    expect(brokenLinks([page, guide], exists)).toMatchObject([
-      {
-        code: 'error_docs_anchor_missing',
-        message: expect.stringContaining('docs/guide.md has no heading with the anchor setup'),
-      },
+    expect(brokenLinks([page, guide], exists).map((each) => [each.code, each.message])).toEqual([
+      [
+        'error_docs_anchor_missing',
+        'README.md:1 links to docs/guide.md#setup, but docs/guide.md has no heading with the anchor setup.',
+      ],
     ]);
   });
 
