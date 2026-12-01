@@ -76,6 +76,7 @@ function runOf(
       ...(mirror === undefined ? {} : { card: mirror.id }),
       ...(machineWritten(item) ? { source: feed.settings.label ?? feed.extension } : {}),
       ...(batching === undefined ? {} : { batch: batching.kind }),
+      intake: keptOf(item),
     },
     input: {
       trust,
@@ -93,14 +94,27 @@ function runOf(
 }
 
 /**
+ * What a run keeps of the item that started it, so a retry decides its trust again as intake did: its author, and whether its tracker assigned it to Edgar.
+ * @param item The item.
+ * @returns The kept facts.
+ */
+function keptOf(item: StoredItem) {
+  const { id, email } = item.author;
+  return {
+    author: email === undefined ? { id } : { id, email },
+    ...(item.assignedToEdgar === true ? { assigned: true } : {}),
+  };
+}
+
+/**
  * The trust rules of a feed's project.
  * @param feed The feed whose project, extension and trust setting decide.
- * @param options The tick's grants and Edgar's own accounts.
+ * @param options The grants and Edgar's own accounts, as they stand now.
  * @returns The rules.
  */
 export function rulesOf(
   feed: Pick<PolledFeed, 'slug' | 'kind' | 'settings'>,
-  options: PollOptions,
+  options: Pick<PollOptions, 'access'>,
 ): TrustRules {
   return {
     ...options.access,

@@ -106,7 +106,10 @@ export function requesterEmails(
  * @param rules The grants, the project and the feeder's extension.
  * @returns team or outside.
  */
-export function trustOf(item: FeedItem, rules: TrustRules): Trust {
+export function trustOf(
+  item: Pick<FeedItem, 'author' | 'assignedToEdgar'>,
+  rules: TrustRules,
+): Trust {
   if (item.assignedToEdgar === true) return 'team';
   if (rules.teamIncidents === true && machineWritten(item)) return 'team';
   return authorTrust(item.author, rules);

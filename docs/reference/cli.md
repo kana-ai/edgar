@@ -359,7 +359,7 @@ edgar runs retry <runId> --expected-version <n> [--from-stage <n>]
 
 Role: operator.
 
-Starts a new run that retries this one.
+Starts a new run that retries this one. It decides again whether the run's item comes from the team, by the grants as they stand now; see [Trust](../concepts/work-items-and-runs.md#trust).
 
 #### edgar runs return
 
