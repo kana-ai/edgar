@@ -78,6 +78,7 @@ const FrameSidebar = ({
             attention: attentionCount,
             running: nav.running,
             costs: nav.costs,
+            screens: nav.screens,
           }),
           ...extensions,
         ]}

@@ -9,7 +9,6 @@ const pages = [
   '/chat',
   '/agents',
   '/integrations',
-  '/releases',
   '/usage',
   '/settings',
 ];
@@ -22,6 +21,21 @@ describe('commandGroupsOf', () => {
     );
   });
 
+  test('lists the extension screens the person may open after the Build pages', () => {
+    const releases = {
+      id: 'x:kana:releases',
+      label: 'Releases',
+      href: '/x/kana/releases',
+      icon: PlayListIcon,
+    };
+    const [goTo] = commandGroupsOf([], true, [releases]);
+    expect(goTo?.items.map((item) => item.id)).toEqual([
+      ...pages.slice(0, 5),
+      '/x/kana/releases',
+      ...pages.slice(5),
+    ]);
+  });
+
   test('lists every page, each opening its address', () => {
     const groups = commandGroupsOf([], true);
     expect(groups.map((group) => group.label)).toEqual(['Go to']);
@@ -32,7 +46,6 @@ describe('commandGroupsOf', () => {
       'Chat',
       'Agents',
       'Integrations',
-      'Releases',
       'Usage',
       'Settings',
     ]);

@@ -1,7 +1,7 @@
 'use client';
 
 import type { Outcome } from '@edgar/contracts';
-import { CommandMenu, type Theme } from '@edgar/ui/navigation';
+import { CommandMenu, type NavItem, type Theme } from '@edgar/ui/navigation';
 import { useRouter } from 'next/navigation';
 import {
   createContext,
@@ -29,6 +29,8 @@ type Shell = {
   readonly running?: number | undefined;
   /** Whether the person may see costs, and so Usage, Agents and Integrations: only a workspace Admin. */
   readonly costs: boolean;
+  /** The extension screens the person may open, at the end of Build. */
+  readonly screens: readonly NavItem[];
   readonly collapsed: boolean;
   readonly theme: Theme;
   readonly onCollapse: () => void;
@@ -39,6 +41,7 @@ type Shell = {
 const ShellContext = createContext<Shell>({
   accountName: 'Not signed in',
   costs: false,
+  screens: [],
   collapsed: false,
   theme: 'system',
   onCollapse: () => undefined,
@@ -112,7 +115,7 @@ function useTheme(initial: Theme): readonly [Theme, (theme: Theme) => void] {
 
 /**
  * Holds the frame every page shares: the account, the sidebar's fold and the appearance, each remembered in a cookie, and the command menu on ⌘K or Search.
- * @param props The account and its running counts, the fold and the appearance the cookies remembered, the run search and the page.
+ * @param props The account, its running counts and the extension screens it may open, the fold and the appearance the cookies remembered, the run search and the page.
  * @returns The page inside the shared frame, with the command menu.
  */
 export function ShellProvider(props: {
@@ -122,6 +125,7 @@ export function ShellProvider(props: {
   readonly running?: number | undefined;
   /** Whether the person may see costs, and so Usage, Agents and Integrations: only a workspace Admin. */
   readonly costs: boolean;
+  readonly screens: readonly NavItem[];
   readonly collapsed: boolean;
   readonly theme: Theme;
   readonly searchRuns: SearchRuns;
@@ -140,6 +144,7 @@ export function ShellProvider(props: {
       signOut: props.signOut,
       running: props.running,
       costs: props.costs,
+      screens: props.screens,
       collapsed,
       theme,
       onTheme,
@@ -157,6 +162,7 @@ export function ShellProvider(props: {
       props.signOut,
       props.running,
       props.costs,
+      props.screens,
       collapsed,
       theme,
       onTheme,
@@ -171,7 +177,7 @@ export function ShellProvider(props: {
           setOpen(next);
           if (!next) setQuery('');
         }}
-        groups={commandGroupsOf(search.runs, props.costs)}
+        groups={commandGroupsOf(search.runs, props.costs, props.screens)}
         onSelect={(item) => {
           router.push(item.id);
         }}

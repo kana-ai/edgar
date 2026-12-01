@@ -1,24 +1,15 @@
-import type { NavGroup, Theme } from '#ui/navigation/index';
+import type { NavGroup, NavItem, Theme } from '#ui/navigation/index';
 import {
   Analytics01Icon,
   BubbleChatIcon,
   Home01Icon,
   PlayListIcon,
   PlugSocketIcon,
-  Rocket01Icon,
   Settings01Icon,
   UserMultiple02Icon,
 } from '#ui/icon/index';
 
-export type ScreenId =
-  | 'home'
-  | 'runs'
-  | 'releases'
-  | 'chat'
-  | 'agents'
-  | 'integrations'
-  | 'usage'
-  | 'settings';
+export type ScreenId = 'home' | 'runs' | 'chat' | 'agents' | 'integrations' | 'usage' | 'settings';
 
 /** Where the sidebar and links go; the app routes them, stories move between screens. */
 export type ScreenNav = {
@@ -41,12 +32,13 @@ export type ScreenNav = {
   readonly running?: number | undefined;
   /** Whether the person may see costs, and so Usage, Agents and Integrations: only a workspace Admin; shown when left out. */
   readonly costs?: boolean | undefined;
+  /** The extension screens the person may open, listed at the end of Build. */
+  readonly screens?: readonly NavItem[] | undefined;
 };
 
 export const HREF = {
   home: '/',
   runs: '/runs',
-  releases: '/releases',
   chat: '/chat',
   agents: '/agents',
   integrations: '/integrations',
@@ -63,65 +55,71 @@ export type NavCounts = {
   readonly running?: number | undefined;
   /** Whether Usage, Agents and Integrations show: only to a person who may see costs, a workspace Admin; shown when left out. */
   readonly costs?: boolean | undefined;
+  /** The extension screens the person may open, at the end of Build. */
+  readonly screens?: readonly NavItem[] | undefined;
 };
 
 /**
- * The app's pages in the sidebar's three labelled groups, with their counts: Work (Home, Runs, Chat), Build (Agents, Integrations, Releases) and Workspace (Usage, Settings); what waits on you shows on Home, what runs on Runs, what needs attention on Integrations.
- * @param counts The counts, a 0 hiding its count, and whether the person may see costs, which hides Usage, Agents and Integrations when not.
- * @returns The groups, in order.
+ * The app's pages in the sidebar's three labelled groups, with their counts: Work (Home, Runs, Chat), Build (Agents, Integrations, then the extensions' screens) and Workspace (Usage, Settings); what waits on you shows on Home, what runs on Runs, what needs attention on Integrations.
+ * @param counts The counts, a 0 hiding its count, whether the person may see costs, which hides Usage, Agents and Integrations when not, and the extension screens they may open.
+ * @returns The groups that hold a link, in order.
  */
 export const navGroups = ({
   waiting,
   attention = 0,
   running = 0,
   costs = true,
-}: NavCounts): readonly NavGroup[] => [
-  {
-    label: 'Work',
-    items: [
-      {
-        id: 'home',
-        label: 'Home',
-        href: HREF.home,
-        icon: Home01Icon,
-        count:
-          waiting > 0
-            ? { value: waiting, meaning: 'waiting on you', shown: `${waiting} wait on you` }
-            : undefined,
-      },
-      {
-        id: 'runs',
-        label: 'Runs',
-        href: HREF.runs,
-        icon: PlayListIcon,
-        count: running > 0 ? { value: running, meaning: 'running' } : undefined,
-      },
-      { id: 'chat', label: 'Chat', href: HREF.chat, icon: BubbleChatIcon },
-    ],
-  },
-  {
-    label: 'Build',
-    items: [
-      ...(costs
-        ? [
-            { id: 'agents', label: 'Agents', href: HREF.agents, icon: UserMultiple02Icon },
-            {
-              id: 'integrations',
-              label: 'Integrations',
-              href: HREF.integrations,
-              icon: PlugSocketIcon,
-              count: attention > 0 ? { value: attention, meaning: 'need attention' } : undefined,
-            },
-          ]
-        : []),
-      { id: 'releases', label: 'Releases', href: HREF.releases, icon: Rocket01Icon },
-    ],
-  },
-  {
-    label: 'Workspace',
-    items: [
-      ...(costs ? [{ id: 'usage', label: 'Usage', href: HREF.usage, icon: Analytics01Icon }] : []),
-      { id: 'settings', label: 'Settings', href: HREF.settings, icon: Settings01Icon },
-    ],
-  },
-];
+  screens = [],
+}: NavCounts): readonly NavGroup[] =>
+  [
+    {
+      label: 'Work',
+      items: [
+        {
+          id: 'home',
+          label: 'Home',
+          href: HREF.home,
+          icon: Home01Icon,
+          count:
+            waiting > 0
+              ? { value: waiting, meaning: 'waiting on you', shown: `${waiting} wait on you` }
+              : undefined,
+        },
+        {
+          id: 'runs',
+          label: 'Runs',
+          href: HREF.runs,
+          icon: PlayListIcon,
+          count: running > 0 ? { value: running, meaning: 'running' } : undefined,
+        },
+        { id: 'chat', label: 'Chat', href: HREF.chat, icon: BubbleChatIcon },
+      ],
+    },
+    {
+      label: 'Build',
+      items: [
+        ...(costs
+          ? [
+              { id: 'agents', label: 'Agents', href: HREF.agents, icon: UserMultiple02Icon },
+              {
+                id: 'integrations',
+                label: 'Integrations',
+                href: HREF.integrations,
+                icon: PlugSocketIcon,
+                count: attention > 0 ? { value: attention, meaning: 'need attention' } : undefined,
+              },
+            ]
+          : []),
+        ...screens,
+      ],
+    },
+    {
+      label: 'Workspace',
+      items: [
+        ...(costs
+          ? [{ id: 'usage', label: 'Usage', href: HREF.usage, icon: Analytics01Icon }]
+          : []),
+        { id: 'settings', label: 'Settings', href: HREF.settings, icon: Settings01Icon },
+      ],
+    },
+  ].filter((group) => group.items.length > 0);

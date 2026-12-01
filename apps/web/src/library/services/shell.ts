@@ -5,7 +5,9 @@ import {
   type Role,
   type RunListItem,
 } from '@edgar/contracts';
+import type { NavItem } from '@edgar/ui/navigation';
 import type { ProfileData } from '@edgar/ui/screens';
+import { screenItemsOf } from '#web/library/rules/screens';
 
 /** What the frame around every screen shows: who is signed in and how much waits on them. */
 export type Shell = {
@@ -28,6 +30,8 @@ export type Account = {
   readonly running?: number | undefined;
   /** Whether the person may see costs, and so Usage, Agents and Integrations: only a workspace Admin. */
   readonly costs: boolean;
+  /** The extension screens the person may open, at the end of Build. */
+  readonly screens: readonly NavItem[];
 };
 
 /** The address that clears IAP's sign-in cookie for this app, so the next page asks the person to sign in again. */
@@ -109,17 +113,18 @@ export function profileOf(
  * Names the signed-in person at the foot of the sidebar on every page, with their workspace role for the account menu, and offers Sign out when IAP signed them in; without IAP there is no sign-in to end.
  * @param client The client for this request.
  * @param incoming The page request's headers.
- * @returns The account's email, role and running counts, or who the request names when edgard refuses, and IAP's sign-out address.
+ * @returns The account's email, role, running counts and extension screens, or who the request names when edgard refuses, and IAP's sign-out address.
  */
 export async function accountOf(client: Client, incoming: Pick<Headers, 'get'>): Promise<Account> {
   const account = await client.call('account', {});
   const signOut = vouchedOf(incoming) === undefined ? {} : { signOut: iapSignOut };
-  if (!account.ok) return { name: signedInOf(incoming), costs: false, ...signOut };
+  if (!account.ok) return { name: signedInOf(incoming), costs: false, screens: [], ...signOut };
   return {
     name: account.value.email,
     detail: roleWords[account.value.role],
     running: account.value.running,
     costs: account.value.role === 'admin',
+    screens: screenItemsOf(account.value.screens),
     ...signOut,
   };
 }

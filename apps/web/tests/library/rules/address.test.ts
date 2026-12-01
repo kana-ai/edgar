@@ -4,8 +4,6 @@ import {
   firstPage,
   homeAddressOf,
   homeHref,
-  releasesAddressOf,
-  releasesHref,
   runsAddressOf,
   runsHref,
   seeAllHref,
@@ -134,16 +132,6 @@ describe('seeAllHref', () => {
       stage: 'finished',
       startedBy: 'me',
     });
-  });
-});
-
-describe('releasesAddressOf and releasesHref', () => {
-  test('the project goes into the address and reads back the same; a refused one is dropped', () => {
-    expect(releasesHref({})).toBe('/releases');
-    expect(releasesHref({ project: 'payments' })).toBe('/releases?project=payments');
-    expect(releasesAddressOf({ project: ['payments', 'web'] })).toEqual({ project: 'payments' });
-    expect(releasesAddressOf({ project: 'Not A Slug!' })).toEqual({ project: undefined });
-    expect(releasesAddressOf({})).toEqual({ project: undefined });
   });
 });
 

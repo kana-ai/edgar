@@ -1,6 +1,7 @@
 import { fromPromise } from '@edgar/core';
 import { describe, expect, it } from 'bun:test';
 import { ContractBreak, createClient } from '../../src/client/connect';
+import type { Refusal } from '../../src/outcome/refusal';
 
 const runId = '0b6f2f63-0f50-4a3c-9a43-4f1d27f6d1a1';
 
@@ -136,5 +137,48 @@ describe('client', () => {
     });
     await client.call('account', {});
     expect(seen[0]?.get('authorization')).toBe('Bearer token-1');
+  });
+});
+
+describe('client.extension', () => {
+  it('posts to the mount and answers the value it got', async () => {
+    const urls: string[] = [];
+    const bodies: string[] = [];
+    const fake = Object.assign(
+      async (url: string | URL | Request, init?: RequestInit) => {
+        urls.push(String(url));
+        bodies.push(typeof init?.body === 'string' ? init.body : '');
+        return Response.json({ ok: true, value: { started: true } });
+      },
+      { preconnect: fetch.preconnect },
+    );
+    const client = createClient({ origin: 'https://edgar.test/', fetch: fake });
+    const outcome = await client.extension('POST', 'kana', '/notes/n 1/runs', { model: 'fable' });
+    expect(outcome).toEqual({ ok: true, value: { started: true } });
+    expect(urls).toEqual(['https://edgar.test/v1/x/kana/notes/n%201/runs']);
+    expect(bodies).toEqual(['{"model":"fable"}']);
+  });
+
+  it('passes a refusal on and breaks on a status outside the contract', async () => {
+    const refusal: Refusal = {
+      code: 'not_permitted',
+      message: 'Admins only.',
+      fix: 'Ask an Admin.',
+    };
+    const refusedClient = createClient({
+      origin: 'https://edgar.test',
+      fetch: answering(403, { ok: false, error: refusal }),
+    });
+    expect(await refusedClient.extension('GET', 'kana', '/releases', {})).toEqual({
+      ok: false,
+      error: refusal,
+    });
+    const odd = createClient({
+      origin: 'https://edgar.test',
+      fetch: answering(418, { ok: false, error: refusal }),
+    });
+    expect(await breakOf(() => odd.extension('GET', 'kana', '/releases', {}))).toBe(
+      'contract_break',
+    );
   });
 });
