@@ -131,7 +131,12 @@ export const Desktop: Story = {
 const NAV = storyNav({
   onNavigate: fn<(href: string) => void>().mockName('onNavigate'),
   screens: [
-    { id: 'x:releases:releases', label: 'Releases', href: '/x/releases/releases', icon: Rocket01Icon },
+    {
+      id: 'x:releases:releases',
+      label: 'Releases',
+      href: '/x/releases/releases',
+      icon: Rocket01Icon,
+    },
   ],
 });
 
