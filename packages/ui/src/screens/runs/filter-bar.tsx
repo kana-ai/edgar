@@ -99,7 +99,7 @@ const RunFilter = ({
 };
 
 /**
- * The Runs filter row: one pill per filter, Clear filters once one is set, and the tally.
+ * The Runs filter row: one pill per filter, Clear filters once one is set, and the tally. A filter with nothing to pick, no value set and no note is left out, since its panel could set nothing.
  * @param props The filters set, what each offers, the handlers and the tally.
  * @returns The row.
  */
@@ -118,7 +118,10 @@ export const FilterBar = ({
     end={summary}
     className="shrink-0 px-4 py-2"
   >
-    {FILTERS.map(([key, label, placeholder]) => (
+    {FILTERS.filter(
+      ([key]) =>
+        choices[key].length > 0 || filters[key] !== undefined || notes?.[key] !== undefined,
+    ).map(([key, label, placeholder]) => (
       <RunFilter
         key={key}
         name={key}

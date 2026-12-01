@@ -339,6 +339,16 @@ export const PickAFilter: Story = {
   },
 };
 
+/** No run on the page has a ticket owner, so Ticket owner is left out instead of opening a panel with nothing to pick. */
+export const NoTicketOwners: Story = {
+  args: { choices: { ...RUNS_CHOICES, ticketOwner: [] } },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('button', { name: 'Stage' })).toBeVisible();
+    await expect(canvas.queryByRole('button', { name: 'Ticket owner' })).toBeNull();
+  },
+};
+
 /** When the people did not load, Started by says so under its picker instead of offering only Me in silence. The panel fades in from opacity 0, so the note is awaited. */
 export const PeopleDidNotLoad: Story = {
   args: { notes: { startedBy: 'Other people didn’t load. Reload the page to try again.' } },

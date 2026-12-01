@@ -342,6 +342,26 @@ export const NarrowWindow: Story = {
   },
 };
 
+/** On a phone the runs keep their title, status and cost, the budget meters stack, and the tabs scroll sideways. */
+export const Phone: Story = {
+  name: 'Phone, 375',
+  args: { nav: storyNav({ collapsed: true }) },
+  decorators: [
+    (Story) => (
+      <div style={{ width: 375, height: 812 }}>
+        <Story />
+      </div>
+    ),
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await waitFor(() => expect(canvas.queryByRole('columnheader', { name: 'Card' })).toBeNull());
+    await expect(canvas.getByRole('columnheader', { name: 'Title' })).toBeVisible();
+    const table = canvas.getByRole('table', { name: 'Spend by run' });
+    await expect(table.getBoundingClientRect().right).toBeLessThanOrEqual(375);
+  },
+};
+
 export const ConnectionLost: Story = {
   name: 'Connection lost',
   globals: { colorScheme: 'dark' },

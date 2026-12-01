@@ -42,7 +42,7 @@ function renderRun(run: RunPage): void {
       onResume={() => undefined}
       onShare={() => undefined}
       onCancel={() => undefined}
-      onMore={() => undefined}
+      onHistory={() => undefined}
       onStepAction={() => undefined}
       onCopy={() => undefined}
       onDownloadTranscript={() => undefined}
