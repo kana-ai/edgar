@@ -9,6 +9,10 @@ export const logScrollsAlone = async (canvasElement: HTMLElement, name: string) 
   await expect(window.innerWidth).toBe(390);
   const panel = await within(canvasElement).findByRole('complementary', { name });
   await waitFor(() => expect(panel).toBeVisible());
+  /* Waits out the panel's slide in, which starts it a few pixels to the right. */
+  await waitFor(() =>
+    expect(Math.round(panel.getBoundingClientRect().right)).toBeLessThanOrEqual(390),
+  );
   const log = within(panel).getByRole('log', { name: 'What it said' });
   await waitFor(() => expect(log.scrollHeight).toBeGreaterThan(log.clientHeight));
   const top = log.getBoundingClientRect().top;
@@ -23,5 +27,4 @@ export const logScrollsAlone = async (canvasElement: HTMLElement, name: string) 
       await expect(Math.round(box.right)).toBeLessThanOrEqual(edge);
   }
   await expect(canvasElement.ownerDocument.documentElement.scrollWidth).toBeLessThanOrEqual(390);
-  await expect(Math.round(panel.getBoundingClientRect().right)).toBeLessThanOrEqual(390);
 };

@@ -1,4 +1,4 @@
-import { expect, fn, userEvent, within } from 'storybook/test';
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 import type { Meta, StoryObj } from '#storybook/index';
 import { Toaster } from '#ui/feedback/index';
 import { Rocket01Icon } from '#ui/icon/index';
@@ -306,7 +306,7 @@ const notesTable = (rows: readonly ScreenRow[]): ScreenTable => ({
     { label: 'Asked by', width: 96 },
     { label: 'Model', width: 64 },
     { label: 'State', width: 64 },
-    { label: '' },
+    { label: 'Note' },
     { label: 'Started', width: 104 },
     { label: 'Took', width: 84, align: 'end' },
     { label: 'Cost', width: 56, align: 'end' },
@@ -850,7 +850,8 @@ export const WriteNotes: Story = {
   args: { document: NOTES_LIST, query: 'tab=notes' },
   play: async ({ canvasElement }) => {
     await userEvent.click(within(canvasElement).getByRole('button', { name: 'Write notes' }));
-    await expect(await page(canvasElement).findByRole('dialog')).toBeVisible();
+    const dialog = await page(canvasElement).findByRole('dialog');
+    await waitFor(() => expect(dialog).toBeVisible());
   },
 };
 

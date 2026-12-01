@@ -92,17 +92,17 @@ A screen adds a page to the web console at `/x/<mountId>/<id>`, listed at the en
 
 The extension draws nothing itself. The page asks the mount's `GET /<id>` route, with the page's query, and the route answers a screen document: a title, a line under it, a way back, buttons, then blocks top to bottom. The web console draws each block with its own parts, so every extension screen looks like the rest of the console, in light and dark and on a phone. `ScreenDocument` in `@edgar/core` is its schema:
 
-| Block      | What it shows                                                                                                                                 |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tabs`     | Tabs that link within the screen, each with an optional count.                                                                                |
-| `toolbar`  | A search box and filter menus; each sets its name in the query, and `clear` drops them.                                                       |
-| `notice`   | One plain line above a list, such as a warning.                                                                                               |
-| `table`    | Columns and rows of cells, a footer line under a row, a pager by `page` and `size` (10, 20 or 50) and the state shown when there are no rows. |
-| `markdown` | Texts in markdown, as tabs when more than one, opened clamped with Show more, with their buttons.                                             |
-| `editor`   | Texts a person edits and saves through one route.                                                                                             |
-| `compare`  | Two texts side by side, with what the second adds marked.                                                                                     |
-| `state`    | An empty, filtered, failed or denied state with its figure, in place of a page or a section.                                                  |
-| `split`    | A main column with a rail of details and buttons beside it, under it on a phone.                                                              |
+| Block      | What it shows                                                                                                                                                                         |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tabs`     | Tabs that link within the screen, each with an optional count.                                                                                                                        |
+| `toolbar`  | A search box and filter menus; each sets its name in the query, and `clear` drops them.                                                                                               |
+| `notice`   | One plain line above a list, such as a warning.                                                                                                                                       |
+| `table`    | Columns, each with a name a screen reader says, and rows of cells, a footer line under a row, a pager by `page` and `size` (10, 20 or 50) and the state shown when there are no rows. |
+| `markdown` | Texts in markdown, as tabs when more than one, opened clamped with Show more, with their buttons.                                                                                     |
+| `editor`   | Texts a person edits and saves through one route.                                                                                                                                     |
+| `compare`  | Two texts side by side, with what the second adds marked.                                                                                                                             |
+| `state`    | An empty, filtered, failed or denied state with its figure, in place of a page or a section.                                                                                          |
+| `split`    | A main column with a rail of details and buttons beside it, under it on a phone.                                                                                                      |
 
 A button follows a link (`?query`, `/path` or `https://`, nothing else), copies or downloads a text, opens a form in a dialog, or calls one of the mount's `POST` routes. A call with a `confirm` asks first, and a `danger` confirm draws its button red. After a call the screen reads its document again; a document with `refresh` is read again every so many seconds, for example while a text is being written.
 
