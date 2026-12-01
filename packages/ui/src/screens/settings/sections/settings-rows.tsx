@@ -110,9 +110,9 @@ export const Row = ({
   hint,
   children,
 }: RowProps) => (
-  <div className="relative flex min-h-15 items-center gap-5 py-2.5 not-first:before:pointer-events-none not-first:before:absolute not-first:before:start-0 not-first:before:end-0 not-first:before:top-0 not-first:before:border-t not-first:before:border-dashed not-first:before:border-rule">
+  <div className="relative flex min-h-15 flex-wrap items-center gap-x-5 gap-y-2 py-2.5 not-first:before:pointer-events-none not-first:before:absolute not-first:before:start-0 not-first:before:end-0 not-first:before:top-0 not-first:before:border-t not-first:before:border-dashed not-first:before:border-rule">
     {lead}
-    <div className="min-w-0 flex-1">
+    <div className="min-w-0 flex-1 basis-56">
       <div className="flex items-center gap-1.5 text-body font-medium text-ink">
         {label}
         {changed ? (

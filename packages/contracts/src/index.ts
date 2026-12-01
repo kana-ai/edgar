@@ -92,6 +92,7 @@ export {
   Account,
   DoctorCheck,
   DoctorPage,
+  AuditLog,
   DoctorReport,
   ExtensionScreen,
   Extensions,

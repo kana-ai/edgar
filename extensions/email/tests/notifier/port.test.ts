@@ -277,3 +277,22 @@ describe('emailNotifier', () => {
     });
   });
 });
+
+describe('emailNotifier personal sender', () => {
+  test("sends a person's notice to their own address only, whatever the mount's on list says, and finds it after", async () => {
+    const fake = replay([answer(202, null)]);
+    const notifier = emailNotifier(contextOf(fake.fetch, memoryState().state));
+    const delivery = { operationId: 'op-p1', notice: budget };
+    const to = { slackUser: undefined, email: 'ada@example.com' };
+    expect(await notifier.personal?.find?.(delivery, signal)).toEqual({ ok: true, value: false });
+    expect(await notifier.personal?.send(delivery, to, signal)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(fake.sent).toHaveLength(1);
+    expect(fake.sent[0]?.body).toMatchObject({
+      personalizations: [{ to: [{ email: 'ada@example.com' }] }],
+    });
+    expect(await notifier.personal?.find?.(delivery, signal)).toEqual({ ok: true, value: true });
+  });
+});

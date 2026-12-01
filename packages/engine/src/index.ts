@@ -89,7 +89,13 @@ export {
   type AskedNotice,
   type QueuedNotice,
 } from './delivery/notify';
-export { choicesOf, enqueuePersonal, personalSubscriber, personOf } from './delivery/personal';
+export {
+  choicesOf,
+  deliverPersonal,
+  enqueuePersonal,
+  personalSubscriber,
+  personOf,
+} from './delivery/personal';
 export {
   deliverSilence,
   enqueueSilence,
@@ -147,6 +153,7 @@ export {
   type PauseRecord,
   type PauseState,
 } from './store/pause';
+export { auditPage, recordAudit, type AuditEntry, type AuditRecord } from './store/audit';
 export {
   append,
   commit,

@@ -347,6 +347,38 @@ export const GeneralBoard: Story = {
   },
 };
 
+/** A phone's window, as the Phone board draws it. */
+const PHONE = {
+  layout: 'fullscreen',
+  viewport: {
+    options: {
+      phone: { name: 'Phone, 390', styles: { width: '390px', height: '844px' }, type: 'mobile' },
+    },
+  },
+};
+
+export const GeneralPhone: Story = {
+  name: 'General, on a phone',
+  args: { page: 'general' },
+  parameters: PHONE,
+  globals: { viewport: { value: 'phone' } },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.queryByRole('navigation', { name: 'Settings' })).toBeNull();
+    const picker = canvas.getByRole('combobox', { name: 'Settings section' });
+    await expect(picker).toHaveTextContent('Workspace · General');
+    const name = canvas.getByRole('textbox', { name: 'Name' });
+    await expect(name.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+    await userEvent.click(picker);
+    await userEvent.click(
+      await within(canvasElement.ownerDocument.body).findByRole('option', {
+        name: 'Workspace · Members',
+      }),
+    );
+    await expect(args.onPage).toHaveBeenCalledWith('members');
+  },
+};
+
 export const Editing: Story = {
   name: 'Editing, change shown first',
   args: { change: HOURS_CHANGE },

@@ -43,7 +43,7 @@ const Posted = z.object({
  * @param signal Cancels the lookup.
  * @returns The text, `error_slack_nobody_to_ask`, or the failed lookup.
  */
-async function textOf(
+export async function textOf(
   notice: SlackNotice,
   people: Accounts,
   signal: AbortSignal,
