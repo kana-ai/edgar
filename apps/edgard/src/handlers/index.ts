@@ -166,6 +166,34 @@ function memberHandlers(
 }
 
 /**
+ * Builds the handlers of what a run's page shows on its tabs: the timeline and a step, the checks, the changes and a file's diff, the screenshots and the transcript.
+ * @param dependencies The database and the runs folder.
+ * @returns Those handlers, by route.
+ */
+function runTabHandlers(
+  dependencies: HandlerDependencies,
+): Pick<
+  Handlers,
+  | 'runsTimeline'
+  | 'runsStep'
+  | 'runsChecks'
+  | 'runsChanges'
+  | 'runsDiff'
+  | 'runsScreenshots'
+  | 'runsTranscript'
+> {
+  return {
+    runsTimeline: createRunsTimeline(dependencies),
+    runsStep: createRunsStep(dependencies),
+    runsChecks: createRunsChecks(dependencies),
+    runsChanges: createRunsChanges(dependencies),
+    runsDiff: createRunsDiff(dependencies),
+    runsScreenshots: createRunsScreenshots(dependencies),
+    runsTranscript: createRunsTranscript(dependencies),
+  };
+}
+
+/**
  * Builds the handlers edgard serves.
  * @param dependencies The database, `[access]`, the workspace and its mounts.
  * @returns The handlers, by route.
@@ -179,15 +207,9 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
     ...notificationHandlers(dependencies),
     runsList: createRunsList(dependencies),
     runsGet: createRunsGet(dependencies),
-    runsTimeline: createRunsTimeline(dependencies),
-    runsStep: createRunsStep(dependencies),
+    ...runTabHandlers(dependencies),
     usage: createUsage(dependencies),
     releases: createReleases(dependencies),
-    runsChecks: createRunsChecks(dependencies),
-    runsChanges: createRunsChanges(dependencies),
-    runsDiff: createRunsDiff(dependencies),
-    runsScreenshots: createRunsScreenshots(dependencies),
-    runsTranscript: createRunsTranscript(dependencies),
     events: createEvents(dependencies),
     runsRetry: createRunsRetry(dependencies),
     runsReturn: createRunsReturn(dependencies),
