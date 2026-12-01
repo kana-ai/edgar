@@ -19,6 +19,7 @@ import {
 import { gitPort, slots } from '@edgar/runtime';
 import { releaseBefore, type RunEnvironments } from '../cards/environments';
 import { releaseSlot } from '../sessions/host';
+import { releaseEnded } from '../stacks/leases';
 import type { Stacks } from '../stacks/provider';
 import { pollBounds, pollLoop, watchLoop } from './feeds';
 import { spendMilliseconds, watchSpend } from './spend';
@@ -26,7 +27,7 @@ import { watchDigests } from './digest';
 import type { DiskFloor } from './disk';
 import type { Logger } from './logger';
 import { repliesWarning, startReplies, type ReplyState } from './replies';
-import { sweepBounds, sweepLoop, sweepSlots } from './sweep';
+import { sweepBounds, sweepLoop, sweepSlots, type SweepTally } from './sweep';
 import { watchReminders, type ReminderPlan } from './reminders';
 import { windowLoop } from './windows';
 import type { DaemonEngine, EngineContext } from './context';
@@ -34,7 +35,7 @@ import { announce, startedText, startHeartbeat, stopText } from './heartbeat';
 import { engineOptionsOf, type RunOptions, slotDaysOf, watchOf } from './options';
 
 /**
- * Sweeps the slots of finished runs when this worker runs agent sessions; a worker without them makes no slots, so it has none to sweep. A run's slot environment, then its stack, are released before its slot is removed; the stack is found by its stored lease, so a run whose worker restarted still gives its stack back.
+ * Sweeps the slots of finished runs when this worker runs agent sessions; a worker without them makes no slots, so it has none to sweep. Each pass first takes down the stack of every run that ended, though its slot folder may stay for a retry, then sweeps; a run's slot environment, then its stack, are released before its slot is removed. A stack is found by its stored lease, so a run whose worker restarted still gives its stack back.
  * @param root The workspace root, for slot_days.
  * @param database The worker's database.
  * @param context The logger and the session settings.
@@ -62,7 +63,13 @@ async function sweepOf(
     slotDays: () => slotDaysOf(root),
     limits: sweepBounds,
   };
-  await sweepLoop(async () => sweepSlots(database, options), signal, context.logger);
+  const pass = async (): Promise<Result<SweepTally, Problems>> => {
+    const ended = await releaseEnded(database, released.stacks.release);
+    if (!ended.ok)
+      context.logger.log('warn', 'ended stacks not released', { code: ended.error.code });
+    return sweepSlots(database, options);
+  };
+  await sweepLoop(pass, signal, context.logger);
 }
 
 /**
