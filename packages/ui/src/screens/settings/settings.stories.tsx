@@ -899,7 +899,11 @@ export const ModelAccessDark: Story = {
   play: async ({ canvasElement }) => {
     const pages = navPages(canvasElement);
     const members = pages.findIndex((page) => page?.startsWith('Members') === true);
-    await expect(pages.slice(members + 1, members + 3)).toEqual(['Model access', 'Budgets']);
+    await expect(pages.slice(members + 1, members + 4)).toEqual([
+      'Sign-in',
+      'Model access',
+      'Budgets',
+    ]);
     const nav = within(within(canvasElement).getByRole('navigation', { name: 'Settings' }));
     await expect(nav.getByRole('button', { name: 'Model access' })).toHaveAttribute(
       'aria-current',
