@@ -114,8 +114,11 @@ export function pressed(payload: unknown): Heard | undefined {
   };
 }
 
+/** A mention of a Slack user, as Slack writes it in a message. */
+const mentionMarkup = /<@[A-Z0-9]+>/g;
+
 /**
- * Reads a message: a reply under an open question is its answer, a reply under Edgar's own post or a direct message or mention is a message, and anything else is not for Edgar. A mention inside a thread opens a card of its own and replies in that thread; Slack also sends it as a channel message, which is left to the mention so it is heard once.
+ * Reads a message: a reply under an open question is its answer, as written, a reply under Edgar's own post or a direct message or mention is a message, its text without the mentions of Slack users, and anything else is not for Edgar. A mention inside a thread opens a card of its own and replies in that thread; Slack also sends it as a channel message, which is left to the mention so it is heard once.
  * shortcut: a mention inside a thread carries only its own words, not the thread's earlier messages; read the thread too once an ask needs what was said before it.
  * @param payload The events API payload.
  * @param self Edgar's own Slack user id.
@@ -155,11 +158,12 @@ export function said(payload: unknown, self: string, asks: readonly OpenAsk[]): 
     }));
   }
   const direct = message.type === 'message' && message.channel_type === 'im';
+  const asked = untrusted(message.text.replace(mentionMarkup, '').trim());
   if (mention || (direct && parent === undefined)) {
-    return said((actor) => ({ kind: 'message', text, actor, thread, id, opens: true }));
+    return said((actor) => ({ kind: 'message', text: asked, actor, thread, id, opens: true }));
   }
   const mentioned = !direct && message.text.includes(`<@${self}>`);
   return parent !== undefined && message.parent_user_id === self && !mentioned
-    ? said((actor) => ({ kind: 'message', text, actor, thread, id, opens: false }))
+    ? said((actor) => ({ kind: 'message', text: asked, actor, thread, id, opens: false }))
     : undefined;
 }

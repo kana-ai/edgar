@@ -103,7 +103,7 @@ Every port method takes an `AbortSignal` and returns a `Result` whose error is a
 
 **notifier** (`sources/notifier.ts`): `post(delivery, signal)` posts one `Notice` and returns its `thread`; `find(delivery, signal)` returns the thread, or `absent`, counting only EDGAR's own posts that carry the operation id. Handle every `Notice` kind with an exhaustive switch.
 
-**channel** (`sources/chat.ts`): `listen(handler, signal)` hears answers, approvals and messages until the signal aborts, reconnects by itself, and ends early only on a failure a retry cannot fix. The handler must not reject. Free text is `UntrustedText`, and each `ChatActor` carries `trust`.
+**channel** (`sources/chat.ts`): `listen(handler, signal)` hears answers, approvals and messages until the signal aborts, reconnects by itself, and ends early only on a failure a retry cannot fix. The handler must not reject. Free text is `UntrustedText`, and each `ChatActor` carries `trust`. A message's text comes without the chat's own markup for a mention of a user, so the engine never parses a vendor's markup.
 
 **logs** (`packages/core/src/logs/entry.ts`): `read(query)` returns a `LogPage`: `entries`, a `cursor` (opaque, at most 1024 characters), `gaps`, `bytes` and `complete`. Honour `limit`, `maxBytes` and the signal; never take more than `readBytes` in one read; report every skipped part as a `Gap` with a `GapReason`. Entry text is `UntrustedText`.
 

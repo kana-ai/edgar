@@ -101,7 +101,7 @@ describe('said', () => {
     };
     expect(said({ event: mention }, 'U0BOT00001', [])?.event(actor)).toEqual({
       kind: 'message',
-      text: untrusted('<@U0BOT00001> fix the login'),
+      text: untrusted('fix the login'),
       actor,
       thread,
       id: 'C0QUESTION1:1795710000.000100',
