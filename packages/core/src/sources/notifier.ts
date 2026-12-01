@@ -6,13 +6,12 @@ import type { RepositoryName } from './forge';
 /** What kind of change a card asks for, as its headline names it. */
 export type ChangeKind = 'bug_fix' | 'improvement' | 'security_fix' | 'performance_fix';
 
-/** The card a notice is about: the short key people know it by, such as ENG-412, when it has one, its link when it has one, its title, where it came from, and the link of the finding it was filed for, which the source name points to. */
+/** The card a notice is about: the short key people know it by, such as ENG-412, when it has one, its link when it has one, its title, and where it came from, such as a feeder's label. */
 export interface NoticeCard {
   readonly id: string | undefined;
   readonly url: string | undefined;
   readonly title: string;
   readonly source: string | undefined;
-  readonly sourceUrl?: string;
 }
 
 /** A person a notice names: the extension turns the email into a mention when it can, and shows the name otherwise. */
@@ -41,6 +40,8 @@ export type QuestionUpdate =
   | {
       readonly kind: 'asked_again';
       readonly question: string;
+      /** The question in one sentence for a chat thread; an update stored before this existed has none. */
+      readonly brief?: string | undefined;
       readonly by: NoticePerson | undefined;
     }
   | {
@@ -55,6 +56,8 @@ export type QuestionUpdate =
       readonly outcome: 'closed' | 'cancelled' | 'duplicate' | 'deleted' | 'failed' | 'timed_out';
       readonly said?: string | undefined;
       readonly link?: string | undefined;
+      /** What a person must decide about the ending, in one sentence for a chat thread. */
+      readonly brief?: string | undefined;
     };
 
 /** The sentence a question ends with to say where to answer; a notifier that knows the run's page may link it there. */
@@ -87,7 +90,7 @@ export interface NoticeContext {
   readonly pulls?: readonly NoticePull[];
 }
 
-/** A message for people: pull requests ready for review, a review done, a question on a card, a card only a person can resolve, how a run that never opened a thread ended, what became of a question, or a state of EDGAR's own health in plain sentences, each with what is known of its run. */
+/** A message for people: pull requests ready for review, a review done, a question on a card, a card only a person can resolve, how a run that never opened a thread ended, what became of a question, or a state of EDGAR's own health in plain sentences, each with what is known of its run. A question, a decline and an ending may carry a brief: what a person must decide in one sentence ending in a question mark, which a chat channel shows instead of the full text; a notice stored before briefs existed has none. */
 export type Notice = { readonly context?: NoticeContext } & (
   | {
       readonly kind: 'pulls_ready';
@@ -107,18 +110,30 @@ export type Notice = { readonly context?: NoticeContext } & (
       readonly pulls: readonly NoticePull[];
       readonly risk: MergeRisk | undefined;
     }
-  | { readonly kind: 'question'; readonly card: NoticeCard; readonly question: string }
-  | { readonly kind: 'declined'; readonly card: NoticeCard; readonly reason: string }
+  | {
+      readonly kind: 'question';
+      readonly card: NoticeCard;
+      readonly question: string;
+      readonly brief?: string | undefined;
+    }
+  | {
+      readonly kind: 'declined';
+      readonly card: NoticeCard;
+      readonly reason: string;
+      readonly brief?: string | undefined;
+    }
   | {
       readonly kind: 'ended';
       readonly card: NoticeCard;
       readonly text: string;
       readonly link?: string | undefined;
+      readonly brief?: string | undefined;
     }
   | {
       readonly kind: 'ask';
       readonly card: NoticeCard;
       readonly question: string;
+      readonly brief?: string | undefined;
       readonly ask: ChatAsk;
       readonly people: readonly NoticePerson[];
       readonly thread: string | undefined;

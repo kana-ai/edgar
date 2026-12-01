@@ -1,5 +1,5 @@
 import { answerWhere } from '@edgar/core';
-import { parkChoice, unreviewedQuestion } from '../shared/messages';
+import { briefOf, parkChoice, unreviewedQuestion, type Asking } from '../shared/messages';
 
 /** The review loop's limits: scope fixed by design, growth as the project's `[workflows."card.to-pr"]` knobs set it, and the rounds before it parks on a person, which `review_passes` sets. */
 export type ReviewLimits = {
@@ -115,7 +115,7 @@ export function parkRecommendation(
 
 /** The question a parked review loop asks a person; it has no default answer. */
 export interface ParkQuestion {
-  readonly question: string;
+  readonly question: Asking;
   readonly options: readonly { readonly id: ParkOption; readonly label: string }[];
 }
 
@@ -267,6 +267,13 @@ function findingsLeft(count: number): string {
   return `${count} review findings are still open`;
 }
 
+/** The three answers a parked review loop accepts, in order. */
+const options: ParkQuestion['options'] = [
+  { id: 'one_more_round', label: 'One more round' },
+  { id: 'ship', label: 'Ship as it is' },
+  { id: 'stop', label: 'Stop' },
+];
+
 /**
  * Builds the question that parks the run after any stop other than clean; the run waits for a person,
  * with no default answer, and is never shipped or failed on its own.
@@ -275,15 +282,8 @@ function findingsLeft(count: number): string {
  * @returns The question, one sentence on the stop and the findings left, then the choice and where to answer, and its three options.
  */
 export function parkQuestion(stop: ParkedStop, left: readonly Finding[]): ParkQuestion {
-  return {
-    question:
-      stop.kind === 'unreviewed'
-        ? unreviewedQuestion(stop.reason)
-        : `${describeStop(stop)}, and ${findingsLeft(left.length)}. ${parkChoice} ${answerWhere}`,
-    options: [
-      { id: 'one_more_round', label: 'One more round' },
-      { id: 'ship', label: 'Ship as it is' },
-      { id: 'stop', label: 'Stop' },
-    ],
-  };
+  if (stop.kind === 'unreviewed') return { question: unreviewedQuestion(stop.reason), options };
+  const happened = `${describeStop(stop)}, and ${findingsLeft(left.length)}`;
+  const prompt = `${happened}. ${parkChoice} ${answerWhere}`;
+  return { question: { prompt, brief: briefOf(parkChoice, happened) }, options };
 }

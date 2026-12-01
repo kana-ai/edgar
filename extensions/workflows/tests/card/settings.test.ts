@@ -161,7 +161,9 @@ describe('stage settings in a run', () => {
     const waiting = await drive(flow(parked), parked, team);
     expect(waiting.waiting).toBe('approve-implement');
     expect(parked.log).not.toContain('agent:implement');
-    expect(parked.asked.map((question) => question.prompt)).toEqual([approveQuestion('implement')]);
+    expect(parked.asked.map((question) => question.prompt)).toEqual([
+      approveQuestion('implement').prompt,
+    ]);
     const approved = staged({ implement: { ...running, approval: 'before' } });
     approved.answers.push({ answer: 'go' });
     const driven = await drive(flow(approved), approved, team);

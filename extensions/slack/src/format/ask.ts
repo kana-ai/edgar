@@ -1,4 +1,4 @@
-import type { ChatAsk, NoticeCard, NoticeContext, NoticePerson } from '@edgar/core';
+import type { ChatAsk, NoticeCard, NoticePerson } from '@edgar/core';
 import { z } from 'zod';
 import { questionText } from './question';
 import { escaped, shortened, shownName } from './markup';
@@ -66,24 +66,24 @@ export function buttons(ask: ChatAsk): object[] {
 }
 
 /**
- * Writes an ask's text: who it is for, then the card and the question.
+ * Writes an ask's text: who it is for, then the card and what a person must decide.
  * @param card The card it is about.
- * @param question The question.
+ * @param brief The question in one sentence, if the ask has one.
+ * @param question The full question, shown only when there is no brief.
  * @param people Who can act, each with their Slack user id when Slack knows them.
- * @param context The run's page and open pull requests, when known.
  * @returns The text, also the fallback of the blocks.
  */
 export function askText(
   card: NoticeCard,
+  brief: string | undefined,
   question: string,
   people: readonly (readonly [NoticePerson, string | undefined])[],
-  context?: NoticeContext,
 ): string {
   const names = people.map(([person, id]) =>
     id === undefined ? `*${shownName(person)}*` : `<@${id}>`,
   );
   const head = names.length === 0 ? '' : `For ${names.join(', ')}:\n`;
-  return `${head}${questionText(card, question, context)}`;
+  return `${head}${questionText(card, brief, question)}`;
 }
 
 /**

@@ -37,9 +37,9 @@ async function stuck(
   const next = { ...state, ci: { ...state.ci, failing: null }, catchUp };
   if (failures < catchUpTries) return new Jump('catch-up-merge', next);
   const link = pullLink(state.project.repository, state.pull);
-  const prompt = catchUpQuestion(link, state.project.defaultBranch, reason);
+  const asked = catchUpQuestion(link, state.project.defaultBranch, reason);
   const options = optionsOf(RetryOption.options);
-  const parked = await ask(ports, context, next, { waitStep: 'catch-up-park', prompt, options });
+  const parked = await ask(ports, context, next, { waitStep: 'catch-up-park', ...asked, options });
   return new Jump('catch-up-park', parked);
 }
 

@@ -32,8 +32,8 @@ describe('askText and askBlocks', () => {
       [{ name: 'Ada', email: 'ada@example.com' }, 'U0ADA00001'],
       [{ name: 'bob@example.com', email: undefined }, undefined],
     ] as const;
-    expect(askText(card, 'Ship <it>?', people)).toBe(
-      'For <@U0ADA00001>, *bob*:\nENG-1 - Fix it\n*Requires a human:* Ship &lt;it&gt;?',
+    expect(askText(card, 'Ship <it>?', 'The long question.', people)).toBe(
+      'For <@U0ADA00001>, *bob*:\nENG-1 - Fix it\nRequires a human: Ship &lt;it&gt;?',
     );
   });
 

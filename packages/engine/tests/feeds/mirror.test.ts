@@ -47,7 +47,6 @@ describe('filedNotice', () => {
         url: 'https://tracker.example.com/issue/ENG-700',
         title: 'Old lodash',
         source: 'scanner',
-        sourceUrl: 'https://scanner.example.com/findings/41',
       },
       source: 'scanner',
     });
@@ -56,7 +55,7 @@ describe('filedNotice', () => {
   test('keeps the finding as the card until its card is filed, and names its source', () => {
     expect(filedNotice({ source: 'scanner' }, ready)).toEqual({
       ...ready,
-      card: { ...finding, source: 'scanner', sourceUrl: finding.url },
+      card: { ...finding, source: 'scanner' },
       source: 'scanner',
     });
   });

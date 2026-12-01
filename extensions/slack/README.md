@@ -8,7 +8,7 @@ Lets Edgar talk with people in Slack.
 - Asks a question a run waits on again in its thread, with buttons, one per answer (at most five), the recommended answer marked. Any other answer goes in the thread.
 - Asks for approvals with Approve and Deny buttons tied to one version of what is approved.
 - Tags the people an ask names; a run's question names nobody yet.
-- Ends every message and thread reply with one line naming EDGAR, each open pull request the message does not already list, and the run's page when `edgard` has `EDGAR_WEB_URL` set.
+- Shows a question, a card only a person can resolve, and a run that ended on its own as the card, then `Requires a human:` and one sentence, as earlier versions did; the full text stays on the card and the run's page.
 - Hears answers wherever they come: a button, a reply in the question's thread, or a direct message.
 - Reminds people under the question when nobody answered for `reminderHours` (8 by default), then again each time that long passes, until the question is answered in Slack, or its thread says it was answered by a member, taken or ended.
 - Labels everyone whose email domain is not in `domains` as outside the team. Their text is passed on as untrusted and never starts a code change.
