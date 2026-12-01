@@ -1,4 +1,5 @@
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
+import { Kbd } from '#ui/button/index';
 import { type Column, Table } from '#ui/data-display/index';
 import { ArrowDown01Icon, ArrowUp01Icon, Icon } from '#ui/icon/index';
 import { Pagination } from '#ui/navigation/index';
@@ -47,6 +48,26 @@ const FooterToggle = ({
   </button>
 );
 
+/**
+ * The Open shortcut at the end of a row's line, as on Runs: Enter on the row's title does the same.
+ * @param props What a press does.
+ * @returns The button.
+ */
+const OpenShortcut = ({ onOpen }: { onOpen: () => void }) => (
+  <button
+    type="button"
+    aria-keyshortcuts="Enter"
+    onClick={onOpen}
+    className="inline-flex cursor-pointer items-center gap-1.5 rounded-chip border-0 bg-transparent p-0 text-meta text-muted outline-none hover-fine:hover:text-ink focus-visible:ring-2 focus-visible:ring-focus"
+  >
+    {/* The key cap is named by aria-keyshortcuts, so the button's name is the label alone. */}
+    <span aria-hidden="true" className="contents">
+      <Kbd>↵</Kbd>
+    </span>
+    Open
+  </button>
+);
+
 const nameOf = (row: ScreenRow): string => {
   const first = row.cells[0];
   if (first === undefined) return 'this row';
@@ -66,6 +87,7 @@ const wideColumns = (
   footer: { open: ReadonlySet<string>; toggle: (key: string) => void },
 ): readonly Column<Row>[] => {
   const linked = table.rows.some((row) => row.href !== undefined);
+  const footed = table.rows.some((row) => row.footer !== undefined);
   const primary = table.columns.findIndex((_, index) =>
     table.rows.every((row) => row.cells[index]?.kind !== 'link'),
   );
@@ -74,7 +96,7 @@ const wideColumns = (
     header: column.label,
     width: column.width === undefined ? undefined : `${column.width}px`,
     align: column.align,
-    primary: linked && index === primary,
+    primary: (linked || footed) && index === primary,
     cell: ({ row }) => {
       const cell = row.cells[index];
       return cell === undefined ? null : <Cell cell={cell} context={context} />;
@@ -204,7 +226,7 @@ const TablePager = ({
 );
 
 /**
- * A table of the house: rows of one height, a row's footer line folded under it, its pager last, and its empty state in a section's size. On a phone each row reads as lines.
+ * A table of the house: rows of one height, a row's footer line folded under it, its pager last, and its empty state in a section's size. Wide, a click on a row with a line opens the line, which ends in Open when the row has a page; Enter on the row's title opens the page. On a phone each row reads as lines and a click opens the page.
  * @param props The table and the page's context.
  * @returns The table, its pager, or its empty state.
  */
@@ -213,6 +235,30 @@ export const TableBlock = ({ table, context }: { table: ScreenTable; context: Sc
   const footer = useOpen();
   const rows = table.rows.map((row, index): Row => ({ key: String(index), row }));
   const linked = table.rows.some((row) => row.href !== undefined);
+  const footed = fit !== 'phone' && table.rows.some((row) => row.footer !== undefined);
+  const opens = (key: string) => {
+    const href = table.rows[Number(key)]?.href;
+    if (href !== undefined) context.onNavigate(resolveHref(href, context.query));
+  };
+  // A click on a row with a line opens the line, as on Runs; Enter on the row's title opens its page.
+  useEffect(() => {
+    const element = box.current;
+    if (element === null || !footed) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Enter' || event.altKey || event.shiftKey || event.metaKey || event.ctrlKey)
+        return;
+      if (!(event.target instanceof HTMLElement) || !event.target.hasAttribute('data-row-target'))
+        return;
+      const key = event.target.closest<HTMLElement>('tr')?.dataset['row'];
+      if (key === undefined || table.rows[Number(key)]?.href === undefined) return;
+      event.preventDefault();
+      opens(key);
+    };
+    element.addEventListener('keydown', onKey);
+    return () => {
+      element.removeEventListener('keydown', onKey);
+    };
+  });
   let body: ReactNode = <StateBlock state={table.empty} size="section" context={context} />;
   if (rows.length > 0) {
     body = (
@@ -224,19 +270,29 @@ export const TableBlock = ({ table, context }: { table: ScreenTable; context: Sc
         rows={rows}
         rowKey={({ key }) => key}
         onSelect={
-          linked
+          linked || footed
             ? (key) => {
-                const href = table.rows[Number(key)]?.href;
-                if (href !== undefined) context.onNavigate(resolveHref(href, context.query));
+                if (footed && table.rows[Number(key)]?.footer !== undefined) footer.toggle(key);
+                else opens(key);
               }
             : undefined
         }
         detail={{
-          of: ({ row }) => (
+          of: ({ key, row }) => (
             <span className="flex h-8 min-w-0 items-center gap-4 text-ink">
               {(row.footer ?? []).map((cell, index) => (
                 <Cell key={index} cell={cell} context={context} />
               ))}
+              {row.href === undefined ? null : (
+                <>
+                  <span className="flex-1" />
+                  <OpenShortcut
+                    onOpen={() => {
+                      opens(key);
+                    }}
+                  />
+                </>
+              )}
             </span>
           ),
           open: fit === 'phone' ? new Set() : footer.open,
