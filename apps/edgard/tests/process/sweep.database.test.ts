@@ -1,5 +1,6 @@
 import { ok, runId, type RunId } from '@edgar/core';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
+import { deploySignal, pullSignal } from '@edgar/engine';
 import { slots, gitPort, type Slots } from '@edgar/runtime';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync } from 'node:fs';
@@ -133,6 +134,24 @@ describe('sweepSlots', () => {
     for (const run of live) utimesSync(run.path, new Date(0), new Date(0));
     expect(await sweep()).toEqual({ removed: 0, kept: 4, failed: 0 });
     expect(live.every((run) => existsSync(run.path))).toBe(true);
+  });
+
+  test('removes the slot of a run that waits only for its merged fix to deploy, and keeps one waiting on a signal for anything else', async () => {
+    const deploying = await runWithSlot({
+      status: 'waiting',
+      waiting_on: 'signal',
+      wait_signal: deploySignal,
+      wake_at: new Date(Date.now() + day),
+    });
+    const other = await runWithSlot({
+      status: 'waiting',
+      waiting_on: 'signal',
+      wait_signal: pullSignal,
+      wake_at: new Date(Date.now() + day),
+    });
+    expect(await sweep()).toEqual({ removed: 1, kept: 1, failed: 0 });
+    expect(existsSync(deploying.path)).toBe(false);
+    expect(existsSync(other.path)).toBe(true);
   });
 
   test('removes a run-id folder with no run once it is a day old, and keeps a fresh one', async () => {

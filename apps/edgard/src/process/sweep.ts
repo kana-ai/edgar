@@ -11,7 +11,7 @@ import {
   type RunId,
 } from '@edgar/core';
 import { transaction, type Database } from '@edgar/database';
-import type { RunStatus } from '@edgar/engine';
+import { deploySignal, type RunStatus } from '@edgar/engine';
 import type { Slots } from '@edgar/runtime';
 import { sql } from 'kysely';
 import { opendir, stat } from 'node:fs/promises';
@@ -44,9 +44,10 @@ export interface SweepTally {
   readonly failed: number;
 }
 
-/** A run row as the sweep reads it: its status, and whether it finished longer ago than slot_days. */
+/** A run row as the sweep reads it: its status, the signal it waits on, and whether it finished longer ago than slot_days. */
 interface RunState {
   readonly status: RunStatus;
+  readonly wait_signal: string | null;
   readonly expired: boolean;
 }
 
@@ -88,7 +89,7 @@ async function listFolders(
 }
 
 /**
- * Reads the status of the runs named by slot folders, with whether each finished longer ago than slot_days, in one read by primary key.
+ * Reads the status and wait signal of the runs named by slot folders, with whether each finished longer ago than slot_days, in one read by primary key.
  * @param database The worker's database.
  * @param ids The run ids the folders are named by.
  * @param slotDays How many days a failed run's slot is kept.
@@ -105,7 +106,7 @@ async function statesOf(
     ok(
       await open
         .selectFrom('runs')
-        .select(['id', 'status'])
+        .select(['id', 'status', 'wait_signal'])
         .select(sql<boolean>`coalesce(finished_at < ${cutoff}, false)`.as('expired'))
         .where('id', 'in', ids)
         .execute(),
@@ -115,7 +116,7 @@ async function statesOf(
 }
 
 /**
- * Decides from its run whether a slot can go: a succeeded or cancelled run never needs it again, a failed run keeps it for slot_days so a retry finds its work, a run still going or waiting keeps it.
+ * Decides from its run whether a slot can go: a succeeded or cancelled run never needs it again, nor does a run that only waits for its merged fix to deploy; a failed run keeps it for slot_days so a retry finds its work, and a run still going or waiting on anything else keeps it.
  * @param state The run's state.
  * @returns True when the slot can be removed.
  */
@@ -126,10 +127,11 @@ function finishedWith(state: RunState): boolean {
       return true;
     case 'failed':
       return state.expired;
+    case 'waiting':
+      return state.wait_signal === deploySignal;
     case 'pending':
     case 'claimed':
     case 'running':
-    case 'waiting':
     case 'parked':
       return false;
     default:
