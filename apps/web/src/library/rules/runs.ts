@@ -515,6 +515,7 @@ export function rowOf(item: RunListItem, now: Date, zone: string): RunRow {
     costCents: started ? (item.costCents ?? undefined) : undefined,
     ticketOwner: item.ticketOwner,
     pullUrl: item.pullUrl,
+    branch: item.branch,
     needs: item.needs ?? undefined,
   };
 }

@@ -202,6 +202,13 @@ describe('rowOf', () => {
     });
   });
 
+  test('carries the branch a run works on to its footer, and none before it makes one', () => {
+    expect([
+      rowOf(listItem({ branch: 'api-27-webhook-retry' }), now, zone).branch,
+      rowOf(listItem(), now, zone).branch,
+    ]).toEqual(['api-27-webhook-retry', undefined]);
+  });
+
   test('carries the pull request a run opened to its footer, and none when it opened none', () => {
     const pull = 'https://github.com/acme/web/pull/7';
     expect([
