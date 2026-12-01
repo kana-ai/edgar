@@ -99,7 +99,83 @@ async function payloads(run: string) {
   return rows.map((row) => row.payload);
 }
 
+/**
+ * Seeds a run stopped at its budget: it waits on a person at the budget signal, in its open agent step, after a budget stop.
+ * @param project The project id.
+ * @returns The run and the agent step's ids.
+ */
+async function budgetStopped(project: string) {
+  const run = await seedRun(database, project, {
+    status: 'waiting',
+    waiting_on: 'person',
+    started_at: new Date(),
+  });
+  await database
+    .updateTable('runs')
+    .set({ wait_signal: 'budget', event_count: 1 })
+    .where('id', '=', run)
+    .execute();
+  const step = await seedStep(database, run, {
+    name: 'write',
+    seq: 0,
+    stage: 0,
+    kind: 'agent',
+    status: 'running',
+    started_at: new Date(),
+  });
+  await database
+    .insertInto('step_events')
+    .values({
+      run_id: run,
+      n: 1,
+      epoch: 0,
+      type: 'budget_stop',
+      actor_kind: 'engine',
+      actor_id: 'test',
+      release: 'test-release',
+      data: jsonb({
+        capMicroUsd: 2_000_000,
+        spentMicroUsd: 2_020_081,
+        question: { signal: 'budget', recommendedAddMicroUsd: 2_000_000 },
+      }),
+    })
+    .execute();
+  return { run, step };
+}
+
 describe('questionsAnswer', () => {
+  test('answers a budget question with the decision the budget gate reads, and wakes the run', async () => {
+    const { run, step } = await budgetStopped(alpha);
+    const input = routes.questionsAnswer.input.parse({ questionId: step, optionId: 'continue' });
+    const done = await answer(input, operator);
+    const signals = await database
+      .selectFrom('signals')
+      .select(['name', 'dedupe_key', 'payload'])
+      .where('run_id', '=', run)
+      .execute();
+    expect(done.ok ? 'ok' : done.error.code).toBe('ok');
+    expect(signals).toEqual([
+      {
+        name: 'budget',
+        dedupe_key: 'budget:1',
+        payload: { decision: 'continue', addMicroUsd: 2_000_000 },
+      },
+    ]);
+  });
+
+  test('refuses a budget answer that is neither continue nor stop, and keeps nothing', async () => {
+    const { run, step } = await budgetStopped(alpha);
+    const input = routes.questionsAnswer.input.parse({ questionId: step, text: 'more please' });
+    const refused = await answer(input, operator);
+    const signals = await database
+      .selectFrom('signals')
+      .select('name')
+      .where('run_id', '=', run)
+      .execute();
+    expect(refused.ok ? undefined : refused.error.code).toBe('error_answer_unreadable');
+    expect(signals).toEqual([]);
+  });
+
   test('keeps an instruction alone on a wait that can go on, and an option with an instruction beside it', async () => {
     const blocked = await cardAsking('blocked', ['one_more_round', 'stop']);
     const alone = await answer(
