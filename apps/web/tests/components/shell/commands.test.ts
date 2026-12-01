@@ -6,6 +6,7 @@ import { runId } from '#tests/fixtures/runs';
 const pages = [
   '/',
   '/runs',
+  '/errors',
   '/chat',
   '/agents',
   '/integrations',
@@ -15,10 +16,10 @@ const pages = [
 ];
 
 describe('commandGroupsOf', () => {
-  test('leaves Agents, Integrations and Usage out for a person who may not see costs', () => {
+  test('leaves Errors, Agents, Integrations and Usage out for a person who may not see costs', () => {
     const [goTo] = commandGroupsOf([], false);
     expect(goTo?.items.map((item) => item.id)).toEqual(
-      pages.filter((page) => !['/usage', '/agents', '/integrations'].includes(page)),
+      pages.filter((page) => !['/errors', '/usage', '/agents', '/integrations'].includes(page)),
     );
   });
 
@@ -29,6 +30,7 @@ describe('commandGroupsOf', () => {
     expect(groups[0]?.items.map((item) => item.label)).toEqual([
       'Home',
       'Runs',
+      'Errors',
       'Chat',
       'Agents',
       'Integrations',

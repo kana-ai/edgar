@@ -17,6 +17,7 @@ import {
 } from '#ui/screens/frame/index';
 import { CodeText } from '#ui/screens/integrations/code-text';
 import { HealthChip, TriageChip } from '#ui/screens/integrations/marks';
+import { WhatItSaid } from '#ui/screens/integrations/said';
 import type { FeederData } from '#ui/screens/integrations/types';
 import { DetailPanel } from '#ui/surfaces/index';
 import { useEffect } from 'react';
@@ -92,12 +93,7 @@ const LoadedFeeder = (
             status={<TriageChip triage={item.triage} />}
           >
             <PropertyList items={detail.properties} />
-            {detail.text === '' ? null : (
-              <section aria-label="What it said">
-                <h3 className="m-0 mb-1 text-meta font-normal text-muted">What it said</h3>
-                <p className="m-0 text-body whitespace-pre-line text-text">{detail.text}</p>
-              </section>
-            )}
+            <WhatItSaid text={detail.text} />
             {runId === undefined ? null : (
               <div className="flex gap-2">
                 <Button

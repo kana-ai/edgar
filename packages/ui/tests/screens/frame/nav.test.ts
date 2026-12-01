@@ -8,9 +8,9 @@ const linksOf = (costs: boolean | undefined) =>
   ]);
 
 describe('navGroups', () => {
-  test('lists Agents, Integrations and Usage for a person who may see costs, and when left unsaid', () => {
+  test('lists Errors, Agents, Integrations and Usage for a person who may see costs, and when left unsaid', () => {
     const shown = [
-      ['Work', ['Home', 'Runs', 'Chat']],
+      ['Work', ['Home', 'Runs', 'Errors', 'Chat']],
       ['Build', ['Agents', 'Integrations', 'Releases']],
       ['Workspace', ['Usage', 'Settings']],
     ];
@@ -18,7 +18,7 @@ describe('navGroups', () => {
     expect(linksOf(undefined)).toEqual(shown);
   });
 
-  test('leaves Usage, Agents and Integrations out for a person who may not see costs', () => {
+  test('leaves Errors, Usage, Agents and Integrations out for a person who may not see costs', () => {
     expect(linksOf(false)).toEqual([
       ['Work', ['Home', 'Runs', 'Chat']],
       ['Build', ['Releases']],

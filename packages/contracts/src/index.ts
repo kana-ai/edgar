@@ -102,6 +102,7 @@ export {
   AuditLog,
   AuditQuery,
   DoctorReport,
+  ErrorsQuery,
   ExtensionScreen,
   Extensions,
   Invitation,
