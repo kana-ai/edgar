@@ -117,11 +117,16 @@ export {
   type CommitRequest,
   type DraftRequest,
   type Forge,
+  type NoteReply,
+  type PostedReview,
   type PullRequest,
   type RepositoryName,
+  type ReviewNote,
+  type ReviewRequest,
 } from './sources/forge';
 export {
   answerWhere,
+  endedSaid,
   healthStates,
   notifyChannels,
   notifyDefaults,

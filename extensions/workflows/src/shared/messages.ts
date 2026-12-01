@@ -503,9 +503,15 @@ function cardOf(item: NoticeItem): NoticeCard {
  * @param input The run input.
  * @param plan The plan, for the kind of change, the title and the risk.
  * @param pull The ready pull request.
+ * @param notices The project's notices whose paths the change touches.
  * @returns The notice.
  */
-export function pullsReady(input: RunInput, plan: Plan, pull: NoticePull): QueuedNotice {
+export function pullsReady(
+  input: RunInput,
+  plan: Plan,
+  pull: NoticePull,
+  notices: readonly string[],
+): QueuedNotice {
   return {
     kind: 'pulls_ready',
     card: cardOf(input.item),
@@ -514,7 +520,7 @@ export function pullsReady(input: RunInput, plan: Plan, pull: NoticePull): Queue
     source: undefined,
     behalf: behalfOf(input),
     pulls: [pull],
-    risk: { level: levels[plan.risk], reasons: [plan.riskReason], notices: [] },
+    risk: { level: levels[plan.risk], reasons: [plan.riskReason], notices: [...notices] },
   };
 }
 

@@ -1,84 +1,65 @@
-import { feedPosition, Secret } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
-import { pullRequestState, reviewFeeder } from '../../src/feeder/pulls';
-import { answer, fixture, replay } from '../fixtures/replay';
+import { feedPosition, Secret, type FeedItem } from '@edgar/core';
+import { z } from 'zod';
+import { reviewFeeder } from '../../src/feeder/pulls';
+import { answer, captured, fixture, replay } from '../fixtures/replay';
 
 const signal = new AbortController().signal;
 
+const repository = 'octocat/Hello-World';
+
+const head = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+
+const listedPulls = z.array(z.looseObject({}));
+
+const listedComments = z.array(
+  z.looseObject({ user: z.looseObject({ id: z.int(), type: z.string() }) }),
+);
+
+/** EDGAR's own account, as `/user` names it for a token. */
+const edgar = { id: 4000099, login: 'example-bot' };
+
 /**
- * Reads a pull request's state through a fake fetcher.
- * @param answers The fetcher's answers.
- * @param target The pull request.
- * @returns The result and what was sent.
+ * Loads the captured pull requests: an open one from a branch of the repository that asks octocat for a review, and a merged one that asks the `reviewers` team.
+ * @returns The open one and the merged one.
  */
-async function read(answers: readonly Response[], target = 'octocat/Hello-World#598') {
-  const fake = replay(answers);
-  const result = await pullRequestState(
-    { environment: { GITHUB_TOKEN: new Secret('ghp_token') }, fetch: fake.fetch },
-    target,
-    signal,
-  );
-  return { result, sent: fake.sent };
+async function capturedPulls() {
+  const [open, merged] = listedPulls.parse((await captured('pulls/listed')).body);
+  if (open === undefined || merged === undefined) throw new Error('the fixture holds two');
+  return { open, merged };
 }
 
-describe('pullRequestState', () => {
-  test.each([
-    ['pulls/open', 'open'],
-    ['pulls/closed', 'closed'],
-    ['pulls/merged', 'merged'],
-  ] as const)('reads the captured %s pull request as %s', async (name, state) => {
-    const { result, sent } = await read([await fixture(name)]);
-    expect(result).toEqual({ ok: true, value: state });
-    expect(new URL(sent[0]?.url ?? '').pathname).toBe('/repos/octocat/Hello-World/pulls/598');
-  });
-
-  test('refuses a target that is not owner/name#number without calling GitHub', async () => {
-    const { result, sent } = await read([], 'octocat/Hello-World');
-    expect(result).toMatchObject({ ok: false, error: { code: 'error_github_target_invalid' } });
-    expect(sent).toHaveLength(0);
-  });
-
-  test('maps an answer of the wrong shape to a bad answer', async () => {
-    const { result } = await read([answer(200, { state: 'draft', merged_at: null })]);
-    expect(result).toMatchObject({ ok: false, error: { code: 'error_github_bad_answer' } });
-  });
-
-  test('passes a vendor failure through', async () => {
-    const { result } = await read([await fixture('errors/missing')]);
-    expect(result).toMatchObject({ ok: false, error: { code: 'error_github_not_found' } });
-  });
-});
-
-const repo = 'octocat/Hello-World';
-
 /**
- * Builds a pull request as GitHub lists it: open, from a branch of the repository, changed at a time.
- * @param number Its number.
+ * Builds the open captured pull request with some fields changed.
  * @param fields The fields that differ.
  * @returns The pull request.
  */
-function listed(number: number, fields: Record<string, unknown> = {}) {
-  return {
-    number,
-    title: `Change ${number}`,
-    body: 'Moves the button.',
-    state: 'open',
-    merged_at: null,
-    updated_at: '2026-01-02T03:04:05Z',
-    user: { id: 7 },
-    labels: [{ name: 'edgar-review' }],
-    requested_reviewers: [],
-    head: { repo: { full_name: repo } },
-    ...fields,
-  };
+async function openPull(fields: Record<string, unknown> = {}) {
+  return { ...(await capturedPulls()).open, ...fields };
 }
 
 /**
- * Polls the review feeder once through a fake fetcher.
+ * Loads the captured comments with each body replaced: a person's on the open pull request, a person's on a plain issue, and a bot's on the merged pull request.
+ * @param bodies The bodies, in that order.
+ * @param user Who wrote the first comment instead, if someone else did.
+ * @returns The comments as GitHub lists them.
+ */
+async function comments(bodies: readonly string[], user?: Record<string, unknown>) {
+  const read = listedComments.parse((await captured('pulls/comments')).body);
+  const ordered = [read[1], read[2], read[0]];
+  return ordered.map((comment, index) => ({
+    ...comment,
+    body: bodies[index] ?? '',
+    ...(index === 0 && user !== undefined ? { user: { ...comment?.user, ...user } } : {}),
+  }));
+}
+
+/**
+ * Polls the review feeder through a fake fetcher.
  * @param answers The fetcher's answers.
  * @param options The mount's options.
  * @param at The position to poll from.
- * @returns The page and what was sent.
+ * @returns The page and the paths and queries asked for.
  */
 async function review(
   answers: readonly Response[],
@@ -87,78 +68,250 @@ async function review(
 ) {
   const fake = replay(answers);
   const feeder = reviewFeeder({
-    options: { repos: [repo], ...options },
+    options: { repos: [repository], ...options },
     environment: { GITHUB_TOKEN: new Secret('ghp_token') },
     fetch: fake.fetch,
   });
   const position = at === null ? null : feedPosition.parse(at);
-  return { page: await feeder.poll(position, signal), sent: fake.sent };
+  const page = await feeder.poll(position, signal);
+  const sent = fake.sent.map((each) => new URL(each.url));
+  return { page, paths: sent.map((url) => url.pathname), sent };
 }
 
+/**
+ * The key and request of each item of a page.
+ * @param page The polled page.
+ * @returns The keys and requests, empty on a failure.
+ */
+function requests(page: Awaited<ReturnType<typeof review>>['page']) {
+  return page.ok ? page.value.items.map((item: FeedItem) => [item.key, item.request]) : [];
+}
+
+const labelled = { labels: [{ name: 'edgar-review' }] };
+
 describe('reviewFeeder', () => {
-  test('offers each labelled pull request from the repository itself as one item, and drops the rest', async () => {
-    const pulls = [
-      listed(1),
-      listed(2, { labels: [] }),
-      listed(3, { head: { repo: { full_name: 'someone/Hello-World' } } }),
-      listed(4, { head: { repo: null } }),
-    ];
-    const { page, sent } = await review([answer(200, pulls)]);
+  test('offers a labelled pull request from the repository itself, its head commit as its request, after reading who pushed it', async () => {
+    const pull = await openPull(labelled);
+    const { page, paths, sent } = await review([
+      answer(200, [pull]),
+      answer(200, edgar),
+      await fixture('pulls/commit'),
+    ]);
     expect(page.ok && page.value.items).toMatchObject([
       {
-        upstreamId: `${repo}#1`,
-        key: `${repo}#1`,
-        version: '2026-01-02T03:04:05Z',
-        author: { id: '7' },
-        url: `https://github.com/${repo}/pull/1`,
+        upstreamId: `${repository}#1347`,
+        key: `${repository}#1347`,
+        version: '2026-12-01T13:11:32Z',
+        author: { id: '1000001' },
+        url: `https://github.com/${repository}/pull/1347`,
         state: 'open',
+        request: head,
       },
     ]);
-    const url = new URL(sent[0]?.url ?? '');
-    expect([url.pathname, url.searchParams.get('state')]).toEqual([`/repos/${repo}/pulls`, 'all']);
+    expect(paths).toEqual([
+      `/repos/${repository}/pulls`,
+      '/user',
+      `/repos/${repository}/commits/${head}`,
+    ]);
+    expect(sent[0]?.searchParams.get('state')).toBe('all');
   });
 
   test("offers a pull request that asks the token's account for a review, when the mount takes review requests", async () => {
-    const pulls = [
-      listed(1, { labels: [], requested_reviewers: [{ id: 99 }] }),
-      listed(2, { labels: [], requested_reviewers: [{ id: 5 }] }),
-    ];
-    const { page, sent } = await review([answer(200, pulls), answer(200, { id: 99 })], {
-      review_requests: true,
-    });
-    expect(page.ok && page.value.items.map((item) => item.key)).toEqual([`${repo}#1`]);
-    expect(sent.map((each) => new URL(each.url).pathname)).toEqual([
-      `/repos/${repo}/pulls`,
-      '/user',
+    const { open } = await capturedPulls();
+    const other = { ...open, number: 2, requested_reviewers: [{ id: 5 }] };
+    const { page } = await review(
+      [
+        answer(200, [open, other]),
+        answer(200, { id: 583231, login: 'octocat' }),
+        await fixture('pulls/commit'),
+      ],
+      { review_requests: true },
+    );
+    expect(requests(page)).toEqual([[`${repository}#1347`, head]]);
+  });
+
+  test('offers a pull request that asks one of the review teams for a review, and not one asking another team', async () => {
+    const { merged } = await capturedPulls();
+    const asked = { ...merged, state: 'open', merged_at: null };
+    const commit = (await captured('pulls/commit')).body;
+    const poll = (teams: readonly string[]) =>
+      review([answer(200, [asked]), answer(200, edgar), answer(200, commit)], {
+        review_teams: teams,
+      });
+    expect(requests((await poll(['reviewers'])).page)).toEqual([
+      [`${repository}#1346`, 'b2c3d4e5f60718293a4b5c6d7e8f901234567890'],
     ]);
+    const other = await review([answer(200, [asked])], { review_teams: ['security'] });
+    expect([requests(other.page), other.paths.length]).toEqual([[], 1]);
+  });
+
+  test("offers a pull request whose comment mentions EDGAR's account asking for a review, the comment as its request, and ignores a mention on a plain issue and a bot's", async () => {
+    const { page, paths, sent } = await review(
+      [
+        answer(200, [await openPull()]),
+        answer(200, { id: 4000099, login: 'example-bot[bot]' }),
+        answer(
+          200,
+          await comments(['@example-bot review', '@example-bot review', '@example-bot review']),
+        ),
+      ],
+      { review_mentions: true },
+    );
+    expect(requests(page)).toEqual([[`${repository}#1347`, 'comment:7000000001']]);
+    expect(paths).toEqual([
+      `/repos/${repository}/pulls`,
+      '/user',
+      `/repos/${repository}/issues/comments`,
+    ]);
+    expect(sent[2]?.searchParams.get('since')).not.toBeNull();
+  });
+
+  test('reads a mention on its first line that is neither blank nor quoted, in any case, and ignores a quoted one and a longer line', async () => {
+    const asked = async (body: string) =>
+      requests(
+        (
+          await review(
+            [
+              answer(200, [await openPull()]),
+              answer(200, edgar),
+              answer(200, await comments([body])),
+            ],
+            { review_mentions: true },
+          )
+        ).page,
+      ).length;
+    expect([
+      await asked('\n> earlier words\n\n  @Example-Bot   REVIEW  \nthanks'),
+      await asked('> @example-bot review\n\nI agree with this.'),
+      await asked('Looks good.\n@example-bot review'),
+      await asked('@example-bot review the footer too'),
+      await asked('@example-botx review'),
+    ]).toEqual([1, 0, 0, 0, 0]);
+  });
+
+  test("ignores a mention written by EDGAR's own account, and one by a bot", async () => {
+    const poll = async (user: Record<string, unknown>) =>
+      requests(
+        (
+          await review(
+            [
+              answer(200, [await openPull()]),
+              answer(200, edgar),
+              answer(200, await comments(['@example-bot review'], user)),
+            ],
+            { review_mentions: true },
+          )
+        ).page,
+      );
+    expect([
+      await poll({ id: edgar.id, login: edgar.login }),
+      await poll({ id: 6, login: 'helper[bot]', type: 'Bot' }),
+    ]).toEqual([[], []]);
+  });
+
+  test('keeps a mention on later polls, so a request that waits for a running review is offered again', async () => {
+    const pull = await openPull();
+    const first = await review(
+      [
+        answer(200, [pull]),
+        answer(200, edgar),
+        answer(200, await comments(['@example-bot review'])),
+      ],
+      { review_mentions: true },
+    );
+    if (!first.page.ok) throw new Error(first.page.error.code);
+    const second = await review(
+      [answer(200, [pull]), answer(200, edgar), answer(200, [])],
+      { review_mentions: true },
+      first.page.value.next,
+    );
+    expect(requests(second.page)).toEqual([[`${repository}#1347`, 'comment:7000000001']]);
+    expect(second.sent[2]?.searchParams.get('since')).toBe('2026-11-30T23:46:31.000Z');
+  });
+
+  test("starts no review of EDGAR's own push on a labelled pull request, unless a new mention asks for one", async () => {
+    const pull = await openPull(labelled);
+    const commit = z.looseObject({}).parse((await captured('pulls/commit')).body);
+    const pushed = { ...commit, author: { id: edgar.id } };
+    const quiet = await review([answer(200, [pull]), answer(200, edgar), answer(200, pushed)]);
+    const asked = await review(
+      [
+        answer(200, [pull]),
+        answer(200, edgar),
+        answer(200, await comments(['@example-bot review'])),
+        answer(200, pushed),
+      ],
+      { review_label: 'edgar-review', review_mentions: true },
+    );
+    expect([requests(quiet.page), requests(asked.page)]).toEqual([
+      [],
+      [[`${repository}#1347`, 'comment:7000000001']],
+    ]);
+  });
+
+  test('offers no open draft and no pull request from a fork, but closes the item of a closed draft', async () => {
+    const pulls = [
+      await openPull({ ...labelled, draft: true }),
+      await openPull({ ...labelled, number: 2, draft: true, state: 'closed' }),
+      await openPull({
+        ...labelled,
+        number: 3,
+        head: { ref: 'x', sha: head, repo: { full_name: 'someone/Hello-World' } },
+      }),
+      await openPull({ ...labelled, number: 4, head: { ref: 'x', sha: head, repo: null } }),
+    ];
+    const { page, paths } = await review([answer(200, pulls)]);
+    expect(page.ok && page.value.items.map((item) => [item.key, item.state])).toEqual([
+      [`${repository}#2`, 'closed'],
+    ]);
+    expect(paths).toEqual([`/repos/${repository}/pulls`]);
   });
 
   test('closes the item of a merged or closed pull request', async () => {
     const pulls = [
-      listed(1, { state: 'closed', merged_at: '2026-01-02T03:00:00Z' }),
-      listed(2, { state: 'closed' }),
+      await openPull({ ...labelled, state: 'closed', merged_at: '2026-01-02T03:00:00Z' }),
+      await openPull({ ...labelled, number: 2, state: 'closed' }),
     ];
     const { page } = await review([answer(200, pulls)]);
     expect(page.ok && page.value.items.map((item) => item.state)).toEqual(['merged', 'closed']);
   });
 
-  test('a new push keeps the one item of the pull request and moves only its version', async () => {
-    const first = await review([answer(200, [listed(1)])]);
-    const pushed = await review([answer(200, [listed(1, { updated_at: '2026-01-02T04:00:00Z' })])]);
+  test('a new push keeps the one item of the pull request and moves its version and request', async () => {
+    const commit = (await captured('pulls/commit')).body;
+    const first = await review([
+      answer(200, [await openPull(labelled)]),
+      answer(200, edgar),
+      answer(200, commit),
+    ]);
+    const moved = await openPull({
+      ...labelled,
+      updated_at: '2026-12-01T14:00:00Z',
+      head: { ref: 'greeting', sha: 'c'.repeat(40), repo: { full_name: repository } },
+    });
+    const pushed = await review([answer(200, [moved]), answer(200, edgar), answer(200, commit)]);
     const read = (page: typeof first.page) =>
       page.ok
-        ? page.value.items.map(({ upstreamId, key, version }) => [upstreamId, key, version])
+        ? page.value.items.map(({ upstreamId, version, request }) => [upstreamId, version, request])
         : [];
     expect([...read(first.page), ...read(pushed.page)]).toEqual([
-      [`${repo}#1`, `${repo}#1`, '2026-01-02T03:04:05Z'],
-      [`${repo}#1`, `${repo}#1`, '2026-01-02T04:00:00Z'],
+      [`${repository}#1347`, '2026-12-01T13:11:32Z', head],
+      [`${repository}#1347`, '2026-12-01T14:00:00Z', 'c'.repeat(40)],
     ]);
   });
 
-  test('visits the repositories in turn and is complete after the last', async () => {
-    const fake = replay([answer(200, []), answer(200, [])]);
+  test('stays on a repository while its comments page on, and moves on once they are read', async () => {
+    const page = await comments(['Thanks.']);
+    const full = Array.from({ length: 100 }, () => page[0]);
+    const fake = replay([
+      answer(200, []),
+      answer(200, edgar),
+      answer(200, full),
+      answer(200, []),
+      answer(200, []),
+      answer(200, []),
+    ]);
     const feeder = reviewFeeder({
-      options: { repos: [repo, 'octocat/Spoon-Knife'], review_label: 'edgar-review' },
+      options: { repos: [repository, 'octocat/Spoon-Knife'], review_mentions: true },
       environment: { GITHUB_TOKEN: new Secret('ghp_token') },
       fetch: fake.fetch,
     });
@@ -166,16 +319,46 @@ describe('reviewFeeder', () => {
     const second = first.ok ? await feeder.poll(first.value.next, signal) : first;
     expect([first.ok && first.value.complete, second.ok && second.value.complete]).toEqual([
       false,
+      false,
+    ]);
+    expect(fake.sent.map((each) => new URL(each.url).pathname)).toEqual([
+      `/repos/${repository}/pulls`,
+      '/user',
+      `/repos/${repository}/issues/comments`,
+      `/repos/${repository}/pulls`,
+      `/repos/${repository}/issues/comments`,
+    ]);
+  });
+
+  test('visits the repositories in turn and is complete after the last, from a position written before mentions too', async () => {
+    const fake = replay([answer(200, []), answer(200, [])]);
+    const feeder = reviewFeeder({
+      options: { repos: [repository, 'octocat/Spoon-Knife'], review_label: 'edgar-review' },
+      environment: { GITHUB_TOKEN: new Secret('ghp_token') },
+      fetch: fake.fetch,
+    });
+    const first = await feeder.poll(feedPosition.parse('{"turn":0}'), signal);
+    const second = first.ok ? await feeder.poll(first.value.next, signal) : first;
+    expect([first.ok && first.value.complete, second.ok && second.value.complete]).toEqual([
+      false,
       true,
     ]);
     expect(fake.sent.map((each) => new URL(each.url).pathname)).toEqual([
-      `/repos/${repo}/pulls`,
+      `/repos/${repository}/pulls`,
       '/repos/octocat/Spoon-Knife/pulls',
     ]);
   });
 
-  test('maps a list of the wrong shape to a bad answer', async () => {
-    const { page } = await review([answer(200, [{ number: 'one' }])]);
-    expect(page).toMatchObject({ ok: false, error: { code: 'error_github_bad_answer' } });
+  test('maps a list or a commit of the wrong shape to a bad answer', async () => {
+    const list = await review([answer(200, [{ number: 'one' }])]);
+    const commit = await review([
+      answer(200, [await openPull(labelled)]),
+      answer(200, edgar),
+      answer(200, { author: 'someone' }),
+    ]);
+    expect([list.page, commit.page]).toMatchObject([
+      { ok: false, error: { code: 'error_github_bad_answer' } },
+      { ok: false, error: { code: 'error_github_bad_answer' } },
+    ]);
   });
 });

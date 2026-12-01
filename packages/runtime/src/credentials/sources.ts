@@ -6,7 +6,7 @@ import type { CredentialStore } from '../proxy/credentials';
 import type { Vendor } from '../proxy/usage';
 import { unseal } from './cipher';
 import { loginSecrets, parseLogin, renewLogin } from './login';
-import { markCredential, renewStoredLogin } from './records';
+import { markCredential, renewStoredLogin, type MarkTold } from './records';
 import {
   rotatingStore,
   type Candidate,
@@ -15,7 +15,7 @@ import {
   type WorkspaceCredential,
 } from './rotation';
 
-/** What one session's store reads from: the database, the sealing key, its run and session, the workspace credentials, the upstream a ChatGPT login is renewed through, the worker's renewals and rests, and where failures and seen values go. */
+/** What one session's store reads from: the database, the sealing key, its run and session, the workspace credentials, the upstream a ChatGPT login is renewed through, the worker's renewals and rests, who is told of each mark, and where failures and seen values go. */
 export interface SessionSource {
   readonly database: Database;
   readonly key: KeyObject;
@@ -27,6 +27,7 @@ export interface SessionSource {
   readonly renewals: Renewals;
   readonly seen: Set<string>;
   readonly rests: Rests;
+  readonly told: MarkTold;
   readonly lost: (failure: Problem) => void;
 }
 
@@ -105,7 +106,7 @@ export function memberCredentials(source: SessionSource): CredentialStore {
     },
     workspace: source.workspace,
     perModel: (host) => source.providerOf(host) === 'openai',
-    mark: (id, mark) => markCredential(source.database, id, mark),
+    mark: (id, mark) => markCredential(source.database, id, mark, { told: source.told }),
     renew: (id, login) =>
       renewStoredLogin(source.database, source.key, { id, login }, (current) =>
         renewLogin(source.upstream, current, Date.now()),

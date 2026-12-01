@@ -8,12 +8,14 @@ export type SettingsPage =
   | 'notifications'
   | 'general'
   | 'members'
+  | 'signin'
   | 'models'
   | 'budgets'
   | 'keys'
   | 'reminders'
   | 'pause'
-  | 'files';
+  | 'files'
+  | 'audit';
 
 /** General's rows; a row whose value is left out has no source and is hidden. */
 export type GeneralData = {
@@ -192,6 +194,73 @@ export type SettingsFile = {
   readonly absent?: boolean | undefined;
 };
 
+/** One way people prove who they are, in the order sign-in tries them. */
+export type SignInMethod = {
+  readonly name: string;
+  /** Where it comes from: "Extension google-iap", "Built in · the edgar command on the machine that runs EDGAR". */
+  readonly source: string;
+  /** How the doctor last found it. */
+  readonly state: 'pass' | 'warn' | 'fail';
+  /** The doctor's line when it is not passing. */
+  readonly detail?: string | undefined;
+};
+
+/** The Sign-in page: the methods, and who may join. */
+export type SignInData = {
+  /** Left out when the extensions did not load. */
+  readonly methods?: readonly SignInMethod[] | undefined;
+  /** `access.default_role`: the role someone sign-in admits gets without an invitation; none keeps them out. */
+  readonly defaultRole: string;
+  /** `access.invitation_days`, as edgar.toml writes it. */
+  readonly invitationDays: string;
+};
+
+/** What an audit entry changed: a setting, a member, an invitation or a workspace key. */
+export type AuditKind = 'setting' | 'member' | 'invitation' | 'key';
+
+/** How far back the audit log reaches: the last day, 7 days, 30 days or 90 days. */
+export type AuditSince = 'day' | 'week' | 'month' | 'quarter';
+
+/** The filters and page of the audit log; a filter left out keeps every entry. */
+export type AuditQuery = {
+  /** The member whose changes are kept, by the value of their option in `people`. */
+  readonly person?: string | undefined;
+  readonly kind?: AuditKind | undefined;
+  readonly since?: AuditSince | undefined;
+  /** The page on screen, from 1. */
+  readonly page: number;
+  /** How many entries a page shows. */
+  readonly size: number;
+};
+
+/** One change in the audit log, as people read it. */
+export type AuditRow = {
+  readonly id: string;
+  /** "Today 14:02", "Nov 28 17:02". */
+  readonly when: string;
+  /** "Ada Park", "edgar CLI". */
+  readonly who: string;
+  /** The change as a plain sentence: "Changed the per-run budget". */
+  readonly change: string;
+  /** A muted second line: "limits.run_usd · 25 → 40". */
+  readonly line?: string | undefined;
+  /** Left out for a change of a kind the log does not know. */
+  readonly kind?: AuditKind | undefined;
+  /** What the open row shows: what changed, then labelled lines such as before, after and from. */
+  readonly detail: {
+    readonly key: string;
+    readonly lines: readonly (readonly [label: string, text: string])[];
+  };
+};
+
+/** A page of the audit log with the filters that made it, how many changes they keep, and the people the Person filter offers. */
+export type AuditData = {
+  readonly rows: readonly AuditRow[];
+  readonly count: number;
+  readonly query: AuditQuery;
+  readonly people: readonly SelectOption[];
+};
+
 export type SettingsData = {
   readonly profile: ProfileData;
   /** "edgar.toml · last changed by Sam Ortiz, 2h ago". */
@@ -201,6 +270,7 @@ export type SettingsData = {
   readonly general: GeneralData;
   readonly budgets: BudgetsData;
   readonly reminders: RemindersData;
+  readonly signIn: SignInData;
   readonly members: readonly Member[];
   readonly invites: readonly Invite[];
   /** Model keys; left out when they did not load. */
@@ -213,4 +283,6 @@ export type SettingsData = {
   readonly files: readonly SettingsFile[];
   /** "Last written 10:14 by Ada Park, in Settings". */
   readonly filesWritten: string;
+  /** The audit log's page on screen; left out when it did not load. */
+  readonly audit?: AuditData | undefined;
 };

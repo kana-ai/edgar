@@ -1,4 +1,12 @@
-import { callKey, ok, type Forge, type PullRequest } from '@edgar/core';
+import {
+  callKey,
+  ok,
+  untrusted,
+  upstreamId,
+  type FeedComment,
+  type Forge,
+  type PullRequest,
+} from '@edgar/core';
 import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { pullReview } from '../../src/pull/workflow';
@@ -31,6 +39,48 @@ const clean = JSON.stringify({
   dropped: [{ id: 'f1', reason: 'Not real.' }],
   ...rated,
 });
+
+/** The comments a test's forge lists on the pull request, by world; none when a test sets none. */
+const conversations = new WeakMap<World, FeedComment[]>();
+
+/**
+ * A comment on the pull request under review, as a forge lists it.
+ * @param index Which comment it is, oldest first.
+ * @param body What it says.
+ * @returns The comment.
+ */
+function comment(index: number, body: string): FeedComment {
+  return {
+    commentId: `c${index}`,
+    on: upstreamId.parse(team.item.upstreamId),
+    onUrl: team.item.url,
+    author: { id: 'member-2', email: undefined },
+    body: untrusted(body),
+    url: `${team.item.url}#comment-${index}`,
+    createdAt: '2026-01-02T03:04:05Z',
+    source: 'pull',
+  };
+}
+
+/**
+ * The data blocks of a prompt, each with the source it names and its text.
+ * @param prompt The prompt.
+ * @returns Each block's source and text.
+ */
+function blocks(prompt: string): { readonly from: string; readonly text: string }[] {
+  return [
+    ...prompt.matchAll(/<<<data-([0-9a-f]+)\nData from ([^.]*)\.[^\n]*\n([\s\S]*?)\ndata-\1>>>/g),
+  ].map((match) => ({ from: match[2] ?? '', text: match[3] ?? '' }));
+}
+
+/**
+ * The prompt pr.review's reviewer got last.
+ * @param state The world.
+ * @returns The prompt.
+ */
+function reviewerPrompt(state: World): string {
+  return state.prompts.findLast((prompt) => prompt.startsWith('Review this pull request')) ?? '';
+}
 
 /** What the forge must never be asked to do for a review. */
 const forbidden = [
@@ -94,13 +144,16 @@ function guarded(
     ...(dropped.includes('commitOf')
       ? {}
       : { commitOf: async (_repository: string, sha: string) => ok(commitAt(state, sha)) }),
+    ...(dropped.includes('comments')
+      ? {}
+      : { comments: async () => ok(conversations.get(state) ?? []) }),
     ...refused,
   };
   return forge;
 }
 
 /** An optional forge call a test forge can leave out. */
-type Optional = 'branchProtected' | 'commitOf';
+type Optional = 'branchProtected' | 'commitOf' | 'comments';
 
 /** A forge with every optional call. */
 const every: readonly Optional[] = [];
@@ -459,13 +512,81 @@ describe('pullReview', () => {
     expect(state.log).not.toContain('agent:review');
   });
 
-  test('a pull request whose checks fail is not reviewed, and nothing is pushed', async () => {
+  test("a check the pull request fails goes on to the review, listed for the reviewer with the forge's checks and the conversation, all fenced", async () => {
     const state = world();
     state.verifyExit = { exitCode: 1, timedOut: false };
+    conversations.set(state, [comment(1, 'Please keep the old label.')]);
     const driven = await drive(flow(state), state, team);
-    expect(driven.failure?.code).toBe('error_verify_failed');
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).toContain('agent:review');
+    const fenced = blocks(reviewerPrompt(state));
+    expect(fenced).toContainEqual({
+      from: 'the checks',
+      text: '- unit: failed\n- build: pending on the forge',
+    });
+    expect(fenced).toContainEqual({
+      from: 'a comment on the pull request',
+      text: 'Please keep the old label.',
+    });
+    expect(fenced).toContainEqual({
+      from: 'the pull request',
+      text: 'Move the button\n\nMoves it to the left.',
+    });
+    expect(state.commits).toEqual([]);
+  });
+
+  test('the review reads the 30 newest comments, each cut to 1000 characters, and none from a forge that cannot list them', async () => {
+    const state = world();
+    const long = Array.from({ length: 35 }, (_, index) =>
+      comment(index, `${index} ${'x'.repeat(1500)}`),
+    );
+    conversations.set(state, long);
+    await drive(flow(state), state, team);
+    const read = blocks(reviewerPrompt(state)).filter(
+      (block) => block.from === 'a comment on the pull request',
+    );
+    expect(read.map((block) => block.text.split(' ')[0])).toEqual(
+      Array.from({ length: 30 }, (_, index) => String(index + 5)),
+    );
+    expect(read.every((block) => block.text.length === 1000)).toBe(true);
+    const silent = world();
+    conversations.set(silent, long);
+    expect(
+      (await drive(flow(silent, same, [], ['comments']), silent, team)).failure,
+    ).toBeUndefined();
+    expect(reviewerPrompt(silent)).not.toContain('a comment on the pull request');
+  });
+
+  test('a check whose program is missing stops the run before the review, and nothing is pushed', async () => {
+    const state = world();
+    state.verifyExit = { exitCode: 127, timedOut: false };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure?.code).toBe('error_check_command_missing');
     expect(state.log).not.toContain('agent:review');
     expect(state.commits).toEqual([]);
+  });
+
+  test('a check a fix made fail stops the run, and the fix is not pushed', async () => {
+    const state = world();
+    state.replies.bounce = upheld;
+    const broke = (each: World) => {
+      each.verifyExit = { exitCode: 1, timedOut: false };
+    };
+    const fixed = fixTo('tree-2', clean);
+    state.effects.fix = [(each) => [broke, fixed].forEach((effect) => effect(each))];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure?.code).toBe('error_verify_failed');
+    expect(state.commits).toEqual([]);
+  });
+
+  test('a check the pull request already failed does not hold back the push of a fix', async () => {
+    const state = world();
+    state.verifyExit = { exitCode: 1, timedOut: false };
+    state.replies.bounce = upheld;
+    state.effects.fix = [fixTo('tree-2', clean)];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.commits.map(({ branch }) => branch)).toEqual(['move-button']);
   });
 
   test.each([

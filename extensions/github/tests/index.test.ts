@@ -33,18 +33,39 @@ describe('github', () => {
       parse({ feed: 'dependabot', upstream: true }).success,
       parse({ feed: 'issues', upstream: true }).success,
       parse({ feed: 'dependabot' }).data,
-    ]).toEqual([true, false, { feed: 'dependabot', upstream: false, review_requests: false }]);
+    ]).toEqual([
+      true,
+      false,
+      { feed: 'dependabot', upstream: false, review_requests: false, review_mentions: false },
+    ]);
   });
 
-  test('takes a review label or review requests only on a mount that feeds pull requests, and needs one there', () => {
+  test('takes a review label, review requests, review teams or mentions only on a mount that feeds pull requests, and needs one there', () => {
     const parse = (options: unknown) => github.definition.options.safeParse(options).success;
     expect([
       parse({ feed: 'pulls', review_label: 'edgar-review' }),
       parse({ feed: 'pulls', review_requests: true }),
+      parse({ feed: 'pulls', review_teams: ['platform-reviewers'] }),
+      parse({ feed: 'pulls', review_mentions: true }),
       parse({ feed: 'pulls' }),
+      parse({ feed: 'pulls', review_mentions: false }),
       parse({ feed: 'issues', review_label: 'edgar-review' }),
       parse({ review_requests: true }),
-    ]).toEqual([true, true, false, false, false]);
+      parse({ review_teams: ['platform-reviewers'] }),
+      parse({ review_mentions: true }),
+    ]).toEqual([true, true, true, true, false, false, false, false, false, false]);
+  });
+
+  test('takes review teams by their slug, and refuses an empty list, a name with capitals or spaces, and an owner prefix', () => {
+    const parse = (teams: unknown) =>
+      github.definition.options.safeParse({ feed: 'pulls', review_teams: teams }).success;
+    expect([
+      parse(['platform-reviewers', 'web_team', 'a1']),
+      parse([]),
+      parse(['Platform Reviewers']),
+      parse(['acme/platform-reviewers']),
+      parse(['']),
+    ]).toEqual([true, false, false, false, false]);
   });
 
   test('refuses a label on a mount that feeds Dependabot alerts', () => {

@@ -1,5 +1,6 @@
 import type { SettingsDialog, SettingsScreenProps } from '#ui/screens/settings/settings-props';
 import type { SettingsData } from '#ui/screens/settings/types';
+import { AuditSection } from './audit/audit-section';
 import { BudgetsSection } from './budgets-section';
 import { FilesSection } from './files-section';
 import { GeneralSection } from './general-section';
@@ -11,6 +12,7 @@ import { PauseSection } from './pause-section';
 import { PreferencesSection } from './preferences-section';
 import { ProfileSection } from './profile-section';
 import { RemindersSection } from './reminders-section';
+import { SignInSection } from './signin-section';
 import type { Editing } from './settings-rows';
 
 /** The open settings page, with the editing state every row reads. */
@@ -140,6 +142,8 @@ export const SettingsPageView = ({
           onResume={props.onResume}
         />
       );
+    case 'signin':
+      return <SignInSection data={data.signIn} editing={editing} />;
     case 'files':
       return (
         <FilesSection
@@ -151,6 +155,19 @@ export const SettingsPageView = ({
           onDiscard={props.onFileDiscard}
         />
       );
+    case 'audit': {
+      const { onAudit } = props;
+      if (onAudit === undefined) throw new Error('Audit log is listed without its action');
+      return (
+        <AuditSection
+          data={data.audit}
+          editing={editing}
+          narrow={narrow}
+          onQuery={onAudit}
+          onRetry={props.onRetry}
+        />
+      );
+    }
     default:
       props.page satisfies never;
       throw new Error('unreachable');

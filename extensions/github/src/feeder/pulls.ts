@@ -8,123 +8,328 @@ import {
   type FeedItem,
   type FeedPosition,
   type Feeder,
-  type Fetcher,
   type PollPage,
   type ProviderError,
   type Result,
 } from '@edgar/core';
 import { z } from 'zod';
 import { badAnswer, type Call } from '../client/mapping';
-import { issueAddress, rest } from '../client/rest';
-import { credentialOf, type GithubVariables } from '../client/token';
-import { maximumRepositories, viewerReader, type GithubFeedContext } from './poll';
-
-/** What reading a pull request needs: the token and the host's fetcher. */
-export interface GithubPullContext {
-  readonly environment: GithubVariables;
-  readonly fetch: Fetcher;
-}
-
-const Pull = z.object({
-  state: z.enum(['open', 'closed']),
-  merged_at: z.iso.datetime().nullable(),
-});
-
-/**
- * Reads whether a pull request is open, closed or merged.
- * @param context The token and the fetcher.
- * @param target The pull request as `owner/name#number`.
- * @param signal Cancels the call.
- * @returns The state, or the classified failure.
- */
-export async function pullRequestState(
-  context: GithubPullContext,
-  target: string,
-  signal: AbortSignal,
-): Promise<Result<'open' | 'closed' | 'merged', ProviderError>> {
-  const operation = 'pulls.get';
-  const address = issueAddress(target, operation);
-  if (!address.ok) return address;
-  const path = `/repos/${address.value.repo}/pulls/${address.value.number}`;
-  const token = credentialOf(context);
-  const answer = await rest(
-    { fetch: context.fetch, token, method: 'GET', path, operation, target },
-    signal,
-  );
-  if (!answer.ok) return answer;
-  const pull = Pull.safeParse(answer.value.body);
-  if (!pull.success) return err(badAnswer({ operation, target, read: true }, pull.error.issues));
-  if (pull.data.merged_at !== null) return ok('merged');
-  return ok(pull.data.state);
-}
+import { rest } from '../client/rest';
+import { credentialOf } from '../client/token';
+import { Pull } from '../forge/pulls';
+import {
+  maximumRepositories,
+  overlapMilliseconds,
+  readComments,
+  repositoryPattern,
+  viewerReader,
+  type Comment,
+  type GithubFeedContext,
+  type Viewer,
+} from './poll';
 
 /** The pull requests one poll reads of a repository, newest change first. */
 const reviewPageSize = 30;
 
+/** The mentions one repository keeps, newest last, so a mention that waits for a review still running is offered again; shortcut: an eleventh newer mention in the repository forgets the oldest, raise it if reviews ever wait behind that many. */
+const maximumMentions = 10;
+
 const Listed = z
   .array(
-    z.object({
-      number: z.int().min(1),
+    Pull.extend({
       title: z.string().max(4096),
       body: z.string().max(1_048_576).nullable(),
-      state: z.enum(['open', 'closed']),
-      merged_at: z.iso.datetime().nullable(),
       updated_at: z.iso.datetime(),
-      user: z.object({ id: z.int() }).nullable(),
       labels: z.array(z.object({ name: z.string().max(200) })).max(100),
       requested_reviewers: z
         .array(z.object({ id: z.int() }))
         .max(100)
         .default([]),
-      head: z.object({ repo: z.object({ full_name: z.string().max(140) }).nullable() }),
+      requested_teams: z
+        .array(z.object({ slug: z.string().max(100) }))
+        .max(100)
+        .default([]),
     }),
   )
   .max(reviewPageSize);
 
 type Listed = z.output<typeof Listed>[number];
 
-const Turn = z.strictObject({ turn: z.int().min(0).max(maximumRepositories) });
+const HeadCommit = z.object({ author: z.object({ id: z.int() }).nullable() });
+
+const Asked = z.strictObject({ number: z.int().min(1), comment: z.int().min(1) });
+
+type Asked = z.output<typeof Asked>;
+
+const Mentions = z.strictObject({
+  repository: z.string().regex(repositoryPattern),
+  since: z.iso.datetime(),
+  asked: z.array(Asked).max(maximumMentions),
+});
+
+type Mentions = z.output<typeof Mentions>;
+
+const Position = z.strictObject({
+  turn: z.int().min(0).max(maximumRepositories),
+  mentions: z.array(Mentions).max(maximumRepositories).default([]),
+});
 
 /**
- * Whether a pull request asks for a review: it comes from a branch of the repository itself, never a fork, and carries the mount's review label or asks the token's account for a review.
- * @param repo The repository.
+ * Whether a pull request is handed to EDGAR by its label or a review request: it carries the mount's review label, or asks the token's account or one of the mount's review teams for a review.
  * @param pull The pull request.
- * @param label The review label, if the mount sets one.
- * @param viewer The token's account id, read only when the mount takes review requests.
- * @returns True when it asks.
+ * @param options The mount's review label and review teams.
+ * @param viewer The token's account id, when it was read.
+ * @returns True when it is handed over.
  */
-function asks(repo: string, pull: Listed, label: string | undefined, viewer: number | undefined) {
-  if (pull.head.repo?.full_name.toLowerCase() !== repo.toLowerCase()) return false;
-  const labelled = label !== undefined && pull.labels.some((each) => each.name === label);
-  return labelled || pull.requested_reviewers.some((each) => each.id === viewer);
+function requested(
+  pull: Listed,
+  options: GithubFeedContext['options'],
+  viewer: number | undefined,
+): boolean {
+  const label = options.review_label;
+  const teams = options.review_teams ?? [];
+  return (
+    (label !== undefined && pull.labels.some((each) => each.name === label)) ||
+    pull.requested_reviewers.some((each) => each.id === viewer) ||
+    pull.requested_teams.some((each) => teams.includes(each.slug.toLowerCase()))
+  );
 }
 
 /**
- * Maps a pull request to a feed item, one per pull request, with its text untrusted and its link built on github.com; a merged or closed pull request closes its item.
- * shortcut: the version is the pull request's updated time, which moves with each push and also with a comment or a label; every new version of a pull request whose review runs links to that run, so a push during a review starts no second one.
- * @param repo The repository.
+ * Whether a pull request may be offered at all: it comes from a branch of the repository itself, never a fork, and is not an open draft.
+ * @param repository The repository.
  * @param pull The pull request.
- * @returns The feed item.
+ * @returns True when it may be offered.
  */
-function pullItem(repo: string, pull: Listed): FeedItem {
-  return {
-    upstreamId: upstreamId.parse(`${repo}#${pull.number}`),
-    key: `${repo}#${pull.number}`,
+function offerable(repository: string, pull: Listed): boolean {
+  if (pull.head.repo?.full_name.toLowerCase() !== repository.toLowerCase()) return false;
+  return !(pull.draft && pull.state === 'open');
+}
+
+/**
+ * Reads the open pull requests handed over by label or review request whose newest commit the token's account pushed, one call each, so EDGAR's own fixes on a pull request start no second review.
+ * @param context The token and the fetcher.
+ * @param repository The repository.
+ * @param pulls The handed open pull requests.
+ * @param viewer The token's account id.
+ * @param signal Cancels the calls.
+ * @returns The numbers of those pull requests, or the classified failure.
+ */
+async function ownHeads(
+  context: GithubFeedContext,
+  repository: string,
+  pulls: readonly Listed[],
+  viewer: number,
+  signal: AbortSignal,
+): Promise<Result<ReadonlySet<number>, ProviderError>> {
+  const call: Call = { operation: 'commits.get', target: repository, read: true };
+  const token = credentialOf(context);
+  const own = new Set<number>();
+  for (const pull of pulls) {
+    const path = `/repos/${repository}/commits/${pull.head.sha}`;
+    const answer = await rest(
+      { ...call, method: 'GET', fetch: context.fetch, token, path },
+      signal,
+    );
+    if (!answer.ok) return answer;
+    const head = HeadCommit.safeParse(answer.value.body);
+    if (!head.success) return err(badAnswer(call, head.error.issues));
+    if (head.data.author?.id === viewer) own.add(pull.number);
+  }
+  return ok(own);
+}
+
+/**
+ * Finds the number of the pull request a comment was posted on; a comment on an issue that is not a pull request has none.
+ * @param comment The comment.
+ * @returns The number, or undefined.
+ */
+function pullNumberOf(comment: Comment): number | undefined {
+  const number = /\/pull\/([1-9][0-9]{0,9})#/.exec(comment.html_url)?.[1];
+  return number === undefined ? undefined : Number(number);
+}
+
+/**
+ * Whether a comment asks EDGAR for a review: a person wrote it, not the token's own account, and its first line that is neither blank nor quoted reads `@<account> review`, in any case, the account's login without `[bot]`.
+ * @param comment The comment.
+ * @param viewer The token's account.
+ * @returns True when it asks.
+ */
+function asksForReview(comment: Comment, viewer: Viewer): boolean {
+  const user = comment.user;
+  if (user === null || user.type !== 'User' || user.id === viewer.id) return false;
+  const line = (comment.body ?? '')
+    .split('\n')
+    .map((each) => each.trim())
+    .find((each) => each !== '' && !each.startsWith('>'));
+  const account = viewer.login.replace(/\[bot\]$/i, '');
+  return line?.split(/\s+/).join(' ').toLowerCase() === `@${account} review`.toLowerCase();
+}
+
+/**
+ * Reads one page of a repository's comments since its mention sweep stands, and keeps the newest mention asking EDGAR for a review on each pull request; a first sweep starts at the overlap before now, so a new mount acts on no old mention.
+ * @param context The token and the fetcher.
+ * @param repository The repository.
+ * @param saved The repository's mentions, if a sweep kept them.
+ * @param viewer The token's account.
+ * @param signal Cancels the call.
+ * @returns The repository's mentions next and whether the sweep is done, or the classified failure.
+ */
+async function readMentions(
+  context: GithubFeedContext,
+  repository: string,
+  saved: Mentions | undefined,
+  viewer: Viewer,
+  signal: AbortSignal,
+): Promise<Result<{ readonly mentions: Mentions; readonly done: boolean }, ProviderError>> {
+  const since = saved?.since ?? new Date(Date.now() - overlapMilliseconds).toISOString();
+  const read = await readComments(context, repository, since, signal);
+  if (!read.ok) return read;
+  const found = read.value.comments.flatMap((comment) => {
+    const number = pullNumberOf(comment);
+    return number !== undefined && asksForReview(comment, viewer)
+      ? [{ number, comment: comment.id }]
+      : [];
+  });
+  const asked = found.reduce<readonly Asked[]>(
+    (kept, each) => [...kept.filter((old) => old.number !== each.number), each],
+    saved?.asked ?? [],
+  );
+  const mentioned = {
+    repository,
+    since: read.value.since ?? since,
+    asked: asked.slice(-maximumMentions),
+  };
+  return ok({ mentions: mentioned, done: read.value.done });
+}
+
+/**
+ * Maps a pull request to a feed item, one per pull request, with its text untrusted, its link built on github.com, and the request that hands it over: its head commit while its label or a review request hands it over, and the newest comment that mentions EDGAR, so a new push or a new mention asks for a new review; a merged or closed pull request closes its item.
+ * shortcut: the version is the pull request's updated time, which GitHub moves with each push, comment, label and review request.
+ * @param call The list call the pull request came from.
+ * @param pull The pull request.
+ * @param handed Whether its label or a review request hands it over.
+ * @param mention The comment id of its newest mention, if any.
+ * @returns The feed item, or a bad answer when its id does not fit.
+ */
+function pullItem(
+  call: Call & { readonly target: string },
+  pull: Listed,
+  handed: boolean,
+  mention: number | undefined,
+): Result<FeedItem, ProviderError> {
+  const repository = call.target;
+  const parsed = upstreamId.safeParse(`${repository}#${pull.number}`);
+  if (!parsed.success) return err(badAnswer(call, parsed.error.issues));
+  const request = [
+    ...(handed ? [pull.head.sha] : []),
+    ...(mention === undefined ? [] : [`comment:${mention}`]),
+  ];
+  return ok({
+    upstreamId: parsed.data,
+    key: `${repository}#${pull.number}`,
     version: pull.updated_at,
     author: { id: pull.user === null ? 'unknown' : String(pull.user.id), email: undefined },
     title: untrusted(pull.title),
     body: untrusted(pull.body ?? ''),
     labels: pull.labels.map((label) => label.name),
-    url: `https://github.com/${repo}/pull/${pull.number}`,
+    url: `https://github.com/${repository}/pull/${pull.number}`,
     state: pull.merged_at === null ? pull.state : 'merged',
-  };
+    request: request.join(' '),
+  });
 }
 
 /**
- * Reads the newest changed pull requests of one repository, visiting the repositories in turn, and offers those that ask for a review.
+ * Reads the pull requests of one repository changed last, newest first.
+ * @param context The token and the fetcher.
+ * @param repository The repository.
+ * @param signal Cancels the call.
+ * @returns The pull requests, or the classified failure.
+ */
+async function listPulls(
+  context: GithubFeedContext,
+  repository: string,
+  signal: AbortSignal,
+): Promise<Result<readonly Listed[], ProviderError>> {
+  const query = new URLSearchParams({
+    state: 'all',
+    sort: 'updated',
+    direction: 'desc',
+    per_page: String(reviewPageSize),
+  });
+  const call: Call = { operation: 'pulls.list', target: repository, read: true };
+  const token = credentialOf(context);
+  const path = `/repos/${repository}/pulls?${query.toString()}`;
+  const answer = await rest({ ...call, method: 'GET', fetch: context.fetch, token, path }, signal);
+  if (!answer.ok) return answer;
+  const page = Listed.safeParse(answer.value.body);
+  return page.success ? ok(page.data) : err(badAnswer(call, page.error.issues));
+}
+
+/**
+ * Whether a poll reads the token's account: to match review requests or mentions, or to tell who pushed an open pull request its label or a review team hands over.
+ * @param context The mount's options.
+ * @param repository The repository.
+ * @param pulls The pull requests read.
+ * @returns True when it reads it.
+ */
+function readsViewer(
+  context: GithubFeedContext,
+  repository: string,
+  pulls: readonly Listed[],
+): boolean {
+  const { options } = context;
+  if (options.review_requests === true || options.review_mentions === true) return true;
+  return pulls.some(
+    (pull) =>
+      pull.state === 'open' && offerable(repository, pull) && requested(pull, options, undefined),
+  );
+}
+
+/**
+ * Maps the pull requests handed to EDGAR to feed items: those its label or a review request hands over, unless EDGAR pushed the newest commit of an open one, and those a kept mention asks about.
+ * @param context The options, the token and the fetcher.
+ * @param repository The repository.
+ * @param pulls The pull requests read.
+ * @param asked The repository's kept mentions.
+ * @param viewer The token's account id, when it was read.
+ * @param signal Cancels the calls.
+ * @returns The feed items, or the classified failure.
+ */
+async function itemsOf(
+  context: GithubFeedContext,
+  repository: string,
+  pulls: readonly Listed[],
+  asked: readonly Asked[],
+  viewer: number | undefined,
+  signal: AbortSignal,
+): Promise<Result<readonly FeedItem[], ProviderError>> {
+  const offered = pulls.filter((pull) => offerable(repository, pull));
+  const handed = offered.filter((pull) => requested(pull, context.options, viewer));
+  const open = handed.filter((pull) => pull.state === 'open');
+  const own =
+    viewer === undefined || open.length === 0
+      ? ok(new Set<number>())
+      : await ownHeads(context, repository, open, viewer, signal);
+  if (!own.ok) return own;
+  const call = { operation: 'pulls.list', target: repository, read: true };
+  const items: FeedItem[] = [];
+  for (const pull of offered) {
+    const by = handed.includes(pull) && !own.value.has(pull.number);
+    const mention = asked.find((each) => each.number === pull.number)?.comment;
+    if (!by && mention === undefined) continue;
+    const item = pullItem(call, pull, by, mention);
+    if (!item.ok) return item;
+    items.push(item.value);
+  }
+  return ok(items);
+}
+
+/**
+ * Reads the newest changed pull requests of one repository, visiting the repositories in turn, and offers those handed to EDGAR; with mentions on, it also reads one page of the repository's comments since its mention sweep, and stays on the repository until that sweep is done.
  * shortcut: reads the 30 pull requests changed last in each repository; raise `reviewPageSize` if more change between two visits.
  * @param context The options, the token and the fetcher.
- * @param viewerOf Reads the token's account id, once per feeder.
+ * @param viewerOf Reads the token's account, once per feeder.
  * @param position Where the last poll ended.
  * @param signal Cancels the calls.
  * @returns The page, complete once the last repository was read, or the classified failure.
@@ -135,36 +340,41 @@ async function pollPulls(
   position: FeedPosition | null,
   signal: AbortSignal,
 ): Promise<Result<PollPage, ProviderError>> {
-  const repos = context.options.repos ?? [];
-  const turn = savedPosition(Turn, position, { turn: 0 }).turn % Math.max(repos.length, 1);
-  const repo = repos[turn];
-  const complete = repo === undefined || turn + 1 === repos.length;
-  const next = feedPosition.parse(JSON.stringify({ turn: complete ? 0 : turn + 1 }));
-  if (repo === undefined) return ok({ items: [], next, complete });
-  const query = new URLSearchParams({
-    state: 'all',
-    sort: 'updated',
-    direction: 'desc',
-    per_page: String(reviewPageSize),
-  });
-  const call: Call = { operation: 'pulls.list', target: repo, read: true };
-  const token = credentialOf(context);
-  const path = `/repos/${repo}/pulls?${query.toString()}`;
-  const answer = await rest({ ...call, method: 'GET', fetch: context.fetch, token, path }, signal);
-  if (!answer.ok) return answer;
-  const page = Listed.safeParse(answer.value.body);
-  if (!page.success) return err(badAnswer(call, page.error.issues));
-  const viewer = context.options.review_requests === true ? await viewerOf(signal) : undefined;
+  const repositories = context.options.repos ?? [];
+  const at = savedPosition(Position, position, { turn: 0, mentions: [] });
+  const turn = at.turn % Math.max(repositories.length, 1);
+  const repository = repositories[turn];
+  if (repository === undefined)
+    return ok({ items: [], next: feedPosition.parse('{"turn":0,"mentions":[]}'), complete: true });
+  const pulls = await listPulls(context, repository, signal);
+  if (!pulls.ok) return pulls;
+  const viewer = readsViewer(context, repository, pulls.value) ? await viewerOf(signal) : undefined;
   if (viewer !== undefined && !viewer.ok) return viewer;
-  const label = context.options.review_label;
-  const items = page.data
-    .filter((pull) => asks(repo, pull, label, viewer?.value))
-    .map((pull) => pullItem(repo, pull));
-  return ok({ items, next, complete });
+  const saved = at.mentions.find((each) => each.repository === repository);
+  const swept =
+    viewer === undefined || context.options.review_mentions !== true
+      ? ok(undefined)
+      : await readMentions(context, repository, saved, viewer.value, signal);
+  if (!swept.ok) return swept;
+  const kept = swept.value?.mentions;
+  const asked = kept?.asked ?? [];
+  const items = await itemsOf(context, repository, pulls.value, asked, viewer?.value.id, signal);
+  if (!items.ok) return items;
+  const done = swept.value?.done ?? true;
+  const complete = done && turn + 1 === repositories.length;
+  const mentions = repositories.flatMap((name) =>
+    name === repository
+      ? kept === undefined
+        ? []
+        : [kept]
+      : at.mentions.filter((each) => each.repository === name),
+  );
+  const next = { turn: complete ? 0 : turn + (done ? 1 : 0), mentions };
+  return ok({ items: items.value, next: feedPosition.parse(JSON.stringify(next)), complete });
 }
 
 /**
- * Builds the review lane's feeder: the pull requests of the configured repositories that carry the mount's review label or ask Edgar's own account for a review, one item each, closed once merged or closed.
+ * Builds the review lane's feeder: the pull requests of the configured repositories handed to EDGAR by the mount's review label, a review request to its own account or a review team, or a comment that mentions it asking for a review, one item each, closed once merged or closed.
  * @param context The options, the token and the host's fetcher.
  * @returns The feeder.
  */
