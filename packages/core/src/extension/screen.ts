@@ -167,13 +167,13 @@ const Pager = z.strictObject({
   noun: z.string().max(40).optional(),
 });
 
-/** A table: columns, rows that keep one height with an optional footer line under them, its pager and what shows when it has no rows. */
+/** A table: columns, each named so a screen reader can say it, rows that keep one height with an optional footer line under them, its pager and what shows when it has no rows. */
 const ScreenTable = z.strictObject({
   kind: z.literal('table'),
   columns: z
     .array(
       z.strictObject({
-        label: Line,
+        label: Line.min(1),
         width: z.int().min(24).max(640).optional(),
         align: z.enum(['start', 'end']).optional(),
       }),

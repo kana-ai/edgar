@@ -137,7 +137,7 @@ export const Groups: Story = {
     const canvas = within(canvasElement);
     const sidebar = canvas.getByRole('complementary', { name: 'Sidebar' });
     for (const [group, links] of [
-      ['Work', ['Home', 'Runs', 'Chat']],
+      ['Work', ['Home', 'Runs', 'Errors', 'Chat']],
       ['Build', ['Agents', 'Integrations', 'Releases']],
       ['Workspace', ['Usage', 'Settings']],
     ] as const) {

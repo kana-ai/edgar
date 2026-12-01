@@ -306,7 +306,7 @@ const notesTable = (rows: readonly ScreenRow[]): ScreenTable => ({
     { label: 'Asked by', width: 96 },
     { label: 'Model', width: 64 },
     { label: 'State', width: 64 },
-    { label: '' },
+    { label: 'Note' },
     { label: 'Started', width: 104 },
     { label: 'Took', width: 84, align: 'end' },
     { label: 'Cost', width: 56, align: 'end' },
