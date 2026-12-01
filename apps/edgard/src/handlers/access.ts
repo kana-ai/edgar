@@ -1,6 +1,7 @@
 import type { Scope } from '@edgar/access';
 import { ProjectName } from '@edgar/configuration';
 import { err, ok, problem, type MemberId, type Problem, type Result } from '@edgar/core';
+import { read, type Database } from '@edgar/database';
 import { errors } from '../error';
 
 /**
@@ -35,4 +36,28 @@ export function sendable(scope: Scope, slug: string): Result<undefined, Problem>
   const name = ProjectName.safeParse(slug);
   const role = name.success ? scope.roleIn(name.data) : 'none';
   return err(problem(errors, 'error_chat_send_denied', { project: slug, role }));
+}
+
+/** Reads the name a caller shows as. */
+export type FindName = (scope: Scope) => Promise<Result<string, Problem>>;
+
+/**
+ * Builds the read of a caller's name: a member's display name, else their email; the local principal is `local`.
+ * @param database The typed database.
+ * @returns The read.
+ */
+export function createFindName(database: Database): FindName {
+  return async (scope) => {
+    const member = memberOf(scope);
+    if (member === undefined) return ok('local');
+    const row = await read(database, (reader) =>
+      reader
+        .selectFrom('members')
+        .select('display_name')
+        .where('id', '=', member)
+        .executeTakeFirst(),
+    );
+    if (!row.ok) return row;
+    return ok(row.value?.display_name ?? scope.email);
+  };
 }

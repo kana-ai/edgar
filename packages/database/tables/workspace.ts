@@ -127,7 +127,18 @@ export interface SchedulesTable {
   readonly updated_at: Generated<Date>;
 }
 
-/** The tables of migration 0003, the pauses of 0026, the mounts' state of 0034, the claim holds of 0038, the schedules of 0041, the people's notification choices of 0046, the audit log of 0047, the member grants of 0048 and the invitations of 0049. */
+/** The `shares` table: each text an extension published at a public link, by its random token, until the extension stops the link; null `created_by` is the local socket. */
+export interface SharesTable {
+  readonly token: string;
+  readonly mount_id: string;
+  readonly title: string | null;
+  readonly text: string;
+  readonly created_by: string | null;
+  readonly created_at: Generated<Date>;
+  readonly revoked_at: Date | null;
+}
+
+/** The tables of migration 0003, the pauses of 0026, the mounts' state of 0034, the claim holds of 0038, the schedules of 0041, the people's notification choices of 0046, the audit log of 0047, the member grants of 0048, the invitations of 0049 and the shares of 0051. */
 export interface WorkspaceTables {
   readonly projects: ProjectsTable;
   readonly members: MembersTable;
@@ -141,4 +152,5 @@ export interface WorkspaceTables {
   readonly schedules: SchedulesTable;
   readonly member_notifications: MemberNotificationsTable;
   readonly audit_log: AuditLogTable;
+  readonly shares: SharesTable;
 }

@@ -491,4 +491,45 @@ export const errors = {
     description: 'The test email was not sent (#{reason}).',
     fix: 'Try again in a moment. If it keeps failing, ask an admin to check the email extension and its key.',
   },
+  error_extension_call_unknown: {
+    kind: 'invalid',
+    description: 'An extension called #{route}, which is not a route of EDGAR.',
+    fix: 'Call a route EDGAR serves, such as releasesList; this is a bug in the extension.',
+  },
+  error_extension_call_refused: {
+    kind: 'invalid',
+    description: 'EDGAR refused the call to #{route} an extension made: #{reason}',
+    fix: 'Send input that matches the schema of #{route}; this is a bug in the extension.',
+  },
+  error_extension_call_failed: {
+    kind: 'internal',
+    description: 'EDGAR could not answer the call to #{route} an extension made.',
+    fix: 'Find the error id in the service log, fix what it names, then try again.',
+  },
+  error_write_denied: {
+    kind: 'denied',
+    description:
+      'Your role in project #{project} is #{role}; writing a document there needs Operator.',
+    fix: 'Ask an admin for the Operator role in project #{project}.',
+  },
+  error_writing_not_found: {
+    kind: 'not_found',
+    description: 'No writing run #{run} of mount #{mount} is visible to you.',
+    fix: 'Check the run id; a mount reads only the writing runs it started.',
+  },
+  error_share_secret: {
+    kind: 'invalid',
+    description: 'The text holds a secret of this workspace, so it was not shared.',
+    fix: 'Take the secret out of the text, then share it again.',
+  },
+  error_share_invalid: {
+    kind: 'invalid',
+    description: 'A shared text holds 1 to 400000 characters; this one holds #{length}.',
+    fix: 'Share a shorter text, or split it in parts.',
+  },
+  error_share_unknown: {
+    kind: 'not_found',
+    description: 'Mount #{mount} made no public link with this token.',
+    fix: 'Check the token; a mount stops only the links it made.',
+  },
 } as const satisfies ErrorCatalog;

@@ -13,10 +13,10 @@ const Line = z.string().max(300);
 const Long = z.string().max(400_000);
 
 /** The tone of a status: the run states' colours, muted for none. */
-export const ScreenTone = z.enum(['muted', 'run', 'wait', 'ok', 'bad']);
+const ScreenTone = z.enum(['muted', 'run', 'wait', 'ok', 'bad']);
 
 /** The Hairline figure a state draws. */
-export const ScreenFigure = z.enum([
+const ScreenFigure = z.enum([
   'drawer',
   'sieve',
   'plug',
@@ -35,7 +35,7 @@ const Icon = z
   .regex(/^[A-Z][A-Za-z0-9]*Icon$/, 'use a Hugeicons name');
 
 /** What a person confirms before an action runs; `danger` draws the confirm button red. */
-export const ScreenConfirm = z.strictObject({
+const ScreenConfirm = z.strictObject({
   title: Line,
   text: z.string().max(1_000),
   confirm: Line,
@@ -83,7 +83,7 @@ export const ScreenField = z.discriminatedUnion('kind', [
 ]);
 
 /** A form posted to one of the mount's routes: its fields' values on top of a fixed input. */
-export const ScreenForm = z.strictObject({
+const ScreenForm = z.strictObject({
   title: Line,
   path: z.string().max(200).startsWith('/'),
   input: Input,
@@ -146,7 +146,7 @@ export const ScreenCell = z.discriminatedUnion('kind', [
 ]);
 
 /** A state that takes a page's or a section's place: empty, filtered empty, failed or denied, with its Hairline figure. */
-export const ScreenState = z.strictObject({
+const ScreenState = z.strictObject({
   kind: z.literal('state'),
   figure: ScreenFigure,
   title: Line,
@@ -162,7 +162,7 @@ const Pager = z.strictObject({
 });
 
 /** A table: columns, rows that keep one height with an optional footer line under them, its pager and what shows when it has no rows. */
-export const ScreenTable = z.strictObject({
+const ScreenTable = z.strictObject({
   kind: z.literal('table'),
   columns: z
     .array(
@@ -188,7 +188,7 @@ export const ScreenTable = z.strictObject({
 });
 
 /** Tabs that link within the screen, each with an optional count. */
-export const ScreenTabs = z.strictObject({
+const ScreenTabs = z.strictObject({
   kind: z.literal('tabs'),
   items: z
     .array(
@@ -204,7 +204,7 @@ export const ScreenTabs = z.strictObject({
 });
 
 /** A search box and filter menus over a list; each sets its name in the screen's query, and `clear` drops them all. */
-export const ScreenToolbar = z.strictObject({
+const ScreenToolbar = z.strictObject({
   kind: z.literal('toolbar'),
   search: z
     .strictObject({ name: z.string().max(64), value: Line, placeholder: Line })
@@ -223,14 +223,14 @@ export const ScreenToolbar = z.strictObject({
 });
 
 /** One plain line above a list, such as a warning; never a box. */
-export const ScreenNotice = z.strictObject({
+const ScreenNotice = z.strictObject({
   kind: z.literal('notice'),
   text: Line,
   tone: ScreenTone,
 });
 
 /** Texts in markdown, as tabs when more than one, opened clamped with Show more when long, with their buttons. */
-export const ScreenMarkdown = z.strictObject({
+const ScreenMarkdown = z.strictObject({
   kind: z.literal('markdown'),
   sets: z
     .array(z.strictObject({ label: Line, text: Long }))
@@ -242,7 +242,7 @@ export const ScreenMarkdown = z.strictObject({
 });
 
 /** Texts a person edits in place and saves through one route: each set is sent under its name with the fixed input. */
-export const ScreenEditor = z.strictObject({
+const ScreenEditor = z.strictObject({
   kind: z.literal('editor'),
   path: z.string().max(200).startsWith('/'),
   input: Input,
@@ -254,7 +254,7 @@ export const ScreenEditor = z.strictObject({
 });
 
 /** Two texts side by side, what was written first and what is shown now, with what the second adds marked. */
-export const ScreenCompare = z.strictObject({
+const ScreenCompare = z.strictObject({
   kind: z.literal('compare'),
   before: z.strictObject({ label: Line, text: Long }),
   after: z.strictObject({ label: Line, text: Long }),
@@ -280,7 +280,7 @@ const Inner = z.discriminatedUnion('kind', [
 ]);
 
 /** A main column with a rail of details and buttons beside it, under it on a phone. */
-export const ScreenSplit = z.strictObject({
+const ScreenSplit = z.strictObject({
   kind: z.literal('split'),
   main: z.array(Inner).max(12),
   rail: z.array(RailSection).max(8),

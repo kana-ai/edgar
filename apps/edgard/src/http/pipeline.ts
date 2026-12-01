@@ -49,6 +49,8 @@ export interface PipelineOptions {
   readonly maxBodyBytes: number;
   /** True on the local socket: every request is the local principal, whom only the service user can reach. */
   readonly local?: boolean;
+  /** Answers a request no core route matches, such as an extension's route; a 404 without it. */
+  readonly fallback?: (request: Request, address: string) => Promise<Response>;
 }
 
 const table: {
@@ -132,7 +134,7 @@ async function bodyOf(request: Request, maxBodyBytes: number): Promise<Result<ob
  * @param maxBodyBytes The largest body accepted.
  * @returns The raw input, or the refusal.
  */
-async function rawInput(
+export async function rawInput(
   request: Request,
   params: Readonly<Record<string, string>>,
   maxBodyBytes: number,
@@ -157,8 +159,72 @@ function describe(issues: readonly z.core.$ZodIssue[]): string {
 }
 
 /**
- * Answers one route for a signed-in member: the workspace role for admin routes, strict input, the handler, and its output checked against the route.
+ * Runs one route for a signed-in member: the workspace role for admin routes, strict input, the handler, and its output checked against the route.
  * Operator routes touch one run, so their handlers authorize against that run's project.
+ * @param name The route.
+ * @param raw The raw input.
+ * @param context Who asks, and the request's signal.
+ * @param options The pipeline's options.
+ * @returns The handler's value, its problem, or the pipeline's own refusal, an output outside the contract logged already.
+ */
+export async function routeResult<Name extends RouteName>(
+  name: Name,
+  raw: Readonly<Record<string, unknown>>,
+  context: HandlerContext,
+  options: PipelineOptions,
+): Promise<Result<unknown, Problem | Answer>> {
+  if (routes[name].role === 'admin') {
+    const allowed = authorize(context.scope, 'settings.write', undefined);
+    if (!allowed.ok) return allowed;
+  }
+  const decision = decisions[name];
+  if (decision !== undefined && context.scope.principal.kind === 'local') {
+    const refused = authorize(context.scope, decision, undefined);
+    if (!refused.ok) return refused;
+  }
+  const handler: Handler<Name> | undefined = options.handlers[name];
+  if (handler === undefined) {
+    return err(refusedAnswer('unavailable', 'This build of Edgar does not serve this route.'));
+  }
+  const input = table[name].input.safeParse(raw);
+  if (!input.success) return err(refusedAnswer('invalid_input', describe(input.error.issues)));
+  const result = await handler(input.data, context);
+  if (!result.ok) return result;
+  const output = table[name].output.safeParse(result.value);
+  if (output.success) return ok(result.value);
+  const errorId = crypto.randomUUID();
+  const paths = output.error.issues.map((issue) => issue.path.map(String).join('.'));
+  options.log.log('error', 'error_output_contract', { route: name, errorId, paths });
+  return err(internalAnswer(errorId));
+}
+
+/**
+ * Turns what a route gave into its answer: a problem is logged and answered with its kind, an internal one or a database one only by an error id.
+ * @param result The value, the problem, or the refusal already made.
+ * @param route The route, for the log.
+ * @param log Where refusals and internal errors go.
+ * @returns The answer.
+ */
+export function answerOf(
+  result: Result<unknown, Problem | Answer>,
+  route: string,
+  log: Logger,
+): Answer {
+  if (result.ok) return acceptedAnswer(result.value);
+  const failure = result.error;
+  if ('status' in failure) return failure;
+  const errorId = crypto.randomUUID();
+  const internal = failure.kind === 'internal' || failure.code.startsWith('error_database_');
+  if (!internal) {
+    log.log('info', 'refused', { route, code: failure.code });
+    return problemAnswer(failure, errorId);
+  }
+  log.log('error', failure.code, { route, errorId, kind: failure.kind });
+  return internalAnswer(errorId);
+}
+
+/**
+ * Answers one route for a signed-in member, as `routeResult` runs it.
  * @param name The route.
  * @param raw The raw input.
  * @param context Who asks, and the request's signal.
@@ -171,38 +237,15 @@ export async function answerRoute<Name extends RouteName>(
   context: HandlerContext,
   options: PipelineOptions,
 ): Promise<Answer> {
-  if (routes[name].role === 'admin') {
-    const allowed = authorize(context.scope, 'settings.write', undefined);
-    if (!allowed.ok) return problemAnswer(allowed.error, crypto.randomUUID());
-  }
-  const decision = decisions[name];
-  if (decision !== undefined && context.scope.principal.kind === 'local') {
-    const refused = authorize(context.scope, decision, undefined);
-    if (!refused.ok) return problemAnswer(refused.error, crypto.randomUUID());
-  }
-  const handler: Handler<Name> | undefined = options.handlers[name];
-  if (handler === undefined) {
-    return refusedAnswer('unavailable', 'This build of Edgar does not serve this route.');
-  }
-  const input = table[name].input.safeParse(raw);
-  if (!input.success) return refusedAnswer('invalid_input', describe(input.error.issues));
-  const result = await handler(input.data, context);
-  const errorId = crypto.randomUUID();
-  if (!result.ok) {
-    const failure = result.error;
-    const internal = failure.kind === 'internal' || failure.code.startsWith('error_database_');
-    if (!internal) {
-      options.log.log('info', 'refused', { route: name, code: failure.code });
-      return problemAnswer(failure, errorId);
-    }
-    options.log.log('error', failure.code, { route: name, errorId, kind: failure.kind });
-    return internalAnswer(errorId);
-  }
-  const output = table[name].output.safeParse(result.value);
-  if (output.success) return acceptedAnswer(result.value);
-  const paths = output.error.issues.map((issue) => issue.path.map(String).join('.'));
-  options.log.log('error', 'error_output_contract', { route: name, errorId, paths });
-  return internalAnswer(errorId);
+  return answerOf(await routeResult(name, raw, context, options), name, options.log);
+}
+
+/**
+ * Refuses a request no route answers.
+ * @returns The refusal.
+ */
+export function notFound(): Answer {
+  return refusedAnswer('not_found', 'No route answers this method and path.');
 }
 
 /**
@@ -253,7 +296,9 @@ export function createPipeline(
   return async (request, address) => {
     const match = matchRoute(request.method, new URL(request.url).pathname);
     if (match === undefined) {
-      return respond(refusedAnswer('not_found', 'No route answers this method and path.'));
+      return options.fallback === undefined
+        ? respond(notFound())
+        : options.fallback(request, address);
     }
     const scope = await admit(request, address, options);
     if (!scope.ok) return respond(scope.error);

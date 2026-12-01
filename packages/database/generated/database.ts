@@ -423,6 +423,16 @@ export interface SettingsChanges {
   member_id: string;
 }
 
+export interface Shares {
+  created_at: Generated<Timestamp>;
+  created_by: string | null;
+  mount_id: string;
+  revoked_at: Timestamp | null;
+  text: string;
+  title: string | null;
+  token: string;
+}
+
 export interface Signals {
   consumed_by: string | null;
   created_at: Generated<Timestamp>;
@@ -540,6 +550,7 @@ export interface DB {
   session_events: SessionEvents;
   sessions: Sessions;
   settings_changes: SettingsChanges;
+  shares: Shares;
   signals: Signals;
   stack_leases: StackLeases;
   step_events: StepEvents;

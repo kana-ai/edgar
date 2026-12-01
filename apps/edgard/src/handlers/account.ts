@@ -39,7 +39,7 @@ const rank = { viewer: 1, operator: 2, admin: 3 } as const satisfies Record<Role
  * @param role The person's workspace role.
  * @returns Each screen with the mount that serves it.
  */
-export function screensFor(mounts: readonly ExtensionMount[], role: Role) {
+function screensFor(mounts: readonly ExtensionMount[], role: Role) {
   return mounts.flatMap((mount) =>
     (mount.screens ?? []).flatMap(({ id, label, icon, role: least }) =>
       rank[role] >= rank[least] ? [{ mountId: mount.mountId, id, label, icon, role: least }] : [],

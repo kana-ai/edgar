@@ -22,14 +22,19 @@ import { spendCapsOf } from '@edgar/engine';
 import { resolveHostModule } from '@edgar/extensions';
 import { parseConfiguration } from '../configuration';
 import { createHandlers, type HandlerDependencies } from '../handlers';
+import { createFindName } from '../handlers/access';
 import { variableNames } from '../handlers/extensions';
+import { createFindShare, createShare, createUnshare, shareSecrets } from '../handlers/shares';
+import { createWrite, createWriting } from '../handlers/writings';
 import type { Logger } from '../process/logger';
 import { mountHost, withSecrets } from '../process/mounts';
 import { vendorEnvironment } from '../sessions/proxy';
 import { findOf, publicImages } from './evidence';
+import { extensionEntries, serveExtensions, type ExtensionServing } from './extension';
 import { createMcp } from './mcp';
-import { createPipeline } from './pipeline';
+import { createPipeline, type PipelineOptions } from './pipeline';
 import { createLimiter } from './rate';
+import { publicShares } from './shares';
 
 /** The API and tool endpoints of one listener. */
 interface Endpoints {
@@ -209,17 +214,96 @@ function endpointsOf(options: Parameters<typeof createPipeline>[0]): Endpoints {
 }
 
 /**
- * Builds the public images route, over the runs folder when this server has one, with its own limit per client address.
+ * Builds the public routes, each with its own limit per client address: the shared texts under `/pub/x/`, and the images over the runs folder when this server has one.
  * @param database The server's database.
  * @param runsRoot The runs folder, when the sessions are configured.
+ * @param secrets The workspace's secret values, which no shared page shows.
  * @returns The endpoint.
  */
-function publicOf(database: Database, runsRoot: string | undefined): Endpoints['api'] {
-  return publicImages({
+function publicOf(
+  database: Database,
+  runsRoot: string | undefined,
+  secrets: readonly string[],
+): Endpoints['api'] {
+  const images = publicImages({
     files: runsRoot === undefined ? {} : { runsRoot },
     find: findOf(database),
     limiter: createLimiter({ limit: 600, windowMs: 60_000 }),
   });
+  const shares = publicShares({
+    find: createFindShare({ database, secrets }),
+    limiter: createLimiter({ limit: 600, windowMs: 60_000 }),
+  });
+  return (request, address) =>
+    new URL(request.url).pathname.startsWith('/pub/x/')
+      ? shares(request, address)
+      : images(request, address);
+}
+
+/** What a started API holds: the workspace, its variables, mounts and host context, the database, the log and the service configuration. */
+interface Held {
+  readonly workspace: Workspace;
+  readonly environment: Environment;
+  readonly mounts: readonly ExtensionMount[];
+  readonly context: MountContext;
+  readonly database: Database;
+  readonly logger: Logger;
+  readonly configuration: { readonly release: string; readonly publicAddress: string | undefined };
+}
+
+/**
+ * Builds what the handlers need from what the API holds.
+ * @param api What the API holds.
+ * @param runsRoot The runs folder, when the sessions are configured.
+ * @returns The handler dependencies.
+ */
+function handlerDependencies(api: Held, runsRoot: string | undefined): HandlerDependencies {
+  const { workspace, environment, mounts, database, logger, configuration } = api;
+  return {
+    database,
+    release: configuration.release,
+    publicAddress: configuration.publicAddress,
+    access: workspace.file.access,
+    senders: sendersOf(mounts, api.context, database, logger),
+    ...(runsRoot === undefined ? {} : { runsRoot }),
+    ...workspaceDependencies(workspace, environment, mounts),
+  };
+}
+
+/**
+ * Builds the extension routes once with the API's host context, and their ports over the API's database: writing runs, shared texts and the caller's name, with the secret values no shared text may hold.
+ * @param api What the API holds: the workspace, its variables, mounts and host context, the database, the log and the service configuration.
+ * @returns The routes with their ports, and the secret values.
+ */
+function servingOf(api: Held): {
+  readonly serving: ExtensionServing;
+  readonly secrets: readonly string[];
+} {
+  const { workspace, environment, mounts, database, logger } = api;
+  const { release, publicAddress } = api.configuration;
+  const host = { ...mountHost(environment, database, mounts, logger), ...api.context };
+  const declared = workspaceDependencies(workspace, environment, mounts).variables;
+  const secrets = shareSecrets(environment, declared);
+  const chatAnswerUsd = workspace.file.limits.chat_answer_usd;
+  const serving = {
+    entries: extensionEntries(mounts, host, logger),
+    name: createFindName(database),
+    write: createWrite({ database, release, chatAnswerUsd }),
+    writing: createWriting({ database }),
+    share: createShare({ database, publicAddress, secrets }),
+    unshare: createUnshare({ database }),
+  };
+  return { serving, secrets };
+}
+
+/**
+ * Builds the API and tool endpoints of one listener, with the extension routes behind the core ones.
+ * @param options The pipeline's options.
+ * @param serving The extension routes and their ports.
+ * @returns The endpoints.
+ */
+function servedOf(options: PipelineOptions, serving: ExtensionServing): Endpoints {
+  return endpointsOf({ ...options, fallback: serveExtensions(serving, options) });
 }
 
 /**
@@ -251,24 +335,22 @@ export async function startApi(
   const configuration = parseConfiguration(environment);
   if (!configuration.ok) return configuration;
   const database = createDatabase({ url: urls.value.application, ...defaultSessionLimits });
-  const access = workspace.file.access;
+  const held: Held = {
+    workspace,
+    environment,
+    mounts: mounts.value,
+    context: context.value,
+    database,
+    logger,
+    configuration: configuration.value,
+  };
   const options = {
     access: {
       authentications: signIn.value.authentications,
-      members: membersOf(database, access, signIn.value.gate, logger),
-      refused: (refusal: Problem) => {
-        logger.log('warn', 'refused', { code: refusal.code });
-      },
+      members: membersOf(database, workspace.file.access, signIn.value.gate, logger),
+      refused: (refusal: Problem) => logger.log('warn', 'refused', { code: refusal.code }),
     },
-    handlers: createHandlers({
-      database,
-      release: configuration.value.release,
-      publicAddress: configuration.value.publicAddress,
-      access,
-      senders: sendersOf(mounts.value, context.value, database, logger),
-      ...(runsRoot === undefined ? {} : { runsRoot }),
-      ...workspaceDependencies(workspace, environment, mounts.value),
-    }),
+    handlers: createHandlers(handlerDependencies(held, runsRoot)),
     limits: {
       failures: createLimiter({ limit: 60, windowMs: 60_000 }),
       member: createLimiter({ limit: 600, windowMs: 60_000 }),
@@ -276,9 +358,10 @@ export async function startApi(
     log: logger,
     maxBodyBytes: 64 * 1024,
   };
+  const { serving, secrets } = servingOf(held);
   return ok({
-    endpoints: { ...endpointsOf(options), pub: publicOf(database, runsRoot) },
-    local: endpointsOf({ ...options, local: true }),
+    endpoints: { ...servedOf(options, serving), pub: publicOf(database, runsRoot, secrets) },
+    local: servedOf({ ...options, local: true }, serving),
     stop: () => database.destroy(),
   });
 }
