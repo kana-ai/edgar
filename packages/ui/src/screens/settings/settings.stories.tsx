@@ -26,6 +26,8 @@ import {
   SETTINGS_PAUSED,
   SETTINGS_SAVED,
   SETTINGS_VIEWER,
+  SETTINGS_WORKSPACE_KEYS_FAILED,
+  SETTINGS_WORKSPACE_KEYS_UNSET,
   settingsChange,
   storyNav,
 } from '#ui/screens/fixtures/index';
@@ -33,7 +35,7 @@ import type { ConfirmationOutcome } from '#ui/surfaces/index';
 import { budgetProblemOf } from './settings-logic';
 import type { SettingsScreenProps } from './settings-props';
 import { SettingsScreen } from './settings-screen';
-import type { SettingsData, SettingsPage } from './types';
+import type { SettingsData, SettingsPage, WorkspaceKey } from './types';
 
 const loaded = (value: SettingsData): SettingsScreenProps['settings'] => ({
   state: 'loaded',
@@ -46,6 +48,7 @@ const WHERE = {
   notifications: 'Notifications',
   general: 'General',
   members: 'Members',
+  models: 'Model access',
   budgets: 'Budgets',
   keys: 'Model keys',
   reminders: 'Reminders',
@@ -66,10 +69,14 @@ const saving = (change: ConfigChange): ConfigChange => ({
   },
 });
 
-type StoryProps = SettingsScreenProps & { toast?: ToastInput | undefined };
+type StoryProps = SettingsScreenProps & {
+  toast?: ToastInput | undefined;
+  /** What a test of a workspace key finds, as the reloaded page then shows it. */
+  tested?: WorkspaceKey['state'] | undefined;
+};
 
 /** Keeps the page, the open change and file drafts in the story, as the app would. */
-const Stateful = ({ toast, ...args }: StoryProps) => {
+const Stateful = ({ toast, tested = 'active', ...args }: StoryProps) => {
   const [page, setPage] = useState(args.page);
   const [change, setChange] = useState(args.change);
   const [conflict, setConflict] = useState(args.conflict);
@@ -131,6 +138,19 @@ const Stateful = ({ toast, ...args }: StoryProps) => {
             }
           }
           args.onNotify?.(event, channel, on);
+        }}
+        onTestWorkspaceKey={async (variable) => {
+          await args.onTestWorkspaceKey(variable);
+          if (settings.state !== 'loaded' || !settings.result.ok) return;
+          const data = settings.result.value;
+          setSettings(
+            loaded({
+              ...data,
+              workspaceKeys: data.workspaceKeys?.map((key) =>
+                key.variable === variable ? { ...key, state: tested, checked: '10:15' } : key,
+              ),
+            }),
+          );
         }}
         onPage={(next) => {
           setPage(next);
@@ -226,6 +246,7 @@ const meta = {
     onTestKey: fn(async (): Promise<void> => undefined),
     onAddKey: fn(done),
     onRemoveKey: fn(done),
+    onTestWorkspaceKey: fn(async (): Promise<void> => undefined),
     onPause: fn(async (): Promise<void> => undefined),
     onResume: fn(async (): Promise<void> => undefined),
     onFileChange: fn<SettingsScreenProps['onFileChange']>(),
@@ -732,6 +753,93 @@ export const KeysFailed: Story = {
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(canvas.getByRole('heading', { name: 'Keys didn’t load' })).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Retry' }));
+    await expect(args.onRetry).toHaveBeenCalledTimes(1);
+  },
+};
+
+/** The Settings nav's pages as it lists them, in order. */
+const navPages = (canvasElement: HTMLElement) =>
+  within(within(canvasElement).getByRole('navigation', { name: 'Settings' }))
+    .getAllByRole('button')
+    .map((button) => button.textContent);
+
+export const ModelAccess: Story = {
+  name: 'Model access, test a workspace key',
+  args: { page: 'models' },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('heading', { name: 'Model access' })).toBeVisible();
+    await expect(
+      canvas.getByText(
+        'The keys every run can fall back on. Members’ own keys stay private to them.',
+      ),
+    ).toBeVisible();
+    await expect(canvas.getByRole('heading', { name: 'Workspace keys' })).toBeVisible();
+    await expect(
+      canvas.getByText('Read from .env when EDGAR starts. Change them there.'),
+    ).toBeVisible();
+    await expect(canvas.getByText('CLAUDE_CODE_OAUTH_TOKEN')).toBeVisible();
+    await expect(canvas.getByText('OPENAI_API_KEY')).toBeVisible();
+    await expect(canvas.getByText('Works · checked 10:02')).toBeVisible();
+    await expect(canvas.getAllByText('Not set')).toHaveLength(3);
+    await userEvent.click(canvas.getByRole('button', { name: 'Test: Claude subscription' }));
+    await expect(args.onTestWorkspaceKey).toHaveBeenCalledWith('CLAUDE_CODE_OAUTH_TOKEN');
+    await expect(await canvas.findByText('Works · checked 10:15')).toBeVisible();
+  },
+};
+
+export const ModelAccessDark: Story = {
+  name: 'Model access, dark',
+  globals: { colorScheme: 'dark' },
+  args: { page: 'models' },
+  play: async ({ canvasElement }) => {
+    const pages = navPages(canvasElement);
+    const members = pages.findIndex((page) => page?.startsWith('Members') === true);
+    await expect(pages.slice(members + 1, members + 3)).toEqual(['Model access', 'Budgets']);
+    const nav = within(within(canvasElement).getByRole('navigation', { name: 'Settings' }));
+    await expect(nav.getByRole('button', { name: 'Model access' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    const help = (variable: string) =>
+      within(canvasElement).getByText(variable).parentElement?.textContent;
+    await expect(help('CLAUDE_CODE_OAUTH_TOKEN')).toBe('Subscription · CLAUDE_CODE_OAUTH_TOKEN');
+    await expect(help('OPENAI_API_KEY')).toBe('API key · OPENAI_API_KEY');
+  },
+};
+
+export const ModelAccessNotSet: Story = {
+  name: 'Model access, no key set',
+  args: { page: 'models', settings: loaded(SETTINGS_WORKSPACE_KEYS_UNSET) },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getAllByText('Not set')).toHaveLength(4);
+    await expect(canvas.queryAllByRole('button', { name: /^Test: / })).toHaveLength(0);
+  },
+};
+
+export const ModelAccessTestFailed: Story = {
+  name: 'Model access, test refused',
+  globals: { colorScheme: 'dark' },
+  args: { page: 'models', tested: 'broken' },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole('button', { name: 'Test: Claude subscription' }));
+    await expect(args.onTestWorkspaceKey).toHaveBeenCalledWith('CLAUDE_CODE_OAUTH_TOKEN');
+    await expect(await canvas.findByText('Refused')).toBeVisible();
+    await expect(
+      canvas.getByText('Anthropic refused this key. Change it in .env, then restart EDGAR.'),
+    ).toBeVisible();
+  },
+};
+
+export const ModelAccessFailed: Story = {
+  name: 'Model access, load failed',
+  args: { page: 'models', settings: loaded(SETTINGS_WORKSPACE_KEYS_FAILED) },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('heading', { name: 'Workspace keys didn’t load' })).toBeVisible();
     await userEvent.click(canvas.getByRole('button', { name: 'Retry' }));
     await expect(args.onRetry).toHaveBeenCalledTimes(1);
   },

@@ -119,6 +119,36 @@ export type Notice = { readonly context?: NoticeContext } & (
   | { readonly kind: 'health'; readonly state: HealthState; readonly summary: string }
 );
 
+/** What a person may choose to hear about: a run waits for their answer, a run they started finishes, fails or stops, a model key of theirs is refused or limited, and their daily summary. */
+export type NotifyEvent = 'waiting' | 'finished' | 'failed' | 'keyRefused' | 'dailySummary';
+
+/** Every event a person may choose to hear about, in the order Settings lists them. */
+export const notifyEvents = [
+  'waiting',
+  'finished',
+  'failed',
+  'keyRefused',
+  'dailySummary',
+] as const satisfies readonly NotifyEvent[];
+
+/** Where a person hears about an event: a direct message on Slack, or an email to the address they signed in with. */
+export type NotifyChannel = 'slack' | 'email';
+
+/** Every channel, in the order Settings lists them. */
+export const notifyChannels = ['slack', 'email'] as const satisfies readonly NotifyChannel[];
+
+/** What a person hears about, and where, for each event. */
+export type NotifyChoices = Readonly<Record<NotifyEvent, Readonly<Record<NotifyChannel, boolean>>>>;
+
+/** What a person hears and where, before they change anything. */
+export const notifyDefaults = {
+  waiting: { slack: true, email: false },
+  finished: { slack: true, email: false },
+  failed: { slack: true, email: true },
+  keyRefused: { slack: false, email: true },
+  dailySummary: { slack: false, email: false },
+} as const satisfies NotifyChoices;
+
 /** One notice to deliver once, under the operation id derived from its outbox row. */
 export interface NoticeDelivery {
   readonly operationId: string;

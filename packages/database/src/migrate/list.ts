@@ -44,6 +44,7 @@ import * as noLending from '../../migrations/0042_no_lending';
 import * as memberNames from '../../migrations/0043_member_names';
 import * as costlessFailures from '../../migrations/0044_costless_failures';
 import * as credentialHints from '../../migrations/0045_credential_hints';
+import * as memberNotifications from '../../migrations/0046_member_notifications';
 
 /** Every migration by name, imported statically so a bundled release carries them. */
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -92,4 +93,5 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0043_member_names': memberNames,
   '0044_costless_failures': costlessFailures,
   '0045_credential_hints': credentialHints,
+  '0046_member_notifications': memberNotifications,
 };

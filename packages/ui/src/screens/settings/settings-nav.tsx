@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import {
+  AiBrain01Icon,
   FileCodeIcon,
   Icon,
   type IconSvgElement,
@@ -30,6 +31,7 @@ const ACCOUNT = [
 const WORKSPACE = [
   ['general', 'General', Settings01Icon],
   ['members', 'Members', UserGroupIcon],
+  ['models', 'Model access', AiBrain01Icon],
   ['budgets', 'Budgets', Wallet01Icon],
   ['reminders', 'Reminders', Notification01Icon],
   ['pause', 'Pause new work', PauseCircleIcon],

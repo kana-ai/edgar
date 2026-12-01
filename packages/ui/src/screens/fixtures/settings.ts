@@ -5,6 +5,7 @@ import type {
   PreferencesData,
   SettingsConflict,
   SettingsData,
+  WorkspaceKey,
 } from '#ui/screens/settings/index';
 
 /** edgar.toml as the deployment has it. */
@@ -52,6 +53,39 @@ const BUDGETS: BudgetsData = {
   perRun: '12',
   spentCents: 8_420,
 };
+
+/** The workspace's four model keys as .env sets them on the board: the Claude subscription works, the rest are not set. */
+export const WORKSPACE_KEYS: readonly WorkspaceKey[] = [
+  {
+    variable: 'CLAUDE_CODE_OAUTH_TOKEN',
+    label: 'Claude subscription',
+    provider: 'anthropic',
+    kind: 'subscription',
+    state: 'active',
+    checked: '10:02',
+  },
+  {
+    variable: 'CLAUDE_CODE_OAUTH_TOKENS',
+    label: 'Claude subscriptions',
+    provider: 'anthropic',
+    kind: 'subscription',
+    state: 'unset',
+  },
+  {
+    variable: 'ANTHROPIC_API_KEY',
+    label: 'Anthropic API key',
+    provider: 'anthropic',
+    kind: 'api_key',
+    state: 'unset',
+  },
+  {
+    variable: 'OPENAI_API_KEY',
+    label: 'OpenAI API key',
+    provider: 'openai',
+    kind: 'api_key',
+    state: 'unset',
+  },
+];
 
 export const SETTINGS: SettingsData = {
   profile: {
@@ -150,6 +184,7 @@ export const SETTINGS: SettingsData = {
       hint: '9xQe',
     },
   ],
+  workspaceKeys: WORKSPACE_KEYS,
   pause: {},
   files: [
     { name: 'edgar.toml', language: 'toml', saved: SETTINGS_TOML },
@@ -477,4 +512,20 @@ export const NOTIFICATIONS: NotificationsData = {
     keyRefused: { slack: false, email: true },
     dailySummary: { slack: false, email: true },
   },
+};
+
+/** A workspace whose .env sets no model key, so no row can be tested. */
+export const SETTINGS_WORKSPACE_KEYS_UNSET: SettingsData = {
+  ...SETTINGS,
+  workspaceKeys: WORKSPACE_KEYS.map((key): WorkspaceKey => ({
+    ...key,
+    state: 'unset',
+    checked: undefined,
+  })),
+};
+
+/** The workspace's model keys did not load. */
+export const SETTINGS_WORKSPACE_KEYS_FAILED: SettingsData = {
+  ...SETTINGS,
+  workspaceKeys: undefined,
 };

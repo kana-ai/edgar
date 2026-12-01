@@ -9,12 +9,18 @@ import { type Editing, PageTitle, Row, Section } from '#ui/screens/settings/sect
 import { keyName, PROVIDER_NAMES } from '#ui/screens/settings/settings-logic';
 import type { KeyProvider, ModelKey } from '#ui/screens/settings/types';
 
-const BRAND = { anthropic: ClaudeIcon, openai: ChatGptIcon } as const satisfies Record<
+/** Each provider's mark, the tile before a key's name. */
+export const BRAND = { anthropic: ClaudeIcon, openai: ChatGptIcon } as const satisfies Record<
   KeyProvider,
   typeof ClaudeIcon
 >;
 
-const State = ({ modelKey }: { modelKey: ModelKey }) => {
+/** What a key's last check found: works, limited or refused. */
+export const KeyState = ({
+  modelKey,
+}: {
+  modelKey: Pick<ModelKey, 'state' | 'checked' | 'limitedUntil'>;
+}) => {
   switch (modelKey.state) {
     case 'active':
       return (
@@ -47,6 +53,31 @@ const helpOf = (modelKey: ModelKey): string => {
   return modelKey.hint === undefined ? 'API key' : `API key · ends in ${modelKey.hint}`;
 };
 
+/** Test, busy until the check settles; a check that throws is a bug and is reported. */
+export const TestButton = ({ name, onTest }: { name: string; onTest: () => Promise<void> }) => {
+  const [testing, setTesting] = useState(false);
+  return (
+    <Button
+      busy={testing}
+      aria-label={`Test: ${name}`}
+      onClick={() => {
+        setTesting(true);
+        onTest().then(
+          () => {
+            setTesting(false);
+          },
+          (bug: unknown) => {
+            setTesting(false);
+            reportError(bug);
+          },
+        );
+      }}
+    >
+      Test
+    </Button>
+  );
+};
+
 const KeyRow = ({
   modelKey,
   onTest,
@@ -56,7 +87,6 @@ const KeyRow = ({
   onTest: (keyId: string) => Promise<void>;
   onRemove: (keyId: string) => void;
 }) => {
-  const [testing, setTesting] = useState(false);
   const name = keyName(modelKey);
   return (
     <>
@@ -69,25 +99,8 @@ const KeyRow = ({
         label={name}
         help={helpOf(modelKey)}
       >
-        <State modelKey={modelKey} />
-        <Button
-          busy={testing}
-          aria-label={`Test: ${name}`}
-          onClick={() => {
-            setTesting(true);
-            onTest(modelKey.id).then(
-              () => {
-                setTesting(false);
-              },
-              (bug: unknown) => {
-                setTesting(false);
-                reportError(bug);
-              },
-            );
-          }}
-        >
-          Test
-        </Button>
+        <KeyState modelKey={modelKey} />
+        <TestButton name={name} onTest={() => onTest(modelKey.id)} />
         <Button
           variant="quiet"
           aria-label={`Remove: ${name}`}

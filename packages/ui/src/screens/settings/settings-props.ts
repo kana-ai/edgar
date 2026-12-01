@@ -63,6 +63,8 @@ export type SettingsScreenProps = {
   /** Stores a key once the server's check passes; the dialog drops the value after each try. */
   onAddKey: (key: NewModelKey) => Outcome;
   onRemoveKey: (keyId: string) => Outcome;
+  /** Checks one of the workspace's keys, named by its variable, with one small model call; settles when the check is done. */
+  onTestWorkspaceKey: (variable: string) => Promise<void>;
   /** Pauses new work with the typed reason; settles when the request is done. */
   onPause: (reason: string) => Promise<void>;
   /** Resumes new work; settles when the request is done. */

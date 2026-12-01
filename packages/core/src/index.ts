@@ -123,6 +123,9 @@ export {
 export {
   answerWhere,
   healthStates,
+  notifyChannels,
+  notifyDefaults,
+  notifyEvents,
   type ChangeKind,
   type MergeRisk,
   type Notice,
@@ -133,6 +136,9 @@ export {
   type NoticePull,
   type HealthState,
   type Notifier,
+  type NotifyChannel,
+  type NotifyChoices,
+  type NotifyEvent,
   type QuestionUpdate,
 } from './sources/notifier';
 export type { FleetRelease, ReleasePlacement, ReleaseTarget, Releases } from './sources/releases';

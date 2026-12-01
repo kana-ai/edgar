@@ -8,7 +8,15 @@ import {
   ChatThreads,
   ChatThreadsQuery,
 } from '../wire/chat';
-import { Credential, CredentialInput, CredentialRef, Credentials } from '../wire/credentials';
+import {
+  Credential,
+  CredentialInput,
+  CredentialRef,
+  Credentials,
+  WorkspaceKey,
+  WorkspaceKeyRef,
+  WorkspaceKeys,
+} from '../wire/credentials';
 import { Cursor, Identifier } from '../wire/fields';
 import { AcceptInput, CaptureInput, Memories, MemoriesQuery, MemoryChange } from '../wire/memory';
 import { Releases, ReleasesQuery } from '../wire/releases';
@@ -551,6 +559,26 @@ export const routes = {
     refusals: findRefusals,
     mcp: false,
     cli: { command: ['credentials', 'test'] },
+  },
+  workspaceKeys: {
+    method: 'GET',
+    path: '/v1/workspace/keys',
+    role: 'admin',
+    input: nothing,
+    output: WorkspaceKeys,
+    refusals: readRefusals,
+    mcp: false,
+    cli: { command: ['workspace', 'keys'] },
+  },
+  workspaceKeysTest: {
+    method: 'POST',
+    path: '/v1/workspace/keys/:keyId/checks',
+    role: 'admin',
+    input: WorkspaceKeyRef,
+    output: WorkspaceKey,
+    refusals: findRefusals,
+    mcp: false,
+    cli: { command: ['workspace', 'keys', 'test'] },
   },
   chatThreads: {
     method: 'GET',

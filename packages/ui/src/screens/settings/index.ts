@@ -19,4 +19,5 @@ export type {
   SettingsData,
   SettingsFile,
   SettingsPage,
+  WorkspaceKey,
 } from './types';

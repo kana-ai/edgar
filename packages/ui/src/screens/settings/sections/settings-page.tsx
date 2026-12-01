@@ -5,6 +5,7 @@ import { FilesSection } from './files-section';
 import { GeneralSection } from './general-section';
 import { KeysSection } from './keys-section';
 import { MembersSection } from './members/members-section';
+import { ModelAccessSection } from './model-access-section';
 import { NotificationsSection } from './notifications-section';
 import { PauseSection } from './pause-section';
 import { PreferencesSection } from './preferences-section';
@@ -100,6 +101,15 @@ export const SettingsPageView = ({
             setDialog({ kind: 'remove', memberId });
           }}
           onCancelInvite={props.onCancelInvite}
+        />
+      );
+    case 'models':
+      return (
+        <ModelAccessSection
+          keys={data.workspaceKeys}
+          editing={editing}
+          onTest={props.onTestWorkspaceKey}
+          onRetry={props.onRetry}
         />
       );
     case 'budgets':

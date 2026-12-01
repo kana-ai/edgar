@@ -89,6 +89,7 @@ export {
   type AskedNotice,
   type QueuedNotice,
 } from './delivery/notify';
+export { choicesOf, enqueuePersonal, personalSubscriber, personOf } from './delivery/personal';
 export {
   deliverSilence,
   enqueueSilence,

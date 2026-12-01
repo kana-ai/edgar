@@ -19,7 +19,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { applySettings } from '#web/library/actions/settings/apply';
 import { pauseNewWork, resumeNewWork } from '#web/library/actions/settings/pause';
 import { leaveWorkspace, nameAccount } from '#web/library/actions/settings/account';
-import { addKey, removeKey, testKey } from '#web/library/actions/settings/keys';
+import { addKey, removeKey, testKey, testWorkspaceKey } from '#web/library/actions/settings/keys';
 import { previewSettings } from '#web/library/actions/settings/preview';
 import { readSaved } from '#web/library/actions/settings/saved';
 import { confirmationOf, sentenceOf } from '#web/library/rules/outcome';
@@ -70,6 +70,7 @@ const whereOf = {
   preferences: 'Preferences',
   general: 'General',
   members: 'Members',
+  models: 'Model access',
   budgets: 'Budgets',
   keys: 'Model keys',
   pause: 'Pause new work',
@@ -248,6 +249,21 @@ function useKeys(zone: string) {
 }
 
 /**
+ * Tests the workspace's model keys through their action, then reloads Settings, where the row shows what the test found; a refusal is said in a toast.
+ * @returns Model access's handler.
+ */
+function useWorkspaceKeys(): Pick<SettingsScreenProps, 'onTestWorkspaceKey'> {
+  const router = useRouter();
+  return {
+    onTestWorkspaceKey: (variable: string) =>
+      testWorkspaceKey(variable).then((outcome) => {
+        if (!outcome.ok) say(sentenceOf(outcome.error), true);
+        router.refresh();
+      }),
+  };
+}
+
+/**
  * Holds this browser's preferences: the appearance is the account menu's own, and the time zone and start page are kept in cookies; a new zone reloads the page so its times follow.
  * @param chosen What the cookies held when the page was drawn.
  * @returns The Preferences page's data and handlers.
@@ -402,7 +418,7 @@ function withDraft(
 }
 
 /**
- * Settings wired to the address and the settings actions: Profile, Preferences and Model keys for everyone, and General, Members, Budgets, Pause new work and Files for an admin, with one change at a time saved to edgar.toml and members' roles as its [access] grants.
+ * Settings wired to the address and the settings actions: Profile, Preferences and Model keys for everyone, and General, Members, Model access, Budgets, Pause new work and Files for an admin, with one change at a time saved to edgar.toml and members' roles as its [access] grants.
  * shortcut: Reminders has no route, so the kit does not list it; list it when its route lands.
  * @param props Settings' data and the page.
  * @returns The Settings screen.
@@ -427,6 +443,7 @@ export function SettingsView(props: SettingsViewProps) {
   const grants = useGrants(props.saved);
   const pause = usePause();
   const keys = useKeys(props.chosen.zone);
+  const workspaceKeys = useWorkspaceKeys();
   const account = useAccount();
   const preferences = usePreferences(props.chosen);
   return (
@@ -438,6 +455,7 @@ export function SettingsView(props: SettingsViewProps) {
       {...files}
       {...grants}
       {...keys}
+      {...workspaceKeys}
       {...account}
       {...preferences}
       nav={nav}

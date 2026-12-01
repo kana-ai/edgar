@@ -8,6 +8,7 @@ export type SettingsPage =
   | 'notifications'
   | 'general'
   | 'members'
+  | 'models'
   | 'budgets'
   | 'keys'
   | 'reminders'
@@ -138,6 +139,22 @@ export type ModelKey = {
   readonly hint?: string | undefined;
 };
 
+/** A model key of the workspace, read from .env when EDGAR starts, as the server lists it: never its value. */
+export type WorkspaceKey = {
+  /** The variable it is read from: "CLAUDE_CODE_OAUTH_TOKEN". */
+  readonly variable: string;
+  /** "Claude subscription". */
+  readonly label: string;
+  readonly provider: KeyProvider;
+  readonly kind: KeyKind;
+  /** Unset when .env does not set it, untested until someone tests it, else what the last test found. */
+  readonly state: 'unset' | 'untested' | ModelKey['state'];
+  /** When it was last tested: "10:02", "Yesterday". */
+  readonly checked?: string | undefined;
+  /** When a limited key works again: "16:00", "Tue". */
+  readonly limitedUntil?: string | undefined;
+};
+
 /** A key to add; its value goes to the server once and is never shown again. */
 export type NewModelKey = {
   readonly provider: KeyProvider;
@@ -184,6 +201,8 @@ export type SettingsData = {
   readonly invites: readonly Invite[];
   /** Model keys; left out when they did not load. */
   readonly keys?: readonly ModelKey[] | undefined;
+  /** The workspace's model keys; left out when they did not load. */
+  readonly workspaceKeys?: readonly WorkspaceKey[] | undefined;
   readonly pause: PauseData;
   /** Your notification choices; left out when they did not load. */
   readonly notifications?: NotificationsData | undefined;
