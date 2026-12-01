@@ -1722,3 +1722,67 @@ describe('pollFeed on a card whose run finished', () => {
     ]);
   });
 });
+
+describe('pollFeed on an item that names its request', () => {
+  test('starts the next run once the newest ended only for a new request, whatever else the version changed', async () => {
+    const project = await oneFeed();
+    expect(await pollOnce(project, [card('c-1', { request: 'head-a' })])).toBe(1);
+    await finish(project, 'succeeded');
+    const edited = card('c-1', {
+      version: day(2),
+      request: 'head-a',
+      title: untrusted('Fix the footer'),
+    });
+    expect(await pollOnce(project, [edited])).toBe(0);
+    expect(await pollOnce(project, [card('c-1', { version: day(3), request: 'head-b' })])).toBe(1);
+    const family = await familyOf(project);
+    expect(family.runs).toEqual([
+      ['cards:c-1', 'succeeded'],
+      ['cards:c-1:recurrence:1', 'pending'],
+    ]);
+    expect(family.versions).toEqual([
+      [day(1), 'cards:c-1'],
+      [day(2), 'cards:c-1'],
+      [day(3), 'cards:c-1:recurrence:1'],
+    ]);
+    expect(family.inputs).toMatchObject([
+      { item: { request: 'head-a' } },
+      { item: { request: 'head-b' } },
+    ]);
+  });
+
+  test('leaves a new request unstored while the run is going, so a later poll starts it once the run ended', async () => {
+    const project = await oneFeed();
+    await pollOnce(project, [card('c-1', { request: 'head-a' })]);
+    const asked = card('c-1', { version: day(2), request: 'comment:7' });
+    expect([await pollOnce(project, [asked]), await pollOnce(project, [asked])]).toEqual([0, 0]);
+    expect((await familyOf(project)).versions).toEqual([[day(1), 'cards:c-1']]);
+    await finish(project, 'succeeded');
+    expect(await pollOnce(project, [asked])).toBe(1);
+    expect((await familyOf(project)).versions).toEqual([
+      [day(1), 'cards:c-1'],
+      [day(2), 'cards:c-1:recurrence:1'],
+    ]);
+  });
+
+  test('still stores a version without a request and links it to the live run, beside one that waits', async () => {
+    const project = await oneFeed();
+    await pollOnce(project, [card('c-1', { request: 'head-a' }), card('c-2')]);
+    const later = [
+      card('c-1', { version: day(2), request: 'head-b' }),
+      card('c-2', { version: day(2), body: untrusted('Please fix the footer too.') }),
+    ];
+    expect(await pollOnce(project, later)).toBe(0);
+    const { items, runs } = await storedFor(project);
+    const keyOf = new Map(runs.map((run) => [run.id, run.trigger_key]));
+    expect(runs.map((run) => run.trigger_key)).toEqual(['cards:c-1', 'cards:c-2']);
+    expect(
+      items.map((item) => [item.upstream_id, item.upstream_version, keyOf.get(item.run_id ?? '')]),
+    ).toEqual([
+      ['c-1', day(1), 'cards:c-1'],
+      ['c-2', day(1), 'cards:c-2'],
+      ['c-2', day(2), 'cards:c-2'],
+    ]);
+    expect(runs[1]?.input).not.toHaveProperty('item.request');
+  });
+});

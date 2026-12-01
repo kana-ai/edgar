@@ -397,7 +397,7 @@ describe('githubFeeder', () => {
         { ...issueAt(8, stamp(1)), user: author, assignees: [edgar] },
         { ...issueAt(9, stamp(2)), user: bot, assignees: [] },
       ]),
-      answer(200, { id: 42 }),
+      answer(200, { id: 42, login: 'edgar-user' }),
       noComments(),
     ]);
     const result = await feeder.poll(null, signal);
@@ -417,7 +417,7 @@ describe('githubFeeder', () => {
     const other = { ...issueAt(8, stamp(1)), assignees: [{ id: 99, login: 'ada', type: 'User' }] };
     const { feeder, sent } = feederWith([
       answer(200, [assigned, other]),
-      answer(200, { id: 42 }),
+      answer(200, { id: 42, login: 'edgar-user' }),
       noComments(),
       answer(200, [assigned]),
       noComments(),

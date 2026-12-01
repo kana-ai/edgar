@@ -80,6 +80,7 @@ export async function familyRuns(
     .select(['id', 'status', 'ticket', 'settings', 'trigger_key', 'created_at'])
     .select(sql<string | null>`input->'item'->>'title'`.as('title'))
     .select(sql<string | null>`input->'item'->>'body'`.as('body'))
+    .select(sql<string | null>`input->'item'->>'request'`.as('request'))
     .select(sql<string | null>`failure->>'code'`.as('code'))
     .select(sql<string | null>`failure->>'message'`.as('said'))
     .where('id', 'in', (creator) => creator.selectFrom('family').select('family.id'))
@@ -99,14 +100,14 @@ interface AgainFeed {
   readonly projectId: ProjectId;
 }
 
-/** The parts of a version that tell whether a card came back: its id, its cleaned text and whether it is assigned to Edgar. */
-type Version = Pick<FeedItem, 'upstreamId' | 'assignedToEdgar'> & {
+/** The parts of a version that tell whether a card came back: its id, its cleaned text, whether it is assigned to Edgar, and the request that asked for it, if its feeder names one. */
+type Version = Pick<FeedItem, 'upstreamId' | 'assignedToEdgar' | 'request'> & {
   readonly title: string;
   readonly body: string;
 };
 
 /**
- * Decides what a new open version of a card means once the card has a run: when its newest run, retries counted, finished, and since that run started the card's title or text changed, or a version of it was closed, or was not assigned to Edgar while this one is, the next run of the card starts; otherwise the newest run takes the version, so Edgar's own comments and labels after a run start nothing.
+ * Decides what a new open version of a card means once the card has a run: when its newest run, retries counted, finished, and the version names a request other than that run's, or names none and since that run started the card's title or text changed, or a version of it was closed, or was not assigned to Edgar while this one is, the next run of the card starts; otherwise the newest run takes the version, so Edgar's own comments and labels after a run start nothing.
  * shortcut: a feed that reads only the cards assigned to Edgar never sees one handed to a person, so handing it back starts nothing unless it was also edited or reopened; carry the hand-over time on the item if that is ever needed.
  * @param open The page's transaction.
  * @param feed The feed that stored the version, the card's mount and the project that runs it.
@@ -124,9 +125,29 @@ export async function againOf(
   if (newest === undefined) return undefined;
   const stays = { kind: 'newest', run: runId.parse(newest.id) } as const;
   if (runMoves[newest.status].length > 0) return stays;
+  const again: Again = { kind: 'again', n: nextNumber(runs) };
+  if (item.request !== undefined) return newest.request === item.request ? stays : again;
   const edited = newest.title !== item.title || newest.body !== item.body;
   if (!edited && !(await leftSince(open, feed.storedBy, item, newest.created_at))) return stays;
-  return { kind: 'again', n: nextNumber(runs) };
+  return again;
+}
+
+/**
+ * Whether a version that names a request waits for its card's newest run, retries counted, to end: it is open and that run still moves, so the version is not stored and the feeder offers it again on a later poll; a version that names no request never waits.
+ * @param open The page's transaction.
+ * @param feed The card's mount, and the project whose runs count, or undefined on a mount several projects share.
+ * @param item The version.
+ * @returns Whether it waits.
+ */
+export async function waits(
+  open: DatabaseTransaction,
+  feed: { readonly extension: string; readonly projectId: ProjectId | undefined },
+  item: Pick<FeedItem, 'upstreamId' | 'state' | 'request'>,
+): Promise<boolean> {
+  if (item.request === undefined || item.state !== 'open') return false;
+  const family = { key: `${feed.extension}:${item.upstreamId}`, ticket: item.upstreamId };
+  const newest = (await familyRuns(open, family, feed.projectId))[0];
+  return newest !== undefined && runMoves[newest.status].length > 0;
 }
 
 /**
