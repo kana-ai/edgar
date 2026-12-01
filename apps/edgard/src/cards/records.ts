@@ -8,7 +8,12 @@ import {
   type RevisePorts,
   type ThreadPorts,
 } from '@edgar/extension-workflows';
-import { repositoryForge, type Project, type WorkspaceFile } from '@edgar/configuration';
+import {
+  repositoryForge,
+  type AccessSection,
+  type Project,
+  type WorkspaceFile,
+} from '@edgar/configuration';
 import {
   err,
   ok,
@@ -155,6 +160,29 @@ async function inputOf(
   );
   if (!row.ok) return row;
   return row.value === undefined ? missing : ok(row.value.input);
+}
+
+/**
+ * Builds the port that tells whether a GitHub account belongs to a workspace Admin: the email the `[access]` grant that links the account names, signed in as a member whose workspace role is admin.
+ * shortcut: a grant links a GitHub user id only, the one forge that reviews today; carry the forge beside the id once a second forge links accounts.
+ * @param database The worker's database.
+ * @param access The `[access]` section.
+ * @returns The port; an account no grant links is no Admin's.
+ */
+export function adminOf(database: Database, access: AccessSection): CardPorts['admin'] {
+  return async (context, account) => {
+    const grant = access.grants.find((each) => String(each.github_id) === account);
+    if (grant === undefined || grant.github_id === undefined) return ok(false);
+    const row = await reading(database, context, (open) =>
+      open
+        .selectFrom('members')
+        .select('role')
+        .where('email', '=', grant.email)
+        .where('archived_at', 'is', null)
+        .executeTakeFirst(),
+    );
+    return row.ok ? ok(row.value?.role === 'admin') : row;
+  };
 }
 
 /**

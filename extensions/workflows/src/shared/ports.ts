@@ -155,6 +155,8 @@ export interface CardPorts {
   /** The address the server's public image route is reached at, with no trailing slash, or null when it is not set, so the body links no image. */
   readonly publicAddress: string | null;
   readonly now: () => Date;
+  /** Tells whether a forge account belongs to a workspace Admin, whose answer approves changes on a pull request anyone wrote; an account no member links is no Admin's. */
+  readonly admin: (context: StepContext, account: string) => Promise<Result<boolean, CallFailure>>;
 }
 
 /** Every outside effect of window.investigate; edgard provides them, tests fake them. The investigator only reads: the logs are read here on the host, and filing is queued in a step's own transaction. */
