@@ -6,6 +6,7 @@ import {
   type NoticePull,
 } from '@edgar/core';
 import type { QueuedNotice } from '@edgar/engine';
+import { z } from 'zod';
 import type { Plan } from '../card/plan';
 import type { QuestionOption } from './ports';
 import type { RunInput } from './state';
@@ -106,6 +107,18 @@ export function cutAtWord(text: string, limit: number): string {
   const cut = text.slice(0, limit + 1);
   const space = cut.lastIndexOf(' ');
   return (space > 0 ? cut.slice(0, space) : text.slice(0, limit)).replace(/[\s,;:.-]+$/, '');
+}
+
+/**
+ * Text a model writes that no step branches on, such as a note or a reason, cut at a word past its limit, so a long text never throws a good answer away.
+ * @param limit The most characters kept.
+ * @returns The schema.
+ */
+export function prose(limit: number) {
+  return z
+    .string()
+    .min(1)
+    .transform((text) => cutAtWord(text, limit) || text.slice(0, limit));
 }
 
 /**
