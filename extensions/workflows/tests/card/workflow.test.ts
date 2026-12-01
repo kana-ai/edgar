@@ -3402,7 +3402,7 @@ describe('evidence', () => {
     });
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.drafts[0]?.body).toContain(`**Evidence.**\n\n${section}\n\n**Code review.**`);
+    expect(state.drafts[0]?.body).toContain(`Closes #12.\n\n${section}\n\n<details>`);
     expect(state.kept).toEqual([{ mount: 'screens', names: ['desktop-light.png'] }]);
     expect(asked).toMatchObject([
       {
