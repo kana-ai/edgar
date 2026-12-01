@@ -171,11 +171,13 @@ describe('tellEnded', () => {
     });
   });
 
-  test("names a retry from a later stage by the first run's card key, though its own input is that stage's state", async () => {
+  test("names a retry from a later stage by the first run's card key and link, though its own input is that stage's state", async () => {
     const first = await runningRun(database());
     await database()
       .updateTable('runs')
-      .set({ input: jsonb({ item: { key: 'ENG-412' } }) })
+      .set({
+        input: jsonb({ item: { key: 'ENG-412', url: 'https://tracker.example.com/ENG-412' } }),
+      })
       .where('id', '=', first.runId)
       .execute();
     const retry = await runningRun(database());
@@ -193,7 +195,13 @@ describe('tellEnded', () => {
       return ok(undefined);
     });
     expect(await toldOf(database(), retry.runId)).toMatchObject({
-      notices: [{ kind: 'ended', card: { id: 'ENG-412' }, link: 'Open run ENG-412' }],
+      notices: [
+        {
+          kind: 'ended',
+          card: { id: 'ENG-412', url: 'https://tracker.example.com/ENG-412' },
+          link: 'Open run ENG-412',
+        },
+      ],
     });
   });
 

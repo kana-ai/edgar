@@ -4,8 +4,10 @@ import { z } from 'zod';
 import type { QueuedNotice } from './notify';
 import { enqueuePersonal } from './personal';
 
-/** The part of a run's input that names its card by its short key. */
-const RunKey = z.object({ item: z.object({ key: z.string().optional() }) });
+/** The part of a run's input that names its card by its short key and its link. */
+const RunKey = z.object({
+  item: z.object({ key: z.string().optional(), url: z.string().optional() }),
+});
 
 /** What the person who started a run hears when it ends, by the state it ended in. */
 const endedText = {
@@ -90,7 +92,7 @@ export async function tellRequesterEnded(
   const key = RunKey.safeParse(row?.input);
   const card = {
     id: key.success ? key.data.item.key : undefined,
-    url: undefined,
+    url: key.success ? key.data.item.url : undefined,
     title: row?.title.trim() ?? '',
     source: undefined,
   };
