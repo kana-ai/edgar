@@ -222,6 +222,38 @@ export const LongLines: Story = {
   },
 };
 
+/** With wrap off, a log of short lines in a narrow pane scrolls sideways no further than its longest line. */
+export const ShortLinesUnwrapped: Story = {
+  name: 'Short lines, not wrapped',
+  decorators: [
+    (Story) => (
+      <div className="flex h-80 w-90 flex-col">
+        <Story />
+      </div>
+    ),
+  ],
+  args: {
+    turns: [
+      {
+        id: 'short',
+        kind: 'model',
+        who: 'Claude Code',
+        stage: 'test',
+        text: 'All 3 tests pass.',
+        time: '09:30:00',
+      },
+    ],
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const pane = canvas.getByRole('log', { name: 'Run log' });
+    const wrap = canvas.getByRole('button', { name: 'Wrap lines' });
+    await userEvent.click(wrap);
+    await expect(wrap).toHaveAttribute('aria-pressed', 'false');
+    await expect(pane.scrollWidth).toBe(pane.clientWidth);
+  },
+};
+
 /** Timestamps show by default and turn off from the header; the button shows it is pressed. */
 export const Timestamps: Story = {
   args: { stages: STAGES },
