@@ -22,6 +22,19 @@ export const RunState = z.enum([
 /** A parsed run state. */
 export type RunState = z.output<typeof RunState>;
 
+/** The codes a run ends with when Edgar declined its card, or only answered a card of an outside author. */
+const declinedCodes: ReadonlySet<string> = new Set(['error_flow_declined', 'error_flow_read_only']);
+
+/**
+ * Whether a run reads as declined rather than stopped or failed: it was cancelled with one of the codes Edgar ends a declined or only-answered card with; a run that failed with them, such as one a team-only guard refused, stays failed.
+ * @param state The run's state.
+ * @param failureCode The code of the problem that ended it, if any.
+ * @returns Whether to show it as declined.
+ */
+export function declinedRun(state: RunState, failureCode: string | null | undefined): boolean {
+  return state === 'cancelled' && failureCode != null && declinedCodes.has(failureCode);
+}
+
 /** What a run came to beyond its state: `review` its pull request waits on a person to merge it, `merged` or `closed` a person merged or closed it, `declined` Edgar declined its card, and `replaced` a newer revision of its ticket took over. */
 export const RunOutcome = z.enum(['review', 'merged', 'closed', 'declined', 'replaced']);
 

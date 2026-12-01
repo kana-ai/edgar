@@ -77,8 +77,10 @@ describe('model keys', () => {
   const loaded = (value: SettingsData) =>
     ({ state: 'loaded', result: { ok: true, value } }) as const;
 
-  test('names a key by its provider and kind', () => {
-    expect(keyName({ provider: 'anthropic', kind: 'subscription' })).toBe('Anthropic subscription');
+  test('names an API key by its provider, and a subscription by its product', () => {
+    expect(keyName({ provider: 'anthropic', kind: 'subscription' })).toBe('Claude subscription');
+    expect(keyName({ provider: 'openai', kind: 'subscription' })).toBe('ChatGPT subscription');
+    expect(keyName({ provider: 'anthropic', kind: 'api_key' })).toBe('Anthropic API key');
     expect(keyName({ provider: 'openai', kind: 'api_key' })).toBe('OpenAI API key');
   });
 

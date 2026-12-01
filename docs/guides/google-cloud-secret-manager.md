@@ -26,7 +26,7 @@ A secret is named by its full resource name, such as `projects/acme-edgar/secret
 
 ## What it does
 
-Each read asks Google for a new token and reads the version once, with a 15 second timeout. The value is the payload as UTF-8 text, with one trailing line ending dropped. An empty value, a value over 64 KiB, or one that is not UTF-8 text is refused as invalid. Neither the token nor the value is kept after the read, and neither appears in any error or log.
+Each read asks Google for a new token and reads the version once, with a 15 second timeout. The value is the payload as UTF-8 text, with one trailing line ending dropped. An empty value is not found, as in every secret store. A value over 64 KiB, or one that is not UTF-8 text, is refused as invalid. Neither the token nor the value is kept after the read, and neither appears in any error or log.
 
 ## When something fails
 

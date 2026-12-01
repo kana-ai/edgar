@@ -20,7 +20,7 @@ export const errors = {
   },
   error_google_secret_not_found: {
     kind: 'not_found',
-    description: 'Secret Manager found no secret or no version for #{operation}.',
+    description: 'Secret Manager found no secret, no version or an empty value for #{operation}.',
     fix: 'Create the secret and add a version with its value, or fix the name.',
   },
   error_google_secret_version_disabled: {
@@ -56,7 +56,7 @@ export const errors = {
   error_google_secret_value_invalid: {
     kind: 'invalid',
     description: 'The value of the secret is #{reason}.',
-    fix: 'Add a new version whose value is UTF-8 text of 1 byte to 64 KiB.',
+    fix: 'Add a new version whose value is UTF-8 text of at most 64 KiB.',
   },
   error_google_secret_unexpected: {
     kind: 'internal',

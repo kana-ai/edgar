@@ -1,4 +1,5 @@
 import {
+  declinedRun,
   OpenQuestion,
   WebLink,
   type OutputOf,
@@ -94,8 +95,7 @@ export function listItem(facts: RunFacts, now: Date, costs: boolean): RunListIte
 export function outcomeOf(facts: RunFacts): RunOutcome | undefined {
   const { run } = facts;
   if (facts.pullEnd !== undefined) return facts.pullEnd;
-  const code = failureCodeOf(run.failure).failureCode;
-  if (code === 'error_flow_declined' || code === 'error_flow_read_only') return 'declined';
+  if (declinedRun(run.status, failureCodeOf(run.failure).failureCode)) return 'declined';
   if (run.status === 'waiting' && run.wait_signal === pullSignal) return 'review';
   return run.finished_at !== null && facts.replaced === true ? 'replaced' : undefined;
 }
