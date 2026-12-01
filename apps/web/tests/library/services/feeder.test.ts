@@ -174,4 +174,11 @@ describe('loadFeeder', () => {
     });
     expect(denied.kind === 'refused' ? denied.refusal.code : undefined).toBe('not_permitted');
   });
+
+  test('says a mount feeds no project when it has none, without reading its items', async () => {
+    const { client, asked } = routedClient(() => accepted({ mount: 'edgar-self', projects: [] }));
+    const load = await loadFeeder(client, 'edgar-self', undefined, paging, now, 'UTC');
+    expect(load).toEqual({ kind: 'unfed', mount: 'edgar-self' });
+    expect(asked).toEqual(['/v1/feeders/edgar-self']);
+  });
 });

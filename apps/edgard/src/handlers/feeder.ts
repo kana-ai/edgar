@@ -1,5 +1,5 @@
 import type { OutputOf, RunState } from '@edgar/contracts';
-import { err, ok, problem } from '@edgar/core';
+import { err, ok, problem, type ExtensionMount } from '@edgar/core';
 import { read, type Database, type JsonValue } from '@edgar/database';
 import { sql } from 'kysely';
 import { errors } from '../error';
@@ -8,9 +8,10 @@ import { createErrors } from './errors';
 import { itemOutcome } from './format';
 import { canSee } from './projects';
 
-/** What the feeder handlers need: the database. */
+/** What the feeder handlers need: the database, and the mounts edgard started with. */
 export interface FeederDependencies {
   readonly database: Database;
+  readonly mounts: readonly Pick<ExtensionMount, 'mountId' | 'feeder' | 'logs'>[];
 }
 
 /** The most characters of an item's text a page carries. */
@@ -95,16 +96,29 @@ function projectOf(row: ProjectRow): OutputOf<'feeder'>['projects'][number] {
 }
 
 /**
+ * Says whether a mount can feed: it brings in items or reads logs.
+ * @param mounts The mounts edgard started with.
+ * @param mountId The mount asked for.
+ * @returns True for a feeding mount.
+ */
+function feeds(mounts: FeederDependencies['mounts'], mountId: string): boolean {
+  return mounts.some(
+    (mount) =>
+      mount.mountId === mountId && (mount.feeder !== undefined || mount.logs !== undefined),
+  );
+}
+
+/**
  * Builds the handler that reads one feeder mount for Integrations: each project it feeds that the caller may see, whether it is polled, who paused it, when and why, and how its last 7 days went.
- * @param dependencies The database.
- * @returns The handler, which answers error_feeder_not_found for a mount no project the caller sees has a feeder on.
+ * @param dependencies The database and the mounts.
+ * @returns The handler, which answers no projects for a feeding mount no project the caller sees reads from, and error_feeder_not_found for a mount that cannot feed or is not mounted.
  */
 function createFeeder(dependencies: FeederDependencies): Handler<'feeder'> {
   return async (input, context) => {
     const found = await read(dependencies.database, (reader) => projectRows(reader, input.mountId));
     if (!found.ok) return found;
     const projects = found.value.filter((row) => canSee(context.scope, row.project)).map(projectOf);
-    if (projects.length === 0)
+    if (projects.length === 0 && !feeds(dependencies.mounts, input.mountId))
       return err(problem(errors, 'error_feeder_not_found', { mount: input.mountId }));
     return ok({ mount: input.mountId, projects });
   };
@@ -250,7 +264,7 @@ function createFeederItems(dependencies: FeederDependencies): Handler<'feederIte
 
 /**
  * Builds the handlers that read a feeder mount and what it brought in, and the errors log feeders brought in.
- * @param dependencies The database.
+ * @param dependencies The database and the mounts.
  * @returns The two handlers.
  */
 export function feederHandlers(dependencies: FeederDependencies): {
