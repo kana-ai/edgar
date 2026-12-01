@@ -9,7 +9,7 @@ A worker that runs agent sessions registers six workflows from this package. Eac
 - [`card.to-pr`](../concepts/workflows.md#the-cardto-pr-workflow) takes a card to a ready pull request that a person merges.
 - [`card.revise`](../concepts/workflows.md#the-workflows-that-exist) changes EDGAR's open pull request as a team member's comment asks, pushes, and replies.
 - [`card.answer`](../concepts/workflows.md#the-workflows-that-exist) answers a question asked of EDGAR on a card, a pull request or in chat, and names its sources.
-- [`pr.review`](../concepts/workflows.md#the-prreview-workflow) reviews a pull request a person opened, and applies only the findings its author approves.
+- [`pr.review`](../concepts/workflows.md#the-prreview-workflow) reviews a pull request a person opened, fixes what it finds and pushes the fix, and asks its author before it fixes a protected path.
 - [`document.write`](../concepts/workflows.md#the-workflows-that-exist) writes one text in a project, for an extension route that calls `write`, as [Screens and routes](../concepts/extensions.md#screens-and-routes) says.
 - [`window.investigate`](../concepts/workflows.md#the-workflows-that-exist) reads a window of logs and open incidents, and files what it finds as cards.
 
@@ -98,7 +98,7 @@ None. Each workflow reaches the outside only through the mounts it uses: the for
 
 - On the card: the "seen" reaction, comments, questions, EDGAR's own `edgar:` labels, and the status moves a feeder's `statuses` asks for.
 - On the forge: a branch, commits and a draft pull request, which it marks ready for review. It never merges.
-- On a person's pull request, from `pr.review`: one review with notes and suggestions, replies in its threads, and one commit of the fixes its author approved.
+- On a person's pull request, from `pr.review`: one commit of its fixes, then one review that marks each finding fixed or open, with notes and suggestions on the open ones, and, for a finding it asked about, replies in its threads and one commit of each fix its author approved.
 - On the tracker, from `window.investigate`: new cards with the `incident` label, or comments on the open ones.
 - To the notifier: notices for people, such as questions and ready pull requests.
 

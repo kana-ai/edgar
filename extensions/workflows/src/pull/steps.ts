@@ -39,6 +39,7 @@ import {
   type RunInput,
 } from '../shared/state';
 import { appliedText, askIds, doneText, listed, movedText, openIds } from './answers';
+import { summarized } from './review';
 import { Opened, Posted, type ReviewedPull, type Unreviewable } from './state';
 
 const pullId = /^(.+)#([1-9][0-9]{0,9})$/;
@@ -421,11 +422,26 @@ function unrunChecks(refusal: {
 }
 
 /**
- * Goes on to the review once the checks let it, or, after the fix the author chose, to the push; a check that could not start, or that the fix made fail, tells the pull request and ends the run, and nothing is pushed.
+ * Names why a fix made before the review was posted is not pushed: the checks could not run after it, or failed after it.
+ * @param state The refused state after the fix.
+ * @param ids The findings the fix was for.
+ * @returns The sentence the review says it with.
+ */
+function unpushedText(state: z.infer<typeof Refused>, ids: readonly string[]): string {
+  const { refusal } = state;
+  if (unrunChecks(refusal) !== undefined)
+    return `I fixed ${listed(ids)}, but I could not run the checks after the fix, so I pushed nothing: ${refusal.message}`;
+  const failing = (state.verify?.checks ?? []).filter((check) => check.verdict !== 'passed');
+  const checks = failing.map((check) => check.name).join(', ') || refusal.message;
+  return `I fixed ${listed(ids)}, but these checks did not pass after the fix, so I pushed nothing: ${checks}.`;
+}
+
+/**
+ * Goes on to the review once the checks let it, or, after a fix, to the push with the checks it ran; a check that could not start, or that the fix made fail, pushes nothing: a review not posted yet goes on to be posted saying so, and otherwise the pull request is told and the run ends.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param state The verified or refused state.
- * @returns The state for the review, the jump to the push with the posted review, or the jump that ends the run.
+ * @returns The state for the review, the jump to the push or the post with the posted review, or the jump that ends the run.
  */
 export async function passed(
   ports: CardPorts,
@@ -433,16 +449,34 @@ export async function passed(
   state: z.infer<typeof Reviewable> | z.infer<typeof Refused>,
 ): Promise<
   Result<
-    z.infer<typeof Reviewable> | Jump<'ended' | 'push', z.infer<typeof Halt> | Posted>,
+    z.infer<typeof Reviewable> | Jump<'ended' | 'push' | 'threaded', z.infer<typeof Halt> | Posted>,
     CallFailure
   >
 > {
+  if (state.rounds.length === 0)
+    return 'refusal' in state ? refusedChecks(ports, context, state) : ok(state);
+  const posted = await carried(ports, context, 'fix', Posted);
+  if (!posted.ok) return posted;
+  if (!('refusal' in state)) return ok(new Jump('push', { ...posted.value, verify: state.verify }));
+  const { review } = posted.value;
+  if (review.id !== undefined) return refusedChecks(ports, context, state);
+  const stopped = unpushedText(state, review.chosen ?? []);
+  return ok(new Jump('threaded', { ...posted.value, review: { ...review, stopped } }));
+}
+
+/**
+ * Tells the pull request that a check could not start, or that the review or the fix made it fail, and ends the run; nothing is pushed.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the comment joins.
+ * @param state The refused state.
+ * @returns The jump that ends the run.
+ */
+async function refusedChecks(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Refused>,
+): Promise<Result<Jump<'ended', z.infer<typeof Halt>>, CallFailure>> {
   const fixed = state.rounds.length > 0;
-  if (!('refusal' in state)) {
-    if (!fixed) return ok(state);
-    const posted = await carried(ports, context, 'fix', Posted);
-    return posted.ok ? ok(new Jump('push', posted.value)) : posted;
-  }
   const { refusal } = state;
   const unrun = unrunChecks(refusal);
   if (unrun !== undefined) {
@@ -459,7 +493,7 @@ export async function passed(
 }
 
 /**
- * Reads the fixer's reply to the author's choice: a change goes back to the checks before any push; a refusal tells the pull request why and ends the run declined, with nothing pushed.
+ * Reads the fixer's reply: a change goes back to the checks before any push; a refusal pushes nothing, and a review not posted yet goes on to be posted saying why, while otherwise the pull request is told why and the run ends declined.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param reply The fixer's reply.
@@ -471,7 +505,10 @@ export async function applied(
   reply: Reply,
 ): Promise<
   Result<
-    Jump<'verify' | 'fix' | 'ended', z.infer<typeof Proved> | Posted | z.infer<typeof Halt>>,
+    Jump<
+      'verify' | 'fix' | 'ended' | 'threaded',
+      z.infer<typeof Proved> | Posted | z.infer<typeof Halt>
+    >,
     CallFailure
   >
 > {
@@ -481,6 +518,10 @@ export async function applied(
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: said, state } = read.value;
+  if ('refusal' in said && state.review.id === undefined) {
+    const stopped = `I did not fix ${listed(state.review.chosen ?? [])}: ${plain(said.refusal)} I pushed nothing.`;
+    return ok(new Jump('threaded', { ...state, review: { ...state.review, stopped } }));
+  }
   if ('refusal' in said) {
     const found = problem(errors, 'error_flow_declined', { step: 'fix', reason: said.refusal });
     const text = `I did not apply them: ${plain(said.refusal)} I pushed nothing.`;
@@ -691,7 +732,12 @@ async function withdrawn(
   const blockers = review.findings.filter((finding) => finding.severity === 'blocker');
   const open = new Set(openIds(review));
   const dismiss = forge.dismissReview;
-  if (dismiss === undefined || review.pushed === undefined || blockers.length === 0)
+  if (
+    dismiss === undefined ||
+    review.id === undefined ||
+    review.pushed === undefined ||
+    blockers.length === 0
+  )
     return ok(undefined);
   if (blockers.some((finding) => open.has(finding.id))) return ok(undefined);
   const message = `The blockers are applied in ${review.pushed.slice(0, 7)}.`;
@@ -704,7 +750,7 @@ async function withdrawn(
 }
 
 /**
- * Replies "Applied in" with the round's commit in the thread of each note the round applied, as one review where the forge can, which also resolves those threads, then withdraws the review's request for changes once no blocker is open.
+ * Posts the review as the summary of the fix when it is not posted yet; otherwise replies "Applied in" with the round's commit in the thread of each note the round applied, as one review where the forge can, which also resolves those threads, then withdraws the review's request for changes once no blocker is open.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The posted state.
@@ -717,6 +763,7 @@ export async function threaded(
   state: Posted,
   signal: AbortSignal,
 ): Promise<Result<Posted, CallFailure>> {
+  if (state.review.id === undefined) return summarized(ports, context, state, signal);
   const forge = forgeOf(ports, state.project.mount);
   if (!forge.ok) return forge;
   const sent = await noteReplies(forge.value, state, appliedReplies(context, state.review), signal);
@@ -726,22 +773,23 @@ export async function threaded(
 }
 
 /**
- * Sums up a review on its pull request when it ends: what each round applied and in which commit, or that nothing was, and what stays open.
+ * Sums up a review on its pull request when it ends: what each round applied and in which commit, or that nothing was, or why a fix was not pushed, and what stays open.
  * @param review The posted review.
  * @returns The lines, none for a review with no finding.
  */
 function summaryOf(review: Posted['review']): readonly string[] {
   const { findings, done = [] } = review;
   if (findings.length === 0) return [];
-  if (done.length === 0) return ['I applied nothing, as you asked.'];
   const open = openIds(review);
   const left =
     open.length === 0 ? [] : [`${listed(open)} ${open.length === 1 ? 'is' : 'are'} still open.`];
+  if (review.stopped !== undefined) return [review.stopped, ...left];
+  if (done.length === 0) return ['I applied nothing, as you asked.'];
   return [...appliedText(done), ...left];
 }
 
 /**
- * After a fix round that left findings open, goes back to read the author's answers written since before the fix, so the review stays open; otherwise owes the summary of the review on the pull request, escaped, with how to go on once it ended, and queues the review_done notice with it; a review with no finding said all on the pull request already. A push the branch's move refused says so on the pull request and ends the run declined.
+ * After a fix round that left findings to ask about, goes back to read the author's answers written since before the fix, so the review stays open; otherwise owes the summary of the review on the pull request, escaped, with how to go on once it ended, and queues the review_done notice with it. A review with no finding, and a review posted after its fix that asked nothing since, said all on the pull request already. A push the branch's move refused after the review was posted says so on the pull request and ends the run declined.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment and the notice join.
  * @param state The posted state.
@@ -760,11 +808,13 @@ export async function replied(
     return ok(await halted(ports, context, state, movedText, found, 'source'));
   }
   const { chosen = [], text: _text, moved: _moved, ...review } = state.review;
-  if (chosen.length > 0 && askIds(review).length > 0)
+  if (review.stopped === undefined && chosen.length > 0 && askIds(review).length > 0)
     return ok(new Jump('noted', { ...state, review }));
   const lines = summaryOf(state.review);
   const ended = [...lines, doneText].join(' ');
-  if (lines.length > 0) await comment(ports, context, state, 'reviewed', ended, 'source');
+  const summed = review.asks !== undefined && !state.asked.includes('apply');
+  if (lines.length > 0 && !summed)
+    await comment(ports, context, state, 'reviewed', ended, 'source');
   const { number, url } = state.pull;
   const pull: NoticePull = {
     repository: state.project.repository,

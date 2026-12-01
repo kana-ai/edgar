@@ -179,7 +179,8 @@ function reviewLines(review: Posted['review']): string {
     const head = `${finding.id} (${finding.severity ?? 'no severity'}) at ${finding.path}${span}: ${finding.summary}`;
     return [head, ...why, applied].join(' ');
   });
-  return [`Edgar's review: ${review.url}`, ...lines].join('\n');
+  const link = review.url === undefined ? 'not posted yet' : review.url;
+  return [`Edgar's review: ${link}`, ...lines].join('\n');
 }
 
 /**

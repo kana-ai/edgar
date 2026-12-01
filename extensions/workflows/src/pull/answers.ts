@@ -139,13 +139,14 @@ export function openIds(review: Posted['review']): readonly string[] {
 }
 
 /**
- * Lists the open findings the review still asks about: those no fix round applied and the author did not leave.
+ * Lists the open findings the review still asks about: those it asks a person about, every finding on a review that asked before it fixed, that no fix round applied and the author did not leave.
  * @param review The posted review.
  * @returns Their ids.
  */
 export function askIds(review: Posted['review']): readonly string[] {
   const left = new Set(review.left ?? []);
-  return openIds(review).filter((id) => !left.has(id));
+  const asked = new Set(review.asks ?? review.findings.map((finding) => finding.id));
+  return openIds(review).filter((id) => asked.has(id) && !left.has(id));
 }
 
 /**
@@ -408,7 +409,7 @@ const applyBrief = 'Which findings should I apply?';
 const reasonRoom = 200;
 
 /**
- * Asks the question after a review: in full the first time, in one line after, and, once a fix round applied findings, as what was applied in which commit and which findings are still open; the sentences given, such as why the last answer was refused, come first, in the comment and in the notice's text and brief, so the web app and chat say why too.
+ * Asks the question after a review: in full the first time, in one line after, and, once a fix round applied findings, as which findings are still open, after what was applied in which commit unless the review itself said so just before; the sentences given, such as why the last answer was refused, come first, in the comment and in the notice's text and brief, so the web app and chat say why too.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param state The posted state.
@@ -426,7 +427,7 @@ async function asked(
   const done = review.done ?? [];
   const said =
     done.length > 0
-      ? openText(review, lead ?? appliedText(done))
+      ? openText(review, lead ?? (first ? [] : appliedText(done)))
       : lead === undefined
         ? undefined
         : [...lead, againComment].join(' ');
@@ -444,7 +445,7 @@ async function asked(
 }
 
 /**
- * Follows the author's choice: a Skip goes to the reply, findings an earlier round applied are told so and the question is asked again, counted as an exchange, and the rest go to the fix unless the branch moved, which ends the run declined.
+ * Follows the author's choice, or the review's own plan to fix: a Skip goes to the reply, findings an earlier round applied are told so and the question is asked again, counted as an exchange, and the rest go to the fix unless the branch moved, which posts a review not posted yet saying so, and otherwise ends the run declined.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param state The posted state.
@@ -456,7 +457,7 @@ async function followed(
   context: LocalContext,
   state: Posted,
   chosen: readonly string[],
-): Promise<Posted | Jump<'replied' | 'fix' | 'ended', Posted | z.infer<typeof Halt>>> {
+): Promise<Posted | Jump<'replied' | 'fix' | 'ended' | 'threaded', Posted | z.infer<typeof Halt>>> {
   if (chosen.length === 0) return new Jump('replied', state);
   const done = state.review.done ?? [];
   const fresh = chosen.filter((id) => !done.some((each) => each.id === id));
@@ -473,6 +474,10 @@ async function followed(
   }
   if (state.review.moved !== true)
     return new Jump('fix', { ...state, review: { ...state.review, chosen: fresh } });
+  if (state.review.id === undefined) {
+    const { moved: _moved, ...review } = state.review;
+    return new Jump('threaded', { ...state, review: { ...review, stopped: movedText } });
+  }
   const reason = 'the branch moved since the review';
   const found = problem(errors, 'error_flow_declined', { step: 'apply', reason });
   return halted(ports, context, state, movedText, found, 'source');
@@ -490,7 +495,10 @@ export async function offered(
   context: LocalContext,
   state: Posted,
 ): Promise<
-  Result<Posted | Jump<'replied' | 'fix' | 'ended', Posted | z.infer<typeof Halt>>, CallFailure>
+  Result<
+    Posted | Jump<'replied' | 'fix' | 'ended' | 'threaded', Posted | z.infer<typeof Halt>>,
+    CallFailure
+  >
 > {
   const { said, ...review } = state.review;
   const next = { ...state, review };
