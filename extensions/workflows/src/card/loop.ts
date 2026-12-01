@@ -1,4 +1,4 @@
-import { ok, problem, type CallFailure, type Problem, type Result } from '@edgar/core';
+import { err, ok, problem, type CallFailure, type Problem, type Result } from '@edgar/core';
 import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
@@ -33,7 +33,7 @@ export const FixAnswer = z.union([
 ]);
 
 /**
- * Decides after verify: a check whose program is missing tells the card and ends the run, since no code change can fix it; a verified change goes to review's stage settings, unless no check ran at all, neither the project's nor a CI's, which parks on a person before any branch, as the CI stage would refuse it after; a refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows; both park on a person.
+ * Decides after verify: a check whose program is missing tells the card and ends the run, and checks that fail on the base commit too fail the run as temporary, since no code change can fix either; a verified change goes to review's stage settings, unless no check ran at all, neither the project's nor a CI's, which parks on a person before any branch, as the CI stage would refuse it after; a refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows; both park on a person.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The verified or refused state.
@@ -62,16 +62,8 @@ export async function checked(
     return ok(await ask(ports, context, slotted, { waitStep: 'blocked', options, ...advice }));
   }
   const { refusal, outputs, verify: _verify, ...slotted } = state;
-  if (refusal.code === 'error_check_command_missing') {
-    const { kind, fix } = errors.error_check_command_missing;
-    const found: Problem = {
-      code: 'error_check_command_missing',
-      kind,
-      message: refusal.message,
-      fix,
-    };
-    return ok(await halted(ports, context, slotted, `I stopped: ${refusal.message} ${fix}`, found));
-  }
+  const unfixed = await unfixable(ports, context, slotted, refusal);
+  if (unfixed !== undefined) return unfixed;
   const last = slotted.failures.at(-1);
   const next = { ...slotted, failures: [...slotted.failures, refusal] };
   const repeated = last !== undefined && stalled(last, refusal);
@@ -88,6 +80,30 @@ export async function checked(
   return ok(
     await ask(ports, context, next, { waitStep: 'blocked', ...asked, options, recommendation }),
   );
+}
+
+/**
+ * Ends the run on a refusal no change to the code fixes, without counting it against the change: a check whose program is missing tells the card and ends the run; checks that fail on the base commit too fail the run as temporary, so the card is told to retry it once the check environment is fixed.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The state without the refusal.
+ * @param refusal The refusal.
+ * @returns The end of the run, or undefined when a change may fix the refusal.
+ */
+async function unfixable(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Slotted>,
+  refusal: z.infer<typeof Refused>['refusal'],
+): Promise<Result<Jump<'ended', z.infer<typeof Halt>>, CallFailure> | undefined> {
+  const { code, message } = refusal;
+  if (code !== 'error_check_command_missing' && code !== 'error_checks_environment')
+    return undefined;
+  const { kind, fix } = errors[code];
+  const found: Problem = { code, kind, message, fix };
+  if (code === 'error_checks_environment')
+    return err({ ...found, retry: 'temporary', progress: 'not_sent' });
+  return ok(await halted(ports, context, state, `I stopped: ${message} ${fix}`, found));
 }
 
 /**

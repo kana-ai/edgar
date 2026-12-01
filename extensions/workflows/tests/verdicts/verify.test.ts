@@ -1,7 +1,14 @@
 import { err, ok, problem, type Problem, type Result } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
 import { errors } from '../../src/error';
-import { dueChecks, runChecks, type CheckExit, type ProjectCheck } from '../../src/verdicts/verify';
+import {
+  againstBase,
+  brokenEnvironment,
+  dueChecks,
+  runChecks,
+  type CheckExit,
+  type ProjectCheck,
+} from '../../src/verdicts/verify';
 
 const checks: readonly ProjectCheck[] = [
   { name: 'lint', run: 'bun run lint' },
@@ -255,5 +262,41 @@ describe('runChecks on a network failure', () => {
     const pause = async (): Promise<void> => controller.abort();
     await runChecks(one, port.runCheck, controller.signal, pause);
     expect(port.seen.runs).toBe(1);
+  });
+});
+
+describe('againstBase', () => {
+  const red = (output: string) => ok({ exitCode: 1, timedOut: false, output });
+
+  test('a failure on the base commit with another output names the check environment, unless another failure passes there', async () => {
+    const signal = new AbortController().signal;
+    const change = fakePort({ lint: red('port 4101'), test: red('fail') });
+    const ran = await runChecks(checks, change.runCheck, signal);
+    const both = await againstBase(
+      ran,
+      checks,
+      fakePort({ lint: red('port 4102'), test: red('x') }).runCheck,
+      new Set(),
+      signal,
+    );
+    expect(brokenEnvironment(both.checks)?.code).toBe('error_checks_environment');
+    const one = await againstBase(
+      ran,
+      checks,
+      fakePort({ lint: red('port 4102') }).runCheck,
+      new Set(),
+      signal,
+    );
+    expect(one.checks.map((check) => check.passesOnBase)).toEqual([undefined, true]);
+    expect(brokenEnvironment(one.checks)).toBeUndefined();
+  });
+
+  test('a check that passed on the base commit earlier in the run is not run there again', async () => {
+    const signal = new AbortController().signal;
+    const ran = await runChecks(checks, fakePort({ test: red('fail') }).runCheck, signal);
+    const base = fakePort({ test: red('x') });
+    const marked = await againstBase(ran, checks, base.runCheck, new Set(['test']), signal);
+    expect(base.ran).toEqual([]);
+    expect(marked.verdict).toBe('failed');
   });
 });

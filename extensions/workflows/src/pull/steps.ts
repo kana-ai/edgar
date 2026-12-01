@@ -361,7 +361,7 @@ export async function started(
 }
 
 /**
- * Runs the project's checks as card.to-pr does, except that a check the pull request fails before any fix goes on to the review with the diff, listed for the reviewer, since the review reads the change as its author wrote it; the state then reads as passed, since no such check blocks the review. A check that could not start, and a check a fix made fail, still refuse, so no fix that breaks a check is pushed.
+ * Runs the project's checks as card.to-pr does, except that a check the pull request fails before any fix, also one that fails on the base commit too, goes on to the review with the diff, listed for the reviewer, since the review reads the change as its author wrote it; the state then reads as passed, since no such check blocks the review. A check that could not start, and a check a fix made fail, still refuse, so no fix that breaks a check is pushed.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The proved or refused state.
@@ -377,7 +377,9 @@ export async function pullChecked(
   const ran = await verified(ports, context, state, signal);
   if (!ran.ok || 'refusal' in state || !('refusal' in ran.value)) return ran;
   const { refusal, verify } = ran.value;
-  if (refusal.code !== 'error_verify_failed' || verify === undefined) return ran;
+  const failed =
+    refusal.code === 'error_verify_failed' || refusal.code === 'error_checks_environment';
+  if (!failed || verify === undefined) return ran;
   const failing = verify.checks.filter((check) => check.verdict !== 'passed');
   const names = failing.map((check) => check.name);
   const { checks = [], conversation = [], failing: before = [] } = state.context ?? {};
@@ -394,7 +396,7 @@ export async function pullChecked(
 }
 
 /**
- * Names a refusal that kept the checks from running at all: a program a check runs that is missing, or a check environment the run could not get, such as a stack slot another run holds; no change to the pull request fixes either, so neither reads as a failing check.
+ * Names a refusal no change to the pull request fixes: a program a check runs that is missing, a check environment the run could not get, such as a stack slot another run holds, or checks that fail on the base commit too; none reads as a failing check.
  * @param refusal The refusal.
  * @returns The problem the run ends with, or undefined when the checks ran.
  */
@@ -407,7 +409,11 @@ function unrunChecks(refusal: {
     const { kind, fix } = errors.error_check_command_missing;
     return { code: refusal.code, kind, message, fix };
   }
-  if (refusal.code !== 'error_slot_environment_failed') return undefined;
+  if (
+    refusal.code !== 'error_slot_environment_failed' &&
+    refusal.code !== 'error_checks_environment'
+  )
+    return undefined;
   const fix =
     'Ask me for the review again once the environment the checks run in is free or fixed.';
   return { code: refusal.code, kind: 'unavailable', message, fix };

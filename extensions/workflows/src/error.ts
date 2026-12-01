@@ -65,6 +65,12 @@ export const errors = {
     description: 'These checks did not pass: #{checks}.',
     fix: 'Fix the change so every check passes.',
   },
+  error_checks_environment: {
+    kind: 'unavailable',
+    description:
+      'The checks fail without my change too, so their environment is broken, not the change: #{checks} failed on the base commit with #{lines}.',
+    fix: 'Fix the environment the checks run in, such as a service or a tool they need, then retry the run from its page.',
+  },
   error_work_unfinished: {
     kind: 'invalid',
     description: 'The implementer left part of the plan undone: #{items}.',

@@ -1401,6 +1401,33 @@ describe('pullReview', () => {
     expect(state.commits).toEqual([]);
   });
 
+  test('a check the pull request fails on the base commit too still goes on to the review', async () => {
+    const state = world();
+    state.verifyExit = { exitCode: 1, timedOut: false, output: 'Error: refused at port 4101' };
+    state.baseline = { exitCode: 1, timedOut: false, output: 'Error: refused at port 4102' };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).toContain('agent:review');
+    expect(state.log.filter((entry) => entry === 'base:check')).toHaveLength(1);
+  });
+
+  test('a check the applied fix fails on the base commit too stops the run with the environment code, and nothing is pushed', async () => {
+    const state = world();
+    state.replies.bounce = upheld;
+    state.answers.push(byAuthor('apply_all'));
+    const broke = (each: World) => {
+      each.verifyExit = { exitCode: 1, timedOut: false, output: 'Error: refused at port 4101' };
+      each.baseline = { exitCode: 1, timedOut: false, output: 'Error: refused at port 4102' };
+    };
+    state.effects.fix = [(each) => [broke, fixTo('tree-2')].forEach((effect) => effect(each))];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure?.code).toBe('error_checks_environment');
+    expect(state.owed.at(-1)?.desired).toStartWith(
+      'I could not run the checks, so I stopped the review:',
+    );
+    expect(state.commits).toEqual([]);
+  });
+
   test('a check the pull request already failed does not hold back the push of a fix', async () => {
     const state = world();
     state.verifyExit = { exitCode: 1, timedOut: false };
