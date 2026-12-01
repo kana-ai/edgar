@@ -7,7 +7,6 @@ import {
   appCredential,
   credentialOf,
   fixedCredential,
-  gitCredential,
   githubVariables,
   signedJwt,
 } from '../../src/client/token';
@@ -370,25 +369,5 @@ describe('credentialOf', () => {
       fetch: fake.fetch,
     });
     expect([valueOf(await fixed.current()), fixed.renew]).toEqual(['ghp_token', undefined]);
-  });
-});
-
-describe('gitCredential', () => {
-  test('reads the token, or the App through api.github.com only, and nothing from a wrong set', async () => {
-    const fake = replay([issued('ghs_git', 60)]);
-    const token = gitCredential({ GITHUB_TOKEN: 'ghp_token', GITHUB_APP_ID: '' }, fake.fetch);
-    expect(token === undefined ? 'none' : valueOf(await token.current())).toBe('ghp_token');
-    const environment = {
-      GITHUB_APP_ID: '123456',
-      GITHUB_APP_INSTALLATION_ID: '42',
-      GITHUB_APP_PRIVATE_KEY: pair.privateKey,
-    };
-    const signed = gitCredential(environment, fake.fetch);
-    expect(signed === undefined ? 'none' : valueOf(await signed.current())).toBe('ghs_git');
-    expect(fake.sent.map((sent) => sent.url)).toEqual([tokenUrl]);
-    expect(
-      gitCredential({ ...environment, GITHUB_TOKEN: 'ghp_token' }, fake.fetch),
-    ).toBeUndefined();
-    expect(gitCredential({}, fake.fetch)).toBeUndefined();
   });
 });

@@ -1,4 +1,5 @@
 import type { Forge } from '@edgar/core';
+import { credentialOf } from '../client/token';
 import { checks, log, rerun } from './checks';
 import { comments, requestReview } from './comments';
 import { commit } from './commit';
@@ -11,13 +12,18 @@ import { commitOf } from './tree';
 import type { GithubForgeContext } from './request';
 
 /**
- * Builds the GitHub forge: branches, commits, draft pull requests, their labels and body, a request for Edgar's review by its label and one comment, reviews with line notes and replies in a note's thread, alone or as one review that resolves their threads, the withdrawal of Edgar's own request for changes, checks and what a check reports, every name checked before a request.
+ * Builds the GitHub forge: git's sign-in to github.com for private clones, with the forge's own token, branches, commits, draft pull requests, their labels and body, a request for Edgar's review by its label and one comment, reviews with line notes and replies in a note's thread, alone or as one review that resolves their threads, the withdrawal of Edgar's own request for changes, checks and what a check reports, every name checked before a request.
  * @param context The token and the host's fetcher.
  * @returns The forge.
  */
 export function githubForge(context: GithubForgeContext): Forge {
   return {
     configuration: ['.github/**', 'CODEOWNERS', '**/CODEOWNERS'],
+    git: {
+      host: 'github.com',
+      username: 'x-access-token',
+      token: () => credentialOf(context).current(),
+    },
     head: (repository, name, signal) => head(context, repository, name, signal),
     branch: (repository, name, sha, signal) => branch(context, repository, name, sha, signal),
     commit: (request, signal) => commit(context, request, signal),
