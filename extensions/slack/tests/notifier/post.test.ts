@@ -115,6 +115,7 @@ describe('post', () => {
   test("posts how a run that never posted ended to the questions channel, with its card's key and the card comment's sentence", async () => {
     const ended: Notice = {
       kind: 'ended',
+      outcome: 'stopped',
       card: { id: 'ENG-3', url: undefined, title: 'Fix the login', source: undefined },
       text: 'I stopped: the run ran out of time. Retry the run from its page.',
     };
@@ -426,6 +427,7 @@ describe('every post is shaped as earlier versions posted it, with no run line o
       'how a run ended',
       {
         kind: 'ended',
+        outcome: 'stopped',
         card,
         text: 'I stopped at the Slot step.',
         link: 'Open run',

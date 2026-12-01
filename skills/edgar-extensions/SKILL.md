@@ -26,7 +26,7 @@ Judge in this order: correctness, then security, then data safety, then performa
 3. **Write the error catalog** (`src/error.ts`) and the mapping table (`src/client/mapping.ts`) before any slot.
 4. **Save fixtures** of the documented responses you map, with fake values, under `tests/fixtures/`.
 5. **Write each slot's tests first,** against a replaying fake fetcher, then the slot.
-6. **Write the README** (below).
+6. **Write the guide and the README** (below).
 7. **Register it** if it ships with EDGAR (below).
 8. **Run the review list** at the end of this skill, and the checks in `edgar-engineering`.
 
@@ -49,7 +49,7 @@ The definition (`packages/core/src/extension/types.ts`):
 
 - `name` and `version`. The name is also the default mount id.
 - `options`: a zod schema the workspace's options must pass. Use `z.strictObject` and `.default({})` or `.prefault({})`, so a mount with no options works.
-- `environment`: a `z.object` of the variables it reads. Parse each token with `secret` (`z.string().max(500).pipe(secret)` in `extensions/github/src/index.ts`).
+- `environment`: a `z.object` of the variables it reads. Parse each token with `secret` (`z.string().max(500).pipe(secret)` in `extensions/github/src/client/token.ts`).
 - `hosts`: the exact https hostnames it may fetch, or `*.` and a name for one label. At most 32, no IP addresses.
 - The slots it fills, and nothing else.
 
@@ -99,7 +99,7 @@ Every port method takes an `AbortSignal` and returns a `Result` whose error is a
 
 **tracker** (`sources/tracker.ts`): `write(owed, signal)` sets one slot (`comment:<name>`, `status`, `labels`, `reaction:seen` or `assignee`, whose desired value `self` means EDGAR's own account) to its desired value and returns the `remoteId`. A `status` from a feeder's `statuses` is a JSON object `{"state": ..., "ahead": [...]}`: move the card to `state` only when it is not completed, canceled, already there or in an `ahead` state, as `extensions/linear/src/issues/write.ts` does. `find(owed, signal)` answers `present` or `absent` for a write whose answer was lost. A comment carries `marker(owed.operationId)`, and `find` counts only markers on comments written by EDGAR's own account.
 
-**forge** (`sources/forge.ts`): `head`, `branch`, `commit`, `pull`, `findPull`, `openDraft`, `checks`, `rerun` and `ready`, and optionally `log` and `contains`. A branch that already points at the commit is success; a commit refuses a moved head as a conflict; a pull request is merged only when the forge says so, and only then carries its `mergeCommit`; `contains` says whether a commit holds another, itself included; `openDraft` always opens a draft; a check with no conclusion is `pending` and one the forge could not report is `unavailable`, never `passed`. There is no merge method.
+**forge** (`sources/forge.ts`): `head`, `branch`, `commit`, `pull`, `findPull`, `openDraft`, `checks`, `rerun` and `ready`, and optionally `configuration`, `comments`, `log`, `commitOf`, `branchProtected`, `contains`, `label`, `requestReview`, `editBody`, `review` and `replyNote`. A branch that already points at the commit is success; a commit refuses a moved head as a conflict; a pull request is merged only when the forge says so, and only then carries its `mergeCommit`; `contains` says whether a commit holds another, itself included; `openDraft` always opens a draft; a check with no conclusion is `pending` and one the forge could not report is `unavailable`, never `passed`. There is no merge method.
 
 **notifier** (`sources/notifier.ts`): `post(delivery, signal)` posts one `Notice` and returns its `thread`; `find(delivery, signal)` returns the thread, or `absent`, counting only EDGAR's own posts that carry the operation id. Handle every `Notice` kind with an exhaustive switch.
 
@@ -134,16 +134,22 @@ Every port method takes an `AbortSignal` and returns a `Result` whose error is a
 - Fixtures are the vendor's documented response shapes (status, headers and body) for each row you map, saved under `tests/fixtures/` with fake ids and tokens, and replayed by a fake fetcher (`tests/fixtures/replay.ts`).
 - Test every row, the `unexpected` fallback, a timeout, a body over the cap, and a refused host.
 
-## README
+## Guide and README
 
-Each extension has a `README.md` in plain English, as `extensions/docker/README.md` does. It says:
+Each extension has one guide, `docs/guides/<name>.md`, that holds every fact about it, as `docs/guides/docker.md` does. It uses these sections, in this order, and says "None." in one that has nothing:
 
-- what the extension does, and which slots it fills;
-- the token it needs, its scopes and where to make it, never a real value;
-- every option, with its default;
-- every variable, and that a mount can rename it;
-- the hosts it calls, and why each one;
-- its limits: pages, byte caps, rate limits and what it never does.
+1. `## What it does`: what it gives EDGAR, and which slots it fills.
+2. `## Before you start`: accounts, scopes and permissions, and a link to the vendor's page for making the token or app, never a real value.
+3. `## Set it up`: numbered steps, the mount in `edgar.config.ts` and the project file lines.
+4. `## Options`: every option from the factory's schema, with its type, default, allowed values and what it does.
+5. `## Environment variables`: every variable, whether it is required, and that a mount can rename it.
+6. `## Hosts it reaches`: every host, and why.
+7. `## What it writes back`: left out for a read-only extension.
+8. `## Limits`: pages, byte caps, rate limits, what it never does, and what is not yet built.
+9. `## Errors`: one row per code in `src/error.ts`, with when and the fix, and a link to `docs/reference/errors.md`.
+10. `## Troubleshooting`: what a person sees, and what to do.
+
+Its `README.md` is the short page npm shows: a title, one paragraph on what it gives, a minimal mount snippet, and a link to the guide as `https://github.com/kana-ai/edgar/blob/main/docs/guides/<name>.md`, so the link works on npm. No options, variables or limits in the README: they live in the guide only.
 
 ## Registering a built-in
 
@@ -195,7 +201,7 @@ A paged read:
 - [ ] Positions and cursors are opaque, bounded and parsed back with a catalog problem on failure.
 - [ ] No refused input is echoed in a failure, and vendor answers are parsed with `z.object`, with fields the vendor leaves out when empty handled.
 - [ ] The port's contract holds in every edge case, the same as the port's other providers (an empty secret is `not_found` in every store).
-- [ ] The README covers the token, options, variables, hosts and limits.
+- [ ] The guide in `docs/guides/<name>.md` has every section, every option, variable, host and error code; the README is short and links to it.
 - [ ] A built-in is registered in `builtin.ts` and `packages/extensions/package.json`.
 
 ## Output shape

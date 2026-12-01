@@ -119,7 +119,7 @@ describe('timelineOf', () => {
       timelineOf(waiting, [asking], now).stages[0]?.steps[0]?.tag,
     ]).toEqual([
       { text: 'Parked', tone: 'bad' },
-      { text: 'Waiting on you', tone: 'wait' },
+      { text: 'Waiting', tone: 'wait' },
     ]);
   });
 
