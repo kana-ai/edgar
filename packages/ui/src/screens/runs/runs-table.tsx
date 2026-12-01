@@ -148,6 +148,7 @@ export type RunsTableProps = {
   fit: Fit;
   /** Whether the Est. cost column shows: only to a person who may see costs. */
   costs: boolean;
+  /** Opens a run from a click on its row on a phone, which has no line under a run; wider, the click opens the line. */
   onOpen: (id: string) => void;
   page: RunsPage;
   onPageChange: (page: number) => void;
@@ -157,7 +158,7 @@ export type RunsTableProps = {
 };
 
 /**
- * The page of runs, newest first, with the pager under it.
+ * The page of runs, newest first, with the pager under it; a click on a run opens its line of links and shortcuts.
  * @param props The rows, the room the table has, the page and the handlers.
  * @returns The table and its pager.
  */
@@ -207,7 +208,7 @@ export const RunsTable = ({
           columns={shown}
           rows={rows}
           rowKey={(r) => r.id}
-          onSelect={onOpen}
+          onSelect={fit === 'phone' ? onOpen : toggle}
           stickyHeader
           detail={
             fit === 'phone'
