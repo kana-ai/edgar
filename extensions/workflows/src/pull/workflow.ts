@@ -118,7 +118,7 @@ function postSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 5,
       kind: 'local',
       show: true,
-      jumps: ['discuss', 'noted', 'offered', 'replied', 'ended'],
+      jumps: ['discuss', 'noted', 'replied', 'ended'],
       input: ApplyAnswer,
       output: z.union([Posted, Halt]),
       run: (context, answer) => chosen(ports, context, answer),
