@@ -1,16 +1,11 @@
 import { useState } from 'react';
 import { Button } from '#ui/button/index';
-import { StatusChip, StatusIcon } from '#ui/data-display/index';
+import { StatusChip } from '#ui/data-display/index';
 import { Notice, StatePage } from '#ui/feedback/index';
+import { usePaged } from '#ui/navigation/index';
 import { Add01Icon, ChatGptIcon, ClaudeIcon, Icon } from '#ui/icon/index';
 import { Figure } from '#ui/screens/figures/index';
-import {
-  type Editing,
-  Mono,
-  PageTitle,
-  Row,
-  Section,
-} from '#ui/screens/settings/sections/settings-rows';
+import { type Editing, PageTitle, Row, Section } from '#ui/screens/settings/sections/settings-rows';
 import { keyName, PROVIDER_NAMES } from '#ui/screens/settings/settings-logic';
 import type { KeyProvider, ModelKey } from '#ui/screens/settings/types';
 
@@ -23,10 +18,10 @@ const State = ({ modelKey }: { modelKey: ModelKey }) => {
   switch (modelKey.state) {
     case 'active':
       return (
-        <span className="flex items-center gap-1.5 text-body whitespace-nowrap text-ink">
-          <StatusIcon state="succeeded" />
-          {modelKey.checked === undefined ? 'Works' : `Works · checked ${modelKey.checked}`}
-        </span>
+        <StatusChip
+          state="succeeded"
+          label={modelKey.checked === undefined ? 'Works' : `Works · checked ${modelKey.checked}`}
+        />
       );
     case 'limited':
       return (
@@ -48,10 +43,7 @@ const State = ({ modelKey }: { modelKey: ModelKey }) => {
 };
 
 const helpOf = (modelKey: ModelKey): string =>
-  [
-    modelKey.kind === 'api_key' ? 'API key' : 'Subscription',
-    ...(modelKey.mine ? [] : [modelKey.owner]),
-  ].join(' · ');
+  modelKey.kind === 'api_key' ? 'API key' : 'Subscription · pays only for runs you start';
 
 const KeyRow = ({
   modelKey,
@@ -72,44 +64,41 @@ const KeyRow = ({
             <Icon icon={BRAND[modelKey.provider]} size={16} />
           </span>
         }
-        label={PROVIDER_NAMES[modelKey.provider]}
+        label={name}
         help={helpOf(modelKey)}
       >
         <State modelKey={modelKey} />
-        {modelKey.mine ? (
-          <>
-            <Button
-              busy={testing}
-              aria-label={`${modelKey.state === 'broken' ? 'Test again' : 'Test'}: ${name}`}
-              onClick={() => {
-                setTesting(true);
-                onTest(modelKey.id).then(
-                  () => {
-                    setTesting(false);
-                  },
-                  (bug: unknown) => {
-                    setTesting(false);
-                    reportError(bug);
-                  },
-                );
-              }}
-            >
-              {modelKey.state === 'broken' ? 'Test again' : 'Test'}
-            </Button>
-            <Button
-              aria-label={`Remove: ${name}`}
-              onClick={() => {
-                onRemove(modelKey.id);
-              }}
-            >
-              Remove
-            </Button>
-          </>
-        ) : null}
+        <Button
+          busy={testing}
+          aria-label={`Test: ${name}`}
+          onClick={() => {
+            setTesting(true);
+            onTest(modelKey.id).then(
+              () => {
+                setTesting(false);
+              },
+              (bug: unknown) => {
+                setTesting(false);
+                reportError(bug);
+              },
+            );
+          }}
+        >
+          Test
+        </Button>
+        <Button
+          variant="quiet"
+          aria-label={`Remove: ${name}`}
+          onClick={() => {
+            onRemove(modelKey.id);
+          }}
+        >
+          Remove
+        </Button>
       </Row>
       {modelKey.state === 'broken' ? (
         <Notice tone="bad" className="-mt-1.5 pb-3 text-[12.5px] leading-[18px]">
-          {`${PROVIDER_NAMES[modelKey.provider]} refused this key at its last check. Runs do not use it. Test it again, or remove it and add a fresh one.`}
+          {`${PROVIDER_NAMES[modelKey.provider]} refused this key. Runs skip it. Add a new key, then remove this one.`}
         </Notice>
       ) : null}
     </>
@@ -117,7 +106,7 @@ const KeyRow = ({
 };
 
 export type KeysSectionProps = {
-  /** Left out when they did not load. */
+  /** Your own keys; left out when they did not load. */
   keys: readonly ModelKey[] | undefined;
   editing: Editing;
   onTest: (keyId: string) => Promise<void>;
@@ -127,12 +116,37 @@ export type KeysSectionProps = {
 };
 
 const AddButton = ({ onAdd }: { onAdd: () => void }) => (
-  <Button startIcon={<Icon icon={Add01Icon} size={14} />} onClick={onAdd}>
+  <Button variant="primary" startIcon={<Icon icon={Add01Icon} size={14} />} onClick={onAdd}>
     Add a model key
   </Button>
 );
 
-/** Model keys that agent runs call: each member's own, every member's for an Admin. */
+const KeyList = ({
+  keys,
+  onTest,
+  onRemove,
+}: {
+  keys: readonly ModelKey[];
+  onTest: (keyId: string) => Promise<void>;
+  onRemove: (keyId: string) => void;
+}) => {
+  const [shown, pager] = usePaged(
+    keys,
+    keys.length === 1 ? 'key' : 'keys',
+    'ps-0 pe-0',
+    'Pages of keys',
+  );
+  return (
+    <>
+      {shown.map((modelKey) => (
+        <KeyRow key={modelKey.id} modelKey={modelKey} onTest={onTest} onRemove={onRemove} />
+      ))}
+      {pager}
+    </>
+  );
+};
+
+/** Your own model keys, for every member, Admins included: a key is personal and pays only for the runs you start. */
 export const KeysSection = ({
   keys,
   editing,
@@ -143,11 +157,17 @@ export const KeysSection = ({
 }: KeysSectionProps) => (
   <>
     <PageTitle title="Model keys" editing={{ ...editing, readOnly: false }}>
-      Your Anthropic and OpenAI keys for agent runs. A key is checked with one small model call
-      before it is kept, and is never shown again. Only its owner can test or remove a key. Same as{' '}
-      <Mono>edgar credentials add</Mono>.
+      Keys you add pay for the model calls in your runs. Only you see them here, Admins included.
     </PageTitle>
-    <Section title="Keys">
+    <Section
+      title="Your keys"
+      description={
+        keys === undefined || keys.length === 0
+          ? undefined
+          : 'EDGAR checks each key with one small model call. You never see a key again.'
+      }
+      action={keys === undefined || keys.length === 0 ? undefined : <AddButton onAdd={onAdd} />}
+    >
       {keys === undefined ? (
         <StatePage
           size="section"
@@ -167,17 +187,13 @@ export const KeysSection = ({
           title="No model keys yet"
           action={<AddButton onAdd={onAdd} />}
         >
-          Add an Anthropic or OpenAI key so the agent runs you start can call a model.
+          Your runs use the workspace’s keys. Add your own subscription or API key to pay for your
+          runs yourself.
         </StatePage>
       ) : null}
-      {keys?.map((modelKey) => (
-        <KeyRow key={modelKey.id} modelKey={modelKey} onTest={onTest} onRemove={onRemove} />
-      ))}
+      {keys === undefined || keys.length === 0 ? null : (
+        <KeyList keys={keys} onTest={onTest} onRemove={onRemove} />
+      )}
     </Section>
-    {keys === undefined || keys.length === 0 ? null : (
-      <div className="mt-3 flex justify-end">
-        <AddButton onAdd={onAdd} />
-      </div>
-    )}
   </>
 );
