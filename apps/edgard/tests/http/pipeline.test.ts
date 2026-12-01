@@ -178,6 +178,32 @@ describe('the API pipeline', () => {
     expect((await statuses('admin')).filter((status) => status === 403)).toEqual([]);
   });
 
+  it('answers the integrations to an admin and refuses them to a viewer and an operator before any handler runs', async () => {
+    const ran: string[] = [];
+    const extensions: OutputOf<'extensions'> = {
+      mounts: [],
+      available: [],
+      count: 0,
+      nextCursor: null,
+    };
+    const handlers: Handlers = {
+      extensions: async () => {
+        ran.push('extensions');
+        return ok(extensions);
+      },
+    };
+    const answers = await Promise.all(
+      (['viewer', 'operator', 'admin'] as const).map((role) =>
+        send(setup({ role, handlers }).pipeline, '/v1/extensions'),
+      ),
+    );
+    expect([answers.map((answer) => answer.status), answers[0]?.body, ran]).toMatchObject([
+      [403, 403, 200],
+      { error: { code: 'not_permitted' } },
+      ['extensions'],
+    ]);
+  });
+
   it('refuses turning a feeder off or on and starting a card run to a viewer before any handler runs', async () => {
     const ran: string[] = [];
     const unused: Problem = { code: 'error_test_unused', kind: 'internal', message: 'm', fix: 'f' };

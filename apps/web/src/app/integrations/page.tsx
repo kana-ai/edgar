@@ -6,12 +6,12 @@ import { loadIntegrations } from '#web/library/services/integrations';
 import { shellOf } from '#web/library/services/shell';
 
 /**
- * Integrations: every mounted extension with the doctor's checks, run anew on each visit.
+ * Integrations: every mounted extension with the doctor's checks, run anew on each visit; only an Admin may read them, so anyone else sees the closed door.
  * @returns The Integrations page.
  */
 export default async function Page() {
   const client = await requestClient();
-  const [shell, integrations] = await Promise.all([shellOf(client), loadIntegrations(client)]);
+  const shell = await shellOf(client);
   if (!shell.ok) {
     return (
       <Refused
@@ -22,7 +22,19 @@ export default async function Page() {
       />
     );
   }
-  const { waitingCount, viewer } = shell.value;
+  const { waitingCount, admin } = shell.value;
+  if (!admin) {
+    return (
+      <Refused
+        current="integrations"
+        title="Integrations"
+        waitingCount={waitingCount}
+        state="denied"
+        sentence="Only an Admin sees the integrations."
+      />
+    );
+  }
+  const integrations = await loadIntegrations(client);
   if (integrations.kind === 'refused') {
     return (
       <Refused
@@ -38,7 +50,7 @@ export default async function Page() {
     <IntegrationsView
       integrations={integrations.integrations}
       choices={integrations.choices}
-      canManage={!viewer}
+      canManage
       waitingCount={waitingCount}
     />
   );

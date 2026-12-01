@@ -8,7 +8,7 @@ const linksOf = (costs: boolean | undefined) =>
   ]);
 
 describe('navGroups', () => {
-  test('lists Agents and Usage for a person who may see costs, and when left unsaid', () => {
+  test('lists Agents, Integrations and Usage for a person who may see costs, and when left unsaid', () => {
     const shown = [
       ['Work', ['Home', 'Runs', 'Chat']],
       ['Build', ['Agents', 'Integrations', 'Releases']],
@@ -18,10 +18,10 @@ describe('navGroups', () => {
     expect(linksOf(undefined)).toEqual(shown);
   });
 
-  test('leaves Usage and Agents out for a person who may not see costs', () => {
+  test('leaves Usage, Agents and Integrations out for a person who may not see costs', () => {
     expect(linksOf(false)).toEqual([
       ['Work', ['Home', 'Runs', 'Chat']],
-      ['Build', ['Integrations', 'Releases']],
+      ['Build', ['Releases']],
       ['Workspace', ['Settings']],
     ]);
   });
