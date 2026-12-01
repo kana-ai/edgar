@@ -4,7 +4,7 @@ import type { Role } from '../wire/fields';
 
 /** One route of the API: how it is called, who may call it, what it takes and answers, and how the tools and the command line expose it. */
 export interface Route {
-  readonly method: 'GET' | 'POST';
+  readonly method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   readonly path: `/v1/${string}`;
   readonly role: Role;
   readonly input: z.ZodObject;

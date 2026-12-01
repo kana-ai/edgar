@@ -44,6 +44,7 @@ describe('accountOf', () => {
       ok: true,
       value: {
         email: 'lena@example.com',
+        name: null,
         role: 'operator',
         waitingOnYou: 2,
         running: 1,
@@ -62,6 +63,7 @@ describe('accountOf', () => {
       ok: true,
       value: {
         email: 'lena@example.com',
+        name: null,
         role: 'operator',
         waitingOnYou: 2,
         running: 0,

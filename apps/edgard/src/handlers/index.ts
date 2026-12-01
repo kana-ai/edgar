@@ -1,5 +1,10 @@
 import type { Handlers } from '../http/pipeline';
-import { createAccount, createMembers, type AccountDependencies } from './account';
+import {
+  createAccount,
+  createAccountName,
+  createMembers,
+  type AccountDependencies,
+} from './account';
 import {
   createRunsCancel,
   createRunsDelete,
@@ -34,6 +39,7 @@ import {
   createMemoriesSearch,
   type MemoryDependencies,
 } from './memories';
+import { createAccountLeave } from './membership';
 import { createChatMessages } from './messages';
 import { createReleases } from './releases';
 import { createRunsGet, createRunsList } from './runs';
@@ -68,6 +74,8 @@ export type HandlerDependencies = AccountDependencies &
 export function createHandlers(dependencies: HandlerDependencies): Handlers {
   return {
     account: createAccount(dependencies),
+    accountName: createAccountName(dependencies),
+    accountLeave: createAccountLeave(dependencies),
     members: createMembers(dependencies),
     runsList: createRunsList(dependencies),
     runsGet: createRunsGet(dependencies),

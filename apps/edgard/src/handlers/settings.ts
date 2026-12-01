@@ -82,6 +82,24 @@ async function readCode(root: string): Promise<Result<SavedFile | undefined, Pro
 }
 
 /**
+ * Checks that a change was edited from edgar.toml as it is now, refusing `edgar.config.ts` and a base hash that is not the file's.
+ * @param saved edgar.toml as it is now.
+ * @param change The change.
+ * @returns The saved file, or why the change is refused.
+ */
+function checkBase(
+  saved: SavedFile,
+  change: ParsedOf<'settingsChange'>,
+): Result<SavedFile, Problem> {
+  if (change.file !== fileName) {
+    return err(problem(errors, 'error_settings_file_refused', { file: change.file }));
+  }
+  return saved.sha256 === change.baseSha256
+    ? ok(saved)
+    : err(problem(errors, 'error_settings_stale'));
+}
+
+/**
  * Reads the file a change was edited from, refusing `edgar.config.ts` and a base hash that is not the file's now.
  * @param root The workspace root.
  * @param change The change.
@@ -91,14 +109,8 @@ async function baseOf(
   root: string,
   change: ParsedOf<'settingsChange'>,
 ): Promise<Result<SavedFile, Problem>> {
-  if (change.file !== fileName) {
-    return err(problem(errors, 'error_settings_file_refused', { file: change.file }));
-  }
   const saved = await readSaved(root);
-  if (!saved.ok) return saved;
-  return saved.value.sha256 === change.baseSha256
-    ? saved
-    : err(problem(errors, 'error_settings_stale'));
+  return saved.ok ? checkBase(saved.value, change) : saved;
 }
 
 /**
@@ -196,23 +208,51 @@ async function takeLock(path: string): Promise<Result<void, Problem>> {
 }
 
 /**
- * Writes a change while holding the lock: the hash check, the schema check and the move into place, so a second writer between them is refused.
- * @param root The workspace root.
- * @param change The change.
- * @returns Nothing, or why the change is refused.
+ * Parses a text of edgar.toml against the workspace schema, as the server does when it starts.
+ * @param content The text.
+ * @returns The parsed file, or `error_settings_invalid` with every problem's sentence.
  */
-async function saveLocked(
+export function parseSettings(content: string): Result<WorkspaceFile, Problem> {
+  const parsed = parseTomlFile(fileName, content, WorkspaceFile);
+  if (parsed.ok) return parsed;
+  const reason = parsed.error.map((entry) => entry.message).join(' ');
+  return err(problem(errors, 'error_settings_invalid', { reason }));
+}
+
+/** Turns edgar.toml as it is now into the text to write, or refuses the change. */
+type SettingsEdit = (saved: SavedFile) => Promise<Result<string, Problem>>;
+
+/**
+ * Writes an edit while holding the lock: the read, the edit, the schema check and the move into place, so a second writer between them is refused.
+ * @param root The workspace root.
+ * @param edit The edit.
+ * @returns Nothing, or why the edit is refused.
+ */
+async function saveLocked(root: string, edit: SettingsEdit): Promise<Result<void, Problem>> {
+  const saved = await readSaved(root);
+  if (!saved.ok) return saved;
+  const content = await edit(saved.value);
+  if (!content.ok) return content;
+  const parsed = parseSettings(content.value);
+  return parsed.ok ? writeSettings(root, content.value) : parsed;
+}
+
+/**
+ * Edits edgar.toml as the one writer of the file does: holding a lock file beside it from the read to the move, and removing the lock after, whatever the outcome.
+ * @param root The workspace root.
+ * @param edit The edit.
+ * @returns Nothing, or why the edit is refused.
+ */
+export async function editSettings(
   root: string,
-  change: ParsedOf<'settingsChange'>,
+  edit: SettingsEdit,
 ): Promise<Result<void, Problem>> {
-  const base = await baseOf(root, change);
-  if (!base.ok) return base;
-  const parsed = parseTomlFile(fileName, change.content, WorkspaceFile);
-  if (!parsed.ok) {
-    const reason = parsed.error.map((entry) => entry.message).join(' ');
-    return err(problem(errors, 'error_settings_invalid', { reason }));
-  }
-  return writeSettings(root, change.content);
+  const lock = join(root, lockName);
+  const held = await takeLock(lock);
+  if (!held.ok) return held;
+  const written = await saveLocked(root, edit);
+  await fromPromise(() => rm(lock, { force: true }), describeThrown);
+  return written;
 }
 
 /**
@@ -340,7 +380,7 @@ export function createSettingsPreview(
 }
 
 /**
- * Builds the handler that writes a change to edgar.toml when it parses and names the file's current hash, holding a lock file beside edgar.toml from the hash check to the move and removing it after, whatever the outcome, then runs the doctor. edgard reads edgar.toml when it starts, so the report ends with a warning that a restart applies the change.
+ * Builds the handler that writes a change to edgar.toml through `editSettings` when it parses and names the file's current hash, then runs the doctor. edgard reads edgar.toml when it starts, so the report ends with a warning that a restart applies the change.
  * @param dependencies The workspace root and the doctor.
  * @returns The handler.
  */
@@ -348,11 +388,10 @@ export function createSettingsChange(
   dependencies: SettingsDependencies,
 ): Handler<'settingsChange'> {
   return async (input) => {
-    const lock = join(dependencies.root, lockName);
-    const held = await takeLock(lock);
-    if (!held.ok) return held;
-    const written = await saveLocked(dependencies.root, input);
-    await fromPromise(() => rm(lock, { force: true }), describeThrown);
+    const written = await editSettings(dependencies.root, async (saved) => {
+      const base = checkBase(saved, input);
+      return base.ok ? ok(input.content) : base;
+    });
     if (!written.ok) return written;
     const report = reportOf(await dependencies.runDoctor());
     return ok({

@@ -3,6 +3,7 @@ import { Account } from '@edgar/contracts';
 /** An operator with two runs waiting and three running, two of them in web-app. */
 export const account = Account.parse({
   email: 'lena@example.com',
+  name: null,
   role: 'operator',
   waitingOnYou: 2,
   running: 3,

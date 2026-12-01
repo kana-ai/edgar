@@ -4,13 +4,30 @@ import { Identifier, Instant, Limit, ProjectSlug, Role } from './fields';
 /** One project the person can see, and how many of its runs are running, as the Runs page counts them. */
 const ProjectRunning = z.strictObject({ name: ProjectSlug, running: z.number().int().min(0) });
 
-/** Who is signed in, their role, how many runs wait on them, and how many run in each project they can see. */
+/** Who is signed in, the name they gave themselves or null, their role, how many runs wait on them, and how many run in each project they can see. */
 export const Account = z.strictObject({
   email: z.email().max(320),
+  name: z.string().max(120).nullable(),
   role: Role,
   waitingOnYou: z.number().int().min(0),
   running: z.number().int().min(0),
   projects: z.array(ProjectRunning).max(500),
+});
+
+/** The name a person gives themselves: trimmed, 1 to 120 characters, with no control characters. */
+export const AccountNameInput = z.strictObject({
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(120)
+    .regex(/^\P{Cc}*$/u, 'use no control characters'),
+});
+
+/** What leaving the workspace did: the caller's grant is now none, and how many of their model keys were retired. */
+export const AccountLeft = z.strictObject({
+  left: z.literal(true),
+  keysRemoved: z.number().int().min(0),
 });
 
 /** A page of a list: the cursor the page before gave, and how many rows to answer. */

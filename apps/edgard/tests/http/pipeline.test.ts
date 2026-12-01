@@ -15,6 +15,7 @@ const refusing: Authentication = async () =>
 
 const account: OutputOf<'account'> = {
   email: 'one@example.com',
+  name: null,
   role: 'viewer',
   waitingOnYou: 0,
   running: 0,

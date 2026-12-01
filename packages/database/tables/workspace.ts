@@ -18,6 +18,7 @@ export interface MembersTable {
   readonly identity: string;
   readonly email: string;
   readonly display_name: string;
+  readonly name: string | null;
   readonly created_at: Generated<Date>;
   readonly archived_at: Date | null;
 }
