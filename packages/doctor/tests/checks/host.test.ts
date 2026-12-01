@@ -152,6 +152,17 @@ describe('checkHost', () => {
     expect(stack?.detail).toContain('STACK_USER, STACK_POOL_SIZE, WORKSPACE_ROOT');
   });
 
+  test('fails the stack helper with the reason when its settings file cannot be read', async () => {
+    const denied = err("EACCES: permission denied, open '/etc/edgar-sessions.conf'");
+    const [, stack] = await checkHost([], sessions, true, probes(ok(''), ok(undefined), denied));
+    expect(stack).toMatchObject({
+      name: 'dev stack helper',
+      status: 'fail',
+      code: 'error_stack_settings_unreadable',
+    });
+    expect(stack?.detail).toContain('EACCES');
+  });
+
   test('fails a stack helper that cannot be run, before reading its settings', async () => {
     const [, stack] = await checkHost([], sessions, true, probes(ok(''), err('ENOENT')));
     expect(stack).toMatchObject({ status: 'fail', code: 'error_stack_helper_missing' });

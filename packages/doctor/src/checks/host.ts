@@ -72,7 +72,7 @@ async function checkLauncher(probes: HostProbes): Promise<readonly Check[]> {
 }
 
 /**
- * Checks what a project's `[stack]` needs on this host: the stack helper can be run, and the settings file names every setting the helper refuses to run without.
+ * Checks what a project's `[stack]` needs on this host: the stack helper can be run, and the settings file can be read and names every setting the helper refuses to run without.
  * @param probes The probes.
  * @returns The check.
  */
@@ -84,7 +84,15 @@ async function checkStack(probes: HostProbes): Promise<readonly Check[]> {
     return failures('dev stack helper', [missing]);
   }
   const read = await probes.text(sessionSettings);
-  const lines = read.ok ? read.value.split('\n') : [];
+  if (!read.ok) {
+    const reason = evidence(read.error);
+    const unread = problem(errors, 'error_stack_settings_unreadable', {
+      path: sessionSettings,
+      reason,
+    });
+    return failures('dev stack helper', [unread]);
+  }
+  const lines = read.value.split('\n');
   const unset = stackSettings.filter(
     (key) => !lines.some((line) => line.startsWith(`${key}=`) && line.length > key.length + 1),
   );

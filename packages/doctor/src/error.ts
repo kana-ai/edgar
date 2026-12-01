@@ -107,6 +107,11 @@ export const errors = {
     description: 'The dev stack helper #{path} cannot be run: #{reason}',
     fix: 'Install it as the self-hosting guide shows: sudo install -m 755 -o root -g root packages/runtime/host/edgar-stack-run #{path}.',
   },
+  error_stack_settings_unreadable: {
+    kind: 'unavailable',
+    description: 'The dev stack helper settings #{path} cannot be read: #{reason}',
+    fix: 'Create #{path} as the self-hosting guide shows, readable by the service user (root, mode 644), then run doctor again.',
+  },
   error_stack_settings_missing: {
     kind: 'invalid',
     description: '#{path} does not set #{keys}, so the dev stack helper refuses every run.',
