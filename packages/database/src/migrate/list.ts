@@ -45,6 +45,7 @@ import * as memberNames from '../../migrations/0043_member_names';
 import * as costlessFailures from '../../migrations/0044_costless_failures';
 import * as credentialHints from '../../migrations/0045_credential_hints';
 import * as memberNotifications from '../../migrations/0046_member_notifications';
+import * as auditLog from '../../migrations/0047_audit_log';
 
 /** Every migration by name, imported statically so a bundled release carries them. */
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -94,4 +95,5 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0044_costless_failures': costlessFailures,
   '0045_credential_hints': credentialHints,
   '0046_member_notifications': memberNotifications,
+  '0047_audit_log': auditLog,
 };

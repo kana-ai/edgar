@@ -34,6 +34,7 @@ import {
 import { createHealth } from './health';
 import { createCardsRun, createFeedsPause, createFeedsResume } from './feeds';
 import { createClaims, createClaimsHold, createClaimsRelease } from './claims';
+import { createAudit } from './audit';
 import { createPause, createPauseEnd, createPauseStart } from './pause';
 import { createEvents } from './events';
 import { createExtensions, type ExtensionsDependencies } from './extensions';
@@ -131,6 +132,7 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
     pause: createPause(dependencies),
     pauseStart: createPauseStart(dependencies),
     pauseEnd: createPauseEnd(dependencies),
+    audit: createAudit(dependencies),
     claims: createClaims(dependencies),
     claimsHold: createClaimsHold(dependencies),
     claimsRelease: createClaimsRelease(dependencies),
