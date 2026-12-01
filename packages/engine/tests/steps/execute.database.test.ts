@@ -487,7 +487,7 @@ describe('executeStep', () => {
     expect((await journal(fence)).at(-1)).toBe('run_cancelled');
   });
 
-  test("tells the run's thread once that it was cancelled, by a step's cancel or a member's", async () => {
+  test("tells the run's thread once that it was cancelled, by a step's cancel or a member's, and the card the step's reason", async () => {
     const declined = await runningRun(database());
     const stopped = await runningRun(database());
     await seedCardThread(database(), declined.runId);
@@ -508,9 +508,12 @@ describe('executeStep', () => {
     });
     await executeStep(execution(declined), decline, await stepOf(declined, decline));
     await transaction(database(), (open) => cancelHeld(open, execution(stopped)));
-    for (const fence of [declined, stopped])
+    for (const [fence, comments] of [
+      [declined, [1]],
+      [stopped, []],
+    ] as const)
       expect(await toldOf(database(), fence.runId)).toEqual({
-        comments: [],
+        comments,
         notices: [endedNotice(fence.runId, 'cancelled')],
       });
   });
