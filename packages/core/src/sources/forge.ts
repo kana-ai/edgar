@@ -93,8 +93,13 @@ export interface PostedReview {
   readonly id: string;
   /** The review's link. */
   readonly url: string;
-  /** Each note the forge placed, by its path and first line, with its id. */
-  readonly notes: readonly { readonly path: string; readonly start: number; readonly id: string }[];
+  /** Each note the forge placed, by its path, first line and last line, with its id; none when the forge put every note in the text instead. */
+  readonly notes: readonly {
+    readonly path: string;
+    readonly start: number;
+    readonly end: number;
+    readonly id: string;
+  }[];
 }
 
 /** A reply Edgar posts once per operation in the thread of a review note. */

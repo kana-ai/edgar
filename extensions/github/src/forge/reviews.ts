@@ -19,11 +19,12 @@ const pageSize = 100;
 /** The most pages read in one lookup. */
 const pageLimit = 10;
 
-/** A line comment of a pull request as its own list gives it, with its line range, its review and the comment it replies to. */
+/** A line comment of a pull request as its own list gives it, with its line range as posted, its review and the comment it replies to. */
 const Note = ReviewComment.extend({
   id: z.int().min(1),
   html_url: z.url().max(2048),
-  start_line: z.int().nullable().optional(),
+  original_line: z.int().nullable().optional(),
+  original_start_line: z.int().nullable().optional(),
   in_reply_to_id: z.int().min(1).optional(),
   pull_request_review_id: z.int().nullable().optional(),
 });
@@ -102,7 +103,7 @@ function commentOf(note: ReviewNote) {
 }
 
 /**
- * Pairs each requested note with the line comment GitHub placed for it, by path and range, each comment used once; a note GitHub did not place is left out.
+ * Pairs each requested note with the line comment GitHub placed for it, by path and the range it was posted on, each comment used once, since GitHub empties the current range of a note a later push made outdated; a note GitHub did not place is left out.
  * @param notes The requested notes.
  * @param placed The review's line comments.
  * @returns Each placed note's path, first line and id.
@@ -113,28 +114,33 @@ function paired(notes: readonly ReviewNote[], placed: readonly Note[]): PostedRe
     const index = left.findIndex(
       (comment) =>
         comment.path === note.path &&
-        comment.line === note.end &&
-        (comment.start_line ?? comment.line) === note.start,
+        comment.original_line === note.end &&
+        (comment.original_start_line ?? comment.original_line) === note.start,
     );
     const [found] = index === -1 ? [] : left.splice(index, 1);
     return found === undefined
       ? []
-      : [{ path: note.path, start: note.start, id: String(found.id) }];
+      : [{ path: note.path, start: note.start, end: note.end, id: String(found.id) }];
   });
 }
 
 /**
- * Finds the review that carries a marker, or posts it with the marker at the end of its text.
+ * Finds the review that carries a marker, or posts it with the marker at the end of its text; when GitHub refuses a note outside the diff, such as on a renamed or binary file, posts it again under the same marker with every note's text in the review's text and no note.
  * @param context The token and the fetcher.
  * @param request The review.
  * @param signal Cancels the calls.
- * @returns The review as GitHub holds it, or the failure.
+ * @returns The review as GitHub holds it with the notes it was posted with, or the failure.
  */
 async function postOnce(
   context: GithubForgeContext,
   request: ReviewRequest,
   signal: AbortSignal,
-): Promise<Result<z.output<typeof Review>, ProviderError>> {
+): Promise<
+  Result<
+    { readonly review: z.output<typeof Review>; readonly notes: readonly ReviewNote[] },
+    ProviderError
+  >
+> {
   const { repository, pull } = request;
   const stamp = marker(request.operationId);
   const path = `/repos/${repository}/pulls/${pull}/reviews`;
@@ -146,19 +152,30 @@ async function postOnce(
   );
   if (!listed.ok) return listed;
   const prior = listed.value.find((review) => review.body?.includes(stamp) === true);
-  if (prior !== undefined) return ok(prior);
-  const body = {
-    commit_id: request.commit,
-    event: events[request.verdict],
-    body: `${request.body}\n\n${stamp}`,
-    comments: request.notes.map(commentOf),
-  };
-  return send(
-    context,
-    { method: 'POST', path, body, operation: reviewOperation, repository },
-    Review,
-    signal,
-  );
+  if (prior !== undefined) return ok({ review: prior, notes: request.notes });
+  const post = (text: string, notes: readonly ReviewNote[]) =>
+    send(
+      context,
+      {
+        method: 'POST',
+        path,
+        body: {
+          commit_id: request.commit,
+          event: events[request.verdict],
+          body: `${text}\n\n${stamp}`,
+          comments: notes.map(commentOf),
+        },
+        operation: reviewOperation,
+        repository,
+      },
+      Review,
+      signal,
+    );
+  const sent = await post(request.body, request.notes);
+  if (sent.ok) return ok({ review: sent.value, notes: request.notes });
+  if (sent.error.code !== 'error_github_note_outside_diff') return sent;
+  const again = await post([request.body, ...request.notes.map(noteText)].join('\n\n'), []);
+  return again.ok ? ok({ review: again.value, notes: [] }) : again;
 }
 
 /**
@@ -166,7 +183,7 @@ async function postOnce(
  * @param context The token and the fetcher.
  * @param request The repository, pull request, commit, verdict, text, notes and operation id.
  * @param signal Cancels the calls.
- * @returns The review's id and link, and each placed note's id, or the failure; a note outside the diff is `error_github_note_outside_diff`.
+ * @returns The review's id and link, and each placed note's id, none when GitHub refused a note outside the diff and the notes went into the text, or the failure.
  */
 export async function review(
   context: GithubForgeContext,
@@ -181,16 +198,15 @@ export async function review(
   if (!named.ok) return named;
   const posted = await postOnce(context, request, signal);
   if (!posted.ok) return posted;
+  const { review: made, notes } = posted.value;
+  const found = { id: String(made.id), url: made.html_url };
+  if (notes.length === 0) return ok({ ...found, notes: [] });
   const path = `/repos/${request.repository}/pulls/${request.pull}/comments`;
   const call = { repository: request.repository, path, operation: 'pulls.comments' };
   const comments = await everyPage(context, call, Note, signal);
   if (!comments.ok) return comments;
-  const own = comments.value.filter((note) => note.pull_request_review_id === posted.value.id);
-  return ok({
-    id: String(posted.value.id),
-    url: posted.value.html_url,
-    notes: paired(request.notes, own),
-  });
+  const own = comments.value.filter((note) => note.pull_request_review_id === made.id);
+  return ok({ ...found, notes: paired(notes, own) });
 }
 
 /**

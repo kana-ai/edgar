@@ -70,10 +70,14 @@ const first: ReviewNote = {
   body: 'Name the parameter for what it holds.',
 };
 
-const lines: readonly ReviewNote[] = [
-  first,
-  { path: 'src/app.ts', start: 57, end: 57, body: 'This branch never runs.' },
-];
+const second: ReviewNote = {
+  path: 'src/app.ts',
+  start: 57,
+  end: 57,
+  body: 'This branch never runs.',
+};
+
+const lines: readonly ReviewNote[] = [first, second];
 
 const range: ReviewNote = { path: 'src/app.ts', start: 50, end: 57, body: 'Split this.' };
 
@@ -137,7 +141,9 @@ describe('review', () => {
 
   test("returns each note's id, matched by path and range, and only the review's own", async () => {
     const comments = await changed('forge/reviews/comments', (entry, index) =>
-      index === 1 ? { ...entry, start_line: 50, start_side: 'RIGHT' } : entry,
+      index === 1
+        ? { ...entry, start_line: 50, original_start_line: 50, start_side: 'RIGHT' }
+        : entry,
     );
     const { result } = await posted(requestOf([first, range]), comments);
     expect(result).toEqual({
@@ -146,8 +152,8 @@ describe('review', () => {
         id: '80000001',
         url: 'https://github.com/acme/app/pull/7#pullrequestreview-80000001',
         notes: [
-          { path: 'src/app.ts', start: 42, id: '90000001' },
-          { path: 'src/app.ts', start: 50, id: '90000002' },
+          { path: 'src/app.ts', start: 42, end: 42, id: '90000001' },
+          { path: 'src/app.ts', start: 50, end: 57, id: '90000002' },
         ],
       },
     });
@@ -172,15 +178,47 @@ describe('review', () => {
     expect(sent.map((call) => call.init.method)).toEqual(['GET', 'GET']);
   });
 
-  test('maps a note outside the diff to a permanent refusal of its own, and another 422 to invalid', async () => {
-    const outside = contextWith([
+  test('pairs a note GitHub marks outdated by its original lines, since it nulls the new ones', async () => {
+    const comments = await changed('forge/reviews/comments', (entry) => ({
+      ...entry,
+      line: null,
+      start_line: null,
+    }));
+    const { result } = await posted(requestOf(lines), comments);
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        notes: [
+          { path: 'src/app.ts', start: 42, end: 42, id: '90000001' },
+          { path: 'src/app.ts', start: 57, end: 57, id: '90000002' },
+        ],
+      },
+    });
+  });
+
+  test('posts a review GitHub refused for a note outside the diff again, its notes in its text, under the same marker', async () => {
+    const suggested = { ...first, body: 'Do this.', suggestion: 'return name;' };
+    const { context, sent } = contextWith([
       await fixture('forge/reviews/listed'),
       await fixture('forge/reviews/outside'),
+      await fixture('forge/reviews/posted'),
     ]);
-    expect(await review(outside.context, requestOf(lines), signal)).toMatchObject({
-      ok: false,
-      error: { code: 'error_github_note_outside_diff', retry: 'permanent', progress: 'refused' },
-    });
+    const result = await review(context, requestOf([suggested, second]), signal);
+    expect(result).toMatchObject({ ok: true, value: { id: '80000001', notes: [] } });
+    expect(sent.map((call) => call.init.method)).toEqual(['GET', 'POST', 'POST']);
+    const again = Sent.parse(sent[2]?.body);
+    expect(again.comments).toEqual([]);
+    expect(again.body).toBe(
+      [
+        'Two notes on the change.',
+        'Do this.\n\n```suggestion\nreturn name;\n```',
+        'This branch never runs.',
+        marker('run-1:review'),
+      ].join('\n\n'),
+    );
+  });
+
+  test('maps a 422 other than a note outside the diff to invalid, with no second post', async () => {
     const other = contextWith([
       await fixture('forge/reviews/listed'),
       answer(422, { message: 'Unprocessable Entity', errors: ['Commit could not be found'] }),
@@ -189,6 +227,7 @@ describe('review', () => {
       ok: false,
       error: { code: 'error_github_invalid', retry: 'permanent' },
     });
+    expect(other.sent).toHaveLength(2);
   });
 
   test('refuses a malformed answer as a bad answer', async () => {
