@@ -307,7 +307,14 @@ async function tellPeople(
   await enqueueNotice(open, {
     runId: run,
     dedupeKey,
-    notice: { kind: 'ended', card, text: said.text, link: said.link, brief: said.brief },
+    notice: {
+      kind: 'ended',
+      outcome: 'stopped',
+      card,
+      text: said.text,
+      link: said.link,
+      brief: said.brief,
+    },
   });
 }
 
