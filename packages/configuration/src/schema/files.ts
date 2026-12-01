@@ -296,6 +296,11 @@ const feeder = z
       .min(1, 'wait at least 1 day; set silent_after_days to 1 or more')
       .max(365, 'wait at most a year; set silent_after_days to 365 or less')
       .optional(),
+    pause_after_nothing: z
+      .int('set pause_after_nothing to a whole number of cards')
+      .min(1, 'count at least 1 card; set pause_after_nothing to 1 or more')
+      .max(50, 'count at most 50 cards; set pause_after_nothing to 50 or less')
+      .optional(),
     statuses: FeederStatuses.optional(),
     batch: FeederBatch.optional(),
   })

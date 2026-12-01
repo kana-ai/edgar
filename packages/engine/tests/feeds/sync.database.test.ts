@@ -145,11 +145,13 @@ describe('syncFeeds', () => {
     ]);
   });
 
-  test('keeps how many days a feeder may read nothing in the feed settings, and drops it when unset', async () => {
+  test('keeps how many days a feeder may read nothing and how many cards may change nothing in the feed settings, and drops them when unset', async () => {
     const project = await seedProject(database());
-    await sync([{ projectId: project, feeders: [entry({ silent_after_days: 30 })] }]);
+    await sync([
+      { projectId: project, feeders: [entry({ silent_after_days: 30, pause_after_nothing: 5 })] },
+    ]);
     expect((await feedsOf(project)).map((feed) => feed.settings)).toEqual([
-      { workflow: 'test.flow', tracker: 'none', silent_after_days: 30 },
+      { workflow: 'test.flow', tracker: 'none', silent_after_days: 30, pause_after_nothing: 5 },
     ]);
     const tally = await sync([{ projectId: project, feeders: [entry()] }]);
     expect(tally).toEqual({ created: 0, updated: 1, archived: 0 });

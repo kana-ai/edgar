@@ -29,6 +29,7 @@ import { reap } from './reaper';
 import { purgeExpired, type ReadRetention } from './retention';
 import { summarizeDay } from './summary';
 import { noticeSilentFeeds } from '../feeds/silent';
+import { pauseBarrenFeeds } from '../feeds/barren';
 import type { RunPage } from '../delivery/notify';
 import { openWaker, pause, wakeDue, type Waker } from './wake';
 
@@ -263,7 +264,7 @@ async function adoptAgain(
 }
 
 /**
- * Runs the daily pass: queues the day's summary of runs when it is due, then a notice for each feed that went silent.
+ * Runs the daily pass: queues the day's summary of runs when it is due, then a notice for each feed that went silent, then pauses each feed whose last cards changed nothing.
  * @param database The typed database.
  * @returns Nothing, or the database failure of the first part that failed.
  */
@@ -271,7 +272,9 @@ async function daily(database: Database): Promise<Result<void, DatabaseFailure>>
   const now = new Date();
   const summarized = await summarizeDay(database, now);
   if (!summarized.ok) return summarized;
-  return noticeSilentFeeds(database, now);
+  const silent = await noticeSilentFeeds(database, now);
+  if (!silent.ok) return silent;
+  return pauseBarrenFeeds(database);
 }
 
 /**
@@ -293,7 +296,7 @@ function succeededAt(now: number): LastSuccess {
 }
 
 /**
- * Starts the engine: opens the wake listener, registers the worker, adopts or fails the runs a deploy stranded, then runs the claim loop, the reaper, the waker, both delivery drains, the daily summary with the silent-feed notices and, from shortly after start, the daily retention pass until the signal aborts.
+ * Starts the engine: opens the wake listener, registers the worker, adopts or fails the runs a deploy stranded, then runs the claim loop, the reaper, the waker, both delivery drains, the daily summary with the silent-feed notices and the pause of feeds whose cards changed nothing, and, from shortly after start, the daily retention pass until the signal aborts.
  * @param options The engine options; aborting `signal` stops it, and `stopped` settles once every holder let go.
  * @returns The running engine, or the database failure that kept it from starting.
  */
