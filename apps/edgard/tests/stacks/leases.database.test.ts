@@ -113,8 +113,8 @@ describe('releaseEnded', () => {
       }),
     );
     const going = await newRun();
-    await leaseSlot(fresh.database, { project: 'release', run: ended, pool: 2 });
     await leaseSlot(fresh.database, { project: 'release', run: going, pool: 2 });
+    await leaseSlot(fresh.database, { project: 'release', run: ended, pool: 2 });
     const released: RunId[] = [];
     const release = async (run: RunId): Promise<void> => {
       released.push(run);
