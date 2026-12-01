@@ -51,5 +51,6 @@ export const slack = defineExtension({
   }),
   hosts: ['slack.com', '*.slack.com'],
   notifier: slackNotifier,
-  channel: (context) => slackChannel(context),
+  channel: (context) =>
+    context.environment.SLACK_APP_TOKEN === undefined ? undefined : slackChannel(context),
 });
