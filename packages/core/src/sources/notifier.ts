@@ -60,10 +60,20 @@ export type QuestionUpdate =
       readonly brief?: string | undefined;
     };
 
+/** What a question's thread says when its run ended with nothing more to say, by how it ended, in the words earlier versions used. */
+export const endedSaid = {
+  closed: 'No longer needed. Now closed.',
+  cancelled: 'No longer needed. Now cancelled.',
+  duplicate: 'No longer needed. Now closed as duplicate.',
+  deleted: 'No longer needed. The card was deleted.',
+  failed: 'I stopped: the run hit a problem I could not get past.',
+  timed_out: 'I stopped: the run ran out of time.',
+} as const satisfies Record<Extract<QuestionUpdate, { readonly kind: 'ended' }>['outcome'], string>;
+
 /** The sentence a question ends with to say where to answer; a notifier that knows the run's page may link it there. */
 export const answerWhere = "Reply on the card, or answer in EDGAR's web app.";
 
-/** A state of EDGAR's own health that people hear about: a worker started or stopped, a feed is unhealthy or paused, a run spent its whole budget, the daily summary, or a test a person sent themselves from Settings. */
+/** A state of EDGAR's own health that people hear about: a worker started or stopped, a feed is unhealthy or paused, a run spent its whole budget, the daily summary, a test a person sent themselves from Settings, or a model key of a person's own that a provider refused or limited. */
 export type HealthState =
   | 'started'
   | 'stopped'
@@ -71,7 +81,8 @@ export type HealthState =
   | 'paused'
   | 'budget'
   | 'daily'
-  | 'test';
+  | 'test'
+  | 'key';
 
 /** Every health state, in the order the guide lists them. */
 export const healthStates = [
@@ -82,6 +93,7 @@ export const healthStates = [
   'budget',
   'daily',
   'test',
+  'key',
 ] as const satisfies readonly HealthState[];
 
 /** What a notice may add about its run: the run's page in the web console, and its open pull requests in order; a notice stored before this existed has none. */

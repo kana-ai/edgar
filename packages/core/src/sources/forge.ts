@@ -55,6 +55,62 @@ export interface BodyEdit {
   readonly operationId: string;
 }
 
+/** One note of a review, on a line range of the pull request's new side. */
+export interface ReviewNote {
+  /** The file's path inside the repository. */
+  readonly path: string;
+  /** The first line of the range, 1-based, on the pull request's new side. */
+  readonly start: number;
+  /** The last line of the range, 1-based, never before `start`. */
+  readonly end: number;
+  /** What the note says. */
+  readonly body: string;
+  /** The exact text that replaces the range, offered as a one-click change, with no fence; empty deletes the lines. */
+  readonly suggestion?: string;
+}
+
+/** A review Edgar posts once per operation on a pull request; it comments or asks for changes, and never approves. */
+export interface ReviewRequest {
+  /** The repository the pull request goes into. */
+  readonly repository: RepositoryName;
+  /** The pull request's number. */
+  readonly pull: number;
+  /** The commit the notes' lines belong to. */
+  readonly commit: string;
+  /** Whether the review only comments or asks for changes. */
+  readonly verdict: 'comment' | 'changes';
+  /** The review's own text. */
+  readonly body: string;
+  /** The notes on line ranges. */
+  readonly notes: readonly ReviewNote[];
+  /** The operation whose marker the review carries, so a retry posts no second one. */
+  readonly operationId: string;
+}
+
+/** A review the forge holds: its id, its link and the forge id of each note, so a later reply goes into the note's thread. */
+export interface PostedReview {
+  /** The review's id on the forge. */
+  readonly id: string;
+  /** The review's link. */
+  readonly url: string;
+  /** Each note the forge placed, by its path and first line, with its id. */
+  readonly notes: readonly { readonly path: string; readonly start: number; readonly id: string }[];
+}
+
+/** A reply Edgar posts once per operation in the thread of a review note. */
+export interface NoteReply {
+  /** The repository the pull request goes into. */
+  readonly repository: RepositoryName;
+  /** The pull request's number. */
+  readonly pull: number;
+  /** The forge id of the note whose thread the reply goes into. */
+  readonly note: string;
+  /** What the reply says. */
+  readonly body: string;
+  /** The operation whose marker the reply carries, so a retry posts no second one. */
+  readonly operationId: string;
+}
+
 /** A check's verdict; a check with no conclusion yet is pending, and one the forge could not report is unavailable, never passed. */
 export type CheckVerdict = 'passed' | 'failed' | 'pending' | 'unavailable';
 
@@ -154,6 +210,16 @@ export interface Forge {
   ) => Promise<Result<void, ProviderError>>;
   /** Sets a pull request's body once per operation id: a body that already carries the operation's marker is success with no write. Optional, since not every forge edits pull requests. */
   readonly editBody?: (edit: BodyEdit, signal: AbortSignal) => Promise<Result<void, ProviderError>>;
+  /** Posts a review with notes on line ranges once per operation id: a review that already carries the operation's marker is returned with no write. It comments or asks for changes, never approves. Optional, since not every forge reviews pull requests. */
+  readonly review?: (
+    request: ReviewRequest,
+    signal: AbortSignal,
+  ) => Promise<Result<PostedReview, ProviderError>>;
+  /** Replies in a review note's thread once per operation id: a reply that already carries the operation's marker is returned with no write. Optional, since not every forge threads notes. */
+  readonly replyNote?: (
+    reply: NoteReply,
+    signal: AbortSignal,
+  ) => Promise<Result<{ readonly id: string; readonly url: string }, ProviderError>>;
   /** Marks a draft ready for review; a pull request already ready is success. */
   readonly ready: (
     repository: RepositoryName,

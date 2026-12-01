@@ -164,6 +164,8 @@ export {
   retireCredential,
   storeCredential,
   type CredentialView,
+  type MarkedCredential,
+  type MarkTold,
   type NewCredential,
 } from './credentials/records';
 export {

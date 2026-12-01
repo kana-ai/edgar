@@ -112,12 +112,21 @@ describe('mailOf', () => {
         },
       },
       'Update on a question',
-      'It was taken by ada: Option A',
+      'Answered by ada: Option A',
+    ],
+    [
+      {
+        kind: 'question_update',
+        thread: 'op-1',
+        update: { kind: 'taken', by: { name: 'ada@example.com', email: undefined } },
+      },
+      'Update on a question',
+      'This has been taken by ada.',
     ],
     [
       { kind: 'question_update', thread: 'op-1', update: { kind: 'ended', outcome: 'timed_out' } },
       'Update on a question',
-      'Stopped: the run ran out of time.',
+      'I stopped: the run ran out of time.',
     ],
     [
       { kind: 'ended', card, text: 'I stopped: the run ran out of time.' },

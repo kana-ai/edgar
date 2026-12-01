@@ -59,6 +59,12 @@ export const errors = {
     description: 'GitHub refused #{operation} as invalid.',
     fix: 'Check the labels and states the write names exist in the repository.',
   },
+  error_github_note_outside_diff: {
+    kind: 'invalid',
+    description:
+      "GitHub refused #{operation}: a note is on a file or line outside the pull request's diff.",
+    fix: 'Put each note on a line the pull request adds or keeps on its new side, or move that finding into the review text.',
+  },
   error_github_unavailable: {
     kind: 'unavailable',
     description: 'GitHub did not answer #{operation}.',

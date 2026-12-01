@@ -1,0 +1,139 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4980",
+    "x-ratelimit-reset": "1795840320",
+    "x-ratelimit-resource": "core",
+    "x-github-api-version-selected": "2022-11-28"
+  },
+  "body": [
+    {
+      "url": "https://api.github.com/repos/acme/app/pulls/comments/90000001",
+      "pull_request_review_id": 80000001,
+      "id": 90000001,
+      "node_id": "PRRC_kwDOAAAAAA90000001",
+      "diff_hunk": "@@ -1,3 +1,60 @@\n+export function greet(name: string): string {\n+  return `Hello, ${name}`;\n+}",
+      "path": "src/app.ts",
+      "commit_id": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+      "original_commit_id": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+      "user": {
+        "login": "octocat",
+        "id": 1000002,
+        "node_id": "MDQ6VXNlcjEwMDAwMDI=",
+        "avatar_url": "https://avatars.githubusercontent.com/u/1000002?v=4",
+        "gravatar_id": "",
+        "url": "https://api.github.com/users/octocat",
+        "html_url": "https://github.com/octocat",
+        "type": "User",
+        "user_view_type": "public",
+        "site_admin": false
+      },
+      "body": "Name the parameter for what it holds.",
+      "created_at": "2026-11-29T03:41:10Z",
+      "updated_at": "2026-11-29T03:41:11Z",
+      "html_url": "https://github.com/acme/app/pull/7#discussion_r90000001",
+      "pull_request_url": "https://api.github.com/repos/acme/app/pulls/7",
+      "_links": {
+        "self": {
+          "href": "https://api.github.com/repos/acme/app/pulls/comments/90000001"
+        },
+        "html": {
+          "href": "https://github.com/acme/app/pull/7#discussion_r90000001"
+        },
+        "pull_request": {
+          "href": "https://api.github.com/repos/acme/app/pulls/7"
+        }
+      },
+      "reactions": {
+        "url": "https://api.github.com/repos/acme/app/pulls/comments/90000001/reactions",
+        "total_count": 0,
+        "+1": 0,
+        "-1": 0,
+        "laugh": 0,
+        "hooray": 0,
+        "confused": 0,
+        "heart": 0,
+        "rocket": 0,
+        "eyes": 0
+      },
+      "start_line": null,
+      "original_start_line": null,
+      "start_side": null,
+      "line": 42,
+      "original_line": 42,
+      "side": "RIGHT",
+      "author_association": "MEMBER",
+      "original_position": 43,
+      "position": 43,
+      "subject_type": "line",
+      "is_copilot_code_review": false,
+      "copilot_code_review_severity": null,
+      "copilot_code_review_sources": []
+    },
+    {
+      "url": "https://api.github.com/repos/acme/app/pulls/comments/90000002",
+      "pull_request_review_id": 80000001,
+      "id": 90000002,
+      "node_id": "PRRC_kwDOAAAAAA90000002",
+      "diff_hunk": "@@ -1,3 +1,60 @@\n+export function greet(name: string): string {\n+  return `Hello, ${name}`;\n+}",
+      "path": "src/app.ts",
+      "commit_id": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+      "original_commit_id": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+      "user": {
+        "login": "octocat",
+        "id": 1000002,
+        "node_id": "MDQ6VXNlcjEwMDAwMDI=",
+        "avatar_url": "https://avatars.githubusercontent.com/u/1000002?v=4",
+        "gravatar_id": "",
+        "url": "https://api.github.com/users/octocat",
+        "html_url": "https://github.com/octocat",
+        "type": "User",
+        "user_view_type": "public",
+        "site_admin": false
+      },
+      "body": "This branch never runs.",
+      "created_at": "2026-11-29T03:41:10Z",
+      "updated_at": "2026-11-29T03:41:11Z",
+      "html_url": "https://github.com/acme/app/pull/7#discussion_r90000002",
+      "pull_request_url": "https://api.github.com/repos/acme/app/pulls/7",
+      "_links": {
+        "self": {
+          "href": "https://api.github.com/repos/acme/app/pulls/comments/90000002"
+        },
+        "html": {
+          "href": "https://github.com/acme/app/pull/7#discussion_r90000002"
+        },
+        "pull_request": {
+          "href": "https://api.github.com/repos/acme/app/pulls/7"
+        }
+      },
+      "reactions": {
+        "url": "https://api.github.com/repos/acme/app/pulls/comments/90000002/reactions",
+        "total_count": 0,
+        "+1": 0,
+        "-1": 0,
+        "laugh": 0,
+        "hooray": 0,
+        "confused": 0,
+        "heart": 0,
+        "rocket": 0,
+        "eyes": 0
+      },
+      "start_line": null,
+      "original_start_line": null,
+      "start_side": null,
+      "line": 57,
+      "original_line": 57,
+      "side": "RIGHT",
+      "author_association": "MEMBER",
+      "original_position": 59,
+      "position": 59,
+      "subject_type": "line",
+      "is_copilot_code_review": false,
+      "copilot_code_review_severity": null,
+      "copilot_code_review_sources": []
+    }
+  ]
+}

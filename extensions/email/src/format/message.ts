@@ -1,10 +1,11 @@
-import type {
-  HealthState,
-  Notice,
-  NoticeCard,
-  NoticePerson,
-  NoticePull,
-  QuestionUpdate,
+import {
+  endedSaid,
+  type HealthState,
+  type Notice,
+  type NoticeCard,
+  type NoticePerson,
+  type NoticePull,
+  type QuestionUpdate,
 } from '@edgar/core';
 import { rendered, webLink, type Mail, type MailLink } from './html';
 
@@ -14,15 +15,6 @@ interface Content {
   readonly paragraphs: readonly string[];
 }
 
-const endings = {
-  closed: 'No longer needed. Now closed.',
-  cancelled: 'No longer needed. Now cancelled.',
-  duplicate: 'No longer needed. Now closed as duplicate.',
-  deleted: 'No longer needed. The card was deleted.',
-  failed: 'Stopped: the run hit a problem it could not get past.',
-  timed_out: 'Stopped: the run ran out of time.',
-} as const satisfies Record<Extract<QuestionUpdate, { readonly kind: 'ended' }>['outcome'], string>;
-
 const healthWords = {
   started: 'Worker started',
   stopped: 'Worker stopped',
@@ -31,6 +23,7 @@ const healthWords = {
   budget: 'Run out of budget',
   daily: 'Daily summary',
   test: 'Test email',
+  key: 'A model key of yours is refused or limited',
 } as const satisfies Record<HealthState, string>;
 
 /**
@@ -65,12 +58,12 @@ function updateLine(update: QuestionUpdate): string {
       return `Asked again: ${update.question}`;
     case 'answered':
       return update.answer === undefined
-        ? `It was taken by ${personName(update.by)}.`
-        : `It was taken by ${personName(update.by)}: ${update.answer}`;
+        ? `Answered by ${personName(update.by)}. Picking it back up.`
+        : `Answered by ${personName(update.by)}: ${update.answer}`;
     case 'taken':
-      return `It was taken by ${personName(update.by)}.`;
+      return `This has been taken by ${personName(update.by)}.`;
     case 'ended':
-      return update.said ?? endings[update.outcome];
+      return update.said ?? endedSaid[update.outcome];
     default:
       update satisfies never;
       throw new Error('unreachable');
