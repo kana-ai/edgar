@@ -17,6 +17,7 @@ import {
 } from '@edgar/database';
 import { sql } from 'kysely';
 import { tellEnded } from '../delivery/endings';
+import { tellRequesterEnded } from '../delivery/requester';
 import type { RunPage } from '../delivery/notify';
 import { cancelReason, isCancelled, shutdownReason } from '../machine/decide';
 import type { AgentPort } from '../steps/port';
@@ -280,6 +281,8 @@ async function release(
     });
     if (left.ok && to === 'failed')
       await tellEnded(open, execution.fence.runId, 'failed', execution.runPage);
+    if (left.ok && to === 'succeeded')
+      await tellRequesterEnded(open, execution.fence.runId, 'succeeded');
     return left;
   });
 }

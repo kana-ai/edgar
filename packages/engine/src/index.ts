@@ -96,6 +96,7 @@ export {
   personalSubscriber,
   personOf,
 } from './delivery/personal';
+export { tellRequester } from './delivery/requester';
 export {
   deliverSilence,
   enqueueSilence,

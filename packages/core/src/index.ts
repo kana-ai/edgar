@@ -126,6 +126,7 @@ export {
 } from './sources/forge';
 export {
   answerWhere,
+  endedSaid,
   healthStates,
   notifyChannels,
   notifyDefaults,
