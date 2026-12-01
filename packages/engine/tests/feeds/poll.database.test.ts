@@ -254,6 +254,20 @@ describe('pollFeed', () => {
     );
   });
 
+  test("names a machine-written finding's source by its feeder's label, when it sets one, instead of the mount", async () => {
+    const project = await oneFeed({ trust: 'team', label: 'prod-error' });
+    const finding = card('f-1', {
+      author: { id: 'finding:logs-1', email: undefined },
+      title: untrusted('The export fails'),
+    });
+    const source = feeder([ok(page([finding], 'p-1'))]);
+    await pollFeed(database(), options(source.feeder));
+    const stored = await storedFor(project);
+    expect(stored.runs.map((run) => run.settings)).toEqual([
+      { mode: 'feeder_team', feed: 'cards', tracker: 'none', source: 'prod-error' },
+    ]);
+  });
+
   test("files a machine-written finding as a card on a tracker of another mount, once, and keeps the card's id on its run", async () => {
     const project = await oneFeed({ tracker: 'board', trust: 'team' });
     const finding = card('f-1', {

@@ -316,6 +316,11 @@ const feeder = z
       .optional(),
     statuses: FeederStatuses.optional(),
     batch: FeederBatch.optional(),
+    label: z
+      .string()
+      .max(40, 'keep a label to 40 characters')
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'use a short label such as prod-error')
+      .optional(),
   })
   .transform((entry) => ({ ...entry, name: entry.name ?? entry.mount }));
 
