@@ -524,6 +524,7 @@ const UPTIME_DETAILS: FeederData['details'] = {
       { label: 'Run', value: '0193a4f2 · Running' },
     ],
     text: 'The api.acme.dev monitor stopped answering at 10:19. It was down 3 times in the last 24 hours.',
+    time: '10:21',
     runId: '0193a4f2-5b7e-7c41-9a6d-2f8e1c3b4a50',
   },
   'item-cdn': {
@@ -533,6 +534,7 @@ const UPTIME_DETAILS: FeederData['details'] = {
       { label: 'Upstream', value: 'Closed' },
     ],
     text: 'The cdn.acme.dev monitor stopped answering at 08:10 and was back at 08:14.',
+    time: '08:12',
   },
 };
 

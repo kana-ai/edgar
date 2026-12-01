@@ -117,21 +117,23 @@ const SearchBox = ({ log }: { log: Log }) => {
 
 /**
  * The header bar of the log: its name and note, the search box when open, and the tools: search, timestamps, wrap, follow, expand or collapse all, download and full screen.
- * @param props The log, the note and the download handler.
+ * @param props The log, its title, the note and the download handler.
  * @returns The header.
  */
 export const LogHeader = ({
   log,
+  title,
   note,
   onDownload,
 }: {
   log: Log;
+  title: string;
   note: ReactNode;
   onDownload: (() => void) | undefined;
 }) => (
   <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-3 py-2 font-sans">
     <span className="me-auto flex min-w-0 items-baseline gap-2 text-meta">
-      <span className="font-medium text-ink">Log</span>
+      <span className="font-medium text-ink">{title}</span>
       <span className="truncate text-muted max-sm:hidden">{note}</span>
     </span>
     {log.searching ? <SearchBox log={log} /> : null}

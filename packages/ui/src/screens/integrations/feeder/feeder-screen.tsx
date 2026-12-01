@@ -62,7 +62,7 @@ const LoadedFeeder = (
   useEffect(() => {
     if (!closable) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onSelectItem(undefined);
+      if (event.key === 'Escape' && !event.defaultPrevented) onSelectItem(undefined);
     };
     document.addEventListener('keydown', onKeyDown);
     return () => {
@@ -93,7 +93,6 @@ const LoadedFeeder = (
             status={<TriageChip triage={item.triage} />}
           >
             <PropertyList items={detail.properties} />
-            <WhatItSaid text={detail.text} />
             {runId === undefined ? null : (
               <div className="flex gap-2">
                 <Button
@@ -105,6 +104,7 @@ const LoadedFeeder = (
                 </Button>
               </div>
             )}
+            <WhatItSaid text={detail.text} time={detail.time} />
           </DetailPanel>
         )
       }
