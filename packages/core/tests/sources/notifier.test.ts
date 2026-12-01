@@ -8,6 +8,7 @@ const every = {
   paused: true,
   budget: true,
   daily: true,
+  test: true,
 } as const satisfies Record<HealthState, true>;
 
 describe('healthStates', () => {

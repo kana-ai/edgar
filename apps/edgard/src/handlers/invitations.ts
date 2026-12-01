@@ -78,9 +78,9 @@ async function replaceInvitation(
   if (row === undefined) return err(problem(errors, 'error_invitation_changed', { email }));
   await recordAudit(open, {
     actor: invitation.invitedBy,
-    action: 'invitation.sent',
+    action: 'invitation.created',
     target: email,
-    detail: { role: invitation.role, expiresAt: invitation.expiresAt.toISOString() },
+    detail: { role: invitation.role },
   });
   return ok(row.created_at);
 }
@@ -129,7 +129,7 @@ export function createInvitationRevoke(
         .set({ status: 'revoked', answered_at: new Date() })
         .where('email', '=', email)
         .where('status', '=', 'pending')
-        .returning('role')
+        .returning('id')
         .executeTakeFirst();
       if (revoked === undefined)
         return err(problem(errors, 'error_invitation_not_found', { email }));
@@ -137,7 +137,7 @@ export function createInvitationRevoke(
         actor: memberOf(context.scope) ?? null,
         action: 'invitation.revoked',
         target: email,
-        detail: { role: revoked.role },
+        detail: {},
       });
       return ok({ revoked: true });
     });

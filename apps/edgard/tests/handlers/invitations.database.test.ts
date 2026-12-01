@@ -124,7 +124,7 @@ describe('invitations', () => {
       .where('target', '=', 'drop@example.com')
       .orderBy('id')
       .execute();
-    expect(audited.map((row) => row.action)).toEqual(['invitation.sent', 'invitation.revoked']);
+    expect(audited.map((row) => row.action)).toEqual(['invitation.created', 'invitation.revoked']);
     expect([
       first.ok && first.value,
       again.ok ? 'revoked' : again.error.code,

@@ -387,7 +387,7 @@ export const errors = {
   error_account_member_only: {
     kind: 'denied',
     description:
-      'Only a signed-in member has an account to name or leave; the local socket speaks for nobody.',
+      'Only a signed-in member has an account to name, leave or choose notices for; the local socket speaks for nobody.',
     fix: 'Sign in as the member, then try again.',
   },
   error_last_admin: {
@@ -470,5 +470,20 @@ export const errors = {
     kind: 'not_found',
     description: '#{variable} is not set in the workspace environment, so there is no key to test.',
     fix: 'Set #{variable} in .env, then restart edgard.',
+  },
+  error_slack_user_not_found: {
+    kind: 'not_found',
+    description: 'No Slack account uses #{email}.',
+    fix: 'Use #{email} as your address in Slack, or sign in to EDGAR with your Slack address, then link again.',
+  },
+  error_notifier_unavailable: {
+    kind: 'unavailable',
+    description: 'Slack cannot link your account right now (#{reason}).',
+    fix: 'Try again in a moment. If it keeps failing, ask an admin to check the Slack extension and its token.',
+  },
+  error_email_unavailable: {
+    kind: 'unavailable',
+    description: 'The test email was not sent (#{reason}).',
+    fix: 'Try again in a moment. If it keeps failing, ask an admin to check the email extension and its key.',
   },
 } as const satisfies ErrorCatalog;

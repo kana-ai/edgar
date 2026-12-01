@@ -10,6 +10,7 @@ import {
   type ExtensionMount,
   type MembershipGate,
   type MountContext,
+  type PersonalSender,
   type Problem,
   type Problems,
   type Result,
@@ -21,7 +22,7 @@ import { resolveHostModule } from '@edgar/extensions';
 import { parseConfiguration } from '../configuration';
 import { createHandlers, type HandlerDependencies } from '../handlers';
 import type { Logger } from '../process/logger';
-import { withSecrets } from '../process/mounts';
+import { mountHost, withSecrets } from '../process/mounts';
 import { vendorEnvironment } from '../sessions/proxy';
 import { findOf, publicImages } from './evidence';
 import { createMcp } from './mcp';
@@ -97,6 +98,27 @@ function signInOf(
   if (!authentications.ok) return authentications;
   const gate = workspaceMembership(mounts, context);
   return gate.ok ? ok({ authentications: authentications.value, gate: gate.value }) : gate;
+}
+
+/**
+ * Builds the personal sender of every mounted notifier that has one, in mount order, so a person can link Slack and test their email from the API; a notifier that fails to build is left out here, since the worker reports it.
+ * @param mounts The mounted extensions.
+ * @param context The API's host context.
+ * @param database The database the email notifier remembers its sends in.
+ * @param logger Where a notifier logs.
+ * @returns The senders.
+ */
+function sendersOf(
+  mounts: readonly ExtensionMount[],
+  context: MountContext,
+  database: Database,
+  logger: Logger,
+): readonly PersonalSender[] {
+  const host = { ...mountHost(context.environment, database, mounts, logger), ...context };
+  return mounts.flatMap((mount) => {
+    const built = mount.notifier?.(host);
+    return built?.ok === true && built.value.personal !== undefined ? [built.value.personal] : [];
+  });
 }
 
 /**
@@ -208,6 +230,7 @@ export async function startApi(
       release: configuration.value.release,
       publicAddress: configuration.value.publicAddress,
       access,
+      senders: sendersOf(mounts.value, context.value, database, logger),
       ...(runsRoot === undefined ? {} : { runsRoot }),
       ...workspaceDependencies(workspace, environment, mounts.value),
     }),
