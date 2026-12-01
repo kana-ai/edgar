@@ -1,6 +1,6 @@
 ### Added
 
-- People now get the personal notices they choose in Settings › Notifications for a model key of their own and for their daily summary. When a provider refuses or limits one of their own model keys while a run uses it, they hear it once a day at most for each provider and state, without the key's value. A person who turns on Daily summary gets, in the 09:00 hour of `EDGAR_TIME_ZONE` (UTC by default), how many of their runs finished or failed in the last 24 hours and how many wait on them now, and nothing on a day with nothing to say. `edgard` now reads `EDGAR_TIME_ZONE`.
+- People now get the personal notices they choose in Settings › Notifications for a model key of their own and for their daily summary. When a provider refuses or limits one of their own model keys while a run uses it, they hear it once a day at most for each provider and state, without the key's value. A person who turns on Daily summary gets, in the 09:00 hour of `EDGAR_TIME_ZONE` (UTC by default), how many of their runs finished or failed in the last 24 hours and how many wait on them now, and nothing on a day with nothing to say.
 
 ### Changed
 

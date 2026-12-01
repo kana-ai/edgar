@@ -185,6 +185,26 @@ function reminderLoop(
 }
 
 /**
+ * Starts the watches that tell people about their own runs: the reminders of runs that wait on them, and their daily summaries.
+ * @param database The worker's database.
+ * @param plan The reminder plan, undefined when reminders are off.
+ * @param context The logger and the workspace's time zone.
+ * @param signal Stops both watches.
+ * @returns The two watches, done once stopped.
+ */
+function peopleLoops(
+  database: Database,
+  plan: ReminderPlan | undefined,
+  context: EngineContext,
+  signal: AbortSignal,
+): readonly [Promise<void>, Promise<void>] {
+  return [
+    reminderLoop(database, plan, signal, context.logger),
+    digestLoop(database, context.timeZone ?? 'UTC', signal, context.logger),
+  ];
+}
+
+/**
  * Runs the mounts' schedules each minute, when any mount has one; each run is logged by the pass, and the loop logs how many ran and failed.
  * @param database The worker's database.
  * @param schedules The schedules by mount id.
@@ -250,9 +270,8 @@ export async function run(
     sweepOf(root, database, context, options, signal),
     windowLoop(database, options.projects, { ...feeds, ...sources }, logger),
     spendLoop(database, options.spend, signal, logger),
-    reminderLoop(database, options.reminders, signal, logger),
+    ...peopleLoops(database, options.reminders, context, signal),
     scheduleLoop(database, sources.schedules, signal, logger),
-    digestLoop(database, context.timeZone ?? 'UTC', signal, logger),
   ];
   const heartbeat = startHeartbeat(database, engine.value, { ...context, logger });
   return ok({
