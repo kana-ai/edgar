@@ -73,7 +73,7 @@ export function dueReminder(since: Date, now: Date, plan: ReminderPlan): number 
 }
 
 /**
- * Lists the runs that wait on the person who started them, each with the wait step it waits in and when that wait began.
+ * Lists the runs that wait on the person who started them, each once with the wait step it waits in and when that wait first began.
  * shortcut: only the person who started a run is reminded, since a run does not record who else may answer; remind them too once it does.
  * @param database The worker's database.
  * @returns The runs, or the database failure.
@@ -89,12 +89,22 @@ function waitingRuns(database: Database): Promise<Result<readonly WaitingRun[], 
           .onRef('step_events.step_id', '=', 'steps.id'),
       )
       .select(['runs.id', 'runs.title', 'runs.ticket', 'runs.requested_by'])
-      .select(['steps.id as step', 'steps.name', 'step_events.at as since'])
+      .select(['steps.id as step', 'steps.name'])
+      .select((eb) => eb.fn.min('step_events.at').as('since'))
       .where('runs.status', '=', 'waiting')
       .where('runs.waiting_on', '=', 'person')
       .where('runs.requested_by', 'is not', null)
       .where('steps.status', '=', 'waiting')
       .where('step_events.type', '=', 'run_waiting')
+      // A run that wakes while its step still waits writes run_waiting again; the wait began at the first one.
+      .groupBy([
+        'runs.id',
+        'runs.title',
+        'runs.ticket',
+        'runs.requested_by',
+        'steps.id',
+        'steps.name',
+      ])
       .execute(),
   );
 }

@@ -127,6 +127,33 @@ describe('watchReminders', () => {
     ]);
   });
 
+  test('counts a wait from when it began, however often the run woke while it waited', async () => {
+    const { database } = current();
+    const { run, step } = await waitingRun('cy');
+    await database
+      .insertInto('step_events')
+      .values({
+        run_id: run,
+        n: 2,
+        step_id: step,
+        epoch: 1,
+        type: 'run_waiting',
+        actor_kind: 'worker',
+        actor_id: 'worker',
+        release: 'release',
+        data: jsonb({ on: 'person' }),
+        at: after(200),
+      })
+      .execute();
+    expect(await watchReminders(database, plan, after(300))).toEqual({
+      ok: true,
+      value: { checked: 1 },
+    });
+    expect((await remindersOf(run)).map((row) => row.dedupe_key)).toEqual([
+      `remind:${run}:${step}:2`,
+    ]);
+  });
+
   test('stops once the run no longer waits', async () => {
     const { database } = current();
     const { run } = await waitingRun('bo');
