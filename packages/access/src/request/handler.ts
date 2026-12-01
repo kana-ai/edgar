@@ -11,7 +11,7 @@ import {
 } from '@edgar/core';
 import { errors } from '../error';
 import { openScope, type Scope } from '../scope/authorize';
-import { rolesOf } from '../scope/grants';
+import { holdsAnyRole, rolesOf } from '../scope/grants';
 
 /** What the access check of a request needs: the mounted authentications, member resolution, `[access]`, and where refusals are logged. */
 export interface AccessDependencies {
@@ -61,7 +61,7 @@ async function identify(
 }
 
 /**
- * Resolves the scope of a request: who sent it, their member row, and their roles.
+ * Resolves the scope of a request: who sent it, their roles, and their member row, which is found or created only for someone with a role.
  * @param dependencies What the check needs.
  * @param request The request.
  * @returns The scope, or why the request is refused.
@@ -75,13 +75,12 @@ export async function resolveScope(
   if (identity.value.email.endsWith('.invalid')) {
     return err(problem(errors, 'error_access_reserved_email', { email: identity.value.email }));
   }
+  const { email } = identity.value;
+  const roles = rolesOf(dependencies.access, email);
+  if (!holdsAnyRole(roles)) return err(problem(errors, 'error_access_no_role', { email }));
   const member = await dependencies.members(identity.value);
   if (!member.ok) return member;
-  return openScope(
-    member.value,
-    identity.value.email,
-    rolesOf(dependencies.access, identity.value.email),
-  );
+  return openScope(member.value, email, roles);
 }
 
 /**
