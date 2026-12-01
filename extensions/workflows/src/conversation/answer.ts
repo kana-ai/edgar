@@ -6,6 +6,7 @@ import {
   silenceReason,
   untrusted,
   type CallFailure,
+  type Forge,
   type Problem,
   type Result,
   type SilenceReason,
@@ -20,9 +21,12 @@ import {
 } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
-import { answerText } from '../shared/messages';
+import { answerText, cutAtWord } from '../shared/messages';
 import { voice } from '../shared/prompts';
 import { forgeOf } from '../card/push';
+import { Posted } from '../pull/state';
+import { numberIn } from '../pull/steps';
+import { pullReviewWorkflow } from '../pull/workflow';
 import { reask, slotFacts, ProjectFacts, stop } from '../shared/state';
 import { carried, reread, type Reply } from '../shared/reply';
 import { fencedComment, replyTo, ThreadInput, type ThreadPorts } from './thread';
@@ -31,11 +35,16 @@ import { agentStep, carry, checksSeconds, idempotent } from '../shared/define';
 /** The agent card.answer runs; it names an AGENT.md in the workspace. */
 export const answerAgents = { answer: 'answerer' } as const satisfies Record<string, string>;
 
-/** After the comment was taken: the comment and the project. */
-const Heard = z.strictObject({ input: ThreadInput, project: ProjectFacts, reask });
+/** After the comment was taken: the comment, the project, and, for a question on a pull request Edgar reviewed, that review's findings as Edgar's records hold them. */
+const Heard = z.strictObject({
+  input: ThreadInput,
+  project: ProjectFacts,
+  review: z.string().optional(),
+  reask,
+});
 
-/** Ready to answer: a team member's question gets a checkout of the default branch to read, an outside author's none. */
-const Ready = Heard.extend({ slot: slotFacts.nullable() });
+/** Ready to answer: a team member's question gets a checkout to read, of the pull request's head for a question on a pull request, whose number it keeps, and of the default branch's head otherwise; an outside author's question gets none. */
+const Ready = Heard.extend({ slot: slotFacts.nullable(), pull: z.int().min(1).optional() });
 
 /** A request to close a finding in the scanner it came from, made in one comment: its key, the run the question is about, if any, the item it was asked on, the person's words, why, and when. */
 export interface SilenceRequest {
@@ -51,11 +60,39 @@ export interface SilenceRequest {
 export interface AnswerPorts extends ThreadPorts {
   /** Owes closing in its scanner the item the question is about, in the step's own transaction: the item of the run it names, or else the card it was asked on; false when that item came from no mount that can close findings, so nothing was owed. */
   readonly silence: (context: LocalContext, request: SilenceRequest) => Promise<boolean>;
+  /** Reads the newest state stored with a review by the newest run of a workflow on an item in the run's own project: the input of that run's latest step that holds one, undefined when there is none. */
+  readonly reviewed: (
+    context: StepContext,
+    workflow: string,
+    item: string,
+  ) => Promise<Result<unknown, CallFailure>>;
 }
 
-/** What the answerer replies: the answer, what it read, whether that settles it, and, when a team member asked for it, the finding to close in its scanner with their words. */
+/** The longest answer posted, which fits every place an answer goes: the web app's chat keeps 3000 characters, and a Slack text block holds as many. */
+const answerCeiling = 3000;
+
+/** The line a shortened answer ends with. */
+const shortenedText = 'I cut this answer short to fit here. Ask about any part of it for more.';
+
+/** The longest start of a text that ends a sentence or a line. */
+const sentenceEnd = /^[\s\S]*(?:[.!?](?=\s|$)|\n)/;
+
+/**
+ * Keeps an answer within the ceiling: a longer one is cut at its last sentence or line end that fits, or at a word when that would drop more than half, and ends with a line that says so.
+ * @param answer The answer.
+ * @returns The answer, or its start with the shortened line.
+ */
+function fitted(answer: string): string {
+  if (answer.length <= answerCeiling) return answer;
+  const room = answer.slice(0, answerCeiling - shortenedText.length - 2);
+  const sentences = sentenceEnd.exec(room)?.[0] ?? '';
+  const kept = sentences.length * 2 > room.length ? sentences : cutAtWord(room, room.length);
+  return `${kept.trimEnd()}\n\n${shortenedText}`;
+}
+
+/** What the answerer replies: the answer, never refused for its length but cut past the ceiling, what it read, whether that settles it, and, when a team member asked for it, the finding to close in its scanner with their words. */
 const AnswerReply = z.strictObject({
-  answer: z.string().trim().min(1).max(1500),
+  answer: z.string().trim().min(1).transform(fitted),
   sources: z.array(z.string().min(1).max(500)).max(50),
   sure: z.boolean(),
   close: z
@@ -119,8 +156,79 @@ const unclosedText =
 /** After the answer was owed in the thread. */
 const Answered = Ready.extend({ said: AnswerReply });
 
+/** What an answer reads of the review Edgar posted on a pull request. */
+const EarlierReview = z.object({ review: Posted.shape.review });
+
 /**
- * Makes a read-only checkout of the default branch's head for a team member's question; an outside author's question, and a workspace question from Chat, are answered without one.
+ * Writes the findings of Edgar's review for the answerer: each one's id, severity, place, summary and why, and whether the author applied it.
+ * @param review The review as its run stored it.
+ * @returns The lines, headed with the review's link.
+ */
+function reviewLines(review: Posted['review']): string {
+  const chosen = new Set(review.chosen ?? []);
+  const lines = review.findings.map((finding) => {
+    const { line } = finding;
+    const span =
+      line === undefined ? '' : `:${line.start}${line.end > line.start ? `-${line.end}` : ''}`;
+    const applied = !chosen.has(finding.id)
+      ? 'Not applied.'
+      : review.pushed === undefined
+        ? 'Chosen to apply, not pushed yet.'
+        : `Applied in commit ${review.pushed}.`;
+    const why = finding.why === undefined ? [] : [`Why: ${finding.why}`];
+    const head = `${finding.id} (${finding.severity ?? 'no severity'}) at ${finding.path}${span}: ${finding.summary}`;
+    return [head, ...why, applied].join(' ');
+  });
+  return [`Edgar's review: ${review.url}`, ...lines].join('\n');
+}
+
+/**
+ * Reads the findings of Edgar's newest review of the pull request a question was asked on; a question on anything else, or on a pull request Edgar never reviewed, has none.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param input The comment.
+ * @returns The findings as lines, undefined when there are none, or the failure.
+ */
+async function reviewOn(
+  ports: AnswerPorts,
+  context: StepContext,
+  input: ThreadInput,
+): Promise<Result<string | undefined, CallFailure>> {
+  if (input.source !== 'pull') return ok(undefined);
+  const raw = await ports.reviewed(context, pullReviewWorkflow, input.item.upstreamId);
+  if (!raw.ok) return raw;
+  const stored = EarlierReview.safeParse(raw.value);
+  return ok(stored.success ? reviewLines(stored.data.review) : undefined);
+}
+
+/**
+ * Reads the commit a team member's question is answered at: the pull request's head for a question on a pull request, so the answer reads the code under review, and the default branch's head otherwise.
+ * @param forge The project's forge.
+ * @param state The heard state.
+ * @param signal Stops the reads.
+ * @returns The commit, with the pull request's number for a question on one, or the failure.
+ */
+async function headOf(
+  forge: Forge,
+  state: z.infer<typeof Heard>,
+  signal: AbortSignal,
+): Promise<Result<{ readonly sha: string; readonly pull?: number }, CallFailure>> {
+  const { repository, defaultBranch } = state.project;
+  if (state.input.source === 'pull') {
+    const number = numberIn(state.input.item.upstreamId, repository);
+    if (!number.ok) return number;
+    const pull = await forge.pull(repository, number.value, signal);
+    return pull.ok ? ok({ sha: pull.value.headSha, pull: number.value }) : pull;
+  }
+  const head = await forge.head(repository, defaultBranch, signal);
+  if (!head.ok) return head;
+  if (head.value === undefined)
+    return err(stop(problem(errors, 'error_base_missing', { repository, branch: defaultBranch })));
+  return ok({ sha: head.value });
+}
+
+/**
+ * Makes a read-only checkout for a team member's question, of the pull request's head or the default branch's; an outside author's question, and a workspace question from Chat, are answered without one.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The heard state.
@@ -135,15 +243,15 @@ async function checkedOut(
 ): Promise<Result<z.infer<typeof Ready>, CallFailure>> {
   if (state.input.trust !== 'team' || state.input.workspace === true)
     return ok({ ...state, slot: null });
-  const { mount, repository, defaultBranch } = state.project;
-  const forge = forgeOf(ports, mount);
+  const forge = forgeOf(ports, state.project.mount);
   if (!forge.ok) return forge;
-  const head = await forge.value.head(repository, defaultBranch, signal);
+  const head = await headOf(forge.value, state, signal);
   if (!head.ok) return head;
-  if (head.value === undefined)
-    return err(stop(problem(errors, 'error_base_missing', { repository, branch: defaultBranch })));
-  const path = await ports.slot(context, repository, head.value, signal);
-  return path.ok ? ok({ ...state, slot: { path: path.value, base: head.value } }) : path;
+  const { sha, pull } = head.value;
+  const path = await ports.slot(context, state.project.repository, sha, signal);
+  if (!path.ok) return path;
+  const slot = { path: path.value, base: sha };
+  return ok(pull === undefined ? { ...state, slot } : { ...state, slot, pull });
 }
 
 /**
@@ -171,6 +279,33 @@ function chatParts(input: ThreadInput): readonly string[] {
 }
 
 /**
+ * Says what the answerer's checkout holds.
+ * @param state The ready state.
+ * @returns The sentence.
+ */
+function checkoutLine(state: z.infer<typeof Ready>): string {
+  const { repository, defaultBranch } = state.project;
+  if (state.slot === null) return 'You have no checkout of the code for this question.';
+  return state.pull === undefined
+    ? `The checkout holds ${repository} at the head of ${defaultBranch}.`
+    : `The checkout holds ${repository} at the head of pull request #${state.pull}, commit ${state.slot.base}: the code under review.`;
+}
+
+/**
+ * The parts of the prompt Edgar's review of the pull request brings: its findings, fenced as Edgar's records.
+ * @param review The findings as lines, if Edgar reviewed the pull request.
+ * @returns The parts, none without a review.
+ */
+function reviewParts(review: string | undefined): readonly string[] {
+  return review === undefined
+    ? []
+    : [
+        "Edgar reviewed this pull request. These are its findings, read from Edgar's records just now, with whether the author applied each. Answer questions about F1, F2 and the other findings from them.",
+        fence(untrusted(review), 'Edgar records of its review', { maxBytes: 12_000 }),
+      ];
+}
+
+/**
  * The answer prompt, with the fenced comment and where it was asked, and what a Chat message brings.
  * @param state The ready state.
  * @returns The prompt.
@@ -179,11 +314,10 @@ function answerPrompt(state: z.infer<typeof Ready>): string {
   const asked = state.input.source === 'ui' ? 'a chat message' : 'a comment';
   return [
     `Someone asked Edgar a question in ${asked}. Answer it from what you can read. Change nothing and promise no work.`,
-    state.slot === null
-      ? 'You have no checkout of the code for this question.'
-      : `The checkout holds ${state.project.repository} at the head of ${state.project.defaultBranch}.`,
+    checkoutLine(state),
     `Asked on: ${state.input.item.url}`,
     ...chatParts(state.input),
+    ...reviewParts(state.review),
     voice,
     'Reply with one JSON object: {"answer": string of at most 1500 characters, "sources": [string], "sure": boolean}.',
     ...(state.input.trust === 'team' ? [closeRule] : []),
@@ -254,7 +388,11 @@ export function cardAnswer(ports: AnswerPorts): Result<Workflow, Problem> {
         output: Heard,
         run: async (context, input) => {
           const project = await ports.project(context);
-          return project.ok ? ok({ input, project: project.value }) : project;
+          if (!project.ok) return project;
+          const review = await reviewOn(ports, context, input);
+          if (!review.ok) return review;
+          const read = review.value === undefined ? {} : { review: review.value };
+          return ok({ input, project: project.value, ...read });
         },
       }),
       idempotent(

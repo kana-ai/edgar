@@ -30,6 +30,11 @@ export const errors = {
     description: 'Run #{run} of project #{project} got no slot environment: #{reason}',
     fix: 'Fix what the reason names in the extension behind [slot_environment] of project #{project}, then retry the run.',
   },
+  error_slot_environment_busy: {
+    kind: 'unavailable',
+    description: 'Run #{run} of project #{project} waits for its slot environment: #{reason}',
+    fix: 'Nothing to do: the run tries again on its own until it gets one. Raise [stack] pool of project #{project} to wait less.',
+  },
   error_stack_ports_clash: {
     kind: 'invalid',
     description:

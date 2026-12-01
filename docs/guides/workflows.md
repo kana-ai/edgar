@@ -120,7 +120,7 @@ None. Each workflow reaches the outside only through the mounts it uses: the for
 | `error_plan_rejected`              | The plan turned out wrong twice.                                        | Say more about the change on the card, then start a new run. |
 | `error_flow_read_only`             | The card's author is outside the team.                                  | A team member opens the card again.                          |
 | `error_window_source_unknown`      | No log source is mounted under the entry's `source`.                    | Mount it, or fix `source` in `[[investigate]]`.              |
-| `error_flow_answer_invalid`        | An agent's answer does not match its shape.                             | The agent replies with one JSON object of the shape.         |
+| `error_flow_answer_invalid`        | An agent's reply could not be read twice in a row.                      | Retry the run from its page.                                 |
 | `error_flow_state_invalid`         | A step's stored state does not match its shape.                         | Report the run; the workflow changed under it.               |
 | `error_base_unproven`              | A bug's new test does not fail on the base commit.                      | Write a test that fails before the fix.                      |
 | `error_base_test_missing`          | A bug card has no test that shows the bug.                              | Add such a test and name its command.                        |

@@ -76,14 +76,19 @@ describe('reread', () => {
     expect(jump?.output.reask?.reply).toHaveLength(20_000);
   });
 
-  test('stops a second reply that does not match, as the first problem says', () => {
+  test('stops a second reply that does not match, telling people in plain words and keeping the first problem for the fix', () => {
     const asked = { input: 'card', reask: { step: 'plan', problems: ['x: y'], reply: '{}' } };
     const read = reread('plan', { text: '{"title":"too long","tags":[]}' }, Shape, asked);
     expect(read).toMatchObject({
       ok: false,
       error: { code: 'error_flow_answer_invalid', retry: 'permanent', progress: 'not_sent' },
     });
-    expect(read.ok ? '' : read.error.message).toContain('title');
+    const { message, fix } = read.ok ? { message: '', fix: '' } : read.error;
+    expect([message.includes('title'), message.includes('plan'), fix.includes('title')]).toEqual([
+      false,
+      false,
+      true,
+    ]);
   });
 
   test("another step's reask does not count against this step", () => {

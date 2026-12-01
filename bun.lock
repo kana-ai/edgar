@@ -476,6 +476,17 @@
         "tailwindcss": "^4.0.0",
       },
     },
+    "tools/docs": {
+      "name": "@edgar/docs",
+      "dependencies": {
+        "@edgar/core": "workspace:*",
+        "zod": "catalog:",
+      },
+      "devDependencies": {
+        "@edgar/typescript-config": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
     "tools/release": {
       "name": "@edgar/release",
       "dependencies": {
@@ -620,6 +631,8 @@
     "@edgar/core": ["@edgar/core@workspace:packages/core"],
 
     "@edgar/database": ["@edgar/database@workspace:packages/database"],
+
+    "@edgar/docs": ["@edgar/docs@workspace:tools/docs"],
 
     "@edgar/doctor": ["@edgar/doctor@workspace:packages/doctor"],
 
