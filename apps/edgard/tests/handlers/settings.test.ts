@@ -300,8 +300,11 @@ describe('settingsChange', () => {
     const options: PipelineOptions = {
       access: {
         authentications: [],
-        members: async () => ok(memberId.parse('0195f0a0-0000-7000-8000-000000000001')),
-        access: { default_role: 'viewer', grants: [] },
+        members: async () =>
+          ok({
+            id: memberId.parse('0195f0a0-0000-7000-8000-000000000001'),
+            roles: { workspace: 'viewer', projects: new Map() },
+          }),
         refused: () => undefined,
       },
       handlers,

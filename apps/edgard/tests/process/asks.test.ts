@@ -75,7 +75,7 @@ function harness(answer: Result<void, string> = ok(undefined)) {
   const said: string[] = [];
   const lines: string[] = [];
   const dependencies = {
-    mayAsk: (email: string) => email !== 'vic@example.com',
+    mayAsk: async (email: string) => email !== 'vic@example.com',
     start: async (email: string, ask: ChannelAsk) => {
       started.push({ email, ask });
       return answer;

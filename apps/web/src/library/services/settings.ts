@@ -266,38 +266,25 @@ function checkRowsOf(checks: readonly CheckRow[]): readonly DoctorCheck[] {
 const nameOf = (email: string): string => email.split('@')[0] ?? email;
 
 /**
- * Lists the members by email with the workspace role edgar.toml now gives them, else the role edgard runs with; a member with only project grants shows as a viewer, and one whose grant is none is left out, as removed.
+ * Lists the members by email with the workspace role they hold now; a member with only project grants shows as a viewer.
  * @param rows The members of a page.
  * @param email The signed-in email.
- * @param grants The grants of edgar.toml.
  * @returns The rows.
  */
-function membersOf(
-  rows: readonly MemberRow[],
-  email: string,
-  grants: readonly Grant[],
-): readonly Member[] {
-  return rows.flatMap((member) => {
-    const own = grants.find((grant) => grant.project === undefined && grant.email === member.email);
-    const role = standingOf(own?.role) ?? member.role;
-    if (own !== undefined && role === 'none') return [];
-    return [
-      {
-        id: member.email,
-        name: nameOf(member.email),
-        email: member.email,
-        role: role === 'none' ? 'viewer' : role,
-        lastActive: member.lastSeenAt === null ? 'Not recorded' : member.lastSeenAt.slice(0, 10),
-        addedBy: 'edgar.toml',
-        you: member.email === email,
-        removal: {
-          what: `${member.email} loses access once edgard restarts.`,
-          after:
-            'Their grant stays in edgar.toml with the role none, so the default role does not reach them.',
-        },
-      },
-    ];
-  });
+function membersOf(rows: readonly MemberRow[], email: string): readonly Member[] {
+  return rows.map((member) => ({
+    id: member.email,
+    name: nameOf(member.email),
+    email: member.email,
+    role: member.role === 'none' ? 'viewer' : member.role,
+    lastActive: member.lastSeenAt === null ? 'Not recorded' : member.lastSeenAt.slice(0, 10),
+    addedBy: 'edgar.toml',
+    you: member.email === email,
+    removal: {
+      what: `${member.email} loses access at their next request.`,
+      after: 'The model keys they stored are retired; runs they started keep going.',
+    },
+  }));
 }
 
 /**
@@ -428,7 +415,7 @@ export function settingsOf(
       outsideHours: '',
       example: '',
     },
-    members: membersOf(members?.members ?? [], profile.email, grants),
+    members: membersOf(members?.members ?? [], profile.email),
     invites: invitesOf(members, grants),
     pause: {},
     files: filesOf(settings),

@@ -16,7 +16,7 @@ const grant = z.strictObject({
   github_id: z.int().positive('use the numeric GitHub user id, a whole number above 0').optional(),
 });
 
-/** `[access]`: the only source of roles. `default_role` (none unless set) applies only to an email with no grant at all; an email with any grant holds its workspace grant or none. Archiving a member row revokes nothing: remove someone with a grant whose role is none. */
+/** `[access]`: the roles a person starts with, which the database stores at their first sign-in and holds from then on. `default_role` (none unless set) applies only to an email with no grant at all; an email with any grant holds its workspace grant or none. */
 export const AccessSection = z.strictObject({
   default_role: standing.default('none'),
   grants: z

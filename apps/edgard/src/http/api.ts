@@ -1,4 +1,4 @@
-import { resolveMember, rolesOf } from '@edgar/access';
+import { resolveMember } from '@edgar/access';
 import { loadRegistry } from '@edgar/agents';
 import { loadConfiguration, type Workspace } from '@edgar/configuration';
 import {
@@ -198,8 +198,7 @@ export async function startApi(
     access: {
       authentications: signIn.value.authentications,
       members: (identity: Parameters<typeof resolveMember>[1]) =>
-        resolveMember(database, identity, signIn.value.gate),
-      access,
+        resolveMember(database, identity, access, signIn.value.gate),
       refused: (refusal: Problem) => {
         logger.log('warn', 'refused', { code: refusal.code });
       },
@@ -208,7 +207,7 @@ export async function startApi(
       database,
       release: configuration.value.release,
       publicAddress: configuration.value.publicAddress,
-      rolesOf: (email) => rolesOf(access, email),
+      access,
       ...(runsRoot === undefined ? {} : { runsRoot }),
       ...workspaceDependencies(workspace, environment, mounts.value),
     }),

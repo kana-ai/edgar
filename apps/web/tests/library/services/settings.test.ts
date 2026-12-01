@@ -88,9 +88,8 @@ const doctor: OutputOf<'doctor'> = {
   nextCursor: '000001',
 };
 const removal = (email: string) => ({
-  what: `${email} loses access once edgard restarts.`,
-  after:
-    'Their grant stays in edgar.toml with the role none, so the default role does not reach them.',
+  what: `${email} loses access at their next request.`,
+  after: 'The model keys they stored are retired; runs they started keep going.',
 });
 
 describe('pageOf', () => {
@@ -198,7 +197,7 @@ describe('pauseReasonOf', () => {
 });
 
 describe('settingsOf', () => {
-  test('reads the name from edgar.toml, counts the checks with the skipped ones, and lists members and invites from the grants', () => {
+  test('reads the name from edgar.toml, counts the checks with the skipped ones, lists members with the roles the server gives and invites from the grants', () => {
     const data = settingsOf(settings, members, ada, doctor, 'Europe/Berlin');
     expect({
       profile: data.profile,
@@ -244,6 +243,16 @@ describe('settingsOf', () => {
           addedBy: 'edgar.toml',
           you: false,
           removal: removal('bo@example.com'),
+        },
+        {
+          id: 'dee@example.com',
+          name: 'dee',
+          email: 'dee@example.com',
+          role: 'operator',
+          lastActive: 'Not recorded',
+          addedBy: 'edgar.toml',
+          you: false,
+          removal: removal('dee@example.com'),
         },
       ],
       invites: [
@@ -717,7 +726,7 @@ describe('loadSettings', () => {
       data?.members.map((member) => member.email),
       data?.general.checks?.map((check) => check.name),
     ]).toEqual([
-      ['ada@example.com', 'bo@example.com', 'eve@example.com'],
+      ['ada@example.com', 'bo@example.com', 'dee@example.com', 'eve@example.com'],
       ['EDGAR_SOCKET not set', 'unset', 'ready'],
     ]);
   });

@@ -38,18 +38,34 @@ export const PageQuery = z.strictObject({
 
 const PageTail = { count: z.number().int().min(0), nextCursor: z.string().max(400).nullable() };
 
+/** One member of the workspace by email, with their workspace role. */
+export const Member = z.strictObject({
+  email: z.email().max(320),
+  role: z.enum(['none', 'viewer', 'operator', 'admin']),
+  lastSeenAt: Instant.nullable(),
+});
+
 /** A page of the workspace's members and their roles, by email; `count` covers every member, and `nextCursor` is null on the last page. */
 export const Members = z.strictObject({
-  members: z
-    .array(
-      z.strictObject({
-        email: z.email().max(320),
-        role: z.enum(['none', 'viewer', 'operator', 'admin']),
-        lastSeenAt: Instant.nullable(),
-      }),
-    )
-    .max(200),
+  members: z.array(Member).max(200),
   ...PageTail,
+});
+
+/** Which member an Admin acts on, by email. */
+export const MemberTarget = z.strictObject({
+  email: z.string().trim().toLowerCase().max(320).pipe(z.email()),
+});
+
+/** The workspace role an Admin gives a member. */
+export const MemberRoleInput = z.strictObject({
+  ...MemberTarget.shape,
+  role: z.enum(['viewer', 'operator', 'admin']),
+});
+
+/** A member an Admin took out of the workspace, and how many of their model keys were retired. */
+export const MemberRemoved = z.strictObject({
+  removed: z.literal(true),
+  keysRemoved: z.number().int().min(0),
 });
 
 /** One line of the doctor's report. */

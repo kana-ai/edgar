@@ -44,7 +44,7 @@ import {
   createMemoriesSearch,
   type MemoryDependencies,
 } from './memories';
-import { createAccountLeave } from './membership';
+import { createAccountLeave, createMemberRemove, createMemberRole } from './membership';
 import { createChatMessages } from './messages';
 import { createReleases } from './releases';
 import { createRunsGet, createRunsList } from './runs';
@@ -60,7 +60,7 @@ import { createRunsStep, createRunsTimeline } from './timeline';
 import { createRunsTranscript } from './transcript';
 import { createUsage, type UsageDependencies } from './usage';
 
-/** What the handlers need: the database, each email's workspace role from `[access]`, the runs folder the run files are read from, the release the action handlers journal, the workspace root and doctor the settings read, the mounted extensions, the agent registry, the key that seals members' provider credentials and the fetch that tests them, the workspace's model variables and their last tests, the memory store, the cap of one Chat answer, and the money caps of the UTC day and month. */
+/** What the handlers need: the database, `[access]` as the seed of roles, the runs folder the run files are read from, the release the action handlers journal, the workspace root and doctor the settings read, the mounted extensions, the agent registry, the key that seals members' provider credentials and the fetch that tests them, the workspace's model variables and their last tests, the memory store, the cap of one Chat answer, and the money caps of the UTC day and month. */
 export type HandlerDependencies = AccountDependencies &
   RunFiles &
   ActionDependencies &
@@ -111,6 +111,8 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
     accountName: createAccountName(dependencies),
     accountLeave: createAccountLeave(dependencies),
     members: createMembers(dependencies),
+    memberRole: createMemberRole(dependencies),
+    memberRemove: createMemberRemove(dependencies),
     runsList: createRunsList(dependencies),
     runsGet: createRunsGet(dependencies),
     runsTimeline: createRunsTimeline(dependencies),
