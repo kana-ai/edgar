@@ -91,13 +91,20 @@ export function endedText(ending: Ending): string {
   return saidOf(ending).text;
 }
 
-/** Where a failed or crashed run stopped, read from the run: its last unfinished step, the cause its failure gives, whether a retry may help, and its card's short key, never the tracker's own id, which means nothing to a reader. */
+/** Where a failed or crashed run stopped, read from the run: its last unfinished step, the cause its failure gives, whether a retry may help, and its card's short key and link, never the tracker's own id, which means nothing to a reader. */
 interface Stopped {
   readonly step: string | undefined;
   readonly cause: string | undefined;
   readonly temporary: boolean;
   readonly key: string | undefined;
+  readonly url: string | undefined;
   readonly title: string;
+}
+
+/** A card as the first run of a retry chain names it: its short key and its link, each when it has one. */
+interface CardName {
+  readonly key: string | undefined;
+  readonly url: string | undefined;
 }
 
 /** What people are told when a run ends: the outcome its thread hears, the card comment's text, the run link's name and the question a chat channel asks. */
@@ -118,13 +125,13 @@ const RunFailure = z.object({
 const retryDepth = 20;
 
 /**
- * Reads a run's card key from the first run of its retry chain, since a retry from a later stage starts from that stage's own state, not the card the chain began with.
+ * Reads a run's card key and link from the first run of its retry chain, since a retry from a later stage starts from that stage's own state, not the card the chain began with.
  * @param open The transaction.
  * @param run The run, a retry or not.
- * @returns The card's short key, or undefined when the first run's card has none.
+ * @returns The card's short key and link, each undefined when the first run's card has none.
  */
-async function keyOf(open: DatabaseTransaction, run: RunId): Promise<string | undefined> {
-  const found = await sql<{ readonly key: string | null }>`
+async function cardNameOf(open: DatabaseTransaction, run: RunId): Promise<CardName> {
+  const found = await sql<{ readonly key: string | null; readonly url: string | null }>`
     WITH RECURSIVE chain(id, retry_of, depth) AS (
       SELECT id, retry_of, 0 FROM runs WHERE id = ${run}
       UNION ALL
@@ -132,15 +139,16 @@ async function keyOf(open: DatabaseTransaction, run: RunId): Promise<string | un
       FROM runs JOIN chain ON runs.id = chain.retry_of
       WHERE chain.depth < ${retryDepth}
     )
-    SELECT runs.input->'item'->>'key' AS key
+    SELECT runs.input->'item'->>'key' AS key, runs.input->'item'->>'url' AS url
     FROM chain JOIN runs ON runs.id = chain.id
     ORDER BY chain.depth DESC
     LIMIT 1`.execute(open);
-  return found.rows[0]?.key ?? undefined;
+  const first = found.rows[0];
+  return { key: first?.key ?? undefined, url: first?.url ?? undefined };
 }
 
 /**
- * Reads where a run stopped: its last step that did not finish, the cause and retry state of the run's failure, and its card's key and title.
+ * Reads where a run stopped: its last step that did not finish, the cause and retry state of the run's failure, and its card's key, link and title.
  * @param open The transaction that ends the run.
  * @param run The run.
  * @returns Where it stopped; a run with no such step or failure leaves that part unknown.
@@ -164,7 +172,7 @@ async function stoppedOf(open: DatabaseTransaction, run: RunId): Promise<Stopped
     step: step?.name,
     cause: failure.success ? (failure.data.message ?? undefined) : undefined,
     temporary: failure.success && failure.data.retry === 'temporary',
-    key: await keyOf(open, run),
+    ...(await cardNameOf(open, run)),
     title: row?.title.trim() ?? '',
   };
 }
@@ -294,7 +302,7 @@ async function tellPeople(
     });
     return;
   }
-  const card = { id: stopped.key, url: undefined, title: stopped.title, source: undefined };
+  const card = { id: stopped.key, url: stopped.url, title: stopped.title, source: undefined };
   await enqueueNotice(open, {
     runId: run,
     dedupeKey,

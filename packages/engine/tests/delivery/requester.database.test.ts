@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { memberId, ok, type MemberId, type RunId } from '@edgar/core';
-import { transaction } from '@edgar/database';
+import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { tellRequester, tellRequesterEnded } from '../../src/delivery/requester';
 import { cancelRun } from '../../src/store/cancel';
@@ -101,6 +101,27 @@ describe('notices for the person who started a run', () => {
           kind: 'ended',
           card: { title: 'Fix the login page' },
           text: 'It finished. Its page shows what it did.',
+          link: 'Open run',
+        },
+      },
+    ]);
+  });
+
+  test('a run of a card names the card by its key and links it', async () => {
+    const dee = await personNamed('dee');
+    const run = await runOf(dee);
+    await fresh.database
+      .updateTable('runs')
+      .set({
+        input: jsonb({ item: { key: 'ENG-7', url: 'https://tracker.example.com/ENG-7' } }),
+      })
+      .where('id', '=', run)
+      .execute();
+    await end(run, 'succeeded');
+    expect(await personalRows(run)).toMatchObject([
+      {
+        payload: {
+          card: { id: 'ENG-7', url: 'https://tracker.example.com/ENG-7' },
           link: 'Open run',
         },
       },
