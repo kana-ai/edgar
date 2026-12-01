@@ -260,7 +260,11 @@ describe('review fixes', () => {
 });
 
 describe('channel slot', () => {
-  const channel: Channel = { listen: async () => ok(undefined), reply: async () => ok(undefined) };
+  const channel: Channel = {
+    service: 'Slack',
+    listen: async () => ok(undefined),
+    reply: async () => ok(undefined),
+  };
 
   test('accepts one leading wildcard label among the hosts', () => {
     expect(refusal({ hosts: ['slack.com', '*.slack.com'] })).toBe('accepted');

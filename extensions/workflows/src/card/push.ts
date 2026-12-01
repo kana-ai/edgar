@@ -41,7 +41,7 @@ import {
  * @param mount The forge's mount id.
  * @returns The forge, or a stop when none is mounted there.
  */
-export function forgeOf(ports: CardPorts, mount: string): Result<Forge, Stop> {
+export function forgeOf(ports: Pick<CardPorts, 'forges'>, mount: string): Result<Forge, Stop> {
   const forge = ports.forges.get(mount);
   return forge === undefined
     ? err(stop(problem(errors, 'error_forge_unknown', { mount })))

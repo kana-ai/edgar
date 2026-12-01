@@ -120,7 +120,7 @@ A project with [`[releases]`](../reference/configuration.md#releases) gets relea
 
 Each card says why it changed (its title), what changed and its impact (the plan's summary, risk and reason), and whether it breaks existing use, with what a user changes to move to it. The planner sets `breaking` and `migration` in its plan. A plan made before those two existed counts as not breaking. Breaking changes come first in each release, then the rest by merge time.
 
-`edgar releases --project <slug> [--environment <name>]` reads them, newest release first, 10 at a time, and the `releases_list` tool reads the same over `/mcp`. The web console shows them on its Releases page, one project at a time, a page of releases at a time.
+`edgar releases --project <slug> [--environment <name>]` reads them, newest release first, 10 at a time, and the `releases_list` tool reads the same over `/mcp`. An extension can show them on a screen of its own, which reads the same route as the person who opens it. See [Screens and routes](extensions.md#screens-and-routes).
 
 ## What survives a crash
 

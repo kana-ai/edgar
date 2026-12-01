@@ -7,7 +7,15 @@ import {
   type Scope,
 } from '@edgar/access';
 import { ProjectName, type AccessSection } from '@edgar/configuration';
-import { err, ok, problem, type Problem, type Result } from '@edgar/core';
+import {
+  err,
+  ok,
+  problem,
+  type ExtensionMount,
+  type Problem,
+  type Result,
+  type Role,
+} from '@edgar/core';
 import { read, transaction, type Database } from '@edgar/database';
 import { errors } from '../error';
 import type { Handler } from '../http/pipeline';
@@ -22,15 +30,34 @@ export interface AccountDependencies {
   readonly access: AccessSection;
 }
 
+/** The order of the workspace roles, to compare a person's role with the least a screen needs. */
+const rank = { viewer: 1, operator: 2, admin: 3 } as const satisfies Record<Role, number>;
+
 /**
- * Builds the handler that says who is signed in, the name they gave themselves, their workspace role, how many runs wait on a person they can answer for (runs of the projects where they may answer a question), and how many runs are running in each project they can see, by name. A member with only project grants shows as a viewer.
- * @param dependencies The database.
+ * Lists the screens of the mounted extensions that a role may open, in mount order.
+ * @param mounts The mounted extensions.
+ * @param role The person's workspace role.
+ * @returns Each screen with the mount that serves it.
+ */
+function screensFor(mounts: readonly ExtensionMount[], role: Role) {
+  return mounts.flatMap((mount) =>
+    (mount.screens ?? []).flatMap(({ id, label, icon, role: least }) =>
+      rank[role] >= rank[least] ? [{ mountId: mount.mountId, id, label, icon, role: least }] : [],
+    ),
+  );
+}
+
+/**
+ * Builds the handler that says who is signed in, the name they gave themselves, their workspace role, how many runs wait on a person they can answer for (runs of the projects where they may answer a question), how many runs are running in each project they can see, by name, and the extension screens their role opens. A member with only project grants shows as a viewer.
+ * @param dependencies The database and the mounted extensions.
  * @returns The handler.
  */
 export function createAccount(
-  dependencies: Pick<AccountDependencies, 'database'>,
+  dependencies: Pick<AccountDependencies, 'database'> & {
+    readonly mounts?: readonly ExtensionMount[] | undefined;
+  },
 ): Handler<'account'> {
-  const { database } = dependencies;
+  const { database, mounts = [] } = dependencies;
   return async (_input, context) => {
     const visible = await visibleProjects(database, context.scope);
     if (!visible.ok) return visible;
@@ -49,14 +76,16 @@ export function createAccount(
     const projects = [...visible.value]
       .map(([id, name]) => ({ name, running: running.value.get(id) ?? 0 }))
       .sort((left, right) => left.name.localeCompare(right.name));
-    const role = context.scope.roleIn(undefined);
+    const held = context.scope.roleIn(undefined);
+    const role = held === 'none' ? 'viewer' : held;
     return ok({
       email: context.scope.email,
       name: name.value,
-      role: role === 'none' ? 'viewer' : role,
+      role,
       waitingOnYou: counted.value,
       running: projects.reduce((sum, project) => sum + project.running, 0),
       projects,
+      screens: screensFor(mounts, role),
     });
   };
 }

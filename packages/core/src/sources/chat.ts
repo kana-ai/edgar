@@ -60,6 +60,8 @@ export type ChannelOutcome = 'accepted' | 'refused';
 
 /** Hears people in a chat: answers by button, thread reply or direct message, approvals, and other messages. */
 export interface Channel {
+  /** What people call the chat service, such as "Slack", for notices that it stopped or came back. */
+  readonly service: string;
   /** Hears events until the signal aborts, reconnecting on its own, and calls `connected` each time a connection is up; it ends early only on a failure retrying cannot fix. A handler must not reject. */
   readonly listen: (
     handler: (event: ChannelEvent) => Promise<ChannelOutcome>,

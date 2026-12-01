@@ -117,7 +117,11 @@ function clientOf(environment: Readonly<Record<string, string | undefined>>): Cl
       'No Edgar address is set.',
       "Set EDGAR_SOCKET to the local socket on Edgar's machine, or EDGAR_URL to its address (with EDGAR_TOKEN when a proxy asks for one).",
     );
-    return { call: () => Promise.resolve(missing), invoke: () => Promise.resolve(missing) };
+    return {
+      call: () => Promise.resolve(missing),
+      invoke: () => Promise.resolve(missing),
+      extension: () => Promise.resolve(missing),
+    };
   }
   const token = environment['EDGAR_TOKEN'];
   return createClient(token === undefined || token === '' ? { origin } : { origin, token });

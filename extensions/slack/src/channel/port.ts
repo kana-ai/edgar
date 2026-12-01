@@ -248,6 +248,7 @@ export function slackChannel(context: ChannelContext, clock: Clock = systemClock
   const actorOf = actors(context);
   const fresh = firstSight();
   return {
+    service: 'Slack',
     listen: async (handler, signal, connected = () => undefined) => {
       const token = context.environment.SLACK_APP_TOKEN;
       const operation = 'apps.connections.open';
