@@ -34,6 +34,14 @@ const WORKSPACE = [
   ['files', 'Files', FileCodeIcon],
 ] as const satisfies readonly Link[];
 
+/**
+ * Names a page as the nav lists it.
+ * @param page The page.
+ * @returns Its label: "Members".
+ */
+export const pageLabelOf = (page: SettingsPage): string =>
+  [...ACCOUNT, ...WORKSPACE].find(([id]) => id === page)?.[1] ?? page;
+
 const HEADING =
   'm-0 flex h-6 items-center gap-1.5 px-2 text-label font-medium tracking-[0.5px] whitespace-nowrap text-muted uppercase';
 

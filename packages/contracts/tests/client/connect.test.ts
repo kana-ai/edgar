@@ -122,7 +122,14 @@ describe('client', () => {
         200,
         {
           ok: true,
-          value: { email: 'a@b.co', role: 'viewer', waitingOnYou: 0, running: 0, projects: [] },
+          value: {
+            email: 'a@b.co',
+            name: null,
+            role: 'viewer',
+            waitingOnYou: 0,
+            running: 0,
+            projects: [],
+          },
         },
         seen,
       ),

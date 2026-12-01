@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { Extensions, Usage } from '../../src/index';
+import { AccountNameInput } from '../../src/wire/workspace';
 
 const github = {
   name: 'github',
@@ -12,6 +13,21 @@ const github = {
 };
 
 describe('workspace wire types', () => {
+  it('trims a name and keeps it when it has 1 to 120 characters', () => {
+    expect([
+      AccountNameInput.parse({ name: '  Ada Lovelace ' }),
+      AccountNameInput.parse({ name: 'é'.repeat(120) }),
+    ]).toEqual([{ name: 'Ada Lovelace' }, { name: 'é'.repeat(120) }]);
+  });
+
+  it('refuses a name that is empty once trimmed, too long, or holds a control character', () => {
+    expect(
+      ['   ', 'a'.repeat(121), 'Ada\nLovelace', 'Ada\u0000', 'Ada\u009b'].map(
+        (name) => AccountNameInput.safeParse({ name }).success,
+      ),
+    ).toEqual([false, false, false, false, false]);
+  });
+
   it('carries the built-in extensions still to add, with `set` only when it is known', () => {
     const page = { mounts: [], available: [github], count: 0, nextCursor: null };
     expect(Extensions.parse(page)).toEqual(page);

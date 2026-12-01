@@ -97,6 +97,30 @@ export function pageOf(value: string | undefined, pages: ShownPages): ShownPage 
 }
 
 /**
+ * Finds the workspace page the address asks for that this person may not open, so the screen says so instead of quietly showing another.
+ * @param value The page the address names.
+ * @param pages The pages this person may open.
+ * @returns The page only an admin opens, or undefined.
+ */
+export function deniedOf(value: string | undefined, pages: ShownPages): ShownPage | undefined {
+  const page = adminPages.find((admin) => admin === value);
+  return page === undefined || pages.includes(page) ? undefined : page;
+}
+
+/**
+ * Names the admin to ask, from the first page of members, which every member may read.
+ * @param client The client for this request.
+ * @returns The first admin's name, or "an Admin" when none is listed or the members don't load.
+ */
+export async function adminOf(client: Client): Promise<string> {
+  const members = await client.call('members', { limit: 200 });
+  const admin = members.ok
+    ? members.value.members.find((member) => member.role === 'admin')
+    : undefined;
+  return admin === undefined ? 'an Admin' : nameOf(admin.email);
+}
+
+/**
  * Reads one quoted string of a TOML table, line by line.
  * shortcut: inline tables, dotted keys and multi-line strings are not read; parse with a TOML library when edgar.toml uses them.
  * @param text The TOML text.
@@ -232,6 +256,13 @@ function checkRowsOf(checks: readonly CheckRow[]): readonly DoctorCheck[] {
 }
 
 /**
+ * Names a member by their email's local part, until members have display names.
+ * @param email The email.
+ * @returns "ada" for ada@example.com.
+ */
+const nameOf = (email: string): string => email.split('@')[0] ?? email;
+
+/**
  * Lists the members by email with the workspace role edgar.toml now gives them, else the role edgard runs with; a member with only project grants shows as a viewer, and one whose grant is none is left out, as removed.
  * @param rows The members of a page.
  * @param email The signed-in email.
@@ -250,7 +281,7 @@ function membersOf(
     return [
       {
         id: member.email,
-        name: member.email.split('@')[0] ?? member.email,
+        name: nameOf(member.email),
         email: member.email,
         role: role === 'none' ? 'viewer' : role,
         lastActive: member.lastSeenAt === null ? 'Not recorded' : member.lastSeenAt.slice(0, 10),

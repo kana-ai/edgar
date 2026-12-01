@@ -2,13 +2,13 @@ import { routes, type RouteName } from '../routes/table';
 
 /** A request ready to send: method, full URL, and the JSON body of a write. */
 export interface PreparedRequest {
-  readonly method: 'GET' | 'POST';
+  readonly method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   readonly url: string;
   readonly body: string | undefined;
 }
 
 /**
- * Builds the request for one route: path parameters go into the path, the rest into the query of a read or the body of a write.
+ * Builds the request for one route: path parameters go into the path, the rest into the query of a GET or the JSON body of any other method.
  * @param origin Where edgard answers, such as `https://edgar.example.com`; a trailing slash is ignored.
  * @param name The route.
  * @param values The route's input, already parsed.
@@ -35,8 +35,12 @@ export function requestOf(
   const rest = Object.entries(values).filter(
     ([key, value]) => !used.has(key) && value !== undefined,
   );
-  if (route.method === 'POST') {
-    return { method: 'POST', url: base + path, body: JSON.stringify(Object.fromEntries(rest)) };
+  if (route.method !== 'GET') {
+    return {
+      method: route.method,
+      url: base + path,
+      body: JSON.stringify(Object.fromEntries(rest)),
+    };
   }
   const query = new URLSearchParams(
     rest.map(([key, value]): [string, string] => [key, String(value)]),

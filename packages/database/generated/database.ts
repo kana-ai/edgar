@@ -191,6 +191,7 @@ export interface Members {
   email: string;
   id: Generated<string>;
   identity: string;
+  name: string | null;
 }
 
 export interface Memories {

@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
 import { eventTypes, runMoves, runStatuses } from '../../tables';
 import { freshDatabase, runStatement } from '../../src/harness';
-import * as costlessFailures from '../../migrations/0043_costless_failures';
+import * as costlessFailures from '../../migrations/0044_costless_failures';
 import { openMigrationDatabase } from '../../src/migrate/run';
 import { jsonb } from '../../src/postgres/pool';
 
@@ -327,7 +327,7 @@ describe('the engine tables', () => {
   });
 });
 
-describe('0043_costless_failures', () => {
+describe('0044_costless_failures', () => {
   test('rewrites a run and a step stopped by their money cap to name no figure, and leaves other failures alone', async () => {
     const failed = (message: string, code: string) =>
       jsonb({ code, kind: 'rejected', message, fix: 'Raise the run budget, or cancel the run.' });

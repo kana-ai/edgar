@@ -7,7 +7,7 @@ import { PageHeader, ScreenFrame, useWidth } from '#ui/screens/frame/index';
 import { SettingsDialogs } from './dialogs/settings-dialog-host';
 import { SettingsPageView } from './sections/settings-page';
 import { pageMeta } from './settings-logic';
-import { SettingsNav } from './settings-nav';
+import { pageLabelOf, SettingsNav } from './settings-nav';
 import type { SettingsDialog, SettingsScreenProps } from './settings-props';
 import { SettingsSkeleton } from './settings-skeleton';
 
@@ -22,8 +22,32 @@ export const SettingsScreen = (props: SettingsScreenProps) => {
   const [dialog, setDialog] = useState<SettingsDialog | undefined>(props.initialDialog);
   const data =
     settings.state === 'loaded' && settings.result.ok ? settings.result.value : undefined;
+  const denied = props.denied?.page === props.page ? props.denied : undefined;
 
   const body = (): ReactNode => {
+    if (denied !== undefined) {
+      const { page, admin } = denied;
+      return (
+        <StatePage
+          className="pt-33.5"
+          figure={<Figure name="padlock" label="A closed padlock" />}
+          title={`Only Admins see ${pageLabelOf(page)}`}
+          action={
+            <Button
+              onClick={() => {
+                props.onPage('profile');
+              }}
+            >
+              Go to your profile
+            </Button>
+          }
+        >
+          <span className="mx-auto block max-w-75">
+            {`Ask ${admin} to change ${page === 'members' ? 'a member’s role or to invite someone' : 'a workspace setting'}. Your own settings are on the left.`}
+          </span>
+        </StatePage>
+      );
+    }
     if (settings.state === 'loading') return <SettingsSkeleton />;
     if (data === undefined) {
       return (
@@ -65,7 +89,7 @@ export const SettingsScreen = (props: SettingsScreenProps) => {
       <PageHeader
         end={
           <span className="text-meta whitespace-nowrap text-muted">
-            {pageMeta(settings, props.page)}
+            {denied === undefined ? pageMeta(settings, props.page) : ''}
           </span>
         }
       >

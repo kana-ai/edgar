@@ -50,6 +50,8 @@ export type SettingsViewProps = {
   readonly settings: Remote<SettingsData, 'unavailable'>;
   readonly saved: SavedSettings | undefined;
   readonly page: ShownPage;
+  /** The workspace page asked for that only an Admin opens, and the Admin to ask. */
+  readonly denied?: { readonly page: ShownPage; readonly admin: string } | undefined;
   readonly waitingCount: number;
   /** The pages this person may open. */
   readonly pages: ShownPages;
@@ -417,6 +419,7 @@ export function SettingsView(props: SettingsViewProps) {
       accountName={accountName}
       settings={withDraft(props.settings, files.draft)}
       page={props.page}
+      denied={props.denied}
       pages={props.pages}
       onPage={(next) => {
         open(pageOf(next, props.pages));
