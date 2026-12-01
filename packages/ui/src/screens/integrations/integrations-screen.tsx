@@ -1,12 +1,18 @@
+import { useEffect, useState } from 'react';
 import { Button } from '#ui/button/index';
 import { StatePage } from '#ui/feedback/index';
 import { WifiDisconnected01Icon } from '#ui/icon/index';
 import { Figure } from '#ui/screens/figures/index';
 import { type Remote, ScreenFrame, type ScreenNav } from '#ui/screens/frame/index';
 import { AddExtensionPanel } from './panels/add-extension-panel';
+import {
+  type IntegrationFilters,
+  IntegrationsFilterBar,
+  matchExtensions,
+} from './list/extension-filters';
 import { ExtensionList } from './list/extension-list';
 import { ExtensionPanel } from './panels/extension-panel';
-import { IntegrationsHeader, ViewerLine } from './integrations-header';
+import { IntegrationsHeader } from './integrations-header';
 import { IntegrationsSkeleton } from './integrations-skeleton';
 import { SetupSteps } from './setup-steps';
 import type { AddExtension, Extension, IntegrationsData, SetupStep } from './types';
@@ -14,9 +20,8 @@ import type { AddExtension, Extension, IntegrationsData, SetupStep } from './typ
 export type IntegrationsScreenProps = {
   nav: ScreenNav;
   waitingCount: number;
-  /** The signed-in person; a Viewer gets statuses without fixes. */
+  /** The signed-in person at the foot of the sidebar. */
   accountName: string;
-  canManage: boolean;
   integrations: Remote<IntegrationsData, 'unavailable'>;
   /** The first-run steps, shown when nothing is connected yet. */
   setup: readonly SetupStep[];
@@ -25,11 +30,9 @@ export type IntegrationsScreenProps = {
   addition?: AddExtension | undefined;
   /** When the connection drops: the time the statuses are from, e.g. "10:20". */
   lostAt?: string | undefined;
+  /** Opens a row's panel, or closes it with undefined; Escape closes it too. */
   onSelect: (id: string | undefined) => void;
-  onOpenFeeder: (id: string) => void;
   onAction: (id: string, action: string) => void;
-  /** Turns a feeder on or off; without it a feeder row shows no switch. */
-  onFeeder?: ((id: string, on: boolean) => void) | undefined;
   onCheckAll: () => void;
   onAdd: () => void;
   onCancelAdd: () => void;
@@ -46,7 +49,18 @@ export const attentionOf = (extensions: readonly Extension[]): number =>
   extensions.filter((e) => e.health.kind === 'problem' && e.health.attention).length;
 
 const Panel = (props: IntegrationsScreenProps & { data: IntegrationsData }) => {
-  const { data, addition, selectedId } = props;
+  const { data, addition, selectedId, onSelect } = props;
+  const open = addition === undefined && selectedId !== undefined;
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onSelect(undefined);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, onSelect]);
   if (addition !== undefined) {
     return (
       <AddExtensionPanel
@@ -65,7 +79,7 @@ const Panel = (props: IntegrationsScreenProps & { data: IntegrationsData }) => {
     <ExtensionPanel
       extension={extension}
       detail={detail}
-      canManage={props.canManage}
+      canManage
       onClose={() => {
         props.onSelect(undefined);
       }}
@@ -74,13 +88,28 @@ const Panel = (props: IntegrationsScreenProps & { data: IntegrationsData }) => {
   );
 };
 
+const NoMatch = ({ query, onClear }: { query: string; onClear: () => void }) => (
+  <StatePage
+    className="pt-25"
+    figure={<Figure name="sieve" label="A sieve with nothing caught in it" />}
+    title={query === '' ? 'No extension matches these filters' : `No extension matches “${query}”`}
+    action={<Button onClick={onClear}>Show every extension</Button>}
+  >
+    {query === ''
+      ? 'Clear the filters to see every extension.'
+      : 'Search covers each extension’s name, mount id and what it provides.'}
+  </StatePage>
+);
+
 const Body = (props: IntegrationsScreenProps) => {
-  const { integrations, canManage, lostAt } = props;
+  const { integrations, lostAt } = props;
+  const [query, setQuery] = useState('');
+  const [filters, setFilters] = useState<IntegrationFilters>({});
   const header = { onCheckAll: props.onCheckAll, onAdd: props.onAdd };
   if (integrations.state === 'loading') {
     return (
       <>
-        <IntegrationsHeader meta="Loading" actions={false} {...header} />
+        <IntegrationsHeader actions={false} {...header} />
         <IntegrationsSkeleton />
       </>
     );
@@ -88,7 +117,7 @@ const Body = (props: IntegrationsScreenProps) => {
   if (!integrations.result.ok) {
     return (
       <>
-        <IntegrationsHeader meta="" actions={false} {...header} />
+        <IntegrationsHeader actions={false} {...header} />
         <StatePage
           figure={<Figure name="plug" label="A plug pulled from its socket" />}
           title="Integrations didn’t load"
@@ -104,38 +133,45 @@ const Body = (props: IntegrationsScreenProps) => {
   if (data.extensions.length === 0) {
     return (
       <>
-        <IntegrationsHeader meta="Nothing connected yet" actions={false} {...header} />
+        <IntegrationsHeader actions={false} {...header} />
         <SetupSteps steps={props.setup} onStep={props.onSetupStep} />
       </>
     );
   }
+  const shown = matchExtensions(data.extensions, query, filters);
   return (
     <>
       <IntegrationsHeader
         count={data.extensions.length}
-        meta={lostAt === undefined ? data.meta : `As of ${lostAt}`}
-        actions={canManage}
+        query={query}
+        onQueryChange={setQuery}
+        actions
         checking={data.checking}
         disabled={lostAt !== undefined}
         {...header}
       />
-      {canManage ? null : <ViewerLine />}
-      <ExtensionList
+      <IntegrationsFilterBar
         extensions={data.extensions}
-        selectedId={props.selectedId}
-        canManage={canManage}
-        stale={lostAt !== undefined}
-        onOpen={(id) => {
-          const extension = data.extensions.find((e) => e.id === id);
-          if (extension?.kind === 'feeder') props.onOpenFeeder(id);
-          else props.onSelect(id);
-        }}
-        onAction={(id, action) => {
-          if (action === 'open') props.onSelect(id);
-          else props.onAction(id, action);
-        }}
-        onFeeder={props.onFeeder}
+        filters={filters}
+        onFiltersChange={setFilters}
       />
+      {shown.length === 0 ? (
+        <NoMatch
+          query={query.trim()}
+          onClear={() => {
+            setQuery('');
+            setFilters({});
+          }}
+        />
+      ) : (
+        <ExtensionList
+          extensions={shown}
+          selectedId={props.selectedId}
+          stale={lostAt !== undefined}
+          onOpen={props.onSelect}
+          onAction={props.onAction}
+        />
+      )}
     </>
   );
 };

@@ -12,8 +12,7 @@ import type {
 } from '#ui/screens/integrations/index';
 
 const HEALTHY: Health = { kind: 'healthy' };
-const MENU: RowEnd = { kind: 'menu' };
-const ON: RowEnd = { kind: 'switch', on: true };
+const NONE: RowEnd = { kind: 'none' };
 
 /** Every extension in edgar.config.ts, all healthy, as of 10:20. */
 export const EXTENSIONS: readonly Extension[] = [
@@ -25,7 +24,7 @@ export const EXTENSIONS: readonly Extension[] = [
     kind: 'tracker',
     health: HEALTHY,
     lastSignal: 'Webhook 3m ago',
-    end: MENU,
+    end: NONE,
   },
   {
     id: 'api',
@@ -35,7 +34,7 @@ export const EXTENSIONS: readonly Extension[] = [
     kind: 'repository',
     health: HEALTHY,
     lastSignal: 'Webhook 1m ago',
-    end: MENU,
+    end: NONE,
   },
   {
     id: 'web',
@@ -45,7 +44,7 @@ export const EXTENSIONS: readonly Extension[] = [
     kind: 'repository',
     health: HEALTHY,
     lastSignal: 'Webhook 6m ago',
-    end: MENU,
+    end: NONE,
   },
   {
     id: 'anthropic',
@@ -55,7 +54,7 @@ export const EXTENSIONS: readonly Extension[] = [
     kind: 'modelKey',
     health: HEALTHY,
     lastSignal: 'Tested 10:02',
-    end: MENU,
+    end: NONE,
   },
   {
     id: 'openai',
@@ -65,7 +64,7 @@ export const EXTENSIONS: readonly Extension[] = [
     kind: 'modelKey',
     health: HEALTHY,
     lastSignal: 'Tested 10:02',
-    end: MENU,
+    end: NONE,
   },
   {
     id: 'slack',
@@ -75,7 +74,7 @@ export const EXTENSIONS: readonly Extension[] = [
     kind: 'channel',
     health: HEALTHY,
     lastSignal: 'Posted 12m ago',
-    end: MENU,
+    end: NONE,
   },
   {
     id: 'email',
@@ -85,7 +84,7 @@ export const EXTENSIONS: readonly Extension[] = [
     kind: 'channel',
     health: HEALTHY,
     lastSignal: 'Sent 1h ago',
-    end: MENU,
+    end: NONE,
   },
   {
     id: 'sentry',
@@ -95,7 +94,7 @@ export const EXTENSIONS: readonly Extension[] = [
     kind: 'feeder',
     health: HEALTHY,
     lastSignal: '14 today · 3 runs',
-    end: ON,
+    end: NONE,
   },
   {
     id: 'inbox',
@@ -105,7 +104,7 @@ export const EXTENSIONS: readonly Extension[] = [
     kind: 'feeder',
     health: HEALTHY,
     lastSignal: '6 today · 1 run',
-    end: ON,
+    end: NONE,
   },
 ];
 
@@ -169,10 +168,7 @@ const LINEAR_BAD: ExtensionDetail = {
     'EDGAR can’t read new tickets or write back. New tickets wait. 2 updates are kept and sent once, after you reconnect: WEB-77 to Done, and a comment on PLAT-418.',
     'What to do: reconnect with Acme’s Linear app. A Linear admin approves it; no personal token is used.',
   ],
-  actions: [
-    { id: 'check', label: 'Check again', primary: false },
-    { id: 'reconnect', label: 'Reconnect', primary: true },
-  ],
+  actions: [{ id: 'copy edgar doctor linear', label: 'Copy edgar doctor linear', primary: true }],
   viewerNote: 'Only an Admin can reconnect. Admins were told in #eng-agents at 09:58.',
 };
 
@@ -225,10 +221,7 @@ const API_WEBHOOK: ExtensionDetail = {
     'Until webhooks come back, EDGAR asks GitHub every 5 minutes, so nothing is lost. Checks and reviews show up to 5 minutes late.',
     'What to do: in acme/api, open Settings, Webhooks and look at recent deliveries; a failed one says why. Then send a test ping.',
   ],
-  actions: [
-    { id: 'open-github', label: 'Open in GitHub', primary: false },
-    { id: 'ping', label: 'Send a test ping', primary: true },
-  ],
+  actions: [{ id: 'copy edgar doctor api', label: 'Copy edgar doctor api', primary: true }],
 };
 
 const MISSING_PERMISSION: Health = {
@@ -265,10 +258,7 @@ const WEB_PERMISSION: ExtensionDetail = {
     'The EDGAR app can push to acme/web but can’t open pull requests, so runs there park at Merge.',
     'What to do: an owner of the acme organisation approves the new permission in GitHub, under Settings, GitHub Apps, EDGAR. Then check again.',
   ],
-  actions: [
-    { id: 'check', label: 'Check again', primary: false },
-    { id: 'open-request', label: 'Open the request in GitHub', primary: true },
-  ],
+  actions: [{ id: 'copy edgar doctor web', label: 'Copy edgar doctor web', primary: true }],
 };
 
 const RATE_LIMITED: Health = {
@@ -303,12 +293,8 @@ const API_RATE: ExtensionDetail = {
   ],
 };
 
-const CHECKED = 'Same checks as `edgar doctor` · checked 2m ago';
-const ATTENTION = '1 needs attention · checked 1m ago';
-
 export const INTEGRATIONS: IntegrationsData = {
   extensions: EXTENSIONS,
-  meta: CHECKED,
   details: { linear: LINEAR_OK },
 };
 
@@ -317,10 +303,9 @@ export const INTEGRATIONS_TOKEN_EXPIRED: IntegrationsData = {
     linear: {
       health: TOKEN_EXPIRED,
       lastSignal: 'Failing since 09:58',
-      end: { kind: 'fix', id: 'reconnect', label: 'Reconnect', primary: true },
+      end: { kind: 'fix', id: 'copy edgar doctor linear', label: 'Copy the fix', primary: false },
     },
   }),
-  meta: ATTENTION,
   details: { linear: LINEAR_BAD },
 };
 
@@ -330,7 +315,6 @@ export const INTEGRATIONS_CHECKING: IntegrationsData = {
       ? { ...e, lastSignal: 'Checked 10:20' }
       : { ...e, health: { kind: 'checking' } },
   ),
-  meta: 'Checking · 2 of 9 done',
   checking: true,
   details: { linear: LINEAR_CHECKING },
 };
@@ -340,10 +324,9 @@ export const INTEGRATIONS_NO_WEBHOOK: IntegrationsData = {
     api: {
       health: NO_WEBHOOK,
       lastSignal: 'Last webhook 07:42',
-      end: { kind: 'fix', id: 'ping', label: 'Send a test ping', primary: false },
+      end: { kind: 'fix', id: 'copy edgar doctor api', label: 'Copy the fix', primary: false },
     },
   }),
-  meta: ATTENTION,
   details: { api: API_WEBHOOK },
 };
 
@@ -352,10 +335,9 @@ export const INTEGRATIONS_MISSING_PERMISSION: IntegrationsData = {
     web: {
       health: MISSING_PERMISSION,
       lastSignal: 'Since 09:20',
-      end: { kind: 'fix', id: 'open-github', label: 'Open in GitHub', primary: false },
+      end: { kind: 'fix', id: 'copy edgar doctor web', label: 'Copy the fix', primary: false },
     },
   }),
-  meta: ATTENTION,
   details: { web: WEB_PERMISSION },
 };
 
@@ -364,23 +346,20 @@ export const INTEGRATIONS_RATE_LIMITED: IntegrationsData = {
     api: { health: RATE_LIMITED, end: { kind: 'none' } },
     web: { health: RATE_LIMITED, end: { kind: 'none' } },
   }),
-  meta: 'Rate limited by GitHub until 10:42',
   details: { api: API_RATE },
 };
 
 /** The same list, Theo Grant reading it: Linear's token has expired. */
 export const INTEGRATIONS_VIEWER: IntegrationsData = {
   extensions: withRows({ linear: { health: TOKEN_EXPIRED, lastSignal: 'Failing since 09:58' } }),
-  meta: ATTENTION,
   details: { linear: LINEAR_BAD },
 };
 
-export const INTEGRATIONS_NONE: IntegrationsData = { extensions: [], meta: '', details: {} };
+export const INTEGRATIONS_NONE: IntegrationsData = { extensions: [], details: {} };
 
 /** Before Sentry is added. */
 export const INTEGRATIONS_WITHOUT_SENTRY: IntegrationsData = {
   extensions: EXTENSIONS.filter((e) => e.id !== 'sentry'),
-  meta: CHECKED,
   details: {},
 };
 
