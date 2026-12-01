@@ -11,7 +11,7 @@ import {
 } from '@edgar/core';
 import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
-import { authorOnlyText } from '../../src/pull/answers';
+import { authorOnlyText, doneText, movedText } from '../../src/pull/answers';
 import { Posted } from '../../src/pull/state';
 import { pullReview } from '../../src/pull/workflow';
 import type { TreeFacts } from '../../src/shared/ports';
@@ -349,6 +349,34 @@ function onLine(line: number): typeof onHunk {
 /** A finding on lines outside every hunk. */
 const offHunk = { ...onHunk, id: 'b', line: { start: 40, end: 42 }, severity: 'suggestion' };
 
+/** The second commit a test's forge makes. */
+const second = 'd'.repeat(40);
+
+/** When the author wrote during a fix, and the time after it, when the run reads the comments again. */
+const during = '2026-01-02T03:10:00Z';
+const after = '2026-01-02T03:20:00Z';
+
+/**
+ * The author's `Apply` under a finding's note, as a comment carries it.
+ * @param thread The note's id.
+ * @returns The answer.
+ */
+function underNote(thread: string): Record<string, string> {
+  return { answer: 'discuss', text: 'Apply', by: 'member-1', thread };
+}
+
+/**
+ * A fixer turn that changes the tree, after which the pull request's head reads as a commit, such as the one Edgar pushes next.
+ * @param at The head the pull request reads as after the fix.
+ * @returns The effect.
+ */
+function ownPush(at: string): (state: World) => void {
+  return (state) => {
+    fixTo('tree-2')(state);
+    state.pullHead = at;
+  };
+}
+
 /** A finding about a whole file. */
 const wholeFile = { id: 'c', path: 'src/form.ts', severity: 'blocker', summary: 'Drops the data.' };
 
@@ -369,7 +397,7 @@ describe('pullReview', () => {
       state.commits.map(({ branch, expectedHead, merge }) => [branch, expectedHead, merge]),
     ).toEqual([['move-button', head, undefined]]);
     expect(state.commits[0]?.message).toBe(`Apply the review suggestions F1\n\nEdgar-Run: ${run}`);
-    expect(state.owed.at(-1)?.desired).toBe(`I applied F1 in ${made.slice(0, 7)}.`);
+    expect(state.owed.at(-1)?.desired).toBe(`I applied F1 in ${made.slice(0, 7)}. ${doneText}`);
     expect(state.toSource.at(-1)).toBe(state.owed.at(-1)?.slot);
     expect(state.notified.at(-1)).toMatchObject({
       key: `review_done:${run}`,
@@ -586,7 +614,7 @@ describe('pullReview', () => {
       expect(driven.failure).toBeUndefined();
       const refused = state.owed.find((write) => write.slot === `comment:refused-1:${run}`);
       expect(refused?.desired).toContain('F1, F2');
-      expect(state.asked).toHaveLength(2);
+      expect(state.asked).toHaveLength(3);
       expect(state.commits[0]?.message.split('\n')[0]).toBe('Apply the review suggestions F1');
     },
   );
@@ -619,7 +647,7 @@ describe('pullReview', () => {
     expect(driven.failure).toBeUndefined();
     expect(state.log).not.toContain('agent:fix');
     expect(state.commits).toEqual([]);
-    expect(state.owed.at(-1)?.desired).toBe('I applied nothing, as you asked.');
+    expect(state.owed.at(-1)?.desired).toBe(`I applied nothing, as you asked. ${doneText}`);
   });
 
   test.each([
@@ -892,18 +920,138 @@ describe('pullReview', () => {
     expect(state.commits).toEqual([]);
   });
 
-  test('replies in the thread of each applied note with the commit, and names what stays open', async () => {
+  test('replies in the thread of each applied note with the commit, names what stays open and waits for the author again', async () => {
     const state = world();
     reviewing(state, [onHunk, offHunk]);
     state.answers.push(byAuthor('apply', 'F1'));
     state.effects.fix = [fixTo('tree-2')];
-    await drive(flow(state), state, team);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('apply');
     expect(state.noteReplies.map(({ note, body }) => [note, body])).toEqual([
       ['1', `Applied in ${made.slice(0, 7)}.`],
     ]);
-    expect(state.owed.at(-1)?.desired).toBe(
-      `I applied F1 in ${made.slice(0, 7)}. F2 is still open.`,
+    expect(
+      state.owed.find((write) => write.slot === `comment:question:${run}:apply:2`)?.desired,
+    ).toBe(
+      `I applied F1 in ${made.slice(0, 7)}. F2 is still open. Reply \`Apply F2\` to apply it, or \`Skip\` to leave it open.`,
     );
+  });
+
+  test('an Apply under another note written during the fix is applied in a second round, pushed onto the commit Edgar pushed', async () => {
+    const state = world();
+    reviewing(state, [onHunk, onLine(12)]);
+    state.answers.push(underNote('1'));
+    state.effects.fix = [
+      (each) => {
+        fixTo('tree-2')(each);
+        conversations.set(each, [
+          { ...later('member-1', 'Apply'), createdAt: during, replyTo: '2' },
+        ]);
+        each.now = new Date(after);
+        each.pullHead = made;
+      },
+      (each) => {
+        fixTo('tree-3')(each);
+        each.commit = ok({ sha: second });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven).toMatchObject({ failure: undefined, waiting: undefined });
+    expect(driven.cancelled).toBeUndefined();
+    expect(state.asked).toHaveLength(1);
+    expect(state.commits.map((each) => [each.expectedHead, each.message.split('\n')[0]])).toEqual([
+      [head, 'Apply the review suggestions F1'],
+      [made, 'Apply the review suggestions F2'],
+    ]);
+    expect(state.noteReplies.map(({ note, body }) => [note, body])).toEqual([
+      ['1', `Applied in ${made.slice(0, 7)}.`],
+      ['2', `Applied in ${second.slice(0, 7)}.`],
+    ]);
+    expect(state.owed.at(-1)?.desired).toBe(
+      `I applied F1 in ${made.slice(0, 7)}. I applied F2 in ${second.slice(0, 7)}. ${doneText}`,
+    );
+  });
+
+  test('an Apply after the push wakes the review that waits again, and is applied from the commit Edgar pushed', async () => {
+    const state = world();
+    reviewing(state, [onHunk, onLine(12)]);
+    state.answers.push(underNote('1'), underNote('2'));
+    state.effects.fix = [ownPush(made), fixTo('tree-3')];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBeUndefined();
+    expect(
+      state.owed.find((write) => write.slot === `comment:question:${run}:apply:2`)?.desired,
+    ).toBe(
+      `I applied F1 in ${made.slice(0, 7)}. F2 is still open. Reply \`Apply F2\` to apply it, or \`Skip\` to leave it open.`,
+    );
+    expect(state.commits.map((each) => each.expectedHead)).toEqual([head, made]);
+    expect(state.commits[1]?.message.split('\n')[0]).toBe('Apply the review suggestions F2');
+  });
+
+  test('a second Apply of a finding already applied is told so, with its commit, and fixes nothing more', async () => {
+    const state = world();
+    reviewing(state, [onHunk, onLine(12)]);
+    state.answers.push(underNote('1'), underNote('1'));
+    state.effects.fix = [ownPush(made)];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('apply');
+    expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(1);
+    expect(state.commits).toHaveLength(1);
+    expect(
+      state.owed.find((write) => write.slot === `comment:question:${run}:apply:3`)?.desired,
+    ).toBe(
+      `F1 is already applied in ${made.slice(0, 7)}. F2 is still open. Reply \`Apply F2\` to apply it, or \`Skip\` to leave it open.`,
+    );
+  });
+
+  test.each([
+    ["Edgar's own push", made, 2, false],
+    ["the author's push", 'e'.repeat(40), 1, true],
+  ])(
+    'the branch check before a later round passes after %s only',
+    async (_name, moved, commits, declined) => {
+      const state = world();
+      reviewing(state, [onHunk, onLine(12)]);
+      state.answers.push(underNote('1'), underNote('2'));
+      state.effects.fix = [ownPush(moved), fixTo('tree-3')];
+      const driven = await drive(flow(state), state, team);
+      expect(state.commits).toHaveLength(commits);
+      expect(driven.cancelled?.code === 'error_flow_declined').toBe(declined);
+      expect(state.owed.some((write) => write.desired === movedText)).toBe(declined);
+    },
+  );
+
+  test('Skip after some findings were applied ends the review, leaving the rest open', async () => {
+    const state = world();
+    reviewing(state, [onHunk, onLine(12)]);
+    state.answers.push(underNote('1'), byAuthor('skip'));
+    state.effects.fix = [ownPush(made)];
+    const driven = await drive(flow(state), state, team);
+    expect(driven).toMatchObject({ failure: undefined, waiting: undefined });
+    expect(driven.cancelled).toBeUndefined();
+    expect(state.asked).toHaveLength(2);
+    expect(state.commits).toHaveLength(1);
+    expect(state.owed.at(-1)?.desired).toBe(
+      `I applied F1 in ${made.slice(0, 7)}. F2 is still open. ${doneText}`,
+    );
+  });
+
+  test('a review waits for its author with no time limit, and once every finding is applied it ends saying a later answer needs a new review', async () => {
+    const state = world();
+    reviewing(state, [onHunk, onLine(12)]);
+    state.answers.push(byAuthor('apply_all'));
+    state.effects.fix = [fixTo('tree-2')];
+    const workflow = flow(state);
+    const driven = await drive(workflow, state, team);
+    const wait = workflow.steps.find((step) => step.name === 'apply');
+    expect(wait?.kind === 'wait' ? wait.timeoutSeconds : 'none').toBeNull();
+    expect(driven.waiting).toBeUndefined();
+    expect(state.owed.at(-1)?.desired).toBe(
+      `I applied F1 and F2 in ${made.slice(0, 7)}. ${doneText}`,
+    );
+    expect(state.notified.at(-1)).toMatchObject({
+      notice: { summary: `I applied F1 and F2 in ${made.slice(0, 7)}.` },
+    });
   });
 
   test('a fixer that changed nothing pushes nothing', async () => {
@@ -913,9 +1061,7 @@ describe('pullReview', () => {
     await drive(flow(state), state, team);
     expect(state.commits).toEqual([]);
     expect(state.noteReplies).toEqual([]);
-    expect(state.owed.at(-1)?.desired).toBe(
-      'I found nothing to change for F1, so I pushed nothing.',
-    );
+    expect(state.owed.at(-1)?.desired).toBe(`I found nothing to change for F1. ${doneText}`);
   });
 
   test("an outside author's pull request is never checked out, reviewed or pushed to, and the run says why on it", async () => {

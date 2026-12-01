@@ -158,7 +158,7 @@ function talkSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The push of the fixes, the word in each applied note's thread and on the pull request, and the last step.
+ * The push of the fixes, the word in each applied note's thread, the way back to the author's answers while findings stay open, the summary on the pull request, and the last step.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -189,7 +189,7 @@ function replySteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 6,
       kind: 'local',
       show: true,
-      jumps: ['ended'],
+      jumps: ['ended', 'noted'],
       input: Posted,
       output: z.union([Posted, Halt]),
       run: (context, state) => replied(ports, context, state),
@@ -206,7 +206,7 @@ function replySteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The pr.review workflow: a pull request a person opened, checked out with its base merged in, checked, reviewed and bounced with card.to-pr's own steps, then posted on the pull request as a review with notes on lines and suggestions. EDGAR then talks with the team there and waits for the pull request's author: only the findings the author chose are fixed, checked and pushed to the pull request's own branch. It comments or asks for changes, and never approves or merges: a person does. An outside author's pull request is never checked out.
+ * The pr.review workflow: a pull request a person opened, checked out with its base merged in, checked, reviewed and bounced with card.to-pr's own steps, then posted on the pull request as a review with notes on lines and suggestions. EDGAR then talks with the team there and waits for the pull request's author: only the findings the author chose are fixed, checked and pushed to the pull request's own branch, round after round, until every finding is applied or the author skips the rest. It comments or asks for changes, and never approves or merges: a person does. An outside author's pull request is never checked out.
  * shortcut: an outside author's pull request gets no review yet, since reading it needs a checkout of code no team member vouched for; give it a review from the forge's diff once that is decided.
  * @param ports Every outside effect.
  * @returns The checked workflow, or the first problem with its definition.

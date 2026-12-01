@@ -1,0 +1,3 @@
+### Fixed
+
+- A pull request review now stays open after EDGAR pushes a fix, while findings remain that are neither applied nor skipped. Before, the review ended after the first push, so an `Apply` the author wrote during the fix or after the push was never read, and nobody said so. Now EDGAR reads the answers written during the fix and applies them in another round, pushed on top of its own commit. Otherwise it says in one line what it applied in which commit and what is still open, and waits for the author again. Its own push no longer counts as a moved branch, while a push by anyone else still does. An `Apply` of a finding already applied gets "already applied in" and the commit. The last comment of a review says it is done, so a later `Apply` asks for a new review.
