@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This file is for a coding agent that changes the EDGAR repository. A person reads the same rules, with more detail, in [CONTRIBUTING.md](CONTRIBUTING.md). Reviewers use [REVIEW.md](REVIEW.md).
+This file is for a coding agent that changes the EDGAR repository. Claude Code loads it through `CLAUDE.md`; Codex, Cursor, Copilot and other agents read it directly. A person reads the same rules, with more detail, in [CONTRIBUTING.md](CONTRIBUTING.md). Reviewers use [REVIEW.md](REVIEW.md).
 
 ## What EDGAR is
 
@@ -130,12 +130,14 @@ Each rule can be checked by a command or by reading the diff.
 **Data**
 
 - No company data in the repository: no real customer, person, account, host, internal path, ticket id or production log. Examples use `example.com`, `acme` and made-up ids.
+- No one's infrastructure either, in the code, tests, docs, commits, issues or pull requests: no real host name, IP address, port, cloud project, VM, container, deploy setup or internal service name. Proof reads as "checked on a Linux test machine". A team's own setup lives in that team's private workspace repository, never here.
 - Never paste private data from a run (transcripts, card text, logs) into a commit, an issue or a pull request.
 - The core holds no one team's setup, such as its dev stack or tracker states. A team's need becomes an extension capability or a configuration key any team can use. **Why:** one team's setup in the core breaks the product's boundary.
+- EDGAR is agnostic to any platform, vendor or infrastructure. Knowledge of one vendor lives only inside its extension under `extensions/`; the engine, core and apps name capabilities and configuration keys, never a vendor, company or host.
 
 **Docs and skills move with the code**
 
-- A change to behavior updates its page in `docs/`, its `README.md`, and any skill in `skills/` that describes it, in the same pull request.
+- A change to behavior updates its page in `docs/`, its `README.md`, and any skill in `skills/` that describes it, in the same pull request. Rewrite each touched page so it reads as true of `main` today, not as a note appended at the end.
 - A new error code appears in [docs/reference/errors.md](docs/reference/errors.md).
 - A change users notice adds its changelog entry as a new file under `changes/`, never as an edit to `CHANGELOG.md`. See [changelog entries](CONTRIBUTING.md#changelog-entries).
 - Anything planned but not built is written as "not yet built".
@@ -143,6 +145,7 @@ Each rule can be checked by a command or by reading the diff.
 ## Pull requests
 
 - One problem per pull request. An accepted issue comes first for anything beyond a small fix.
+- Without write access to this repository, fork it and open the pull request from a branch of your fork.
 - Do not name a branch `edgar/...`: EDGAR uses that prefix for its own branches.
 - Commit subject: one plain sentence that says what changes for the user. The body says why.
 - Sign off each commit: `git commit -s`.
