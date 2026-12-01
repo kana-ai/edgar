@@ -2,7 +2,7 @@
 
 A team plans work in Linear and keeps code on GitHub. A card labelled `edgar` in the `ENG` team becomes a reviewed draft pull request on `acme/api`, and a person merges it.
 
-> **Status.** Every file here passes `edgar doctor` today. But the `card.to-pr` workflow is not loaded by `edgard` yet, so the feeder in this example is not polled. The README of the repository lists what is not yet built.
+> **Status.** Every file here passes `edgar doctor` today. The feeder is polled by a worker that has the agent session variables, since `card.to-pr` runs only there. See [Self-hosting](../../docs/operating/self-hosting.md).
 
 ## What is in this folder
 
@@ -11,7 +11,7 @@ team-linear-github/
 ├── edgar.toml                 # workspace, access grants, two slots per worker
 ├── edgar.config.ts            # linear, github and claude-code
 ├── projects/api/edgar.toml    # the repository, the Linear feeder, two checks
-├── agents/<role>/AGENT.md     # every agent the workflows run
+├── agents/<role>/AGENT.md     # the agents card.to-pr, card.revise and card.answer run; no analyst, since no project sets analyze
 └── skills/team-rules/SKILL.md # rules every agent reads
 ```
 
@@ -28,7 +28,7 @@ team-linear-github/
 9. **CI and ready.** EDGAR waits for up to three CI cycles, then marks the pull request ready.
 10. **Merge.** A person merges it. EDGAR waits up to 14 days, then ends the run. If another merge makes the pull request conflict with `main` first, EDGAR merges `main` into it, the `merger` agent resolves the conflicts, and EDGAR checks and pushes the merge commit, then waits again.
 
-The feeder names no `tracker`. Today `edgard` does not write back to a mount it feeds from, so Linear gets no comments from this run. See [Configuration](../../docs/reference/configuration.md#feeders).
+The feeder names no `tracker`. On a mount it feeds from, EDGAR writes only comments, its "seen" reaction, the assignee and new cards, so the run's questions and its pull request link show on the Linear card, and the card's status does not move unless the feeder sets `statuses`. See [Configuration](../../docs/reference/configuration.md#feeders).
 
 ## Try it
 

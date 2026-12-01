@@ -77,7 +77,7 @@ function planReply(change: { readonly type: string; readonly tests?: readonly st
 }
 
 /** Where every question tells a person to answer. */
-const answerWhere = "Reply on the card, or answer in EDGAR's web app.";
+const answerWhere = 'Answer wherever I asked this; I use the first answer.';
 
 /** A head check that fails for real: it fails on every rerun, and passes on the re-run base. */
 const failedBuild = { id: '1', name: 'build', verdict: 'failed' } as const;
@@ -1428,7 +1428,7 @@ describe('review loop', () => {
     expect(comments(state)).toEqual([
       [
         `comment:question:${run}:park:1`,
-        `${question}\n\nOr reply to this card with one of these answers as the first line of your comment, and anything I should do differently on the lines after it:\n- One more round\n- Ship as it is\n- Stop\n\nThe first answer, here or in the web app, is the one I use.`,
+        `${question}\n\nReply to this card with one of these answers as the first line of your comment, and anything I should do differently on the lines after it:\n- One more round\n- Ship as it is\n- Stop`,
       ],
     ]);
     const brief =

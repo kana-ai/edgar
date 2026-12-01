@@ -38,6 +38,18 @@ The alias keeps every import `@edgar/*`. Each published `package.json` has the t
 
 The packed set is `@edgar/core` and every built-in extension whose `@edgar/*` dependencies are packed too: the ones a workspace can import, as [Extensions](../concepts/extensions.md#extensions-that-ship-with-edgar) lists them. The agent adapters `claude-code`, `claude-sdk` and `codex` build on the server's runtime, so they are not packed.
 
+## Build a release by hand
+
+The workflow runs these for you. To try them on your own machine:
+
+| Command                     | What it does                                                                                                                  |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `bun run release`           | Builds the tarball for the Linux machine it runs on, x64 or arm64, and refuses any other platform (`error_release_platform`). |
+| `bun run release packages`  | Packs the SDK and the extensions. It needs `TAG`, the release tag such as `v1.2.3`, and `GITHUB_REPOSITORY`, as `owner/name`. |
+| `bun run release changelog` | Moves the `changes/` entries into `CHANGELOG.md`, as step 2 below says.                                                       |
+
+Their error codes are in [Error codes](../reference/errors.md#release-tool-toolsrelease).
+
 ## Cut a release
 
 1. **Pick the version.** Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The packages carry no version number of their own: the tag and the changelog are the version.
@@ -53,7 +65,7 @@ The packed set is `@edgar/core` and every built-in extension whose `@edgar/*` de
    ```
 
 5. **Watch the workflow.** It reads the notes, runs the CI checks and the audit job, builds both tarballs, and packs the SDK and the extensions.
-6. **Approve the publish jobs.** The jobs that publish run in the `release` environment, which waits for a maintainer to approve them. Approve them once the build jobs passed for the tag you pushed. The first writes `SHA256SUMS`, attests the tarballs and publishes the release. The second publishes the SDK and the extensions to npm with provenance. It signs in with the `NPM_TOKEN` secret of the `release` environment, a token that may publish only the `@kana-ai` packages. Once a package on npm trusts the `ci.yml` workflow of this repository in the `release` environment through [trusted publishing](https://docs.npmjs.com/trusted-publishers), npm signs that package in with the workflow's OIDC token instead, and the secret can be removed when every package trusts it. A package version already on npm is skipped, so the job can be run again after a failure.
+6. **Approve the publish jobs.** The jobs that publish run in the `release` environment, which waits for a maintainer to approve them. Approve them once the build jobs passed for the tag you pushed. The first writes `SHA256SUMS`, attests the tarballs and publishes the release. The second publishes the SDK and the extensions to npm with provenance. A package version already on npm is skipped, so the job can be run again after a failure.
 
 When the workflow fails, fix the cause on `main` and cut the next patch version. Do not move a tag that was pushed. With immutable releases turned on in the repository settings, a published release, its assets and its tag cannot be changed.
 

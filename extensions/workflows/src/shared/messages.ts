@@ -427,15 +427,12 @@ export function refusedQuestion(reason: string): Asking {
  * @returns The comment.
  */
 export function questionComment(prompt: string, options: readonly QuestionOption[]): string {
-  if (options.length === 0)
-    return `${prompt}\n\nOr reply to this card with your answer. The first answer, here or in the web app, is the one I use.`;
+  if (options.length === 0) return `${prompt}\n\nReply to this card with your answer.`;
   return [
     prompt,
     '',
-    'Or reply to this card with one of these answers as the first line of your comment, and anything I should do differently on the lines after it:',
+    'Reply to this card with one of these answers as the first line of your comment, and anything I should do differently on the lines after it:',
     ...options.map((option) => `- ${option.label}`),
-    '',
-    'The first answer, here or in the web app, is the one I use.',
   ].join('\n');
 }
 
