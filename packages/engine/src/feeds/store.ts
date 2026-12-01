@@ -130,9 +130,13 @@ async function storeItem(
   if (target.feed === undefined || !wakes(target.feed, item)) return 'stored';
   const sighting = page.sightings.get(sightingKey(item));
   if (sighting?.kind === 'told') {
-    if (sighting.fixed.card === undefined)
-      page.untold.push({ item: item.upstreamId, run: sighting.fixed.id, reason: sighting.reason });
-    else await tell(open, sighting, new Date());
+    if (sighting.earlier.card === undefined)
+      page.untold.push({
+        item: item.upstreamId,
+        run: sighting.earlier.id,
+        reason: sighting.reason,
+      });
+    else await tell(open, sighting);
     return 'stored';
   }
   const owned = trustOf(raw, rulesOf(target.feed, options));

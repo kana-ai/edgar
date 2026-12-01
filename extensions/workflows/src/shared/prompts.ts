@@ -39,6 +39,18 @@ export function card(state: Pick<z.infer<typeof Seen>, 'input'>): string {
   ].join('\n\n');
 }
 
+/**
+ * Names the paths of the project only a person changes, with what the agent does about them, since a change that touches one waits for a person and an agent session cannot edit one.
+ * @param state Any state with the run's project.
+ * @param ask What the agent does when the card needs one of them changed.
+ * @returns The note, or nothing when the project protects no path.
+ */
+function protectedNote(state: Pick<z.infer<typeof Seen>, 'project'>, ask: string): string[] {
+  const globs = state.project.protected;
+  if (globs.length === 0) return [];
+  return [`Only a person changes these paths of this project: ${globs.join(', ')}. ${ask}`];
+}
+
 /** What the last refusal means to a prompt after the change got past it. */
 const earlierRefusal =
   'An earlier attempt was refused before the change passed its checks, for this reason:';
@@ -260,6 +272,10 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
     'This card was assigned to Edgar, so Edgar works on it: "work" is the default, and no person is asked first. Decide "nothing" only when the card asks for no code change at all, and "person" when no code change can resolve it and a person must act instead, such as recording a justification or changing a setting outside the code. Say why, and for "person" say what the person must do.',
     voice,
     'Reply with one JSON object: {"decision": "work" | "nothing" | "person", "reason": string, "facts": []}. When you decide "nothing" because the change is already made, list in "facts" each commit that made it, as {"kind": "commit", "repository": "owner/name", "sha": its full 40-character id}. Only commits can be checked here: Edgar checks that each is on the default branch, and works the card when one is not, or when a decline rests on any other fact, which it cannot check. A reply that cannot be read counts as "person".',
+    ...protectedNote(
+      state,
+      'When the card asks only for a change to one of them, decide "person" and say which file a person must change.',
+    ),
     card(state),
     ...discussion(state),
     ...otherCards(
@@ -305,6 +321,10 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
     voice,
     'Reply with one JSON object: {"title": string, "type": "bug-fix" | "improvement" | "security-fix" | "performance-fix", "paths": [repository paths], "tests": [tests to add], "risk": "low" | "medium" | "high", "riskReason": string, "summary": string, "breaking": boolean, "migration"?: string}. If the card should get no code change after all, reply {"decline": string} with the reason instead.',
     ...neighbourLines(state),
+    ...protectedNote(
+      state,
+      'Never list one in paths. When the change cannot be made without one, reply with a decline that says which file a person must change.',
+    ),
     card(state),
     ...discussion(state),
     ...otherCards(
