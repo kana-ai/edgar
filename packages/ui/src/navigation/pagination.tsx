@@ -93,7 +93,7 @@ const Pages = ({
 );
 
 /**
- * A list's footer: which rows show of how many, a page size picker, and the numbered pages.
+ * A list's footer: which rows show of how many, a page size picker, and the numbered pages. It stays at the bottom of the box that scrolls while the rows scroll under it.
  * @param props The page, its size, the total, the handlers, the sizes and what the rows are.
  * @returns The pager.
  */
@@ -110,7 +110,7 @@ export const Pagination = ({
 }: PaginationProps) => (
   <div
     className={cn(
-      '@container flex min-h-11 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 ps-4.5 pe-3 text-meta text-muted',
+      '@container sticky bottom-0 z-10 flex min-h-11 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 bg-panel ps-4.5 pe-3 text-meta text-muted',
       className,
     )}
   >
