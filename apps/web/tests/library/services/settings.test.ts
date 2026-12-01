@@ -195,6 +195,7 @@ describe('settingsOf', () => {
   test('reads the name from edgar.toml, counts the checks with the skipped ones, and lists members and invites from the grants', () => {
     const data = settingsOf(settings, members, ada, doctor);
     expect({
+      profile: data.profile,
       lastChanged: data.lastChanged,
       general: data.general,
       members: data.members,
@@ -202,6 +203,7 @@ describe('settingsOf', () => {
       files: data.files,
       filesWritten: data.filesWritten,
     }).toEqual({
+      profile: { ...ada, workspace: 'acme' },
       lastChanged: 'edgar.toml',
       general: {
         name: 'acme',

@@ -12,15 +12,6 @@ export function themeOf(value: string | undefined): Theme {
   return value === 'light' || value === 'dark' ? value : 'system';
 }
 
-/**
- * Builds the cookie that remembers the appearance on every page for a year.
- * @param theme The chosen appearance.
- * @returns The cookie line for `document.cookie`.
- */
-export function themeCookieOf(theme: Theme): string {
-  return `${themeCookie}=${theme}; Path=/; Max-Age=31536000; SameSite=Lax`;
-}
-
 /** Runs in the head before the first paint when the system setting is followed, so a dark system never flashes light. */
 export const systemScript =
   "document.documentElement.classList.toggle('dark',matchMedia('(prefers-color-scheme: dark)').matches)";

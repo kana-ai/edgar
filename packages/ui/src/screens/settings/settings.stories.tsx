@@ -208,6 +208,8 @@ const meta = {
     onFileSave: fn<SettingsScreenProps['onFileSave']>(),
     onFileDiscard: fn<SettingsScreenProps['onFileDiscard']>(),
     onRetry: fn<SettingsScreenProps['onRetry']>(),
+    onName: fn(done),
+    onLeave: fn(done),
     preferences: PREFERENCES,
     onTheme: fn<SettingsScreenProps['onTheme']>(),
     onTimeZone: fn<SettingsScreenProps['onTimeZone']>(),
@@ -813,8 +815,8 @@ export const Profile: Story = {
     await expect(canvas.getByText(/Operators also answer, approve, stop and retry/)).toBeVisible();
     const row = role.closest('.min-h-15');
     await expect(row === null ? 0 : heightOf(row)).toBe(60);
-    await expect(canvas.queryByRole('textbox')).toBeNull();
-    await expect(canvas.queryByRole('button', { name: 'Leave' })).toBeNull();
+    await expect(canvas.getByRole('textbox', { name: 'Name' })).toHaveValue('Sam Ortiz');
+    await expect(canvas.getByRole('button', { name: 'Leave' })).toBeVisible();
     await userEvent.click(nav.getByRole('button', { name: 'Preferences' }));
     await expect(args.onPage).toHaveBeenCalledWith('preferences');
     await expect(canvas.getByRole('heading', { level: 2, name: 'Preferences' })).toBeVisible();
@@ -870,6 +872,56 @@ export const DeniedGeneral: Story = {
         'Ask an Admin to change a workspace setting. Your own settings are on the left.',
       ),
     ).toBeVisible();
+  },
+};
+
+export const ProfileName: Story = {
+  name: 'Profile, rename yourself and leave',
+  args: {
+    page: 'profile',
+    pages: OWN_PAGES,
+    accountName: 'Sam Ortiz',
+    settings: loaded(SETTINGS_OPERATOR),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    const name = canvas.getByRole('textbox', { name: 'Name' });
+    await expect(name).toHaveValue('Sam Ortiz');
+    await expect(canvas.getByText('Shown on runs you start and answers you give.')).toBeVisible();
+    await userEvent.clear(name);
+    await userEvent.type(name, '  Sam O.  {Enter}');
+    await expect(args.onName).toHaveBeenCalledWith('Sam O.');
+    await expect(canvas.getByText('Leave the workspace')).toBeVisible();
+    await expect(canvas.getByText('Leave Acme Robotics')).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Leave' }));
+    const dialog = within(await body(canvasElement).findByRole('alertdialog'));
+    await expect(dialog.getByText('Leave Acme Robotics?')).toBeVisible();
+    await expect(dialog.getByText(/You lose access when EDGAR next restarts/)).toBeVisible();
+    await userEvent.click(dialog.getByRole('button', { name: 'Leave' }));
+    await expect(args.onLeave).toHaveBeenCalledOnce();
+  },
+};
+
+export const ProfileNameRefused: Story = {
+  name: 'Profile, a name the server refuses',
+  args: {
+    page: 'profile',
+    pages: OWN_PAGES,
+    accountName: 'Sam Ortiz',
+    settings: loaded(SETTINGS_OPERATOR),
+    onName: fn(() => ({ ok: false, message: 'Use at most 120 characters.' }) as const),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    const name = canvas.getByRole('textbox', { name: 'Name' });
+    await userEvent.type(name, ' Jr{Enter}');
+    await expect(args.onName).toHaveBeenCalledWith('Sam Ortiz Jr');
+    await expect(await canvas.findByText('Use at most 120 characters.')).toBeVisible();
+    await expect(name).toHaveAttribute('aria-invalid', 'true');
+    await userEvent.clear(name);
+    await userEvent.tab();
+    await expect(name).toHaveValue('Sam Ortiz');
+    await expect(args.onName).toHaveBeenCalledOnce();
   },
 };
 

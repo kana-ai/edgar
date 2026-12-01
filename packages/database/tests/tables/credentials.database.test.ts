@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
 import * as noLending from '../../migrations/0042_no_lending';
-import * as credentialHints from '../../migrations/0044_credential_hints';
+import * as credentialHints from '../../migrations/0045_credential_hints';
 import { freshDatabase, runStatement } from '../../src/harness';
 import { openMigrationDatabase } from '../../src/migrate/run';
 
@@ -108,7 +108,7 @@ describe('the credentials table', () => {
     expect([lent.rows, kept]).toEqual([[], [{ kind: 'api_key' }]]);
   });
 
-  test('the 0044 migration adds an empty hint to every credential stored before, and down drops it', async () => {
+  test('the 0045 migration adds an empty hint to every credential stored before, and down drops it', async () => {
     await using migration = openMigrationDatabase(fresh.url);
     await credentialHints.down(migration);
     const before = await sql<{ id: string }>`

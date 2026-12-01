@@ -12,16 +12,7 @@ interface HeldNotice {
 }
 
 /**
- * Writes micro-dollars as dollars and cents.
- * @param micro The amount in micro-dollars.
- * @returns The amount, such as `$12.35`.
- */
-function dollars(micro: number): string {
-  return `$${(micro / 1_000_000).toFixed(2)}`;
-}
-
-/**
- * Says which money cap holds new runs and until when, keyed once per UTC day or month; the monthly cap is named when both are reached, since it holds longer.
+ * Says which money cap holds new runs and until when, keyed once per UTC day or month, with no figure, since the notice reaches people who are no Admin; the monthly cap is named when both are reached, since it holds longer.
  * @param state The spend of the current UTC day and month against their caps.
  * @param now The time of the look, which names the window.
  * @returns The notice, or nothing while every cap has room.
@@ -35,10 +26,9 @@ export function heldNotice(state: SpendState, now: Date): HeldNotice | undefined
   const day = now.toISOString().slice(0, 10);
   const key = month ? `month:${day.slice(0, 7)}` : `day:${day}`;
   const until = month ? '00:00 UTC on the first day of next month' : '00:00 UTC';
-  const spent = `${dollars(window.spent)} of its ${dollars(window.cap)} ${month ? 'monthly' : 'daily'} cap`;
   return {
     dedupeKey: `health:spend:${key}`,
-    summary: `The workspace spent ${spent}, so EDGAR starts no new run until ${until}. Runs under way carry on.`,
+    summary: `The workspace reached its ${month ? 'monthly' : 'daily'} money cap, so EDGAR starts no new run until ${until}. Runs under way carry on. An Admin sees the spend on the Usage page.`,
   };
 }
 

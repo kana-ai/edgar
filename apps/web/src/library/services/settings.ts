@@ -387,11 +387,12 @@ export function settingsOf(
   const file = settings.files.find((entry) => entry.file === 'edgar.toml');
   const content = file?.content ?? '';
   const grants = grantsIn(content.split('\n'));
+  const workspace = tomlString(content, 'workspace', 'name') ?? '';
   return {
-    profile,
+    profile: workspace === '' ? profile : { ...profile, workspace },
     lastChanged: 'edgar.toml',
     general: {
-      name: tomlString(content, 'workspace', 'name') ?? '',
+      name: workspace,
       nameRule: sentenceOfRule(nameRule),
       lastCheck: checkSummary(settings.report.checks),
       lastCheckFailed: !settings.report.ok,

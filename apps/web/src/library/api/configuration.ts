@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isZone } from '#web/library/rules/preferences';
 
 /** The environment the web server reads; every other variable is ignored. */
 type Environment = Readonly<Record<string, string | undefined>>;
@@ -29,13 +30,4 @@ export function zoneOf(environment: Environment): string {
     throw new Error('EDGAR_TIME_ZONE must be an IANA time zone, such as Europe/Paris.');
   }
   return zone;
-}
-
-/**
- * Tells whether times can be shown in a zone.
- * @param zone The IANA zone name.
- * @returns True for UTC and every zone the runtime knows.
- */
-export function isZone(zone: string): boolean {
-  return zone === 'UTC' || Intl.supportedValuesOf('timeZone').includes(zone);
 }

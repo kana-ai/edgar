@@ -27,7 +27,7 @@ describe('heldNotice', () => {
     expect(heldNotice(state([10, 12.345], [undefined, 40]), now)).toEqual({
       dedupeKey: 'health:spend:day:2026-11-30',
       summary:
-        'The workspace spent $12.35 of its $10.00 daily cap, so EDGAR starts no new run until 00:00 UTC. Runs under way carry on.',
+        'The workspace reached its daily money cap, so EDGAR starts no new run until 00:00 UTC. Runs under way carry on. An Admin sees the spend on the Usage page.',
     });
   });
 
@@ -35,7 +35,7 @@ describe('heldNotice', () => {
     expect(heldNotice(state([10, 12], [200, 200]), now)).toEqual({
       dedupeKey: 'health:spend:month:2026-11',
       summary:
-        'The workspace spent $200.00 of its $200.00 monthly cap, so EDGAR starts no new run until 00:00 UTC on the first day of next month. Runs under way carry on.',
+        'The workspace reached its monthly money cap, so EDGAR starts no new run until 00:00 UTC on the first day of next month. Runs under way carry on. An Admin sees the spend on the Usage page.',
     });
   });
 

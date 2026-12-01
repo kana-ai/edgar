@@ -526,6 +526,8 @@ export const SETTINGS_OPERATOR: SettingsData = {
   ...SETTINGS,
   profile: {
     email: 'sam.ortiz@acme.dev',
+    name: 'Sam Ortiz',
+    workspace: 'Acme Robotics',
     role: 'operator',
     signIn: { method: 'Google', domain: 'acme.dev' },
   },

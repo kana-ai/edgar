@@ -42,6 +42,7 @@ const access = AccessSection.parse({
     { email: 'eve@example.com', role: 'operator', project: 'web' },
     { email: 'fay@example.com', role: 'operator', project: 'attic' },
     { email: 'fay@example.com', role: 'operator', project: 'web' },
+    { email: 'amy@example.com', role: 'admin' },
   ],
 });
 
@@ -78,6 +79,7 @@ const vic = await signedIn('vic@example.com', 'Vic');
 const cat = await signedIn('cat@example.com', 'Cat');
 const dan = await signedIn('dan@example.com', 'Dan');
 const fay = await signedIn('fay@example.com', 'Fay');
+const amy = await signedIn('amy@example.com', 'Amy');
 const local = { scope: localScope(), signal: new AbortController().signal };
 const send = createChatSend({ database, release: 'test-release' });
 const threads = createChatThreads({ database });
@@ -416,6 +418,28 @@ describe('chatThreads', () => {
 });
 
 describe('chatMessages', () => {
+  test('shows a workspace Admin what the run of each message cost, in cents', async () => {
+    const own = await sent({ messageId: crypto.randomUUID(), text: 'what failed?' }, amy.context);
+    if (!own.ok) throw new Error(own.error.code);
+    for (const status of ['claimed', 'running'] as const)
+      await database
+        .updateTable('runs')
+        .set({ status })
+        .where('id', '=', own.value.runId)
+        .execute();
+    await database
+      .updateTable('runs')
+      .set({ status: 'succeeded', spent_micro_usd: 123_456, started_at: at(0), finished_at: at(5) })
+      .where('id', '=', own.value.runId)
+      .execute();
+    const read = await messages(
+      routes.chatMessages.input.parse({ threadId: own.value.threadId }),
+      amy.context,
+    );
+    if (!read.ok) throw new Error(read.error.code);
+    expect(read.value.messages.map((message) => message.costCents)).toEqual([12]);
+  });
+
   test('shows each message with its run state, then the answer, how long the run worked and its tool calls once it finished, and no cost to a member who is no Admin, newest last; a reply sent back to the answerer is no answer yet', async () => {
     const read = await messages(
       routes.chatMessages.input.parse({ threadId: workspace }),

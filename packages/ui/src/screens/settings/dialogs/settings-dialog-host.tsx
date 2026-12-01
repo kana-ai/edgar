@@ -1,5 +1,6 @@
 import type { SettingsDialog, SettingsScreenProps } from '#ui/screens/settings/settings-props';
 import type { SettingsData } from '#ui/screens/settings/types';
+import { ConfirmationDialog } from '#ui/surfaces/index';
 import { AddKeyDialog, RemoveKeyDialog } from './key-dialogs';
 import { InviteDialog, PauseDialog, RemoveDialog } from './settings-dialogs';
 
@@ -37,6 +38,17 @@ export const SettingsDialogs = ({
           onRemove={props.onRemoveKey}
         />
       )}
+      {dialog?.kind === 'leave' ? (
+        <ConfirmationDialog
+          open
+          onOpenChange={close}
+          title={`Leave ${data.profile.workspace ?? 'this workspace'}?`}
+          description="Your model keys are removed now, so your runs stop paying with them. You lose access when EDGAR next restarts. Runs you started keep going and stay in the history."
+          confirmLabel="Leave"
+          tone="danger"
+          onConfirm={props.onLeave}
+        />
+      ) : null}
       {dialog?.kind === 'addKey' ? (
         <AddKeyDialog open onOpenChange={close} onAdd={props.onAddKey} />
       ) : null}
