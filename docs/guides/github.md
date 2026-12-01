@@ -70,6 +70,7 @@ How a review goes:
 - When such a reply wakes the review, EDGAR also reads the author's other replies since it last read the pull request. It applies every finding applied under its note, together with any `Apply` in the conversation. A reply under a note written after that read waits for the next question.
 - Any other reply under a finding's note is a question about it, read as `About F2:` and the reply. A reply under a note that is not one of this review's findings is read as an ordinary reply.
 - Any other reply, from anyone on the team, is a question for EDGAR. It answers on the pull request, posts a changed suggestion in the note's thread or as code in its answer, and asks again. After 10 exchanges it stops.
+- A comment that mentions EDGAR when no review waits on the pull request is a question, answered by `card.answer`. A team member's question is answered from a checkout of the pull request's head commit, the code under review. The answerer also reads EDGAR's newest review of the pull request: each finding's id, severity, file and lines, summary and why, and whether the author applied it. A question asked in a line comment's thread is answered in that thread; any other question is answered on the pull request.
 - EDGAR applies only the chosen findings, runs the project's checks, and pushes one commit to the pull request's own branch. It pushes nothing when a check the change made fails, or when the branch moved since the review or during the fix. Then it says so and asks for a new review. It replies "Applied in" and the commit in each applied note's thread, and sums up what stays open.
 - `tracker` set to the same mount posts the run's questions on the pull request too. The review's own comments, and why a review stopped, always go to the pull request.
 
@@ -244,6 +245,7 @@ Calls go over https only, and the extension never follows a redirect.
 ## What it writes back
 
 - **Comments.** Every comment EDGAR writes carries a hidden marker, so a lost answer is read back, not posted twice. Only comments by EDGAR's own account count.
+- **Replies in a line comment's thread.** An answer to a question asked in a review note's thread goes into that thread, under its first comment, and carries a hidden marker too. Any other reply on an issue or a pull request opens with a "Replying to" line that links the comment it answers.
 - **The "seen" reaction** on an issue it picked up.
 - **Status labels.** A feeder that sets `statuses` lets team runs move their issues through the same stages as a Linear card: `working`, `review`, `waiting`, `testing` and `done`. Each name in `statuses` is a label, such as `edgar: review`. The move reads the issue first and adds the label of the new stage. It takes off the labels of the earlier stages, so an issue carries one status label at a time. The move to `done` also closes the issue as completed. It never moves an issue that is closed, or one that carries the label of a later stage. See [`[[feeders]]`](../reference/configuration.md#feeders).
 - **Labels.** Labels are written when a feeder names this mount as its tracker from another mount.

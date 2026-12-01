@@ -35,8 +35,9 @@ export const errors = {
   },
   error_flow_answer_invalid: {
     kind: 'invalid',
-    description: 'The #{step} answer does not match its shape at #{where}: #{reason}',
-    fix: 'Reply with exactly one JSON object of the documented shape.',
+    description:
+      "The agent's reply could not be read, even after I asked it once more. A retry from the run's page asks it again.",
+    fix: 'Retry the run from its page. If the #{step} step refuses the reply again, report the run with what was wrong: #{where}: #{reason}',
   },
   error_flow_state_invalid: {
     kind: 'internal',

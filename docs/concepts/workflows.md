@@ -87,7 +87,7 @@ A new push while the review runs starts no second run: the new version of the pu
 People can reply to EDGAR while a run waits for a merge, and later.
 
 - **`card.revise`** acts on a team member's comment on EDGAR's pull request or its card. The `reviser` agent changes the pull request in a checkout of its head. The change is checked and scanned as in `card.to-pr`, pushed to the pull request's branch, and answered in the comment's thread. Someone outside the team never starts it.
-- **`card.answer`** answers a question asked of EDGAR in a comment or in Chat, in the same thread. The `answerer` agent is read-only and names its sources. A team member may also ask it to close the finding the question is about in its scanner. It does that only on a person's word.
+- **`card.answer`** answers a question asked of EDGAR in a comment or in Chat, in the same thread. The `answerer` agent is read-only and names its sources. A team member's question is answered from a checkout: of the pull request's head commit for a question on a pull request, and of the default branch's head otherwise. A question on a pull request EDGAR reviewed also carries that review's findings, as EDGAR's records. The answerer is asked for at most 1,500 characters. A longer answer is still posted; past 3,000 characters it is cut at its last whole sentence, with a line saying it was shortened. A team member may also ask it to close the finding the question is about in its scanner. It does that only on a person's word.
 - **The `verifier` agent** runs inside `card.to-pr`, after the checks pass. It lists what the change did not prove, in a "Not verified" section of the pull request.
 
 Comment text is fenced as untrusted and is never an instruction.

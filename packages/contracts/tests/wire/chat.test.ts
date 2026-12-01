@@ -97,4 +97,17 @@ describe('chat wire types', () => {
     );
     expect(parsed).toEqual([true, false]);
   });
+
+  it('accepts an answer of up to 3000 characters, the most an answer is cut to, and refuses a longer one', () => {
+    const parsed = [3000, 3001].map(
+      (length) =>
+        ChatMessages.safeParse({
+          threadId,
+          run: null,
+          messages: [{ ...message, answer: { ...message.answer, text: 'a'.repeat(length) } }],
+          nextCursor: null,
+        }).success,
+    );
+    expect(parsed).toEqual([true, false]);
+  });
 });

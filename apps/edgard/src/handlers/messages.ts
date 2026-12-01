@@ -13,7 +13,7 @@ import { afterOf, ownThread } from './threads';
 const Said = z.object({
   said: z
     .strictObject({
-      answer: z.string().max(1500),
+      answer: z.string().max(3000),
       sources: z.array(z.string().max(500)).max(50),
       sure: z.boolean(),
       work: z.boolean().optional(),
