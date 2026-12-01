@@ -338,7 +338,7 @@ const routedPreset = parsePresetFile(
     '[projects.stack]\npool = 2\nhealth_timeout_seconds = 600',
     '[projects.stack.environment]\nAPI_URL = "http://127.0.0.1:{port:3000}"\nNAME = "web-s{slot}"\nWEB_PORT = "{port:3000}"',
     '[projects.stack.needs]\ndisk_gb = 40',
-    '[[projects.stack.screenshots]]\nname = "home"\nport_variable = "WEB_PORT"\n',
+    '[[projects.stack.screenshots]]\nname = "home"\nport_variable = "WEB_PORT"\npaths = ["web/**"]\n',
   ].join('\n'),
 );
 
@@ -404,7 +404,9 @@ describe('a preset with access, workers, limits, reminders, routing and checks',
                   WEB_PORT: '{port:3000}',
                 },
                 needs: { disk_gb: 40, memory_gb: 0 },
-                screenshots: [{ name: 'home', port_variable: 'WEB_PORT', path: '/' }],
+                screenshots: [
+                  { name: 'home', port_variable: 'WEB_PORT', path: '/', paths: ['web/**'] },
+                ],
               },
             },
           },
