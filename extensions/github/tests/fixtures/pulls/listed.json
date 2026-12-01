@@ -1,0 +1,192 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "etag": "W/\"3e173cb21ae196f34c28648d003eb469828adc2e58453902e37daad3a12a12ec\"",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4599",
+    "x-ratelimit-reset": "1796132866",
+    "x-ratelimit-resource": "core",
+    "x-github-api-version-selected": "2022-11-28"
+  },
+  "body": [
+    {
+      "url": "https://api.github.com/repos/octocat/Hello-World/pulls/1347",
+      "id": 2001347,
+      "node_id": "PR_kwDOAAAAAA",
+      "html_url": "https://github.com/octocat/Hello-World/pull/1347",
+      "number": 1347,
+      "state": "open",
+      "locked": false,
+      "title": "Update the greeting",
+      "user": {
+        "login": "example-user",
+        "id": 1000001,
+        "node_id": "U_kgDOAAAAAA",
+        "html_url": "https://github.com/example-user",
+        "url": "https://api.github.com/users/example-user",
+        "type": "User",
+        "site_admin": false
+      },
+      "body": "Small change, please review.",
+      "created_at": "2026-12-01T13:06:37Z",
+      "updated_at": "2026-12-01T13:11:32Z",
+      "closed_at": null,
+      "merged_at": null,
+      "merge_commit_sha": "b2c3d4e5f60718293a4b5c6d7e8f901234567890",
+      "assignee": null,
+      "assignees": [],
+      "requested_reviewers": [
+        {
+          "login": "octocat",
+          "id": 583231,
+          "node_id": "U_kgDOAAAAAA",
+          "html_url": "https://github.com/octocat",
+          "url": "https://api.github.com/users/octocat",
+          "type": "User",
+          "site_admin": false
+        }
+      ],
+      "requested_teams": [],
+      "labels": [],
+      "draft": false,
+      "head": {
+        "label": "octocat:greeting",
+        "ref": "greeting",
+        "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+        "user": {
+          "login": "octocat",
+          "id": 583231,
+          "node_id": "U_kgDOAAAAAA",
+          "html_url": "https://github.com/octocat",
+          "url": "https://api.github.com/users/octocat",
+          "type": "User",
+          "site_admin": false
+        },
+        "repo": {
+          "id": 1296269,
+          "node_id": "R_kgDOAAAAAA",
+          "name": "Hello-World",
+          "full_name": "octocat/Hello-World",
+          "private": false
+        }
+      },
+      "base": {
+        "label": "octocat:main",
+        "ref": "main",
+        "sha": "b2c3d4e5f60718293a4b5c6d7e8f901234567890",
+        "user": {
+          "login": "octocat",
+          "id": 583231,
+          "node_id": "U_kgDOAAAAAA",
+          "html_url": "https://github.com/octocat",
+          "url": "https://api.github.com/users/octocat",
+          "type": "User",
+          "site_admin": false
+        },
+        "repo": {
+          "id": 1296269,
+          "node_id": "R_kgDOAAAAAA",
+          "name": "Hello-World",
+          "full_name": "octocat/Hello-World",
+          "private": false
+        }
+      },
+      "author_association": "MEMBER",
+      "auto_merge": null,
+      "active_lock_reason": null
+    },
+    {
+      "url": "https://api.github.com/repos/octocat/Hello-World/pulls/1346",
+      "id": 2001346,
+      "node_id": "PR_kwDOAAAAAA",
+      "html_url": "https://github.com/octocat/Hello-World/pull/1346",
+      "number": 1346,
+      "state": "closed",
+      "locked": false,
+      "title": "Fix the footer link",
+      "user": {
+        "login": "example-user",
+        "id": 1000001,
+        "node_id": "U_kgDOAAAAAA",
+        "html_url": "https://github.com/example-user",
+        "url": "https://api.github.com/users/example-user",
+        "type": "User",
+        "site_admin": false
+      },
+      "body": null,
+      "created_at": "2026-12-01T13:04:55Z",
+      "updated_at": "2026-12-01T13:09:02Z",
+      "closed_at": "2026-12-01T13:08:59Z",
+      "merged_at": "2026-12-01T13:08:58Z",
+      "merge_commit_sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+      "assignee": null,
+      "assignees": [],
+      "requested_reviewers": [],
+      "requested_teams": [
+        {
+          "name": "Reviewers",
+          "id": 3000001,
+          "node_id": "T_kwDOAAAAAA",
+          "slug": "reviewers",
+          "description": "",
+          "privacy": "closed",
+          "notification_setting": "notifications_enabled",
+          "url": "https://api.github.com/organizations/2000001/team/3000001",
+          "html_url": "https://github.com/orgs/octocat/teams/reviewers",
+          "members_url": "https://api.github.com/organizations/2000001/team/3000001/members{/member}",
+          "repositories_url": "https://api.github.com/organizations/2000001/team/3000001/repos",
+          "permission": "pull",
+          "parent": null
+        }
+      ],
+      "labels": [],
+      "draft": false,
+      "head": {
+        "label": "octocat:footer",
+        "ref": "footer",
+        "sha": "b2c3d4e5f60718293a4b5c6d7e8f901234567890",
+        "user": {
+          "login": "octocat",
+          "id": 583231,
+          "node_id": "U_kgDOAAAAAA",
+          "html_url": "https://github.com/octocat",
+          "url": "https://api.github.com/users/octocat",
+          "type": "User",
+          "site_admin": false
+        },
+        "repo": {
+          "id": 1296269,
+          "node_id": "R_kgDOAAAAAA",
+          "name": "Hello-World",
+          "full_name": "octocat/Hello-World",
+          "private": false
+        }
+      },
+      "base": {
+        "label": "octocat:main",
+        "ref": "main",
+        "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+        "user": {
+          "login": "octocat",
+          "id": 583231,
+          "node_id": "U_kgDOAAAAAA",
+          "html_url": "https://github.com/octocat",
+          "url": "https://api.github.com/users/octocat",
+          "type": "User",
+          "site_admin": false
+        },
+        "repo": {
+          "id": 1296269,
+          "node_id": "R_kgDOAAAAAA",
+          "name": "Hello-World",
+          "full_name": "octocat/Hello-World",
+          "private": false
+        }
+      },
+      "author_association": "MEMBER",
+      "auto_merge": null,
+      "active_lock_reason": null
+    }
+  ]
+}

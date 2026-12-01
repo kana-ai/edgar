@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { Secret, untrusted, upstreamId } from '@edgar/core';
-import { readReviews } from '../../src/feeder/reviews';
+import { pullReviews, readReviews } from '../../src/feeder/reviews';
 import { answer, replay } from '../fixtures/replay';
 
 const signal = new AbortController().signal;
@@ -121,5 +121,16 @@ describe('readReviews', () => {
   test('maps a list of the wrong shape to a bad answer', async () => {
     const { result } = await readWith([answer(200, [{ number: 'three' }])]);
     expect(result).toMatchObject({ ok: false, error: { code: 'error_github_bad_answer' } });
+  });
+
+  test('returns a bad answer, without a call, for a pull request whose id does not fit an upstream id', async () => {
+    const fake = replay([]);
+    const context = { environment: { GITHUB_TOKEN: new Secret('ghp_token') }, fetch: fake.fetch };
+    const long = `octocat/${'a'.repeat(300)}`;
+    const result = await pullReviews(context, long, 3, since, signal);
+    expect([result.ok || result.error.code, fake.sent.length]).toEqual([
+      'error_github_bad_answer',
+      0,
+    ]);
   });
 });
