@@ -49,7 +49,9 @@ const Found = z.object({
   user: z.object({
     id: z.string().regex(/^[UW][A-Z0-9]{2,20}$/),
     name: z.string().optional(),
-    profile: z.object({ display_name: z.string().optional() }).optional(),
+    profile: z
+      .object({ display_name: z.string().optional(), real_name: z.string().optional() })
+      .optional(),
   }),
 });
 const Identity = z.object({
@@ -58,7 +60,7 @@ const Identity = z.object({
 });
 
 /**
- * Looks a person up in Slack by the address they signed in with: their user id, and the handle they show, else their user name, else the id, cut to 120 characters.
+ * Looks a person up in Slack by the address they signed in with: their user id, and the name Slack shows for them (their display name, else their real name, else their user name, else the id), cut to 120 characters.
  * @param access The token and the fetcher.
  * @param email The address.
  * @param signal Cancels the lookup.
@@ -79,7 +81,8 @@ export async function lookup(
   const call = { operation: request.method, target: undefined, read: true };
   if (!found.success) return err(badAnswer(call, found.error.issues));
   const { id, name, profile } = found.data.user;
-  const handle = [profile?.display_name, name].find((each) => (each ?? '') !== '') ?? id;
+  const shown = [profile?.display_name, profile?.real_name, name];
+  const handle = shown.find((each) => (each ?? '') !== '') ?? id;
   return ok({ user: id, handle: handle.slice(0, 120) });
 }
 

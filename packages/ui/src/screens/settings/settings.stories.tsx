@@ -1411,7 +1411,7 @@ export const Notifications: Story = {
     ).toBeVisible();
     await expect(canvas.getByRole('heading', { name: 'Where' })).toBeVisible();
     await expect(
-      canvas.getByText('Direct messages from the EDGAR app, as @sam.ortiz'),
+      canvas.getByText('Direct messages from the EDGAR app, as Sam Ortiz'),
     ).toBeVisible();
     await expect(heightOf(canvas.getByText('Linked'))).toBe(20);
     await expect(canvas.getByText('sam.ortiz@acme.dev, from your sign-in')).toBeVisible();

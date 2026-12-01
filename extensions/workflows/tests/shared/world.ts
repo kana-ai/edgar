@@ -133,6 +133,9 @@ export interface World {
   pullHead: string | undefined;
   readonly labeled: { readonly number: number; readonly labels: readonly string[] }[];
   label: Result<void, ProviderError>;
+  pullRead: Result<PullRequest, ProviderError>;
+  readonly reviewsAsked: { readonly repository: string; readonly number: number }[];
+  reviewAsked: Result<void, ProviderError>;
   readonly prompts: string[];
   parent: unknown;
   logTail: Result<string, ProviderError>;
@@ -261,6 +264,9 @@ export function world(): World {
     pullHead: undefined,
     labeled: [],
     label: ok(undefined),
+    pullRead: err(unexpected),
+    reviewsAsked: [],
+    reviewAsked: ok(undefined),
     prompts: [],
     parent: undefined,
     logTail: ok('error: unused variable x'),
@@ -351,7 +357,7 @@ function forge(state: World): Forge {
       if (answer.ok) state.heads.set(request.branch, answer.value.sha);
       return answer;
     },
-    pull: async () => err(unexpected),
+    pull: async () => state.pullRead,
     findPull: async () => logged(state, 'forge:findPull', state.open),
     openDraft: async (request) => {
       state.drafts.push(request);
@@ -390,6 +396,11 @@ function forge(state: World): Forge {
       state.log.push('forge:label');
       state.labeled.push({ number, labels });
       return state.label;
+    },
+    requestReview: async (repository, number) => {
+      state.log.push('forge:requestReview');
+      state.reviewsAsked.push({ repository, number });
+      return state.reviewAsked;
     },
     review: async (request) => {
       state.log.push('forge:review');
