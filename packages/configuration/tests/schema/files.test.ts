@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { parseTomlFile } from '../../src/workspace/toml';
-import { ProjectFile, WorkspaceFile } from '../../src/schema/files';
+import { type LimitsSection, ProjectFile, WorkspaceFile } from '../../src/schema/files';
 
 const project = '[project]\nname = "qa"\n[[repositories]]\nurl = "https://example.com/qa"\n';
 
@@ -381,15 +381,22 @@ describe('[limits] in a workspace file', () => {
 
   test('leave the day and the month uncapped unless the section caps them in dollars', () => {
     const absent = parseTomlFile('edgar.toml', workspace, WorkspaceFile);
-    const text = `${workspace}[limits]\ndaily_usd = 25\nmonthly_usd = 400.5\n`;
+    const text = `${workspace}[limits]\ndaily_usd = 25\nmonthly_usd = 400.5\nrun_usd = 25\n`;
     const set = parseTomlFile('edgar.toml', text, WorkspaceFile);
-    expect([
-      absent.ok && [absent.value.limits.daily_usd, absent.value.limits.monthly_usd],
-      set.ok && [set.value.limits.daily_usd, set.value.limits.monthly_usd],
-    ]).toEqual([
-      [undefined, undefined],
-      [25, 400.5],
+    const caps = (limits: LimitsSection) => [limits.daily_usd, limits.monthly_usd, limits.run_usd];
+    expect([absent.ok && caps(absent.value.limits), set.ok && caps(set.value.limits)]).toEqual([
+      [undefined, undefined, undefined],
+      [25, 400.5, 25],
     ]);
+  });
+
+  test('take a run cap without a daily cap', () => {
+    const parsed = parseTomlFile(
+      'edgar.toml',
+      `${workspace}[limits]\nrun_usd = 900\n`,
+      WorkspaceFile,
+    );
+    expect(parsed.ok && parsed.value.limits.run_usd).toBe(900);
   });
 
   test('keep a set limit and default the rest', () => {
@@ -428,6 +435,8 @@ describe('[limits] in a workspace file', () => {
     ['a daily cap in words', 'daily_usd = "ten"', 'error_invalid_value'],
     ['a negative monthly cap', 'monthly_usd = -5', 'error_invalid_value'],
     ['a monthly cap over the ceiling', 'monthly_usd = 1000001', 'error_invalid_value'],
+    ['a run cap of zero', 'run_usd = 0', 'error_invalid_value'],
+    ['a run cap over the daily cap', 'daily_usd = 150\nrun_usd = 400', 'error_invalid_value'],
     ['a negative disk floor', 'min_free_disk_gb = -1', 'error_invalid_value'],
     ['a disk floor over the ceiling', 'min_free_disk_gb = 10001', 'error_invalid_value'],
   ])('refuse %s with a fix', (_case, line, code) => {

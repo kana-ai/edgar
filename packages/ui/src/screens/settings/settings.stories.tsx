@@ -14,7 +14,6 @@ import {
   PER_RUN_REFUSED,
   PREFERENCES,
   SETTINGS,
-  SETTINGS_AT_LIMIT,
   SETTINGS_CHECKS,
   SETTINGS_CONFLICT,
   SETTINGS_FILE_PROBLEM,
@@ -23,7 +22,6 @@ import {
   SETTINGS_KEYS_MIXED,
   SETTINGS_KEYS_EMPTY,
   SETTINGS_KEYS_FAILED,
-  SETTINGS_NEAR_LIMIT,
   SETTINGS_OPERATOR,
   SETTINGS_PAUSED,
   SETTINGS_SAVED,
@@ -32,6 +30,7 @@ import {
   storyNav,
 } from '#ui/screens/fixtures/index';
 import type { ConfirmationOutcome } from '#ui/surfaces/index';
+import { budgetProblemOf } from './settings-logic';
 import type { SettingsScreenProps } from './settings-props';
 import { SettingsScreen } from './settings-screen';
 import type { SettingsData, SettingsPage } from './types';
@@ -138,6 +137,10 @@ const Stateful = ({ toast, ...args }: StoryProps) => {
           args.onPage(next);
         }}
         onEdit={(key, value) => {
+          const daily =
+            settings.state === 'loaded' && settings.result.ok
+              ? settings.result.value.budgets.daily
+              : '';
           setChange(
             settingsChange(
               key,
@@ -145,6 +148,7 @@ const Stateful = ({ toast, ...args }: StoryProps) => {
               WHERE[page],
               { kind: 'editing' },
               key === 'workspace.working_hours' ? HOURS_EFFECT : undefined,
+              budgetProblemOf(key, value, daily),
             ),
           );
           args.onEdit(key, value);
@@ -391,7 +395,7 @@ export const EditingFile: Story = {
   args: { page: 'files', settings: loaded(SETTINGS_FILE_PROBLEM) },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByText(/budgets\.monthly must be a number/)).toBeVisible();
+    await expect(canvas.getByText(/limits\.monthly_usd must be a number/)).toBeVisible();
     await expect(canvas.getByRole('button', { name: /^Save/ })).toBeDisabled();
     await userEvent.click(canvas.getByRole('button', { name: 'Discard' }));
     await expect(args.onFileDiscard).toHaveBeenCalledWith('edgar.toml');
@@ -489,28 +493,48 @@ export const OwnRole: Story = {
   },
 };
 
-export const NearLimit: Story = {
-  name: 'Budgets, near the limit',
-  args: { page: 'budgets', settings: loaded(SETTINGS_NEAR_LIMIT) },
+export const Budgets: Story = {
+  name: 'Budgets, a run above the daily budget',
+  args: { page: 'budgets' },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByText('Today’s spend is $138.40 of $150.')).toBeVisible();
-    const daily = canvas.getByRole('textbox', { name: 'Daily limit, US dollars' });
-    await userEvent.clear(daily);
-    await userEvent.type(daily, '250');
-    await expect(args.onEdit).toHaveBeenLastCalledWith('budgets.daily', '250');
+    await expect(canvas.getByText(/Times use UTC\./)).toBeVisible();
+    await expect(canvas.getByText('$84.20')).toBeVisible();
+    await expect(canvas.getByText('56% of $150')).toBeVisible();
+    const runsOut = canvas
+      .getByText('When the daily budget runs out')
+      .closest<HTMLElement>('div.relative');
+    await expect(runsOut).toHaveTextContent('Pause new work');
+    await expect(runsOut === null ? [] : within(runsOut).queryAllByRole('combobox')).toEqual([]);
+    const perRun = canvas.getByRole('textbox', { name: 'Per-run budget, US dollars' });
+    await userEvent.clear(perRun);
+    await userEvent.type(perRun, '400');
+    await expect(args.onEdit).toHaveBeenLastCalledWith('limits.run_usd', '400');
+    await expect(
+      await canvas.findByText(
+        "A run's budget can't be more than the daily budget ($150). Lower it, or raise the daily budget first.",
+      ),
+    ).toBeVisible();
+    await expect(perRun).toHaveAttribute('aria-invalid', 'true');
+    await expect(
+      (await panelOf(canvasElement)).getByRole('button', { name: /Save/ }),
+    ).toBeDisabled();
   },
 };
 
-export const AtLimit: Story = {
-  name: 'Budgets, at the limit',
+export const BudgetsSave: Story = {
+  name: 'Budgets, save a new daily budget',
   globals: { colorScheme: 'dark' },
-  args: { page: 'budgets', settings: loaded(SETTINGS_AT_LIMIT) },
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await expect(canvas.getByText('PLAT-420')).toBeVisible();
-    await userEvent.click(canvas.getByRole('button', { name: 'Raise the daily limit' }));
-    await expect(canvas.getByRole('textbox', { name: 'Daily limit, US dollars' })).toHaveFocus();
+  args: { page: 'budgets' },
+  play: async ({ args, canvasElement }) => {
+    const daily = within(canvasElement).getByRole('textbox', { name: 'Daily budget, US dollars' });
+    await userEvent.clear(daily);
+    await userEvent.type(daily, '250');
+    await expect(args.onEdit).toHaveBeenLastCalledWith('limits.daily_usd', '250');
+    const panel = await panelOf(canvasElement);
+    await expect(panel.getByText('edgar config set limits.daily_usd 250')).toBeVisible();
+    await userEvent.click(panel.getByRole('button', { name: /Save/ }));
+    await expect(args.onSave).toHaveBeenCalledTimes(1);
   },
 };
 

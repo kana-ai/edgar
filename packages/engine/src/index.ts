@@ -8,6 +8,7 @@ export {
   type RetryPolicy,
 } from './budget/budget';
 export {
+  runBudgetOf,
   spendCapsOf,
   spendState,
   type SpendCaps,

@@ -112,33 +112,45 @@ function spendCap(name: string) {
     .optional();
 }
 
-/** `[limits]`: how far a run goes before it parks on a person or waits: implement attempts after a refused verify, CI reruns of a failing check, minutes the CI stage waits on the forge, pull requests opened across the workspace in an hour and in a day, card runs in triage at once, and review rounds; the diff lines past which a pull request body says it is a large change, off at 0; the free disk in gigabytes below which a worker starts no new run, off at 0; the dollars one Chat answer may spend, uncapped when absent; and the dollars the workspace may spend in a UTC day and in a UTC month before no new run starts, uncapped when absent. */
-export const LimitsSection = z.strictObject({
-  max_attempts: limit('max_attempts', 20, DEFAULT_LIMITS.max_attempts),
-  max_repairs: limit('max_repairs', 10, DEFAULT_LIMITS.max_repairs),
-  ci_wait_minutes: limit('ci_wait_minutes', 1440, DEFAULT_LIMITS.ci_wait_minutes),
-  prs_per_hour: limit('prs_per_hour', 1000, DEFAULT_LIMITS.prs_per_hour),
-  prs_per_day: limit('prs_per_day', 10_000, DEFAULT_LIMITS.prs_per_day),
-  triage_concurrency: limit('triage_concurrency', 64, DEFAULT_LIMITS.triage_concurrency),
-  review_passes: limit('review_passes', 20, DEFAULT_LIMITS.review_passes),
-  large_diff_lines: z
-    .int('set large_diff_lines to a whole number of lines')
-    .min(0, 'set large_diff_lines to 0 or more; 0 turns the notice off')
-    .max(100_000, 'set large_diff_lines to 100000 or less')
-    .default(DEFAULT_LIMITS.large_diff_lines),
-  min_free_disk_gb: z
-    .number('set min_free_disk_gb to a number of gigabytes')
-    .min(0, 'set min_free_disk_gb to 0 or more; 0 turns the floor off')
-    .max(10_000, 'set min_free_disk_gb to 10000 or less')
-    .default(DEFAULT_LIMITS.min_free_disk_gb),
-  chat_answer_usd: z
-    .number('set chat_answer_usd to a number of dollars')
-    .positive('set chat_answer_usd above 0')
-    .max(1000, 'set chat_answer_usd to 1000 or less')
-    .optional(),
-  daily_usd: spendCap('daily_usd'),
-  monthly_usd: spendCap('monthly_usd'),
-});
+/** `[limits]`: how far a run goes before it parks on a person or waits: implement attempts after a refused verify, CI reruns of a failing check, minutes the CI stage waits on the forge, pull requests opened across the workspace in an hour and in a day, card runs in triage at once, and review rounds; the diff lines past which a pull request body says it is a large change, off at 0; the free disk in gigabytes below which a worker starts no new run, off at 0; the dollars one Chat answer may spend, uncapped when absent; the dollars the workspace may spend in a UTC day and in a UTC month before no new run starts, uncapped when absent; and the dollars one run may spend before it asks a person for more, uncapped when absent and never above the daily cap. */
+export const LimitsSection = z
+  .strictObject({
+    max_attempts: limit('max_attempts', 20, DEFAULT_LIMITS.max_attempts),
+    max_repairs: limit('max_repairs', 10, DEFAULT_LIMITS.max_repairs),
+    ci_wait_minutes: limit('ci_wait_minutes', 1440, DEFAULT_LIMITS.ci_wait_minutes),
+    prs_per_hour: limit('prs_per_hour', 1000, DEFAULT_LIMITS.prs_per_hour),
+    prs_per_day: limit('prs_per_day', 10_000, DEFAULT_LIMITS.prs_per_day),
+    triage_concurrency: limit('triage_concurrency', 64, DEFAULT_LIMITS.triage_concurrency),
+    review_passes: limit('review_passes', 20, DEFAULT_LIMITS.review_passes),
+    large_diff_lines: z
+      .int('set large_diff_lines to a whole number of lines')
+      .min(0, 'set large_diff_lines to 0 or more; 0 turns the notice off')
+      .max(100_000, 'set large_diff_lines to 100000 or less')
+      .default(DEFAULT_LIMITS.large_diff_lines),
+    min_free_disk_gb: z
+      .number('set min_free_disk_gb to a number of gigabytes')
+      .min(0, 'set min_free_disk_gb to 0 or more; 0 turns the floor off')
+      .max(10_000, 'set min_free_disk_gb to 10000 or less')
+      .default(DEFAULT_LIMITS.min_free_disk_gb),
+    chat_answer_usd: z
+      .number('set chat_answer_usd to a number of dollars')
+      .positive('set chat_answer_usd above 0')
+      .max(1000, 'set chat_answer_usd to 1000 or less')
+      .optional(),
+    daily_usd: spendCap('daily_usd'),
+    monthly_usd: spendCap('monthly_usd'),
+    run_usd: spendCap('run_usd'),
+  })
+  .refine(
+    (limits) =>
+      limits.run_usd === undefined ||
+      limits.daily_usd === undefined ||
+      limits.run_usd <= limits.daily_usd,
+    {
+      path: ['run_usd'],
+      message: 'keep run_usd at or below daily_usd; lower run_usd, or raise daily_usd first',
+    },
+  );
 /** `[limits]`, parsed. */
 export type LimitsSection = z.infer<typeof LimitsSection>;
 

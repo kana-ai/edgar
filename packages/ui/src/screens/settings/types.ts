@@ -35,38 +35,15 @@ export type GeneralData = {
   readonly checks?: readonly DoctorCheck[] | undefined;
 };
 
-export type Limit = {
-  /** "budgets.daily". */
-  readonly key: string;
-  readonly label: string;
-  readonly help: string;
-  readonly limitCents: number;
-  readonly spentCents: number;
-  /** "Today", "November", "Highest today". */
-  readonly spentLabel: string;
-  /** Shows the share of the limit after the amount. */
-  readonly share: boolean;
-};
-
-export type ParkedRun = {
-  readonly ticket: string;
-  readonly title: string;
-  readonly source: string;
-  readonly at: string;
-};
-
+/** The workspace's spending limits as edgar.toml writes them, in dollars such as "150", "" when none is set, and what runs spent today. */
 export type BudgetsData = {
-  readonly daily: Limit;
-  readonly monthly: Limit;
-  readonly perRun: Limit;
-  /** As written in edgar.toml, e.g. "0.8". */
-  readonly warnAt: string;
-  readonly warnOptions: readonly SelectOption[];
-  /** The plain line on top near or at a limit. */
-  readonly notice?:
-    | { readonly tone: 'wait' | 'bad'; readonly lead: string; readonly text: string }
-    | undefined;
-  readonly parked: readonly ParkedRun[];
+  /** The zone midnight is counted in: "UTC". */
+  readonly zone: string;
+  readonly daily: string;
+  readonly monthly: string;
+  readonly perRun: string;
+  /** What every run spent since midnight, in cents; left out when it did not load, and Today is hidden. */
+  readonly spentCents?: number | undefined;
 };
 
 export type RemindersData = {

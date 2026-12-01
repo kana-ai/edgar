@@ -2,6 +2,7 @@ import { windowInvestigate, type WindowFinding } from '@edgar/extension-workflow
 import { ProjectFile, type Project } from '@edgar/configuration';
 import {
   incidentMarker,
+  microUsd,
   cardRequestOf,
   ok,
   projectId,
@@ -171,6 +172,7 @@ describe('startProjectWindows', () => {
     const pass = {
       workflow: workflow(trackers),
       release: 'test-release',
+      budget: microUsd.parse(12_500_000),
       filing: filingTrackers(trackers),
     };
     const database = current().database;
@@ -185,7 +187,7 @@ describe('startProjectWindows', () => {
     ]);
     const runs = await database
       .selectFrom('runs')
-      .select(['workflow', 'trigger_key', 'input'])
+      .select(['workflow', 'trigger_key', 'input', 'budget_micro_usd'])
       .where('project_id', '=', id)
       .orderBy('trigger_key')
       .execute();
@@ -199,6 +201,7 @@ describe('startProjectWindows', () => {
           since: '2026-11-28T04:45:00.000Z',
           until: '2026-11-28T05:00:00.000Z',
         },
+        budget_micro_usd: 12_500_000,
       },
       {
         workflow: 'window.investigate',
@@ -209,6 +212,7 @@ describe('startProjectWindows', () => {
           since: '2026-11-28T05:00:00.000Z',
           until: '2026-11-28T05:15:00.000Z',
         },
+        budget_micro_usd: 12_500_000,
       },
     ]);
   });
@@ -226,6 +230,7 @@ describe('startProjectWindows', () => {
     const pass = {
       workflow: workflow(trackers),
       release: 'test-release',
+      budget: microUsd.parse(Number.MAX_SAFE_INTEGER),
       filing,
       now: new Date('2026-11-28T05:07:00.000Z'),
     };
@@ -252,6 +257,7 @@ async function windowRunOf(slug: string): Promise<RunId> {
   const pass = {
     workflow: workflow(trackers),
     release: 'test-release',
+    budget: microUsd.parse(Number.MAX_SAFE_INTEGER),
     filing: filingTrackers(trackers),
     now: new Date('2026-11-28T05:07:00.000Z'),
   };
