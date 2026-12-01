@@ -147,6 +147,18 @@ describe('feeders in a project file', () => {
     });
   });
 
+  test('keep the notices a change to some paths adds to its announcement, and refuse one with no paths', () => {
+    const notice = `${project}[[notices]]\npaths = ["web/**"]\ntext = "Frontend affected"\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', notice, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { notices: [{ paths: ['web/**'], text: 'Frontend affected' }] },
+    });
+    const empty = `${project}[[notices]]\npaths = []\ntext = "Frontend affected"\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', empty, ProjectFile)).toMatchObject({
+      ok: false,
+    });
+  });
+
   test('keep how many cards in a row that changed nothing pause a feeder, and leave it out when unset', () => {
     const plain = `${project}[[feeders]]\nmount = "logs"\nworkflow = "card.to-pr"\n`;
     const parsed = parseTomlFile('projects/qa/edgar.toml', plain, ProjectFile);

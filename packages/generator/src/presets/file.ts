@@ -164,6 +164,7 @@ const PresetFile = z
             feeders: ProjectFile.shape.feeders,
             setup: ProjectFile.shape.setup,
             checks: ProjectFile.shape.checks,
+            notices: ProjectFile.shape.notices,
             routing: ProjectFile.shape.routing,
             investigate: ProjectFile.shape.investigate,
             releases: ProjectFile.shape.releases,

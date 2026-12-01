@@ -218,6 +218,7 @@ function projectToml(project: PresetProject): string {
   const feeders = (project.feeders ?? []).flatMap((feeder) => tableOf('feeders', feeder));
   const setup = (project.setup ?? []).flatMap((step) => tableOf('setup', step));
   const checks = (project.checks ?? []).flatMap((check) => tableOf('checks', check));
+  const notices = (project.notices ?? []).flatMap((notice) => tableOf('notices', notice));
   const investigate = (project.investigate ?? []).flatMap((entry) => tableOf('investigate', entry));
   const stages = Object.entries(project.stages ?? {}).flatMap(([step, stage]) => [
     '',
@@ -234,6 +235,7 @@ function projectToml(project: PresetProject): string {
     ...feeders,
     ...setup,
     ...checks,
+    ...notices,
     ...investigate,
     ...innerSection('releases', project.releases),
     ...stages,

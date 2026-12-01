@@ -278,6 +278,7 @@ function factsOf(project: Project, context: RecordsContext): Result<ProjectFacts
     signOff: first.sign_off,
     labels: first.labels,
     protected: project.file.project.protected,
+    notices: project.file.notices,
     analyze: project.file.project.analyze,
     neighbours: neighboursOf(project, context.projects),
     bugLabels: project.file.project.bug_labels,
