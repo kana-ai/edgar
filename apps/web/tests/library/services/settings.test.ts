@@ -5,6 +5,7 @@ import { accepted, refused, routedClient } from '#tests/fixtures/runs';
 import {
   adminOf,
   adminPages,
+  budgetsOf,
   changeStateOf,
   conflictOf,
   deniedOf,
@@ -101,7 +102,7 @@ describe('pageOf', () => {
       pageOf(undefined, adminPages),
       pageOf('members', memberPages),
       pageOf(undefined, memberPages),
-    ]).toEqual(['members', 'keys', 'profile', 'profile', 'profile', 'profile']);
+    ]).toEqual(['members', 'keys', 'budgets', 'profile', 'profile', 'profile']);
   });
 });
 
@@ -114,7 +115,7 @@ describe('deniedOf', () => {
       deniedOf('members', adminPages),
       deniedOf('budgets', memberPages),
       deniedOf(undefined, memberPages),
-    ]).toEqual(['members', 'general', undefined, undefined, undefined, undefined]);
+    ]).toEqual(['members', 'general', undefined, undefined, 'budgets', undefined]);
   });
 });
 
@@ -150,7 +151,17 @@ describe('adminOf', () => {
 describe('pages', () => {
   test('lists every backed page for an admin and only their own pages for anyone else, in the nav order', () => {
     expect([adminPages, memberPages]).toEqual([
-      ['profile', 'preferences', 'keys', 'general', 'members', 'models', 'pause', 'files'],
+      [
+        'profile',
+        'preferences',
+        'keys',
+        'general',
+        'members',
+        'models',
+        'budgets',
+        'pause',
+        'files',
+      ],
       ['profile', 'preferences', 'keys'],
     ]);
   });
@@ -353,15 +364,54 @@ describe('settingsOf', () => {
   });
 });
 
+describe('budgetsOf', () => {
+  const usage = (daily: number | undefined): OutputOf<'usage'> => ({
+    rows: [],
+    count: 0,
+    totalCents: 900,
+    nextCursor: null,
+    ...(daily === undefined
+      ? {}
+      : {
+          limits: {
+            daily: { capCents: 15_000, spentCents: daily },
+            monthly: { capCents: null, spentCents: daily },
+            held: false,
+          },
+        }),
+  });
+
+  test('reads the budgets of [limits] in UTC, and leaves an unset one empty', () => {
+    const limits = `${content}\n[limits]\ndaily_usd = 150\nrun_usd = 12.5\n`;
+    expect(budgetsOf(limits, undefined)).toEqual({
+      zone: 'UTC',
+      daily: '150',
+      monthly: '',
+      perRun: '12.5',
+    });
+  });
+
+  test('takes today from the daily cap window, else from the day the route summed', () => {
+    expect([
+      budgetsOf(content, usage(8_420)).spentCents,
+      budgetsOf(content, usage(undefined)).spentCents,
+    ]).toEqual([8_420, 900]);
+  });
+
+  test('reads no budget from another table', () => {
+    expect(budgetsOf('[workspace]\ndaily_usd = 9\n', undefined).daily).toBe('');
+  });
+});
+
 describe('settingProblemOf', () => {
   test('checks a value with the rule the server uses, and passes a key that has none', () => {
     expect([
-      settingProblemOf('workspace.name', 'ACME'),
-      settingProblemOf('workspace.name', ''),
-      settingProblemOf('workspace.name', 'acme'),
-      settingProblemOf('workspace.time_zone', 'ACME'),
-      settingProblemOf('workspace.title', ' '),
-      settingProblemOf('workspace.title', 'Acme Robotics'),
+      settingProblemOf('workspace.name', 'ACME', content),
+      settingProblemOf('workspace.name', '', content),
+      settingProblemOf('workspace.name', 'acme', content),
+      settingProblemOf('workspace.time_zone', 'ACME', content),
+      settingProblemOf('workspace.title', ' ', content),
+      settingProblemOf('workspace.title', 'Acme Robotics', content),
     ]).toEqual([
       rule,
       rule,
@@ -369,6 +419,21 @@ describe('settingProblemOf', () => {
       undefined,
       'Give workspace.title at least one character.',
       undefined,
+    ]);
+  });
+
+  test('checks a run budget against the saved daily budget, and any budget as an amount', () => {
+    const limits = `${content}\n[limits]\ndaily_usd = 150 # a day\n`;
+    expect([
+      settingProblemOf('limits.run_usd', '400', limits),
+      settingProblemOf('limits.run_usd', '150', limits),
+      settingProblemOf('limits.run_usd', '400', content),
+      settingProblemOf('limits.daily_usd', '0', limits),
+    ]).toEqual([
+      "A run's budget can't be more than the daily budget ($150). Lower it, or raise the daily budget first.",
+      undefined,
+      undefined,
+      'Use an amount above $0 and up to $1,000,000, like 150.',
     ]);
   });
 });
@@ -729,6 +794,25 @@ describe('loadSettings', () => {
       ['ada@example.com', 'bo@example.com', 'dee@example.com', 'eve@example.com'],
       ['EDGAR_SOCKET not set', 'unset', 'ready'],
     ]);
+  });
+
+  test('reads what runs spent today, in UTC, for Budgets, and hides it when the usage route refuses', async () => {
+    const spent = (outcome: Awaited<ReturnType<typeof loadSettings>>) =>
+      outcome.kind === 'loaded' && outcome.settings.state === 'loaded' && outcome.settings.result.ok
+        ? outcome.settings.result.value.budgets.spentCents
+        : 'not loaded';
+    const usage = { rows: [], count: 0, totalCents: 1_234, nextCursor: null };
+    const { client, asked } = routedClient((path) =>
+      path.startsWith('/v1/usage')
+        ? accepted(usage)
+        : answer(accepted(settings), accepted({ credentials: [] }))(path),
+    );
+    const refusing = routedClient(answer(accepted(settings), accepted({ credentials: [] })));
+    expect([
+      spent(await loadSettings(client, ada, now, 'Europe/Berlin', 'UTC')),
+      asked.filter((path) => path.startsWith('/v1/usage')),
+      spent(await loadSettings(refusing.client, ada, now, 'UTC', 'UTC')),
+    ]).toEqual([1_234, [expect.stringContaining('from=2026-11-28&to=2026-11-28')], undefined]);
   });
 
   test("gives an admin the workspace's keys, and leaves them out when their route refuses", async () => {

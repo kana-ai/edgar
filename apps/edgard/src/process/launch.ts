@@ -13,6 +13,7 @@ import type { Database, DatabaseURL } from '@edgar/database';
 import {
   checkTriggers,
   builtInWorkflows,
+  runBudgetOf,
   spendCapsOf,
   unknownWorkflowRuns,
   type Workflow,
@@ -233,6 +234,7 @@ export async function launch(
       projects: workspace.projects,
       disk: workerFloor(input, context),
       spend: spendCapsOf(workspace.file.limits),
+      runBudget: runBudgetOf(workspace.file.limits),
       secrets: secretsOf(environment),
     },
     context,

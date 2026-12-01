@@ -109,9 +109,9 @@ export const Row = ({
   hint,
   children,
 }: RowProps) => (
-  <div className="relative flex min-h-15 items-center gap-5 py-2.5 not-first:before:pointer-events-none not-first:before:absolute not-first:before:start-0 not-first:before:end-0 not-first:before:top-0 not-first:before:border-t not-first:before:border-dashed not-first:before:border-rule">
+  <div className="relative flex min-h-15 flex-wrap items-center gap-x-5 gap-y-2 py-2.5 not-first:before:pointer-events-none not-first:before:absolute not-first:before:start-0 not-first:before:end-0 not-first:before:top-0 not-first:before:border-t not-first:before:border-dashed not-first:before:border-rule">
     {lead}
-    <div className="min-w-0 flex-1">
+    <div className="min-w-0 flex-1 basis-56">
       <div className="flex items-center gap-1.5 text-body font-medium text-ink">
         {label}
         {changed ? (
@@ -154,6 +154,7 @@ export const TextSetting = ({
   invalid = false,
   prefix,
   suffix,
+  placeholder,
   className,
 }: {
   label: string;
@@ -164,6 +165,8 @@ export const TextSetting = ({
   prefix?: string | undefined;
   /** A unit after, e.g. "USD a day". */
   suffix?: string | undefined;
+  /** What an empty field means, e.g. "No limit". */
+  placeholder?: string | undefined;
   className?: string | undefined;
 }) => (
   <InputGroup
@@ -171,6 +174,7 @@ export const TextSetting = ({
     start={prefix}
     end={suffix}
     invalid={invalid}
+    placeholder={placeholder}
     value={value}
     onValueChange={(next: string) => {
       onChange(next);
