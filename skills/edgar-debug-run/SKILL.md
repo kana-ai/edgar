@@ -44,7 +44,7 @@ Judge in this order: correctness, then security, then data safety, then performa
    `runs show` gives the version and any open question or approval. `runs timeline` gives each stage and step (`done`, `live`, `failed`, `waiting`, `stopped`, `todo`). `runs checks` lists the checks, failed first. `runs transcript` gives the model and tool turns. `edgar events` reads the event journal straight from the database with the owner URL, so it works without edgard. Add `--json` to an API command for the whole record.
 
 5. **Read the failure's code** and look it up in `docs/reference/errors.md` or in the package's `src/error.ts`. The code and its kind tell you what to do; the message is for people.
-6. **Say what the state means** with the table below, then make the one move that fits. Every move names `--expected-version <n>`, the version `runs show` printed; a stale version is refused, so two people never act on one run at once.
+6. **Say what the state means** with the table below, then make the one move that fits. Every move except `edgar answer` names `--expected-version <n>`, the version `runs show` printed; a stale version is refused, so two people never act on one run at once. `edgar answer` names the question instead.
 7. **Read again after the move** to see it took effect.
 
 ## What each state means

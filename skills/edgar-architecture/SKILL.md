@@ -67,7 +67,7 @@ Why this matters, from real defects:
 
 ## The process model
 
-`edgard` runs in one of three roles (`apps/edgard/src/process/roles.ts`): `serve` (the HTTP API and `/mcp`), `work` (the engine) or `all` (both). A host usually runs several `work` processes (`[workers] processes`, `auto` by default) and they share one Postgres. Nothing is shared in memory between processes, so every coordination goes through the database.
+`edgard` runs in one of four roles (`apps/edgard/src/process/roles.ts`): `serve` (the HTTP API and `/mcp`), `work` (the engine), `all` (both), or `workers`, which only prints how many worker processes `[workers] processes` resolves to. A host usually runs several `work` processes (`[workers] processes`, `auto` by default) and they share one Postgres. Nothing is shared in memory between processes, so every coordination goes through the database.
 
 The engine of one process runs passes (`packages/engine/src/scheduler/loop.ts`), each on its own interval:
 

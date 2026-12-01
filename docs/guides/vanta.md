@@ -175,6 +175,7 @@ Nothing, unless `upstream` is true. Then it deactivates failing resources of a t
 - Each answer is cut at 8 MiB, and each call waits at most 15 seconds.
 - Vanta allows 50 calls a minute and sends no `Retry-After`. A rate limit backs off with the feed, and a `Retry-After`, when sent, holds every call until it passes.
 - A close reads every failing resource of the test first, at most 10 pages of 100. More than 1,000 failing resources is `error_vanta_test_too_large`, and nothing is written.
+- For `internalPulls`, at most 100 reviews or title matches are read for one pull request, and at most 10 merges are checked under one title. Past those, the pull request is taken as not internal.
 - Closing a finding in Vanta once its fix merges is not yet built.
 - Vanta Gov accounts are not served: that is not yet built.
 

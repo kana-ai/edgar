@@ -1,13 +1,13 @@
 # @edgar/cli
 
-The `edgar` command line. People use it to create and check a workspace, and to call every API route from a terminal.
+The `edgar` command line. People use it to create and check a workspace, and to call the API from a terminal.
 
 ## What it exports
 
 Nothing to import. Its `bin` is `edgar` (`src/main.ts`), which `bun run edgar` at the root of the repository also runs.
 
 - Local commands: `init`, `doctor`, `run demo`, `run card`, `events`, `guard` and `inspect tools`.
-- API commands: one command for each route in `@edgar/contracts`, such as `edgar runs list`.
+- API commands: one command for nearly every route in `@edgar/contracts`, such as `edgar runs list`. The routes with no command are listed in [the command reference](../../docs/reference/cli.md#routes-with-no-command).
 
 ## Depends on
 
