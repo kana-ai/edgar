@@ -16,7 +16,7 @@ import { errors } from '@edgar/agents';
 import { pullText, pullTitle, type CardReference, type CiState } from './body';
 import { pullsLimitedText } from '../shared/messages';
 import { partsOf } from './parts';
-import type { CardPorts, PartPull, SlotFacts } from '../shared/ports';
+import type { CardPorts, FiledCard, PartPull, SlotFacts } from '../shared/ports';
 import { current, teamOnly } from './guards';
 import { halted } from './tracker';
 import { carried } from '../shared/reply';
@@ -71,15 +71,17 @@ function closesOf(url: string, repository: string): number | null {
 }
 
 /**
- * The card the pull request names, the one place its key and address come from: none when the project's repository is public; its key when the project says the repository is private, and its address too once the forge agreed when the pull request opened, so the title carries the key from the start and the update after CI adds the link.
+ * The card the pull request names, the one place its key and address come from: none when the project's repository is public; its key when the project says the repository is private, and its address too once the forge agreed when the pull request opened, so the title carries the key from the start and the update after CI adds the link; the card filed for a machine-written item stands in for the item.
  * @param state A vetted state, with its pull request once one is open.
+ * @param filed The card filed for the run's machine-written item, if any.
  * @returns The card, or undefined.
  */
 function cardReference(
   state: z.infer<typeof Vetted> & { readonly pull?: { readonly private: boolean } },
+  filed: FiledCard | undefined,
 ): CardReference | undefined {
   if (!state.project.private) return undefined;
-  const { key, url } = state.input.item;
+  const { key, url } = filed ?? state.input.item;
   return { key, url: state.pull?.private === true ? url : null };
 }
 
@@ -89,6 +91,7 @@ function cardReference(
  * @param ports The run limits, with the diff lines past which the body calls the change large, and the address the body links kept images under.
  * @param ci The CI as the body reports it.
  * @param pulls The pull requests the other parts of a change across repositories opened so far, none before they are read.
+ * @param filed The card filed for the run's machine-written item, which the title and body name in place of the item.
  * @returns The title and body.
  */
 export function textOf(
@@ -96,6 +99,7 @@ export function textOf(
   ports: Pick<CardPorts, 'limits' | 'publicAddress'>,
   ci: CiState,
   pulls: readonly PartPull[] = [],
+  filed?: FiledCard,
 ): {
   readonly title: string;
   readonly body: string;
@@ -120,7 +124,7 @@ export function textOf(
     proofSkipped: state.work.proofSkipped,
     cause: state.analysis?.cause ?? state.reason,
     vetting: { risk: state.vetting.risk, riskReason: state.vetting.riskReason },
-    card: cardReference(state),
+    card: cardReference(state, filed),
     parts: partsOf(state, pulls),
     evidence: state.evidence ?? [],
     publicAddress: ports.publicAddress,
@@ -488,12 +492,14 @@ async function labeled(
 /**
  * Opens the draft pull request, or takes the open one from the run's branch, so a crash never opens a second, then labels it.
  * @param ports The ports.
+ * @param context The step's context, for the card filed for the run.
  * @param state The committed state.
  * @param signal Stops the calls.
  * @returns The state with the pull request, or the failure.
  */
 export async function drafted(
   ports: CardPorts,
+  context: StepContext,
   state: z.infer<typeof Committed>,
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Drafted>, CallFailure>> {
@@ -504,6 +510,8 @@ export async function drafted(
   const { repository, defaultBranch } = state.project;
   const found = await forge.value.findPull(repository, state.branch, signal);
   if (!found.ok) return found;
+  const filed = await ports.filed(context);
+  if (!filed.ok) return filed;
   const opened =
     found.value === undefined
       ? await forge.value.openDraft(
@@ -515,6 +523,8 @@ export async function drafted(
               state,
               ports,
               state.project.ci === 'none' ? { kind: 'none' } : { kind: 'running' },
+              [],
+              filed.value,
             ),
           },
           signal,

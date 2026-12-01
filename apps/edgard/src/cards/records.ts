@@ -24,6 +24,7 @@ import {
   enqueueNotice,
   enqueueQuestion,
   feedStatuses,
+  filedCard,
   owe,
   PullWatch,
   trackerCard,
@@ -161,6 +162,20 @@ async function inputOf(
  */
 export function storedOf(database: Database): CardPorts['stored'] {
   return (context, step) => inputOf(database, context, context.runId, step);
+}
+
+/**
+ * Builds the port that reads the card filed for the run's machine-written item, as the run's settings keep it.
+ * @param database The worker's database.
+ * @returns The port.
+ */
+export function filedOf(database: Database): CardPorts['filed'] {
+  return async (context) => {
+    const row = await reading(database, context, (open) =>
+      open.selectFrom('runs').select('settings').where('id', '=', context.runId).executeTakeFirst(),
+    );
+    return row.ok ? ok(filedCard(row.value?.settings)) : row;
+  };
 }
 
 /**

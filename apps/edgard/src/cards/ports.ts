@@ -48,6 +48,7 @@ import {
   askOf,
   commentOf,
   failure,
+  filedOf,
   notifyOf,
   othersOf,
   oweOf,
@@ -178,21 +179,21 @@ function unitsOf(context: CardContext) {
 }
 
 /**
- * Builds every outside effect of card.to-pr from the worker's real effects.
+ * Builds what a run's checkout is made and readied with.
  * shortcut: the slot service is a second one beside the sessions' own, so a mirror can be fetched by both at once; git's lock fails one, and the slot step retries it.
  * @param context What the worker holds.
- * @returns The ports.
+ * @param units The worker's units.
+ * @returns The checkout context.
  */
-export function cardPorts(context: CardContext): CardPorts {
+function checkoutOf(context: CardContext, units: ReturnType<typeof unitsOf>): CheckoutContext {
   const { database, workspace, settings } = context;
   const git = gitPortFor(context.git);
-  const units = unitsOf(context);
   const slotService = slots(
     { slots: settings.slotsRoot, mirrors: settings.mirrorsRoot },
     git,
     releaseSlot,
   );
-  const checkout: CheckoutContext = {
+  return {
     slots: slotService,
     git,
     repositoryOf: repositoryOf(database, workspace.projects),
@@ -203,6 +204,17 @@ export function cardPorts(context: CardContext): CardPorts {
       context.environments,
     ),
   };
+}
+
+/**
+ * Builds every outside effect of card.to-pr from the worker's real effects.
+ * @param context What the worker holds.
+ * @returns The ports.
+ */
+export function cardPorts(context: CardContext): CardPorts {
+  const { database, workspace, settings } = context;
+  const units = unitsOf(context);
+  const checkout = checkoutOf(context, units);
   const checks = { ...units, checkout };
   return {
     stored: storedOf(database),
@@ -219,6 +231,7 @@ export function cardPorts(context: CardContext): CardPorts {
     limits: limitsOf(workspace),
     others: othersOf(),
     startPart: startPartOf(),
+    filed: filedOf(database),
     parts: partsOf(database, workspace.projects),
     pace: paceOf(),
     slot: slotOf(checkout),
