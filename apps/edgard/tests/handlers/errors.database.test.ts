@@ -1,4 +1,4 @@
-import { jsonb } from '@edgar/database';
+import { jsonb, migrations, openMigrationDatabase } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
@@ -7,8 +7,12 @@ import { contextOf, seedProject, seedRun } from './seed';
 
 const fresh = await freshDatabase();
 const database = fresh.database;
+const before = await freshDatabase();
+const beforeOwner = openMigrationDatabase(before.url);
 
 afterAll(async () => {
+  await beforeOwner.destroy();
+  await before.drop();
   await fresh.drop();
 });
 
@@ -169,6 +173,54 @@ describe('the errors handler', () => {
     expect(read).toEqual({
       ok: true,
       value: { errors: [], count: 0, sources: ['docker'], projects: ['billing'] },
+    });
+  });
+
+  test('shows a log incident stored before its sightings were kept, with how many times it was seen', async () => {
+    const project = await seedProject(before.database, 'acme');
+    const feed = await before.database
+      .insertInto('feeds')
+      .values({
+        project_id: project,
+        extension: 'google-cloud-logging',
+        name: 'incidents',
+        settings: jsonb({ workflow: 'card.to-pr', tracker: 'none' }),
+        poll_seconds: 60,
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    await before.database
+      .insertInto('feed_items')
+      .values({
+        feed_id: feed.id,
+        upstream_id: '0f1e2d3c4b5a6978-1764590400',
+        upstream_version: '2026-12-01T13:02:08.000Z',
+        author_id: 'logs:google-cloud-logging',
+        trust: 'team',
+        title: 'Cloud Logging · api: Could not handle job',
+        body: 'Seen 306 times from 2026-11-29T04:00:20.000Z to 2026-12-01T13:02:08.000Z.',
+        received_at: new Date('2026-12-01T13:02:10.000Z'),
+      })
+      .execute();
+    const backfill = migrations['0055_feed_item_sighting_backfill'];
+    if (backfill === undefined) throw new Error('0055 is not listed');
+    await backfill.up(beforeOwner);
+    const read = await createErrors({ database: before.database })({ limit: 10 }, admin);
+    expect(read).toMatchObject({
+      ok: true,
+      value: {
+        count: 1,
+        errors: [
+          {
+            source: 'google-cloud-logging',
+            project: 'acme',
+            title: 'Cloud Logging · api: Could not handle job',
+            seen: 306,
+            incidents: 1,
+            lastSeenAt: '2026-12-01T13:02:08.000Z',
+          },
+        ],
+      },
     });
   });
 });
