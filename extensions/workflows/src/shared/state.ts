@@ -182,6 +182,7 @@ const asked = z.array(
     'approve-review',
     'approve-bounce',
     'approve-vet',
+    'apply',
   ]),
 );
 
@@ -474,22 +475,27 @@ export const Drafted = Committed.extend({
 /** A person's instruction for the next round, given beside an option or alone. */
 const instruction = z.string().trim().min(1).max(4000);
 
+/** Who answered: the forge or tracker account id of the comment that carried the answer, absent for an answer from the web app; a wait that does not ask who answered ignores it. */
+const answeredBy = z.string().min(1).max(300).exactOptional();
+
 /**
- * An answer that picks one of a wait's options, with an optional instruction beside it.
+ * An answer that picks one of a wait's options, with an optional instruction beside it and who answered.
  * @param options The wait's options.
  * @returns The answer's schema.
  */
 function picked<T extends z.ZodType<string>>(options: T) {
-  return z.strictObject({ answer: options, text: instruction.optional() });
+  return z.strictObject({ answer: options, text: instruction.optional(), by: answeredBy });
 }
 
 /**
- * An instruction with no option, read as the wait's choice to go on; a stop always needs its option.
+ * An instruction with no option, read as the wait's choice to go on, with who answered passed through; a stop always needs its option.
  * @param go The option an instruction alone stands for.
  * @returns The answer's schema, which fills in the option.
  */
 function instructed<A extends string>(go: A) {
-  return z.strictObject({ text: instruction }).transform(({ text }) => ({ answer: go, text }));
+  return z
+    .strictObject({ text: instruction, by: answeredBy })
+    .transform(({ text, by }) => ({ answer: go, text, ...(by === undefined ? {} : { by }) }));
 }
 
 /** The options of a parked review loop. */
@@ -521,6 +527,19 @@ export const AskOption = z.enum(['work', 'stop']);
 
 /** What a person answers triage's question: work or stop with an optional instruction, or an instruction alone, which means work with it. */
 export const AskAnswer = z.union([picked(AskOption), instructed(AskOption.enum.work)]);
+
+/** The options of the question after a review of a person's pull request: apply every finding, apply the ones named, or apply none. */
+export const ApplyOption = z.enum(['apply_all', 'apply', 'skip']);
+
+/** A reply to the question after a review that names no option: a discussion, with who wrote it. */
+const Discussing = z.strictObject({
+  answer: z.literal('discuss'),
+  text: instruction,
+  by: answeredBy,
+});
+
+/** What a person answers the question after a review of a pull request: one of its options, `apply` with the finding ids as its text, or words alone, which are a discussion; each with who answered, when a comment carried it. */
+export const ApplyAnswer = z.union([picked(ApplyOption), Discussing, instructed('discuss')]);
 
 /** What the merge wait ends with: the forge's word on the pull request, and the commit a merge put on the base branch when the forge names it. */
 export const PullClosed = z.object({

@@ -1,6 +1,6 @@
 import type { UntrustedText } from '@edgar/core';
 import type { ReadyAction } from '../verdicts/ci';
-import { cutAtWord, sentence } from '../shared/messages';
+import { code, cutAtWord, plain, scrub, sentence, stripped } from '../shared/messages';
 import type { Plan } from './plan';
 import type { Finding, RoundFacts } from '../verdicts/review';
 import type { EvidenceEntry } from '../shared/state';
@@ -40,15 +40,6 @@ export interface BodyInput {
   readonly reviewOff: boolean;
 }
 
-const denied = [
-  /<!--[\s\S]*?(-->|$)/g,
-  /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
-  /(?<![\w.-])\/(srv|home|Users)\/\S*/g,
-  /https?:\/\/(?:[\w-]+\.)*(?:linear\.app|atlassian\.net|asana\.com|trello\.com|clickup\.com|youtrack\.cloud)(?:\/\S*)?/gi,
-  /\b(?!(?:UTF|SHA|ISO|RFC|CVE|GHSA)-)[A-Z][A-Z0-9]{1,9}-\d+\b/g,
-  /edgar:\S*/gi,
-];
-
 const typePrefix =
   /^(?:feat|fix|chore|docs|refactor|perf|test|build|ci|style|revert|bug-fix|improvement|security-fix|performance-fix)(?:\([^)]*\))?!?:\s*/i;
 
@@ -81,45 +72,6 @@ const riskNames = { low: 'Low', medium: 'Medium', high: 'High' } satisfies Recor
   Plan['risk'],
   string
 >;
-
-/**
- * Drops what must never reach a pull request: HTML comments, run ids, internal paths, tracker URLs,
- * card ids and Edgar markers. Drops instead of refusing, so a card title that carries such text still gets a pull request.
- * @param text The text.
- * @returns The text with each match removed, its lines kept.
- */
-function stripped(text: string): string {
-  return denied.reduce((clean, pattern) => clean.replace(pattern, ''), text);
-}
-
-/**
- * Drops what must never reach a pull request, then folds whitespace to one line.
- * @param text The text.
- * @returns The text with each match removed, on one line.
- */
-function scrub(text: string): string {
-  return stripped(text).replace(/\s+/g, ' ').trim();
-}
-
-/**
- * Puts text in an inline code span, where mentions, links and HTML do nothing.
- * @param text The text.
- * @returns The scrubbed text in backticks.
- */
-function code(text: string): string {
-  return `\`${scrub(text).replaceAll('`', "'")}\``;
-}
-
-/**
- * Makes model text inert as markdown: escapes markup characters and puts mentions in code spans.
- * @param text The text.
- * @returns The scrubbed, escaped text.
- */
-function plain(text: string): string {
-  return scrub(text)
-    .replace(/[\\`*_[\]<>#!|~]/g, (mark) => `\\${mark}`)
-    .replace(/@[\w-]+/g, (mention) => `\`${mention}\``);
-}
 
 /**
  * Makes a model's summary inert as markdown and keeps its paragraphs.
@@ -401,13 +353,13 @@ function linked(
 }
 
 /**
- * The evidence the providers gave: each section with what must never reach a pull request dropped, mentions put in code spans and each file reference linked, its lines, links and images kept, then a one-line note for each provider that gave none.
+ * The sections the providers gave, which the body shows at the top: each with what must never reach a pull request dropped, mentions put in code spans and each file reference linked, its lines, links and images kept.
  * @param evidence What the providers gave.
  * @param publicAddress The address kept images are linked under, or null.
- * @returns The section's lines, or none when no provider gave anything.
+ * @returns The sections' lines, each followed by a blank line, or none when no provider gave one.
  */
 function evidenceLines(evidence: BodyInput['evidence'], publicAddress: string | null): string[] {
-  const sections = evidence.flatMap((entry) => {
+  return evidence.flatMap((entry) => {
     if (!('section' in entry)) return [];
     const quiet = stripped(entry.section).replace(
       /(?<![\w/`])@[\w-]+/g,
@@ -416,14 +368,18 @@ function evidenceLines(evidence: BodyInput['evidence'], publicAddress: string | 
     const section = linked(quiet, entry.images ?? {}, publicAddress).trim();
     return section === '' ? [] : [section, ''];
   });
-  const notes = evidence.flatMap((entry) =>
+}
+
+/**
+ * One line for each provider that gave no evidence, with its code, for the folded details.
+ * @param evidence What the providers gave.
+ * @returns The lines, or none.
+ */
+function evidenceNotes(evidence: BodyInput['evidence']): string[] {
+  return evidence.flatMap((entry) =>
     'failure' in entry
       ? [`- The evidence from ${code(entry.mount)} could not be collected: ${code(entry.failure)}.`]
       : [],
-  );
-  if (sections.length === 0 && notes.length === 0) return [];
-  return [...sections, ...notes].filter(
-    (line, index, all) => index < all.length - 1 || line !== '',
   );
 }
 
@@ -501,7 +457,7 @@ function partLines(parts: BodyInput['parts']): string[] {
 }
 
 /**
- * The folded details: why, the cause, the other cards it fixes, a notice when the change is large, the rest of what changed and the files, how it was checked, the evidence, the review, the implementer's notes, the risk and the new tests a reviewer should read.
+ * The folded details: why, the cause, the other cards it fixes, a notice when the change is large, the rest of what changed and the files, how it was checked, the evidence providers that gave none, the review, the implementer's notes, the risk and the new tests a reviewer should read.
  * @param input The body input.
  * @param rest The paragraphs of what changed after the first.
  * @returns The lines inside the fold.
@@ -521,7 +477,7 @@ function detailLines(input: BodyInput, rest: readonly string[]): string[] {
     ...section('Large change', largeLines(input, changed.length)),
     ...section('What changed', [...rest.flatMap((line) => [line, '']), ...files]),
     ...section('How it was checked', checkedLines(input)),
-    ...section('Evidence', evidenceLines(input.evidence, input.publicAddress)),
+    ...section('Evidence', evidenceNotes(input.evidence)),
     ...section('Code review', reviewLines(input.rounds, input.reviewOff)),
     ...section('Notes from the implementer', input.notes === null ? [] : [paragraphs(input.notes)]),
     ...section('Risk', riskLines(input)),
@@ -533,7 +489,7 @@ function detailLines(input: BodyInput, rest: readonly string[]): string[] {
 }
 
 /**
- * Builds a pull request's title and body as reviewers read them: the card and the kind of change, the gist of what changed, the issue it closes and the other parts of a change across repositories, then a fold of what was verified, a fold of what was not, and a fold with the rest.
+ * Builds a pull request's title and body as reviewers read them: the card and the kind of change, the gist of what changed, the issue it closes, the other parts of a change across repositories and the evidence, such as screenshots, then a fold of what was verified, a fold of what was not, and a fold with the rest.
  * @param input The plan, the card, the card's title, verify's outcome, the CI state, the base proof, the rounds, the untested list and the issue it closes.
  * @returns The title, at most 72 characters after the card's key, and the markdown body.
  */
@@ -546,6 +502,7 @@ export function pullText(input: BodyInput): { readonly title: string; readonly b
     ...(gist === undefined ? [] : [gist, '']),
     ...(input.closes === null ? [] : [`Closes #${input.closes}.`, '']),
     ...partLines(input.parts),
+    ...evidenceLines(input.evidence, input.publicAddress),
     ...countedFold('Verified', verifiedItems(input)),
     ...countedFold('Not verified', gapItems(input)),
     ...fold('More details', detailLines(input, rest)),

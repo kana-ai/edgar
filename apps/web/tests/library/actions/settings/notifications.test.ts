@@ -1,16 +1,17 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import { accepted, refused, routedClient } from '#tests/fixtures/runs';
 
-const slackOnly = { slack: true, email: false };
+const chatOnly = { chat: true, email: false };
 const shown = {
-  slack: { linked: true, handle: 'ada' },
+  chat: { linked: true, handle: 'ada' },
+  chatService: 'Slack',
   email: 'ada@example.com',
   when: {
-    waiting: slackOnly,
-    finished: slackOnly,
-    failed: { slack: true, email: true },
-    keyRefused: { slack: false, email: true },
-    dailySummary: { slack: false, email: false },
+    waiting: chatOnly,
+    finished: chatOnly,
+    failed: { chat: true, email: true },
+    keyRefused: { chat: false, email: true },
+    dailySummary: { chat: false, email: false },
   },
 };
 
@@ -46,7 +47,7 @@ await mock.module('#web/library/api/client', () => ({
   },
 }));
 
-const { linkSlack, setNotify, testEmail, unlinkSlack } =
+const { linkChat, setNotify, testEmail, unlinkChat } =
   await import('#web/library/actions/settings/notifications');
 
 beforeEach(() => {
@@ -72,37 +73,37 @@ describe('setNotify', () => {
   });
 });
 
-describe('linkSlack', () => {
-  test('links Slack and refreshes Settings', async () => {
-    const outcome = await linkSlack();
+describe('linkChat', () => {
+  test('links chat and refreshes Settings', async () => {
+    const outcome = await linkChat();
     expect([outcome.ok, state.asked, revalidated]).toEqual([
       true,
-      ['/v1/account/notifications/slack'],
+      ['/v1/account/notifications/chat'],
       ['/settings'],
     ]);
   });
 
   test('returns the not found refusal, and refreshes nothing', async () => {
     state.answer = notFound;
-    const outcome = await linkSlack();
+    const outcome = await linkChat();
     expect([outcome.ok ? 'ok' : outcome.error.code, revalidated]).toEqual(['not_found', []]);
   });
 });
 
-describe('unlinkSlack', () => {
-  test('unlinks Slack and refreshes Settings', async () => {
-    state.answer = accepted({ ...shown, slack: { linked: false } });
-    const outcome = await unlinkSlack();
+describe('unlinkChat', () => {
+  test('unlinks chat and refreshes Settings', async () => {
+    state.answer = accepted({ ...shown, chat: { linked: false } });
+    const outcome = await unlinkChat();
     expect([outcome.ok, state.asked, revalidated]).toEqual([
       true,
-      ['/v1/account/notifications/slack'],
+      ['/v1/account/notifications/chat'],
       ['/settings'],
     ]);
   });
 
   test('returns the refusal and refreshes nothing', async () => {
     state.answer = refused;
-    const outcome = await unlinkSlack();
+    const outcome = await unlinkChat();
     expect([outcome.ok ? 'ok' : outcome.error.code, revalidated]).toEqual(['not_permitted', []]);
   });
 });

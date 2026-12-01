@@ -1,5 +1,6 @@
 import { jsonb } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
+import { deploySignal } from '@edgar/engine';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { runFacts, threadHistory, workspaceFacts } from '../../src/handlers/facts';
 import { seedProject, seedRun, seedStep } from './seed';
@@ -81,6 +82,14 @@ await seedRun(database, api, {
   waiting_on: 'person',
   wake_at: now,
 });
+await seedRun(database, web, {
+  ticket: 'WEB-3',
+  title: 'Merged and deploying',
+  status: 'waiting',
+  waiting_on: 'signal',
+  wait_signal: deploySignal,
+  wake_at: now,
+});
 await seedRun(database, hidden, { title: 'Secret work', status: 'running' });
 await seedRun(database, web, { title: 'Chat: hi', status: 'pending', trigger_key: 'answer:ui:x' });
 for (const n of [1, 2, 3, 4, 5, 6])
@@ -125,11 +134,12 @@ describe('workspaceFacts', () => {
     expect(facts.value).toContain('Spend is shown only to Admins.');
   });
 
-  test('lists the runs running or waiting now, without chat runs', async () => {
+  test('lists the runs running or waiting now, without chat runs or merged runs waiting for their deploy', async () => {
     const facts = await factsOf();
     expect(facts).toContain('- web WEB-1 "Fix the login page": running since 2026-11-25 11:00Z');
     expect(facts).toContain('- api API-2 "Rotate keys": waiting since');
     expect(facts).not.toContain('Chat: hi');
+    expect(facts).not.toContain('Merged and deploying');
   });
 
   test('lists the last five failed runs newest first with their reason', async () => {

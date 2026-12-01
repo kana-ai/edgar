@@ -91,15 +91,17 @@ export type PreferencesData = {
 };
 
 /** Where EDGAR can tell you something. */
-export type NotifyChannel = 'slack' | 'email';
+export type NotifyChannel = 'chat' | 'email';
 
 /** What EDGAR can tell you about. */
 export type NotifyEvent = 'waiting' | 'finished' | 'failed' | 'keyRefused' | 'dailySummary';
 
 /** Where EDGAR tells you things, and which events go to each place. */
 export type NotificationsData = {
-  /** Your Slack account, once linked: the handle direct messages go to, "sam.ortiz". */
-  readonly slack: { readonly linked: true; readonly handle: string } | { readonly linked: false };
+  /** Your chat account, once linked: the handle direct messages go to, "sam.ortiz". */
+  readonly chat: { readonly linked: true; readonly handle: string } | { readonly linked: false };
+  /** The chat service the chat extension names, "Slack"; null when no chat extension is mounted. */
+  readonly chatService: string | null;
   /** The address from your sign-in. */
   readonly email: string;
   readonly when: Readonly<Record<NotifyEvent, Readonly<Record<NotifyChannel, boolean>>>>;

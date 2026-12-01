@@ -270,6 +270,17 @@ export const USAGE: UsageData = {
   },
 };
 
+/** The first of the month: one day spent, every other day of the month still to come. */
+export const USAGE_MONTH_START: UsageData = {
+  ...USAGE,
+  chart: {
+    ...monthChart(DAYS.slice(0, 1), false),
+    axis: [{ index: 0, label: 'Today' }],
+    slots: 30,
+  },
+  days: DAYS.slice(0, 1),
+};
+
 /** The bars without the "Limit reached" note, as when a day's panel narrows the chart. */
 export const USAGE_DAY_OPEN: UsageData = { ...USAGE, chart: monthChart(DAYS, false) };
 

@@ -166,22 +166,22 @@ export const notifyEvents = [
   'dailySummary',
 ] as const satisfies readonly NotifyEvent[];
 
-/** Where a person hears about an event: a direct message on Slack, or an email to the address they signed in with. */
-export type NotifyChannel = 'slack' | 'email';
+/** Where a person hears about an event: a direct message from the chat extension, or an email to the address they signed in with. */
+export type NotifyChannel = 'chat' | 'email';
 
 /** Every channel, in the order Settings lists them. */
-export const notifyChannels = ['slack', 'email'] as const satisfies readonly NotifyChannel[];
+export const notifyChannels = ['chat', 'email'] as const satisfies readonly NotifyChannel[];
 
 /** What a person hears about, and where, for each event. */
 export type NotifyChoices = Readonly<Record<NotifyEvent, Readonly<Record<NotifyChannel, boolean>>>>;
 
 /** What a person hears and where, before they change anything. */
 export const notifyDefaults = {
-  waiting: { slack: true, email: false },
-  finished: { slack: true, email: false },
-  failed: { slack: true, email: true },
-  keyRefused: { slack: false, email: true },
-  dailySummary: { slack: false, email: false },
+  waiting: { chat: true, email: false },
+  finished: { chat: true, email: false },
+  failed: { chat: true, email: true },
+  keyRefused: { chat: false, email: true },
+  dailySummary: { chat: false, email: false },
 } as const satisfies NotifyChoices;
 
 /** One notice to deliver once, under the operation id derived from its outbox row. */
@@ -190,9 +190,9 @@ export interface NoticeDelivery {
   readonly notice: Notice;
 }
 
-/** Where one person hears a notice: the Slack account they linked, if any, and the address they signed in with. */
+/** Where one person hears a notice: the chat account they linked, if any, and the address they signed in with. */
 export interface NoticeRecipient {
-  readonly slackUser: string | undefined;
+  readonly chatUser: string | undefined;
   readonly email: string;
 }
 
@@ -202,9 +202,10 @@ export interface PersonalAccount {
   readonly handle: string;
 }
 
-/** Sends a notice to one person on the channel it serves; `find` says whether a send whose answer was lost went out, when the channel can tell; `lookup` finds a person's account on the channel by their sign-in address, when the channel can. */
+/** Sends a notice to one person on the channel it serves, under the service name people know it by (such as the chat product's name); `find` says whether a send whose answer was lost went out, when the channel can tell; `lookup` finds a person's account on the channel by their sign-in address, when the channel can. */
 export interface PersonalSender {
   readonly channel: NotifyChannel;
+  readonly service: string;
   readonly send: (
     delivery: NoticeDelivery,
     to: NoticeRecipient,

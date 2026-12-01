@@ -1,7 +1,7 @@
 import { ok, problem, type CallFailure, type Problem, type Result } from '@edgar/core';
 import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
-import { errors } from '@edgar/agents';
+import { errors } from '../error';
 import {
   blockedQuestion,
   refusedQuestion,
@@ -142,7 +142,7 @@ export async function decided(
 }
 
 /**
- * Reads the fixer's reply: a fixed change goes back to verify, which runs the checks again before the next review; a refusal parks on a person right away with the fixer's reason (D67).
+ * Reads the fixer's reply: a fixed change goes back to verify, which runs the checks again before the next review; a refusal parks on a person right away with the fixer's reason.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply The fixer's reply.

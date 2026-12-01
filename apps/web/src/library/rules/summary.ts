@@ -105,14 +105,52 @@ const cardSteps: ReadonlyMap<string, string> = new Map([
   ['ended', 'Ended the run and told the card why'],
 ]);
 
+/** pr.review's steps in plain words, by the step names the server sends. */
+const pullSteps: ReadonlyMap<string, string> = new Map([
+  ['slot', 'Checked out the pull request'],
+  ['checked-out', 'Read the checkout'],
+  ['verify', 'Ran the checks'],
+  ['passed', 'Read the checks'],
+  ['stage-review', 'Checked the review settings'],
+  ['approve-review', 'Asked you to approve the review'],
+  ['approved-review', 'Read your approval'],
+  ['review', 'Review'],
+  ['reviewed', 'Listed the findings'],
+  ['stage-bounce', 'Checked the reproduction settings'],
+  ['approve-bounce', 'Asked you to approve the reproduction'],
+  ['approved-bounce', 'Read your approval'],
+  ['bounce', 'Reproduce the findings'],
+  ['bounced', 'Kept the findings that reproduce'],
+  ['round', 'Recorded the review'],
+  ['posted', 'Posted the review on the pull request'],
+  ['noted', 'Posted the revised suggestions'],
+  ['offered', 'Asked which findings to apply'],
+  ['apply', 'Waiting for the author'],
+  ['chosen', 'Read the answer'],
+  ['discuss', 'Answer on the pull request'],
+  ['discussed', 'Posted the answer'],
+  ['fix', 'Apply the chosen findings'],
+  ['fixed', 'Read the changes'],
+  ['push', 'Pushed the changes'],
+  ['threaded', 'Replied in the notes'],
+  ['replied', 'Summed up on the pull request'],
+  ['ended', 'Ended the run'],
+]);
+
+/** The workflows whose steps the page names in plain words, by workflow name. */
+const stepNames: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map([
+  [cardWorkflow, cardSteps],
+  ['pr.review', pullSteps],
+]);
+
 /**
- * Names a step in plain words when its workflow is card.to-pr.
+ * Names a step in plain words when its workflow is card.to-pr or pr.review.
  * @param workflow The run's workflow.
  * @param name The step name, or any other text, which stays as it is.
  * @returns The plain words, else the name.
  */
 function stepWords(workflow: string, name: string): string {
-  return workflow === cardWorkflow ? (cardSteps.get(name) ?? name) : name;
+  return stepNames.get(workflow)?.get(name) ?? name;
 }
 
 /**

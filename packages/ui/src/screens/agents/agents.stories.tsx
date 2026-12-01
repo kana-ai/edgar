@@ -473,6 +473,19 @@ export const EditInstructions: Story = {
   },
 };
 
+const editingPhone = agent({ edit: REVIEWER_EDIT, nav: storyNav({ collapsed: true }) });
+/** On a phone the editor keeps the screen; the review, which cannot be closed, steps aside. */
+export const EditInstructionsPhone: Story = {
+  name: 'Edit instructions, phone 375',
+  render: () => <div style={{ width: 375, height: 812 }}>{editingPhone.render()}</div>,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const editor = canvas.getByRole('textbox', { name: 'Reviewer instructions' });
+    await expect(editor.getBoundingClientRect().width).toBeGreaterThan(200);
+    await expect(canvas.queryByRole('complementary', { name: 'Review the change' })).toBeNull();
+  },
+};
+
 const saving = agent({ edit: REVIEWER_SAVING });
 export const Saving: Story = {
   name: 'Saving, the check runs',

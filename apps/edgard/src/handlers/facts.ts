@@ -1,6 +1,7 @@
 import { ok, type Result } from '@edgar/core';
 import { read, type Database, type DatabaseFailure } from '@edgar/database';
 import { sql } from 'kysely';
+import { waitsOnDeploy } from './filters';
 import type { Visible } from './projects';
 import { cents, chatTriggerPrefix, failureText } from './format';
 
@@ -72,7 +73,7 @@ function part(heading: string, lines: readonly string[], none: string, max: numb
 }
 
 /**
- * Lists the runs pending, claimed, running or waiting in some projects, newest first, without Chat runs.
+ * Lists the runs pending, claimed, running or waiting in some projects, newest first, without Chat runs or merged runs that only wait for their fix to deploy.
  * @param database The typed database.
  * @param visible The projects, at least one.
  * @returns The part, or the database failure.
@@ -84,6 +85,7 @@ async function goingPart(database: Database, visible: Visible) {
       .select(['project_id', 'ticket', 'title', 'status', 'started_at', 'created_at'])
       .where('project_id', 'in', [...visible.keys()])
       .where('status', 'in', ['pending', 'claimed', 'running', 'waiting'])
+      .where((where) => where.not(waitsOnDeploy(where)))
       .where('trigger_key', 'not like', `${chatTriggerPrefix}%`)
       .orderBy('created_at', 'desc')
       .orderBy('id', 'desc')

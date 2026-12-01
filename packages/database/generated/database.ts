@@ -224,6 +224,8 @@ export interface MemberNotifications {
 
 export interface Members {
   archived_at: Timestamp | null;
+  chat_handle: string | null;
+  chat_user: string | null;
   created_at: Generated<Timestamp>;
   display_name: string;
   email: string;
@@ -232,8 +234,6 @@ export interface Members {
   last_seen_at: Timestamp | null;
   name: string | null;
   role: string | null;
-  slack_handle: string | null;
-  slack_user: string | null;
 }
 
 export interface Memories {

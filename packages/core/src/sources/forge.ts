@@ -93,8 +93,13 @@ export interface PostedReview {
   readonly id: string;
   /** The review's link. */
   readonly url: string;
-  /** Each note the forge placed, by its path and first line, with its id. */
-  readonly notes: readonly { readonly path: string; readonly start: number; readonly id: string }[];
+  /** Each note the forge placed, by its path, first line and last line, with its id; none when the forge put every note in the text instead. */
+  readonly notes: readonly {
+    readonly path: string;
+    readonly start: number;
+    readonly end: number;
+    readonly id: string;
+  }[];
 }
 
 /** A reply Edgar posts once per operation in the thread of a review note. */
@@ -107,6 +112,8 @@ export interface NoteReply {
   readonly note: string;
   /** What the reply says. */
   readonly body: string;
+  /** The exact text that replaces the note's lines, offered as a one-click change, with no fence; empty deletes the lines. */
+  readonly suggestion?: string;
   /** The operation whose marker the reply carries, so a retry posts no second one. */
   readonly operationId: string;
 }
@@ -123,6 +130,8 @@ export interface CheckRun {
 
 /** Pushes, opens draft pull requests and reads checks; Edgar never merges; a person always does. */
 export interface Forge {
+  /** The paths the forge itself reads as its own configuration, such as its workflow and code-owner files, which a review never changes in a person's pull request; optional, since a forge may read none. */
+  readonly configuration?: readonly string[];
   /** The commit a branch points at, or undefined when there is no such branch; how a lost answer is looked up. */
   readonly head: (
     repository: RepositoryName,

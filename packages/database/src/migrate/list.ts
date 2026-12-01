@@ -49,7 +49,8 @@ import * as auditLog from '../../migrations/0047_audit_log';
 import * as memberRoles from '../../migrations/0048_member_roles';
 import * as invitations from '../../migrations/0049_invitations';
 import * as memberLastSeen from '../../migrations/0050_member_last_seen';
-import * as feedPauses from '../../migrations/0051_feed_pauses';
+import * as chatNotices from '../../migrations/0051_chat_notices';
+import * as feedPauses from '../../migrations/0052_feed_pauses';
 
 /** Every migration by name, imported statically so a bundled release carries them. */
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -103,5 +104,6 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0048_member_roles': memberRoles,
   '0049_invitations': invitations,
   '0050_member_last_seen': memberLastSeen,
-  '0051_feed_pauses': feedPauses,
+  '0051_chat_notices': chatNotices,
+  '0052_feed_pauses': feedPauses,
 };

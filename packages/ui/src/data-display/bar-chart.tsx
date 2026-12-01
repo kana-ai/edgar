@@ -25,6 +25,8 @@ export type BarChartProps = {
   ticks: readonly number[];
   /** Labels under chosen bars, e.g. the first of each week. */
   axis: readonly AxisLabel[];
+  /** The columns the plot keeps, more than the bars when later periods have yet to come, so the first of a month is not one bar across the plot; the bars by default. */
+  slots?: number | undefined;
   /** A bar's value in words, for screen readers. */
   format: (value: number) => string;
   /** A tick's label, e.g. "$40". */
@@ -132,6 +134,7 @@ export const BarChart = ({
   limit,
   selectedKey,
   onSelect,
+  slots = bars.length,
   height = 150,
   className,
 }: BarChartProps) => (
@@ -202,6 +205,9 @@ export const BarChart = ({
             </button>
           ),
         )}
+        {Array.from({ length: slots - bars.length }, (_unused, index) => (
+          <span key={`slot-${String(index)}`} aria-hidden="true" className="min-w-0 flex-1" />
+        ))}
       </div>
     </div>
     <div aria-hidden="true" className="relative col-start-2 mt-1.5 h-4.5">
@@ -209,7 +215,7 @@ export const BarChart = ({
         <span
           key={index}
           className="absolute top-0 -translate-x-1/2 text-[11px] leading-3.5 whitespace-nowrap text-muted"
-          style={{ left: `${((index + 0.5) / bars.length) * 100}%` }}
+          style={{ left: `${((index + 0.5) / slots) * 100}%` }}
         >
           {label}
         </span>

@@ -18,7 +18,7 @@ import {
 import { Jump } from '@edgar/engine';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { errors } from '@edgar/agents';
+import { errors } from '../error';
 import { reask, stop, type Stop } from '../shared/state';
 import { reread, type Reply } from '../shared/reply';
 

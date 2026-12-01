@@ -65,7 +65,7 @@ export type NextRound =
 export type ParkOption = 'ship' | 'one_more_round' | 'stop';
 
 /**
- * The answer Edgar recommends to a parked review loop, never ship (D67): one more round while the findings shrink or the review could not read the change, stop when the loop makes no progress, outgrows its plan or keeps as many findings as before.
+ * The answer Edgar recommends to a parked review loop, never ship: one more round while the findings shrink or the review could not read the change, stop when the loop makes no progress, outgrows its plan or keeps as many findings as before.
  * @param stop Why the loop parked.
  * @param rounds The rounds so far, oldest first.
  * @returns The recommended answer.

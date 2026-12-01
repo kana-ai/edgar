@@ -108,6 +108,7 @@ export function emailNotifier(context: EmailContext): Notifier {
   return {
     personal: {
       channel: 'email',
+      service: 'Email',
       send: (delivery, to, signal) =>
         send({ ...context, options: { ...context.options, to: [to.email] } }, delivery, signal),
       find: (delivery) => wasSent(context.state, delivery.operationId),

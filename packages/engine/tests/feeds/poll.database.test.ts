@@ -693,6 +693,40 @@ describe('pollFeed', () => {
     });
   });
 
+  test('cancels a run waiting on a person whose pull request is the closed item itself, as a review of it is', async () => {
+    const project = await oneFeed();
+    await pollFeed(database(), options(feeder([ok(page([card('c-1')], 'p-1'))]).feeder));
+    const run = await database()
+      .selectFrom('runs')
+      .select('id')
+      .where('project_id', '=', project)
+      .executeTakeFirstOrThrow();
+    await seedStep(database(), {
+      run_id: run.id,
+      name: 'checked-out',
+      kind: 'local',
+      status: 'succeeded',
+      started_at: new Date(),
+      finished_at: new Date(),
+      output: { pull: { url: 'https://tracker.example.com/c-1' } },
+    });
+    await placeRun(database(), runId.parse(run.id), 'waiting');
+    await due(project);
+    const closed = card('c-1', { state: 'closed', version: '2099-01-02T00:00:00.000Z' });
+    await pollFeed(database(), options(feeder([ok(page([closed], 'p-2'))]).feeder));
+    const after = await database()
+      .selectFrom('runs')
+      .select('status')
+      .where('id', '=', run.id)
+      .executeTakeFirstOrThrow();
+    const signals = await database()
+      .selectFrom('signals')
+      .select('name')
+      .where('run_id', '=', run.id)
+      .execute();
+    expect({ status: after.status, signals }).toEqual({ status: 'cancelled', signals: [] });
+  });
+
   test('starts no second run for an item after its feeder is renamed', async () => {
     const project = await oneFeed();
     await pollFeed(database(), options(feeder([ok(page([card('c-1')], 'p-1'))]).feeder));
@@ -1619,6 +1653,21 @@ async function pollOnce(project: ProjectId, items: readonly FeedItem[]): Promise
 }
 
 /**
+ * Moves a project's pending runs to wait on a person, as a run that asked a question does.
+ * @param project The project.
+ * @returns Once moved.
+ */
+async function waitOnPerson(project: ProjectId): Promise<void> {
+  const pending = await database()
+    .selectFrom('runs')
+    .select('id')
+    .where('project_id', '=', project)
+    .where('status', '=', 'pending')
+    .execute();
+  for (const run of pending) await placeRun(database(), runId.parse(run.id), 'waiting');
+}
+
+/**
  * Reads a project's runs, oldest first, and the run each stored version of its cards went to.
  * @param project The project.
  * @returns The trigger key, status and input of each run, and each version's run by trigger key.
@@ -1777,6 +1826,42 @@ describe('pollFeed on an item that names its request', () => {
       [day(1), 'cards:c-1'],
       [day(2), 'cards:c-1:recurrence:1'],
     ]);
+  });
+
+  test('ends a run that waits on a person when a new request comes, and starts the next run with it', async () => {
+    const project = await oneFeed();
+    await pollOnce(project, [card('c-1', { request: 'head-a' })]);
+    await waitOnPerson(project);
+    expect(await pollOnce(project, [card('c-1', { version: day(2), request: 'head-a' })])).toBe(0);
+    expect((await familyOf(project)).runs).toEqual([['cards:c-1', 'waiting']]);
+    expect(await pollOnce(project, [card('c-1', { version: day(3), request: 'head-b' })])).toBe(1);
+    const family = await familyOf(project);
+    expect(family.runs).toEqual([
+      ['cards:c-1', 'cancelled'],
+      ['cards:c-1:recurrence:1', 'pending'],
+    ]);
+    expect(family.versions).toEqual([
+      [day(1), 'cards:c-1'],
+      [day(3), 'cards:c-1:recurrence:1'],
+    ]);
+    const ended = await database()
+      .selectFrom('step_events')
+      .select('data')
+      .where('type', '=', 'run_cancelled')
+      .where('run_id', 'in', (runs) =>
+        runs.selectFrom('runs').select('id').where('project_id', '=', project),
+      )
+      .executeTakeFirst();
+    expect(ended?.data).toMatchObject({ reason: 'Superseded by a new request.' });
+  });
+
+  test('leaves a run that waits on a person alone for a version of its card without a request', async () => {
+    const project = await oneFeed();
+    await pollOnce(project, [card('c-1')]);
+    await waitOnPerson(project);
+    const edited = card('c-1', { version: day(2), body: untrusted('Please fix the footer too.') });
+    expect(await pollOnce(project, [edited])).toBe(0);
+    expect((await familyOf(project)).runs).toEqual([['cards:c-1', 'waiting']]);
   });
 
   test('still stores a version without a request and links it to the live run, beside one that waits', async () => {

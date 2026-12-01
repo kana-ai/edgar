@@ -12,9 +12,11 @@ import {
   type Forge,
   type OwedWrite,
   type Problem,
+  type NoteReply,
   type ProviderError,
   type PullRequest,
   type Result,
+  type ReviewRequest,
 } from '@edgar/core';
 import type { Tables } from '@edgar/database';
 import {
@@ -57,7 +59,7 @@ export const made = 'b'.repeat(40);
 const pullUrl = 'https://example.com/octo/example/pull/7';
 
 /** A forge failure the fakes give where a test expects no call. */
-const unexpected: ProviderError = {
+export const unexpected: ProviderError = {
   code: 'error_unexpected',
   kind: 'internal',
   message: 'unexpected call',
@@ -99,6 +101,7 @@ export interface World {
   baseline: CheckExit;
   verifyExit: CheckExit;
   tree: TreeFacts;
+  readonly trees: Map<string, TreeFacts>;
   scan: Result<undefined, { readonly reason: string }>;
   checks: CheckRun[][];
   commit: Result<{ readonly sha: string }, ProviderError>;
@@ -124,6 +127,10 @@ export interface World {
   readonly commits: CommitRequest[];
   readonly drafts: DraftRequest[];
   readonly edits: BodyEdit[];
+  readonly reviews: ReviewRequest[];
+  readonly noteReplies: NoteReply[];
+  noteReply: Result<void, ProviderError>;
+  pullHead: string | undefined;
   readonly labeled: { readonly number: number; readonly labels: readonly string[] }[];
   label: Result<void, ProviderError>;
   readonly prompts: string[];
@@ -225,6 +232,7 @@ export function world(): World {
       fingerprint: { kind: 'computed', value: 'tree-1' },
       text: 'diff --git a/src/button.ts b/src/button.ts\n+  if (busy) return;\n',
     },
+    trees: new Map(),
     scan: ok(undefined),
     checks: [
       [{ id: '1', name: 'build', verdict: 'pending' }],
@@ -247,6 +255,10 @@ export function world(): World {
     commits: [],
     drafts: [],
     edits: [],
+    reviews: [],
+    noteReplies: [],
+    noteReply: ok(undefined),
+    pullHead: undefined,
     labeled: [],
     label: ok(undefined),
     prompts: [],
@@ -322,6 +334,7 @@ function firstId(id: string): string {
  */
 function forge(state: World): Forge {
   return {
+    configuration: ['.github/**', 'CODEOWNERS', '**/CODEOWNERS'],
     head: async (_repository, branch) =>
       logged(state, `forge:head:${branch}`, state.heads.get(branch)),
     branch: async (_repository, branch, sha) => {
@@ -377,6 +390,25 @@ function forge(state: World): Forge {
       state.log.push('forge:label');
       state.labeled.push({ number, labels });
       return state.label;
+    },
+    review: async (request) => {
+      state.log.push('forge:review');
+      const first = state.reviews.find((entry) => entry.operationId === request.operationId);
+      if (first === undefined) state.reviews.push(request);
+      const notes = (first ?? request).notes.map((note, index) => ({
+        path: note.path,
+        start: note.start,
+        end: note.end,
+        id: `${index + 1}`,
+      }));
+      return ok({ id: 'r1', url: `${pullUrl}#review-1`, notes });
+    },
+    replyNote: async (reply) => {
+      state.log.push('forge:replyNote');
+      if (!state.noteReply.ok) return state.noteReply;
+      if (!state.noteReplies.some((entry) => entry.operationId === reply.operationId))
+        state.noteReplies.push(reply);
+      return ok({ id: `reply-${state.noteReplies.length}`, url: `${pullUrl}#reply` });
     },
   };
 }
@@ -444,7 +476,7 @@ export function ports(state: World): CardPorts {
       state.log.push(`merge:${commits.head}:${commits.base}`);
       return ok({ path: `/slots/${run}`, conflicts: state.conflicts });
     },
-    tree: async () => ok(state.tree),
+    tree: async (slot) => ok(state.trees.get(slot.base) ?? state.tree),
     read: async (_slot, path) =>
       ok(new TextEncoder().encode(state.contents.get(path) ?? `contents of ${path}`)),
     scan: async () => {

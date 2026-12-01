@@ -240,8 +240,8 @@ const meta = {
     onTimeZone: fn<SettingsScreenProps['onTimeZone']>(),
     onStartPage: fn<SettingsScreenProps['onStartPage']>(),
     onNotify: fn<NonNullable<SettingsScreenProps['onNotify']>>(),
-    onSlackLink: fn<NonNullable<SettingsScreenProps['onSlackLink']>>(),
-    onSlackUnlink: fn<NonNullable<SettingsScreenProps['onSlackUnlink']>>(),
+    onChatLink: fn<NonNullable<SettingsScreenProps['onChatLink']>>(),
+    onChatUnlink: fn<NonNullable<SettingsScreenProps['onChatUnlink']>>(),
     onEmailTest: fn(async (): Promise<void> => undefined),
     onAudit: fn<NonNullable<SettingsScreenProps['onAudit']>>(),
   },
@@ -1447,9 +1447,9 @@ export const Notifications: Story = {
     await expect(args.onNotify).toHaveBeenCalledWith('waiting', 'email', true);
     await expect(waitingByEmail).toHaveAttribute('aria-checked', 'true');
     await userEvent.click(table.getByRole('switch', { name: 'Slack: Daily summary at 09:00' }));
-    await expect(args.onNotify).toHaveBeenLastCalledWith('dailySummary', 'slack', true);
+    await expect(args.onNotify).toHaveBeenLastCalledWith('dailySummary', 'chat', true);
     await userEvent.click(canvas.getByRole('button', { name: 'Unlink' }));
-    await expect(args.onSlackUnlink).toHaveBeenCalledTimes(1);
+    await expect(args.onChatUnlink).toHaveBeenCalledTimes(1);
     await userEvent.click(canvas.getByRole('button', { name: 'Send a test' }));
     await expect(args.onEmailTest).toHaveBeenCalledTimes(1);
     await expect(canvas.queryByRole('button', { name: 'Link' })).toBeNull();
@@ -1464,7 +1464,7 @@ export const NotificationsUnlinked: Story = {
     accountName: 'Sam Ortiz',
     settings: loaded({
       ...SAM_NOTIFYING,
-      notifications: { ...NOTIFICATIONS, slack: { linked: false } },
+      notifications: { ...NOTIFICATIONS, chat: { linked: false } },
     }),
   },
   play: async ({ args, canvasElement }) => {
@@ -1478,7 +1478,30 @@ export const NotificationsUnlinked: Story = {
       canvas.getAllByRole('switch').map((toggle) => toggle.getAttribute('aria-disabled')),
     ).toEqual(['true', null, 'true', null, 'true', null, 'true', null, 'true', null]);
     await userEvent.click(canvas.getByRole('button', { name: 'Link' }));
-    await expect(args.onSlackLink).toHaveBeenCalledTimes(1);
+    await expect(args.onChatLink).toHaveBeenCalledTimes(1);
+  },
+};
+
+/** The chat row takes its name from the mounted chat extension: another service shows its own name and a chat bubble. */
+export const NotificationsOtherChat: Story = {
+  name: 'Notifications, another chat service',
+  args: {
+    page: 'notifications',
+    pages: NOTIFY_PAGES,
+    accountName: 'Sam Ortiz',
+    settings: loaded({
+      ...SAM_NOTIFYING,
+      notifications: { ...NOTIFICATIONS, chat: { linked: false }, chatService: 'Teamchat' },
+    }),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(
+      canvas.getByText('Direct messages from the EDGAR app, once you link your Teamchat account'),
+    ).toBeVisible();
+    const table = within(canvas.getByRole('table', { name: 'When EDGAR tells you' }));
+    await expect(table.getByRole('columnheader', { name: 'Teamchat' })).toBeVisible();
+    await expect(canvas.queryByText('Slack')).toBeNull();
   },
 };
 

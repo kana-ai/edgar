@@ -10,6 +10,8 @@ import {
   watchDeploys,
   watchPulls,
   startEngine,
+  type DeployOptions,
+  type DeployTarget,
   type Engine,
   type PollOptions,
   type SpendCaps,
@@ -228,6 +230,49 @@ function scheduleLoop(
 }
 
 /**
+ * Reads where each project's merged fixes run now, as its configuration names it, by project name.
+ * @param projects The workspace's projects.
+ * @returns The releases target of each project that names one.
+ */
+function releaseTargets(projects: RunOptions['projects']): ReadonlyMap<string, DeployTarget> {
+  return new Map(
+    projects.flatMap(({ file }): [string, DeployTarget][] =>
+      file.releases === undefined
+        ? []
+        : [
+            [
+              file.project.name,
+              {
+                releases: file.releases.mount,
+                service: file.releases.service,
+                environment: file.releases.environment,
+              },
+            ],
+          ],
+    ),
+  );
+}
+
+/**
+ * Starts the deploy watch, which judges each run waiting for its merged fix against its project's current releases target.
+ * @param database The worker's database.
+ * @param watch The releases, forges, compare answers, release, stop signal and pass size.
+ * @param projects The workspace's projects.
+ * @param logger Where a failed pass is logged.
+ * @returns The loop, done once its signal stops it.
+ */
+function deployLoop(
+  database: Database,
+  watch: Omit<DeployOptions, 'now' | 'targets' | 'streaks'>,
+  projects: RunOptions['projects'],
+  logger: Logger,
+): Promise<void> {
+  const now = () => new Date();
+  const deploys = { ...watch, now, targets: releaseTargets(projects), streaks: new Map() };
+  return watchLoop('deploy', () => watchDeploys(database, deploys), watch.signal, logger);
+}
+
+/**
  * Starts the engine, the feed poll loop, the pull watch and the hearing of replies on a prepared database, with a heartbeat.
  * @param options The engine's database, URL, release, slots, sources, `[access]`, triage cap, money caps, and the runs' slot environments and stacks.
  * @param context Where the engine logs, and where a bug goes.
@@ -262,9 +307,8 @@ export async function run(
     streaks: new Map<string, number>(),
   };
   const watching = watchLoop('pull', () => watchPulls(database, watch), signal, logger);
-  const now = () => new Date();
-  const deploys = { ...watch, releases: sources.releases, now, held, streaks: new Map() };
-  const deploying = watchLoop('deploy', () => watchDeploys(database, deploys), signal, logger);
+  const fixed = { ...watch, releases: sources.releases, held };
+  const deploying = deployLoop(database, fixed, options.projects, logger);
   const slack = startReplies(sources, { ...options, logger }, signal);
   const periodic = [
     sweepOf(root, database, context, options, signal),

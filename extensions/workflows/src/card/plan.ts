@@ -1,7 +1,7 @@
 import { err, ok, problem, type Problem, type Problems, type Result } from '@edgar/core';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { errors } from '@edgar/agents';
+import { errors } from '../error';
 import { prose } from '../shared/messages';
 
 const repositoryPath = z
@@ -13,7 +13,7 @@ const repositoryPath = z
     'a path is relative to the repository root, with no empty, .. or .git segment',
   );
 
-/** The kinds of change v1 named on its board, which a plan picks one of. */
+/** The kinds of change a plan picks one of. */
 const changeTypes = ['bug-fix', 'improvement', 'security-fix', 'performance-fix'] as const;
 
 /** One more part of a change, in the repository of another project of the workspace: the project, the paths there and what changes there. */

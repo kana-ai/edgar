@@ -21,7 +21,7 @@ import { enqueue, type OutboxMessage, type OutboxSent } from './outbox';
 import { outward } from './owe';
 
 /** A person's outbox subscriber: the member and the channel a notice reaches them on. */
-const personPattern = /^person:([^:]+):(slack|email)$/;
+const personPattern = /^person:([^:]+):(chat|email)$/;
 
 /** A stored choice of one event and channel. */
 interface ChoiceRow {
@@ -67,7 +67,7 @@ function choicesFrom(rows: readonly ChoiceRow[]): NotifyChoices {
     rows.find((row) => row.event === event && row.channel === channel)?.enabled ??
     notifyDefaults[event][channel];
   const both = (event: NotifyEvent) => ({
-    slack: pick(event, 'slack'),
+    chat: pick(event, 'chat'),
     email: pick(event, 'email'),
   });
   return {
@@ -140,7 +140,7 @@ export async function enqueuePersonal(
 }
 
 /**
- * Reads where a person hears notices: the Slack account they linked and the address they signed in with; none for a person who left the workspace.
+ * Reads where a person hears notices: the chat account they linked and the address they signed in with; none for a person who left the workspace.
  * @param database The typed database.
  * @param member The person.
  * @returns The recipient, undefined when they are gone, or the database failure.
@@ -152,7 +152,7 @@ async function recipientOf(
   const row = await read(database, (reader) =>
     reader
       .selectFrom('members')
-      .select(['email', 'slack_user'])
+      .select(['email', 'chat_user'])
       .where('id', '=', member)
       .where('archived_at', 'is', null)
       .executeTakeFirst(),
@@ -161,12 +161,12 @@ async function recipientOf(
   return ok(
     row.value === undefined
       ? undefined
-      : { email: row.value.email, slackUser: row.value.slack_user ?? undefined },
+      : { email: row.value.email, chatUser: row.value.chat_user ?? undefined },
   );
 }
 
 /**
- * Delivers one person's notice once on its channel: it is skipped when no notifier serves the channel, the person left, or a Slack notice finds no linked account; a retried row first asks the sender whether it already went out, when the sender can tell.
+ * Delivers one person's notice once on its channel: it is skipped when no notifier serves the channel, the person left, or a chat notice finds no linked account; a retried row first asks the sender whether it already went out, when the sender can tell.
  * @param database The typed database.
  * @param senders The personal senders of the mounted notifiers.
  * @param message The claimed outbox message, whose id is the operation id.
@@ -186,7 +186,7 @@ export async function deliverPersonal(
   if (person === undefined || sender === undefined) return ok('skipped');
   const to = await recipientOf(database, person.member);
   if (!to.ok) return to;
-  if (to.value === undefined || (person.channel === 'slack' && to.value.slackUser === undefined))
+  if (to.value === undefined || (person.channel === 'chat' && to.value.chatUser === undefined))
     return ok('skipped');
   const queued = queuedOf(message);
   if (!queued.ok) return queued;

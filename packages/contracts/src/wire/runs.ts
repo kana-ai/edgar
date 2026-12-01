@@ -35,8 +35,15 @@ export function declinedRun(state: RunState, failureCode: string | null | undefi
   return state === 'cancelled' && failureCode != null && declinedCodes.has(failureCode);
 }
 
-/** What a run came to beyond its state: `review` its pull request waits on a person to merge it, `merged` or `closed` a person merged or closed it, `declined` Edgar declined its card, and `replaced` a newer revision of its ticket took over. */
-export const RunOutcome = z.enum(['review', 'merged', 'closed', 'declined', 'replaced']);
+/** What a run came to beyond its state: `review` its pull request waits on a person to merge it, `deploying` its pull request merged and it waits for the fix to run where the project deploys, `merged` or `closed` a person merged or closed it, `declined` Edgar declined its card, and `replaced` a newer revision of its ticket took over. */
+export const RunOutcome = z.enum([
+  'review',
+  'deploying',
+  'merged',
+  'closed',
+  'declined',
+  'replaced',
+]);
 
 /** A parsed run outcome. */
 export type RunOutcome = z.output<typeof RunOutcome>;

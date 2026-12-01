@@ -19,7 +19,7 @@ import {
   type StepContext,
 } from '@edgar/engine';
 import type { z } from 'zod';
-import { errors } from '@edgar/agents';
+import { errors } from '../error';
 import { pullTitle, type CiState } from './body';
 import { decideCi, type CiInput } from '../verdicts/ci';
 import { deployWatchOf } from './deploy';

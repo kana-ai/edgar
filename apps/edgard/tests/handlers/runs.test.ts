@@ -1,5 +1,6 @@
 import { routes } from '@edgar/contracts';
 import { microUsd } from '@edgar/core';
+import { deploySignal } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { cents, currentStep, failureText, secondsBetween } from '../../src/handlers/format';
 import { listItem, outcomeOf, pullUrlOf, runDetail } from '../../src/handlers/view';
@@ -266,6 +267,12 @@ describe('outcome', () => {
       failure: { code: 'error_flow_read_only', message: 'refused for an outside author' },
     });
     const done = runRecord({ status: 'succeeded', finished_at: finished });
+    const deploying = runRecord({
+      status: 'waiting',
+      waiting_on: 'signal',
+      wait_signal: deploySignal,
+    });
+    expect(outcomeOf({ ...base, run: deploying, pullEnd: 'merged' })).toBe('deploying');
     expect([outcomeOf({ ...base, run: answered }), outcomeOf({ ...base, run: refused })]).toEqual([
       'declined',
       undefined,
