@@ -7,7 +7,7 @@ import type { RunHit } from '#web/library/services/shell';
 /**
  * Builds the command menu's lists: the runs the search found, each named by its card or source and its revision, then every page; each item's id is the address it opens.
  * @param runs The runs found for the typed text.
- * @param costs Whether the person may see costs, which lists Usage and Agents.
+ * @param costs Whether the person may see costs, which lists Usage, Agents and Integrations.
  * @returns The groups, with no Runs group when none was found.
  */
 export function commandGroupsOf(runs: readonly RunHit[], costs: boolean): readonly CommandGroup[] {

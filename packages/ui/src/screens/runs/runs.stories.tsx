@@ -87,7 +87,7 @@ const meta = {
     },
     onPageChange: fn<RunsScreenProps['onPageChange']>(),
     onPageSizeChange: fn<RunsScreenProps['onPageSizeChange']>(),
-    onSetup: fn<RunsScreenProps['onSetup']>(),
+    onSetup: fn<() => void>(),
     onRetry: fn<RunsScreenProps['onRetry']>(),
   },
 } satisfies Meta<typeof Stateful>;
@@ -421,6 +421,16 @@ export const NoRunsYet: Story = {
   play: async ({ args, canvasElement }) => {
     await userEvent.click(within(canvasElement).getByRole('button', { name: 'Open Integrations' }));
     await expect(args.onSetup).toHaveBeenCalledOnce();
+  },
+};
+
+export const NoRunsYetMember: Story = {
+  name: 'No runs yet, not an Admin',
+  args: { runs: loaded(RUNS_NONE), onSetup: undefined },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('heading', { name: 'No runs yet' })).toBeVisible();
+    await expect(canvas.queryByRole('button', { name: 'Open Integrations' })).toBeNull();
   },
 };
 

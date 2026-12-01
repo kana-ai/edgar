@@ -126,9 +126,13 @@ export function RunsView(props: RunsViewProps) {
         router.push(`/runs/${encodeURIComponent(id)}`);
       }}
       actions={actionsOf(router, props.viewer)}
-      onSetup={() => {
-        router.push('/integrations');
-      }}
+      onSetup={
+        props.costs
+          ? () => {
+              router.push('/integrations');
+            }
+          : undefined
+      }
       onRetry={() => {
         router.refresh();
       }}
