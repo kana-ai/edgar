@@ -118,7 +118,7 @@ export function draftSteps(ports: CardPorts): readonly Step<unknown, unknown>[] 
       input: Committed,
       output: Drafted,
       target: (state) => state.branch,
-      call: (_context, state, _key, signal) => drafted(ports, state, signal),
+      call: (context, state, _key, signal) => drafted(ports, context, state, signal),
       lookup: (context, _key, signal) => draftFound(ports, context, signal),
     }),
     defineLocalStep({

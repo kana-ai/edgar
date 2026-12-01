@@ -64,6 +64,17 @@ export function mirrorOf(
 }
 
 /**
+ * The card filed for a run's machine-written item, as the run's settings keep it once the tracker filed it.
+ * @param settings The run's settings.
+ * @returns The card's short key and link, or undefined before it is filed and for a run of a person's card.
+ */
+export function filedCard(
+  settings: unknown,
+): { readonly key: string; readonly url: string } | undefined {
+  return RunNamed.safeParse(settings).data?.filed;
+}
+
+/**
  * Names in a run's notice the card filed for its machine-written item, its key linked to the card, with the item's mount as the source, linked to the item; a run whose card is not filed yet keeps its item as the card, and a run of a person's card is left as it is.
  * @param settings The run's settings.
  * @param notice The notice.
