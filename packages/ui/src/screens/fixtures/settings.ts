@@ -1,5 +1,7 @@
 import { type ConfigChange, type ConflictSide, editConfig } from '#ui/screens/config-edit/index';
 import type {
+  AuditData,
+  AuditRow,
   BudgetsData,
   NotificationsData,
   PreferencesData,
@@ -86,6 +88,163 @@ export const WORKSPACE_KEYS: readonly WorkspaceKey[] = [
     state: 'unset',
   },
 ];
+
+/** One audit row whose open line names who made it from the web. */
+const auditRow = (
+  id: string,
+  when: string,
+  change: string,
+  kind: AuditRow['kind'],
+  key: string,
+  before: string,
+  after: string,
+  line = `${key} · ${before} → ${after}`,
+): AuditRow => ({
+  id,
+  when,
+  who: 'Ada Park',
+  change,
+  line,
+  kind,
+  detail: {
+    key,
+    lines: [
+      ['before', before],
+      ['after', after],
+      ['from', 'the web, Ada Park'],
+    ],
+  },
+});
+
+/** The first page of the audit log, the last 30 days, as the board has it. */
+export const AUDIT: AuditData = {
+  rows: [
+    auditRow(
+      'a1',
+      'Today 14:02',
+      'Changed the role of Theo Grant',
+      'member',
+      'theo@acme.dev',
+      'Operator',
+      'Viewer',
+      'Operator → Viewer',
+    ),
+    auditRow(
+      'a2',
+      'Today 13:47',
+      'Invited priya@acme.dev',
+      'invitation',
+      'priya@acme.dev',
+      '',
+      'Operator',
+      'as Operator',
+    ),
+    auditRow(
+      'a3',
+      'Today 11:20',
+      'Changed the per-run budget',
+      'setting',
+      'limits.run_usd',
+      '25',
+      '40',
+    ),
+    auditRow(
+      'a4',
+      'Today 09:05',
+      'Changed the daily budget',
+      'setting',
+      'limits.daily_usd',
+      '120',
+      '150',
+    ),
+    auditRow(
+      'a5',
+      'Yesterday 18:31',
+      'Removed Jon Bell',
+      'member',
+      'jon@acme.dev',
+      'Viewer',
+      '',
+      'was Viewer',
+    ),
+    {
+      id: 'a6',
+      when: 'Yesterday 16:12',
+      who: 'Ada Park',
+      change: 'Revoked the invitation for kai@acme.dev',
+      kind: 'invitation',
+      detail: { key: 'kai@acme.dev', lines: [['from', 'the web, Ada Park']] },
+    },
+    {
+      ...auditRow(
+        'a7',
+        'Yesterday 10:58',
+        'Resumed new work',
+        'setting',
+        'pause.enabled',
+        'on',
+        'off',
+      ),
+      who: 'edgar CLI',
+      detail: {
+        key: 'pause.enabled',
+        lines: [
+          ['before', 'on'],
+          ['after', 'off'],
+          ['from', 'edgar CLI'],
+        ],
+      },
+    },
+    {
+      ...auditRow(
+        'a8',
+        'Yesterday 10:44',
+        'Paused new work',
+        'setting',
+        'pause.enabled',
+        'off',
+        'on',
+      ),
+      who: 'edgar CLI',
+      detail: {
+        key: 'pause.enabled',
+        lines: [
+          ['before', 'off'],
+          ['after', 'on'],
+          ['reason', 'Deploying'],
+          ['from', 'edgar CLI'],
+        ],
+      },
+    },
+    auditRow(
+      'a9',
+      'Nov 28 17:02',
+      'Tested the workspace OpenAI API key',
+      'key',
+      'OPENAI_API_KEY',
+      '',
+      'Works',
+      'Works',
+    ),
+    auditRow(
+      'a10',
+      'Nov 28 15:40',
+      'Changed the reminder interval',
+      'setting',
+      'reminders.after',
+      '2h',
+      '4h',
+    ),
+  ],
+  count: 184,
+  query: { since: 'month', page: 1, size: 10 },
+  people: [
+    { value: 'ada@acme.dev', label: 'Ada Park' },
+    { value: 'sam@acme.dev', label: 'Sam Ortiz' },
+    { value: 'lena@acme.dev', label: 'Lena Roy' },
+    { value: 'theo@acme.dev', label: 'Theo Grant' },
+  ],
+};
 
 export const SETTINGS: SettingsData = {
   profile: {
@@ -184,6 +343,7 @@ export const SETTINGS: SettingsData = {
     { name: 'edgar.config.ts', language: 'plain', saved: CONFIG_TS },
   ],
   filesWritten: 'Last written 10:14 by Ada Park, in Settings',
+  audit: AUDIT,
 };
 
 const BUDGET_META = 'edgar.toml · last changed by Ada Park, 3 Nov';

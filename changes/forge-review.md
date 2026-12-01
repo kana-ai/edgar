@@ -1,0 +1,3 @@
+### Added
+
+- The GitHub forge can post a review on a pull request: it comments or asks for changes, and never approves. Each finding is a note on its line range of the new side, and a note with replacement code carries a one-click suggestion, fenced so that code holding backticks cannot break out. It can also reply inside a note's thread. A review and a reply carry a hidden marker, so a retry after a lost answer reads the first one back and posts nothing twice. A note on a line outside the pull request's diff fails with `error_github_note_outside_diff`, permanent. The `pr.review` workflow does not use it yet.

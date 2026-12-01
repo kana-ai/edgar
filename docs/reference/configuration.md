@@ -426,6 +426,23 @@ An agent session may run a check's `run` as it is, or after `cd` into its checko
 
 A check needs no tool installed by hand. Each program a check or setup step starts that the session `PATH` does not hold, such as `actionlint`, is installed on the checkout at its latest version, and every tool the repository pins, such as Go from `go.mod` or a tool in `mise.toml`, at its pinned version. See [Self-hosting](../operating/self-hosting.md#tools-go-modules-and-native-libraries).
 
+### [[notices]]
+
+Lines the announcement of a ready pull request carries under its merge risk when the change touches some paths, such as a note that a frontend changed.
+
+```toml
+[[notices]]
+paths = ["web/**", "apps/frontend/**"]
+text = "Frontend affected"
+```
+
+| Key     | Type                        | Default  | Meaning                                                                                                                                                   |
+| ------- | --------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `paths` | list of path globs, 1 to 20 | required | Paths relative to the repository root, matched as `protected` globs are. The notice shows when a file the change touched in any review round matches one. |
+| `text`  | string, 1 to 100 characters | required | The line people see, such as `Frontend affected`.                                                                                                         |
+
+A project has at most 10 notices. A notice shows its line even when the merge risk is low, and the risk's reason stays hidden then, as earlier versions did.
+
 ### [stages]
 
 Optional. One table per agent step, such as `[stages.implement]`, named after the step: `triage`, `plan`, `implement`, `review`, `bounce`, `fix` and `vet` in `card.to-pr`.

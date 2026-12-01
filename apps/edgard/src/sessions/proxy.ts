@@ -26,6 +26,7 @@ import {
 import type { Database } from '@edgar/database';
 import type { KeyObject } from 'node:crypto';
 import type { Logger } from '../process/logger';
+import { tellRefused } from './refused';
 
 /** Each vendor's upstream host, the variable its credential is read from, the proxy path its calls arrive under, and the base URL path its clients are given. */
 const vendors = {
@@ -258,7 +259,7 @@ async function register(
 }
 
 /**
- * Builds each session's store: the requester's stored subscriptions (Claude tokens and ChatGPT logins), then the workspace's tokens, then the requester's API keys, the workspace key last.
+ * Builds each session's store: the requester's stored subscriptions (Claude tokens and ChatGPT logins), then the workspace's tokens, then the requester's API keys, the workspace key last; a provider that refuses or limits one of the requester's own tells them, as they chose.
  * @param dependencies The worker's environment and logger.
  * @param members The member credentials.
  * @param sessions The sessions the proxy knows and the worker's rests.
@@ -282,6 +283,7 @@ function memberStoreOf(
       upstream: dependencies.upstream,
       renewals: sessions.renewals,
       rests: sessions.rests,
+      told: tellRefused,
       lost: (failure) => {
         dependencies.logger.log('error', 'credential not updated', {
           session: session.sessionId,
