@@ -190,6 +190,24 @@ describe('appCredential', () => {
     expect(world.sent).toHaveLength(2);
   });
 
+  test('asks for the narrower permissions the App names, and for none when it names none', async () => {
+    const narrowed = replay([issued('ghs_read', 60)]);
+    const reader = appCredential(
+      { ...app, permissions: { contents: 'read' } },
+      narrowed.fetch,
+      () => start,
+    );
+    const full = appWith([issued('ghs_full', 60)]);
+    expect([valueOf(await reader.current()), valueOf(await full.credential.current())]).toEqual([
+      'ghs_read',
+      'ghs_full',
+    ]);
+    expect([narrowed.sent[0]?.body, full.sent[0]?.body]).toEqual([
+      { permissions: { contents: 'read' } },
+      undefined,
+    ]);
+  });
+
   test('shares one trade among callers that ask at the same time', async () => {
     const world = appWith([issued('ghs_shared', 60)]);
     const all = await Promise.all([1, 2, 3].map(() => world.credential.current()));

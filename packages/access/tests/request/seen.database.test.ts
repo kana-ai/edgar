@@ -32,7 +32,7 @@ async function seenAgo(minutes: number | null): Promise<void> {
 }
 
 /**
- * Reads how many minutes ago Ada was last seen, rounded.
+ * Reads how many minutes ago Ada was last seen, rounded, never below zero: the mark is written a moment after the read's transaction began, so the gap can be a hair under zero.
  * @returns The minutes, or null when never.
  */
 async function minutesSinceSeen(): Promise<number | null> {
@@ -41,7 +41,7 @@ async function minutesSinceSeen(): Promise<number | null> {
     .select(sql<number | null>`extract(epoch from now() - last_seen_at)::float8`.as('ago'))
     .where('id', '=', ada)
     .executeTakeFirstOrThrow();
-  return read.ago === null ? null : Math.round(read.ago / 60);
+  return read.ago === null ? null : Math.max(0, Math.round(read.ago / 60));
 }
 
 describe('markSeen', () => {

@@ -1,30 +1,17 @@
-import { ShowMore } from '#ui/data-display/index';
-import { cn } from '#ui/styling/index';
-
-/** Text past this many characters or lines opens clamped, with Show more. */
-const LONG_CHARACTERS = 480;
-const LONG_LINES = 6;
+import { useMemo } from 'react';
+import { Transcript } from '#ui/data-display/index';
 
 /**
- * What an item said, as text: line breaks kept, clamped to six lines behind Show more when it runs long; nothing when it said nothing.
- * @param props The text.
- * @returns The section, or nothing.
+ * What an item said, as the run page draws its log: a dark terminal with numbered lines, search, timestamps, wrap and full screen that fills the rest of the panel and scrolls on its own; nothing when it said nothing.
+ * @param props The text, and the clock it came in at.
+ * @returns The log, or nothing.
  */
-export const WhatItSaid = ({ text }: { text: string }) =>
-  text === '' ? null : (
-    <section aria-label="What it said">
-      <h3 className="m-0 mb-1 text-meta font-normal text-muted">What it said</h3>
-      <ShowMore long={text.length > LONG_CHARACTERS || text.split('\n').length > LONG_LINES}>
-        {(open) => (
-          <p
-            className={cn(
-              'm-0 text-body break-words whitespace-pre-line text-text',
-              !open && 'line-clamp-6',
-            )}
-          >
-            {text}
-          </p>
-        )}
-      </ShowMore>
-    </section>
+export const WhatItSaid = ({ text, time }: { text: string; time: string }) => {
+  const turns = useMemo(
+    () => [{ id: 'said', kind: 'model' as const, who: 'Item', stage: 'Item', text, time }],
+    [text, time],
   );
+  return text === '' ? null : (
+    <Transcript title="What it said" times={false} turns={turns} className="min-h-64" />
+  );
+};

@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { ok, runId, type RunId } from '@edgar/core';
 import { freshDatabase } from '@edgar/database/harness';
-import { freeSlot, heldLease, leaseSlot } from '../../src/stacks/leases';
+import { freeSlot, heldLease, leaseSlot, releaseEnded } from '../../src/stacks/leases';
 import { seedProject, seedRun } from '../handlers/seed';
 
 const fresh = await freshDatabase();
@@ -57,6 +57,26 @@ describe('leaseSlot', () => {
     );
   });
 
+  test('hands the slot of a run that ended without freeing it, as when its worker restarted, to the next run', async () => {
+    const at = new Date('2026-01-01T10:00:00Z');
+    const ended = runId.parse(
+      await seedRun(fresh.database, project, {
+        status: 'failed',
+        started_at: at,
+        finished_at: at,
+        failure: { code: 'error_test' },
+      }),
+    );
+    const next = await newRun();
+    expect(await leaseSlot(fresh.database, { project: 'ended', run: ended, pool: 1 })).toEqual(
+      ok(1),
+    );
+    expect(await leaseSlot(fresh.database, { project: 'ended', run: next, pool: 1 })).toEqual(
+      ok(1),
+    );
+    expect(await heldLease(fresh.database, ended)).toEqual(ok(undefined));
+  });
+
   test('gives a freed slot to the next run, and frees nothing for a run with no lease', async () => {
     const [run, next] = [await newRun(), await newRun()];
     expect(await leaseSlot(fresh.database, { project: 'freed', run, pool: 1 })).toEqual(ok(1));
@@ -78,5 +98,28 @@ describe('leaseSlot', () => {
     expect(await leaseSlot(fresh.database, { project: 'apart-api', run: api, pool: 1 })).toEqual(
       ok(1),
     );
+  });
+});
+
+describe('releaseEnded', () => {
+  test("releases the stack of each run that ended, as when its worker restarted before it could, and leaves a running run's stack up", async () => {
+    const at = new Date('2026-01-01T10:00:00Z');
+    const ended = runId.parse(
+      await seedRun(fresh.database, project, {
+        status: 'failed',
+        started_at: at,
+        finished_at: at,
+        failure: { code: 'error_test' },
+      }),
+    );
+    const going = await newRun();
+    await leaseSlot(fresh.database, { project: 'release', run: going, pool: 2 });
+    await leaseSlot(fresh.database, { project: 'release', run: ended, pool: 2 });
+    const released: RunId[] = [];
+    const release = async (run: RunId): Promise<void> => {
+      released.push(run);
+    };
+    expect(await releaseEnded(fresh.database, release)).toEqual(ok(1));
+    expect(released).toEqual([ended]);
   });
 });

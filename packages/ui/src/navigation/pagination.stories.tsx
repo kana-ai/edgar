@@ -43,7 +43,7 @@ const meta = {
   },
   decorators: [
     (Story) => (
-      <div className="w-[720px] max-w-full bg-canvas">
+      <div className="w-[720px] max-w-full bg-panel">
         <Story />
       </div>
     ),
@@ -102,7 +102,7 @@ export const Phone: Story = {
   name: 'Phone, 375',
   decorators: [
     (Story) => (
-      <div className="w-[343px] bg-canvas">
+      <div className="w-[343px] bg-panel">
         <Story />
       </div>
     ),
@@ -112,5 +112,32 @@ export const Phone: Story = {
     const canvas = within(canvasElement);
     await expect(canvas.getByText('2 of 7')).toBeVisible();
     await expect(canvas.queryByRole('button', { name: 'Page 2' })).toBeNull();
+  },
+};
+
+export const UnderScrollingRows: Story = {
+  name: 'Under rows that scroll',
+  decorators: [
+    (Story) => (
+      <div
+        data-testid="scroller"
+        className="flex h-60 w-[720px] max-w-full flex-col overflow-y-auto bg-panel"
+      >
+        {Array.from({ length: 30 }, (_unused, index) => (
+          <p key={index} className="m-0 shrink-0 px-4.5 py-2 text-body text-ink">
+            Run {index + 1}
+          </p>
+        ))}
+        <Story />
+      </div>
+    ),
+  ],
+  play: async ({ canvasElement }) => {
+    const box = within(canvasElement).getByTestId('scroller').getBoundingClientRect();
+    const pager = within(canvasElement)
+      .getByText('1–50 of 312 runs')
+      .parentElement?.getBoundingClientRect();
+    await expect(pager?.bottom).toBeCloseTo(box.bottom, 0);
+    await expect(pager?.top ?? Infinity).toBeLessThan(box.bottom);
   },
 };

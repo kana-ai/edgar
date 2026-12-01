@@ -42,6 +42,20 @@ export function whenOf(instant: string, now: Date, zone: string): string {
 }
 
 /**
+ * Says when something happened in the panel: the clock alone today, else the day and the clock.
+ * @param instant An ISO time, or null when the sighting kept none.
+ * @param now The moment the page is drawn.
+ * @param zone The reader's IANA zone.
+ * @returns "10:21", "Nov 28, 08:02", or "Not known".
+ */
+export function momentOf(instant: string | null, now: Date, zone: string): string {
+  if (instant === null) return 'Not known';
+  const day = startedOf(instant, now, zone);
+  const clock = clockOf(instant, zone);
+  return day === clock ? clock : `${day}, ${clock}`;
+}
+
+/**
  * Says what came of an item: its run's state or outcome, or no run.
  * @param item The item.
  * @returns The chip's kind and words.
@@ -97,7 +111,7 @@ function detailOf(item: Item, now: Date, zone: string): FeedItemDetail {
     properties: [
       {
         label: 'Came in',
-        value: `${startedOf(item.receivedAt, now, zone)}, ${clockOf(item.receivedAt, zone)}`,
+        value: momentOf(item.receivedAt, now, zone),
       },
       ...(item.state === null ? [] : [{ label: 'Upstream', value: upstream[item.state] }]),
       ...(item.run === null
@@ -105,6 +119,7 @@ function detailOf(item: Item, now: Date, zone: string): FeedItemDetail {
         : [{ label: 'Run', value: `${item.run.runId.slice(0, 8)} · ${triage.label}` }]),
     ],
     text: item.body,
+    time: clockOf(item.receivedAt, zone),
     ...(item.run === null ? {} : { runId: item.run.runId }),
   };
 }
