@@ -397,7 +397,7 @@ export async function rechecked(
 }
 
 /**
- * Tells the card the pull request is open, in words that fit what checked it.
+ * Tells the card the pull request is open, in words that fit what checked it and how many images of the change it shows.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param state The drafted state.
@@ -410,7 +410,11 @@ export async function opened(
 ): Promise<Result<DraftedState, CallFailure>> {
   const link = pullLink(state.project.repository, state.pull);
   const behalf = state.input.item.requestedBy?.name;
-  const text = openedText(link, state.verify.verdict, state.project.ci, behalf);
+  const images = (state.evidence ?? []).reduce(
+    (count, entry) => count + ('images' in entry ? Object.keys(entry.images ?? {}).length : 0),
+    0,
+  );
+  const text = openedText(link, state.verify.verdict, state.project.ci, behalf, images);
   await comment(ports, context, state, 'opened', text);
   return ok(state);
 }
