@@ -11,15 +11,17 @@ import { carried, reread, type Reply } from '../shared/reply';
 import { ApplyAnswer, ApplyOption, type Halt } from '../shared/state';
 import { exchangeLimit, Posted } from './state';
 
-/** How each answer to the question after a review reads. */
+/** The answers the question after a review offers as buttons; applying some findings is written as `Apply F1 F3`, since a button carries no finding ids. */
+const OfferedOption = ApplyOption.exclude(['apply']);
+
+/** How each answer the question offers reads. */
 const applyLabels = {
   apply_all: 'Apply all',
-  apply: 'Apply',
   skip: 'Skip',
-} satisfies Record<z.infer<typeof ApplyOption>, string>;
+} satisfies Record<z.infer<typeof OfferedOption>, string>;
 
 /** The answers the question after a review offers, as a comment or the web app names them. */
-const applyOptions = ApplyOption.options.map((option) => ({
+const applyOptions = OfferedOption.options.map((option) => ({
   optionId: option,
   label: applyLabels[option],
 }));
