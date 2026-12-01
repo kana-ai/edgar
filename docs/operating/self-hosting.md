@@ -187,6 +187,8 @@ Skip this section unless a project has [`[stack]`](../reference/configuration.md
    | `STACK_POOL_SIZE` | The highest slot number any project's `[stack]` pool may use. The helper refuses a slot above it.  |
    | `STACK_USER`      | The stack user. The helper refuses to run as anyone else.                                          |
 
+   `edgar doctor` checks, when a project sets `[stack]`, that the helper can be run and that the file sets all three keys.
+
 4. **Keep stack containers away from the cloud metadata address.** A stack runs code from the run's checkout, which an agent wrote, and can reach the internet. Session and check units reach only loopback (`IPAddressDeny=any`), but a container is not a unit. On a cloud VM, the metadata address `169.254.169.254` hands out a token for the VM's service account. Rootless Docker does not use the `DOCKER-USER` chain: a container's outbound connections are opened on the host by the stack user's network process (slirp4netns or pasta), so an nftables rule on the stack user's uid drops them, whichever of the two the daemon uses. On some clouds, Google Compute Engine among them, the same address is also the VM's DNS resolver, so the rule lets DNS through before it drops the rest. Keep the rule in its own file and load it with its own unit before the stack user's session starts. Do not add it to `/etc/nftables.conf`: on Ubuntu that file starts with `flush ruleset`, which would remove Docker's rules once `nftables.service` runs.
 
    ```bash

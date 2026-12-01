@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { err, ok, type EvidenceRequest, RunEvidence, runId, type RunId } from '@edgar/core';
 import type { DatabaseFailure } from '@edgar/database';
-import { captureRoot, stackHelper, stackUser } from '../../src/stacks/helper';
+import { stackHelper } from '@edgar/runtime';
+import { captureRoot, stackUser } from '../../src/stacks/helper';
 import { screenshotEvidence, type ScreenshotContext } from '../../src/stacks/screenshots';
 import type { StackSection } from '../../src/stacks/template';
 

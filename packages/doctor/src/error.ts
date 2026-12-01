@@ -102,6 +102,16 @@ export const errors = {
       'Slack replies are off: SLACK_APP_TOKEN is not set, so Edgar cannot hear answers in Slack.',
     fix: 'Create an app-level token with connections:write and set SLACK_APP_TOKEN to it (it starts with xapp-).',
   },
+  error_stack_helper_missing: {
+    kind: 'unavailable',
+    description: 'The dev stack helper #{path} cannot be run: #{reason}',
+    fix: 'Install it as the self-hosting guide shows: sudo install -m 755 -o root -g root packages/runtime/host/edgar-stack-run #{path}.',
+  },
+  error_stack_settings_missing: {
+    kind: 'invalid',
+    description: '#{path} does not set #{keys}, so the dev stack helper refuses every run.',
+    fix: 'Add #{keys} to #{path} as the self-hosting guide shows, then run doctor again.',
+  },
   error_model_price_missing: {
     kind: 'invalid',
     description:
