@@ -36,27 +36,18 @@ describe('askedOf', () => {
     });
   });
 
-  test("drops today's answer line and the ones stored questions still carry", () => {
+  test.each([
+    'Answer wherever I asked this; I use the first answer.',
+    "Reply on the card, or answer in EDGAR's web app.",
+    "Reply on the card, or answer in Edgar's web app.",
+    "Answer in Edgar's web app.",
+  ])("drops today's answer line and the ones stored questions still carry: %s", (line) => {
     const asked =
       'My change failed the same way twice in a row. Should I try one more round, or stop?';
-    expect([
-      askedOf(`${asked} Reply on the card, or answer in EDGAR's web app.`),
-      askedOf(`${asked} Reply on the card, or answer in Edgar's web app.`),
-      askedOf(`${asked} Answer in Edgar's web app.`),
-    ]).toEqual([
-      {
-        text: 'Should I try one more round, or stop?',
-        context: [{ kind: 'prose', text: 'My change failed the same way twice in a row.' }],
-      },
-      {
-        text: 'Should I try one more round, or stop?',
-        context: [{ kind: 'prose', text: 'My change failed the same way twice in a row.' }],
-      },
-      {
-        text: 'Should I try one more round, or stop?',
-        context: [{ kind: 'prose', text: 'My change failed the same way twice in a row.' }],
-      },
-    ]);
+    expect(askedOf(`${asked} ${line}`)).toEqual({
+      text: 'Should I try one more round, or stop?',
+      context: [{ kind: 'prose', text: 'My change failed the same way twice in a row.' }],
+    });
   });
 
   test("drops the answer line Slack links to the run's page", () => {

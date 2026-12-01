@@ -23,17 +23,19 @@ EDGAR reads a card from your tracker, works out what to change, and opens a pull
 
 A card goes through these stages. Each agent stage is its own session, in its own sandbox. Each step is saved in Postgres before the next one starts, so a run survives a crash or a restart and goes on from where it stopped.
 
-| Stage         | What EDGAR does                                                                                                                                                               |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Triage**    | Reads the card and decides whether the work is clear and in scope.                                                                                                            |
-| **Plan**      | Writes the plan for the change.                                                                                                                                               |
-| **Slot**      | Takes a free sandbox for the run.                                                                                                                                             |
-| **Implement** | Makes the change on its own branch, `edgar/<run id>`.                                                                                                                         |
-| **Verify**    | Runs your project's checks.                                                                                                                                                   |
-| **Review**    | A reviewer reads the change, a second agent tests each finding, and a fixer applies the real ones. The loop goes on until the change is clean, or it stops and asks a person. |
-| **Draft PR**  | Pushes the branch and opens a draft pull request.                                                                                                                             |
-| **CI**        | Waits for your CI to finish.                                                                                                                                                  |
-| **Ready**     | Marks the pull request ready, then waits up to 14 days for a person to merge or close it. EDGAR never merges.                                                                 |
+| Stage                | What EDGAR does                                                                                                           |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| **Triage**           | Reads the card and decides whether the work is clear and in scope.                                                        |
+| **Plan**             | Finds the root cause when the project asks for it, then writes the plan for the change.                                   |
+| **Checkout**         | Makes a fresh checkout of the repository for the run.                                                                     |
+| **Implement**        | Makes the change on its own branch, `edgar/<run id>`.                                                                     |
+| **Verify**           | Runs your project's checks.                                                                                               |
+| **Review**           | A reviewer reads the change, a second agent tests each finding, and a fixer applies the real ones.                        |
+| **Pull request**     | Lists what no check proved, then pushes the branch and opens a draft pull request.                                        |
+| **CI**               | Waits for your CI, fixes a check that fails, then marks the pull request ready.                                           |
+| **Merge and deploy** | Waits up to 14 days for a person to merge or close the pull request; EDGAR never merges. It can then wait for the deploy. |
+
+When EDGAR is stuck at any stage, it stops and asks a person. [Workflows](docs/concepts/workflows.md) lists every step.
 
 ## A workspace is a folder
 
@@ -46,11 +48,13 @@ my-workspace/
 ├── projects/<name>/edgar.toml       # One project: its repositories, where its work comes from, its checks
 ├── agents/<name>/AGENT.md           # Instructions for an agent, in plain words
 ├── skills/workspace-rules/SKILL.md  # A skill any agent can load
+├── README.md                        # What this workspace is and how to start it
+├── .gitignore                       # Keeps .env out of Git
 ├── .env                             # Your tokens, written with mode 600; never committed
 └── .env.example                     # The same variable names with no values; safe to commit
 ```
 
-You mount extensions in TypeScript, so your editor checks every option:
+You mount extensions in TypeScript. EDGAR checks every option when it loads the file, and so does your editor once you [install the SDK from npm](docs/operating/releasing.md#use-the-sdk-from-npm):
 
 ```ts
 import { defineConfig } from '@edgar/core';
@@ -132,14 +136,14 @@ EDGAR_WORKSPACE="$HOME/edgar-workspace" bun run edgard
 
 ## See what EDGAR did
 
-Every run, step, check and cost is saved. The command line reads all of it through the API:
+Every run, step, check and cost is saved. The command line reads all of it through the API. Set `EDGAR_SOCKET` on the server, or `EDGAR_URL` from elsewhere, as [the command line reference](docs/reference/cli.md#api-commands) says:
 
 ```bash
 bun run edgar runs list
 bun run edgar runs show <run>
 bun run edgar runs timeline <run>
 bun run edgar runs transcript <run>
-bun run edgar usage
+bun run edgar usage --from 2026-11-01 --to 2026-12-01   # spend; needs the Admin role
 ```
 
 The web app in [`apps/web`](apps/web) shows the same runs, their stages and what waits for a person.
@@ -164,13 +168,15 @@ The web app in [`apps/web`](apps/web) shows the same runs, their stages and what
 | `google-iap`                  | Sign-in through Google's Identity-Aware Proxy                                |
 | `edgar-self`                  | EDGAR's own failed runs, turned into incidents it can fix                    |
 
+The built-in workflows, such as `card.to-pr`, live in [`extensions/workflows`](docs/concepts/workflows.md). They are always loaded and are not mounted.
+
 To write your own, read [Writing an extension](docs/guides/writing-an-extension.md).
 
 ## Status
 
-When a maintainer pushes a version tag, [CI](docs/operating/releasing.md) builds Linux tarballs with checksums and build provenance and publishes them as a [GitHub Release](https://github.com/kana-ai/edgar/releases). It also publishes the SDK and the extensions to npm as `@kana-ai/edgar-*`.
+When a maintainer pushes a version tag, [CI](docs/operating/releasing.md) builds Linux tarballs with checksums and build provenance and publishes them as a [GitHub Release](https://github.com/kana-ai/edgar/releases). It also publishes the SDK and the extensions to npm as `@kana-ai/edgar-*`, except the runtimes `claude-code`, `claude-sdk` and `codex`, which build on the server.
 
-**Works today:** `edgar init` and `edgar doctor`; the server (`edgard`), with its API, its MCP endpoint and the engine, in one process or as separate `serve` and `work` processes; workflows that survive restarts, with retries, leases, waits and an outbox; the `card.to-pr` workflow on a worker that has the session settings; agent sessions in a sandbox, with a guard and a model proxy that counts spend; a command for every API route; the web app; and every extension in the table above.
+**Works today:** `edgar init` and `edgar doctor`; the server (`edgard`), with its API, its MCP endpoint and the engine, in one process or as separate `serve` and `work` processes; workflows that survive restarts, with retries, leases, waits and an outbox; the `card.to-pr` workflow on a worker that has the session settings; agent sessions in a sandbox, with a guard and a model proxy that counts spend; a command for nearly every API route; the web app; and every extension in the table above.
 
 **Not yet:**
 

@@ -45,6 +45,8 @@ Created the starter workspace in /home/you/edgar-workspace (21 files):
   agents/investigator/AGENT.md
   skills/workspace-rules/SKILL.md
   projects/example/edgar.toml
+
+Next: fill in .env (it already holds the generated application database password), then run `edgar doctor /home/you/edgar-workspace`.
 ```
 
 | File                              | What it holds                                                                                                                    |
