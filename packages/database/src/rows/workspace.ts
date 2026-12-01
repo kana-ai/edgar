@@ -25,6 +25,7 @@ export const memberRow = z.strictObject({
   role: z.enum(['none', 'viewer', 'operator', 'admin']).nullable(),
   created_at: timestamp,
   archived_at: timestamp.nullable(),
+  last_seen_at: timestamp.nullable(),
 });
 
 /** A row of `config_generations`. */

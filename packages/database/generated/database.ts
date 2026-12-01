@@ -226,6 +226,7 @@ export interface Members {
   email: string;
   id: Generated<string>;
   identity: string;
+  last_seen_at: Timestamp | null;
   name: string | null;
   role: string | null;
   slack_handle: string | null;

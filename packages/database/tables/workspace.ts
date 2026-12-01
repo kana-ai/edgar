@@ -39,6 +39,7 @@ export interface MembersTable {
   readonly role: MemberRole | null;
   readonly created_at: Generated<Date>;
   readonly archived_at: Date | null;
+  readonly last_seen_at: Date | null;
 }
 
 /** The `audit_log` table: who did what to what, and when; the actor is null for the server's own command line. */
