@@ -130,6 +130,16 @@ export function currentStep<Step extends StepBrief>(steps: readonly Step[]): Ste
 }
 
 /**
+ * Finds the step a failed or declined run stopped at: the step it is at, or, when it jumped to the `ended` step every run ends at, as a declined card does, the step it jumped from.
+ * @param steps The run's steps in run order.
+ * @returns The step, or undefined before the first step.
+ */
+export function stoppedStep<Step extends StepBrief>(steps: readonly Step[]): Step | undefined {
+  const current = currentStep(steps);
+  return current?.name === 'ended' ? (steps.at(-2) ?? current) : current;
+}
+
+/**
  * Says what an item's run came to when its state does not say it all: a card EDGAR declined, or a pull request that waits on a person.
  * @param row The item's row with its run's state, failure and signal.
  * @param status The run's state.

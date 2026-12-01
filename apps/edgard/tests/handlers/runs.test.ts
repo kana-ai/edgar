@@ -309,6 +309,26 @@ describe('outcome', () => {
     ).toEqual(['build', 'build', undefined]);
   });
 
+  test('names the step a declined card jumped from to its end, and the stage of that step, not the end', () => {
+    const declined = runRecord({
+      status: 'cancelled',
+      finished_at: finished,
+      failure: { code: 'error_flow_declined' },
+    });
+    const jumped = [
+      { stage: 0, name: 'triage', status: 'succeeded' },
+      { stage: 4, name: 'ended', status: 'succeeded' },
+    ] as const;
+    const done = runRecord({ status: 'succeeded', finished_at: finished });
+    const declinedItem = listItem({ ...base, steps: jumped, run: declined }, now, true);
+    const doneItem = listItem({ ...base, steps: jumped, run: done }, now, true);
+    expect([declinedItem.stoppedAt, declinedItem.stage.current, doneItem.stage.current]).toEqual([
+      'triage',
+      1,
+      5,
+    ]);
+  });
+
   test('says since when a run waits on a person or on its merge, and not for other waits', () => {
     const since = new Date('2026-01-01T10:02:00Z');
     const waiting = [
