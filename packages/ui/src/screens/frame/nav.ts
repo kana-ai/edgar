@@ -39,7 +39,7 @@ export type ScreenNav = {
   readonly accountDetail?: string | undefined;
   /** Runs running across the projects the person can see; 0 or left out hides the Runs count. */
   readonly running?: number | undefined;
-  /** Whether the person may see costs, and so Usage: only a workspace Admin; shown when left out. */
+  /** Whether the person may see costs, and so Usage and Agents: only a workspace Admin; shown when left out. */
   readonly costs?: boolean | undefined;
 };
 
@@ -61,13 +61,13 @@ export type NavCounts = {
   readonly attention?: number | undefined;
   /** Runs running; 0 hides the Runs count. */
   readonly running?: number | undefined;
-  /** Whether Usage shows: only to a person who may see costs; shown when left out. */
+  /** Whether Usage and Agents show: only to a person who may see costs, a workspace Admin; shown when left out. */
   readonly costs?: boolean | undefined;
 };
 
 /**
  * The app's pages in the sidebar's three labelled groups, with their counts: Work (Home, Runs, Chat), Build (Agents, Integrations, Releases) and Workspace (Usage, Settings); what waits on you shows on Home, what runs on Runs, what needs attention on Integrations.
- * @param counts The counts, a 0 hiding its count, and whether the person may see costs, which hides Usage when not.
+ * @param counts The counts, a 0 hiding its count, and whether the person may see costs, which hides Usage and Agents when not.
  * @returns The groups, in order.
  */
 export const navGroups = ({
@@ -102,7 +102,9 @@ export const navGroups = ({
   {
     label: 'Build',
     items: [
-      { id: 'agents', label: 'Agents', href: HREF.agents, icon: UserMultiple02Icon },
+      ...(costs
+        ? [{ id: 'agents', label: 'Agents', href: HREF.agents, icon: UserMultiple02Icon }]
+        : []),
       {
         id: 'integrations',
         label: 'Integrations',

@@ -1,5 +1,7 @@
 import { answerWhere } from '@edgar/core';
+import type { z } from 'zod';
 import { briefOf, parkChoice, unreviewedQuestion, type Asking } from '../shared/messages';
+import type { Finding as FindingSchema, RoundFacts as RoundSchema } from '../shared/state';
 
 /** The review loop's limits: scope fixed by design, growth as the project's `[workflows."card.to-pr"]` knobs set it, and the rounds before it parks on a person, which `review_passes` sets. */
 export type ReviewLimits = {
@@ -30,39 +32,17 @@ export function changedLines(diff: string): number {
     .length;
 }
 
-/** The fingerprint of the slot's tree after a round, or a marker that it failed to compute. */
-export type Fingerprint =
-  | { readonly kind: 'computed'; readonly value: string }
-  | { readonly kind: 'failed' };
-
 /** One reviewer finding. */
-export interface Finding {
-  readonly id: string;
-  readonly path: string;
-  readonly summary: string;
-}
+export type Finding = z.infer<typeof FindingSchema>;
+
+/** The recorded facts of one review round. */
+export type RoundFacts = z.infer<typeof RoundSchema>;
 
 /** A finding the bouncer could not reproduce, and why it was dropped. */
-export interface DroppedFinding {
-  readonly finding: Finding;
-  readonly reason: string;
-}
+export type DroppedFinding = RoundFacts['dropped'][number];
 
-/**
- * The recorded facts of one review round. `changedPaths` and `diffLines` describe the whole diff against
- * the base after the round, so round 1's are the implementation the reviewer first saw.
- */
-export interface RoundFacts {
-  readonly round: number;
-  readonly changedPaths: readonly string[];
-  readonly diffLines: number;
-  readonly fingerprint: Fingerprint;
-  readonly upheld: readonly Finding[];
-  readonly dropped: readonly DroppedFinding[];
-  readonly reReviewed: boolean;
-  /** Why the reviewer could not read the change, or null when it did. */
-  readonly unreviewed: string | null;
-}
+/** The fingerprint of the slot's tree after a round, or a marker that it failed to compute. */
+export type Fingerprint = RoundFacts['fingerprint'];
 
 /** Why the review loop stopped: clean, a review that could not read the change, stuck on scope, growth or a tree seen before, or out of rounds. */
 export type LoopStop =

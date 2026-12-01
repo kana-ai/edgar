@@ -38,7 +38,7 @@ const quiet = {
 };
 
 describe('agentsOf', () => {
-  test('lists each agent as a standing row with its week, success share and last session', () => {
+  test('lists each agent as a standing row with what it runs on, its week and last session', () => {
     expect(agentsOf({ agents: [quiet, summary], nextCursor: null }, now, 'UTC')).toEqual({
       agents: [
         {
@@ -47,9 +47,9 @@ describe('agentsOf', () => {
           icon: 'plan',
           group: 'standing',
           role: 'Reviews each change.',
-          runsOn: 'codex · gpt-5',
-          runsThisWeek: 0,
-          success: '—',
+          runtime: 'codex',
+          model: 'gpt-5',
+          week: { sessions: 0, finished: 0, completed: 0 },
           costCents: 0,
           lastRun: '—',
         },
@@ -59,9 +59,9 @@ describe('agentsOf', () => {
           icon: 'review',
           group: 'standing',
           role: 'Reviews each change.',
-          runsOn: 'codex · gpt-5',
-          runsThisWeek: 4,
-          success: '67%',
+          runtime: 'codex',
+          model: 'gpt-5',
+          week: { sessions: 4, finished: 3, completed: 2 },
           costCents: 1000,
           lastRun: '09:30',
         },
@@ -320,12 +320,12 @@ describe('agentPageOf', () => {
       id: 'reviewer',
       name: 'reviewer',
       file: 'agents/reviewer/AGENT.md',
-      meta: [
-        { text: 'agents/reviewer/AGENT.md', strong: true },
-        { text: ' · runs on codex, gpt-5' },
-        { text: ' · tools fs.read, fs.search' },
-        { text: ' · memory: project recall, agent none' },
-        { text: ' · sha256 0123456789ab' },
+      setup: [
+        { label: 'Runs on', value: 'codex · gpt-5' },
+        { label: 'Tools', value: ['fs.read', 'fs.search'] },
+        { label: 'Memory', value: 'Project: recall · agent: none' },
+        { label: 'Defined in', value: 'agents/reviewer/AGENT.md' },
+        { label: 'Version', value: '0123456789ab' },
       ],
       description: 'Reviews each change.',
       metrics: [

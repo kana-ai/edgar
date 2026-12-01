@@ -38,6 +38,15 @@ export function checkProjects(workspace: Workspace | undefined): readonly Check[
 }
 
 /**
+ * Tells whether a project runs a dev stack for its runs, so the host needs the stack helper.
+ * @param workspace The workspace, when it loaded.
+ * @returns Whether a project sets `[stack]`.
+ */
+export function stacked(workspace: Workspace | undefined): boolean {
+  return (workspace?.projects ?? []).some((project) => project.file.stack !== undefined);
+}
+
+/**
  * Checks that each repository can be pushed through one forge: the mount it names, or the only forge mounted.
  * @param workspace The workspace, when it loaded.
  * @param forges The ids of the forge mounts, when the configuration loaded.

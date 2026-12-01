@@ -13,15 +13,15 @@ import {
 const hash = 'a'.repeat(64);
 
 describe('agent wire types', () => {
-  it('serves the agents to viewers at /v1/agents and one agent by name at /v1/agent', () => {
+  it('serves the agents to admins only at /v1/agents and one agent by name at /v1/agent', () => {
     expect([
       [routes.agentsList.method, routes.agentsList.path, routes.agentsList.role],
       [routes.agentsGet.method, routes.agentsGet.path, routes.agentsGet.role],
       [routes.agentsList.cli, routes.agentsGet.cli],
       [routes.agentsList.mcp, routes.agentsGet.mcp],
     ]).toEqual([
-      ['GET', '/v1/agents', 'viewer'],
-      ['GET', '/v1/agent', 'viewer'],
+      ['GET', '/v1/agents', 'admin'],
+      ['GET', '/v1/agent', 'admin'],
       [{ command: ['agents'] }, { command: ['agents', 'show'] }],
       [false, false],
     ]);
