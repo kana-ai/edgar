@@ -1,18 +1,23 @@
 import {
   memberId,
+  ok,
   notifyChannels,
   notifyDefaults,
   type MemberId,
   type NotifyChannel,
   type NotifyChoices,
   type NotifyEvent,
+  type CallFailure,
+  type NoticeRecipient,
+  type PersonalSender,
+  type Result,
   type RunId,
 } from '@edgar/core';
-import type { Database, DatabaseTransaction } from '@edgar/database';
+import { read, type Database, type DatabaseTransaction } from '@edgar/database';
 import { z } from 'zod';
 import { deliveryRetryPolicy } from '../budget/budget';
-import type { QueuedNotice } from './notify';
-import { enqueue } from './outbox';
+import { deliveryFrom, queuedOf, type QueuedNotice, type RunPage } from './notify';
+import { enqueue, type OutboxMessage, type OutboxSent } from './outbox';
 import { outward } from './owe';
 
 /** A person's outbox subscriber: the member and the channel a notice reaches them on. */
@@ -132,4 +137,65 @@ export async function enqueuePersonal(
           payload,
           maxAttempts: deliveryRetryPolicy.attempts,
         });
+}
+
+/**
+ * Reads where a person hears notices: the Slack account they linked and the address they signed in with; none for a person who left the workspace.
+ * @param database The typed database.
+ * @param member The person.
+ * @returns The recipient, undefined when they are gone, or the database failure.
+ */
+async function recipientOf(
+  database: Database,
+  member: MemberId,
+): Promise<Result<NoticeRecipient | undefined, CallFailure>> {
+  const row = await read(database, (reader) =>
+    reader
+      .selectFrom('members')
+      .select(['email', 'slack_user'])
+      .where('id', '=', member)
+      .where('archived_at', 'is', null)
+      .executeTakeFirst(),
+  );
+  if (!row.ok) return row;
+  return ok(
+    row.value === undefined
+      ? undefined
+      : { email: row.value.email, slackUser: row.value.slack_user ?? undefined },
+  );
+}
+
+/**
+ * Delivers one person's notice once on its channel: it is skipped when no notifier serves the channel, the person left, or a Slack notice finds no linked account; a retried row first asks the sender whether it already went out, when the sender can tell.
+ * @param database The typed database.
+ * @param senders The personal senders of the mounted notifiers.
+ * @param message The claimed outbox message, whose id is the operation id.
+ * @param signal Cancels the call.
+ * @param runPage Links the message's run to its page in the web console.
+ * @returns Nothing once sent or skipped, or the failure.
+ */
+export async function deliverPersonal(
+  database: Database,
+  senders: readonly PersonalSender[],
+  message: OutboxMessage,
+  signal: AbortSignal,
+  runPage: RunPage = () => undefined,
+): Promise<Result<OutboxSent, CallFailure>> {
+  const person = personOf(message.subscriber);
+  const sender = senders.find((each) => each.channel === person?.channel);
+  if (person === undefined || sender === undefined) return ok('skipped');
+  const to = await recipientOf(database, person.member);
+  if (!to.ok) return to;
+  if (to.value === undefined || (person.channel === 'slack' && to.value.slackUser === undefined))
+    return ok('skipped');
+  const queued = queuedOf(message);
+  if (!queued.ok) return queued;
+  const delivery = await deliveryFrom(database, message, queued.value, runPage);
+  if (!delivery.ok) return delivery;
+  if (message.attempts > 1 && sender.find !== undefined) {
+    const found = await sender.find(delivery.value, signal);
+    if (!found.ok) return found;
+    if (found.value) return ok(undefined);
+  }
+  return sender.send(delivery.value, to.value, signal);
 }

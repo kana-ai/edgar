@@ -133,6 +133,8 @@ export {
   type NoticeContext,
   type NoticeDelivery,
   type NoticePerson,
+  type NoticeRecipient,
+  type PersonalSender,
   type NoticePull,
   type HealthState,
   type Notifier,

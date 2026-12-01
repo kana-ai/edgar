@@ -7,6 +7,7 @@ import {
   type HealthState,
   type Notice,
   type NoticeContext,
+  type NoticeDelivery,
   type NoticePerson,
   type Notifier,
   type QuestionUpdate,
@@ -486,6 +487,38 @@ async function copyToExtras(
 }
 
 /**
+ * Reads the notice a row holds, as this release can read it.
+ * @param message The claimed outbox message.
+ * @returns The queued notice, or why it cannot be read.
+ */
+export function queuedOf(message: OutboxMessage): Result<QueuedNotice, CallFailure> {
+  const queued = queuedNotice.safeParse(message.payload);
+  return queued.success ? ok(queued.data) : err(unreadable(message));
+}
+
+/**
+ * Builds what a notifier is handed for a row: the notice with its question's thread, the card filed for its run and the run's page, under the row's id as the operation id.
+ * @param database The typed database.
+ * @param message The claimed outbox message.
+ * @param queued The notice it holds.
+ * @param runPage Links the run to its page in the web console.
+ * @returns The delivery, or the failure.
+ */
+export async function deliveryFrom(
+  database: Database,
+  message: OutboxMessage,
+  queued: QueuedNotice,
+  runPage: RunPage,
+): Promise<Result<NoticeDelivery, CallFailure>> {
+  const found = await noticeOf(database, queued);
+  if (!found.ok) return found;
+  const notice = await namedCard(database, message.runId, found.value);
+  if (!notice.ok) return notice;
+  const run = message.runId === null ? undefined : runPage(message.runId);
+  return ok({ operationId: message.id, notice: withRun(notice.value, run) });
+}
+
+/**
  * Delivers one notice once: with no notifier it is skipped; a first notifier's row is first copied to every other notifier mount, on each attempt, so its failure never stops theirs; a retried row first asks the notifier whether its operation id was already posted, so a crash between the post and the settle never posts twice.
  * @param database The typed database.
  * @param notifier The notifier extension of the row's mount, or undefined when none is mounted.
@@ -508,12 +541,9 @@ export async function deliverNotice(
   if (!queued.success) return err(unreadable(message));
   const copied = await copyToExtras(database, message, queued.data.kind, extras);
   if (!copied.ok) return copied;
-  const queuedOf = await noticeOf(database, queued.data);
-  if (!queuedOf.ok) return queuedOf;
-  const notice = await namedCard(database, message.runId, queuedOf.value);
-  if (!notice.ok) return notice;
-  const run = message.runId === null ? undefined : runPage(message.runId);
-  const delivery = { operationId: message.id, notice: withRun(notice.value, run) };
+  const built = await deliveryFrom(database, message, queued.data, runPage);
+  if (!built.ok) return built;
+  const delivery = built.value;
   if (message.attempts > 1) {
     const found = await notifier.find(delivery, signal);
     if (!found.ok) return found;
