@@ -567,7 +567,7 @@ export const routes = {
   extensions: {
     method: 'GET',
     path: '/v1/extensions',
-    role: 'viewer',
+    role: 'admin',
     input: PageQuery,
     output: Extensions,
     refusals: readRefusals,

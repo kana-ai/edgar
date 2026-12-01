@@ -59,7 +59,8 @@ export type RunsScreenProps = {
   onPageChange: (page: number) => void;
   /** Shows another number of runs per page, from the first page. */
   onPageSizeChange: (size: number) => void;
-  onSetup: () => void;
+  /** Opens Integrations from the first-run page; left out for a person who may not open it, who then gets no button. */
+  onSetup?: (() => void) | undefined;
   onRetry: () => void;
 };
 
@@ -169,7 +170,11 @@ const RunsBody = (props: RunsScreenProps & { fit: Fit }) => {
       <StatePage
         figure={<Figure name="basket" label="An empty basket" />}
         title="No runs yet"
-        action={<Button onClick={props.onSetup}>Open Integrations</Button>}
+        action={
+          props.onSetup === undefined ? undefined : (
+            <Button onClick={props.onSetup}>Open Integrations</Button>
+          )
+        }
       >
         Runs start from a Linear or GitHub ticket, or from the CLI.
       </StatePage>

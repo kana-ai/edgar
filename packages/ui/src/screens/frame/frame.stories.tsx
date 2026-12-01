@@ -158,15 +158,16 @@ export const Groups: Story = {
   },
 };
 
-/** The sidebar for a person who is no Admin: no Agents under Build and no Usage under Workspace. */
+/** The sidebar for a person who is no Admin: no Agents or Integrations under Build and no Usage under Workspace. */
 export const WithoutAdminPages: Story = {
-  name: 'Without Agents and Usage, as a person who is no Admin sees them',
+  name: 'Without Agents, Integrations and Usage, as a person who is no Admin sees them',
   args: { nav: { ...NAV, costs: false } },
   play: async ({ canvasElement }) => {
     const sidebar = within(canvasElement).getByRole('complementary', { name: 'Sidebar' });
     await expect(within(sidebar).queryByRole('link', { name: /Agents/ })).toBeNull();
+    await expect(within(sidebar).queryByRole('link', { name: /Integrations/ })).toBeNull();
     await expect(within(sidebar).queryByRole('link', { name: /Usage/ })).toBeNull();
-    await expect(within(sidebar).getByRole('link', { name: /Integrations/ })).toBeVisible();
+    await expect(within(sidebar).getByRole('link', { name: /Releases/ })).toBeVisible();
   },
 };
 

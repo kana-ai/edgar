@@ -15,10 +15,10 @@ const pages = [
 ];
 
 describe('commandGroupsOf', () => {
-  test('leaves Agents and Usage out for a person who may not see costs', () => {
+  test('leaves Agents, Integrations and Usage out for a person who may not see costs', () => {
     const [goTo] = commandGroupsOf([], false);
     expect(goTo?.items.map((item) => item.id)).toEqual(
-      pages.filter((page) => page !== '/usage' && page !== '/agents'),
+      pages.filter((page) => !['/usage', '/agents', '/integrations'].includes(page)),
     );
   });
 
