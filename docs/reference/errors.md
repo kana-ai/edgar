@@ -47,6 +47,7 @@ Tests assert on codes, never on messages. Messages may change; codes stay.
 - [vanta extension](#vanta-extension)
 - [uptimerobot extension](#uptimerobot-extension)
 - [release tool (tools/release)](#release-tool-toolsrelease)
+- [docs checker (tools/docs)](#docs-checker-toolsdocs)
 
 ## @edgar/core
 
@@ -759,3 +760,21 @@ A maintainer sees these codes from `bun run release` while cutting a release.
 | `error_release_change_invalid`     | invalid     | Change file `<file>` cannot go in the changelog: `<reason>`.                                                             | Start the file with a heading such as ### Fixed (Added, Changed, Deprecated, Removed, Fixed or Security), then a blank line and the entry as a list item, as CONTRIBUTING.md shows. |
 | `error_release_changelog_invalid`  | invalid     | CHANGELOG.md cannot take release `<version>`: `<reason>`.                                                                | Give a new version such as 1.2.3, keep a ## [Unreleased] heading with every entry under a ### section, and add at least one change file to changes/.                                |
 | `error_release_io`                 | unavailable | Could not `<action>`: `<reason>`                                                                                         | Check the folder is writable and has free space, then run bun run release again.                                                                                                    |
+
+## docs checker (tools/docs)
+
+Source: `tools/docs/src/error.ts`
+
+A contributor sees these codes from `bun run check` when the docs disagree with the code.
+
+| Code                               | Kind        | Meaning                                                                                         | Fix                                                                                                                                                        |
+| ---------------------------------- | ----------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `error_docs_link_missing`          | invalid     | `<file>`:`<line>` links to `<target>`, which does not exist.                                    | Point the link at a file that exists. A link in a change entry is relative to the repository root, since the entry moves into CHANGELOG.md.                |
+| `error_docs_anchor_missing`        | invalid     | `<file>`:`<line>` links to `<target>`, but `<page>` has no heading with the anchor `<anchor>`.  | Link to a heading of `<page>`, written as GitHub writes its anchor: lowercase, punctuation removed, spaces as dashes, and -1, -2 after a repeated heading. |
+| `error_docs_catalog_undocumented`  | invalid     | docs/reference/errors.md has no section whose Source line names `<catalog>`.                    | Add a section whose Source line names `<catalog>`, with a row for each of its codes.                                                                       |
+| `error_docs_source_unknown`        | invalid     | docs/reference/errors.md:`<line>` names `<catalog>` as a Source, which is not an error catalog. | Fix the path on the Source line, or remove the section.                                                                                                    |
+| `error_docs_code_undocumented`     | invalid     | `<code>` in `<catalog>` has no row in docs/reference/errors.md.                                 | Add this row to the section whose Source line names `<catalog>`: `<row>`                                                                                   |
+| `error_docs_code_stale`            | invalid     | docs/reference/errors.md:`<line>` shows `<code>` differently from `<catalog>`.                  | Replace the row with: `<row>`                                                                                                                              |
+| `error_docs_code_orphan`           | invalid     | docs/reference/errors.md:`<line>` lists `<code>`, which `<catalog>` does not have.              | Remove the row, or move it under the section of the catalog that has the code.                                                                             |
+| `error_docs_variable_undocumented` | invalid     | `<file>`:`<line>` names `<variable>`, which docs/reference/environment.md does not list.        | Add `<variable>` to docs/reference/environment.md, with what it does and its default.                                                                      |
+| `error_docs_files_unlisted`        | unavailable | git ls-files failed in `<root>`: `<output>`                                                     | Run bun run check from a Git checkout of the repository, with git on the PATH.                                                                             |

@@ -74,7 +74,7 @@
     "check": "turbo run check repository:check",
     "format": "turbo run format repository:format",
     "test": "turbo run test",
-    "repository:check": "oxfmt --check . && oxlint --type-aware --type-check --deny-warnings && knip",
+    "repository:check": "oxfmt --check . && oxlint --type-aware --type-check --deny-warnings && knip && bun run --cwd tools/docs docs",
     "repository:format": "oxfmt ."
   },
   "devDependencies": {
