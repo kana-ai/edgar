@@ -384,6 +384,18 @@ export const errors = {
     description: 'Chat belongs to a signed-in person, and the local socket is no one.',
     fix: 'Ask Edgar from the web app, or in a comment that mentions @edgar.',
   },
+  error_account_member_only: {
+    kind: 'denied',
+    description:
+      'Only a signed-in member has an account to name or leave; the local socket speaks for nobody.',
+    fix: 'Sign in as the member, then try again.',
+  },
+  error_last_admin: {
+    kind: 'conflict',
+    description:
+      '#{email} is the last admin of the workspace, so leaving would leave it with no admin.',
+    fix: 'Make another member an admin first, then leave.',
+  },
   error_chat_send_denied: {
     kind: 'denied',
     description: 'Your role in project #{project} is #{role}; asking Edgar in Chat needs Operator.',

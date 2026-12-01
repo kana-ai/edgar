@@ -19,6 +19,7 @@ export const memberRow = z.strictObject({
   identity: z.string(),
   email: z.string(),
   display_name: z.string(),
+  name: z.string().nullable(),
   created_at: timestamp,
   archived_at: timestamp.nullable(),
 });

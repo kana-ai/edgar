@@ -1,9 +1,10 @@
-import { rolesOf } from '@edgar/access';
+import { localScope, rolesOf } from '@edgar/access';
 import { AccessSection } from '@edgar/configuration';
 import { routes } from '@edgar/contracts';
+import { memberId } from '@edgar/core';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
-import { createAccount, createMembers } from '../../src/handlers/account';
+import { createAccount, createAccountName, createMembers } from '../../src/handlers/account';
 import { contextOf, seedProject, seedRun, unreachableDatabase } from './seed';
 
 const fresh = await freshDatabase();
@@ -28,7 +29,7 @@ await seedRun(database, alpha, {
   wake_at: wake,
 });
 await seedRun(database, beta, { status: 'waiting', waiting_on: 'person', wake_at: wake });
-await database
+const stored = await database
   .insertInto('members')
   .values([
     { identity: 'subject-zed', email: 'zed@example.com', display_name: 'Zed' },
@@ -41,6 +42,7 @@ await database
       archived_at: new Date(Date.now() + 1000),
     },
   ])
+  .returning(['id', 'email'])
   .execute();
 
 const access = {
@@ -91,6 +93,7 @@ describe('account', () => {
     ]).toEqual([
       {
         email: 'admin@example.com',
+        name: null,
         role: 'admin',
         waitingOnYou: 4,
         running: 1,
@@ -101,6 +104,7 @@ describe('account', () => {
       },
       {
         email: 'viewer@example.com',
+        name: null,
         role: 'viewer',
         waitingOnYou: 3,
         running: 1,
@@ -122,6 +126,7 @@ describe('account', () => {
     ]).toEqual([
       {
         email: 'ops@example.com',
+        name: null,
         role: 'operator',
         waitingOnYou: 4,
         running: 1,
@@ -130,13 +135,21 @@ describe('account', () => {
           { name: 'beta', running: 0 },
         ],
       },
-      { email: 'lone@example.com', role: 'viewer', waitingOnYou: 0, running: 0, projects: [] },
+      {
+        email: 'lone@example.com',
+        name: null,
+        role: 'viewer',
+        waitingOnYou: 0,
+        running: 0,
+        projects: [],
+      },
     ]);
   });
 
   test('counts no person waits for a member who may only read', async () => {
     expect(await accountOf('bob@example.com', access)).toEqual({
       email: 'bob@example.com',
+      name: null,
       role: 'viewer',
       waitingOnYou: 0,
       running: 1,
@@ -205,5 +218,44 @@ describe('members', () => {
       rolesOf: () => ({ workspace: 'none', projects: new Map() }),
     })({ limit: 50 }, await contextOf('amy@example.com', access));
     expect(answer).toMatchObject({ ok: false, error: { code: 'error_database_unavailable' } });
+  });
+});
+
+const everyone = { default_role: 'viewer' } as const;
+
+/**
+ * Finds the id of a member stored for the name tests.
+ * @param email Their email.
+ * @returns Their id.
+ */
+function idOf(email: string) {
+  return memberId.parse(stored.find((row) => row.email === email)?.id);
+}
+
+describe('account name', () => {
+  test("sets the caller's name, trimmed, on their own row only, and answers their account", async () => {
+    const amy = await contextOf('amy@example.com', everyone, idOf('amy@example.com'));
+    const bob = await contextOf('bob@example.com', everyone, idOf('bob@example.com'));
+    const input = routes.accountName.input.parse({ name: '  Amy Example ' });
+    const answer = await createAccountName({ database })(input, amy);
+    const [amyNow, bobNow] = [await account({}, amy), await account({}, bob)];
+    expect([
+      answer.ok && routes.accountName.output.parse(answer.value).name,
+      amyNow.ok && amyNow.value.name,
+      bobNow.ok && bobNow.value.name,
+    ]).toEqual(['Amy Example', 'Amy Example', null]);
+  });
+
+  test('refuses the local socket, which is nobody, and passes a database failure through', async () => {
+    const local = { scope: localScope(), signal: new AbortController().signal };
+    const amy = await contextOf('amy@example.com', everyone, idOf('amy@example.com'));
+    const [refused, failed] = [
+      await createAccountName({ database })({ name: 'Local' }, local),
+      await createAccountName({ database: unreachable })({ name: 'Amy' }, amy),
+    ];
+    expect([refused.ok || refused.error.code, failed.ok || failed.error.code]).toEqual([
+      'error_account_member_only',
+      'error_database_unavailable',
+    ]);
   });
 });

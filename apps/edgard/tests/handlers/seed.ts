@@ -1,6 +1,6 @@
 import { resolveScope } from '@edgar/access';
 import { AccessSection } from '@edgar/configuration';
-import { memberId, ok } from '@edgar/core';
+import { memberId, ok, type MemberId } from '@edgar/core';
 import {
   createDatabase,
   defaultSessionLimits,
@@ -21,16 +21,18 @@ const anyone = memberId.parse('0195f0a0-0000-7000-8000-000000000001');
  * Opens the scope of an email under an `[access]` section, the way the pipeline does.
  * @param email The signed-in email.
  * @param access The raw `[access]` section.
+ * @param member The member the email resolves to, when a test stored one.
  * @returns The handler context with that scope.
  */
 export async function contextOf(
   email: string,
   access: z.input<typeof AccessSection>,
+  member: MemberId = anyone,
 ): Promise<HandlerContext> {
   const scope = await resolveScope(
     {
       authentications: [async () => ok({ subject: email, email })],
-      members: async () => ok(anyone),
+      members: async () => ok(member),
       access: AccessSection.parse(access),
       refused: () => undefined,
     },

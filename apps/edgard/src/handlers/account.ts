@@ -1,8 +1,10 @@
-import { authorize, type Roles } from '@edgar/access';
+import { authorize, type Roles, type Scope } from '@edgar/access';
 import { ProjectName } from '@edgar/configuration';
-import { ok } from '@edgar/core';
-import { read, type Database } from '@edgar/database';
+import { err, ok, problem, type Problem, type Result } from '@edgar/core';
+import { read, transaction, type Database } from '@edgar/database';
+import { errors } from '../error';
 import type { Handler } from '../http/pipeline';
+import { memberOf } from './access';
 import { pageInMemory } from './cursor';
 import { visibleProjects } from './projects';
 import { phaseOf, waitsOnPerson } from './filters';
@@ -14,7 +16,7 @@ export interface AccountDependencies {
 }
 
 /**
- * Builds the handler that says who is signed in, their workspace role, how many runs wait on a person they can answer for (runs of the projects where they may answer a question), and how many runs are running in each project they can see, by name. A member with only project grants shows as a viewer.
+ * Builds the handler that says who is signed in, the name they gave themselves, their workspace role, how many runs wait on a person they can answer for (runs of the projects where they may answer a question), and how many runs are running in each project they can see, by name. A member with only project grants shows as a viewer.
  * @param dependencies The database.
  * @returns The handler.
  */
@@ -29,24 +31,66 @@ export function createAccount(
       const name = ProjectName.safeParse(slug);
       return name.success && authorize(context.scope, 'question.answer', name.data).ok ? [id] : [];
     });
-    const [counted, running] = await Promise.all([
+    const [counted, running, name] = await Promise.all([
       waitingIn(database, ids),
       runningIn(database, [...visible.value.keys()]),
+      nameOf(database, context.scope),
     ]);
     if (!counted.ok) return counted;
     if (!running.ok) return running;
+    if (!name.ok) return name;
     const projects = [...visible.value]
       .map(([id, name]) => ({ name, running: running.value.get(id) ?? 0 }))
       .sort((left, right) => left.name.localeCompare(right.name));
     const role = context.scope.roleIn(undefined);
     return ok({
       email: context.scope.email,
+      name: name.value,
       role: role === 'none' ? 'viewer' : role,
       waitingOnYou: counted.value,
       running: projects.reduce((sum, project) => sum + project.running, 0),
       projects,
     });
   };
+}
+
+/**
+ * Builds the handler that sets the name the caller gives themselves on their own member row, then answers their account. Only the verified caller is named; the body holds nothing else.
+ * @param dependencies The database.
+ * @returns The handler.
+ */
+export function createAccountName(
+  dependencies: Pick<AccountDependencies, 'database'>,
+): Handler<'accountName'> {
+  const account = createAccount(dependencies);
+  return async (input, context) => {
+    const member = memberOf(context.scope);
+    if (member === undefined) return err(problem(errors, 'error_account_member_only'));
+    const named = await transaction(dependencies.database, async (open) => {
+      await open
+        .updateTable('members')
+        .set({ name: input.name })
+        .where('id', '=', member)
+        .execute();
+      return ok(undefined);
+    });
+    return named.ok ? account({}, context) : named;
+  };
+}
+
+/**
+ * Reads the name a member gave themselves; the local principal has none.
+ * @param database The database.
+ * @param scope Who asks.
+ * @returns The name or null, or the database failure.
+ */
+async function nameOf(database: Database, scope: Scope): Promise<Result<string | null, Problem>> {
+  const member = memberOf(scope);
+  if (member === undefined) return ok(null);
+  const row = await read(database, (reader) =>
+    reader.selectFrom('members').select('name').where('id', '=', member).executeTakeFirst(),
+  );
+  return row.ok ? ok(row.value?.name ?? null) : row;
 }
 
 /**
