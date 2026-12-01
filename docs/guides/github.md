@@ -147,7 +147,7 @@ tracker = "github-reviews"
 - This second mount is a forge too, so the workspace now mounts two forges: set `forge = "github"` on each `[[repositories]]` entry, or `forge` on each project of a preset, so EDGAR knows which mount pushes each repository. Until then `edgard` and `edgar doctor` refuse the workspace with `error_repository_forge_unnamed`.
 - Only pull requests from a branch of the repository itself are offered. A pull request from a fork is never offered.
 - The feeder reads the 30 pull requests changed last in each repository, one repository per poll, one request each, and one more once to read its own account when `review_requests` is on.
-- A team member's pull request is reviewed and fixed, and the fixes are pushed to its own branch. An outside author's pull request is not reviewed yet. EDGAR never approves or merges a pull request. See [the pr.review workflow](../concepts/workflows.md#the-prreview-workflow).
+- A team member's pull request is reviewed, even when its checks fail, and fixed, and the fixes are pushed to its own branch. An outside author's pull request is not reviewed yet. EDGAR never approves or merges a pull request. See [the pr.review workflow](../concepts/workflows.md#the-prreview-workflow).
 - `tracker` set to the same mount posts the run's questions, and why a review stopped, on the pull request too. The review's own comment always goes to the pull request.
 
 ### Close an alert on a person's word

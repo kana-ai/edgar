@@ -19,7 +19,7 @@ import { refused } from './implement';
  * @param text The diff.
  * @returns The diff, or its head, and whether it was cut.
  */
-function bounded(text: string): z.infer<typeof Reviewable>['diff'] {
+export function bounded(text: string): z.infer<typeof Reviewable>['diff'] {
   if (text.length <= diffLimit) return { text, cut: false };
   const end = text.lastIndexOf('\n', diffLimit);
   return { text: text.slice(0, end > 0 ? end : diffLimit), cut: true };
