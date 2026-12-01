@@ -1,4 +1,4 @@
-import { localScope, rolesOf } from '@edgar/access';
+import { localScope } from '@edgar/access';
 import { AccessSection } from '@edgar/configuration';
 import { routes } from '@edgar/contracts';
 import { memberId } from '@edgar/core';
@@ -57,7 +57,7 @@ const access = {
 } satisfies Parameters<typeof contextOf>[1];
 const parsedAccess = AccessSection.parse(access);
 const account = createAccount({ database });
-const members = createMembers({ database, rolesOf: (email) => rolesOf(parsedAccess, email) });
+const members = createMembers({ database, access: parsedAccess });
 
 /**
  * Lists the members an email may see under the shared `[access]` section, checked against the route's schema.
@@ -215,7 +215,7 @@ describe('members', () => {
   test('passes a database failure through', async () => {
     const answer = await createMembers({
       database: unreachable,
-      rolesOf: () => ({ workspace: 'none', projects: new Map() }),
+      access: parsedAccess,
     })({ limit: 50 }, await contextOf('amy@example.com', access));
     expect(answer).toMatchObject({ ok: false, error: { code: 'error_database_unavailable' } });
   });

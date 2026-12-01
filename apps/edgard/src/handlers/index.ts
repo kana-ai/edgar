@@ -45,7 +45,8 @@ import {
   createMemoriesSearch,
   type MemoryDependencies,
 } from './memories';
-import { createAccountLeave } from './membership';
+import { createInvitationCreate, createInvitationRevoke, createInvitations } from './invitations';
+import { createAccountLeave, createMemberRemove, createMemberRole } from './membership';
 import {
   createAccountNotifications,
   createAccountNotificationsTest,
@@ -69,7 +70,7 @@ import { createRunsStep, createRunsTimeline } from './timeline';
 import { createRunsTranscript } from './transcript';
 import { createUsage, type UsageDependencies } from './usage';
 
-/** What the handlers need: the database, each email's workspace role from `[access]`, the runs folder the run files are read from, the release the action handlers journal, the workspace root and doctor the settings read, the mounted extensions, the agent registry, the key that seals members' provider credentials and the fetch that tests them, the workspace's model variables and their last tests, the personal senders of the mounted notifiers, the memory store, the cap of one Chat answer, and the money caps of the UTC day and month. */
+/** What the handlers need: the database, `[access]` as the seed of roles, the runs folder the run files are read from, the release the action handlers journal, the workspace root and doctor the settings read, the mounted extensions, the agent registry, the key that seals members' provider credentials and the fetch that tests them, the workspace's model variables and their last tests, the personal senders of the mounted notifiers, the memory store, the cap of one Chat answer, and the money caps of the UTC day and month. */
 export type HandlerDependencies = AccountDependencies &
   RunFiles &
   ActionDependencies &
@@ -135,8 +136,36 @@ function notificationHandlers(
 }
 
 /**
+ * Builds the handlers of who is in the workspace: the members, their roles, leaving, and invitations.
+ * @param dependencies The database and `[access]`.
+ * @returns Those handlers, by route.
+ */
+function memberHandlers(
+  dependencies: HandlerDependencies,
+): Pick<
+  Handlers,
+  | 'accountLeave'
+  | 'members'
+  | 'memberRole'
+  | 'memberRemove'
+  | 'invitations'
+  | 'invitationCreate'
+  | 'invitationRevoke'
+> {
+  return {
+    accountLeave: createAccountLeave(dependencies),
+    members: createMembers(dependencies),
+    memberRole: createMemberRole(dependencies),
+    memberRemove: createMemberRemove(dependencies),
+    invitations: createInvitations(dependencies),
+    invitationCreate: createInvitationCreate(dependencies),
+    invitationRevoke: createInvitationRevoke(dependencies),
+  };
+}
+
+/**
  * Builds the handlers edgard serves.
- * @param dependencies The database, the role lookup, the workspace and its mounts.
+ * @param dependencies The database, `[access]`, the workspace and its mounts.
  * @returns The handlers, by route.
  */
 export function createHandlers(dependencies: HandlerDependencies): Handlers {
@@ -144,9 +173,8 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
   return {
     account: createAccount(dependencies),
     accountName: createAccountName(dependencies),
-    accountLeave: createAccountLeave(dependencies),
+    ...memberHandlers(dependencies),
     ...notificationHandlers(dependencies),
-    members: createMembers(dependencies),
     runsList: createRunsList(dependencies),
     runsGet: createRunsGet(dependencies),
     runsTimeline: createRunsTimeline(dependencies),

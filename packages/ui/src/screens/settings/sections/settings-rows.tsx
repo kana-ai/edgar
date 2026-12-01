@@ -88,7 +88,8 @@ export const Section = ({
 
 export type RowProps = {
   label: ReactNode;
-  help: ReactNode;
+  /** What the setting does; left out when its name says it all. */
+  help?: ReactNode | undefined;
   /** The edgar.toml key the row writes. */
   settingKey?: string | undefined;
   changed?: boolean | undefined;
@@ -125,7 +126,7 @@ export const Row = ({
         {help}
         {settingKey === undefined ? null : (
           <>
-            {' · '}
+            {help === undefined ? null : ' · '}
             <code className="font-mono text-[11.5px]">{settingKey}</code>
           </>
         )}
@@ -183,7 +184,7 @@ export const TextSetting = ({
   />
 );
 
-export const labelOf = (options: readonly SelectOption[], value: string): string =>
+const labelOf = (options: readonly SelectOption[], value: string): string =>
   options.find((option) => option.value === value)?.label ?? value;
 
 /** A setting picked from a list; a Viewer sees the chosen label. */

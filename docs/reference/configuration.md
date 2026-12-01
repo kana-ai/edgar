@@ -60,6 +60,12 @@ review_passes = 3
 large_diff_lines = 200
 min_free_disk_gb = 2
 
+[reminders]
+enabled = true
+first_after = "1h"
+every = "4h"
+quiet = "20:00-08:00"
+
 [agents]
 skills = ["standards"]
 
@@ -102,12 +108,13 @@ A variable name is upper case letters, digits and underscores, starting with a l
 
 ### [access]
 
-`[access]` is the only place roles come from. A role is `viewer` (reads), `operator` (also acts on runs) or `admin` (also edits settings and sees what runs cost). `none` means no access. Only a workspace `admin` sees costs: on the Usage page, in `edgar usage`, and beside runs, steps, agents and Chat messages. Every cost is an estimate at API list prices, even for a request a Claude or ChatGPT subscription served.
+`[access]` gives each person their first roles. When someone signs in for the first time, or the first time after an upgrade, EDGAR stores the roles `[access]` gives them, and from then on the database holds that person's roles: an Admin changes them in Settings › Members or with `edgar members role` and `edgar members remove`, and the change applies at that person's next request, with no restart. Editing `[access]` later changes nothing for someone whose roles are stored; it still decides for people who have not signed in yet, once edgard restarts. A role is `viewer` (reads), `operator` (also acts on runs) or `admin` (also edits settings and sees what runs cost). `none` means no access. Only a workspace `admin` sees costs: on the Usage page, in `edgar usage`, and beside runs, steps, agents and Chat messages. Every cost is an estimate at API list prices, even for a request a Claude or ChatGPT subscription served.
 
-| Key            | Type                                    | Default | Meaning                                                       |
-| -------------- | --------------------------------------- | ------- | ------------------------------------------------------------- |
-| `default_role` | `none`, `viewer`, `operator` or `admin` | `none`  | The role of a signed-in email that has no grant at all.       |
-| `grants`       | list, at most 500                       | `[]`    | One role for one email, for the workspace or for one project. |
+| Key               | Type                                    | Default | Meaning                                                          |
+| ----------------- | --------------------------------------- | ------- | ---------------------------------------------------------------- |
+| `default_role`    | `none`, `viewer`, `operator` or `admin` | `none`  | The role of a signed-in email that has no grant at all.          |
+| `grants`          | list, at most 500                       | `[]`    | One role for one email, for the workspace or for one project.    |
+| `invitation_days` | whole number from 1 to 7                | `7`     | How many days an invitation an Admin sends waits to be accepted. |
 
 Each grant:
 
@@ -123,6 +130,9 @@ Rules:
 - Give each email at most one workspace grant and one grant per project.
 - Give each `github_id` to one email only.
 - An email with any grant holds its workspace grant, or none. `default_role` applies only to an email with no grant at all.
+- Someone with no role anywhere is refused at sign-in, and nothing is stored about them.
+- An Admin can also invite an email in Settings › Members or with `edgar invitations send`. The person accepts it by signing in with that verified email before it expires, and gets the invitation's role; the workspace's `membership` checks are asked first. Sending again replaces the invitation with a fresh expiry. Nothing in the invitation is a secret: the sign-in proves the email.
+- `github_id` stays in `[access]`: it links a GitHub author to an email, whatever role the database holds for that email.
 - To remove someone, give them a grant with `role = "none"`. A member can do this to themselves with `edgar account leave`, unless they are the last admin.
 
 Roles also decide trust. A work item whose author has an `operator` or `admin` role in the project starts a team run. Any other author starts a read-only run. See [Work items and runs](../concepts/work-items-and-runs.md#trust).
@@ -160,6 +170,19 @@ Limits on what a card run and a Chat answer do. Every key is optional, and an un
 | `daily_usd`          | above 0, to 1000000 | none    | The most the workspace may spend on models in a UTC day, in dollars, over every project, Chat answers included. Once the day's spend reaches it, no new run starts, a Chat answer's included: it waits, and starts on its own the next UTC day, or after a restart with the cap raised. Runs already going carry on, so the day can end a little over the cap. A worker looks once a minute, and the first look that finds a cap reached sends one `unhealthy` [health notice](../guides/email.md#health-notices) for that day, or that month for `monthly_usd`, saying what was spent and until when new runs wait. Absent, the day has no money cap. |
 | `monthly_usd`        | above 0, to 1000000 | none    | The same over a UTC calendar month. The Usage route reads both caps, what each window spent and whether new runs wait, as `limits`, for a reader who sees every project. The Usage page shows them beside the day and the month, draws the daily cap on its chart, and says when new runs wait.                                                                                                                                                                                                                                                                                                                                                        |
 | `run_usd`            | above 0, to 1000000 | none    | The money cap each new run gets, in dollars: what one run may spend on models before it stops and asks a person to raise its budget or stop. It is no more than `daily_usd` when both are set. A run keeps the cap it started with, and a retry keeps it too. Chat answers keep `chat_answer_usd`. Absent, a run has no money cap. Settings › Budgets shows and changes it with `daily_usd` and `monthly_usd`.                                                                                                                                                                                                                                         |
+
+### [reminders]
+
+Optional. Reminders for a run that waits on a person, such as a question or an approval. The first notice goes out when the run starts waiting; reminders are the ones after it. Without this table, or with `enabled = false`, nothing is reminded. Every key is optional, and an unknown key is refused. Edgar reads them when it starts, so a change applies after a restart. Settings › Reminders shows and changes them.
+
+| Key           | Type                                   | Default | Meaning                                                                                                                                                                                                                                                                               |
+| ------------- | -------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`     | `true` or `false`                      | `false` | Whether EDGAR reminds people at all.                                                                                                                                                                                                                                                  |
+| `first_after` | minutes or hours, from `5m` to `24h`   | `"1h"`  | How long a run waits on a person before the first reminder, written as `30m` or `2h`.                                                                                                                                                                                                 |
+| `every`       | minutes or hours, from `15m` to `168h` | `"4h"`  | How long between the reminders after the first, until someone answers or the run stops waiting.                                                                                                                                                                                       |
+| `quiet`       | `"off"`, or `"HH:MM-HH:MM"`            | `"off"` | The hours with no reminders, such as `"20:00-08:00"`, which runs past midnight. A reminder due in them waits for the end of the window, and only the latest one due is sent, not each one missed. The times are in the zone `EDGAR_TIME_ZONE` names for edgard, UTC when it is unset. |
+
+A worker looks once a minute. Each reminder is queued once, however many workers look, on the channels the person chose for a run that waits on them in Settings › Notifications. Only the person who started the run is reminded, since a run does not record who else may answer. A reminder reaches them as a Slack direct message or an email, the way every notice for one person does, and repeats the question the run waits on.
 
 ### [agents]
 
@@ -276,7 +299,7 @@ timeout_minutes = 120
 | `bug_labels`  | list of labels                 | `["bug"]` | A card with one of these labels, in any case, is a bug: its fix must name a test that fails on the base commit. A plan of type bug-fix, security-fix or performance-fix that names a test is proven the same way.                         |
 | `analyze`     | boolean                        | `false`   | `true` runs the analyst after triage decides to work: it finds the root cause, read-only, and the plan, the implementer and the reviewer see what it found. The pull request gives that cause under "Cause", in place of triage's reason. |
 
-Each `protected` glob is a path relative to the repository root, 1 to 200 characters, matched as `Bun.Glob` reads it: `certs/**` covers the folder, `*.pem` covers only files at the root. An absolute path or a `..` segment is refused. An agent session refuses an edit of a protected path, a shell redirect into one, and a `cp`, `mv`, `rm`, `tee`, `touch`, `sed` or other file-writing command that names one; the agent is told the path is protected. Those refusals read the command's words, so they do not see a write through another program (such as `python3`, `node -e`, `awk -i`, `ex` or `dd of=`), `git apply` or `git restore`, a path written as `$PWD/...` or `$(pwd)/...`, a glob, or a relative path after a `cd`. So the session's sandbox also makes each protected path that exists in the checkout read-only, and it refuses a write to it from any program. A new file a glob matches does not exist yet, so the sandbox cannot make it read-only; a change that adds one is still caught by the question below. A symbolic link and a name with a space or a quote are left to the same question. Before a `card.to-pr` run opens its pull request, a change that still touches a protected path waits for a person with a question that names the paths (`error_protected_path`): `ship` opens the pull request as it is, `stop` ends the run. A protected path the question did not show, such as one changed after it, is refused at the push with `error_protected_path`, which names only those paths. A `card.revise` push that touches a protected path is refused with `error_protected_path` and pushes nothing. A project without `protected` works as before.
+Each `protected` glob is a path relative to the repository root, 1 to 200 characters, matched as `Bun.Glob` reads it: `certs/**` covers the folder, `*.pem` covers only files at the root. An absolute path or a `..` segment is refused. An agent session refuses an edit of a protected path, a shell redirect into one, and a `cp`, `mv`, `rm`, `tee`, `touch`, `sed` or other file-writing command that names one; the agent is told the path is protected. Those refusals read the command's words, so they do not see a write through another program (such as `python3`, `node -e`, `awk -i`, `ex` or `dd of=`), `git apply` or `git restore`, a path written as `$PWD/...` or `$(pwd)/...`, a glob, or a relative path after a `cd`. So the session's sandbox also makes each protected path that exists in the checkout read-only, and it refuses a write to it from any program. A new file a glob matches does not exist yet, so the sandbox cannot make it read-only; a change that adds one is still caught by the question below. A symbolic link and a name with a space or a quote are left to the same question. Before a `card.to-pr` run opens its pull request, a change that still touches a protected path waits for a person with a question that names the paths (`error_protected_path`): `ship` opens the pull request as it is, `stop` ends the run. A protected path the question did not show, such as one changed after it, is refused at the push with `error_protected_path`, which names only those paths. A `card.revise` push that touches a protected path is refused with `error_protected_path` and pushes nothing. Triage and the planner are told the protected paths: a card that asks only for a change to one goes to a person, and a plan never lists one. A project without `protected` works as before.
 
 ### [[repositories]]
 
@@ -492,6 +515,8 @@ A feeder item can be a sighting: an incident or report seen again, with when it 
 - The build does not hold the fix yet: the fixed card gets a comment, at most one a day, and no run starts. When the fixed run's card writes back nowhere, as with `tracker = "none"`, `edgard` logs the warning `sightings told to no card` with the item, the fixed run and the reason instead.
 - EDGAR cannot tell which build it was, for example because the extension did not answer or the environment was deployed again since: the fixed card gets a comment that says why, at most one a day, and no run starts.
 - The build holds the fix: the fix did not hold. A new run starts with the trigger key `<mount>:<upstream id>:recurrence:<n>`, its input names the earlier run in `recurrenceOf`, and triage is told the earlier fix did not hold.
+
+When the last run of the sighting's card, or of its `fingerprint`, ended because EDGAR declined the card, no run starts either: the card gets one comment, ever, that says it was reported again, repeats why it was declined and asks whether that decision still holds. A person who wants it worked retries the declined run. Without this, an incident that comes back after its quiet window would be triaged and declined again each time.
 
 An item with a `fingerprint` is matched by it instead of by its upstream id: the card's last run is the newest run of the project, or of the mount when several projects share it, whose item had the same fingerprint and came from the same mount. A log incident that comes back after its quiet window gets a new upstream id, so this is how its fix is found. The log feeders (`docker`, `google-cloud-logging` and `edgar-self`) set `fingerprint` to the incident's kind and `seenAt` to when that kind was last seen, and leave `seenCommit` and `environment` unset, so EDGAR asks the releases extension what ran then. The recurrence's `<n>` is counted over the runs of that fingerprint. Runs started before fingerprints existed carry none, so they are not matched this way. With or without a fingerprint, the retries of those runs count too, so a fix that a retry made is found.
 

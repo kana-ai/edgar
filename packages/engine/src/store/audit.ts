@@ -31,11 +31,12 @@ export interface AuditFilter {
   readonly since?: Date | undefined;
 }
 
-/** One kept entry of the audit log, with when it was written, who wrote it by name or email, and its kind, null for an action of a subject the log does not know. */
+/** One kept entry of the audit log, with when it was written, who wrote it by name or email and by email alone, and its kind, null for an action of a subject the log does not know. */
 export interface AuditRecord {
   readonly id: string;
   readonly at: Date;
   readonly actor: string | null;
+  readonly actorEmail: string | null;
   readonly action: string;
   readonly kind: AuditKind | null;
   readonly target: string;
@@ -125,7 +126,7 @@ export async function auditCount(reader: Database, filter: AuditFilter): Promise
  * Reads a page of the audit log a filter keeps, newest first, after a place a page before ended at, skipping some entries after it.
  * @param reader The typed database.
  * @param page Where the page starts, none for the newest entry, how many entries to skip, how many it holds, and the filter.
- * @returns The entries, each actor by the name they gave, else their email, null for the server.
+ * @returns The entries, each actor by the name they gave, else their email, and by email, null for the server.
  */
 export async function auditPage(
   reader: Database,
@@ -165,6 +166,7 @@ export async function auditPage(
     id: row.id,
     at: row.at,
     actor: row.name ?? row.email,
+    actorEmail: row.email,
     action: row.action,
     kind: kindOf(row.action),
     target: row.target,

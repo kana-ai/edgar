@@ -47,6 +47,7 @@ function entryOf(record: AuditRecord): OutputOf<'audit'>['entries'][number] {
   return {
     at: record.at.toISOString(),
     actor: record.actor,
+    actorEmail: record.actorEmail,
     action: record.action,
     kind: record.kind,
     target: record.target,

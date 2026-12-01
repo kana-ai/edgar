@@ -17,6 +17,16 @@ const sinceDays = { day: 1, week: 7, month: 30, quarter: 90 } as const satisfies
 
 const dayMs = 86_400_000;
 
+/** A role as the log keeps it; none is what a member held once taken out. */
+const Role = z.enum(['none', 'viewer', 'operator', 'admin']);
+
+const roles = {
+  none: 'No access',
+  viewer: 'Viewer',
+  operator: 'Operator',
+  admin: 'Admin',
+} as const satisfies Record<z.output<typeof Role>, string>;
+
 /** The actions this page words; any other is shown with a plain sentence from its target. */
 const Known = z.discriminatedUnion('action', [
   z.object({
@@ -30,6 +40,28 @@ const Known = z.discriminatedUnion('action', [
     action: z.literal('key.tested'),
     target: z.string(),
     detail: z.object({ result: z.enum(['works', 'limited', 'refused']) }),
+  }),
+  z.object({
+    action: z.literal('member.role_changed'),
+    target: z.string(),
+    detail: z.object({ before: Role, after: Role }),
+  }),
+  z.object({
+    action: z.literal('member.removed'),
+    target: z.string(),
+    actorEmail: z.string().nullable(),
+    detail: z.object({ role: Role }),
+  }),
+  z.object({
+    action: z.literal('invitation.created'),
+    target: z.string(),
+    detail: z.object({ role: Role }),
+  }),
+  z.object({ action: z.literal('invitation.revoked'), target: z.string() }),
+  z.object({
+    action: z.literal('invitation.accepted'),
+    target: z.string(),
+    detail: z.object({ role: Role }),
   }),
 ]);
 
@@ -70,11 +102,24 @@ function changed(key: string, before: string, after: string, change: string): Sa
 }
 
 /**
- * Words one entry: a known action as a plain sentence, and any other with its target and action.
- * @param entry The entry.
+ * Words a change to one person with one role, such as an invitation or a removal.
+ * @param change The sentence.
+ * @param email Whom it changed.
+ * @param line The role as the muted line says it.
+ * @param role The role.
  * @returns What the row says.
  */
-function saidOf(entry: Entry): Said {
+function withRole(change: string, email: string, line: string, role: string): Said {
+  return { change, line, detail: { key: email, lines: [['role', role]] } };
+}
+
+/**
+ * Words one entry: a known action as a plain sentence, and any other with its target and action.
+ * @param entry The entry.
+ * @param named The name of the member with an email, else the email.
+ * @returns What the row says.
+ */
+function saidOf(entry: Entry, named: (email: string) => string): Said {
   const known = Known.safeParse(entry);
   if (!known.success) {
     const { target, action } = entry;
@@ -101,6 +146,32 @@ function saidOf(entry: Entry): Said {
         line: `${said.target} · ${result}`,
         detail: { key: said.target, lines: [['result', result]] },
       };
+    }
+    case 'member.role_changed': {
+      const [before, after] = [roles[said.detail.before], roles[said.detail.after]];
+      return {
+        ...changed(said.target, before, after, `Changed the role of ${named(said.target)}`),
+        line: `${before} → ${after}`,
+      };
+    }
+    case 'member.removed': {
+      const role = roles[said.detail.role];
+      const change =
+        said.actorEmail === said.target ? 'Left the workspace' : `Removed ${named(said.target)}`;
+      return withRole(change, said.target, `was ${role}`, role);
+    }
+    case 'invitation.created': {
+      const role = roles[said.detail.role];
+      return withRole(`Invited ${named(said.target)}`, said.target, `as ${role}`, role);
+    }
+    case 'invitation.revoked':
+      return {
+        change: `Revoked the invitation for ${named(said.target)}`,
+        detail: { key: said.target, lines: [] },
+      };
+    case 'invitation.accepted': {
+      const role = roles[said.detail.role];
+      return withRole('Accepted the invitation', said.target, `as ${role}`, role);
     }
     default:
       said satisfies never;
@@ -149,11 +220,11 @@ export function peopleOf(members: readonly Member[]): AuditData['people'] {
 }
 
 /**
- * Maps a page of the audit route onto Audit log: each change in a plain sentence, who made it, the server's own command line as the edgar CLI, and when.
+ * Maps a page of the audit route onto Audit log: each change in a plain sentence that names a member by name, who made it, the server's own command line as the edgar CLI, and when.
  * shortcut: the route does not say whether a member's change came from the web or the CLI, so the open row says who made it, not from where; name the place once the request carries it.
  * @param page The route's page.
  * @param query The filters and page it answers.
- * @param people The members the Person filter offers.
+ * @param people The members the Person filter offers, whose names the sentences use.
  * @param now The moment the page is drawn.
  * @param zone The zone clocks are shown in.
  * @returns What Audit log shows.
@@ -165,8 +236,10 @@ export function auditOf(
   now: Date,
   zone: string,
 ): AuditData {
+  const names = new Map(people.map((person) => [person.value, person.label]));
+  const named = (email: string) => names.get(email) ?? email;
   const rows = page.entries.map((entry, index): AuditRow => {
-    const said = saidOf(entry);
+    const said = saidOf(entry, named);
     const who = entry.actor ?? 'edgar CLI';
     const by = entry.actor === null ? (['from', 'edgar CLI'] as const) : (['by', who] as const);
     return {

@@ -68,3 +68,30 @@ describe('planPrompt', () => {
     expect(fenced).toContain('Use Go 1.27.2 instead');
   });
 });
+
+describe('protected paths in triage and the plan', () => {
+  const guarded = () => {
+    const state = seenState();
+    return { ...state, project: { ...state.project, protected: ['CLAUDE.md', '.claude/**'] } };
+  };
+
+  test('names the paths only a person changes, and says what triage and the planner do about them', () => {
+    const triage = triagePrompt(guarded());
+    expect(triage).toContain(
+      'Only a person changes these paths of this project: CLAUDE.md, .claude/**.',
+    );
+    expect(triage).toContain('decide "person"');
+    const plan = planPrompt(Triaged.parse({ ...guarded(), reason: 'Do it.', replan: null }));
+    expect(plan).toContain(
+      'Only a person changes these paths of this project: CLAUDE.md, .claude/**.',
+    );
+    expect(plan).toContain('Never list one in paths.');
+  });
+
+  test('says nothing of protected paths when the project has none', () => {
+    expect(triagePrompt(seenState())).not.toContain('Only a person changes');
+    expect(
+      planPrompt(Triaged.parse({ ...seenState(), reason: 'Do it.', replan: null })),
+    ).not.toContain('Only a person changes');
+  });
+});

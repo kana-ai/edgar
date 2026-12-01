@@ -1,7 +1,7 @@
 import type { OwedWrite, UpstreamId } from '@edgar/core';
 import { z } from 'zod';
 import { FactRef } from '@edgar/agents';
-import { prose } from '../shared/reply';
+import { prose } from '../shared/messages';
 
 /** A fact triage cites, or undefined for one that does not match any kind of fact, so one bad fact never sinks the decision. */
 const CitedFact = z.union([FactRef, z.unknown().transform(() => undefined)]);

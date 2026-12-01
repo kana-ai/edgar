@@ -22,6 +22,12 @@ import { applySettings } from '#web/library/actions/settings/apply';
 import { readAudit } from '#web/library/actions/settings/audit';
 import { pauseNewWork, resumeNewWork } from '#web/library/actions/settings/pause';
 import { leaveWorkspace, nameAccount } from '#web/library/actions/settings/account';
+import {
+  removeMember,
+  revokeInvitation,
+  sendInvitation,
+  setMemberRole,
+} from '#web/library/actions/settings/members';
 import { addKey, removeKey, testKey, testWorkspaceKey } from '#web/library/actions/settings/keys';
 import {
   linkSlack,
@@ -83,6 +89,7 @@ const whereOf = {
   members: 'Members',
   models: 'Model access',
   budgets: 'Budgets',
+  reminders: 'Reminders',
   keys: 'Model keys',
   pause: 'Pause new work',
   files: 'Files',
@@ -90,6 +97,7 @@ const whereOf = {
 } as const satisfies Record<ShownPage, string>;
 
 const restartNote = 'Saved to edgar.toml. edgard uses it after a restart.';
+const savedNote = 'Saved. It applies at their next request.';
 
 /** A save refused because edgar.toml changed first: the dialog, the text to write over theirs, and what to do with your change after. */
 type Pending = {
@@ -185,42 +193,58 @@ function usePause(): Pick<SettingsScreenProps, 'onPause' | 'onResume'> {
 }
 
 /**
- * Writes members' grants to edgar.toml through the change action, one change at a time against the hash Settings read, so a second writer is refused as stale; the server lets only admins write.
+ * Changes members' roles, takes members out and invites people through the members and invitations routes, which apply at that person's next request; an invite of someone edgar.toml granted is cancelled by a grant of none through the change action, against the hash Settings read. The server lets only admins do any of it.
  * @param saved The saved file.
  * @returns The Members page's handlers.
  */
 function useGrants(saved: SavedSettings | undefined) {
   const router = useRouter();
-  const grant = async (
-    emails: readonly string[],
-    role: Role | 'none',
-  ): Promise<ConfirmationOutcome> => {
+  const ungrant = async (email: string): Promise<ConfirmationOutcome> => {
     if (saved === undefined) return { ok: false, message: 'edgar.toml did not load.' };
-    const content = emails.reduce((text, email) => withGrant(text, email, role), saved.content);
-    const outcome = await applySettings(saved.sha256, content);
+    const outcome = await applySettings(saved.sha256, withGrant(saved.content, email, 'none'));
     if (!outcome.ok) return { ok: false, message: sentenceOf(outcome.error) };
     router.refresh();
     return { ok: true };
   };
-  const saySaved = (outcome: ConfirmationOutcome) => {
-    say(outcome.ok ? restartNote : outcome.message, !outcome.ok);
+  const invite = async (emails: readonly string[], role: Role): Promise<ConfirmationOutcome> => {
+    for (const email of emails) {
+      const changed = await setMemberRole(email, role);
+      if (changed.ok) continue;
+      if (changed.error.code !== 'not_found') return confirmationOf(changed);
+      const sent = await sendInvitation(email, role);
+      if (!sent.ok) return confirmationOf(sent);
+    }
+    say(savedNote, false);
+    return { ok: true };
+  };
+  const cancel = async (email: string): Promise<void> => {
+    const revoked = await revokeInvitation(email);
+    if (revoked.ok || revoked.error.code !== 'not_found') {
+      sayDone(confirmationOf(revoked));
+      return;
+    }
+    const ungranted = await ungrant(email);
+    say(ungranted.ok ? restartNote : ungranted.message, !ungranted.ok);
+  };
+  const sayDone = (outcome: ConfirmationOutcome) => {
+    say(outcome.ok ? savedNote : outcome.message, !outcome.ok);
   };
   return {
-    onInvite: (emails: readonly string[], role: Role) =>
-      grant(emails, role).then((outcome) => {
-        if (outcome.ok) saySaved(outcome);
-        return outcome;
-      }),
+    onInvite: invite,
     onRemove: (memberId: string) =>
-      grant([memberId], 'none').then((outcome) => {
-        if (outcome.ok) saySaved(outcome);
-        return outcome;
+      removeMember(memberId).then((outcome) => {
+        const done = confirmationOf(outcome);
+        if (done.ok) sayDone(done);
+        return done;
       }),
     onRoleChange: (memberId: string, role: Role) => {
-      grant([memberId], role).then(saySaved, reportError);
+      setMemberRole(memberId, role).then(
+        (outcome) => sayDone(confirmationOf(outcome)),
+        reportError,
+      );
     },
     onCancelInvite: (email: string) => {
-      grant([email], 'none').then(saySaved, reportError);
+      cancel(email).catch(reportError);
     },
   };
 }
@@ -495,8 +519,7 @@ function withLocal(
 }
 
 /**
- * Settings wired to the address and the settings actions: Profile, Preferences, Notifications and Model keys for everyone, and General, Members, Model access, Budgets, Pause new work, Files and Audit log for an admin, with one change at a time saved to edgar.toml and members' roles as its [access] grants.
- * shortcut: Reminders has no route, so the kit does not list it; list it when its route lands.
+ * Settings wired to the address and the settings actions: Profile, Preferences, Notifications and Model keys for everyone, and General, Members, Model access, Budgets, Reminders, Pause new work, Files and Audit log for an admin, with one change at a time saved to edgar.toml and members' roles as its [access] grants.
  * @param props Settings' data and the page.
  * @returns The Settings screen.
  */

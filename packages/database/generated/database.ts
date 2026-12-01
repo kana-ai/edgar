@@ -184,6 +184,17 @@ export interface Feeds {
   status: Generated<string>;
 }
 
+export interface Invitations {
+  answered_at: Timestamp | null;
+  created_at: Generated<Timestamp>;
+  email: string;
+  expires_at: Timestamp;
+  id: Generated<string>;
+  invited_by: string | null;
+  role: string;
+  status: Generated<string>;
+}
+
 export interface Leases {
   acquired_at: Generated<Timestamp>;
   epoch: number;
@@ -192,6 +203,12 @@ export interface Leases {
   subject_id: string;
   token_hash: Buffer;
   worker_id: string;
+}
+
+export interface MemberGrants {
+  member_id: string;
+  project: string;
+  role: string;
 }
 
 export interface MemberNotifications {
@@ -210,6 +227,7 @@ export interface Members {
   id: Generated<string>;
   identity: string;
   name: string | null;
+  role: string | null;
   slack_handle: string | null;
   slack_user: string | null;
 }
@@ -503,7 +521,9 @@ export interface DB {
   extension_state: ExtensionState;
   feed_items: FeedItems;
   feeds: Feeds;
+  invitations: Invitations;
   leases: Leases;
+  member_grants: MemberGrants;
   member_notifications: MemberNotifications;
   members: Members;
   memories: Memories;

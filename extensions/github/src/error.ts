@@ -30,7 +30,7 @@ export const errors = {
   error_github_denied: {
     kind: 'denied',
     description: 'The GitHub token may not run #{operation}.',
-    fix: 'Give the token, or the App installation, access to the repository and the issues permission.',
+    fix: 'Give the token, or the App installation, access to the repository and the permission #{operation} needs, such as Checks for checks.* or Issues for issues.*.',
   },
   error_github_rerun_not_permitted: {
     kind: 'denied',

@@ -745,7 +745,7 @@ describe('cardToPr', () => {
     expect(plans[0]).not.toContain('Your last reply');
     expect(plans[1]).toContain('Your last reply did not match the format asked for above.');
     expect(plans[1]).toContain('- title: at most 200 characters; yours had 201');
-    expect(plans[1]).toContain('- summary: at most 4000 characters; yours had 4001');
+    expect(plans[1]).not.toContain('- summary:');
     expect(plans[1]).toContain('Reply again with the whole answer');
     expect(state.stored.get('slot')).not.toHaveProperty('reask');
   });
@@ -754,12 +754,12 @@ describe('cardToPr', () => {
     const state = world();
     state.replies.plan = JSON.stringify({
       ...JSON.parse(state.replies.plan ?? ''),
-      summary: 's'.repeat(4001),
+      title: 't'.repeat(201),
     });
     const driven = await drive(flow(state), state, team);
     expect(driven.reached.slice(5)).toEqual(['plan', 'planned', 'plan', 'planned']);
     expect(driven.failure?.code).toBe('error_flow_answer_invalid');
-    expect(driven.failure?.message).toContain('summary');
+    expect(driven.failure?.message).toContain('title');
     expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
     expect(state.log).not.toContain(`slot:${base}`);
   });
@@ -771,6 +771,17 @@ describe('cardToPr', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(state.drafts[0]?.body).toContain(summary);
+  });
+
+  test('a plan summary past 4000 characters is cut at a word, and the run goes on', async () => {
+    const state = world();
+    const summary = `${'word '.repeat(800)}qqzzqq`;
+    state.replies.plan = JSON.stringify({ ...JSON.parse(state.replies.plan ?? ''), summary });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(1);
+    expect(state.drafts[0]?.body).toContain('word word');
+    expect(state.drafts[0]?.body).not.toContain('qqzzqq');
   });
 
   test("a run parked on triage's question before triage stopped asking still goes to the planner with the person's answer", async () => {
@@ -1399,8 +1410,10 @@ describe('review loop', () => {
         `${question}\n\nOr reply to this card with one of these answers as the first line of your comment, and anything I should do differently on the lines after it:\n- One more round\n- Ship as it is\n- Stop\n\nThe first answer, here or in the web app, is the one I use.`,
       ],
     ]);
+    const brief =
+      'My last fix brought the code back to an earlier version, and one review finding is still open; should I try one more round, ship it as it is, or stop?';
     expect(state.notified).toEqual([
-      { key: 'question:park', notice: { kind: 'question', card: noticeCard, question } },
+      { key: 'question:park', notice: { kind: 'question', card: noticeCard, question, brief } },
     ]);
     const park = flow(state).steps.find((step) => step.name === 'park');
     expect(park).toMatchObject({ kind: 'wait', on: 'person', timeoutSeconds: null });
@@ -1420,9 +1433,12 @@ describe('review loop', () => {
     const [first, second] = state.asked.map((entry) => entry.prompt);
     expect(first).toBe(second ?? '');
     const question = first ?? '';
+    const brief =
+      'My last fix brought the code back to an earlier version, and one review finding is still open; should I try one more round, ship it as it is, or stop?';
+    const notice = { kind: 'question', card: noticeCard, question, brief } as const;
     expect(state.notified.slice(0, 2)).toEqual([
-      { key: 'question:park', notice: { kind: 'question', card: noticeCard, question } },
-      { key: 'question:park:2', notice: { kind: 'question', card: noticeCard, question } },
+      { key: 'question:park', notice },
+      { key: 'question:park:2', notice },
     ]);
     expect(
       comments(state)
@@ -1929,8 +1945,10 @@ describe('implementer retry', () => {
         recommendation: 'stop',
       },
     ]);
+    const brief =
+      'My change failed the same way twice in a row; should I try one more round, or stop?';
     expect(state.notified).toEqual([
-      { key: 'question:blocked', notice: { kind: 'question', card: noticeCard, question } },
+      { key: 'question:blocked', notice: { kind: 'question', card: noticeCard, question, brief } },
     ]);
     const again = world();
     again.verifyExit = { exitCode: 1, timedOut: false };
@@ -2745,9 +2763,10 @@ describe('verify', () => {
         ]),
       ],
     ]);
-    expect(state.notified).toEqual([
-      { key: 'question:hold', notice: { kind: 'question', card: noticeCard, question: prompt } },
-    ]);
+    const brief =
+      'Before opening a pull request, I found a risk a person should judge: The submit path also writes payments, and no check drove it; should I open the pull request anyway, or stop?';
+    const notice = { kind: 'question', card: noticeCard, question: prompt, brief } as const;
+    expect(state.notified).toEqual([{ key: 'question:hold', notice }]);
   });
 
   test('a hold with no question or no recommendation goes back to the verifier once, naming what is missing', async () => {
@@ -2836,7 +2855,7 @@ describe('verify', () => {
     expect(driven.waiting).toBe('hold');
     expect(state.log).not.toContain('forge:branch');
     expect(state.asked.map((entry) => entry.prompt)).toEqual([
-      recommended(approvalQuestion, 'Ship as it is'),
+      recommended(approvalQuestion.prompt, 'Ship as it is'),
     ]);
     expect(state.asked.map((entry) => entry.recommendation)).toEqual(['ship']);
   });

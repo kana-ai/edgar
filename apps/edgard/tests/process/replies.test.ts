@@ -64,7 +64,7 @@ function harness(
     lines.push(line);
   });
   const asks = {
-    mayAsk: () => true,
+    mayAsk: async () => true,
     reply: async (thread: string, text: string) => {
       said.push(`${thread} ${text}`);
     },
@@ -72,7 +72,7 @@ function harness(
   };
   const handler = replyHandler(
     {
-      access,
+      access: async () => ok(access),
       memberOf: async (email) => ok(members.get(email)),
       answer: async (input, context) => {
         calls.push({ input, email: context.scope.email, key: context.scope.key });
@@ -219,14 +219,14 @@ describe('replyHandler', () => {
     const bug = new Error('a bug');
     const thrower = replyHandler(
       {
-        access,
+        access: async () => ok(access),
         memberOf: async () => {
           throw bug;
         },
         answer: async () => ok({ runId: run, version: 1 }),
         ask: async () => err(problem(errors, 'error_chat_member_only')),
         asks: {
-          mayAsk: () => true,
+          mayAsk: async () => true,
           reply: async () => undefined,
           logger: createLogger(() => undefined),
         },

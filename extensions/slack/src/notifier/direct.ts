@@ -6,7 +6,6 @@ import {
   type Result,
 } from '@edgar/core';
 import { slack } from '../client/api';
-import { footer } from '../format/markup';
 import type { Accounts, SlackAccess } from './people';
 import { eventType, textOf } from './post';
 
@@ -35,10 +34,9 @@ export async function direct(
   const written =
     notice.kind === 'health' ? ok(notice.summary) : await textOf(notice, people, signal);
   if (!written.ok) return written;
-  const last = footer(notice.context, []);
   const body = {
     channel,
-    text: last === '' ? written.value : `${written.value}\n${last}`,
+    text: written.value,
     unfurl_links: false,
     unfurl_media: false,
     metadata: { event_type: eventType, event_payload: { op: delivery.operationId } },

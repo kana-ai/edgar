@@ -127,16 +127,27 @@ describe('tellEnded', () => {
     expect(await toldOf(database(), fence.runId)).toEqual({
       comments: [],
       notices: [
-        { kind: 'ended', card: { title: 'Test run' }, text: endedText('failed'), link: 'Open run' },
+        {
+          kind: 'ended',
+          card: { title: 'Test run' },
+          text: endedText('failed'),
+          link: 'Open run',
+          brief:
+            'My run stopped on a failure I could not get past; can someone look at it before it is retried?',
+        },
       ],
     });
   });
 
-  test("posts one ended notice with the card's key and the comment's sentence for a run on a card that never posted, and a second pass posts nothing more", async () => {
+  test("posts one ended notice with the card's short key, never the tracker's own id, and the comment's sentence for a run on a card that never posted, and a second pass posts nothing more", async () => {
     const fence = await runningRun(database());
     await database()
       .updateTable('runs')
-      .set({ ticket: 'ENG-412', settings: jsonb({ tracker: 'linear' }) })
+      .set({
+        ticket: '00000000-0000-4000-8000-000000000412',
+        input: jsonb({ item: { key: 'ENG-412' } }),
+        settings: jsonb({ tracker: 'linear' }),
+      })
       .where('id', '=', fence.runId)
       .execute();
     const end = () =>
@@ -154,8 +165,35 @@ describe('tellEnded', () => {
           card: { id: 'ENG-412', title: 'Test run' },
           text: endedText({ stage: 'plan' }),
           link: 'Open run ENG-412',
+          brief: 'The plan step ran out of time; should someone give it longer and retry the run?',
         },
       ],
+    });
+  });
+
+  test("names a retry from a later stage by the first run's card key, though its own input is that stage's state", async () => {
+    const first = await runningRun(database());
+    await database()
+      .updateTable('runs')
+      .set({ input: jsonb({ item: { key: 'ENG-412' } }) })
+      .where('id', '=', first.runId)
+      .execute();
+    const retry = await runningRun(database());
+    await database()
+      .updateTable('runs')
+      .set({
+        retry_of: first.runId,
+        retry_from_stage: 2,
+        input: jsonb({ input: { item: { key: 'ENG-412' } }, plan: 'unused' }),
+      })
+      .where('id', '=', retry.runId)
+      .execute();
+    await transaction(database(), async (open) => {
+      await tellEnded(open, retry.runId, 'deadline');
+      return ok(undefined);
+    });
+    expect(await toldOf(database(), retry.runId)).toMatchObject({
+      notices: [{ kind: 'ended', card: { id: 'ENG-412' }, link: 'Open run ENG-412' }],
     });
   });
 

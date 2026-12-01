@@ -78,7 +78,7 @@ export async function checked(
   const spent = next.failures.length >= ports.limits.maxAttempts;
   if (!repeated && !spent) return ok(new Jump('implement', next));
   const recommendation = repeated ? 'stop' : 'one_more_round';
-  const prompt = blockedQuestion(
+  const asked = blockedQuestion(
     refusal.message,
     outputs,
     repeated ? undefined : next.failures.length,
@@ -86,7 +86,7 @@ export async function checked(
   );
   const options = optionsOf(RetryOption.options);
   return ok(
-    await ask(ports, context, next, { waitStep: 'blocked', prompt, options, recommendation }),
+    await ask(ports, context, next, { waitStep: 'blocked', ...asked, options, recommendation }),
   );
 }
 
@@ -133,7 +133,7 @@ export async function decided(
   const next = nextRound(state.rounds, limits, state.plan.paths);
   if (next.continue) return ok(state);
   if (next.stop.kind === 'clean') return ok(new Jump('stage-vet', state));
-  const question = parkQuestion(next.stop, state.rounds.at(-1)?.upheld ?? []).question;
+  const { question } = parkQuestion(next.stop, state.rounds.at(-1)?.upheld ?? []);
   const advice = advised(question, parkRecommendation(next.stop, state.rounds));
   const options = optionsOf(ParkOption.options);
   return ok(

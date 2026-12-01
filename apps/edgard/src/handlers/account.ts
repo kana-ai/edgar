@@ -1,5 +1,12 @@
-import { authorize, type Roles, type Scope } from '@edgar/access';
-import { ProjectName } from '@edgar/configuration';
+import {
+  authorize,
+  holdsAnyRole,
+  rolesOf,
+  storedAccess,
+  type Roles,
+  type Scope,
+} from '@edgar/access';
+import { ProjectName, type AccessSection } from '@edgar/configuration';
 import { err, ok, problem, type Problem, type Result } from '@edgar/core';
 import { read, transaction, type Database } from '@edgar/database';
 import { errors } from '../error';
@@ -9,10 +16,10 @@ import { pageInMemory } from './cursor';
 import { visibleProjects } from './projects';
 import { phaseOf, waitsOnPerson } from './filters';
 
-/** What the account and member handlers read from: the database, and each email's roles from `[access]`. */
+/** What the account and member handlers read from: the database, and `[access]`, the seed of roles the database does not hold yet. */
 export interface AccountDependencies {
   readonly database: Database;
-  readonly rolesOf: (email: string) => Roles;
+  readonly access: AccessSection;
 }
 
 /**
@@ -143,13 +150,13 @@ function sharesAProject(roles: Roles, projects: readonly ProjectName[]): boolean
 }
 
 /**
- * Builds the handler that lists one page of the members who are not archived, by email, with their workspace roles. A workspace admin sees everyone; anyone else sees only the members who share a project they can see. No table records when a member was last seen, so that is null.
+ * Builds the handler that lists one page of the members who hold a role, by email, with the workspace roles they hold now. A workspace admin sees everyone; anyone else sees only the members who share a project they can see. No table records when a member was last seen, so that is null.
  * shortcut: every member's email is read to filter and count the visible ones before the page is cut; page in SQL when workspaces hold thousands of members.
- * @param dependencies The database and the role lookup.
+ * @param dependencies The database and `[access]`.
  * @returns The handler.
  */
 export function createMembers(dependencies: AccountDependencies): Handler<'members'> {
-  const { database, rolesOf } = dependencies;
+  const { database, access } = dependencies;
   return async (input, context) => {
     const visible = await visibleProjects(database, context.scope);
     if (!visible.ok) return visible;
@@ -158,19 +165,26 @@ export function createMembers(dependencies: AccountDependencies): Handler<'membe
       return name.success ? [name.data] : [];
     });
     const admin = context.scope.roleIn(undefined) === 'admin';
-    const rows = await read(database, (reader) =>
-      reader.selectFrom('members').select('email').where('archived_at', 'is', null).execute(),
-    );
+    const rows = await read(database, async (reader) => ({
+      emails: await reader
+        .selectFrom('members')
+        .select('email')
+        .where('archived_at', 'is', null)
+        .execute(),
+      now: await storedAccess(reader, access),
+    }));
     if (!rows.ok) return rows;
-    const shown = rows.value
+    const roles = (email: string) => rolesOf(rows.value.now, email);
+    const shown = rows.value.emails
       .map((row) => row.email)
-      .filter((email) => admin || sharesAProject(rolesOf(email), projects))
+      .filter((email) => holdsAnyRole(roles(email)))
+      .filter((email) => admin || sharesAProject(roles(email), projects))
       .toSorted((left, right) => (left < right ? -1 : 1));
     const page = pageInMemory(shown, (email) => email, input);
     return ok({
       members: page.rows.map((email) => ({
         email,
-        role: rolesOf(email).workspace,
+        role: roles(email).workspace,
         lastSeenAt: null,
       })),
       count: page.count,

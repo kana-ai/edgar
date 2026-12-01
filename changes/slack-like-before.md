@@ -1,0 +1,3 @@
+### Changed
+
+- Slack shows questions, cards only a person can resolve, and runs that ended on their own as earlier versions did: the card's key, title and source, then `Requires a human:` and one sentence that ends in a question mark, never cut. The long text, logs, the recommended answer and the run link stay on the card and the run's page. The source after a title is plain text, a run's ending never names a step, an error code or a tracker's internal id, and no message ends with a line of pull requests or a run link. Thread replies say "Answered by <name>. Picking it back up.", "This has been taken by <name>." and "Requires a human again (@person): ...". See [Slack](docs/guides/slack.md).

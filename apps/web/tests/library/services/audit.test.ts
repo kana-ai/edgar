@@ -14,6 +14,7 @@ const now = new Date('2026-11-30T15:00:00Z');
 const entry = (overrides: Partial<Entry> = {}): Entry => ({
   at: '2026-11-30T11:20:00Z',
   actor: 'Ada Park',
+  actorEmail: 'ada@example.com',
   action: 'setting.changed',
   kind: 'setting',
   target: 'limits.run_usd',
@@ -97,12 +98,46 @@ describe('auditOf', () => {
 
   test('words an action it does not know by its target, without a kind, and one whose detail is not as known the same way', () => {
     const rows = rowsOf([
-      entry({ action: 'member.removed', kind: null, target: 'jon@example.com', detail: {} }),
+      entry({ action: 'member.renamed', kind: null, target: 'jon@example.com', detail: {} }),
       entry({ action: 'key.tested', kind: 'key', target: 'K', detail: { result: 'maybe' } }),
     ]);
     expect(rows.map(({ change, line, kind }) => [change, line, kind])).toEqual([
-      ['Changed jon@example.com', 'member.removed', undefined],
+      ['Changed jon@example.com', 'member.renamed', undefined],
       ['Changed K', 'key.tested', 'key'],
+    ]);
+  });
+});
+
+describe('auditOf, for members and invitations', () => {
+  test('names a member by name and anyone else by email, and says a member who removed themself left', () => {
+    const member = (action: string, target: string, detail: Entry['detail']) =>
+      entry({ action, kind: 'member', target, detail });
+    const people = [{ value: 'theo@example.com', label: 'Theo Grant' }];
+    const page = {
+      entries: [
+        member('member.role_changed', 'theo@example.com', { before: 'operator', after: 'viewer' }),
+        member('member.removed', 'jon@example.com', { role: 'viewer' }),
+        member('member.removed', 'ada@example.com', { role: 'operator' }),
+        member('invitation.created', 'priya@example.com', { role: 'operator' }),
+        member('invitation.revoked', 'theo@example.com', {}),
+        member('invitation.accepted', 'kai@example.com', { role: 'operator' }),
+      ],
+      count: 6,
+      nextCursor: null,
+    };
+    const rows = auditOf(page, firstAudit, people, now, 'UTC').rows;
+    expect(rows.map(({ change, line }) => [change, line])).toEqual([
+      ['Changed the role of Theo Grant', 'Operator → Viewer'],
+      ['Removed jon@example.com', 'was Viewer'],
+      ['Left the workspace', 'was Operator'],
+      ['Invited priya@example.com', 'as Operator'],
+      ['Revoked the invitation for Theo Grant', undefined],
+      ['Accepted the invitation', 'as Operator'],
+    ]);
+    expect(rows[0]?.detail.lines).toEqual([
+      ['before', 'Operator'],
+      ['after', 'Viewer'],
+      ['by', 'Ada Park'],
     ]);
   });
 });

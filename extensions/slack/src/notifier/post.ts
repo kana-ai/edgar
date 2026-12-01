@@ -2,9 +2,7 @@ import {
   err,
   ok,
   problem,
-  type Notice,
   type NoticeDelivery,
-  type NoticePull,
   type ProviderError,
   type Result,
 } from '@edgar/core';
@@ -14,8 +12,7 @@ import { badAnswer, notSent } from '../client/mapping';
 import { errors } from '../error';
 import { announcement } from '../format/announce';
 import { askBlocks, askText } from '../format/ask';
-import { footer } from '../format/markup';
-import { declinedText, endedText, questionText, updateText } from '../format/question';
+import { questionText, updateText } from '../format/question';
 import { mentions, type Accounts, type SlackAccess } from './people';
 import { channelPattern, placeOf, threadOf, type Channels, type SlackNotice } from './thread';
 
@@ -55,11 +52,11 @@ export async function textOf(
       return mention.ok ? ok(announcement(notice, mention.value)) : mention;
     }
     case 'question':
-      return ok(questionText(notice.card, notice.question, notice.context));
+      return ok(questionText(notice.card, notice.brief, notice.question));
     case 'declined':
-      return ok(declinedText(notice.card, notice.reason));
+      return ok(questionText(notice.card, notice.brief, notice.reason));
     case 'ended':
-      return ok(endedText(notice.card, notice.text, notice.context?.run, notice.link));
+      return ok(questionText(notice.card, notice.brief, notice.text));
     case 'ask': {
       const asked = notice.people.slice(0, askPeopleLimit);
       const ids = await mentions(
@@ -69,17 +66,14 @@ export async function textOf(
       );
       if (!ids.ok) return ids;
       const named = asked.map((person, index) => [person, ids.value[index]] as const);
-      return ok(askText(notice.card, notice.question, named, notice.context));
+      return ok(askText(notice.card, notice.brief, notice.question, named));
     }
     case 'question_update': {
       const update = notice.update;
-      const email =
-        update.kind === 'asked_again' || update.kind === 'answered' || update.kind === 'taken'
-          ? update.by?.email
-          : undefined;
+      const email = update.kind === 'asked_again' ? update.by?.email : undefined;
       const mention = await people.mention(email, signal);
       if (!mention.ok) return mention;
-      const text = updateText(update, mention.value, notice.context?.run);
+      const text = updateText(update, mention.value);
       if (text !== undefined) return ok(text);
       const found = problem(errors, 'error_slack_nobody_to_ask');
       return err(notSent(found, { operation, target: notice.thread, read: false }));
@@ -88,17 +82,6 @@ export async function textOf(
       notice satisfies never;
       throw new Error('unreachable');
   }
-}
-
-/**
- * The pull requests a notice's own text already shows: an announcement's list, and a question's bullets.
- * @param notice The notice.
- * @returns The pull requests shown.
- */
-function shownPulls(notice: Notice): readonly NoticePull[] {
-  if (notice.kind === 'pulls_ready' || notice.kind === 'review_done') return notice.pulls;
-  if (notice.kind === 'question' || notice.kind === 'ask') return notice.context?.pulls ?? [];
-  return [];
 }
 
 /**
@@ -120,8 +103,7 @@ export async function post(
   if (!place.ok) return place;
   const written = await textOf(delivery.notice, people, signal);
   if (!written.ok) return written;
-  const last = footer(delivery.notice.context, shownPulls(delivery.notice));
-  const text = last === '' ? written.value : `${written.value}\n${last}`;
+  const text = written.value;
   const { channel, parent } = place.value;
   const body = {
     channel,

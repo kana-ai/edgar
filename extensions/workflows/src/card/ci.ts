@@ -31,10 +31,13 @@ export async function recycled(
   const { failing } = state.ci;
   if (failing === null) return ok(new Jump(settled(state.ci) ? 'ready' : 'ci-3', state));
   if (state.repairs < ports.limits.maxRepairs) return ok(state);
-  const prompt = ciFailingQuestion(failing.check, state.repairs);
+  const asked = ciFailingQuestion(failing.check, state.repairs);
   const options = optionsOf(RetryOption.options);
   return ok(
-    new Jump('ci-park', await ask(ports, context, state, { waitStep: 'ci-park', prompt, options })),
+    new Jump(
+      'ci-park',
+      await ask(ports, context, state, { waitStep: 'ci-park', ...asked, options }),
+    ),
   );
 }
 
@@ -60,9 +63,9 @@ export async function repaired(
   const { value: said, state } = read.value;
   if ('refusal' in said) {
     const check = state.ci.failing?.check ?? 'CI';
-    const prompt = ciFailingQuestion(check, state.repairs, said.refusal);
+    const asked = ciFailingQuestion(check, state.repairs, said.refusal);
     const options = optionsOf(RetryOption.options);
-    const parked = await ask(ports, context, state, { waitStep: 'ci-park', prompt, options });
+    const parked = await ask(ports, context, state, { waitStep: 'ci-park', ...asked, options });
     return ok(new Jump('ci-park', parked));
   }
   return ok({ ...state, repairs: state.repairs + 1, ci: { ...state.ci, failing: null } });

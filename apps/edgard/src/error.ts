@@ -392,9 +392,33 @@ export const errors = {
   },
   error_last_admin: {
     kind: 'conflict',
-    description:
-      '#{email} is the last admin of the workspace, so leaving would leave it with no admin.',
-    fix: 'Make another member an admin first, then leave.',
+    description: '#{email} is the last admin of the workspace, which must keep one.',
+    fix: 'Make another member an admin first.',
+  },
+  error_member_not_found: {
+    kind: 'not_found',
+    description: 'No member of this workspace signs in as #{email}.',
+    fix: 'Check the address in edgar members; someone who never signed in gets a role from edgar.toml.',
+  },
+  error_member_own_role: {
+    kind: 'rejected',
+    description: 'You cannot change your own role or remove yourself as an Admin.',
+    fix: 'Ask another Admin, or leave with edgar account leave.',
+  },
+  error_invitation_member: {
+    kind: 'conflict',
+    description: '#{email} is already a member of this workspace.',
+    fix: 'Change their role in Members instead.',
+  },
+  error_invitation_changed: {
+    kind: 'conflict',
+    description: 'Someone sent another invitation to #{email} at the same moment.',
+    fix: 'Check Invitations, then send it again if it is still needed.',
+  },
+  error_invitation_not_found: {
+    kind: 'not_found',
+    description: 'No invitation waits for #{email}.',
+    fix: 'Check the address in edgar invitations.',
   },
   error_chat_send_denied: {
     kind: 'denied',

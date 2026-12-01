@@ -2,7 +2,6 @@ import { err, fromThrowing, ok, problem, type CallFailure, type Result } from '@
 import { Jump, type StepContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '@edgar/agents';
-import { cutAtWord } from './messages';
 import type { CardPorts } from './ports';
 import { type Reask, reaskReplyLimit, stop, type Stop } from './state';
 
@@ -115,16 +114,4 @@ export function reread<N extends string, S extends { readonly reask?: Reask | un
     : ['the top level: not JSON'];
   const reask = { step, problems, reply: reply.text.slice(0, reaskReplyLimit) };
   return ok(new Jump(step, { ...state, reask }));
-}
-
-/**
- * Text a model writes that no step branches on, such as a note or a reason, cut at a word past its limit, so a long text never throws a good answer away.
- * @param limit The most characters kept.
- * @returns The schema.
- */
-export function prose(limit: number) {
-  return z
-    .string()
-    .min(1)
-    .transform((text) => cutAtWord(text, limit) || text.slice(0, limit));
 }

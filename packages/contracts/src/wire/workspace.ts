@@ -38,18 +38,53 @@ export const PageQuery = z.strictObject({
 
 const PageTail = { count: z.number().int().min(0), nextCursor: z.string().max(400).nullable() };
 
+/** One member of the workspace by email, with their workspace role. */
+export const Member = z.strictObject({
+  email: z.email().max(320),
+  role: z.enum(['none', 'viewer', 'operator', 'admin']),
+  lastSeenAt: Instant.nullable(),
+});
+
 /** A page of the workspace's members and their roles, by email; `count` covers every member, and `nextCursor` is null on the last page. */
 export const Members = z.strictObject({
-  members: z
-    .array(
-      z.strictObject({
-        email: z.email().max(320),
-        role: z.enum(['none', 'viewer', 'operator', 'admin']),
-        lastSeenAt: Instant.nullable(),
-      }),
-    )
-    .max(200),
+  members: z.array(Member).max(200),
   ...PageTail,
+});
+
+/** Which member an Admin acts on, by email. */
+export const MemberTarget = z.strictObject({
+  email: z.string().trim().toLowerCase().max(320).pipe(z.email()),
+});
+
+/** The workspace role an Admin gives a member. */
+export const MemberRoleInput = z.strictObject({
+  ...MemberTarget.shape,
+  role: z.enum(['viewer', 'operator', 'admin']),
+});
+
+/** An invitation waiting for someone to sign in with its email: the role it gives, who sent it (null for the server's command line), and whether it expired. */
+export const Invitation = z.strictObject({
+  email: z.email().max(320),
+  role: z.enum(['viewer', 'operator', 'admin']),
+  invitedBy: z.email().max(320).nullable(),
+  createdAt: Instant,
+  expiresAt: Instant,
+  state: z.enum(['pending', 'expired']),
+});
+
+/** A page of the invitations not yet accepted or revoked, oldest first. */
+export const Invitations = z.strictObject({
+  invitations: z.array(Invitation).max(200),
+  ...PageTail,
+});
+
+/** An invitation an Admin revoked. */
+export const InvitationRevoked = z.strictObject({ revoked: z.literal(true) });
+
+/** A member an Admin took out of the workspace, and how many of their model keys were retired. */
+export const MemberRemoved = z.strictObject({
+  removed: z.literal(true),
+  keysRemoved: z.number().int().min(0),
 });
 
 /** One line of the doctor's report. */
@@ -246,13 +281,14 @@ export const AuditQuery = z.strictObject({
   offset: z.coerce.number<string | number>().int().min(0).max(100_000).optional(),
 });
 
-/** A page of the audit log, newest first: who did what to what, and when; `actor` is null for the server's own command line, `kind` is null for an action of a subject the log does not know, `count` covers every entry the filters keep, and `nextCursor` is null on the last page. */
+/** A page of the audit log, newest first: who did what to what, and when; `actor` is null for the server's own command line, `actorEmail` names the same member by email so a change a member made to themself can be told, `kind` is null for an action of a subject the log does not know, `count` covers every entry the filters keep, and `nextCursor` is null on the last page. */
 export const AuditLog = z.strictObject({
   entries: z
     .array(
       z.strictObject({
         at: Instant,
         actor: z.string().max(320).nullable(),
+        actorEmail: z.string().max(320).nullable(),
         action: z.string().max(64),
         kind: AuditKind.nullable(),
         target: z.string().max(200),

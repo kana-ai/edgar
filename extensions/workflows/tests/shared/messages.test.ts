@@ -2,11 +2,17 @@ import { describe, expect, test } from 'bun:test';
 import { answerWhere, upstreamId, type NoticePull } from '@edgar/core';
 import {
   blockedQuestion,
+  briefOf,
+  catchUpQuestion,
   declinedText,
+  holdQuestion,
   openedText,
+  ownBrief,
   questionNotice,
   reviseQuestion,
 } from '../../src/shared/messages';
+
+const asked = { prompt: 'Should I stop?', brief: 'My change failed; should I stop?' };
 
 const item = {
   upstreamId: upstreamId.parse('00000000-0000-4000-8000-000000000412'),
@@ -16,20 +22,22 @@ const item = {
 
 describe('questionNotice', () => {
   test("names the card by its short key, such as ENG-412, not the tracker's internal id", () => {
-    const { notice } = questionNotice({ ...item, key: 'ENG-412' }, 'park', 1, 'Should I stop?');
+    const { notice } = questionNotice({ ...item, key: 'ENG-412' }, 'park', 1, asked);
     expect(notice).toEqual({
       kind: 'question',
       card: { id: 'ENG-412', url: item.url, title: item.title, source: undefined },
       question: 'Should I stop?',
+      brief: 'My change failed; should I stop?',
     });
   });
 
   test("names a card read without a key by its title alone, never the tracker's internal id", () => {
-    const { notice } = questionNotice(item, 'park', 1, 'Should I stop?');
+    const { notice } = questionNotice(item, 'park', 1, asked);
     expect(notice).toEqual({
       kind: 'question',
       card: { id: undefined, url: item.url, title: item.title, source: undefined },
       question: 'Should I stop?',
+      brief: 'My change failed; should I stop?',
     });
   });
 });
@@ -42,9 +50,10 @@ describe('questionNotice with an open pull request', () => {
       url: 'https://github.com/acme/web/pull/13',
       title: 'Stop the crash',
     };
-    const asked = questionNotice(item, 'question', 1, 'Which?', [pull]);
-    expect(asked.notice).toMatchObject({ kind: 'question', context: { pulls: [pull] } });
-    expect(Object.keys(questionNotice(item, 'question', 1, 'Which?', []).notice)).not.toContain(
+    const which = { prompt: 'Which?', brief: 'Which?' };
+    const queued = questionNotice(item, 'question', 1, which, [pull]);
+    expect(queued.notice).toMatchObject({ kind: 'question', context: { pulls: [pull] } });
+    expect(Object.keys(questionNotice(item, 'question', 1, which, []).notice)).not.toContain(
       'context',
     );
   });
@@ -52,10 +61,13 @@ describe('questionNotice with an open pull request', () => {
 
 describe('blockedQuestion', () => {
   test('asks, shows each log, and says where to answer last', () => {
-    const text = blockedQuestion('These checks did not pass: lint.', [
+    const question = blockedQuestion('These checks did not pass: lint.', [
       { check: 'lint', tail: 'src/a.ts: 1 problem' },
     ]);
-    expect(text).toBe(
+    expect(question.brief).toBe(
+      'My change failed the same way twice in a row; should I try one more round, or stop?',
+    );
+    expect(question.prompt).toBe(
       `My change failed the same way twice in a row. These checks did not pass: lint. Should I try one more round, or stop?\n\nThe last lines of lint:\n\`\`\`\nsrc/a.ts: 1 problem\n\`\`\`\n\n${answerWhere}`,
     );
   });
@@ -69,10 +81,13 @@ describe('model text in a message', () => {
   });
 
   test("ends the reviser's question with a question mark, whatever it ended with", () => {
-    expect(reviseQuestion('Should the redirect keep the query string.')).toBe(
+    expect(reviseQuestion('Should the redirect keep the query string.').prompt).toBe(
       `Should the redirect keep the query string? ${answerWhere}`,
     );
-    expect(reviseQuestion('Keep the query string?')).toBe(`Keep the query string? ${answerWhere}`);
+    expect(reviseQuestion('Keep the query string?')).toEqual({
+      prompt: `Keep the query string? ${answerWhere}`,
+      brief: 'Keep the query string?',
+    });
   });
 });
 
@@ -92,5 +107,46 @@ describe('openedText', () => {
     expect(openedText('link', 'passed', 'none', ' ')).toStartWith(
       'I opened a pull request for this: link.',
     );
+  });
+});
+
+describe('the brief a chat channel shows', () => {
+  test('joins what happened and the choice into one sentence that ends in a question mark', () => {
+    expect(briefOf('Should I try once more, or stop?', 'CI still fails.')).toBe(
+      'CI still fails; should I try once more, or stop?',
+    );
+  });
+
+  test('takes the first account that fits, and the choice alone when none does, never cutting it', () => {
+    const long = 'x'.repeat(300);
+    expect(briefOf('Should I stop?', long, 'It failed')).toBe('It failed; should I stop?');
+    expect(briefOf('Should I stop?', long)).toBe('Should I stop?');
+  });
+
+  test("keeps a model's own question only when it is one line that fits and asks", () => {
+    expect(ownBrief('  Keep the\nquery string? ', 'Fallback?')).toBe('Keep the query string?');
+    expect(ownBrief('Keep the query string.', 'Fallback?')).toBe('Fallback?');
+    expect(ownBrief(`${'y'.repeat(240)}?`, 'Fallback?')).toBe('Fallback?');
+  });
+
+  test("a held change asks the verifier's question, or names the risk when it fits", () => {
+    expect(holdQuestion('It touches billing', 'Is a refund ever negative?').brief).toBe(
+      'Is a refund ever negative?',
+    );
+    expect(holdQuestion('It touches billing').brief).toBe(
+      'Before opening a pull request, I found a risk a person should judge: It touches billing; should I open the pull request anyway, or stop?',
+    );
+  });
+
+  test('a catch-up names the base branch but no link, since the channel shows the card', () => {
+    const question = catchUpQuestion(
+      '[acme/web#13](https://github.com/acme/web/pull/13)',
+      'main',
+      'x',
+    );
+    expect(question.brief).toBe(
+      'My pull request conflicts with main, and I could not merge main into it twice; should I try once more, or stop?',
+    );
+    expect(question.prompt).toContain('acme/web#13');
   });
 });

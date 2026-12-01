@@ -6,10 +6,12 @@ import {
   adminOf,
   adminPages,
   budgetsOf,
+  remindersOf,
   changeStateOf,
   conflictOf,
   deniedOf,
   firstChangedLine,
+  invitationsOf,
   keysOf,
   loadSettings,
   memberPages,
@@ -89,9 +91,8 @@ const doctor: OutputOf<'doctor'> = {
   nextCursor: '000001',
 };
 const removal = (email: string) => ({
-  what: `${email} loses access once edgard restarts.`,
-  after:
-    'Their grant stays in edgar.toml with the role none, so the default role does not reach them.',
+  what: `${email} loses access at their next request.`,
+  after: 'The model keys they stored are retired; runs they started keep going.',
 });
 
 describe('pageOf', () => {
@@ -161,6 +162,7 @@ describe('pages', () => {
         'members',
         'models',
         'budgets',
+        'reminders',
         'pause',
         'files',
         'audit',
@@ -211,7 +213,7 @@ describe('pauseReasonOf', () => {
 });
 
 describe('settingsOf', () => {
-  test('reads the name from edgar.toml, counts the checks with the skipped ones, and lists members and invites from the grants', () => {
+  test('reads the name from edgar.toml, counts the checks with the skipped ones, lists members with the roles the server gives and invites from the grants', () => {
     const data = settingsOf(settings, members, ada, doctor, 'Europe/Berlin');
     expect({
       profile: data.profile,
@@ -257,6 +259,16 @@ describe('settingsOf', () => {
           addedBy: 'edgar.toml',
           you: false,
           removal: removal('bo@example.com'),
+        },
+        {
+          id: 'dee@example.com',
+          name: 'dee',
+          email: 'dee@example.com',
+          role: 'operator',
+          lastActive: 'Not recorded',
+          addedBy: 'edgar.toml',
+          you: false,
+          removal: removal('dee@example.com'),
         },
       ],
       invites: [
@@ -393,6 +405,38 @@ describe('budgetsOf', () => {
 
   test('reads no budget from another table', () => {
     expect(budgetsOf('[workspace]\ndaily_usd = 9\n', undefined).daily).toBe('');
+  });
+});
+
+describe('remindersOf', () => {
+  const zone = 'Europe/Berlin · UTC+1';
+
+  test('reads [reminders] as written, with the zone quiet hours follow', () => {
+    const set = `${content}\n[reminders]\nenabled = true # on\nfirst_after = "30m"\nevery = "2h"\nquiet = "20:00-08:00"\n`;
+    expect(remindersOf(set, zone)).toEqual({
+      enabled: true,
+      firstAfter: '30m',
+      every: '2h',
+      quiet: '20:00-08:00',
+      zone,
+    });
+  });
+
+  test('shows the defaults edgard applies when a key or the table is not set', () => {
+    expect([
+      remindersOf(content, zone),
+      remindersOf(`${content}\n[reminders]\nevery = "8h"\n`, zone),
+    ]).toEqual([
+      { enabled: false, firstAfter: '1h', every: '4h', quiet: 'off', zone },
+      { enabled: false, firstAfter: '1h', every: '8h', quiet: 'off', zone },
+    ]);
+  });
+
+  test('reads no reminder setting from another table', () => {
+    expect(remindersOf('[workspace]\nenabled = true\nevery = "8h"\n', zone)).toMatchObject({
+      enabled: false,
+      every: '4h',
+    });
   });
 });
 
@@ -784,7 +828,7 @@ describe('loadSettings', () => {
       data?.members.map((member) => member.email),
       data?.general.checks?.map((check) => check.name),
     ]).toEqual([
-      ['ada@example.com', 'bo@example.com', 'eve@example.com'],
+      ['ada@example.com', 'bo@example.com', 'dee@example.com', 'eve@example.com'],
       ['EDGAR_SOCKET not set', 'unset', 'ready'],
     ]);
   });
@@ -935,5 +979,36 @@ describe('loadSettings', () => {
     const { client } = routedClient(answer(refused, refused));
     const load = await loadSettings(client, ada, now, 'UTC', 'UTC');
     expect(load.kind === 'refused' ? load.refusal.code : load.kind).toBe('not_permitted');
+  });
+});
+
+describe('invitationsOf', () => {
+  const now = new Date('2026-12-01T12:00:00Z');
+  const row = {
+    email: 'new@example.com',
+    role: 'viewer',
+    invitedBy: 'ada@example.com',
+    createdAt: '2026-12-01T10:00:00.000Z',
+    expiresAt: '2026-12-04T10:00:00.000Z',
+    state: 'pending',
+  } as const;
+  const granted = [
+    {
+      email: 'new@example.com',
+      role: 'operator',
+      left: 'Not signed in yet',
+      addedBy: 'edgar.toml',
+    },
+    { email: 'cy@example.com', role: 'operator', left: 'Not signed in yet', addedBy: 'edgar.toml' },
+  ] as const;
+
+  test('lists sent invitations with the days left, then the grants of emails not invited', () => {
+    const late = { ...row, email: 'late@example.com', invitedBy: null, state: 'expired' } as const;
+    const answer = { invitations: [row, late], count: 2, nextCursor: null };
+    expect(invitationsOf(answer, granted, now)).toEqual([
+      { email: 'new@example.com', role: 'viewer', left: '3 days left', addedBy: 'ada@example.com' },
+      { email: 'late@example.com', role: 'viewer', left: 'Expired', addedBy: 'Command line' },
+      granted[1],
+    ]);
   });
 });

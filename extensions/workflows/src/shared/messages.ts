@@ -6,6 +6,7 @@ import {
   type NoticePull,
 } from '@edgar/core';
 import type { QueuedNotice } from '@edgar/engine';
+import { z } from 'zod';
 import type { Plan } from '../card/plan';
 import type { QuestionOption } from './ports';
 import type { RunInput } from './state';
@@ -22,8 +23,51 @@ export function recommended(prompt: string, label: string): string {
   return at === -1 ? `${prompt} ${said}` : `${prompt.slice(0, at)}${said} ${prompt.slice(at)}`;
 }
 
+/** A question a person is asked: the full text the card and the web app show, and the one sentence a chat channel shows instead. */
+export interface Asking {
+  readonly prompt: string;
+  readonly brief: string;
+}
+
+/** The most characters a brief holds, as earlier versions kept every question a channel saw. */
+const longestBrief = 240;
+
+/**
+ * Joins what happened and the choice into the one sentence a chat channel asks, taking the first account of what happened that fits, so a brief is never cut; with none that fits, the choice stands alone.
+ * @param choice The choice, a question such as "Should I try once more, or stop?".
+ * @param happened What happened, longest first, each without its full stop.
+ * @returns The sentence, ending in the choice's question mark.
+ */
+export function briefOf(choice: string, ...happened: readonly string[]): string {
+  const ask = `${choice.charAt(0).toLowerCase()}${choice.slice(1)}`;
+  for (const said of happened) {
+    let head = said.replace(/\s+/g, ' ').trim();
+    while (head.endsWith('.') || head.endsWith(' ')) head = head.slice(0, -1);
+    const joined = `${head}; ${ask}`;
+    if (head !== '' && joined.length <= longestBrief) return joined;
+  }
+  return choice;
+}
+
+/**
+ * Takes a model's own question as the brief when it is one line that fits and ends in a question mark, and the fallback otherwise, so a brief is never cut.
+ * @param question The model's question.
+ * @param fallback The brief to use instead.
+ * @returns The brief.
+ */
+export function ownBrief(question: string, fallback: string): string {
+  const folded = question.replace(/\s+/g, ' ').trim();
+  return folded.length <= longestBrief && folded.endsWith('?') ? folded : fallback;
+}
+
 /** The choice a parked review loop offers, in the order of its answers. */
 export const parkChoice = 'Should I try one more round, ship it as it is, or stop?';
+
+/** The choice a parked implement or verify offers. */
+const retryChoice = 'Should I try one more round, or stop?';
+
+/** The choice a parked CI repair or catch-up offers. */
+const onceMoreChoice = 'Should I try once more, or stop?';
 
 /** What a card says when a person answered stop: no pull request was opened, since both person waits come before the branch. */
 export const stoppedText = "Stopped as asked. I didn't open a pull request.";
@@ -63,6 +107,18 @@ export function cutAtWord(text: string, limit: number): string {
   const cut = text.slice(0, limit + 1);
   const space = cut.lastIndexOf(' ');
   return (space > 0 ? cut.slice(0, space) : text.slice(0, limit)).replace(/[\s,;:.-]+$/, '');
+}
+
+/**
+ * Text a model writes that no step branches on, such as a note or a reason, cut at a word past its limit, so a long text never throws a good answer away.
+ * @param limit The most characters kept.
+ * @returns The schema.
+ */
+export function prose(limit: number) {
+  return z
+    .string()
+    .min(1)
+    .transform((text) => cutAtWord(text, limit) || text.slice(0, limit));
 }
 
 /**
@@ -233,19 +289,19 @@ function lastLines(text: string, room: number): string {
  * @param outputs The end of each failed check's output, when checks refused the change.
  * @param attempts The attempts spent when the limit parked it, or undefined for a repeat.
  * @param advice The label of the answer Edgar recommends, said just before where to answer.
- * @returns The question, then the logs, then where to answer, so the answer line is the last thing read.
+ * @returns The question, then the logs, then where to answer, so the answer line is the last thing read, and its brief.
  */
 export function blockedQuestion(
   refusal: string,
   outputs: readonly { readonly check: string; readonly tail: string }[] = [],
   attempts?: number,
   advice?: string,
-): string {
+): Asking {
   const opening =
     attempts === undefined
       ? 'My change failed the same way twice in a row.'
       : `I tried ${attempts} times, the most this workspace allows, and my change still fails.`;
-  let text = `${opening} ${sentence(clip(refusal, 140))} Should I try one more round, or stop?`;
+  let text = `${opening} ${sentence(clip(refusal, 140))} ${retryChoice}`;
   const answer = `\n\n${advice === undefined ? '' : `I recommend: ${advice}. `}${answerWhere}`;
   for (const output of outputs) {
     const head = `\n\nThe last lines of ${output.check}:\n\`\`\`\n`;
@@ -253,28 +309,39 @@ export function blockedQuestion(
     if (room < 1) break;
     text += `${head}${lastLines(output.tail, room)}\n\`\`\``;
   }
-  return `${text}${answer}`;
+  return { prompt: `${text}${answer}`, brief: briefOf(retryChoice, opening) };
 }
 
 /**
  * The question a review that could not read the change parks the review loop with; one more round reviews it again.
  * @param reason What the reviewer said stopped it.
- * @returns The question, with where to answer.
+ * @returns The question, with where to answer, and its brief.
  */
-export function unreviewedQuestion(reason: string): string {
-  return `I couldn't review my change, so nobody has checked it yet. ${sentence(clip(reason, 160))} Another round would review it again. ${parkChoice} ${answerWhere}`;
+export function unreviewedQuestion(reason: string): Asking {
+  const opening = "I couldn't review my change, so nobody has checked it yet.";
+  return {
+    prompt: `${opening} ${sentence(clip(reason, 160))} Another round would review it again. ${parkChoice} ${answerWhere}`,
+    brief: briefOf(parkChoice, opening),
+  };
 }
 
 /** The question a change parks on when no check ran on it: the project lists no checks and the repository has no CI. */
-export const uncheckedQuestion = `No check ran on my change. This project lists no checks and the repository has no CI, so nothing proves the change works, and I won't open a pull request without that. Should I try one more round, or stop? ${answerWhere}`;
+export const uncheckedQuestion: Asking = {
+  prompt: `No check ran on my change. This project lists no checks and the repository has no CI, so nothing proves the change works, and I won't open a pull request without that. ${retryChoice} ${answerWhere}`,
+  brief: briefOf(retryChoice, 'No check ran on my change, so nothing proves it works'),
+};
 
 /**
  * The question a fixer's refusal parks the review loop with.
  * @param reason The fixer's reason.
- * @returns The question, with where to answer.
+ * @returns The question, with where to answer, and its brief.
  */
-export function refusedQuestion(reason: string): string {
-  return `I couldn't fix what the review found. ${sentence(clip(reason, 120))} ${parkChoice} ${answerWhere}`;
+export function refusedQuestion(reason: string): Asking {
+  const opening = "I couldn't fix what the review found.";
+  return {
+    prompt: `${opening} ${sentence(clip(reason, 120))} ${parkChoice} ${answerWhere}`,
+    brief: briefOf(parkChoice, opening),
+  };
 }
 
 /**
@@ -303,21 +370,29 @@ export type NoticeItem = Pick<RunInput['item'], 'upstreamId' | 'key' | 'url' | '
  * The question a change the verifier held parks with, before any branch or pull request.
  * @param riskReason The verifier's reason for the risk.
  * @param question The question the verifier wrote for a person, when it held the change itself.
- * @returns The question, with where to answer.
+ * @returns The question, with where to answer, and its brief: the verifier's own question when it fits, else the risk.
  */
-export function holdQuestion(riskReason: string, question?: string): string {
+export function holdQuestion(riskReason: string, question?: string): Asking {
   const asked =
     question === undefined ? '' : ` ${sentence(clip(question, 240)).replace(/[.!]$/, '?')}`;
-  return `Before opening a pull request, I found a risk a person should judge. ${sentence(clip(riskReason, 160))}${asked} Should I open the pull request anyway, or stop? ${answerWhere}`;
+  const choice = 'Should I open the pull request anyway, or stop?';
+  const opening = 'Before opening a pull request, I found a risk a person should judge';
+  const risk = briefOf(choice, `${opening}: ${riskReason}`, opening);
+  return {
+    prompt: `${opening}. ${sentence(clip(riskReason, 160))}${asked} ${choice} ${answerWhere}`,
+    brief: question === undefined ? risk : ownBrief(question, risk),
+  };
 }
 
 /**
  * The question a run waits on before a stage its project asks a person to approve first.
  * @param stage The stage, such as implement.
- * @returns The question, with where to answer.
+ * @returns The question, with where to answer, and its brief.
  */
-export function approveQuestion(stage: string): string {
-  return `This project asks a person to approve before I start the ${stage} stage. Should I go on, or stop? ${answerWhere}`;
+export function approveQuestion(stage: string): Asking {
+  const opening = `This project asks a person to approve before I start the ${stage} stage.`;
+  const choice = 'Should I go on, or stop?';
+  return { prompt: `${opening} ${choice} ${answerWhere}`, brief: briefOf(choice, opening) };
 }
 
 /** Triage's reason on a run whose project turns triage off: every card is worked. */
@@ -325,15 +400,26 @@ export const triageOffReason =
   'Triage is turned off for this project, so Edgar works every card it is given.';
 
 /** The question a change waits on when its project asks a person to approve before Edgar pushes a branch or opens a pull request. */
-export const approvalQuestion = `My change is ready: my checks passed and the review is done. This project asks a person to approve before I push a branch or open a pull request. Should I open the pull request, or stop? ${answerWhere}`;
+export const approvalQuestion: Asking = {
+  prompt: `My change is ready: my checks passed and the review is done. This project asks a person to approve before I push a branch or open a pull request. Should I open the pull request, or stop? ${answerWhere}`,
+  brief: briefOf(
+    'Should I open the pull request, or stop?',
+    'My change is ready, and this project asks a person to approve before I open a pull request',
+  ),
+};
 
 /**
  * The question the reviser asks when two readings of a comment would ship different code.
  * @param question The reviser's question.
- * @returns The question, with where to answer.
+ * @returns The question, with where to answer, and its brief.
  */
-export function reviseQuestion(question: string): string {
-  return `${sentence(clip(question, 240)).replace(/[.!]$/, '?')} ${answerWhere}`;
+export function reviseQuestion(question: string): Asking {
+  const fallback =
+    'A review comment can be read two ways that would ship different code; which one do you mean?';
+  return {
+    prompt: `${sentence(clip(question, 240)).replace(/[.!]$/, '?')} ${answerWhere}`,
+    brief: ownBrief(question, fallback),
+  };
 }
 
 /** What the reviser said it did with a comment, as the thread reply lists it. */
@@ -471,7 +557,12 @@ function behalfOf(input: RunInput): NoticePerson | undefined {
  * @returns The notice.
  */
 export function declinedNotice(input: RunInput, reason: string): QueuedNotice {
-  return { kind: 'declined', card: cardOf(input.item), reason };
+  const brief = briefOf(
+    'Can a person take it from here?',
+    `This needs a person, not a code change: ${reason}`,
+    'This card needs a person, not a code change',
+  );
+  return { kind: 'declined', card: cardOf(input.item), reason, brief };
 }
 
 /**
@@ -479,7 +570,7 @@ export function declinedNotice(input: RunInput, reason: string): QueuedNotice {
  * @param item The card the question is about.
  * @param waitStep The wait the question is for.
  * @param count How many questions for that wait were asked, this one included.
- * @param question The question.
+ * @param question The question and its one sentence brief.
  * @param pulls The run's open pull requests, in order, none before the first one opens.
  * @returns The notice and the key that keeps it once.
  */
@@ -487,11 +578,16 @@ export function questionNotice(
   item: NoticeItem,
   waitStep: string,
   count: number,
-  question: string,
+  question: Asking,
   pulls: readonly NoticePull[] = [],
 ): { readonly notice: QueuedNotice; readonly key: string } {
   const first = `question:${waitStep}`;
-  const notice: QueuedNotice = { kind: 'question', card: cardOf(item), question };
+  const notice: QueuedNotice = {
+    kind: 'question',
+    card: cardOf(item),
+    question: question.prompt,
+    brief: question.brief,
+  };
   return {
     key: count <= 1 ? first : `${first}:${count}`,
     notice: pulls.length === 0 ? notice : { ...notice, context: { pulls } },
@@ -503,15 +599,20 @@ export function questionNotice(
  * @param check The checks that failed for real.
  * @param fixes The fixes pushed so far.
  * @param refusal The fixer's reason, when it would not fix the failure.
- * @returns The question, with where to answer last.
+ * @returns The question, with where to answer last, and its brief.
  */
-export function ciFailingQuestion(check: string, fixes: number, refusal?: string): string {
+export function ciFailingQuestion(check: string, fixes: number, refusal?: string): Asking {
   const named = clip(check, 120);
-  const opening =
+  const failed =
     refusal === undefined
-      ? `CI still fails after ${fixes} ${fixes === 1 ? 'fix' : 'fixes'}: ${named}.`
-      : `I couldn't fix the failing CI check ${named}. ${sentence(clip(refusal, 120))}`;
-  return `${opening} Should I try once more, or stop? ${answerWhere}`;
+      ? `CI still fails after ${fixes} ${fixes === 1 ? 'fix' : 'fixes'}: ${named}`
+      : `I couldn't fix the failing CI check ${named}`;
+  const opening =
+    refusal === undefined ? `${failed}.` : `${failed}. ${sentence(clip(refusal, 120))}`;
+  return {
+    prompt: `${opening} ${onceMoreChoice} ${answerWhere}`,
+    brief: briefOf(onceMoreChoice, failed, 'CI still fails on my pull request'),
+  };
 }
 
 /**
@@ -528,10 +629,17 @@ export function ciStoppedAskedText(link: string): string {
  * @param link The pull request's link.
  * @param branch The base branch.
  * @param reason Why the last attempt failed.
- * @returns The question, with where to answer last.
+ * @returns The question, with where to answer last, and its brief, which names no link, since a channel shows the card instead.
  */
-export function catchUpQuestion(link: string, branch: string, reason: string): string {
-  return `My pull request ${link} conflicts with ${branch}, and I could not merge ${branch} into it twice. ${sentence(clip(reason, 200))} Should I try once more, or stop? ${answerWhere}`;
+export function catchUpQuestion(link: string, branch: string, reason: string): Asking {
+  return {
+    prompt: `My pull request ${link} conflicts with ${branch}, and I could not merge ${branch} into it twice. ${sentence(clip(reason, 200))} ${onceMoreChoice} ${answerWhere}`,
+    brief: briefOf(
+      onceMoreChoice,
+      `My pull request conflicts with ${branch}, and I could not merge ${branch} into it twice`,
+      'My pull request conflicts with its base, and I could not merge the base into it twice',
+    ),
+  };
 }
 
 /**

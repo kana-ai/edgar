@@ -281,9 +281,9 @@ async function revised(
   const { value: parsed, state } = read.value;
   const { question, ...said } = parsed;
   if (question !== null) {
-    const prompt = reviseQuestion(question);
     const count = state.talk.length + 1;
-    const asked = { waitStep: 'question', prompt, options: [], count, pulls: [noticePull(state)] };
+    const pulls = [noticePull(state)];
+    const asked = { waitStep: 'question', ...reviseQuestion(question), options: [], count, pulls };
     await raise(ports, context, state.card.item, asked);
     return ok({ ...state, pending: question });
   }

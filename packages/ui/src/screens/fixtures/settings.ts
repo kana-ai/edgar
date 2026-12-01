@@ -24,10 +24,10 @@ export const SETTINGS_TOML = [
   'run_usd = 12',
   '',
   '[reminders]',
-  'after = "2h"',
-  'outside_hours = "next_working_morning"',
-  'slack_channel = "#eng-agents"',
-  'email = true',
+  'enabled = true',
+  'first_after = "1h"',
+  'every = "4h"',
+  'quiet = "20:00-08:00"',
   '',
   '[models]',
   'anthropic = { key = "secret:ANTHROPIC_API_KEY" }',
@@ -271,18 +271,11 @@ export const SETTINGS: SettingsData = {
   },
   budgets: BUDGETS,
   reminders: {
-    slackChannel: '#eng-agents',
-    email: true,
-    after: '2h',
-    afterOptions: [
-      { value: '30m', label: '30 minutes' },
-      { value: '1h', label: '1 hour' },
-      { value: '2h', label: '2 hours' },
-      { value: '4h', label: '4 hours' },
-    ],
-    outsideHours: 'The next working morning',
-    example:
-      'For example, a question asked on Friday at 16:30 would be due at 18:30, after hours, so the reminder goes out on Monday at 09:00.',
+    enabled: true,
+    firstAfter: '1h',
+    every: '4h',
+    quiet: '20:00-08:00',
+    zone: 'Europe/Berlin · UTC+1',
   },
   members: [
     {
@@ -586,39 +579,34 @@ export const PER_RUN_REFUSED = settingsChange('limits.run_usd', '200', 'Budgets'
   ],
 });
 
-export const CHANNEL_ROLLED_BACK = settingsChange(
-  'reminders.slack_channel',
-  '#eng-alerts',
-  'Reminders',
-  {
-    kind: 'rolled-back',
-    summary:
-      'Reminders still go to #eng-agents. The channel exists, but the EDGAR app can’t post in it yet.',
-    steps: [
-      { label: '1. Check the new value', mark: 'done', note: 'passed' },
-      { label: '2. Write edgar.toml', mark: 'done', note: '10:31:10' },
-      { label: '3. Run edgar doctor', mark: 'fail', note: '1 failed' },
-      { label: '4. Put the old file back', mark: 'done', note: '10:31:12' },
-    ],
-    doctor: [
-      { text: '✕ slack: the EDGAR app is not in #eng-alerts', tone: 'bad' },
-      { text: 'fix: in Slack, open #eng-alerts and type' },
-      { text: '     /invite @edgar' },
-      { text: '     then save again' },
-    ],
-  },
-);
+export const QUIET_ROLLED_BACK = settingsChange('reminders.quiet', '22:00-07:00', 'Reminders', {
+  kind: 'rolled-back',
+  summary: 'Quiet hours are still 20:00 to 08:00. The new value did not pass the check.',
+  steps: [
+    { label: '1. Check the new value', mark: 'done', note: 'passed' },
+    { label: '2. Write edgar.toml', mark: 'done', note: '10:31:10' },
+    { label: '3. Run edgar doctor', mark: 'fail', note: '1 failed' },
+    { label: '4. Put the old file back', mark: 'done', note: '10:31:12' },
+  ],
+  doctor: [
+    { text: '✕ edgard: EDGAR_TIME_ZONE is not a time zone', tone: 'bad' },
+    { text: 'fix: set EDGAR_TIME_ZONE in .env to a zone' },
+    { text: '     such as Europe/Berlin, restart edgard,' },
+    { text: '     then save again' },
+  ],
+});
 
-export const CHANNEL_MINE = settingsChange('reminders.slack_channel', '#agents-ops', 'Reminders');
+export const EVERY_MINE = settingsChange('reminders.every', '2h', 'Reminders');
 
-const side = (channel: string, note: string): ConflictSide => ({
+const side = (every: string, note: string): ConflictSide => ({
   diff: {
     lines: [
-      { kind: 'context', number: 14, text: 'after = "2h"' },
-      { kind: 'add', number: 16, text: `slack_channel = "${channel}"` },
+      { kind: 'context', number: 14, text: 'first_after = "1h"' },
+      { kind: 'remove', number: 15, text: 'every = "4h"' },
+      { kind: 'add', number: 15, text: `every = "${every}"` },
     ],
     added: 1,
-    removed: 0,
+    removed: 1,
   },
   note,
 });
@@ -627,8 +615,8 @@ export const SETTINGS_CONFLICT: SettingsConflict = {
   file: 'edgar.toml',
   description:
     'Someone used the CLI at 10:12 and changed the same line you did. Pick one; the other is dropped. Either way the check runs before anything is written.',
-  theirs: side('#eng-alerts', 'Written 10:12 by edgar config set'),
-  yours: side('#agents-ops', 'Changed here at 10:09'),
+  theirs: side('8h', 'Written 10:12 by edgar config set'),
+  yours: side('2h', 'Changed here at 10:09'),
 };
 
 /** Sam's own settings: an Operator signed in with Google. */

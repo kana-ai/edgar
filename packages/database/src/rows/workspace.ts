@@ -22,6 +22,7 @@ export const memberRow = z.strictObject({
   name: z.string().nullable(),
   slack_user: z.string().nullable(),
   slack_handle: z.string().nullable(),
+  role: z.enum(['none', 'viewer', 'operator', 'admin']).nullable(),
   created_at: timestamp,
   archived_at: timestamp.nullable(),
 });

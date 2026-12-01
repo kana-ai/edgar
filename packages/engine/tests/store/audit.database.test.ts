@@ -12,7 +12,7 @@ afterAll(async () => {
 });
 
 describe('the audit log', () => {
-  test('keeps a pause and its resume, newest first, by the name of who made them and none for the server', async () => {
+  test('keeps a pause and its resume, newest first, by the name and email of who made them and none for the server', async () => {
     const row = await fresh.database
       .insertInto('members')
       .values({
@@ -30,17 +30,26 @@ describe('the audit log', () => {
       (entry) => entry.target === 'workspace',
     );
     expect(
-      page.map(({ actor, action, kind, target, detail }) => ({
+      page.map(({ actor, actorEmail, action, kind, target, detail }) => ({
         actor,
+        actorEmail,
         action,
         kind,
         target,
         detail,
       })),
     ).toEqual([
-      { actor: null, action: 'work.resumed', kind: 'setting', target: 'workspace', detail: {} },
+      {
+        actor: null,
+        actorEmail: null,
+        action: 'work.resumed',
+        kind: 'setting',
+        target: 'workspace',
+        detail: {},
+      },
       {
         actor: 'Ada',
+        actorEmail: 'ada@example.com',
         action: 'work.paused',
         kind: 'setting',
         target: 'workspace',

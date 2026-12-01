@@ -12,7 +12,22 @@ export interface ProjectsTable {
   readonly archived_at: Date | null;
 }
 
-/** The `members` table: every identity that signed in; roles live in the workspace file. */
+/** The `invitations` table: each invitation an Admin sent, pending until a sign-in with its email accepts it, an Admin revokes it, or it expires; null `invited_by` is the server's own command line. */
+export interface InvitationsTable {
+  readonly id: Generated<string>;
+  readonly email: string;
+  readonly role: 'viewer' | 'operator' | 'admin';
+  readonly status: Generated<'pending' | 'accepted' | 'revoked'>;
+  readonly invited_by: string | null;
+  readonly created_at: Generated<Date>;
+  readonly expires_at: Date;
+  readonly answered_at: Date | null;
+}
+
+/** A member's role: none, or a role of `[access]`. */
+export type MemberRole = 'none' | 'viewer' | 'operator' | 'admin';
+
+/** The `members` table: every identity that signed in, with its workspace role once edgar.toml seeded it or an Admin set it. */
 export interface MembersTable {
   readonly id: Generated<string>;
   readonly identity: string;
@@ -21,6 +36,7 @@ export interface MembersTable {
   readonly name: string | null;
   readonly slack_user: string | null;
   readonly slack_handle: string | null;
+  readonly role: MemberRole | null;
   readonly created_at: Generated<Date>;
   readonly archived_at: Date | null;
 }
@@ -33,6 +49,13 @@ export interface AuditLogTable {
   readonly action: string;
   readonly target: string;
   readonly detail: Generated<Json>;
+}
+
+/** The `member_grants` table: a member's role in one project, stored with their workspace role. */
+export interface MemberGrantsTable {
+  readonly member_id: string;
+  readonly project: string;
+  readonly role: MemberRole;
 }
 
 /** The `member_notifications` table: each event and channel a person turned on or off, overriding the default. */
@@ -103,10 +126,12 @@ export interface SchedulesTable {
   readonly updated_at: Generated<Date>;
 }
 
-/** The tables of migration 0003, the pauses of 0026, the mounts' state of 0034, the claim holds of 0038, the schedules of 0041 and the people's notification choices of 0046 and the audit log of 0047. */
+/** The tables of migration 0003, the pauses of 0026, the mounts' state of 0034, the claim holds of 0038, the schedules of 0041, the people's notification choices of 0046, the audit log of 0047, the member grants of 0048 and the invitations of 0049. */
 export interface WorkspaceTables {
   readonly projects: ProjectsTable;
   readonly members: MembersTable;
+  readonly member_grants: MemberGrantsTable;
+  readonly invitations: InvitationsTable;
   readonly config_generations: ConfigGenerationsTable;
   readonly settings_changes: SettingsChangesTable;
   readonly pauses: PausesTable;

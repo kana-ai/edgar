@@ -1,5 +1,4 @@
 import { localEmail } from '@edgar/access';
-import { AccessSection } from '@edgar/configuration';
 import { err, memberId, ok, type Authentication, type Problem } from '@edgar/core';
 import type { OutputOf } from '@edgar/contracts';
 import { describe, expect, it } from 'bun:test';
@@ -43,8 +42,8 @@ function setup(
   const pipeline = createPipeline({
     access: {
       authentications: [options.authentication ?? accepting],
-      members: async () => ok(member),
-      access: AccessSection.parse({ default_role: options.role ?? 'viewer' }),
+      members: async () =>
+        ok({ id: member, roles: { workspace: options.role ?? 'viewer', projects: new Map() } }),
       refused: (refusal) => {
         refusals.push(refusal);
       },
