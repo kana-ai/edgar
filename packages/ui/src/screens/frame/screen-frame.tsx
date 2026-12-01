@@ -73,7 +73,12 @@ const FrameSidebar = ({
       <Sidebar
         className="flex-1"
         groups={[
-          ...navGroups({ waiting: waitingCount, attention: attentionCount, running: nav.running }),
+          ...navGroups({
+            waiting: waitingCount,
+            attention: attentionCount,
+            running: nav.running,
+            costs: nav.costs,
+          }),
           ...extensions,
         ]}
         current={current}

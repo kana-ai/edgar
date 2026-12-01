@@ -23,6 +23,8 @@ export type Account = {
   readonly detail?: string | undefined;
   readonly signOut?: string | undefined;
   readonly running?: number | undefined;
+  /** Whether the person may see costs, and so Usage: only a workspace Admin. */
+  readonly costs: boolean;
 };
 
 /** The address that clears IAP's sign-in cookie for this app, so the next page asks the person to sign in again. */
@@ -83,11 +85,12 @@ export async function accountOf(client: Client, incoming: Pick<Headers, 'get'>):
   const account = await client.call('account', {});
   const vouched = incoming.get(emailHeader);
   const signOut = vouched === null || vouched === '' ? {} : { signOut: iapSignOut };
-  if (!account.ok) return { name: signedInOf(incoming), ...signOut };
+  if (!account.ok) return { name: signedInOf(incoming), costs: false, ...signOut };
   return {
     name: account.value.email,
     detail: roleWords[account.value.role],
     running: account.value.running,
+    costs: account.value.role === 'admin',
     ...signOut,
   };
 }

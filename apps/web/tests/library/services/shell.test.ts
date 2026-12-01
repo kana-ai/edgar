@@ -79,7 +79,22 @@ describe('accountOf', () => {
       name: 'lena@example.com',
       detail: 'Operator',
       running: 1,
+      costs: false,
     });
+  });
+
+  test('lets only an Admin see costs, and so Usage', async () => {
+    const { client } = fakeClient({
+      ok: true,
+      value: {
+        email: 'ada@example.com',
+        role: 'admin',
+        waitingOnYou: 0,
+        running: 0,
+        projects: [],
+      },
+    });
+    expect((await accountOf(client, new Headers())).costs).toBe(true);
   });
 
   test('offers Sign out through IAP only when IAP signed the person in', async () => {
@@ -107,9 +122,13 @@ describe('accountOf', () => {
     });
     expect(await accountOf(client, incoming)).toEqual({
       name: 'sam@example.com',
+      costs: false,
       signOut: '/?gcp-iap-mode=CLEAR_LOGIN_COOKIE',
     });
-    expect(await accountOf(client, new Headers())).toEqual({ name: 'Not signed in' });
+    expect(await accountOf(client, new Headers())).toEqual({
+      name: 'Not signed in',
+      costs: false,
+    });
   });
 });
 
