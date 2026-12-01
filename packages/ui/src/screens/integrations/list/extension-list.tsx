@@ -12,6 +12,7 @@ const GROUPS = {
   channel: 'Channels',
   feeder: 'Feeders',
   signIn: 'Sign-in',
+  other: 'Other',
 } as const satisfies Record<ExtensionKind, string>;
 
 const ORDER: readonly ExtensionKind[] = [
@@ -21,6 +22,7 @@ const ORDER: readonly ExtensionKind[] = [
   'channel',
   'feeder',
   'signIn',
+  'other',
 ];
 
 export type ExtensionListProps = {

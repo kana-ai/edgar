@@ -1,7 +1,14 @@
 import type { DiffLine } from '#ui/data-display/index';
 
 /** What an extension does; the list groups by it, in this order. */
-export type ExtensionKind = 'tracker' | 'repository' | 'modelKey' | 'channel' | 'feeder' | 'signIn';
+export type ExtensionKind =
+  | 'tracker'
+  | 'repository'
+  | 'modelKey'
+  | 'channel'
+  | 'feeder'
+  | 'signIn'
+  | 'other';
 
 export type ExtensionLogo =
   | 'linear'
