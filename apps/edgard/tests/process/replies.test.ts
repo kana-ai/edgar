@@ -361,7 +361,7 @@ describe('hearReplies', () => {
     expect(waited).toEqual([5000, 10_000, 20_000]);
     expect(unwell).toEqual(['error_question_closed']);
     expect(state).toEqual({ service: 'Slack', stopped: true, code: 'error_question_closed' });
-    const stops = lines.filter((line) => line.includes('slack replies stopped'));
+    const stops = lines.filter((line) => line.includes('chat replies stopped'));
     expect(stops).toHaveLength(3);
     expect(stops[0]).toContain('error_question_closed');
   });
@@ -378,7 +378,7 @@ describe('hearReplies', () => {
     };
     await hearReplies(channel, async () => 'refused', controller.signal, cared);
     expect(unwell).toEqual([undefined]);
-    expect(lines.filter((line) => line.includes('slack replies stopped'))).toHaveLength(2);
+    expect(lines.filter((line) => line.includes('chat replies stopped'))).toHaveLength(2);
     expect(lines.join('\n')).not.toContain('xapp-secret');
   });
 
