@@ -1,5 +1,6 @@
 'use client';
 
+import type { Outcome, OutputOf } from '@edgar/contracts';
 import type { CodeProblem } from '@edgar/ui/field';
 import {
   editConfig,
@@ -34,6 +35,7 @@ import {
   changeStateOf,
   conflictOf,
   pageOf,
+  pauseReasonOf,
   problemOf,
   settingProblemOf,
   testNoteOf,
@@ -153,24 +155,18 @@ function useAccount(): Pick<SettingsScreenProps, 'onName' | 'onLeave'> {
 }
 
 /**
- * Pauses and resumes new work through their actions, then refreshes Settings; a refusal is said on screen.
+ * Pauses and resumes new work through their actions, then refreshes Settings; a refusal is said in a toast.
  * @returns The Pause page's handlers.
  */
 function usePause(): Pick<SettingsScreenProps, 'onPause' | 'onResume'> {
   const router = useRouter();
+  const settle = (outcome: Outcome<OutputOf<'pause'>>) => {
+    if (!outcome.ok) say(sentenceOf(outcome.error), true);
+    else router.refresh();
+  };
   return {
-    onPause: async (reason: string): Promise<ConfirmationOutcome> => {
-      const outcome = await pauseNewWork(reason);
-      if (!outcome.ok) return { ok: false, message: sentenceOf(outcome.error) };
-      router.refresh();
-      return { ok: true };
-    },
-    onResume: () => {
-      void resumeNewWork().then((outcome) => {
-        if (!outcome.ok) say(sentenceOf(outcome.error), true);
-        else router.refresh();
-      });
-    },
+    onPause: (reason: string) => pauseNewWork(pauseReasonOf(reason)).then(settle),
+    onResume: () => resumeNewWork().then(settle),
   };
 }
 
@@ -406,7 +402,7 @@ function withDraft(
 
 /**
  * Settings wired to the address and the settings actions: Profile, Preferences and Model keys for everyone, and General, Members and Files for an admin, with one change at a time saved to edgar.toml and members' roles as its [access] grants.
- * shortcut: Budgets, Reminders and Pause have no route, so the kit does not list them; list them when their routes land.
+ * shortcut: Budgets and Reminders have no route, so the kit does not list them; list them when their routes land.
  * @param props Settings' data and the page.
  * @returns The Settings screen.
  */

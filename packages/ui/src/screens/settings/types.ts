@@ -145,6 +145,7 @@ export type NewModelKey = {
   readonly value: string;
 };
 
+/** Whether new work is paused, and if so who paused it, when, why and how many runs wait. */
 export type PauseData = {
   readonly paused?:
     | {
@@ -154,13 +155,6 @@ export type PauseData = {
         readonly waiting: number;
       }
     | undefined;
-  /** Runs that carry on when new work pauses. */
-  readonly running: number;
-  readonly lately: readonly {
-    readonly title: string;
-    readonly note: string;
-    readonly when: string;
-  }[];
 };
 
 export type SettingsFile = {

@@ -4,6 +4,7 @@ import type {
   KeyProvider,
   Member,
   ModelKey,
+  PauseData,
   Role,
   SettingsData,
   SettingsPage,
@@ -34,6 +35,10 @@ export const membersMeta = (members: readonly Member[], invites: readonly Invite
   invites.length === 0
     ? plural(members.length, 'member', 'members')
     : `${plural(members.length, 'member', 'members')} · ${plural(invites.length, 'invite', 'invites')}`;
+
+/** "Paused by Ada Park at 14:20. 3 runs are waiting to start." */
+export const pauseNote = (paused: NonNullable<PauseData['paused']>): string =>
+  `Paused by ${paused.by} at ${paused.at}. ${plural(paused.waiting, 'run is', 'runs are')} waiting to start.`;
 
 export const countRole = (members: readonly Member[], role: Role): number =>
   members.filter((member) => member.role === role).length;

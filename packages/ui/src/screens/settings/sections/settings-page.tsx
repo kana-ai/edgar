@@ -103,9 +103,7 @@ export const SettingsPageView = ({
         <PauseSection
           data={data.pause}
           editing={editing}
-          onPause={() => {
-            setDialog({ kind: 'pause' });
-          }}
+          onPause={props.onPause}
           onResume={props.onResume}
         />
       );

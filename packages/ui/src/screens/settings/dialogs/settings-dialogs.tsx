@@ -103,34 +103,3 @@ export const RemoveDialog = ({ open, onOpenChange, member, onRemove }: RemoveDia
     </ConfirmationDialog>
   );
 };
-
-export type PauseDialogProps = Open & {
-  running: number;
-  onPause: (reason: string) => Outcome;
-};
-
-/** What waits, what carries on, what everyone sees; the reason is optional. */
-export const PauseDialog = ({ open, onOpenChange, running, onPause }: PauseDialogProps) => {
-  const [reason, setReason] = useState('');
-  return (
-    <ConfirmationDialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Pause new work?"
-      description={`New runs from every source wait in the queue; nothing is dropped. The ${running} running runs carry on until they finish.`}
-      confirmLabel="Pause new work"
-      onConfirm={() => onPause(reason.trim())}
-    >
-      <Field.Root>
-        <Field.Label>Why (optional)</Field.Label>
-        <Input
-          className="h-9"
-          value={reason}
-          onValueChange={(value: string) => {
-            setReason(value);
-          }}
-        />
-      </Field.Root>
-    </ConfirmationDialog>
-  );
-};

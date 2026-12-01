@@ -14,6 +14,7 @@ import {
   memberPages,
   pageOf,
   pauseOf,
+  pauseReasonOf,
   problemOf,
   savedOf,
   settingProblemOf,
@@ -155,39 +156,42 @@ describe('pages', () => {
 });
 
 describe('pauseOf', () => {
+  const now = new Date('2026-11-29T15:00:00Z');
   const entry = {
     by: 'Ada',
-    at: '2026-11-29T09:05:00Z',
+    at: '2026-11-29T14:20:00Z',
     reason: 'Upgrading the database',
     resumedBy: null,
     resumedAt: null,
   };
+  const answer = { paused: entry, waiting: 3, running: 2, lately: [entry] };
 
-  test('shows the open pause with who, when, why and how many wait, and each past pause', () => {
-    const data = pauseOf(
-      {
-        paused: entry,
-        waiting: 3,
-        running: 2,
-        lately: [entry, { ...entry, reason: 'Deploying', resumedBy: 'Lin', resumedAt: entry.at }],
-      },
-      'UTC',
-    );
-    expect(data).toEqual({
-      paused: { by: 'Ada', at: '2026-11-29 09:05', reason: 'Upgrading the database', waiting: 3 },
-      running: 2,
-      lately: [
-        { title: 'Paused by Ada', note: 'Upgrading the database', when: '2026-11-29 09:05' },
-        { title: 'Paused by Ada', note: 'Deploying · resumed by Lin', when: '2026-11-29 09:05' },
-      ],
+  test('shows who paused today, at what clock, why and how many runs wait', () => {
+    expect(pauseOf(answer, now, 'UTC')).toEqual({
+      paused: { by: 'Ada', at: '14:20', reason: 'Upgrading the database', waiting: 3 },
+    });
+  });
+
+  test('keeps one waiting run as one, and names the day of a pause before today', () => {
+    const earlier = { ...entry, at: '2026-11-27T09:05:00Z' };
+    expect(pauseOf({ ...answer, paused: earlier, waiting: 1 }, now, 'UTC')).toEqual({
+      paused: { by: 'Ada', at: '2026-11-27 09:05', reason: 'Upgrading the database', waiting: 1 },
     });
   });
 
   test('shows nothing paused once resumed', () => {
-    expect(pauseOf({ paused: null, waiting: 0, running: 1, lately: [] }, 'UTC')).toEqual({
-      running: 1,
-      lately: [],
-    });
+    expect(pauseOf({ paused: null, waiting: 0, running: 1, lately: [entry] }, now, 'UTC')).toEqual(
+      {},
+    );
+  });
+});
+
+describe('pauseReasonOf', () => {
+  test('sends the typed reason, or a plain stand-in when none was typed', () => {
+    expect([pauseReasonOf('Moving the database'), pauseReasonOf('')]).toEqual([
+      'Moving the database',
+      'No reason given',
+    ]);
   });
 });
 

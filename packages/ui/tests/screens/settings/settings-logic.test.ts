@@ -9,6 +9,7 @@ import {
   membersMeta,
   meterOf,
   pageMeta,
+  pauseNote,
 } from '#ui/screens/settings/settings-logic';
 import { SETTINGS } from '#ui/screens/fixtures/index';
 import type { Member, Role, SettingsData } from '#ui/screens/settings/types';
@@ -88,5 +89,15 @@ describe('model keys', () => {
     expect(pageMeta(loaded(SETTINGS), 'keys')).toBe('2 keys');
     expect(pageMeta(loaded({ ...SETTINGS, keys: [] }), 'keys')).toBe('0 keys');
     expect(pageMeta(loaded({ ...SETTINGS, keys: undefined }), 'keys')).toBe('');
+  });
+});
+
+describe('pauseNote', () => {
+  test('says who paused, when, and how many runs wait, in the singular for one', () => {
+    const paused = { by: 'Ada Park', at: '14:20', reason: '', waiting: 3 };
+    expect([pauseNote(paused), pauseNote({ ...paused, waiting: 1 })]).toEqual([
+      'Paused by Ada Park at 14:20. 3 runs are waiting to start.',
+      'Paused by Ada Park at 14:20. 1 run is waiting to start.',
+    ]);
   });
 });
