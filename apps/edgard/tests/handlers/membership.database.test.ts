@@ -34,6 +34,14 @@ function accessWith(
 }
 
 /**
+ * Takes every member stored so far out, so a test of the last admin counts only its own members.
+ * @returns Nothing.
+ */
+async function nobodyElse(): Promise<void> {
+  await database.updateTable('members').set({ role: 'none' }).execute();
+}
+
+/**
  * Stores a member who signed in, with no stored role yet.
  * @param email Their email.
  * @returns Their id.
@@ -139,6 +147,7 @@ describe('leaving the workspace', () => {
   });
 
   test('refuses the last admin with error_last_admin, changing no role and no key', async () => {
+    await nobodyElse();
     const amy = await memberWith('amy-last@example.com');
     await memberWith('bo-last@example.com');
     const key = await keyOf(amy);
@@ -155,6 +164,7 @@ describe('leaving the workspace', () => {
   });
 
   test('lets an admin leave while another member is an admin by edgar.toml or by a stored role', async () => {
+    await nobodyElse();
     const [cy, dee] = [await memberWith('cy@example.com'), await memberWith('dee@example.com')];
     const byDefault = await memberWith('eve@example.com');
     const access = accessWith({ 'cy@example.com': 'admin', 'dee@example.com': 'admin' }, 'admin');
@@ -215,6 +225,7 @@ describe('an Admin changing roles', () => {
   });
 
   test('lets one of two admins demoting each other at once win, and keeps the other an admin', async () => {
+    await nobodyElse();
     const access = accessWith({ 'gil@example.com': 'admin', 'hal@example.com': 'admin' });
     const [gil, hal] = [await memberWith('gil@example.com'), await memberWith('hal@example.com')];
     const role = createMemberRole({ database, access });
