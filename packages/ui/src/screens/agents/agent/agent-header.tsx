@@ -90,7 +90,7 @@ export const AgentActions = (props: AgentActionsProps) => {
           startIcon={<Icon icon={PencilEdit02Icon} size={14} />}
           onClick={instructions.onEdit}
         >
-          Edit instructions
+          <span className="max-md:sr-only">Edit instructions</span>
         </Button>
       ) : null}
       <More onMore={props.onMore} />
