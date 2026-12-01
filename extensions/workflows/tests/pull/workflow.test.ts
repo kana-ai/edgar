@@ -337,6 +337,15 @@ const onHunk = {
   suggestion: '  if (busy || locked) return;',
 };
 
+/**
+ * A finding with a suggestion on one line the diff shows, under its own id.
+ * @param line The line, from 10 to 14.
+ * @returns The finding.
+ */
+function onLine(line: number): typeof onHunk {
+  return { ...onHunk, id: `line-${line}`, line: { start: line, end: line } };
+}
+
 /** A finding on lines outside every hunk. */
 const offHunk = { ...onHunk, id: 'b', line: { start: 40, end: 42 }, severity: 'suggestion' };
 
@@ -508,6 +517,8 @@ describe('pullReview', () => {
         '- `Apply all` to apply every finding.',
         '- `Apply` and the finding ids, such as `Apply F1 F3`, to apply only those.',
         '- `Skip` to apply none.',
+        '',
+        "Or reply `Apply` under a finding's note to apply only that one.",
         '',
         'Ask me anything about a finding in a reply, and I will answer here. Only the author of this pull request can approve changes. The "Commit suggestion" button on a note works too.',
       ].join('\n'),
@@ -730,6 +741,56 @@ describe('pullReview', () => {
       expect(state.asked).toHaveLength(asked);
     },
   );
+
+  test("an Apply in the thread of F2's note applies only F2", async () => {
+    const state = world();
+    reviewing(state, [onHunk, onLine(12)]);
+    state.answers.push({ answer: 'apply', by: 'member-1', thread: '2' });
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.commits[0]?.message.split('\n')[0]).toBe('Apply the review suggestions F2');
+  });
+
+  test('an Apply in one thread that wakes the run joins the Applies the author wrote in the other threads meanwhile', async () => {
+    const state = world();
+    reviewing(state, [onHunk, onLine(12), onLine(13)]);
+    conversations.set(state, [
+      { ...later('member-1', 'Apply'), commentId: 'c10', replyTo: '2' },
+      { ...later('member-1', '@edgar apply!'), commentId: 'c11', replyTo: '3' },
+      { ...later('member-2', 'Apply'), commentId: 'c12', replyTo: '3' },
+    ]);
+    state.answers.push({ answer: 'apply', by: 'member-1', thread: '1' });
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.commits[0]?.message.split('\n')[0]).toBe('Apply the review suggestions F1 F2 F3');
+  });
+
+  test.each([
+    ['under F2 goes to the reviewer about F2', '2', 'About F2: Why here?'],
+    ['under a note that is no finding is an ordinary discussion', '99', 'Why here?'],
+  ])('a question in a thread %s', async (_name, thread, said) => {
+    const state = world();
+    reviewing(state, [onHunk, onLine(12)]);
+    state.answers.push({ text: 'Why here?', by: 'member-2', thread });
+    state.replies.discuss = JSON.stringify({ reply: 'It submits twice.', revised: [] });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('apply');
+    const prompt = state.prompts.findLast((entry) => entry.startsWith('You reviewed')) ?? '';
+    expect(blocks(prompt)).toContainEqual({ from: 'the person', text: said });
+  });
+
+  test('an Apply in a thread from someone other than the author is refused and asked again', async () => {
+    const state = world();
+    reviewing(state, [onHunk]);
+    state.answers.push({ answer: 'apply', by: 'member-2', thread: '1' });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('apply');
+    const refused = state.owed.find((write) => write.slot === `comment:refused-1:${run}`);
+    expect(refused?.desired).toBe(authorOnlyText);
+    expect(state.commits).toEqual([]);
+  });
 
   test('a fixer that will not apply the findings says why and ends declined', async () => {
     const state = world();

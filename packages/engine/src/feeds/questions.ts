@@ -117,7 +117,7 @@ export async function askingRun(
 }
 
 /**
- * Answers a run's open question with a team member's comment: a signal on its wait signal under the same dedupe key the web app's answer uses, so the first answer from anywhere wins and a later one changes nothing. A question with answers takes the reply as the web app sends an answer, `{answer, text}`, `{answer}` or `{text}`, with `by`, the comment author's id, so a wait can tell who answered, and the waiting step refuses one it cannot read, which frees the key for the next reply; a question with none takes the comment.
+ * Answers a run's open question with a team member's comment: a signal on its wait signal under the same dedupe key the web app's answer uses, so the first answer from anywhere wins and a later one changes nothing. A question with answers takes the reply as the web app sends an answer, `{answer, text}`, `{answer}` or `{text}`, with `by`, the comment author's id, so a wait can tell who answered, and `thread`, the id of the comment a reply in a thread answers, so a wait can tell which thread it came from, and the waiting step refuses one it cannot read, which frees the key for the next reply; a question with none takes the comment.
  * @param open The page's transaction.
  * @param feed The comment's feed.
  * @param asking The waiting run.
@@ -143,7 +143,11 @@ export async function answerQuestion(
     payload:
       answer === undefined
         ? threadInput(feed, comment, 'team', { questionId: asking.questionId, runId: asking.id })
-        : { ...answer, by: comment.author.id },
+        : {
+            ...answer,
+            by: comment.author.id,
+            ...(comment.replyTo === undefined ? {} : { thread: comment.replyTo }),
+          },
     sender: { kind: 'feeder', id: feed.name },
     release: options.release,
     ...(comment.author.email === undefined

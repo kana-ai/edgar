@@ -420,7 +420,7 @@ describe('comments', () => {
     expect((await startedFor(project)).runs).toEqual([]);
   });
 
-  test('answers a question with answers as the web app does, naming who answered: the answer a reply names with its instruction, or the instruction alone', async () => {
+  test('answers a question with answers as the web app does, naming who answered and, for a reply in a thread, the comment it answers: the answer a reply names with its instruction, or the instruction alone', async () => {
     const project = await oneFeed();
     const options = [
       { optionId: 'one_more_round', label: 'One more round' },
@@ -453,6 +453,7 @@ describe('comments', () => {
     };
     const named = await parked('CARD-2');
     const alone = await parked('CARD-4');
+    const threaded = await parked('CARD-6');
     const reply = (id: string, ticket: string, body: string) =>
       comment(id, { on: upstreamId.parse(ticket), source: 'card', body: untrusted(body) });
     const quoting = reply('c19', 'CARD-2', '> Should I try one more round, or stop?');
@@ -464,12 +465,13 @@ describe('comments', () => {
         '> Should I try one more round, or stop?\n\nOne more round\nUse Go 1.27.2',
       ),
       reply('c22', 'CARD-4', 'Use Go 1.27.2 instead'),
+      { ...reply('c23', 'CARD-6', 'Stop'), replyTo: 'c20' },
     ];
     expect(await poll(project, answers)).toBe(0);
     const signals = await database()
       .selectFrom('signals')
       .select(['run_id', 'name', 'dedupe_key', 'payload'])
-      .where('run_id', 'in', [named.run, alone.run])
+      .where('run_id', 'in', [named.run, alone.run, threaded.run])
       .orderBy('dedupe_key')
       .execute();
     expect(signals).toEqual([
@@ -484,6 +486,12 @@ describe('comments', () => {
         name: 'blocked',
         dedupe_key: `question:${alone.question}`,
         payload: { text: 'Use Go 1.27.2 instead', by: 'author-team' },
+      },
+      {
+        run_id: threaded.run,
+        name: 'blocked',
+        dedupe_key: `question:${threaded.question}`,
+        payload: { answer: 'stop', by: 'author-team', thread: 'c20' },
       },
     ]);
   });
