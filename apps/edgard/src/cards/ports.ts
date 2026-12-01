@@ -56,6 +56,7 @@ import {
   paceOf,
   parentOf,
   projectOf,
+  reviewedOf,
   storedOf,
 } from './records';
 import { partsOf, startPartOf } from './parts';
@@ -287,12 +288,16 @@ export function revisePorts(context: CardContext): RevisePorts {
 }
 
 /**
- * Builds the ports of card.answer: the thread's, plus closing a finding in its scanner on a team member's word.
+ * Builds the ports of card.answer: the thread's, plus closing a finding in its scanner on a team member's word, and reading Edgar's review of the pull request a question was asked on.
  * @param context What the worker holds.
  * @returns The ports.
  */
 function answerPorts(context: CardContext): AnswerPorts {
-  return { ...threadPorts(context), silence: silenceOf(context.silences) };
+  return {
+    ...threadPorts(context),
+    silence: silenceOf(context.silences),
+    reviewed: reviewedOf(context.database),
+  };
 }
 
 /**
