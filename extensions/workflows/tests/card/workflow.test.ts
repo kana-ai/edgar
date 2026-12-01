@@ -2577,6 +2577,19 @@ describe('pull request body', () => {
     }
   });
 
+  test('names the card filed for a finding in place of the finding, by key from the start and linked from the update after CI', async () => {
+    const state = world();
+    state.project = { ...state.project, private: true };
+    state.privateRepository = true;
+    state.filed = { key: 'ABC-7', url: 'https://tracker.example.com/ABC-7' };
+    await drive(flow(state), state, { ...team, item: { ...team.item, key: 'GHSA-1' } });
+    expect(state.drafts[0]?.title).toBe('ABC-7: Submit the form once per click');
+    expect(state.drafts[0]?.body.split('\n')[0]).toBe('ABC-7 (Bug-fix)');
+    expect(state.edits[0]?.body.split('\n')[0]).toBe(
+      '[ABC-7](https://tracker.example.com/ABC-7) (Bug-fix)',
+    );
+  });
+
   test("gives the analyst's cause instead of triage's reason when the project turns analysis on", async () => {
     const state = world();
     state.project = { ...state.project, analyze: true };

@@ -15,6 +15,7 @@ import { freshDatabase, race, type Racer } from '@edgar/database/harness';
 import {
   askOf,
   commentOf,
+  filedOf,
   notifyOf,
   othersOf,
   oweOf,
@@ -87,6 +88,21 @@ async function stepOf(
     })
     .execute();
 }
+
+describe('the filed port', () => {
+  test("reads the card filed for the run's finding from its settings, and none before it is filed", async () => {
+    const run = await runOf('filed');
+    const read = filedOf(fresh.database);
+    expect(await read({ runId: run, step: 'draft' })).toEqual({ ok: true, value: undefined });
+    const filed = { key: 'ABC-7', url: 'https://tracker.example.com/ABC-7' };
+    await fresh.database
+      .updateTable('runs')
+      .set({ settings: jsonb({ tracker: 'linear', filed }) })
+      .where('id', '=', run)
+      .execute();
+    expect(await read({ runId: run, step: 'draft' })).toEqual({ ok: true, value: filed });
+  });
+});
 
 describe('the stored port', () => {
   test('reads the input of the latest iteration of an earlier step', async () => {
