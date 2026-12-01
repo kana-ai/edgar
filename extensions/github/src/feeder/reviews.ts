@@ -54,6 +54,74 @@ export const ReviewComment = z.object({
 
 const ReviewComments = z.array(ReviewComment).max(reviewPageSize);
 
+/** A line comment as a pull request's or a repository's list of them gives it, with the pull request it is on and, for a reply in a thread, the comment it answers. */
+const ThreadComment = z.object({
+  id: z.int().min(1),
+  html_url: z.url().max(2048),
+  pull_request_url: z.string().max(2048),
+  body: z.string().max(65_536),
+  user: z.object({ id: z.int() }).nullable(),
+  created_at: z.iso.datetime(),
+  in_reply_to_id: z.int().min(1).optional(),
+});
+
+/** One page of line comments as GitHub lists them. */
+export const ThreadComments = z.array(ThreadComment).max(reviewPageSize);
+
+/**
+ * Maps a reply in a line comment's thread to a feed comment on its pull request, with its text untrusted and the id of the comment it answers; a comment that starts a thread is none, since EDGAR reads a person's word on its own notes only from their replies.
+ * @param repository The repository.
+ * @param comment The line comment.
+ * @returns The feed comment, or undefined for a comment that starts a thread or names no pull request.
+ */
+export function threadReply(
+  repository: string,
+  comment: z.output<typeof ThreadComment>,
+): FeedComment | undefined {
+  const number = /\/pulls\/([1-9][0-9]{0,9})$/.exec(comment.pull_request_url)?.[1];
+  const on = upstreamId.safeParse(`${repository}#${number ?? ''}`);
+  if (comment.in_reply_to_id === undefined || number === undefined || !on.success) return undefined;
+  return {
+    commentId: `reply:${comment.id}`,
+    on: on.data,
+    onUrl: comment.html_url.split('#')[0] ?? comment.html_url,
+    author: { id: comment.user === null ? 'unknown' : String(comment.user.id), email: undefined },
+    body: untrusted(comment.body),
+    url: comment.html_url,
+    createdAt: comment.created_at,
+    source: 'pull',
+    replyTo: String(comment.in_reply_to_id),
+  };
+}
+
+/**
+ * Reads one page of a repository's line comments changed since a time, oldest change first, and keeps the replies in a thread.
+ * shortcut: reads one page of 100 per sweep, so more replies than that in one window wait for the overlap of the next sweep; page on if a repository ever gets that many.
+ * @param context The token and the fetcher.
+ * @param repository The repository.
+ * @param since Where the comment sweep stands.
+ * @param signal Cancels the call.
+ * @returns The replies as feed comments, or the classified failure.
+ */
+export async function readReplies(
+  context: Pick<GithubFeedContext, 'environment' | 'fetch'>,
+  repository: string,
+  since: string,
+  signal: AbortSignal,
+): Promise<Result<readonly FeedComment[], ProviderError>> {
+  const query = new URLSearchParams({
+    sort: 'updated',
+    direction: 'asc',
+    since,
+    per_page: String(reviewPageSize),
+  });
+  const call: Call = { operation: 'pulls.comments', target: repository, read: true };
+  const path = `/repos/${repository}/pulls/comments?${query.toString()}`;
+  const listed = await page(context, call, path, ThreadComments, signal);
+  if (!listed.ok) return listed;
+  return ok(listed.value.flatMap((comment) => threadReply(repository, comment) ?? []));
+}
+
 /**
  * Reads one page from GitHub and parses it.
  * @param context The token and the fetcher.

@@ -106,7 +106,7 @@ export function cardContext(
   };
 }
 
-/** One comment a feeder read on a card or on a pull request, with its text kept untrusted: `on` is the upstream id of what it was posted on and `onUrl` that item's web address, so a run's card or pull request can be matched; `createdAt` keeps a new feed from acting on old comments, `source` says whether it is on a card or a pull request, and `adopt` is set when it mentions Edgar's own account asking for work on a card not yet assigned to it, so the engine owes the card's assignee to Edgar. */
+/** One comment a feeder read on a card or on a pull request, with its text kept untrusted: `on` is the upstream id of what it was posted on and `onUrl` that item's web address, so a run's card or pull request can be matched; `createdAt` keeps a new feed from acting on old comments, `source` says whether it is on a card or a pull request, and `adopt` is set when it mentions Edgar's own account asking for work on a card not yet assigned to it, so the engine owes the card's assignee to Edgar; `replyTo` is the forge id of the comment this one answers in a thread, such as a reply under a review note. */
 export interface FeedComment {
   readonly commentId: string;
   readonly on: UpstreamId;
@@ -117,6 +117,7 @@ export interface FeedComment {
   readonly createdAt: string;
   readonly source: 'card' | 'pull';
   readonly adopt?: boolean;
+  readonly replyTo?: string;
 }
 
 /** One page of a poll: the items and comments, where to resume, and whether the feeder is caught up. */

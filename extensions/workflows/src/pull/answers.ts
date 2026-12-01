@@ -34,6 +34,8 @@ const applyComment = [
   '- `Apply` and the finding ids, such as `Apply F1 F3`, to apply only those.',
   '- `Skip` to apply none.',
   '',
+  "Or reply `Apply` under a finding's note to apply only that one.",
+  '',
   'Ask me anything about a finding in a reply, and I will answer here. Only the author of this pull request can approve changes. The "Commit suggestion" button on a note works too.',
 ].join('\n');
 
@@ -126,8 +128,61 @@ async function revisionsSent(
 type Missed = Pick<Posted['review'], 'chosen' | 'text'>;
 
 /**
- * Reads the comments the pull request's author wrote since the comments were last read, for an Apply all, Apply with ids or Skip that came while no question waited, such as while the reviewer answered, since only a waiting run is handed a comment; the newest counts. Other words in them, and anyone else's, are left: a person who wants an answer asks again.
- * shortcut: a comment written between this read and the question that follows it is handed to no run; read again after the question is asked if that is ever seen.
+ * Reads what the pull request's author answered in the comments written since the comments were last read, oldest first; anyone else's comments are left.
+ * @param forge The project's forge.
+ * @param state The posted state.
+ * @param signal Stops the read.
+ * @returns The author's choices, none when the forge cannot list comments, or the failure.
+ */
+async function answersSince(
+  forge: Forge,
+  state: Posted,
+  signal: AbortSignal,
+): Promise<Result<readonly Choice[], CallFailure>> {
+  const { review } = state;
+  if (review.read === undefined || forge.comments === undefined) return ok([]);
+  const since = new Date(review.read);
+  const listed = await forge.comments(state.project.repository, state.pull.number, since, signal);
+  if (!listed.ok) return listed;
+  return ok(
+    listed.value
+      .filter((comment) => comment.author.id === state.input.item.authorId)
+      .filter((comment) => Date.parse(comment.createdAt) > since.getTime())
+      .flatMap((comment) => {
+        const said = replyAnswer(comment.body, applyOptions);
+        const thread = comment.replyTo === undefined ? {} : { thread: comment.replyTo };
+        const answer = ApplyAnswer.safeParse({ ...said, by: comment.author.id, ...thread });
+        return answer.success ? [choiceOf(answer.data, review.findings)] : [];
+      }),
+  );
+}
+
+/**
+ * Joins the author's answers into one choice: every finding an `Apply` under its note applied, the one that woke the run among them, together with the newest Apply all, Apply with ids or Skip in the conversation; a Skip counts only when no note was applied.
+ * @param review The review, with the findings a reply under their notes applied.
+ * @param choices The author's choices read since the last read, oldest first.
+ * @returns The choice, nothing when there is none.
+ */
+function joined(review: Posted['review'], choices: readonly Choice[]): Missed {
+  const woke = review.applied ?? [];
+  const threads = choices.flatMap((choice) =>
+    choice.kind === 'apply' && choice.threaded === true ? [choice] : [],
+  );
+  const last = choices
+    .filter((choice) => choice.kind === 'skip' || (choice.kind === 'apply' && !choice.threaded))
+    .at(-1);
+  const applied = [...threads, ...(last?.kind === 'apply' ? [last] : [])];
+  if (woke.length === 0 && applied.length === 0) return last?.kind === 'skip' ? { chosen: [] } : {};
+  const ids = new Set([...woke, ...applied.flatMap((choice) => choice.ids)]);
+  const chosen = [...ids];
+  const said = [...(woke.length === 0 ? [] : [review.text]), ...applied.map((each) => each.text)];
+  const text = [...new Set(said.filter((each) => each !== undefined))].join('\n\n').slice(0, 4000);
+  return text === '' ? { chosen } : { chosen, text };
+}
+
+/**
+ * Reads the comments the pull request's author wrote since the comments were last read, for an Apply all, Apply with ids or Skip that came while no question waited, such as while the reviewer answered, since only a waiting run is handed a comment, and for each `Apply` under a finding's note; the newest answer in the conversation counts, and every note applied counts with it. Other words in them, and anyone else's, are left: a person who wants an answer asks again.
+ * shortcut: a comment written between this read and the question that follows it is handed to no run, and a reply under a note written after it waits for the next question; read again after the question is asked if that is ever seen.
  * @param forge The project's forge.
  * @param state The posted state.
  * @param signal Stops the read.
@@ -138,25 +193,9 @@ async function missedChoice(
   state: Posted,
   signal: AbortSignal,
 ): Promise<Result<Missed, CallFailure>> {
-  const { review } = state;
-  if (review.chosen !== undefined || review.read === undefined || forge.comments === undefined)
-    return ok({});
-  const since = new Date(review.read);
-  const listed = await forge.comments(state.project.repository, state.pull.number, since, signal);
-  if (!listed.ok) return listed;
-  const ids = review.findings.map((finding) => finding.id);
-  const choices = listed.value
-    .filter((comment) => comment.author.id === state.input.item.authorId)
-    .filter((comment) => Date.parse(comment.createdAt) > since.getTime())
-    .flatMap((comment) => {
-      const said = replyAnswer(comment.body, applyOptions);
-      const answer = ApplyAnswer.safeParse({ ...said, by: comment.author.id });
-      return answer.success ? [choiceOf(answer.data, ids)] : [];
-    });
-  const last = choices.filter((choice) => choice.kind === 'apply' || choice.kind === 'skip').at(-1);
-  if (last === undefined) return ok({});
-  if (last.kind === 'skip') return ok({ chosen: [] });
-  return ok({ chosen: [...last.ids], ...(last.text === undefined ? {} : { text: last.text }) });
+  if (state.review.chosen !== undefined) return ok({});
+  const choices = await answersSince(forge, state, signal);
+  return choices.ok ? ok(joined(state.review, choices.value)) : choices;
 }
 
 /**
@@ -180,7 +219,7 @@ export async function noted(
   if (!sent.ok) return sent;
   const missed = await missedChoice(forge.value, state, signal);
   if (!missed.ok) return missed;
-  const { review } = state;
+  const { applied: _applied, ...review } = state.review;
   const findings = review.findings.map((finding) => {
     const revision = review.revised.find((entry) => entry.id === finding.id);
     return revision === undefined ? finding : { ...finding, ...revision, id: finding.id };
@@ -243,9 +282,14 @@ function turn(from: 'person' | 'edgar', text: string): Posted['review']['turns']
   return { from, text: text.slice(0, 4000) };
 }
 
-/** What an answer to the question after a review asks for. */
+/** What an answer to the question after a review asks for; an apply `threaded` came as a reply under its finding's note. */
 type Choice =
-  | { readonly kind: 'apply'; readonly ids: readonly string[]; readonly text?: string }
+  | {
+      readonly kind: 'apply';
+      readonly ids: readonly string[];
+      readonly text?: string;
+      readonly threaded?: boolean;
+    }
   | { readonly kind: 'skip' }
   | { readonly kind: 'unclear' }
   | { readonly kind: 'discuss'; readonly text: string };
@@ -275,12 +319,42 @@ function firstLine(text: string): { readonly head: string; readonly rest?: strin
 }
 
 /**
- * Reads what an answer asks for: every finding, the findings an `Apply` names on its next line, or on its own line as `Apply F1 F3`, none, or a discussion; @handles and marks are read past, as the engine reads an answer, so `@edgar Apply: F1.` names F1; an `Apply` that names no posted finding is unclear.
+ * Reads a reply under a finding's note: an `Apply` on its first line applies that finding, with the lines after it as the author's words, and anything else is a discussion about it.
  * @param answer The answer.
- * @param ids The posted findings' ids.
+ * @param id The finding's id.
  * @returns The choice.
  */
-function choiceOf(answer: z.infer<typeof ApplyAnswer>, ids: readonly string[]): Choice {
+function threadChoice(answer: z.infer<typeof ApplyAnswer>, id: string): Choice {
+  const { head, rest } = firstLine(answer.text ?? '');
+  if (answer.answer === 'discuss' && answerWords(head) === 'apply')
+    return {
+      kind: 'apply',
+      ids: [id],
+      threaded: true,
+      ...(rest === undefined ? {} : { text: rest }),
+    };
+  const text = answer.text === undefined ? {} : { text: answer.text };
+  if (answer.answer === 'apply') return { kind: 'apply', ids: [id], threaded: true, ...text };
+  const said = answer.answer === 'discuss' ? [] : [applyLabels[answer.answer]];
+  return {
+    kind: 'discuss',
+    text: `About ${id}: ${[...said, answer.text ?? ''].join('\n').trim()}`,
+  };
+}
+
+/**
+ * Reads what an answer asks for: every finding, the findings an `Apply` names on its next line, or on its own line as `Apply F1 F3`, none, or a discussion; @handles and marks are read past, as the engine reads an answer, so `@edgar Apply: F1.` names F1; an `Apply` that names no posted finding is unclear. A reply under a finding's note is read as about that finding alone; one under any other note is read as a comment.
+ * @param answer The answer.
+ * @param findings The posted findings, with their notes.
+ * @returns The choice.
+ */
+function choiceOf(
+  answer: z.infer<typeof ApplyAnswer>,
+  findings: Posted['review']['findings'],
+): Choice {
+  const noted = findings.find((each) => answer.thread !== undefined && each.note === answer.thread);
+  if (noted !== undefined) return threadChoice(answer, noted.id);
+  const ids = findings.map((finding) => finding.id);
   const picked = answer.answer;
   switch (picked) {
     case 'apply_all':
@@ -327,7 +401,7 @@ async function exchanged(
 }
 
 /**
- * Follows a person's answer to the question after a review: Apply all, Apply with ids, or Skip counts only from the pull request's author, so any other, and a web answer, which names nobody, is told so and asked again; an Apply whose ids match no finding is asked again too; words alone go to the reviewer, from anyone on the team. A refusal and a discussion each count toward the limit.
+ * Follows a person's answer to the question after a review: Apply all, Apply with ids, or Skip counts only from the pull request's author, so any other, and a web answer, which names nobody, is told so and asked again; an Apply whose ids match no finding is asked again too; words alone go to the reviewer, from anyone on the team. An `Apply` under a finding's note is kept as applied, so the next read joins it with the author's other answers. A refusal and a discussion each count toward the limit.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param answer The person's answer.
@@ -346,10 +420,7 @@ export async function chosen(
   const stored = await carried(ports, context, 'apply', Posted);
   if (!stored.ok) return stored;
   const state = stored.value;
-  const choice = choiceOf(
-    answer,
-    state.review.findings.map((finding) => finding.id),
-  );
+  const choice = choiceOf(answer, state.review.findings);
   const author = answer.by !== undefined && answer.by === state.input.item.authorId;
   if (choice.kind === 'discuss' || !author || choice.kind === 'unclear') {
     const counted = await exchanged(ports, context, state);
@@ -366,9 +437,8 @@ export async function chosen(
   if (choice.kind === 'skip')
     return ok(new Jump('replied', { ...state, review: { ...state.review, chosen: [] } }));
   const text = choice.text === undefined ? {} : { text: choice.text };
-  return ok(
-    new Jump('noted', { ...state, review: { ...state.review, chosen: [...choice.ids], ...text } }),
-  );
+  const ids = choice.threaded === true ? { applied: [...choice.ids] } : { chosen: [...choice.ids] };
+  return ok(new Jump('noted', { ...state, review: { ...state.review, ...ids, ...text } }));
 }
 
 /**
