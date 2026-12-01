@@ -22,6 +22,7 @@ import { jsonb, transaction, type Database, type DatabaseTransaction } from '@ed
 import {
   cardStage,
   enqueueNotice,
+  tellRequester,
   enqueueQuestion,
   feedStatuses,
   filedCard,
@@ -436,15 +437,20 @@ export function askOf(): CardPorts['ask'] {
 }
 
 /**
- * Builds the port that queues a notice for people in the step's own transaction, keyed by run so a replayed step queues it once; a question goes into the run's thread once a person answered there.
+ * Builds the port that queues a notice for people in the step's own transaction, keyed by run so a replayed step queues it once; a question goes into the run's thread once a person answered there, and to the person who started the run, on the channels they chose for a run that waits on them.
  * @returns The port.
  */
 export function notifyOf(): CardPorts['notify'] {
-  return (context, notice, key) => {
+  return async (context, notice, key) => {
     const queued = { runId: context.runId, dedupeKey: `${context.runId}:${key}` };
-    return notice.kind === 'question'
-      ? enqueueQuestion(context.transaction, { ...queued, notice })
-      : enqueueNotice(context.transaction, { ...queued, notice });
+    if (notice.kind !== 'question')
+      return enqueueNotice(context.transaction, { ...queued, notice });
+    await enqueueQuestion(context.transaction, { ...queued, notice });
+    await tellRequester(context.transaction, context.runId, {
+      event: 'waiting',
+      notice,
+      dedupeKey: queued.dedupeKey,
+    });
   };
 }
 
