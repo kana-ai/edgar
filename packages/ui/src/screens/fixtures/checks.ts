@@ -1,7 +1,7 @@
 import { expect, waitFor, within } from 'storybook/test';
 
 /**
- * Checks on a phone that a panel stays put while its log scrolls on its own, and that nothing scrolls sideways.
+ * Checks on a phone, once the panel has slid in, that it stays put while its log scrolls on its own, and that nothing scrolls sideways.
  * @param canvasElement The story's root.
  * @param name The panel's label.
  */
@@ -9,6 +9,7 @@ export const logScrollsAlone = async (canvasElement: HTMLElement, name: string) 
   await expect(window.innerWidth).toBe(390);
   const panel = await within(canvasElement).findByRole('complementary', { name });
   await waitFor(() => expect(panel).toBeVisible());
+  await Promise.all(panel.getAnimations().map((animation) => animation.finished));
   const log = within(panel).getByRole('log', { name: 'What it said' });
   await waitFor(() => expect(log.scrollHeight).toBeGreaterThan(log.clientHeight));
   const top = log.getBoundingClientRect().top;
