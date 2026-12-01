@@ -1,4 +1,4 @@
-import { defineExtension, memberId, ok, type Authentication } from '@edgar/core';
+import { defineExtension, err, memberId, ok, problem, type Authentication } from '@edgar/core';
 import { routes, type OutputOf } from '@edgar/contracts';
 import { runDoctor, type DoctorReport } from '@edgar/doctor';
 import { afterAll, describe, expect, test } from 'bun:test';
@@ -6,6 +6,8 @@ import { mkdir, mkdtemp, readdir, rm, symlink, utimes, writeFile } from 'node:fs
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
+import type { AuditEntry } from '@edgar/engine';
+import type { KeepAudit } from '../../src/handlers/audit';
 import { createDoctor } from '../../src/handlers/doctor';
 import { createExtensions } from '../../src/handlers/extensions';
 import {
@@ -15,6 +17,7 @@ import {
   diffText,
   writeSettings,
 } from '../../src/handlers/settings';
+import { errors } from '../../src/error';
 import { answerRoute, type PipelineOptions } from '../../src/http/pipeline';
 import { contextOf } from './seed';
 
@@ -39,6 +42,9 @@ const wireReport: OutputOf<'settings'>['report'] = {
   ],
 };
 const admin = await contextOf('ada@example.com', { default_role: 'admin' });
+
+/** A keeper of the audit log that keeps everything. */
+const kept: KeepAudit = async () => ok(undefined);
 
 afterAll(async () => {
   await Promise.all(folders.map((folder) => rm(folder, { recursive: true, force: true })));
@@ -178,7 +184,10 @@ describe('settingsPreview', () => {
     const input = { file, baseSha256, content: renamed };
     expect([
       await createSettingsPreview({ root })(input, admin),
-      await createSettingsChange({ root, runDoctor: async () => report })(input, admin),
+      await createSettingsChange({ root, runDoctor: async () => report, keepAudit: kept })(
+        input,
+        admin,
+      ),
     ]).toMatchObject([
       { ok: false, error: { code } },
       { ok: false, error: { code } },
@@ -190,7 +199,7 @@ describe('settingsPreview', () => {
 describe('settingsChange', () => {
   test('writes a change that parses in place, leaves no temporary file, and says a restart applies it', async () => {
     const root = await workspaceWith(saved);
-    const change = createSettingsChange({ root, runDoctor: async () => report });
+    const change = createSettingsChange({ root, runDoctor: async () => report, keepAudit: kept });
     const answer = await change(
       { file: 'edgar.toml', baseSha256: hashOf(saved), content: renamed },
       admin,
@@ -215,13 +224,61 @@ describe('settingsChange', () => {
     expect(await readdir(root)).toEqual(['edgar.toml']);
   });
 
-  test('refuses a change while another writer holds the lock, and leaves its lock alone', async () => {
+  test('keeps one entry in the audit log per setting it changed, by who changed it, with the value before and after', async () => {
+    const before = '[workspace]\nname = "demo"\n\n[limits]\nrun_usd = 25\n';
+    const after = '[workspace]\nname = "demo"\n\n[limits]\nrun_usd = 40\ndaily_usd = 150\n';
+    const root = await workspaceWith(before);
+    const entries: AuditEntry[] = [];
+    const keepAudit: KeepAudit = async (batch) => {
+      entries.push(...batch);
+      return ok(undefined);
+    };
+    const answer = await createSettingsChange({ root, runDoctor: async () => report, keepAudit })(
+      { file: 'edgar.toml', baseSha256: hashOf(before), content: after },
+      admin,
+    );
+    expect(answer.ok).toBe(true);
+    const actor = memberId.parse('0195f0a0-0000-7000-8000-000000000001');
+    expect(entries).toEqual([
+      {
+        actor,
+        action: 'setting.changed',
+        target: 'limits.run_usd',
+        detail: { before: '25', after: '40' },
+      },
+      {
+        actor,
+        action: 'setting.changed',
+        target: 'limits.daily_usd',
+        detail: { before: null, after: '150' },
+      },
+    ]);
+  });
+
+  test('says the audit log did not keep a change it wrote, and still answers it written', async () => {
     const root = await workspaceWith(saved);
-    await writeFile(join(root, 'edgar.toml.lock'), '');
-    const answer = await createSettingsChange({ root, runDoctor: async () => report })(
+    const keepAudit: KeepAudit = async () =>
+      err(problem(errors, 'error_settings_unwritable', { reason: 'database down' }));
+    const answer = await createSettingsChange({ root, runDoctor: async () => report, keepAudit })(
       { file: 'edgar.toml', baseSha256: hashOf(saved), content: renamed },
       admin,
     );
+    const checks = answer.ok ? answer.value.report.checks : [];
+    expect(checks.slice(-2).map((check) => [check.name, check.status])).toEqual([
+      ['audit', 'warn'],
+      ['restart', 'warn'],
+    ]);
+    expect(await Bun.file(join(root, 'edgar.toml')).text()).toBe(renamed);
+  });
+
+  test('refuses a change while another writer holds the lock, and leaves its lock alone', async () => {
+    const root = await workspaceWith(saved);
+    await writeFile(join(root, 'edgar.toml.lock'), '');
+    const answer = await createSettingsChange({
+      root,
+      runDoctor: async () => report,
+      keepAudit: kept,
+    })({ file: 'edgar.toml', baseSha256: hashOf(saved), content: renamed }, admin);
     expect(answer).toEqual({
       ok: false,
       error: {
@@ -242,10 +299,11 @@ describe('settingsChange', () => {
     await writeFile(lock, '');
     const old = new Date(Date.now() - 31_000);
     await utimes(lock, old, old);
-    const answer = await createSettingsChange({ root, runDoctor: async () => report })(
-      { file: 'edgar.toml', baseSha256: hashOf(saved), content: renamed },
-      admin,
-    );
+    const answer = await createSettingsChange({
+      root,
+      runDoctor: async () => report,
+      keepAudit: kept,
+    })({ file: 'edgar.toml', baseSha256: hashOf(saved), content: renamed }, admin);
     expect([
       answer.ok,
       await Bun.file(join(root, 'edgar.toml')).text(),
@@ -255,7 +313,7 @@ describe('settingsChange', () => {
 
   test('lets one of two changes from the same file through and refuses the other', async () => {
     const root = await workspaceWith(saved);
-    const change = createSettingsChange({ root, runDoctor: async () => report });
+    const change = createSettingsChange({ root, runDoctor: async () => report, keepAudit: kept });
     const contents = [renamed, '[workspace]\nname = "other"\n'];
     const answers = await Promise.all(
       contents.map((content) =>
@@ -272,10 +330,11 @@ describe('settingsChange', () => {
 
   test('refuses a change that does not parse as config_invalid and writes nothing', async () => {
     const root = await workspaceWith(saved);
-    const answer = await createSettingsChange({ root, runDoctor: async () => report })(
-      { file: 'edgar.toml', baseSha256: hashOf(saved), content: '[workspace]\n' },
-      admin,
-    );
+    const answer = await createSettingsChange({
+      root,
+      runDoctor: async () => report,
+      keepAudit: kept,
+    })({ file: 'edgar.toml', baseSha256: hashOf(saved), content: '[workspace]\n' }, admin);
     expect(answer).toEqual({
       ok: false,
       error: {
@@ -295,7 +354,11 @@ describe('settingsChange', () => {
     const handlers = {
       settings: createSettings({ root, runDoctor: async () => report, release: '2.14.0' }),
       settingsPreview: createSettingsPreview({ root }),
-      settingsChange: createSettingsChange({ root, runDoctor: async () => report }),
+      settingsChange: createSettingsChange({
+        root,
+        runDoctor: async () => report,
+        keepAudit: kept,
+      }),
     };
     const options: PipelineOptions = {
       access: {
@@ -411,7 +474,7 @@ describe('secrets', () => {
       await createSettingsPreview({ root })(input, admin),
       await createDoctor({ runDoctor: doctor })({ limit: 50 }, admin),
       await createExtensions({ mounts: [mount], runDoctor: doctor })({ limit: 50 }, admin),
-      await createSettingsChange({ root, runDoctor: doctor })(input, admin),
+      await createSettingsChange({ root, runDoctor: doctor, keepAudit: kept })(input, admin),
     ];
     expect(answers.map((answer) => answer.ok)).toEqual([true, true, true, true, true]);
     expect(JSON.stringify(answers)).not.toContain(canary);

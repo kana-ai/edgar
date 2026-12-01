@@ -3,6 +3,8 @@ import { err, ok, problem, type Environment, type Problem, type Result } from '@
 import { checkCredential, type Mark } from '@edgar/runtime';
 import { errors } from '../error';
 import type { Handler } from '../http/pipeline';
+import type { AuditKeeping } from './audit';
+import { memberOf } from './pause';
 
 /** A workspace key as the API shows it. */
 type WorkspaceKey = OutputOf<'workspaceKeysTest'>;
@@ -106,15 +108,22 @@ async function checkEach(
   return ok(worst);
 }
 
+/** What a test found, as the audit log words it. */
+const results = {
+  active: 'works',
+  limited: 'limited',
+  broken: 'refused',
+} as const satisfies Record<Mark['state'], string>;
+
 /**
- * Builds the handler that tests one workspace key for an admin with one tiny model call per value, and keeps what it found until edgard restarts; a key .env does not set is not found.
- * @param dependencies The model variables, the fetch and the last tests.
+ * Builds the handler that tests one workspace key for an admin with one tiny model call per value, keeps what it found until edgard restarts, and keeps a `key.tested` entry in the audit log with the variable and what the test found, never a value; a key .env does not set is not found.
+ * @param dependencies The model variables, the fetch, the last tests and the audit keeper.
  * @returns The handler.
  */
 export function createWorkspaceKeysTest(
-  dependencies: WorkspaceKeysDependencies,
+  dependencies: WorkspaceKeysDependencies & AuditKeeping,
 ): Handler<'workspaceKeysTest'> {
-  return async (input) => {
+  return async (input, context) => {
     const variable = input.keyId;
     const values = valuesOf(dependencies.modelVariables, variable);
     if (values.length === 0) return err(problem(errors, 'error_workspace_key_unset', { variable }));
@@ -125,6 +134,14 @@ export function createWorkspaceKeysTest(
       limitedUntil: mark.value.state === 'limited' ? mark.value.until.toISOString() : null,
       checkedAt: new Date().toISOString(),
     });
-    return ok(shown(dependencies, variable));
+    const kept = await dependencies.keepAudit([
+      {
+        actor: memberOf(context.scope),
+        action: 'key.tested',
+        target: variable,
+        detail: { result: results[mark.value.state] },
+      },
+    ]);
+    return kept.ok ? ok(shown(dependencies, variable)) : kept;
   };
 }
