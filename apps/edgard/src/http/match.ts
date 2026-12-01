@@ -20,8 +20,34 @@ const names = new Set<string>(Object.keys(routes));
  * @param name The candidate.
  * @returns True for a route name.
  */
-function isRouteName(name: string): name is RouteName {
+export function isRouteName(name: string): name is RouteName {
   return names.has(name);
+}
+
+/**
+ * Matches the parts of a path to the parts of a route's path, where `:name` takes one part.
+ * @param pattern The route's parts.
+ * @param parts The request's parts, still encoded.
+ * @returns The decoded parameters, or undefined when the parts differ or a parameter does not decode.
+ */
+export function matchParts(
+  pattern: readonly string[],
+  parts: readonly string[],
+): Readonly<Record<string, string>> | undefined {
+  if (pattern.length !== parts.length) return undefined;
+  const params: Record<string, string> = {};
+  const matched = pattern.every((part, index) => {
+    const actual = parts[index] ?? '';
+    if (!part.startsWith(':')) return part === actual;
+    const decoded = fromThrowing(
+      () => decodeURIComponent(actual),
+      () => undefined,
+    );
+    if (!decoded.ok || decoded.value === '') return false;
+    params[part.slice(1)] = decoded.value;
+    return true;
+  });
+  return matched ? params : undefined;
 }
 
 /**
@@ -33,20 +59,9 @@ function isRouteName(name: string): name is RouteName {
 export function matchRoute(method: string, path: string): RouteMatch | undefined {
   const parts = path.split('/').slice(1);
   for (const entry of table) {
-    if (entry.method !== method || entry.parts.length !== parts.length) continue;
-    const params: Record<string, string> = {};
-    const matched = entry.parts.every((part, index) => {
-      const actual = parts[index] ?? '';
-      if (!part.startsWith(':')) return part === actual;
-      const decoded = fromThrowing(
-        () => decodeURIComponent(actual),
-        () => undefined,
-      );
-      if (!decoded.ok || decoded.value === '') return false;
-      params[part.slice(1)] = decoded.value;
-      return true;
-    });
-    if (matched && isRouteName(entry.name)) return { name: entry.name, params };
+    if (entry.method !== method) continue;
+    const params = matchParts(entry.parts, parts);
+    if (params !== undefined && isRouteName(entry.name)) return { name: entry.name, params };
   }
   return undefined;
 }

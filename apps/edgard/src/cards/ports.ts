@@ -2,6 +2,7 @@ import {
   cardAnswer,
   cardRevise,
   cardToPr,
+  documentWrite,
   pullReview,
   type AnswerPorts,
   type CardPorts,
@@ -295,7 +296,7 @@ function answerPorts(context: CardContext): AnswerPorts {
 }
 
 /**
- * Builds card.to-pr, card.revise, card.answer and pr.review on the worker's real effects, for the engine to register.
+ * Builds card.to-pr, card.revise, card.answer, pr.review and document.write on the worker's real effects, for the engine to register.
  * @param context What the worker holds.
  * @returns The workflows, or the first problem with a definition.
  */
@@ -305,6 +306,7 @@ export function cardWorkflows(context: CardContext): Result<readonly Workflow[],
     cardRevise(revisePorts(context)),
     cardAnswer(answerPorts(context)),
     pullReview(cardPorts(context)),
+    documentWrite(cardPorts(context)),
   ];
   const workflows: Workflow[] = [];
   for (const workflow of built) {

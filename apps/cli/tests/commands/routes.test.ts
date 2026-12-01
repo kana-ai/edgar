@@ -13,6 +13,7 @@ function recording(answer: Awaited<ReturnType<Client['invoke']>>) {
   const calls: { name: string; input: unknown }[] = [];
   const client: Client = {
     call: () => Promise.reject(new Error('the command line only invokes')),
+    extension: () => Promise.reject(new Error('the command line only invokes')),
     invoke: async (name, input) => {
       calls.push({ name, input });
       return answer;

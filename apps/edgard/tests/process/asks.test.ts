@@ -227,6 +227,7 @@ function delivery(
   const operations: (string | undefined)[] = [];
   const read: string[] = [];
   const channel: Channel = {
+    service: 'Slack',
     listen: async () => ok(undefined),
     reply: async (to, text, _signal, operationId) => {
       posted.push(`${to} ${text}`);

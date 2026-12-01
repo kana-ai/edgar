@@ -7,10 +7,10 @@ import {
   firstPage,
   homeAddressOf,
   homeHref,
-  releasesAddressOf,
-  releasesHref,
   runsAddressOf,
   runsHref,
+  screenItemId,
+  screenTitleOf,
   seeAllHref,
   usageHref,
   pagingOf,
@@ -174,20 +174,19 @@ describe('seeAllHref', () => {
   });
 });
 
-describe('releasesAddressOf and releasesHref', () => {
-  test('the project goes into the address and reads back the same; a refused one is dropped', () => {
-    expect(releasesHref({})).toBe('/releases');
-    expect(releasesHref({ project: 'payments' })).toBe('/releases?project=payments');
-    expect(releasesAddressOf({ project: ['payments', 'web'] })).toEqual({ project: 'payments' });
-    expect(releasesAddressOf({ project: 'Not A Slug!' })).toEqual({ project: undefined });
-    expect(releasesAddressOf({})).toEqual({ project: undefined });
-  });
-});
-
 describe('firstOf', () => {
   test('reads a single value, the first of a repeated one, and nothing', () => {
     expect(firstOf('a')).toBe('a');
     expect(firstOf(['b', 'c'])).toBe('b');
     expect(firstOf(undefined)).toBeUndefined();
+  });
+});
+
+describe('screenItemId and screenTitleOf', () => {
+  test('name the sidebar item and the title of an extension screen from its address', () => {
+    expect(screenItemId('kana', 'releases')).toBe('x:kana:releases');
+    expect(screenTitleOf('release-notes')).toBe('Release notes');
+    expect(screenTitleOf('Releases')).toBe('Edgar');
+    expect(screenTitleOf('x'.repeat(64))).toBe('Edgar');
   });
 });

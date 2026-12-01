@@ -71,13 +71,14 @@ function forgeWith(log: Forge['log']): Forge {
 }
 
 describe('the card ports', () => {
-  test('builds the card.to-pr, card.revise, card.answer and pr.review workflows from what the worker holds', () => {
+  test('builds the card.to-pr, card.revise, card.answer, pr.review and document.write workflows from what the worker holds', () => {
     const workflows = cardWorkflows(context);
     expect(workflows.ok && workflows.value.map((workflow) => workflow.name)).toEqual([
       'card.to-pr',
       'card.revise',
       'card.answer',
       'pr.review',
+      'document.write',
     ]);
   });
 
