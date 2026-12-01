@@ -5,7 +5,7 @@ import { errors } from '../error';
 import { forgeOf } from '../card/push';
 import { ask } from '../card/questions';
 import { comment, halted } from '../card/tracker';
-import { briefOf, plain, prose } from '../shared/messages';
+import { briefOf, cutAtWord, plain, prose } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { carried, reread, type Reply } from '../shared/reply';
 import { ApplyAnswer, ApplyOption, type Halt, upheldLimit } from '../shared/state';
@@ -340,8 +340,18 @@ export async function noted(
   return moved.ok ? ok({ ...state, review: { ...kept, moved: moved.value } }) : moved;
 }
 
+/** What the question after a review asks, for the web app and the chat notice. */
+const applyQuestion =
+  'I posted my review. Which findings should I apply? Answer Apply all, Apply with the finding ids, or Skip.';
+
+/** The choice the brief of the question after a review ends with. */
+const applyBrief = 'Which findings should I apply?';
+
+/** How many characters of a refusal's reason a brief keeps, so the reason and the choice fit in one brief. */
+const reasonRoom = 200;
+
 /**
- * Asks the question after a review: in full the first time, in one line after, and, once a fix round applied findings, as what was applied in which commit and which findings are still open; the sentences given, such as why the last answer was refused, come first.
+ * Asks the question after a review: in full the first time, in one line after, and, once a fix round applied findings, as what was applied in which commit and which findings are still open; the sentences given, such as why the last answer was refused, come first, in the comment and in the notice's text and brief, so the web app and chat say why too.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param state The posted state.
@@ -363,12 +373,10 @@ async function asked(
       : lead === undefined
         ? undefined
         : [...lead, againComment].join(' ');
-  const question =
-    'I posted my review. Which findings should I apply? Answer Apply all, Apply with the finding ids, or Skip.';
-  const brief = briefOf(
-    'Which findings should I apply?',
-    `I reviewed pull request #${state.pull.number}`,
-  );
+  const reason = lead?.join(' ');
+  const why = reason === undefined ? [] : [reason, `${cutAtWord(reason, reasonRoom)}…`];
+  const question = [reason, applyQuestion].filter((part) => part !== undefined).join(' ');
+  const brief = briefOf(applyBrief, ...why, `I reviewed pull request #${state.pull.number}`);
   return ask(ports, context, state, {
     waitStep: 'apply',
     prompt: question,

@@ -673,6 +673,21 @@ describe('pullReview', () => {
     },
   );
 
+  test('a refused web answer starts the next question notice with why, in its text and its brief', async () => {
+    const state = world();
+    reviewing(state, [onHunk]);
+    state.answers.push({ answer: 'apply_all' });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('apply');
+    const again = state.notified.find((entry) => entry.key === 'question:apply:2')?.notice;
+    const said = again?.kind === 'question' ? again : undefined;
+    expect(said?.question).toStartWith(`${unlinkedText} I posted my review.`);
+    const brief = said?.brief ?? '';
+    expect(brief).toStartWith("I can't tell this answer came from the author");
+    expect(brief.length).toBeLessThanOrEqual(240);
+    expect(brief).toEndWith('which findings should I apply?');
+  });
+
   test('a discussion from anyone on the team is answered on the pull request, escaped, and a revised suggestion goes into its note thread', async () => {
     const state = world();
     reviewing(state, [onHunk]);
