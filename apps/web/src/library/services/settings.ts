@@ -9,6 +9,7 @@ import type {
   Member,
   ModelKey,
   PauseData,
+  ProfileData,
   Remote,
   Role,
   SaveMark,
@@ -27,23 +28,32 @@ type MemberRow = OutputOf<'members'>['members'][number];
 /** One check as the doctor route answers it. */
 type CheckRow = OutputOf<'doctor'>['checks'][number];
 
-/** The settings pages the API backs; the rest of the kit's pages have no route behind them yet. */
-export type ShownPage = 'general' | 'members' | 'keys' | 'pause' | 'files';
+/** The settings pages the API or this browser backs; the rest of the kit's pages have no route behind them yet. */
+export type ShownPage =
+  | 'profile'
+  | 'preferences'
+  | 'general'
+  | 'members'
+  | 'keys'
+  | 'pause'
+  | 'files';
 
 /** The pages one person may open, in the nav's order; the first opens when the address names none of them. */
 export type ShownPages = readonly [ShownPage, ...ShownPage[]];
 
 /** An admin's pages; the kit hides the rest. */
 export const adminPages = [
+  'profile',
+  'preferences',
+  'keys',
   'general',
   'members',
-  'keys',
   'pause',
   'files',
 ] as const satisfies ShownPages;
 
-/** Anyone else's pages: their own model keys, since the settings route is for admins. */
-export const memberPages = ['keys'] as const satisfies ShownPages;
+/** Anyone else's pages: their own profile, preferences and model keys, since the settings route is for admins. */
+export const memberPages = ['profile', 'preferences', 'keys'] as const satisfies ShownPages;
 
 /** One stored credential as the credentials route answers it. */
 type CredentialRow = OutputOf<'credentialsList'>['credentials'][number];
@@ -84,6 +94,30 @@ export type SettingsLoad =
  */
 export function pageOf(value: string | undefined, pages: ShownPages): ShownPage {
   return pages.find((page) => page === value) ?? pages[0];
+}
+
+/**
+ * Finds the workspace page the address asks for that this person may not open, so the screen says so instead of quietly showing another.
+ * @param value The page the address names.
+ * @param pages The pages this person may open.
+ * @returns The page only an admin opens, or undefined.
+ */
+export function deniedOf(value: string | undefined, pages: ShownPages): ShownPage | undefined {
+  const page = adminPages.find((admin) => admin === value);
+  return page === undefined || pages.includes(page) ? undefined : page;
+}
+
+/**
+ * Names the admin to ask, from the first page of members, which every member may read.
+ * @param client The client for this request.
+ * @returns The first admin's name, or "an Admin" when none is listed or the members don't load.
+ */
+export async function adminOf(client: Client): Promise<string> {
+  const members = await client.call('members', { limit: 200 });
+  const admin = members.ok
+    ? members.value.members.find((member) => member.role === 'admin')
+    : undefined;
+  return admin === undefined ? 'an Admin' : nameOf(admin.email);
 }
 
 /**
@@ -222,6 +256,13 @@ function checkRowsOf(checks: readonly CheckRow[]): readonly DoctorCheck[] {
 }
 
 /**
+ * Names a member by their email's local part, until members have display names.
+ * @param email The email.
+ * @returns "ada" for ada@example.com.
+ */
+const nameOf = (email: string): string => email.split('@')[0] ?? email;
+
+/**
  * Lists the members by email with the workspace role edgar.toml now gives them, else the role edgard runs with; a member with only project grants shows as a viewer, and one whose grant is none is left out, as removed.
  * @param rows The members of a page.
  * @param email The signed-in email.
@@ -240,7 +281,7 @@ function membersOf(
     return [
       {
         id: member.email,
-        name: member.email.split('@')[0] ?? member.email,
+        name: nameOf(member.email),
         email: member.email,
         role: role === 'none' ? 'viewer' : role,
         lastActive: member.lastSeenAt === null ? 'Not recorded' : member.lastSeenAt.slice(0, 10),
@@ -333,20 +374,21 @@ function filesOf(settings: OutputOf<'settings'>): readonly SettingsFile[] {
  * shortcut: budgets and reminders have no route, so their data is empty and the kit does not list those pages; time zone, working hours and the server version are in no route, so General hides them.
  * @param settings The settings route's answer.
  * @param members Every member, when they loaded.
- * @param email The signed-in email.
+ * @param profile The signed-in person.
  * @param doctor Every check of the doctor, when they loaded.
  * @returns What the Settings screen shows.
  */
 export function settingsOf(
   settings: OutputOf<'settings'>,
   members: OutputOf<'members'> | undefined,
-  email: string,
+  profile: ProfileData,
   doctor: OutputOf<'doctor'> | undefined,
 ): SettingsData {
   const file = settings.files.find((entry) => entry.file === 'edgar.toml');
   const content = file?.content ?? '';
   const grants = grantsIn(content.split('\n'));
   return {
+    profile,
     lastChanged: 'edgar.toml',
     general: {
       name: tomlString(content, 'workspace', 'name') ?? '',
@@ -372,7 +414,7 @@ export function settingsOf(
       outsideHours: '',
       example: '',
     },
-    members: membersOf(members?.members ?? [], email, grants),
+    members: membersOf(members?.members ?? [], profile.email, grants),
     invites: invitesOf(members, grants),
     pause: { running: 0, lately: [] },
     files: filesOf(settings),
@@ -511,14 +553,14 @@ export function testNoteOf(
 }
 
 /**
- * Builds Settings for someone the settings route refuses: only their own model keys.
+ * Builds Settings for someone the settings route refuses: only their profile, preferences and model keys.
  * @param keys Their keys.
- * @param email The signed-in email.
- * @returns The screen's data with Model keys as the one page.
+ * @param profile The signed-in person.
+ * @returns The screen's data with their own pages.
  */
-function keysOnly(keys: readonly ModelKey[], email: string): SettingsLoad {
+function keysOnly(keys: readonly ModelKey[], profile: ProfileData): SettingsLoad {
   const nothing: OutputOf<'settings'> = { files: [], report: { ok: true, checks: [] } };
-  const value = { ...settingsOf(nothing, undefined, email, undefined), keys };
+  const value = { ...settingsOf(nothing, undefined, profile, undefined), keys };
   return {
     kind: 'loaded',
     settings: { state: 'loaded', result: { ok: true, value } },
@@ -530,23 +572,22 @@ function keysOnly(keys: readonly ModelKey[], email: string): SettingsLoad {
 /**
  * Reads the settings, the first page of members, the first page of the doctor's checks and the model keys for the Settings screen; the settings route is for admins, so anyone else reads only their keys, or gets the refusal when those fail.
  * @param client The client for this request.
- * @param email The signed-in email.
- * @param role The signed-in person's workspace role.
+ * @param profile The signed-in person, with their workspace role.
  * @param now The moment the page is drawn.
  * @param zone The zone clocks are shown in.
  * @returns The screen's data, the saved file, where each list stands and the pages to list, or the refusal that denies the page.
  */
 export async function loadSettings(
   client: Client,
-  email: string,
-  role: Role,
+  profile: ProfileData,
   now: Date,
   zone: string,
 ): Promise<SettingsLoad> {
-  if (role !== 'admin') {
+  const { email } = profile;
+  if (profile.role !== 'admin') {
     const own = await client.call('credentialsList', {});
     return own.ok
-      ? keysOnly(keysOf(own.value.credentials, email, now, zone), email)
+      ? keysOnly(keysOf(own.value.credentials, email, now, zone), profile)
       : { kind: 'refused', refusal: own.error };
   }
   const [settings, members, doctor, credentials, pause] = await Promise.all([
@@ -560,7 +601,7 @@ export async function loadSettings(
   if (!settings.ok && refusalStateOf(settings.error) === 'denied') {
     return keys === undefined
       ? { kind: 'refused', refusal: settings.error }
-      : keysOnly(keys, email);
+      : keysOnly(keys, profile);
   }
   const file = settings.ok
     ? settings.value.files.find((entry) => entry.file === 'edgar.toml')
@@ -572,7 +613,7 @@ export async function loadSettings(
         ? {
             ok: true,
             value: {
-              ...settingsOf(settings.value, valueOf(members), email, valueOf(doctor)),
+              ...settingsOf(settings.value, valueOf(members), profile, valueOf(doctor)),
               keys,
               ...(pause.ok ? { pause: pauseOf(pause.value, zone) } : {}),
             },

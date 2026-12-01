@@ -138,8 +138,8 @@ export type ChatMessage =
 export type ChatThread =
   | {
       readonly kind: 'workspace';
-      /** "This thread today **$0.38**". */
-      readonly spend: RichText;
+      /** "This thread, est. **$0.38**"; left out for a person who may not see costs. */
+      readonly spend?: RichText | undefined;
       readonly messages: readonly ChatMessage[];
       /** Shown on a first visit, before anything is asked. */
       readonly examples: readonly string[];

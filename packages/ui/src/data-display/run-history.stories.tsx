@@ -68,3 +68,30 @@ export const Merged: Story = {
     ],
   },
 };
+
+export const WithoutCosts: Story = {
+  name: 'Without costs, as a person who is no Admin sees them',
+  args: {
+    runs: [
+      {
+        id: 'R-2492',
+        state: 'running',
+        title: 'Add an audit log export',
+        detail: 'Today 09:10 · Review, round 2',
+        approximate: true,
+      },
+      {
+        id: 'R-2471',
+        state: 'failed',
+        title: 'Add an audit log export',
+        detail: 'Mon 10:12 · failed at Checks',
+      },
+    ],
+  },
+  play: async ({ canvasElement }) => {
+    const list = within(canvasElement).getByRole('list', { name: 'Runs of this ticket' });
+    await expect(within(list).getAllByRole('listitem')).toHaveLength(2);
+    await expect(list).not.toHaveTextContent('$');
+    await expect(list).not.toHaveTextContent('≈');
+  },
+};

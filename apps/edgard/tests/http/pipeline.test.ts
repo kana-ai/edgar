@@ -15,6 +15,7 @@ const refusing: Authentication = async () =>
 
 const account: OutputOf<'account'> = {
   email: 'one@example.com',
+  name: null,
   role: 'viewer',
   waitingOnYou: 0,
   running: 0,
@@ -29,7 +30,7 @@ const account: OutputOf<'account'> = {
 function setup(
   options: {
     readonly handlers?: Handlers;
-    readonly role?: 'viewer' | 'admin';
+    readonly role?: 'viewer' | 'operator' | 'admin';
     readonly authentication?: Authentication;
     readonly limit?: number;
     readonly memberLimit?: number;
@@ -212,6 +213,36 @@ describe('the API pipeline', () => {
       200,
       { ok: true, value: counters },
       ['health'],
+    ]);
+  });
+
+  it('answers usage to an admin and refuses it to a viewer and an operator before any handler runs', async () => {
+    const ran: string[] = [];
+    const usage: OutputOf<'usage'> = { rows: [], count: 0, totalCents: 0, nextCursor: null };
+    const handlers = {
+      usage: async () => {
+        ran.push('usage');
+        return ok(usage);
+      },
+    };
+    const path = '/v1/usage?from=2026-01-01&to=2026-01-31';
+    const viewer = await send(setup({ handlers }).pipeline, path);
+    const operator = await send(setup({ role: 'operator', handlers }).pipeline, path);
+    const admin = await send(setup({ role: 'admin', handlers }).pipeline, path);
+    expect([
+      viewer.status,
+      operator.status,
+      operator.body,
+      admin.status,
+      admin.body,
+      ran,
+    ]).toMatchObject([
+      403,
+      403,
+      { error: { code: 'not_permitted' } },
+      200,
+      { ok: true, value: usage },
+      ['usage'],
     ]);
   });
 

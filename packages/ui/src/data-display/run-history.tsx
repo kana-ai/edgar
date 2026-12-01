@@ -10,7 +10,8 @@ export type HistoryRun = {
   href?: string | undefined;
   state: ShownState;
   title: string;
-  costCents: number;
+  /** Left out for a person who may not see costs. */
+  costCents?: number | undefined;
   /** The second line, e.g. "Mon 10:12 · failed at Checks". */
   detail: string;
   /** The list key when one run shows more than once, e.g. as two review rounds. */
@@ -52,10 +53,12 @@ export const RunHistory = ({ runs, label = 'Runs of this ticket', className }: R
             </a>
           )}
           <span className="min-w-0 flex-1 truncate">{run.title}</span>
-          <span className="text-meta text-muted">
-            {run.approximate === true ? '≈ ' : ''}
-            {formatCents(run.costCents)}
-          </span>
+          {run.costCents === undefined ? null : (
+            <span className="text-meta text-muted">
+              {run.approximate === true ? '≈ ' : ''}
+              {formatCents(run.costCents)}
+            </span>
+          )}
         </div>
         <p className="m-0 ps-6 text-meta text-muted">{run.detail}</p>
       </li>

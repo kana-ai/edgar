@@ -101,7 +101,7 @@ A variable name is upper case letters, digits and underscores, starting with a l
 
 ### [access]
 
-`[access]` is the only place roles come from. A role is `viewer` (reads), `operator` (also acts on runs) or `admin` (also edits settings). `none` means no access.
+`[access]` is the only place roles come from. A role is `viewer` (reads), `operator` (also acts on runs) or `admin` (also edits settings and sees what runs cost). `none` means no access. Only a workspace `admin` sees costs: on the Usage page, in `edgar usage`, and beside runs, steps, agents and Chat messages. Every cost is an estimate at API list prices, even for a request a Claude or ChatGPT subscription served.
 
 | Key            | Type                                    | Default | Meaning                                                       |
 | -------------- | --------------------------------------- | ------- | ------------------------------------------------------------- |
@@ -122,7 +122,7 @@ Rules:
 - Give each email at most one workspace grant and one grant per project.
 - Give each `github_id` to one email only.
 - An email with any grant holds its workspace grant, or none. `default_role` applies only to an email with no grant at all.
-- To remove someone, give them a grant with `role = "none"`.
+- To remove someone, give them a grant with `role = "none"`. A member can do this to themselves with `edgar account leave`, unless they are the last admin.
 
 Roles also decide trust. A work item whose author has an `operator` or `admin` role in the project starts a team run. Any other author starts a read-only run. See [Work items and runs](../concepts/work-items-and-runs.md#trust).
 

@@ -332,7 +332,7 @@ describe('chatSend', () => {
     const [benRun, catRun] = [await runOf(fromBen.value.runId), await runOf(fromCat.value.runId)];
     expect([benRun.slug, catRun.slug]).toEqual(['web', 'api']);
     expect(benRun.input).toMatchObject({ workspace: true });
-    expect(benRun.facts).toContain('No spend in the last 7 days.');
+    expect(benRun.facts).toContain('Spend is shown only to Admins.');
   });
 
   test('never asks a workspace question in an archived project, where no worker would take its run', async () => {
@@ -416,7 +416,7 @@ describe('chatThreads', () => {
 });
 
 describe('chatMessages', () => {
-  test('shows each message with its run state, then the answer, how long the run worked, its tool calls and cost once it finished, newest last; a reply sent back to the answerer is no answer yet', async () => {
+  test('shows each message with its run state, then the answer, how long the run worked and its tool calls once it finished, and no cost to a member who is no Admin, newest last; a reply sent back to the answerer is no answer yet', async () => {
     const read = await messages(
       routes.chatMessages.input.parse({ threadId: workspace }),
       ada.context,
@@ -432,7 +432,7 @@ describe('chatMessages', () => {
     expect([read.value.run, shown]).toEqual([
       null,
       [
-        ['Ada', '@edgar what failed today?', 'pending', null, 0],
+        ['Ada', '@edgar what failed today?', 'pending', null, null],
         [
           'Ada',
           'and yesterday?',
@@ -448,7 +448,7 @@ describe('chatMessages', () => {
               { tool: 'fs.search', summary: 'login', outcome: null, durationMs: null },
             ],
           },
-          12,
+          null,
         ],
       ],
     ]);

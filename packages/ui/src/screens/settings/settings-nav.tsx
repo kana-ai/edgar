@@ -5,9 +5,11 @@ import {
   type IconSvgElement,
   Key01Icon,
   Notification01Icon,
+  PaintBoardIcon,
   PauseCircleIcon,
   Settings01Icon,
   UserGroupIcon,
+  UserIcon,
   Wallet01Icon,
 } from '#ui/icon/index';
 import { cn } from '#ui/styling/index';
@@ -16,7 +18,11 @@ import type { SettingsPage } from './types';
 type Link = readonly [SettingsPage, string, IconSvgElement];
 
 /** The pages every member has, about their own account. */
-const ACCOUNT = [['keys', 'Model keys', Key01Icon]] as const satisfies readonly Link[];
+const ACCOUNT = [
+  ['profile', 'Profile', UserIcon],
+  ['preferences', 'Preferences', PaintBoardIcon],
+  ['keys', 'Model keys', Key01Icon],
+] as const satisfies readonly Link[];
 
 /** The pages only an admin has, about the whole workspace. */
 const WORKSPACE = [
@@ -27,6 +33,14 @@ const WORKSPACE = [
   ['pause', 'Pause new work', PauseCircleIcon],
   ['files', 'Files', FileCodeIcon],
 ] as const satisfies readonly Link[];
+
+/**
+ * Names a page as the nav lists it.
+ * @param page The page.
+ * @returns Its label: "Members".
+ */
+export const pageLabelOf = (page: SettingsPage): string =>
+  [...ACCOUNT, ...WORKSPACE].find(([id]) => id === page)?.[1] ?? page;
 
 const HEADING =
   'm-0 flex h-6 items-center gap-1.5 px-2 text-label font-medium tracking-[0.5px] whitespace-nowrap text-muted uppercase';

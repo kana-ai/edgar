@@ -5,6 +5,8 @@ description: 'Load when a person wants to run EDGAR from this repository for the
 
 # Start EDGAR from this repository
 
+This skill stands alone: it is for running EDGAR, not changing it. To change EDGAR, start at `edgar` and follow its reading order.
+
 EDGAR is not released yet, so it runs from a clone. This skill takes a person from a fresh clone to a demo run they can watch. It uses only commands that exist in this repository: `apps/cli/src/main.ts` for `edgar`, `apps/edgard/src/main.ts` for `edgard`, and `compose.yaml` for the database.
 
 Judge in this order: correctness, then security, then data safety, then performance, then simplicity. To find why a run failed later, load `edgar-debug-run`.

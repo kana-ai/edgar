@@ -31,6 +31,8 @@ import {
 import { Changes, Checks, Diff, StepDetail, Timeline, Transcript } from '../wire/timeline';
 import {
   Account,
+  AccountLeft,
+  AccountNameInput,
   DoctorPage,
   Extensions,
   Members,
@@ -67,6 +69,26 @@ export const routes = {
     refusals: readRefusals,
     mcp: false,
     cli: { command: ['whoami'] },
+  },
+  accountName: {
+    method: 'PATCH',
+    path: '/v1/account',
+    role: 'viewer',
+    input: AccountNameInput,
+    output: Account,
+    refusals: readRefusals,
+    mcp: false,
+    cli: { command: ['account', 'name'] },
+  },
+  accountLeave: {
+    method: 'DELETE',
+    path: '/v1/account/membership',
+    role: 'viewer',
+    input: nothing,
+    output: AccountLeft,
+    refusals: [...readRefusals, 'conflict', 'config_invalid'],
+    mcp: false,
+    cli: { command: ['account', 'leave'] },
   },
   runsList: {
     method: 'GET',
@@ -160,15 +182,11 @@ export const routes = {
   usage: {
     method: 'GET',
     path: '/v1/usage',
-    role: 'viewer',
+    role: 'admin',
     input: UsageQuery,
     output: Usage,
     refusals: readRefusals,
-    mcp: {
-      name: 'usage_get',
-      description:
-        'Read spend and tokens for a window of calendar days in a time zone, for one project or all, grouped by day, project, agent, runtime, run, step or model.',
-    },
+    mcp: false,
     cli: { command: ['usage'] },
   },
   releases: {

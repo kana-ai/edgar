@@ -252,7 +252,7 @@ function finishedOf(item: RunListItem, zone: string): RowWords {
  * Says what a run in flight does: its step and stage with a bar, or that it waits for a worker.
  * @param item The run.
  * @param now The moment the page is drawn.
- * @returns The row's words; the end is how long it has run and what it cost, or how long it has queued.
+ * @returns The row's words; the end is how long it has run and what it cost when the reader may see costs, or how long it has queued.
  */
 function flightOf(item: RunListItem, now: Date): RowWords {
   if (item.state === 'pending') {
@@ -263,7 +263,10 @@ function flightOf(item: RunListItem, now: Date): RowWords {
   return {
     what: total === 0 ? step : `${step} · stage ${current} of ${total}`,
     progress: total === 0 ? undefined : current / total,
-    end: `${spanOf(item.elapsedSeconds)} · ${formatCents(item.costCents)}`,
+    end:
+      item.costCents === null
+        ? spanOf(item.elapsedSeconds)
+        : `${spanOf(item.elapsedSeconds)} · ${formatCents(item.costCents)}`,
   };
 }
 
@@ -509,7 +512,7 @@ export function rowOf(item: RunListItem, now: Date, zone: string): RunRow {
     status: statusOf(item),
     startedBy: starterOf(item.who),
     tookSeconds: started ? item.elapsedSeconds : undefined,
-    costCents: started ? item.costCents : undefined,
+    costCents: started ? (item.costCents ?? undefined) : undefined,
     ticketOwner: item.ticketOwner,
     pullUrl: item.pullUrl,
     needs: item.needs ?? undefined,
@@ -549,7 +552,7 @@ export type History = Omit<HistoryPanelProps, 'onClose' | 'failed'>;
  * @param items Its runs, newest first.
  * @param now The moment the page is drawn.
  * @param zone The zone clocks are shown in.
- * @returns The panel's title, note and chain of runs; a run still working shows its cost as approximate.
+ * @returns The panel's title, note and chain of runs; a run still working shows its cost as approximate, and no cost shows to a reader who may not see costs.
  */
 export function historyOf(
   ticket: string,
@@ -557,11 +560,12 @@ export function historyOf(
   now: Date,
   zone: string,
 ): History {
-  const cents = items.reduce((sum, item) => sum + item.costCents, 0);
+  const costs = items.flatMap((item) => (item.costCents === null ? [] : [item.costCents]));
+  const cents = costs.reduce((sum, cost) => sum + cost, 0);
   const runs = items.length === 1 ? '1 run' : `${items.length} runs`;
   return {
     ticket,
-    title: `${runs} · ${formatCents(cents)} in all`,
+    title: costs.length < items.length ? runs : `${runs} · ${formatCents(cents)} in all`,
     note:
       items.length === 0
         ? 'No runs of this ticket are left to show.'
@@ -572,7 +576,7 @@ export function historyOf(
       href: `/runs/${encodeURIComponent(item.runId)}`,
       state: item.state,
       title: item.title,
-      costCents: item.costCents,
+      costCents: item.costCents ?? undefined,
       detail: item.detail,
       approximate: item.state === 'running' || item.state === 'claimed' || item.state === 'waiting',
     })),

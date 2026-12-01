@@ -3,9 +3,11 @@ import type { SaveMark, SaveStep } from '@edgar/ui/screens';
 import { describe, expect, test } from 'bun:test';
 import { accepted, refused, routedClient } from '#tests/fixtures/runs';
 import {
+  adminOf,
   adminPages,
   changeStateOf,
   conflictOf,
+  deniedOf,
   firstChangedLine,
   keysOf,
   loadSettings,
@@ -19,6 +21,9 @@ import {
   testNoteOf,
   withGrant,
 } from '#web/library/services/settings';
+
+/** The signed-in admin, as the shell reads her. */
+const ada = { email: 'ada@example.com', role: 'admin' } as const;
 
 const content = [
   '[workspace]',
@@ -94,15 +99,57 @@ describe('pageOf', () => {
       pageOf(undefined, adminPages),
       pageOf('members', memberPages),
       pageOf(undefined, memberPages),
-    ]).toEqual(['members', 'keys', 'general', 'general', 'keys', 'keys']);
+    ]).toEqual(['members', 'keys', 'profile', 'profile', 'profile', 'profile']);
+  });
+});
+
+describe('deniedOf', () => {
+  test('names a workspace page the person may not open, and nothing for their own pages, an admin, or an unknown page', () => {
+    expect([
+      deniedOf('members', memberPages),
+      deniedOf('general', memberPages),
+      deniedOf('keys', memberPages),
+      deniedOf('members', adminPages),
+      deniedOf('budgets', memberPages),
+      deniedOf(undefined, memberPages),
+    ]).toEqual(['members', 'general', undefined, undefined, undefined, undefined]);
+  });
+});
+
+describe('adminOf', () => {
+  const member = (email: string, role: 'viewer' | 'operator' | 'admin') => ({
+    email,
+    role,
+    lastSeenAt: null,
+  });
+
+  test('names the first admin by their email', async () => {
+    const { client, asked } = routedClient(() =>
+      accepted({
+        members: [member('sam@example.com', 'operator'), member('ada.park@example.com', 'admin')],
+        count: 2,
+        nextCursor: null,
+      }),
+    );
+    expect(await adminOf(client)).toBe('ada.park');
+    expect(asked).toEqual(['/v1/members?limit=200']);
+  });
+
+  test('says an Admin when none is listed or the members are refused', async () => {
+    const none = routedClient(() =>
+      accepted({ members: [member('sam@example.com', 'operator')], count: 1, nextCursor: null }),
+    );
+    expect([await adminOf(none.client), await adminOf(routedClient(() => refused).client)]).toEqual(
+      ['an Admin', 'an Admin'],
+    );
   });
 });
 
 describe('pages', () => {
-  test('lists every backed page for an admin and only Model keys for anyone else, in the nav order', () => {
+  test('lists every backed page for an admin and only their own pages for anyone else, in the nav order', () => {
     expect([adminPages, memberPages]).toEqual([
-      ['general', 'members', 'keys', 'pause', 'files'],
-      ['keys'],
+      ['profile', 'preferences', 'keys', 'general', 'members', 'pause', 'files'],
+      ['profile', 'preferences', 'keys'],
     ]);
   });
 });
@@ -146,7 +193,7 @@ describe('pauseOf', () => {
 
 describe('settingsOf', () => {
   test('reads the name from edgar.toml, counts the checks with the skipped ones, and lists members and invites from the grants', () => {
-    const data = settingsOf(settings, members, 'ada@example.com', doctor);
+    const data = settingsOf(settings, members, ada, doctor);
     expect({
       lastChanged: data.lastChanged,
       general: data.general,
@@ -222,7 +269,7 @@ describe('settingsOf', () => {
         report: { ok: true, checks: [] },
       },
       undefined,
-      'ada@example.com',
+      ada,
       undefined,
     );
     expect(data.files[1]).toEqual({
@@ -240,7 +287,7 @@ describe('settingsOf', () => {
         report: { ok: true, checks: [] },
       },
       undefined,
-      'ada@example.com',
+      ada,
       undefined,
     );
     expect([data.general, data.members]).toEqual([
@@ -540,7 +587,7 @@ describe('loadSettings', () => {
         }),
       ),
     );
-    const load = await loadSettings(client, 'ada@example.com', 'admin', now, 'UTC');
+    const load = await loadSettings(client, ada, now, 'UTC');
     expect(load).toMatchObject({
       kind: 'loaded',
       pages: adminPages,
@@ -578,7 +625,7 @@ describe('loadSettings', () => {
       }
       return answer(accepted(settings), accepted({ credentials: [] }))(path);
     });
-    const load = await loadSettings(client, 'ada@example.com', 'admin', now, 'UTC');
+    const load = await loadSettings(client, ada, now, 'UTC');
     const data =
       load.kind === 'loaded' && load.settings.state === 'loaded' && load.settings.result.ok
         ? load.settings.result.value
@@ -594,7 +641,7 @@ describe('loadSettings', () => {
 
   test('leaves the keys out for an admin when the credentials route refuses', async () => {
     const { client } = routedClient(answer(accepted(settings), refused));
-    const load = await loadSettings(client, 'ada@example.com', 'admin', now, 'UTC');
+    const load = await loadSettings(client, ada, now, 'UTC');
     expect(
       load.kind === 'loaded' && load.settings.state === 'loaded' && load.settings.result.ok
         ? load.settings.result.value.keys
@@ -606,14 +653,20 @@ describe('loadSettings', () => {
     const { client, asked } = routedClient(
       answer(accepted(settings), accepted({ credentials: [credential()] })),
     );
-    const load = await loadSettings(client, 'ada@example.com', 'operator', now, 'UTC');
+    const load = await loadSettings(client, { ...ada, role: 'operator' }, now, 'UTC');
     expect([load, asked]).toMatchObject([
       {
         kind: 'loaded',
         pages: memberPages,
         settings: {
           state: 'loaded',
-          result: { ok: true, value: { keys: [{ id: '00000000-0000-4000-8000-0000000000c1' }] } },
+          result: {
+            ok: true,
+            value: {
+              profile: { ...ada, role: 'operator' },
+              keys: [{ id: '00000000-0000-4000-8000-0000000000c1' }],
+            },
+          },
         },
       },
       ['/v1/credentials'],
@@ -622,13 +675,13 @@ describe('loadSettings', () => {
 
   test('refuses the page for a viewer when their keys do not load', async () => {
     const { client } = routedClient(answer(accepted(settings), refused));
-    const load = await loadSettings(client, 'ada@example.com', 'viewer', now, 'UTC');
+    const load = await loadSettings(client, { ...ada, role: 'viewer' }, now, 'UTC');
     expect(load.kind === 'refused' ? load.refusal.code : load.kind).toBe('not_permitted');
   });
 
   test('gives an admin the settings route refuses only their own keys', async () => {
     const { client } = routedClient(answer(refused, accepted({ credentials: [credential()] })));
-    const load = await loadSettings(client, 'ada@example.com', 'admin', now, 'UTC');
+    const load = await loadSettings(client, ada, now, 'UTC');
     expect(load).toMatchObject({
       kind: 'loaded',
       pages: memberPages,
@@ -642,7 +695,7 @@ describe('loadSettings', () => {
 
   test('refuses the page when both the settings and the credentials routes refuse', async () => {
     const { client } = routedClient(answer(refused, refused));
-    const load = await loadSettings(client, 'ada@example.com', 'admin', now, 'UTC');
+    const load = await loadSettings(client, ada, now, 'UTC');
     expect(load.kind === 'refused' ? load.refusal.code : load.kind).toBe('not_permitted');
   });
 });

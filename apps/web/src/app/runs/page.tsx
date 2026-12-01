@@ -1,7 +1,6 @@
 import { RunsView } from '#web/components/screens/runs';
 import { Refused } from '#web/components/shell/states';
-import { requestClient } from '#web/library/api/client';
-import { zoneOf } from '#web/library/api/configuration';
+import { requestClient, requestZone } from '#web/library/api/client';
 import { runsAddressOf } from '#web/library/rules/address';
 import { refusalStateOf, sentenceOf } from '#web/library/rules/outcome';
 import { loadRuns } from '#web/library/services/runs';
@@ -19,7 +18,7 @@ export default async function Page(props: {
   const address = runsAddressOf(query);
   const [shell, runs] = await Promise.all([
     shellOf(client),
-    loadRuns(client, address, new Date(), zoneOf(process.env)),
+    loadRuns(client, address, new Date(), await requestZone()),
   ]);
   if (!shell.ok) {
     return (
@@ -36,6 +35,7 @@ export default async function Page(props: {
       {...runs}
       address={address}
       waitingCount={shell.value.waitingCount}
+      costs={shell.value.admin}
       viewer={shell.value.viewer}
     />
   );

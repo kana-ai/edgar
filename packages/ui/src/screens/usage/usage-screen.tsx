@@ -82,6 +82,10 @@ const Body = ({ props, narrow }: { props: UsageScreenProps; narrow: boolean }) =
   const head = (
     <>
       <UsageHeader canExport={!empty} onExport={openExport} />
+      <p className="m-0 shrink-0 ps-6 pe-3 text-meta text-muted">
+        Costs are estimates at API list prices. Runs on a Claude or ChatGPT subscription are not
+        billed per token.
+      </p>
       <UsageRange range={data.range} meta={data.summary} />
     </>
   );

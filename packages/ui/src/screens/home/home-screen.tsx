@@ -34,8 +34,8 @@ export type HomeScreenProps = {
   filter: HomeFilter;
   onFilterChange: (filter: HomeFilter) => void;
   mineCount?: number | undefined;
-  /** Today's spend, and the daily limit when one is set. */
-  spend: { readonly today: string; readonly limit?: string | undefined };
+  /** Today's estimated spend, and the daily limit when one is set; left out for a person who may not see costs. */
+  spend?: { readonly today: string; readonly limit?: string | undefined } | undefined;
   /** The project shown; every project when left out. */
   project?: string | undefined;
   /** The projects the person can see, offered by the project menu. */

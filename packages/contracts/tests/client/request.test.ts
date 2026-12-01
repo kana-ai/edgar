@@ -26,6 +26,16 @@ describe('request building', () => {
     expect(request.body).toBe('{"expectedVersion":4}');
   });
 
+  it('sends a JSON body with the route method for a PATCH and a DELETE', () => {
+    expect([
+      requestOf('https://edgar.test', 'accountName', { name: 'Ada' }),
+      requestOf('https://edgar.test', 'accountLeave', {}),
+    ]).toEqual([
+      { method: 'PATCH', url: 'https://edgar.test/v1/account', body: '{"name":"Ada"}' },
+      { method: 'DELETE', url: 'https://edgar.test/v1/account/membership', body: '{}' },
+    ]);
+  });
+
   it('ignores a trailing slash on the origin', () => {
     const request = requestOf('https://edgar.test/', 'account', {});
     expect(request.url).toBe('https://edgar.test/v1/account');

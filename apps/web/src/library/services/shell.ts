@@ -5,6 +5,7 @@ import {
   type Role,
   type RunListItem,
 } from '@edgar/contracts';
+import type { ProfileData } from '@edgar/ui/screens';
 
 /** What the frame around every screen shows: who is signed in and how much waits on them. */
 export type Shell = {
@@ -13,6 +14,8 @@ export type Shell = {
   readonly email: string;
   readonly role: Role;
   readonly viewer: boolean;
+  /** Whether the person is a workspace Admin, the only role that sees costs. */
+  readonly admin: boolean;
 };
 
 /** Who the sidebar's account button and menu name: the account, its workspace role when edgard read it, where Sign out goes when IAP signed the person in, and the running count of Runs. */
@@ -21,6 +24,8 @@ export type Account = {
   readonly detail?: string | undefined;
   readonly signOut?: string | undefined;
   readonly running?: number | undefined;
+  /** Whether the person may see costs, and so Usage: only a workspace Admin. */
+  readonly costs: boolean;
 };
 
 /** The address that clears IAP's sign-in cookie for this app, so the next page asks the person to sign in again. */
@@ -55,6 +60,7 @@ export async function shellOf(client: Client): Promise<Outcome<Shell>> {
       email,
       role,
       viewer: role === 'viewer',
+      admin: role === 'admin',
     },
   };
 }
@@ -71,6 +77,22 @@ export function signedInOf(incoming: Pick<Headers, 'get'>): string {
 }
 
 /**
+ * Builds the Profile page from the account and how the request was signed in.
+ * @param shell The signed-in email and role.
+ * @param incoming The page request's headers.
+ * @returns The email and role, with Google and the email's domain when IAP signed the person in.
+ */
+export function profileOf(
+  shell: Pick<Shell, 'email' | 'role'>,
+  incoming: Pick<Headers, 'get'>,
+): ProfileData {
+  const { email, role } = shell;
+  const vouched = incoming.get(emailHeader);
+  if (vouched === null || vouched === '') return { email, role };
+  return { email, role, signIn: { method: 'Google', domain: email.slice(email.indexOf('@') + 1) } };
+}
+
+/**
  * Names the signed-in person at the foot of the sidebar on every page, with their workspace role for the account menu, and offers Sign out when IAP signed them in; without IAP there is no sign-in to end.
  * @param client The client for this request.
  * @param incoming The page request's headers.
@@ -80,11 +102,12 @@ export async function accountOf(client: Client, incoming: Pick<Headers, 'get'>):
   const account = await client.call('account', {});
   const vouched = incoming.get(emailHeader);
   const signOut = vouched === null || vouched === '' ? {} : { signOut: iapSignOut };
-  if (!account.ok) return { name: signedInOf(incoming), ...signOut };
+  if (!account.ok) return { name: signedInOf(incoming), costs: false, ...signOut };
   return {
     name: account.value.email,
     detail: roleWords[account.value.role],
     running: account.value.running,
+    costs: account.value.role === 'admin',
     ...signOut,
   };
 }

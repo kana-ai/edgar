@@ -19,15 +19,23 @@ export function originOf(environment: Environment): string {
 }
 
 /**
- * Reads the time zone clocks are shown in, UTC when unset; an unknown zone is a deploy mistake, so it throws.
- * shortcut: one zone for every viewer, read on the server; move to the viewer's own zone when the browser formats clocks.
+ * Reads the workspace's time zone, UTC when unset; an unknown zone is a deploy mistake, so it throws. A browser may choose its own in Preferences.
  * @param environment The process environment.
  * @returns The IANA zone name.
  */
 export function zoneOf(environment: Environment): string {
   const zone = environment['EDGAR_TIME_ZONE'] ?? 'UTC';
-  if (zone !== 'UTC' && !Intl.supportedValuesOf('timeZone').includes(zone)) {
+  if (!isZone(zone)) {
     throw new Error('EDGAR_TIME_ZONE must be an IANA time zone, such as Europe/Paris.');
   }
   return zone;
+}
+
+/**
+ * Tells whether times can be shown in a zone.
+ * @param zone The IANA zone name.
+ * @returns True for UTC and every zone the runtime knows.
+ */
+export function isZone(zone: string): boolean {
+  return zone === 'UTC' || Intl.supportedValuesOf('timeZone').includes(zone);
 }

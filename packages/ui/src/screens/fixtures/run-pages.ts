@@ -24,7 +24,7 @@ import {
 } from './timelines';
 import { AUDIT_DIFF, AUDIT_FILES, AUDIT_TURNS, BILLING_CHECKS } from './work';
 
-const cost = (value: string, of = '$12') => ({ label: 'Cost', value, suffix: `of ${of}` });
+const cost = (value: string, of = '$12') => ({ label: 'Est. cost', value, suffix: `of ${of}` });
 
 /** PLAT-409 in review round 2, the first round sent back. */
 export const AUDIT_RUN: RunPage = {
@@ -305,7 +305,7 @@ export const REPORTS_RUN: RunPage = {
   meta: ['started by Sam Ortiz', 'today 08:10', 'parked 09:02'],
   metrics: [
     { label: 'Time', value: '52m' },
-    { label: 'Cost', value: '$12.04', suffix: 'of $12', tone: 'bad' },
+    { label: 'Est. cost', value: '$12.04', suffix: 'of $12', tone: 'bad' },
     { label: 'Stage', value: '4 of 6 · parked' },
     { label: 'Review', value: 'Round 3', suffix: '· 2 sent back' },
   ],

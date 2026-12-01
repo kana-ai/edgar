@@ -1,7 +1,8 @@
 import type { ConfigChange, ConflictSide } from '#ui/screens/config-edit/index';
+import type { Theme } from '#ui/navigation/index';
 import type { Remote, ScreenNav } from '#ui/screens/frame/index';
 import type { ConfirmationOutcome } from '#ui/surfaces/index';
-import type { NewModelKey, Role, SettingsData, SettingsPage } from './types';
+import type { NewModelKey, PreferencesData, Role, SettingsData, SettingsPage } from './types';
 
 export type Outcome = ConfirmationOutcome | Promise<ConfirmationOutcome>;
 
@@ -28,6 +29,8 @@ export type SettingsScreenProps = {
   readOnly?: boolean | undefined;
   settings: Remote<SettingsData, 'unavailable'>;
   page: SettingsPage;
+  /** A workspace page this person asked for but only an Admin opens, and the Admin to ask: "Ada Park", or "an Admin". */
+  denied?: { readonly page: SettingsPage; readonly admin: string } | undefined;
   /** The pages to list, in the nav's order; every page when left out. */
   pages?: readonly SettingsPage[] | undefined;
   onPage: (page: SettingsPage) => void;
@@ -58,6 +61,12 @@ export type SettingsScreenProps = {
   onFileSave: (name: string) => void;
   onFileDiscard: (name: string) => void;
   onRetry: () => void;
+  /** Your display choices, shown on Preferences. */
+  preferences: PreferencesData;
+  /** Sets the appearance the account menu sets too. */
+  onTheme: (theme: Theme) => void;
+  onTimeZone: (zone: string) => void;
+  onStartPage: (page: string) => void;
   /** A dialog already open, as when arriving from ⌘K. */
   initialDialog?: SettingsDialog | undefined;
 };

@@ -11,6 +11,7 @@ import {
   HOURS_SAVED,
   HOURS_SAVING,
   PER_RUN_REFUSED,
+  PREFERENCES,
   SETTINGS,
   SETTINGS_AT_LIMIT,
   SETTINGS_CHECKS,
@@ -22,6 +23,7 @@ import {
   SETTINGS_KEYS_EMPTY,
   SETTINGS_KEYS_FAILED,
   SETTINGS_NEAR_LIMIT,
+  SETTINGS_OPERATOR,
   SETTINGS_PAUSED,
   SETTINGS_SAVED,
   SETTINGS_VIEWER,
@@ -39,6 +41,8 @@ const loaded = (value: SettingsData): SettingsScreenProps['settings'] => ({
 });
 
 const WHERE = {
+  profile: 'Profile',
+  preferences: 'Preferences',
   general: 'General',
   members: 'Members',
   budgets: 'Budgets',
@@ -69,6 +73,7 @@ const Stateful = ({ toast, ...args }: StoryProps) => {
   const [change, setChange] = useState(args.change);
   const [conflict, setConflict] = useState(args.conflict);
   const [settings, setSettings] = useState(args.settings);
+  const [preferences, setPreferences] = useState(args.preferences);
   const [store] = useState(() => {
     /* A clock that never moves keeps the toast on screen for as long as the story is open. */
     const s = createToastStore(() => 0);
@@ -95,6 +100,19 @@ const Stateful = ({ toast, ...args }: StoryProps) => {
         change={change}
         conflict={conflict}
         settings={settings}
+        preferences={preferences}
+        onTheme={(theme) => {
+          setPreferences({ ...preferences, theme });
+          args.onTheme(theme);
+        }}
+        onTimeZone={(timeZone) => {
+          setPreferences({ ...preferences, timeZone });
+          args.onTimeZone(timeZone);
+        }}
+        onStartPage={(startPage) => {
+          setPreferences({ ...preferences, startPage });
+          args.onStartPage(startPage);
+        }}
         onPage={(next) => {
           setPage(next);
           args.onPage(next);
@@ -190,6 +208,10 @@ const meta = {
     onFileSave: fn<SettingsScreenProps['onFileSave']>(),
     onFileDiscard: fn<SettingsScreenProps['onFileDiscard']>(),
     onRetry: fn<SettingsScreenProps['onRetry']>(),
+    preferences: PREFERENCES,
+    onTheme: fn<SettingsScreenProps['onTheme']>(),
+    onTimeZone: fn<SettingsScreenProps['onTimeZone']>(),
+    onStartPage: fn<SettingsScreenProps['onStartPage']>(),
   },
 } satisfies Meta<typeof Stateful>;
 
@@ -750,5 +772,192 @@ export const Narrow: Story = {
       expect(canvas.queryByRole('columnheader', { name: 'Added by' })).toBeNull(),
     );
     await expect(canvas.getByRole('columnheader', { name: 'Role' })).toBeVisible();
+  },
+};
+
+/** The pages an Operator or Viewer has: only their own. */
+const OWN_PAGES = ['profile', 'preferences', 'keys'] as const satisfies readonly SettingsPage[];
+
+/** A box's height in pixels, as the board measures it. */
+const heightOf = (element: Element): number => Math.round(element.getBoundingClientRect().height);
+
+export const Profile: Story = {
+  name: 'Profile, an Operator sees only their own pages',
+  args: {
+    page: 'profile',
+    pages: OWN_PAGES,
+    accountName: 'Sam Ortiz',
+    settings: loaded(SETTINGS_OPERATOR),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    const nav = within(canvas.getByRole('navigation', { name: 'Settings' }));
+    await expect(nav.getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Profile',
+      'Preferences',
+      'Model keys',
+    ]);
+    await expect(nav.queryByText(/^Workspace/)).toBeNull();
+    await expect(nav.getByRole('button', { name: 'Profile' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    const title = canvas.getByRole('heading', { level: 2, name: 'Profile' });
+    await expect(getComputedStyle(title).fontSize).toBe('22px');
+    await expect(getComputedStyle(title).lineHeight).toBe('30px');
+    await expect(canvas.getByText('sam.ortiz@acme.dev')).toBeVisible();
+    await expect(canvas.getByText('Google')).toBeVisible();
+    await expect(canvas.getByText('acme.dev')).toBeVisible();
+    const role = canvas.getByText('Operator');
+    await expect(heightOf(role)).toBe(20);
+    await expect(canvas.getByText(/Operators also answer, approve, stop and retry/)).toBeVisible();
+    const row = role.closest('.min-h-15');
+    await expect(row === null ? 0 : heightOf(row)).toBe(60);
+    await expect(canvas.queryByRole('textbox')).toBeNull();
+    await expect(canvas.queryByRole('button', { name: 'Leave' })).toBeNull();
+    await userEvent.click(nav.getByRole('button', { name: 'Preferences' }));
+    await expect(args.onPage).toHaveBeenCalledWith('preferences');
+    await expect(canvas.getByRole('heading', { level: 2, name: 'Preferences' })).toBeVisible();
+  },
+};
+
+export const Denied: Story = {
+  name: 'Denied, an Operator opens Members',
+  args: {
+    page: 'members',
+    pages: OWN_PAGES,
+    denied: { page: 'members', admin: 'Ada Park' },
+    accountName: 'Sam Ortiz',
+    nav: storyNav({ accountDetail: 'Operator' }),
+    settings: loaded(SETTINGS_OPERATOR),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    const nav = within(canvas.getByRole('navigation', { name: 'Settings' }));
+    await expect(nav.queryByText(/^Workspace/)).toBeNull();
+    await expect(nav.queryByRole('button', { current: 'page' })).toBeNull();
+    await expect(canvas.getByRole('img', { name: 'A closed padlock' })).toBeVisible();
+    await expect(canvas.getByText('Only Admins see Members')).toBeVisible();
+    await expect(
+      canvas.getByText(
+        'Ask Ada Park to change a member’s role or to invite someone. Your own settings are on the left.',
+      ),
+    ).toBeVisible();
+    await expect(canvas.queryByText(/members?$/)).toBeNull();
+    await userEvent.click(canvas.getByRole('button', { name: 'Go to your profile' }));
+    await expect(args.onPage).toHaveBeenCalledWith('profile');
+    await expect(canvas.getByRole('heading', { level: 2, name: 'Profile' })).toBeVisible();
+    await expect(canvas.queryByText('Only Admins see Members')).toBeNull();
+  },
+};
+
+export const DeniedGeneral: Story = {
+  name: 'Denied, a Viewer opens General, with no Admin to name',
+  globals: { colorScheme: 'dark' },
+  args: {
+    page: 'general',
+    pages: OWN_PAGES,
+    denied: { page: 'general', admin: 'an Admin' },
+    accountName: 'Theo Grant',
+    nav: storyNav({ accountDetail: 'Viewer' }),
+    settings: loaded(SETTINGS_OPERATOR),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText('Only Admins see General')).toBeVisible();
+    await expect(
+      canvas.getByText(
+        'Ask an Admin to change a workspace setting. Your own settings are on the left.',
+      ),
+    ).toBeVisible();
+  },
+};
+
+export const ProfileAdmin: Story = {
+  name: 'Profile, an Admin sees the Workspace pages too',
+  args: { page: 'profile' },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const nav = within(canvas.getByRole('navigation', { name: 'Settings' }));
+    await expect(
+      nav
+        .getAllByRole('button')
+        .slice(0, 4)
+        .map((button) => button.textContent),
+    ).toEqual(['Profile', 'Preferences', 'Model keys', 'General']);
+    await expect(nav.getByText('Admin', { exact: true })).toBeVisible();
+    await expect(canvas.getByText('ada@acme.dev')).toBeVisible();
+    await expect(canvas.getByText(/Admins also change settings/)).toBeVisible();
+    await expect(canvas.queryByText(/Only Admins can change settings/)).toBeNull();
+  },
+};
+
+export const ProfileWithoutSignIn: Story = {
+  name: 'Profile, nothing signs people in',
+  args: {
+    page: 'profile',
+    pages: OWN_PAGES,
+    settings: loaded({ ...SETTINGS, profile: { email: 'theo@acme.dev', role: 'viewer' } }),
+    readOnly: true,
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.queryByText('Signed in with')).toBeNull();
+    await expect(canvas.getByText('The address EDGAR knows you by.')).toBeVisible();
+    await expect(canvas.getByText('Viewer')).toBeVisible();
+    await expect(canvas.queryByText(/Only Admins can change settings/)).toBeNull();
+  },
+};
+
+export const Preferences: Story = {
+  args: { page: 'preferences', pages: OWN_PAGES, settings: loaded(SETTINGS_OPERATOR) },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    const theme = within(canvas.getByRole('radiogroup', { name: 'Theme' }));
+    await expect(theme.getByRole('radio', { name: 'System' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    await expect(heightOf(theme.getByRole('radio', { name: 'Dark' }))).toBe(26);
+    await userEvent.click(theme.getByRole('radio', { name: 'Dark' }));
+    await expect(args.onTheme).toHaveBeenCalledWith('dark');
+    await expect(theme.getByRole('radio', { name: 'Dark' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    const zone = canvas.getByRole('combobox', { name: 'Time zone' });
+    await expect(zone).toHaveTextContent('Workspace default · Europe/Berlin');
+    await expect(Math.round(zone.getBoundingClientRect().width)).toBe(240);
+    await expect(heightOf(zone)).toBe(32);
+    await userEvent.click(zone);
+    await userEvent.click(await body(canvasElement).findByRole('option', { name: 'Asia/Tokyo' }));
+    await expect(args.onTimeZone).toHaveBeenCalledWith('Asia/Tokyo');
+    await waitFor(() => expect(body(canvasElement).queryByRole('listbox')).toBeNull());
+    await userEvent.click(canvas.getByRole('combobox', { name: 'Start page' }));
+    await userEvent.click(await body(canvasElement).findByRole('option', { name: 'Runs' }));
+    await expect(args.onStartPage).toHaveBeenCalledWith('runs');
+    await waitFor(() => expect(body(canvasElement).queryByRole('listbox')).toBeNull());
+  },
+};
+
+export const PreferencesDark: Story = {
+  name: 'Preferences, dark',
+  globals: { colorScheme: 'dark' },
+  args: {
+    page: 'preferences',
+    pages: OWN_PAGES,
+    settings: loaded(SETTINGS_OPERATOR),
+    preferences: { ...PREFERENCES, theme: 'dark', timeZone: 'Europe/London', startPage: 'chat' },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('radio', { name: 'Dark' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    await expect(canvas.getByRole('combobox', { name: 'Time zone' })).toHaveTextContent(
+      'Europe/London',
+    );
+    await expect(canvas.getByRole('combobox', { name: 'Start page' })).toHaveTextContent('Chat');
   },
 };

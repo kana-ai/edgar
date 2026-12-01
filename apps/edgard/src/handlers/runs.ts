@@ -6,7 +6,7 @@ import { sql } from 'kysely';
 import { z } from 'zod';
 import type { Handler } from '../http/pipeline';
 import { decodeCursor, encodeCursor } from './cursor';
-import { visibleProjects, type Visible } from './projects';
+import { seesCosts, visibleProjects, type Visible } from './projects';
 import { askedQuestions } from './questions';
 import { conditionsOf, type Counted, countsOf, noCounts } from './filters';
 import { factsOf } from './lookup';
@@ -69,7 +69,8 @@ export function createRunsList(dependencies: RunDependencies): Handler<'runsList
     ]);
     if (!rows.ok) return rows;
     if (!counted.ok) return counted;
-    return pageOf(database, rows.value, input.limit, visible.value, counted.value);
+    const page = { limit: input.limit, costs: seesCosts(context.scope) };
+    return pageOf(database, rows.value, page, visible.value, counted.value);
   };
 }
 
@@ -77,7 +78,7 @@ export function createRunsList(dependencies: RunDependencies): Handler<'runsList
  * Turns the rows of one list query into a page and its next cursor.
  * @param database The typed database.
  * @param rows The rows, one more than the limit when a next page exists.
- * @param limit The page size.
+ * @param page The page size, and whether the reader may see costs.
  * @param visible The visible projects.
  * @param counted What the query and each tab match.
  * @returns The page, or the problem.
@@ -85,12 +86,13 @@ export function createRunsList(dependencies: RunDependencies): Handler<'runsList
 async function pageOf(
   database: Database,
   rows: readonly { readonly id: string }[],
-  limit: number,
+  page: { readonly limit: number; readonly costs: boolean },
   visible: Visible,
   counted: Counted,
 ): Promise<Result<OutputOf<'runsList'>, Problem>> {
   const runs = parseRuns(rows);
   if (!runs.ok) return runs;
+  const { limit } = page;
   const shown = runs.value.slice(0, limit);
   const facts = await factsOf(database, shown, visible);
   if (!facts.ok) return facts;
@@ -98,7 +100,7 @@ async function pageOf(
   const last = shown.at(-1);
   const more = runs.value.length > limit && last !== undefined;
   return ok({
-    runs: facts.value.map((fact) => listItem(fact, now)),
+    runs: facts.value.map((fact) => listItem(fact, now, page.costs)),
     nextCursor: more ? encodeCursor({ createdAt: last.created_at, id: last.id }) : null,
     ...counted,
     projects: projectsOf(visible),
@@ -208,7 +210,7 @@ export function createRunsGet(dependencies: RunDependencies): Handler<'runsGet'>
     if (!waiting.ok) return waiting;
     const asked = await askedQuestions(database, found.value.run.id);
     if (!asked.ok) return asked;
-    const detail = runDetail(fact, new Date(), question.value);
+    const detail = runDetail(fact, new Date(), seesCosts(context.scope), question.value);
     return ok({
       ...detail,
       ...(waiting.value === undefined ? {} : { waitProblem: waiting.value }),
