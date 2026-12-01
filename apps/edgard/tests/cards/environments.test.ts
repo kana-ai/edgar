@@ -48,15 +48,22 @@ const down: ProviderError = {
   cause: undefined,
 };
 
+const full: ProviderError = {
+  ...down,
+  code: 'error_stack_pool_full',
+  message: 'Every stack slot is leased to another run.',
+  progress: 'not_sent',
+};
+
 /**
  * Builds a provider that logs what it was asked and hands out the given answers in turn.
  * @param log Where each acquire and release is written, in order.
- * @param answers What each acquire answers: variables, or "down" for a failure; the last one repeats.
+ * @param answers What each acquire answers: variables, "down" for a failure after the stack was asked, or "full" for a refusal before anything started; the last one repeats.
  * @returns The provider.
  */
 function providerOf(
   log: string[],
-  answers: readonly (Readonly<Record<string, string>> | 'down')[],
+  answers: readonly (Readonly<Record<string, string>> | 'down' | 'full')[],
 ): SlotEnvironment {
   let asked = 0;
   return {
@@ -67,6 +74,7 @@ function providerOf(
       const answer = answers[Math.min(asked, answers.length - 1)] ?? 'down';
       asked += 1;
       if (answer === 'down') return err(down);
+      if (answer === 'full') return err(full);
       const release = async (): Promise<Result<void, ProviderError>> => {
         log.push(`release ${request.runId}`);
         return ok(undefined);
@@ -113,6 +121,27 @@ describe('runEnvironments', () => {
     expect(await environments.acquire(request)).toEqual(ok(stackUrl));
     expect(log).toHaveLength(2);
     expect(lines).toEqual(['slot environment failed']);
+  });
+
+  test('answers a provider that is full for now, before starting anything, with error_slot_environment_busy, so the run waits', async () => {
+    const lines: string[] = [];
+    const logger = {
+      log: (level: string, message: string) => {
+        lines.push(`${level} ${message}`);
+      },
+    };
+    const provider = providerOf([], ['full', stackUrl]);
+    const environments = runEnvironments(new Map([['web', provider]]), logger);
+    const request = { project: 'web', runId: run, checkout: slot.path, signal };
+    const busy = await environments.acquire(request);
+    expect(busy.ok ? undefined : busy.error).toEqual({
+      code: 'error_slot_environment_busy',
+      kind: 'unavailable',
+      message: `Run ${run} of project web waits for its slot environment: error_stack_pool_full: Every stack slot is leased to another run.`,
+      fix: 'Nothing to do: the run goes on once project web has room for it again.',
+    });
+    expect(await environments.acquire(request)).toEqual(ok(stackUrl));
+    expect(lines).toEqual(['info slot environment busy']);
   });
 
   test('refuses variables a unit could not take, and gives that lease back at once', async () => {

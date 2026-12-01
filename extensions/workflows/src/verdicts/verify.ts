@@ -1,4 +1,11 @@
-import { problem, protectedPaths, type CheckVerdict, type Problem, type Result } from '@edgar/core';
+import {
+  problem,
+  protectedPaths,
+  type CallFailure,
+  type CheckVerdict,
+  type Problem,
+  type Result,
+} from '@edgar/core';
 import { errors } from '../error';
 
 /** One check from the project file: a name, the command it runs, and, when set, whether a failure blocks the change, how many seconds it may run, the path globs it watches and the repository folder it runs in. */
@@ -215,6 +222,19 @@ export async function runChecks(
   const outcomes: CheckOutcome[] = [];
   for (const check of checks) outcomes.push(await runSteady(check, runCheck, signal, pause));
   return { verdict: worstOf(outcomes), checks: outcomes };
+}
+
+/**
+ * Finds a check that could not start because its slot environment is busy for now, such as a stack slot another run holds; the run waits for it, since no change to the code would help.
+ * @param outcome The checks' outcome.
+ * @returns The wait, as a temporary failure of the step, or undefined when every check got its environment.
+ */
+export function busyOf(outcome: VerifyOutcome): (Problem & CallFailure) | undefined {
+  const busy = outcome.checks.find(
+    (check) => check.problem?.code === 'error_slot_environment_busy',
+  )?.problem;
+  if (busy === undefined) return undefined;
+  return { ...busy, kind: 'unavailable', retry: 'temporary', progress: 'not_sent' };
 }
 
 /**

@@ -257,7 +257,7 @@ async function targetOf(checkout: CheckoutContext, path: string) {
  * @param target The run and its project.
  * @param checkout The run's checkout.
  * @param signal Stops the acquire.
- * @returns The variables, or `error_slot_environment_failed`.
+ * @returns The variables, `error_slot_environment_busy` while the run must wait for them, or `error_slot_environment_failed`.
  */
 function variablesOf(
   context: ChecksContext,

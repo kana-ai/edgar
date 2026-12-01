@@ -50,7 +50,7 @@ import {
 import { teamOnly } from '../card/guards';
 import { carried, reread, type Reply } from '../shared/reply';
 import { fencedComment, replyTo, ThreadInput, type ThreadPorts } from './thread';
-import { runChecks } from '../verdicts/verify';
+import { busyOf, runChecks } from '../verdicts/verify';
 import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shared/define';
 
 /** The agent card.revise runs; it names an AGENT.md in the workspace. */
@@ -315,7 +315,7 @@ async function heard(
  * @param ports The ports.
  * @param state The revised state.
  * @param signal Stops the checks.
- * @returns The state with the outcome.
+ * @returns The state with the outcome, or the wait for a busy slot environment.
  */
 async function checked(
   ports: RevisePorts,
@@ -323,6 +323,8 @@ async function checked(
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Revised>, CallFailure>> {
   const outcome = await runChecks(state.project.checks, ports.checks(state.slot), signal);
+  const busy = busyOf(outcome);
+  if (busy !== undefined) return err(busy);
   const checks = outcome.checks.map(({ name, verdict }) => ({ name, verdict }));
   return ok({ ...state, verify: { verdict: outcome.verdict, checks } });
 }

@@ -1,4 +1,4 @@
-import { ok, problem, type CallFailure, type Result } from '@edgar/core';
+import { err, ok, problem, type CallFailure, type Result } from '@edgar/core';
 import type { StepContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
@@ -6,6 +6,7 @@ import type { CardPorts } from '../shared/ports';
 import { Proved, Refused, Reviewable, diffLimit } from '../shared/state';
 import {
   againstBase,
+  busyOf,
   dueChecks,
   runChecks,
   type ProjectCheck,
@@ -50,7 +51,7 @@ async function applying(
  * @param ports The ports.
  * @param state The proved state.
  * @param signal Stops the checks.
- * @returns The outcome, or the failure to read the tree.
+ * @returns The outcome, the failure to read the tree, or the wait for a busy slot environment.
  */
 async function checkedOutcome(
   ports: CardPorts,
@@ -62,6 +63,8 @@ async function checkedOutcome(
   if (due.value.length === 0 && state.project.checks.length > 0)
     return ok({ verdict: 'passed', checks: [] });
   const ran = await runChecks(due.value, ports.checks(state.slot), signal);
+  const busy = busyOf(ran);
+  if (busy !== undefined) return err(busy);
   return ok(
     ran.verdict === 'failed'
       ? await againstBase(ran, state.project.checks, ports.baseline(state.slot), signal)

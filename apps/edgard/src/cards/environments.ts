@@ -36,22 +36,22 @@ const Variables = z.record(
  * Asks a provider for a run's lease and checks its variables.
  * @param provider The project's slot environment.
  * @param request The run's request.
- * @returns The lease, or `error_slot_environment_failed` naming the provider's code or the bad variable.
+ * @returns The lease; `error_slot_environment_busy` when the provider refused it for now before starting anything, such as a full pool, so the run can wait; or `error_slot_environment_failed` naming the provider's code or the bad variable.
  */
 async function leaseOf(
   provider: SlotEnvironment,
   request: EnvironmentRequest,
 ): Promise<Result<EnvironmentLease, Problem>> {
-  const failed = (reason: string) =>
-    err(
-      problem(errors, 'error_slot_environment_failed', {
-        run: request.runId,
-        project: request.project,
-        reason,
-      }),
-    );
+  const refusal =
+    (code: 'error_slot_environment_failed' | 'error_slot_environment_busy') => (reason: string) =>
+      err(problem(errors, code, { run: request.runId, project: request.project, reason }));
+  const failed = refusal('error_slot_environment_failed');
   const lease = await provider.acquire(request);
-  if (!lease.ok) return failed(`${lease.error.code}: ${lease.error.message}`);
+  if (!lease.ok) {
+    const { code, message, retry, progress } = lease.error;
+    const waits = retry === 'temporary' && progress === 'not_sent';
+    return (waits ? refusal('error_slot_environment_busy') : failed)(`${code}: ${message}`);
+  }
   const parsed = Variables.safeParse(lease.value.variables);
   if (parsed.success) return lease;
   const released = await lease.value.release();
@@ -100,7 +100,10 @@ export function runEnvironments(
       return ok(lease.value.variables);
     }
     if (leases.get(request.runId) === pending) leases.delete(request.runId);
-    logger.log('warn', 'slot environment failed', { run: request.runId, code: lease.error.code });
+    const fields = { run: request.runId, code: lease.error.code };
+    if (lease.error.code === 'error_slot_environment_busy')
+      logger.log('info', 'slot environment busy', fields);
+    else logger.log('warn', 'slot environment failed', fields);
     return lease;
   };
   const release = async (run: RunId): Promise<void> => {
