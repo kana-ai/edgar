@@ -198,6 +198,7 @@ export { defaultMentions, mentioned } from './feeds/comments';
 export { trackerMounts, trackerTarget } from './feeds/lanes';
 export { failureLog } from './feeds/failures';
 export { pollFeed } from './feeds/poll';
+export { retrust, type LiveAccess, type Retrusted } from './feeds/retrust';
 export { answerWords, replyAnswer } from './feeds/questions';
 export { type PollOptions, type PollTally } from './feeds/types';
 export { type RunItem } from './feeds/items';

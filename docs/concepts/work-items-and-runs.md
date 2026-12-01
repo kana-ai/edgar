@@ -104,6 +104,8 @@ EDGAR treats a work item's text as data, never as instructions. It also decides 
 
 On a GitHub feed, EDGAR also matches the author's numeric GitHub id against `github_id` in the grants. It never trusts a display name.
 
+A retry decides again, from the run's item, by the grants as they stand at the retry. A `github_id` an Admin added since makes a retry of a read-only run a team run, and a grant removed since makes a retry of a team run read-only. A retry from a later stage whose trust changed this way is refused with `error_run_trust_changed`: retry it from the start. A run with no item, such as one started from the web or Chat, keeps its trust. A run stored before this release kept only its author's id, so a retry can make it a team run but never read-only.
+
 ## Where a person decides
 
 - A person merges every pull request. The `card.to-pr` workflow ends when the pull request is merged or closed, and waits up to 14 days for that. When the pull request conflicts with its base meanwhile, EDGAR merges the base branch into it, never a rebase, and waits again. A project with [`[releases]`](../reference/configuration.md#releases) waits after the merge until the fix runs where it deploys, as the project names it now, then tells the card. Meanwhile the run reads as merged and waiting for the deploy, and lists show it with the finished runs, not with the work in progress.

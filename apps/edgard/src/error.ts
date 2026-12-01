@@ -153,6 +153,12 @@ export const errors = {
     description: 'Run #{run} never reached stage #{stage}, so a retry cannot start there.',
     fix: 'Choose a stage the run has been through, or retry from the start.',
   },
+  error_run_trust_changed: {
+    kind: 'conflict',
+    description:
+      'The grants in [access] changed whether run #{run} is a team run, so a retry cannot start at stage #{stage}: the stages before it ran under the old trust.',
+    fix: 'Retry the run from the start.',
+  },
   error_question_not_found: {
     kind: 'not_found',
     description: 'No question #{question} is visible to you.',

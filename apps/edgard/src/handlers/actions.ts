@@ -1,5 +1,5 @@
-import { authorize, type Action, type Scope } from '@edgar/access';
-import { ProjectName } from '@edgar/configuration';
+import { authorize, storedAccess, type Action, type Scope } from '@edgar/access';
+import { ProjectName, type AccessSection } from '@edgar/configuration';
 import type { OutputOf } from '@edgar/contracts';
 import { err, ok, problem, projectId, runId, type Problem, type Result } from '@edgar/core';
 import {
@@ -10,7 +10,14 @@ import {
   type DatabaseTransaction,
   type JsonValue,
 } from '@edgar/database';
-import { cancelRun, createRun, resendOwed, returnRun } from '@edgar/engine';
+import {
+  cancelRun,
+  createRun,
+  resendOwed,
+  retrust,
+  returnRun,
+  type LiveAccess,
+} from '@edgar/engine';
 import { sql } from 'kysely';
 import { errors } from '../error';
 import type { Handler, HandlerContext } from '../http/pipeline';
@@ -269,12 +276,36 @@ function retryPrefixOf(run: RunRecord): string {
   return run.trigger_key.startsWith(chatTriggerPrefix) ? chatTriggerPrefix : '';
 }
 
+/** What the retry handler needs beyond the database and release: `[access]`, the seed of the grants a retry reads as they stand now, and the mounted extensions, which name the extension of each feed's mount. */
+export interface RetryDependencies extends ActionDependencies {
+  readonly access: AccessSection;
+  readonly mounts: readonly {
+    readonly mountId: string;
+    readonly definition: { readonly name: string };
+  }[];
+}
+
 /**
- * Builds the retry handler: a failed or cancelled run starts again as a new run of the same pinned workflow, from its start or from a stage it reached, with a fresh budget and deadline window. A run still going or waiting for a person is left alone, so a retry never ships or fails it. A repeat of the same retry finds the run the first made.
- * @param dependencies The database and release.
+ * Reads the grants as they stand now, as intake reads them at each pass, and the extension each mount comes from.
+ * @param open The transaction.
+ * @param dependencies `[access]` and the mounts.
+ * @returns What a retry decides trust from.
+ */
+async function liveAccess(
+  open: DatabaseTransaction,
+  dependencies: RetryDependencies,
+): Promise<LiveAccess> {
+  const now = await storedAccess(open, dependencies.access);
+  const kinds = dependencies.mounts.map((mount) => [mount.mountId, mount.definition.name] as const);
+  return { access: { grants: now.grants, bots: [] }, kinds: new Map(kinds) };
+}
+
+/**
+ * Builds the retry handler: a failed or cancelled run starts again as a new run of the same pinned workflow, from its start or from a stage it reached, with a fresh budget and deadline window. Its trust is decided again from its item with the grants as they stand now, so an author an Admin added or removed since counts; a retry from a later stage whose trust changed is refused, since the stages before ran under the old trust. A run still going or waiting for a person is left alone, so a retry never ships or fails it. A repeat of the same retry finds the run the first made.
+ * @param dependencies The database, release, `[access]` and mounts.
  * @returns The handler.
  */
-export function createRunsRetry(dependencies: ActionDependencies): Handler<'runsRetry'> {
+export function createRunsRetry(dependencies: RetryDependencies): Handler<'runsRetry'> {
   return async (input, context) =>
     act(dependencies, context, input, 'run.retry', async (open, run) => {
       if (run.status !== 'failed' && run.status !== 'cancelled')
@@ -285,6 +316,11 @@ export function createRunsRetry(dependencies: ActionDependencies): Handler<'runs
       const start = started.value;
       if (start === undefined)
         return err(problem(errors, 'error_run_stage_unreached', { run: run.id, stage: stage + 1 }));
+      const live = await liveAccess(open, dependencies);
+      const decided = await retrust(open, run, start.input, live);
+      if (!decided.ok) return decided;
+      if (decided.value.changed && stage !== 0)
+        return err(problem(errors, 'error_run_trust_changed', { run: run.id, stage: stage + 1 }));
       const window = run.deadline_at.getTime() - run.created_at.getTime();
       const member = context.scope.principal;
       const created = await createRun(open, {
@@ -297,8 +333,8 @@ export function createRunsRetry(dependencies: ActionDependencies): Handler<'runs
         requestedBy: member.kind === 'member' ? member.member : null,
         budget: run.budget_micro_usd,
         deadline: new Date(Date.now() + window),
-        settings: run.settings,
-        input: start.input,
+        settings: decided.value.settings,
+        input: decided.value.input,
         actor: actorOf(context.scope),
         retry: { of: runId.parse(run.id), fromStage: stage },
       });
