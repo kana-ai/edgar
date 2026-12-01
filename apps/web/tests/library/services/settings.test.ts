@@ -737,7 +737,7 @@ describe('loadSettings', () => {
           ? keysAnswer
           : answer(accepted(settings), accepted({ credentials: [] }))(path),
       );
-      const load = await loadSettings(client, ada, now, 'UTC');
+      const load = await loadSettings(client, ada, now, 'UTC', 'UTC');
       return load.kind === 'loaded' && load.settings.state === 'loaded' && load.settings.result.ok
         ? load.settings.result.value.workspaceKeys
         : 'not loaded';
