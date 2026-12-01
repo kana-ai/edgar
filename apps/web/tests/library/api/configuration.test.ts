@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { isZone, originOf, zoneOf } from '#web/library/api/configuration';
+import { originOf, zoneOf } from '#web/library/api/configuration';
 
 describe('originOf', () => {
   test('reads the http or https origin edgard answers on', () => {
@@ -23,16 +23,5 @@ describe('zoneOf', () => {
 
   test('an unknown zone is a deploy mistake and throws', () => {
     expect(() => zoneOf({ EDGAR_TIME_ZONE: 'Mars/Olympus' })).toThrow('EDGAR_TIME_ZONE');
-  });
-});
-
-describe('isZone', () => {
-  test('knows UTC and the runtime zones, and nothing else', () => {
-    expect([isZone('UTC'), isZone('Asia/Tokyo'), isZone('Mars/Olympus'), isZone('')]).toEqual([
-      true,
-      true,
-      false,
-      false,
-    ]);
   });
 });

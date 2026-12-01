@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   chosenOf,
+  isZone,
   preferenceCookieOf,
   startOptions,
   startRedirectOf,
@@ -59,20 +60,31 @@ describe('preferenceCookieOf', () => {
 });
 
 describe('startRedirectOf', () => {
-  test('sends a browser that opens the bare address from outside to its start page', () => {
+  test('sends a browser a sign-in page returns to the bare address to its start page', () => {
     expect([
-      startRedirectOf('runs', 'none', {}),
       startRedirectOf('chat', 'cross-site', {}),
       startRedirectOf('runs', 'same-site', {}),
-    ]).toEqual(['/runs', '/chat', '/runs']);
+    ]).toEqual(['/chat', '/runs']);
   });
 
-  test('keeps Home when it was chosen, clicked inside the app, asked for with a query, or the browser says nothing', () => {
+  test('keeps Home when it was chosen, reloaded, typed or bookmarked, clicked inside the app, asked for with a query, or the browser says nothing', () => {
     expect([
-      startRedirectOf('home', 'none', {}),
+      startRedirectOf('home', 'cross-site', {}),
+      startRedirectOf('runs', 'none', {}),
       startRedirectOf('runs', 'same-origin', {}),
-      startRedirectOf('runs', 'none', { project: 'web' }),
+      startRedirectOf('runs', 'cross-site', { project: 'web' }),
       startRedirectOf('runs', null, {}),
-    ]).toEqual([undefined, undefined, undefined, undefined]);
+    ]).toEqual([undefined, undefined, undefined, undefined, undefined]);
+  });
+});
+
+describe('isZone', () => {
+  test('knows UTC and the runtime zones, and nothing else', () => {
+    expect([isZone('UTC'), isZone('Asia/Tokyo'), isZone('Mars/Olympus'), isZone('')]).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
   });
 });
