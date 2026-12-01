@@ -7,6 +7,7 @@ import { z } from 'zod';
 import type { Handler } from '../http/pipeline';
 import { decodeCursor, encodeCursor } from './cursor';
 import { liveProjects, seesCosts, visibleProjects, type Visible } from './projects';
+import { budgetOpenQuestion, budgetQuestion } from './budget';
 import { askedQuestions } from './questions';
 import { conditionsOf, type Counted, countsOf, noCounts } from './filters';
 import { named, type NamingDependencies, type Titles } from './format';
@@ -130,7 +131,7 @@ function projectsOf(visible: Visible): string[] {
 }
 
 /**
- * Reads the open question of a run: the newest one asked for the step it waits at, keyed by that step, which is what an answer names.
+ * Reads the open question of a run: the newest one asked for the step it waits at, keyed by that step, which is what an answer names; a run stopped at its budget asks whether to continue with more money or stop.
  * @param database The typed database.
  * @param runId The run's id.
  * @returns The question, null when the run waits at no step with a question, or the problem.
@@ -156,8 +157,10 @@ export async function openQuestion(
       .executeTakeFirst(),
   );
   if (!row.ok) return row;
-  if (row.value === undefined) return ok(null);
-  return parseRow(OpenQuestion, 'questions', runId, row.value);
+  if (row.value !== undefined) return parseRow(OpenQuestion, 'questions', runId, row.value);
+  const budget = await budgetQuestion(database, runId);
+  if (!budget.ok) return budget;
+  return ok(budget.value === undefined ? null : budgetOpenQuestion(budget.value));
 }
 
 /** The watch behind each signal a run can wait on while a watch checks it. */
