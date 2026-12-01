@@ -150,10 +150,10 @@ Every code is in [Error codes](../reference/errors.md#email-extension).
 
 ## Troubleshooting
 
-| You see                        | What to do                                                                          |
-| ------------------------------ | ----------------------------------------------------------------------------------- |
-| No mail arrives                | Check `to`, the spam folder, and SendGrid's activity feed.                          |
-| Some notices never mail        | Add their kind to `on`.                                                             |
-| No health mail                 | Add `health`, or the states you want, to `on`.                                      |
-| Email gets no question updates | Updates go only to the first notifier mount, in mount order.                        |
+| You see                        | What to do                                                                                                                   |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| No mail arrives                | Check `to`, the spam folder, and SendGrid's activity feed.                                                                   |
+| Some notices never mail        | Add their kind to `on`.                                                                                                      |
+| No health mail                 | Add `health`, or the states you want, to `on`.                                                                               |
+| Email gets no question updates | Updates go only to the first notifier mount, in mount order.                                                                 |
 | A reply to a mail does nothing | Answers by email are not heard. Answer on the card or the pull request, in chat, with `edgar answer`, or in the web console. |
