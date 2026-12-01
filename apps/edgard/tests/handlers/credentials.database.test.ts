@@ -1,5 +1,6 @@
 import { localScope, resolveScope } from '@edgar/access';
 import { AccessSection } from '@edgar/configuration';
+import { Credentials } from '@edgar/contracts';
 import { memberId, ok } from '@edgar/core';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
@@ -24,6 +25,7 @@ const access = AccessSection.parse({
     { email: 'ada@example.com', role: 'operator' },
     { email: 'grace@example.com', role: 'viewer' },
     { email: 'amy@example.com', role: 'admin' },
+    { email: 'joan@example.com', role: 'admin' },
   ],
 });
 
@@ -55,6 +57,7 @@ async function signedIn(name: string): Promise<HandlerContext> {
 const ada = await signedIn('ada');
 const grace = await signedIn('grace');
 const amy = await signedIn('amy');
+const joan = await signedIn('joan');
 const local: HandlerContext = { scope: localScope(), signal: new AbortController().signal };
 
 /**
@@ -152,7 +155,7 @@ describe('the credential routes', () => {
     ]);
   });
 
-  test("every member lists only their own, an admin too; the host's local socket lists everyone's", async () => {
+  test("every member lists only their own, an admin too, and the host's local socket is refused", async () => {
     await added(ada);
     await added(grace);
     const routes = handlers(200);
@@ -160,11 +163,30 @@ describe('the credential routes', () => {
       const listed = await routes.list({}, context);
       return listed.ok
         ? [...new Set(listed.value.credentials.map((entry) => entry.owner))].toSorted()
-        : [];
+        : listed.error.code;
     };
     expect(await owners(grace)).toEqual(['grace@example.com']);
     expect(await owners(amy)).toEqual([]);
-    expect(await owners(local)).toEqual(['ada@example.com', 'grace@example.com']);
+    expect(await owners(local)).toBe('error_credential_member_only');
+  });
+
+  test('add and list show an API key by its last four characters only, and a subscription with no hint', async () => {
+    const apiKey = 'sentinel-api-key-value-4F2a';
+    const routes = handlers(200);
+    const stored = await routes.add(
+      { provider: 'anthropic', kind: 'api_key', value: apiKey },
+      joan,
+    );
+    await routes.add(input, joan);
+    const listed = await routes.list({}, joan);
+    if (!listed.ok) throw new Error(listed.error.code);
+    expect(stored).toMatchObject({ ok: true, value: { kind: 'api_key', hint: '4F2a' } });
+    expect(listed.value.credentials.map((entry) => [entry.kind, entry.hint])).toEqual([
+      ['api_key', '4F2a'],
+      ['subscription', null],
+    ]);
+    expect(Credentials.parse(listed.value)).toEqual(listed.value);
+    expect(JSON.stringify([stored, listed])).not.toContain('sentinel-api-key');
   });
 
   test('add reads a ChatGPT login with no call and stores it; test renews it, and a refused renewal marks it broken', async () => {

@@ -29,7 +29,7 @@ export interface CredentialsDependencies {
 }
 
 /**
- * Shapes a stored credential for the API, never with its value.
+ * Shapes a stored credential for the API, never with its value: an API key shows only its hint.
  * @param view The credential.
  * @returns The route's credential.
  */
@@ -39,6 +39,7 @@ function shown(view: CredentialView): OutputOf<'credentialsAdd'> {
     owner: view.owner,
     provider: view.provider,
     kind: view.kind,
+    hint: view.hint,
     state: view.state,
     limitedUntil: view.limitedUntil?.toISOString() ?? null,
     lastCheckedAt: view.lastCheckedAt?.toISOString() ?? null,
@@ -58,7 +59,7 @@ function memberOf(scope: Scope): Result<MemberId, Problem> {
 }
 
 /**
- * Builds the handler that lists credentials without their values: a member's own, an admin's too, since a key is personal; only the host's local socket lists every member's.
+ * Builds the handler that lists the caller's own credentials without their values, for every role, an admin's too, since a key is personal; the local socket owns none and is refused.
  * @param dependencies The database.
  * @returns The handler.
  */
@@ -66,8 +67,7 @@ export function createCredentialsList(
   dependencies: Pick<CredentialsDependencies, 'database'>,
 ): Handler<'credentialsList'> {
   return async (_input, context) => {
-    const owner =
-      context.scope.principal.kind === 'local' ? ok(undefined) : memberOf(context.scope);
+    const owner = memberOf(context.scope);
     if (!owner.ok) return owner;
     const listed = await listCredentials(dependencies.database, owner.value);
     return listed.ok ? ok({ credentials: listed.value.map(shown) }) : listed;

@@ -103,6 +103,7 @@ export interface CredentialsTable {
   readonly provider: (typeof credentialProviders)[number];
   readonly kind: (typeof credentialKinds)[number];
   readonly sealed: Buffer;
+  readonly hint: string | null;
   readonly state: Generated<(typeof credentialStates)[number]>;
   readonly limited_until: Date | null;
   readonly last_checked_at: Date | null;

@@ -128,7 +128,7 @@ export const errors = {
   },
   error_credential_member_only: {
     kind: 'denied',
-    description: 'Only a signed-in member can store, test or remove a credential.',
+    description: 'Only a signed-in member can list, store, test or remove a credential.',
     fix: 'Call this route signed in as the member who owns the credential, not through the local socket.',
   },
   error_credential_login_invalid: {
