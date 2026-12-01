@@ -101,6 +101,14 @@ const LogPane = ({ log, label, loading }: { log: Log; label: string; loading: bo
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div
+        aria-hidden="true"
+        className="pointer-events-none invisible absolute start-0 top-0 size-0 overflow-hidden"
+      >
+        <span ref={probe} className="font-mono text-meta whitespace-pre">
+          {'0'.repeat(100)}
+        </span>
+      </div>
+      <div
         ref={pane}
         role="log"
         aria-label={label}
@@ -114,13 +122,6 @@ const LogPane = ({ log, label, loading }: { log: Log; label: string; loading: bo
           wrap ? 'overflow-x-hidden overflow-y-auto' : 'overflow-auto',
         )}
       >
-        <span
-          ref={probe}
-          aria-hidden="true"
-          className="pointer-events-none invisible absolute start-0 top-0 whitespace-pre"
-        >
-          {'0'.repeat(100)}
-        </span>
         <Rows log={log} />
         {log.rows.length === 0 ? (
           <p className="m-0 px-3 py-1 font-sans text-muted">
