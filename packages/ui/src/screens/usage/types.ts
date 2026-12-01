@@ -126,6 +126,8 @@ export type UsageChart = {
   readonly max: number;
   readonly ticks: readonly number[];
   readonly limit: boolean;
+  /** The columns the plot keeps: every day of the month, the ones to come left empty. */
+  readonly slots?: number | undefined;
   /** Each bar opens its day. */
   readonly drill: boolean;
   /** The plot's height; the hourly chart is shorter. */

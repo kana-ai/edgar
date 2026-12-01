@@ -8,6 +8,7 @@ import {
   USAGE_FIRST_RUN,
   USAGE_LIMIT_REACHED,
   USAGE_LIVE,
+  USAGE_MONTH_START,
   USAGE_NEAR_LIMIT,
   USAGE_NOV_25,
 } from '#ui/screens/fixtures/index';
@@ -303,6 +304,16 @@ export const FirstRun: Story = {
     await userEvent.click(canvas.getByRole('button', { name: 'Open Integrations' }));
     await expect(args.onSetup).toHaveBeenCalledOnce();
     await userEvent.click(canvasElement.ownerDocument.body);
+  },
+};
+
+export const MonthStart: Story = {
+  name: 'First of the month',
+  args: { usage: loaded(USAGE_MONTH_START) },
+  play: async ({ canvasElement }) => {
+    const day = within(canvasElement).getByRole('button', { name: /^Nov 1,/ });
+    const plot = day.parentElement?.getBoundingClientRect().width ?? 0;
+    await expect(day.getBoundingClientRect().width).toBeLessThan(plot / 20);
   },
 };
 
