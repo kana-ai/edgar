@@ -151,6 +151,8 @@ export type Notice = { readonly context?: NoticeContext } & (
       readonly ask: ChatAsk;
       readonly people: readonly NoticePerson[];
       readonly thread: string | undefined;
+      /** Whoever answered in the thread last, when the run asks again there: a chat channel then says it asks again, in one message with the buttons, instead of the card. An ask stored before this existed has none. */
+      readonly again?: NoticePerson | undefined;
     }
   | { readonly kind: 'question_update'; readonly thread: string; readonly update: QuestionUpdate }
   | { readonly kind: 'health'; readonly state: HealthState; readonly summary: string }
