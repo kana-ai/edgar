@@ -1,7 +1,16 @@
 import { describe, expect, expectTypeOf, test } from 'bun:test';
 import type { RunItem } from '@edgar/engine';
 import type { z } from 'zod';
-import { HoldAnswer, ParkAnswer, RetryAnswer, RunInput, Slotted } from '../../src/shared/state';
+import {
+  Finding,
+  HoldAnswer,
+  ParkAnswer,
+  RetryAnswer,
+  Reviewed,
+  RoundFacts,
+  RunInput,
+  Slotted,
+} from '../../src/shared/state';
 
 describe('person answers', () => {
   test('an instruction alone means the choice to go on, and an option keeps an instruction beside it', () => {
@@ -94,49 +103,117 @@ describe('RunInput', () => {
   });
 });
 
+/**
+ * A slotted state as a run stored it before instructions and line notes existed.
+ * @returns The stored state.
+ */
+function storedSlotted() {
+  return {
+    input: {
+      trust: 'team',
+      item: {
+        upstreamId: 'octo/example#12',
+        version: '1',
+        authorId: 'member-1',
+        title: 'The button submits twice',
+        body: 'Clicking it once sends two requests.',
+        labels: [],
+        url: 'https://example.com/octo/example/issues/12',
+        state: 'open',
+      },
+      base: null,
+    },
+    project: {
+      mount: 'github',
+      repository: 'octo/example',
+      defaultBranch: 'main',
+      checks: [],
+      ci: 'none',
+      configuration: {},
+    },
+    reason: 'A bug.',
+    replan: null,
+    plan: {
+      title: 'Submit once',
+      type: 'bug-fix',
+      paths: ['src/button.ts'],
+      tests: ['button'],
+      risk: 'low',
+      riskReason: 'One handler.',
+      summary: 'Debounce the submit.',
+    },
+    frozen: { input: {}, configuration: {}, digest: 'd' },
+    slot: { path: '/slots/1', base: 'a'.repeat(40) },
+    failures: [],
+    rounds: [],
+    asked: ['blocked'],
+  };
+}
+
 describe('Slotted', () => {
   test('reads a state stored before instructions existed as one with none', () => {
-    const stored = {
-      input: {
-        trust: 'team',
-        item: {
-          upstreamId: 'octo/example#12',
-          version: '1',
-          authorId: 'member-1',
-          title: 'The button submits twice',
-          body: 'Clicking it once sends two requests.',
-          labels: [],
-          url: 'https://example.com/octo/example/issues/12',
-          state: 'open',
-        },
-        base: null,
-      },
-      project: {
-        mount: 'github',
-        repository: 'octo/example',
-        defaultBranch: 'main',
-        checks: [],
-        ci: 'none',
-        configuration: {},
-      },
-      reason: 'A bug.',
-      replan: null,
-      plan: {
-        title: 'Submit once',
-        type: 'bug-fix',
-        paths: ['src/button.ts'],
-        tests: ['button'],
-        risk: 'low',
-        riskReason: 'One handler.',
-        summary: 'Debounce the submit.',
-      },
-      frozen: { input: {}, configuration: {}, digest: 'd' },
-      slot: { path: '/slots/1', base: 'a'.repeat(40) },
-      failures: [],
-      rounds: [],
-      asked: ['blocked'],
-    };
+    const stored = storedSlotted();
     const parsed = Slotted.safeParse(stored);
     expect(parsed.success && parsed.data.instructions).toEqual([]);
+  });
+});
+
+describe('Finding', () => {
+  const plain = { id: 'f1', path: 'src/button.ts', summary: 'Submits twice.' };
+
+  test('reads a finding stored before line notes existed, and one with its lines, severity, reason and replacement', () => {
+    expect(Finding.parse(plain)).toEqual(plain);
+    const placed: z.infer<typeof Finding> = {
+      ...plain,
+      line: { start: 12, end: 14 },
+      severity: 'major',
+      why: 'A double click sends two orders.',
+      suggestion: '',
+    };
+    expect(Finding.parse(placed)).toEqual(placed);
+    expect(Finding.parse({ ...plain, line: { start: 3, end: 3 } }).line).toEqual({
+      start: 3,
+      end: 3,
+    });
+  });
+
+  test('refuses lines that end before they start or start before the first, an unknown severity, and a replacement past its limit', () => {
+    const refused = [
+      { ...plain, line: { start: 14, end: 12 } },
+      { ...plain, line: { start: 0, end: 2 } },
+      { ...plain, severity: 'nit' },
+      { ...plain, suggestion: 'x'.repeat(20_001) },
+      { ...plain, why: '' },
+    ].map((finding) => Finding.safeParse(finding).success);
+    expect(refused).toEqual([false, false, false, false, false]);
+  });
+
+  test('cuts a long reason at a word instead of refusing it', () => {
+    const why = Finding.parse({ ...plain, why: 'word '.repeat(300) }).why ?? '';
+    expect(why.length).toBeLessThanOrEqual(1000);
+    expect(why.endsWith('word')).toBe(true);
+  });
+});
+
+describe('Reviewed', () => {
+  test('reads a round stored before line notes and the risk existed', () => {
+    const plain = { id: 'f1', path: 'src/button.ts', summary: 'Submits twice.' };
+    const round: z.input<typeof RoundFacts> = {
+      round: 1,
+      changedPaths: ['src/button.ts'],
+      diffLines: 2,
+      fingerprint: { kind: 'computed', value: 'tree-1' },
+      upheld: [plain],
+      dropped: [{ finding: { ...plain, id: 'f2' }, reason: 'Not real.' }],
+      reReviewed: true,
+    };
+    const parsed = Reviewed.safeParse({
+      ...storedSlotted(),
+      rounds: [round],
+      test: null,
+      proof: 'not_a_bug',
+      verify: { verdict: 'passed', checks: [] },
+    });
+    expect(parsed.success && parsed.data.rounds[0]).toEqual({ ...round, unreviewed: null });
   });
 });

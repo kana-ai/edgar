@@ -1,3 +1,4 @@
+import type { Scope } from '@edgar/access';
 import type { OutputOf } from '@edgar/contracts';
 import { parseTomlFile, WorkspaceFile } from '@edgar/configuration';
 import {
@@ -14,7 +15,10 @@ import { open, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { errors } from '../error';
 import type { Handler, ParsedOf } from '../http/pipeline';
+import type { AuditKeeping, KeepAudit } from './audit';
 import { reportOf, type DoctorRun } from './doctor';
+import { changedLeaves } from './leaves';
+import { memberOf } from './pause';
 
 /** What the settings handlers need: the workspace root edgar.toml lives in, the doctor, the variables the configuration declares by name, and the variables edgard started with. */
 export interface SettingsDependencies extends DoctorRun {
@@ -236,24 +240,26 @@ type SettingsEdit = (saved: SavedFile) => Promise<Result<string, Problem>>;
  * Writes an edit while holding the lock: the read, the edit, the schema check and the move into place, so a second writer between them is refused.
  * @param root The workspace root.
  * @param edit The edit.
- * @returns Nothing, or why the edit is refused.
+ * @returns The text the edit replaced, or why the edit is refused.
  */
-async function saveLocked(root: string, edit: SettingsEdit): Promise<Result<void, Problem>> {
+async function saveLocked(root: string, edit: SettingsEdit): Promise<Result<string, Problem>> {
   const saved = await readSaved(root);
   if (!saved.ok) return saved;
   const content = await edit(saved.value);
   if (!content.ok) return content;
   const parsed = parseSettings(content.value);
-  return parsed.ok ? writeSettings(root, content.value) : parsed;
+  if (!parsed.ok) return parsed;
+  const written = await writeSettings(root, content.value);
+  return written.ok ? ok(saved.value.content) : written;
 }
 
 /**
  * Edits edgar.toml as the one writer of the file does: holding a lock file beside it from the read to the move, and removing the lock after, whatever the outcome.
  * @param root The workspace root.
  * @param edit The edit.
- * @returns Nothing, or why the edit is refused.
+ * @returns The text the edit replaced, or why the edit is refused.
  */
-async function editSettings(root: string, edit: SettingsEdit): Promise<Result<void, Problem>> {
+async function editSettings(root: string, edit: SettingsEdit): Promise<Result<string, Problem>> {
   const lock = join(root, lockName);
   const held = await takeLock(lock);
   if (!held.ok) return held;
@@ -407,24 +413,65 @@ export function createSettingsPreview(
   };
 }
 
+/** The check a saved change ends with when the audit log did not keep it. */
+const unlogged = {
+  name: 'audit',
+  status: 'warn',
+  detail: 'edgar.toml is written, but the audit log did not keep this change.',
+  fix: 'Check that edgard reaches its database.',
+} as const;
+
 /**
- * Builds the handler that writes a change to edgar.toml through `editSettings` when it parses and names the file's current hash, then runs the doctor. edgard reads edgar.toml when it starts, so the report ends with a warning that a restart applies the change.
- * @param dependencies The workspace root and the doctor.
+ * Keeps one `setting.changed` entry in the audit log per setting a change of edgar.toml changed: its dotted key as the target, and its value before and after.
+ * shortcut: written after the file write, outside a transaction, so a crash between the two loses the entry; move into one step if the write ever goes through the database.
+ * @param keepAudit The keeper.
+ * @param scope Who made the change; the server's own command line is no member.
+ * @param before The text the change replaced.
+ * @param after The text written.
+ * @returns Nothing, or why the entries were not kept.
+ */
+async function keepChanges(
+  keepAudit: KeepAudit,
+  scope: Scope,
+  before: string,
+  after: string,
+): Promise<Result<void, Problem>> {
+  const actor = memberOf(scope);
+  return keepAudit(
+    changedLeaves(before, after).map(({ key, before: was, after: is }) => ({
+      actor,
+      action: 'setting.changed',
+      target: key,
+      detail: { before: was, after: is },
+    })),
+  );
+}
+
+/**
+ * Builds the handler that writes a change to edgar.toml through `editSettings` when it parses and names the file's current hash, keeps each changed setting in the audit log, then runs the doctor. edgard reads edgar.toml when it starts, so the report ends with a warning that a restart applies the change; a change the audit log did not keep adds a warning before it, since the file is written either way.
+ * @param dependencies The workspace root, the doctor and the audit keeper.
  * @returns The handler.
  */
 export function createSettingsChange(
-  dependencies: Pick<SettingsDependencies, 'root' | 'runDoctor'>,
+  dependencies: Pick<SettingsDependencies, 'root' | 'runDoctor'> & AuditKeeping,
 ): Handler<'settingsChange'> {
-  return async (input) => {
+  return async (input, context) => {
     const written = await editSettings(dependencies.root, async (saved) => {
       const base = checkBase(saved, input);
       return base.ok ? ok(input.content) : base;
     });
     if (!written.ok) return written;
+    const kept = await keepChanges(
+      dependencies.keepAudit,
+      context.scope,
+      written.value,
+      input.content,
+    );
     const report = reportOf(await dependencies.runDoctor());
+    const warnings = kept.ok ? [restart] : [unlogged, restart];
     return ok({
       outcome: 'applied',
-      report: { ok: report.ok, checks: [...report.checks.slice(0, 499), restart] },
+      report: { ok: report.ok, checks: [...report.checks.slice(0, 498), ...warnings] },
     });
   };
 }

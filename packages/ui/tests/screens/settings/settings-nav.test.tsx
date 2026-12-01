@@ -24,6 +24,7 @@ describe('SettingsNav', () => {
     render(
       <SettingsNav page="general" onPage={() => undefined} members={undefined} paused={false} />,
     );
-    expect(screen.getAllByRole('button')).toHaveLength(11);
+    expect(screen.getAllByRole('button').at(-1)?.textContent).toBe('Audit log');
+    expect(screen.getAllByRole('button')).toHaveLength(13);
   });
 });

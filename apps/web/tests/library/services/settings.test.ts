@@ -7,6 +7,7 @@ import {
   adminPages,
   budgetsOf,
   remindersOf,
+  signInOf,
   changeStateOf,
   conflictOf,
   deniedOf,
@@ -162,11 +163,13 @@ describe('pages', () => {
         'keys',
         'general',
         'members',
+        'signin',
         'models',
         'budgets',
         'reminders',
         'pause',
         'files',
+        'audit',
       ],
       ['profile', 'preferences', 'notifications', 'keys'],
     ]);
@@ -431,6 +434,58 @@ describe('remindersOf', () => {
     expect(remindersOf('[workspace]\nenabled = true\nevery = "8h"\n', zone)).toMatchObject({
       enabled: false,
       every: '4h',
+    });
+  });
+});
+
+describe('signInOf', () => {
+  type Mount = OutputOf<'extensions'>['mounts'][number];
+  const mount = (over: Partial<Mount>): Mount => ({
+    mountId: 'google-iap',
+    name: 'google-iap',
+    version: '1.0.0',
+    capabilities: ['authentication'],
+    screens: [],
+    variables: [],
+    status: 'pass',
+    ...over,
+  });
+
+  test('lists the mounts that sign people in, in mount order, then the local CLI, with the doctor line of one not passing', () => {
+    const mounts = [
+      mount({ mountId: 'slack', name: 'slack', capabilities: ['notifier'] }),
+      mount({}),
+      mount({ mountId: 'sso', name: 'oidc', status: 'fail', detail: 'issuer unreachable' }),
+    ];
+    expect(signInOf(content, mounts).methods).toEqual([
+      { name: 'google-iap', source: 'Extension', state: 'pass' },
+      {
+        name: 'oidc',
+        source: 'Extension · mounted as sso',
+        state: 'fail',
+        detail: 'issuer unreachable',
+      },
+      {
+        name: 'Local CLI',
+        source: 'Built in · the edgar command on the machine that runs EDGAR',
+        state: 'pass',
+      },
+    ]);
+  });
+
+  test('reads [access] as written, and the defaults edgard applies when it is not set', () => {
+    const set = `${content}\n[access]\ndefault_role = "operator"\ninvitation_days = 3 # short\n`;
+    expect([signInOf(set, undefined), signInOf(content, undefined)]).toEqual([
+      { defaultRole: 'operator', invitationDays: '3' },
+      { defaultRole: 'none', invitationDays: '7' },
+    ]);
+  });
+
+  test('reads no access setting from a grant or another table', () => {
+    const grant = '[[access.grants]]\nemail = "ada@acme.dev"\ndefault_role = "admin"\n';
+    expect(signInOf(`[workspace]\ninvitation_days = 2\n${grant}`, undefined)).toEqual({
+      defaultRole: 'none',
+      invitationDays: '7',
     });
   });
 });

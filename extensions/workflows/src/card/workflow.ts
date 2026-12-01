@@ -198,15 +198,19 @@ function implementSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 /**
  * Builds verify: the project's checks on the proved change, which hand on the diff for the reviewer or the refusal.
  * @param ports The ports.
+ * @param check Runs the checks; card.to-pr's own when left out.
  * @returns The step.
  */
-export function verifyStep(ports: CardPorts): Step<unknown, unknown> {
+export function verifyStep(
+  ports: CardPorts,
+  check: typeof verified = verified,
+): Step<unknown, unknown> {
   return idempotent(
     'verify',
     4,
     { input: z.union([Proved, Refused]), output: z.union([Reviewable, Refused]) },
     (state) => state.slot.path,
-    (context, state, signal) => verified(ports, context, state, signal),
+    (context, state, signal) => check(ports, context, state, signal),
     checksSeconds,
   );
 }
@@ -298,12 +302,16 @@ function gateSteps(ports: CardPorts, key: ApprovableStage): readonly Step<unknow
 /**
  * One review round up to its facts: the review and bounce gates, reviewer, bouncer and the round's record; each workflow that reviews decides after it.
  * @param ports The ports.
+ * @param prompt Builds the reviewer's prompt; card.to-pr's when left out.
  * @returns The steps.
  */
-export function roundSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+export function roundSteps(
+  ports: CardPorts,
+  prompt: typeof reviewPrompt = reviewPrompt,
+): readonly Step<unknown, unknown>[] {
   return [
     ...gateSteps(ports, 'review'),
-    agentStep('review', 5, cardAgents.review, Reviewable, reviewPrompt),
+    agentStep('review', 5, cardAgents.review, Reviewable, prompt),
     carry(
       'reviewed',
       5,

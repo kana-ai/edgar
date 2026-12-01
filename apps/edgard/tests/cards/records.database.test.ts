@@ -163,6 +163,7 @@ describe('the project port', () => {
         signOff: false,
         labels: [],
         protected: [],
+        notices: [],
         bugLabels: ['bug'],
         approvals: [],
         stages: {},

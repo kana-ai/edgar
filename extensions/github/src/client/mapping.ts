@@ -32,6 +32,9 @@ export const alertsOperation = 'dependabot.alerts';
 /** The operation that reads one Dependabot alert and dismisses it on a person's word. */
 export const dismissOperation = 'dependabot.dismiss';
 
+/** The operation that posts a review with notes on a pull request; a refusal of a note outside the diff has its own row. */
+export const reviewOperation = 'pulls.reviews.create';
+
 /** The operation that trades the GitHub App's signed request for an installation token; its refusals have their own rows. */
 export const appTokenOperation = 'app.installation_token';
 
@@ -48,6 +51,7 @@ type MappedCode =
   | 'error_github_rate_limited'
   | 'error_github_not_found'
   | 'error_github_invalid'
+  | 'error_github_note_outside_diff'
   | 'error_github_unavailable'
   | 'error_github_redirected'
   | 'error_github_conflict';
@@ -82,6 +86,11 @@ const rows: ReadonlyMap<string, MappingRow<MappedCode>> = new Map(
     '404': { code: 'error_github_not_found', retry: 'permanent', progress: 'refused' },
     '404:write': { code: 'error_github_not_found', retry: 'temporary', progress: 'refused' },
     '422': { code: 'error_github_invalid', retry: 'permanent', progress: 'refused' },
+    '422:outside_diff': {
+      code: 'error_github_note_outside_diff',
+      retry: 'permanent',
+      progress: 'refused',
+    },
     '422:conflict': { code: 'error_github_conflict', retry: 'permanent', progress: 'refused' },
     'graphql:STALE_DATA': {
       code: 'error_github_conflict',
@@ -120,10 +129,16 @@ const VendorError = z.object({
   message: z.string().max(4000).optional(),
   errors: z
     .array(
-      z.object({
-        code: z.string().max(100).optional(),
-        message: z.string().max(4000).optional(),
-      }),
+      z.union([
+        z.object({
+          code: z.string().max(100).optional(),
+          message: z.string().max(4000).optional(),
+        }),
+        z
+          .string()
+          .max(4000)
+          .transform((message) => ({ code: undefined, message })),
+      ]),
     )
     .max(100)
     .optional(),
@@ -144,6 +159,21 @@ const conflictMessages = [
   'rejecting non-fast forward update',
 ] as const;
 
+/** What GitHub says when a review note names a line or path outside the pull request's diff, as a bare string in its errors; it gives these no code, so this table matches its words. */
+const outsideDiffMessages: readonly string[] = ['could not be resolved'];
+
+/**
+ * Tells whether any of GitHub's messages says a review note is outside the diff.
+ * @param messages The messages, some missing.
+ * @returns True when one does.
+ */
+function outsideDiff(messages: readonly (string | undefined)[]): boolean {
+  return messages.some((message) => {
+    const lower = message?.toLowerCase() ?? '';
+    return outsideDiffMessages.some((words) => lower.includes(words));
+  });
+}
+
 /** The operation that moves a branch through GraphQL's updateRefs from an expected head; GitHub answers an expected head the branch no longer points at with its generic error and no type, as captured, so that answer to this operation is a conflict. */
 export const refsUpdateOperation = 'git.refs.update';
 
@@ -163,7 +193,7 @@ function conflicted(messages: readonly (string | undefined)[]): boolean {
 const secondaryWaitSeconds = 60;
 
 /**
- * Picks the row key of an answer: any 3xx is a redirect, a 401 or 404 on a call signed as the App is a refused App or a missing installation, a 404 on a write is temporary, since a card or pull request Edgar just saw or made can be missing for a moment while GitHub catches up (a token without the scope also gets a 404, so the bounded retries end it), a 422 that names a lost race is a conflict, a 403 is the rate limit when its headers say so, the secondary rate limit when only its message does, since GitHub gives that one no code, a suspended installation on a call signed as the App, a refused Dependabot alerts list when alerts are off or the token may not read them, and otherwise a refusal.
+ * Picks the row key of an answer: any 3xx is a redirect, a 401 or 404 on a call signed as the App is a refused App or a missing installation, a 404 on a write is temporary, since a card or pull request Edgar just saw or made can be missing for a moment while GitHub catches up (a token without the scope also gets a 404, so the bounded retries end it), a 422 on a review whose note is outside the diff is its own refusal, a 422 that names a lost race is a conflict, a 403 is the rate limit when its headers say so, the secondary rate limit when only its message does, since GitHub gives that one no code, a suspended installation on a call signed as the App, a refused Dependabot alerts list when alerts are off or the token may not read them, and otherwise a refusal.
  * @param call The call, for whether it writes.
  * @param answer The status and headers.
  * @param messages GitHub's message first, then the messages of the errors it lists.
@@ -174,6 +204,8 @@ function keyOf(call: Call, answer: Answer, messages: readonly (string | undefine
   if (answer.status >= 300 && answer.status < 400) return '3xx';
   if (app && (answer.status === 401 || answer.status === 404)) return `${answer.status}:app`;
   if (answer.status === 404 && !call.read) return '404:write';
+  if (answer.status === 422 && call.operation === reviewOperation && outsideDiff(messages))
+    return '422:outside_diff';
   if (answer.status === 422 && conflicted(messages)) return '422:conflict';
   if (answer.status !== 403) return String(answer.status);
   const headers = answer.headers;

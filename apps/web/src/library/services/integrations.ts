@@ -222,7 +222,7 @@ export function addCheckOf(
  * @param client The client for this request.
  * @returns Every extension as one answer, or the refusal.
  */
-async function everyExtension(client: Client): Promise<Outcome<OutputOf<'extensions'>>> {
+export async function everyExtension(client: Client): Promise<Outcome<OutputOf<'extensions'>>> {
   const pages = await everyPage(async (cursor) =>
     client.call('extensions', { limit: 200, ...(cursor === undefined ? {} : { cursor }) }),
   );

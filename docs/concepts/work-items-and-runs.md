@@ -77,6 +77,8 @@ The next run's trigger key is `<mount>:<upstream id>:recurrence:<n>`, counted wi
 
 A feeder that reads only the cards assigned to EDGAR, such as the Linear extension with `assigned: 'me'`, never sees a card that was handed to a person, so handing it back alone starts nothing. Edit or reopen the card to run it again.
 
+Some feeders name the request that asks for each version, such as the GitHub review feed, which names a pull request's head commit or the comment that mentioned EDGAR. For such an item, only the request counts: once the newest run has ended, a version with a new request starts the next run, and one with the same request starts nothing, whatever else changed. A version with a new request that arrives while the newest run is still going is not stored, and the feeder offers it again on a later poll, so it starts the next run once that run has ended.
+
 ## Run states
 
 | State       | Meaning                                                                                                 |

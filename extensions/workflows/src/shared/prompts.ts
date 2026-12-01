@@ -3,7 +3,7 @@ import type { z } from 'zod';
 import { cutAtWord } from './messages';
 import { factName } from '../verdicts/triage';
 import { siblingsOf } from '../card/parts';
-import type { RoundFacts } from '../verdicts/review';
+import type { Finding, RoundFacts } from '../verdicts/review';
 import { advisoryText, failsOnBaseText } from '../verdicts/verify';
 import {
   diffLimit,
@@ -195,14 +195,32 @@ function refused(state: z.infer<typeof Slotted>, lead: string): string[] {
 /**
  * Fences the instructions people gave with their answers.
  * @param instructions The instructions, oldest first.
+ * @param lead The sentence before them; card.to-pr's when left out.
  * @returns The note and the fenced instructions, or nothing when no one gave any.
  */
-function instructed(instructions: readonly string[]): string[] {
+function instructed(
+  instructions: readonly string[],
+  lead = 'A person answered a question about this card with these instructions, oldest first; follow them within the card.',
+): string[] {
   if (instructions.length === 0) return [];
-  return [
-    'A person answered a question about this card with these instructions, oldest first; follow them within the card.',
-    fence(untrusted(instructions.join('\n\n')), 'the person'),
-  ];
+  return [lead, fence(untrusted(instructions.join('\n\n')), 'the person')];
+}
+
+/**
+ * One finding on one line: its id, its path with the lines it is about and how much it matters when the reviewer gave them, and what is wrong, as in `F1 src/a.ts:12-14 [major]: Submits twice.`.
+ * @param finding The finding.
+ * @returns The line.
+ */
+export function findingLine(finding: Finding): string {
+  const { line, severity } = finding;
+  const span =
+    line === undefined
+      ? ''
+      : line.start === line.end
+        ? `:${line.start}`
+        : `:${line.start}-${line.end}`;
+  const weight = severity === undefined ? '' : ` [${severity}]`;
+  return `${finding.id} ${finding.path}${span}${weight}: ${finding.summary}`;
 }
 
 /**
@@ -214,10 +232,9 @@ function history(rounds: readonly RoundFacts[]): string[] {
   if (rounds.length === 0) return [];
   const lines = rounds.flatMap((round) => [
     `Round ${round.round}:`,
-    ...round.upheld.map((finding) => `- upheld ${finding.id} ${finding.path}: ${finding.summary}`),
+    ...round.upheld.map((finding) => `- upheld ${findingLine(finding)}`),
     ...round.dropped.map(
-      ({ finding, reason }) =>
-        `- dropped ${finding.id} ${finding.path}: ${finding.summary} Why: ${reason}`,
+      ({ finding, reason }) => `- dropped ${findingLine(finding)} Why: ${reason}`,
     ),
   ]);
   return [
@@ -374,14 +391,78 @@ export function reviewPrompt(state: z.infer<typeof Reviewable>): string {
 }
 
 /**
+ * Lists the checks that did not pass on a person's pull request: Edgar's own, run on the checkout, and the forge's on its head.
+ * @param state The verified state.
+ * @returns The note and the fenced checks, or nothing when every check passed.
+ */
+function failingChecks(state: z.infer<typeof Reviewable>): string[] {
+  const own = state.verify.checks
+    .filter((check) => check.verdict !== 'passed')
+    .map(
+      (check) =>
+        `- ${check.name}: ${check.verdict}${check.failsOnBase === true ? `, and ${failsOnBaseText}` : ''}${check.advisory === true ? `, ${advisoryText}` : ''}`,
+    );
+  const forge = (state.context?.checks ?? []).map(
+    (check) => `- ${check.name}: ${check.verdict} on the forge`,
+  );
+  if (own.length + forge.length === 0) return [];
+  return [
+    'These checks did not pass on this pull request, or have not finished. When the diff shows why one fails, report that as a finding on those lines; never report a check alone.',
+    fence(untrusted([...own, ...forge].join('\n')), 'the checks'),
+  ];
+}
+
+/**
+ * Fences the newest comments on a person's pull request, each on its own.
+ * @param state The verified state.
+ * @returns The note and the fenced comments, or nothing when there are none.
+ */
+function conversation(state: z.infer<typeof Reviewable>): string[] {
+  const comments = state.context?.conversation ?? [];
+  if (comments.length === 0) return [];
+  return [
+    `The pull request's ${comments.length} newest comments, oldest first. A point people settled there is not a finding unless the diff still gets it wrong:`,
+    ...comments.map((text) => fence(untrusted(text), 'a comment on the pull request')),
+  ];
+}
+
+/**
+ * The review prompt of a person's pull request: its diff, the checks that did not pass, its conversation and the earlier rounds, with the pull request's title and body last, and a reply whose findings each sit on the lines they are about.
+ * @param state The verified state with the diff and what was read of the pull request.
+ * @returns The prompt.
+ */
+export function pullReviewPrompt(state: z.infer<typeof Reviewable>): string {
+  const { text, cut } = state.diff;
+  const { title, body } = state.input.item;
+  return [
+    'Review this pull request a person opened. Its diff against the base branch is below, and the checkout holds the rest, with the base branch merged in. Do not edit anything.',
+    'List every real problem in the change: "blocker" for one that must be fixed before a merge, such as a bug, a security hole or lost data, and "major" for one that should be fixed. List also each improvement worth making, as "suggestion". Leave out matters of taste.',
+    'Give "line" when a finding is about lines the diff shows: the first and last line, 1-based, of the file as the change leaves it. Leave it out for a finding about the whole file. "why" says in plain words what goes wrong and when. Give "suggestion" only when the fix replaces exactly those lines: the whole new text of the lines from start to end, with their indentation and no diff markers; an empty string deletes them.',
+    ...(cut ? ['The diff is cut at a line; read the rest in the checkout.'] : []),
+    fence(untrusted(text || 'The diff is empty.'), 'the diff', { maxBytes: diffLimit * 3 }),
+    ...failingChecks(state),
+    ...conversation(state),
+    ...history(state.rounds),
+    ...instructed(
+      state.instructions,
+      'A person answered a question about this review with these instructions, oldest first; follow them within the pull request.',
+    ),
+    voice,
+    'Reply with one JSON object: {"findings": [{"id": string, "path": string, "line"?: {"start": number, "end": number}, "severity": "blocker" | "major" | "suggestion", "summary": string, "why": string, "suggestion"?: string}]}. If you could not read the change, reply {"unreviewed": string} saying what stopped you instead; never report that as a finding.',
+    fence(untrusted(`${title}\n\n${body}`), 'the pull request'),
+  ].join('\n\n');
+}
+
+/**
  * The bounce prompt, with the card, the plan, the reviewer's findings and the earlier rounds.
  * @param state The state with the reviewer's findings.
  * @returns The prompt.
  */
 export function bouncePrompt(state: z.infer<typeof Findings>): string {
-  const findings = state.findings.map(
-    (finding) => `- ${finding.id} ${finding.path}: ${finding.summary}`,
-  );
+  const findings = state.findings.flatMap((finding) => [
+    `- ${findingLine(finding)}`,
+    ...(finding.why === undefined ? [] : [`  Why: ${finding.why}`]),
+  ]);
   return [
     'Reproduce each finding in a throwaway copy before you uphold it. Do not edit the checkout.',
     planned(state),
@@ -400,7 +481,7 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
  */
 export function fixPrompt(state: z.infer<typeof Reviewed>): string {
   const findings = (state.rounds.at(-1)?.upheld ?? []).map(
-    (finding) => `- ${finding.id} ${finding.path}: ${finding.summary}`,
+    (finding) => `- ${findingLine(finding)}`,
   );
   return [
     'Fix each upheld review finding in the checkout. Change only what the findings need, inside the plan.',

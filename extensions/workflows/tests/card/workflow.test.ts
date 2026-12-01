@@ -250,6 +250,21 @@ describe('cardToPr', () => {
     expect(state.drafts[0]?.base).toBe('main');
   });
 
+  test("carries the project's notices whose paths the change touched under the ready notice's merge risk", async () => {
+    const state = world();
+    state.project = {
+      ...state.project,
+      notices: [
+        { paths: ['web/**'], text: 'Frontend affected' },
+        { paths: ['src/**'], text: 'Button changes' },
+      ],
+    };
+    await drive(flow(state), state, team);
+    expect(state.notified).toMatchObject([
+      { key: 'pulls_ready', notice: { risk: { notices: ['Button changes'] } } },
+    ]);
+  });
+
   test('names whose request the card is on the ready notice and the opened comment', async () => {
     const state = world();
     const requestedBy = { name: 'Ada Lovelace', email: 'ada@example.com' };

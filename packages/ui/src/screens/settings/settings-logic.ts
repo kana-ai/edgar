@@ -27,6 +27,10 @@ export const membersMeta = (members: readonly Member[], invites: readonly Invite
 export const pauseNote = (paused: NonNullable<PauseData['paused']>): string =>
   `Paused by ${paused.by} at ${paused.at}. ${plural(paused.waiting, 'run is', 'runs are')} waiting to start.`;
 
+/** "184 changes". */
+export const changesOf = (count: number): string =>
+  `${count.toLocaleString('en-US')} ${count === 1 ? 'change' : 'changes'}`;
+
 export const countRole = (members: readonly Member[], role: Role): number =>
   members.filter((member) => member.role === role).length;
 
@@ -156,9 +160,12 @@ export const pageMeta = (
       return membersMeta(data.members, data.invites);
     case 'keys':
       return data.keys === undefined ? '' : plural(data.keys.length, 'key', 'keys');
+    case 'audit':
+      return data.audit === undefined ? '' : changesOf(data.audit.count);
     case 'general':
     case 'budgets':
     case 'reminders':
+    case 'signin':
     case 'pause':
       return data.lastChanged;
     default:
@@ -166,3 +173,22 @@ export const pageMeta = (
       throw new Error('unreachable');
   }
 };
+
+/** The edgar.toml key each Sign-in setting writes. */
+export const ACCESS_KEYS = {
+  defaultRole: 'access.default_role',
+  invitationDays: 'access.invitation_days',
+} as const;
+
+/** The roles someone who joins without an invitation can get, as edgar.toml writes them. */
+export const JOIN_ROLES = [
+  { value: 'viewer', label: 'Viewer' },
+  { value: 'operator', label: 'Operator' },
+  { value: 'admin', label: 'Admin' },
+] as const;
+
+/** The days an invitation can last, 1 to 7, as edgar.toml writes them. */
+export const INVITATION_DAYS = ['1', '2', '3', '4', '5', '6', '7'].map((days) => ({
+  value: days,
+  label: plural(Number(days), 'day', 'days'),
+}));

@@ -154,7 +154,15 @@ export {
   type PauseRecord,
   type PauseState,
 } from './store/pause';
-export { auditPage, recordAudit, type AuditEntry, type AuditRecord } from './store/audit';
+export {
+  auditCount,
+  auditPage,
+  recordAudit,
+  type AuditEntry,
+  type AuditFilter,
+  type AuditKind,
+  type AuditRecord,
+} from './store/audit';
 export {
   append,
   commit,

@@ -3,6 +3,7 @@ import type { Theme } from '#ui/navigation/index';
 import type { Remote, ScreenNav } from '#ui/screens/frame/index';
 import type { ConfirmationOutcome } from '#ui/surfaces/index';
 import type {
+  AuditQuery,
   NewModelKey,
   NotifyChannel,
   NotifyEvent,
@@ -87,6 +88,8 @@ export type SettingsScreenProps = {
   onSlackUnlink?: (() => void) | undefined;
   /** Sends a test email to your address; settles when it is sent. */
   onEmailTest?: (() => Promise<void>) | undefined;
+  /** Loads the audit log with other filters or another page; left out where Audit log is not listed. */
+  onAudit?: ((query: AuditQuery) => void) | undefined;
   /** A dialog already open, as when arriving from ⌘K. */
   initialDialog?: SettingsDialog | undefined;
 };
