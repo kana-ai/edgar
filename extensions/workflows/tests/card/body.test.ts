@@ -478,7 +478,7 @@ describe('pullTitle', () => {
 });
 
 describe('evidence', () => {
-  test('puts each section after how it was checked, dropping what must never reach a pull request and quieting mentions', () => {
+  test('puts each section at the top, before the folds, dropping what must never reach a pull request and quieting mentions', () => {
     const section = [
       '### Screens',
       '<!-- edgar:hidden -->',
@@ -487,9 +487,10 @@ describe('evidence', () => {
     ].join('\n');
     const { body } = pullText({ ...input, evidence: [{ mount: 'screens', section, files: [] }] });
     expect(body).toContain(
-      '**Evidence.**\n\n### Screens\n\n![desktop](desktop-light.png) taken from  for `@octocat`\nMail ops@example.com.\n\n**Code review.**',
+      '### Screens\n\n![desktop](desktop-light.png) taken from  for `@octocat`\nMail ops@example.com.\n\n<details>',
     );
-    expect(body.indexOf('**How it was checked.**')).toBeLessThan(body.indexOf('**Evidence.**'));
+    expect(body.indexOf('### Screens')).toBeLessThan(body.indexOf('<details>'));
+    expect(body).not.toContain('**Evidence.**');
     expect(body).not.toContain('<!--');
     expect(body).not.toContain('/Users/');
   });
