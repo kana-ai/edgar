@@ -8,37 +8,55 @@ import { trackerCard } from '../feeds/mirror';
 /** How a run's thread hears it ended. */
 type EndedOutcome = Extract<QuestionUpdate, { readonly kind: 'ended' }>['outcome'];
 
-/** Each way the engine itself ends a run: what the card is told, as earlier versions handed a card back (why it stopped, whose fault it is, and what a person does next: a failed run can be retried, a parked one waits for a person), and what the run's thread hears. */
+/** Each way the engine itself ends a run: what the card is told, as earlier versions handed a card back (why it stopped, whose fault it is, and what a person does next: a failed run can be retried, a parked one waits for a person), what the run's thread hears, and the one sentence a chat channel asks a person. */
 const endings = {
   failed: {
     outcome: 'failed',
     text: 'I stopped: a step of this run failed, and I could not get past it. This is a fault in me rather than in this card. If it looks like a one-off, retry the run from its page and I will pick it up again.',
+    brief:
+      'My run stopped on a failure I could not get past; can someone look at it before it is retried?',
   },
   deadline: {
     outcome: 'timed_out',
     text: 'I stopped: the run ran out of time. If it was just a slow day, retry the run from its page and I will try again with a fresh deadline.',
+    brief: 'My run ran out of time; should someone retry it with a fresh deadline?',
   },
   budget: {
     outcome: 'failed',
     text: 'I stopped: the run spent its budget, and I was told not to spend more. It may simply be a big change. If it is worth more, retry the run from its page and it starts with a fresh budget.',
+    brief: 'My run spent its whole budget; is the change worth a retry with a fresh budget?',
   },
   unanswered: {
     outcome: 'timed_out',
     text: 'I stopped: what I was waiting for did not come in time. Once it has come, retry the run from its page and I will pick it up again.',
+    brief:
+      'What my run was waiting for did not come in time; should someone retry it once it has come?',
   },
   crashed: {
     outcome: 'failed',
     text: 'I stopped: the run broke off too many times, so a person needs to look at it. This is a fault in me rather than in this card, and its run page shows where it broke off.',
+    brief: 'My run broke off too many times; can someone look at it before it is retried?',
   },
   unknown: {
     outcome: 'failed',
     text: "I stopped: I can't tell whether my last change went through, so a person needs to check it. Look at the branch and the pull request before you decide on its run page.",
+    brief:
+      "I can't tell whether my last change went through; can someone check the branch and the pull request?",
   },
   changed: {
     outcome: 'failed',
     text: 'I stopped: EDGAR was updated, and this run cannot go on under the new version. Retry it to start again.',
+    brief:
+      'EDGAR was updated and this run cannot go on under the new version; should someone retry it?',
   },
-} as const satisfies Record<string, { readonly outcome: EndedOutcome; readonly text: string }>;
+} as const satisfies Record<
+  string,
+  { readonly outcome: EndedOutcome; readonly text: string; readonly brief: string }
+>;
+
+/** What a person is asked when a failed run's failure may pass on its own. */
+const passingBrief =
+  'My run stopped on a failure that may pass on its own; should someone retry it?';
 
 /** A way the engine itself ends a run: failed, out of time, out of budget, a wait that ran out, too many crashes, an outcome nobody knows, a changed workflow, or a step that reached its stage's time limit. */
 export type Ending = keyof typeof endings | { readonly stage: string };
@@ -46,14 +64,19 @@ export type Ending = keyof typeof endings | { readonly stage: string };
 /**
  * What the card and the thread are told when the engine ends its run this way: a step that reached its stage's limit ran out of time, and gets more under its stage.
  * @param ending How the engine ended the run.
- * @returns The outcome the thread hears and the comment's text.
+ * @returns The outcome the thread hears, the comment's text and the question a chat channel asks.
  */
-function saidOf(ending: Ending): { readonly outcome: EndedOutcome; readonly text: string } {
+function saidOf(ending: Ending): {
+  readonly outcome: EndedOutcome;
+  readonly text: string;
+  readonly brief: string;
+} {
   if (typeof ending === 'string') return endings[ending];
   const step = ending.stage;
   return {
     outcome: 'timed_out',
     text: `I stopped: the ${step} step ran out of time. If it needs longer, raise timeout_minutes under [stages.${step}] in the project's edgar.toml, then retry the run from its page.`,
+    brief: `The ${step} step ran out of time; should someone give it longer and retry the run?`,
   };
 }
 
@@ -66,12 +89,21 @@ export function endedText(ending: Ending): string {
   return saidOf(ending).text;
 }
 
-/** Where a failed or crashed run stopped, read from the run: its last unfinished step, the cause its failure gives, whether a retry may help, and its card's short key. */
+/** Where a failed or crashed run stopped, read from the run: its last unfinished step, the cause its failure gives, whether a retry may help, and its card's short key, never the tracker's own id, which means nothing to a reader. */
 interface Stopped {
   readonly step: string | undefined;
   readonly cause: string | undefined;
   readonly temporary: boolean;
   readonly key: string | undefined;
+  readonly title: string;
+}
+
+/** What people are told when a run ends: the outcome its thread hears, the card comment's text, the run link's name and the question a chat channel asks. */
+interface Said {
+  readonly outcome: EndedOutcome;
+  readonly text: string;
+  readonly link: string;
+  readonly brief: string;
 }
 
 /** The part of a run's failure the card is told. */
@@ -84,7 +116,7 @@ const RunFailure = z.object({
 const RunKey = z.object({ item: z.object({ key: z.string().optional() }) });
 
 /**
- * Reads where a run stopped: its last step that did not finish, the cause and retry state of the run's failure, and its card's key.
+ * Reads where a run stopped: its last step that did not finish, the cause and retry state of the run's failure, and its card's key and title.
  * @param open The transaction that ends the run.
  * @param run The run.
  * @returns Where it stopped; a run with no such step or failure leaves that part unknown.
@@ -92,7 +124,7 @@ const RunKey = z.object({ item: z.object({ key: z.string().optional() }) });
 async function stoppedOf(open: DatabaseTransaction, run: RunId): Promise<Stopped> {
   const row = await open
     .selectFrom('runs')
-    .select(['failure', 'input', 'ticket'])
+    .select(['failure', 'input', 'title'])
     .where('id', '=', run)
     .executeTakeFirst();
   const step = await open
@@ -109,7 +141,8 @@ async function stoppedOf(open: DatabaseTransaction, run: RunId): Promise<Stopped
     step: step?.name,
     cause: failure.success ? (failure.data.message ?? undefined) : undefined,
     temporary: failure.success && failure.data.retry === 'temporary',
-    key: (input.success ? input.data.item.key : undefined) ?? row?.ticket ?? undefined,
+    key: input.success ? input.data.item.key : undefined,
+    title: row?.title.trim() ?? '',
   };
 }
 
@@ -149,6 +182,17 @@ function stoppedText(ending: Ending, stopped: Stopped): string {
     ? 'If it looks like a one-off, retry the run from its page and I will pick it up again.'
     : 'A person needs to look at it before it is retried.';
   return `I stopped at the ${step} step. ${cause} ${next}`;
+}
+
+/**
+ * The question a chat channel asks when a run ends: a failed run whose failure may pass on its own asks for a retry, any other ending asks what its ending asks.
+ * @param ending How the engine ended the run.
+ * @param stopped Where the run stopped.
+ * @param brief What the ending asks.
+ * @returns The question, in one sentence.
+ */
+function briefOf(ending: Ending, stopped: Stopped, brief: string): string {
+  return ending === 'failed' && stopped.temporary ? passingBrief : brief;
 }
 
 /**
@@ -200,13 +244,15 @@ async function tellCard(open: DatabaseTransaction, run: RunId, text: string): Pr
  * Queues one ended notice for people: an update in the run's latest thread when it posted one, or else a notice of its own naming the run's card by its key and title, with the card comment's sentence.
  * @param open The transaction that ends the run.
  * @param run The run.
- * @param said The outcome the thread hears and the comment's text.
+ * @param said The outcome the thread hears, the comment's text, the run link's name and the question a chat channel asks.
+ * @param stopped Where the run stopped, which names its card by its short key.
  * @returns Once the notice is queued; a repeat of the same run's notice is kept once.
  */
 async function tellPeople(
   open: DatabaseTransaction,
   run: RunId,
-  said: { readonly outcome: EndedOutcome; readonly text: string; readonly link: string },
+  said: Said,
+  stopped: Stopped,
 ): Promise<void> {
   const dedupeKey = `${run}:ended`;
   const question = await postedQuestion(open, run);
@@ -216,6 +262,7 @@ async function tellPeople(
       outcome: said.outcome,
       said: said.text,
       link: said.link,
+      brief: said.brief,
     };
     await enqueueNotice(open, {
       runId: run,
@@ -224,21 +271,11 @@ async function tellPeople(
     });
     return;
   }
-  const row = await open
-    .selectFrom('runs')
-    .select(['ticket', 'title'])
-    .where('id', '=', run)
-    .executeTakeFirst();
-  const card = {
-    id: row?.ticket ?? undefined,
-    url: undefined,
-    title: row?.title.trim() ?? '',
-    source: undefined,
-  };
+  const card = { id: stopped.key, url: undefined, title: stopped.title, source: undefined };
   await enqueueNotice(open, {
     runId: run,
     dedupeKey,
-    notice: { kind: 'ended', card, text: said.text, link: said.link },
+    notice: { kind: 'ended', card, text: said.text, link: said.link, brief: said.brief },
   });
 }
 
@@ -281,10 +318,11 @@ export async function tellEnded(
 ): Promise<void> {
   const stopped = await stoppedOf(open, run);
   const text = stoppedText(ending, stopped);
-  const said = { outcome: saidOf(ending).outcome, text, link: linkName(stopped) };
+  const { outcome, brief } = saidOf(ending);
+  const said = { outcome, text, link: linkName(stopped), brief: briefOf(ending, stopped, brief) };
   const url = page(run);
   await tellCard(open, run, url === undefined ? text : `${text}\n\n[${said.link}](${url})`);
-  await tellPeople(open, run, said);
+  await tellPeople(open, run, said, stopped);
   if (ending === 'budget') await tellBudget(open, run);
 }
 

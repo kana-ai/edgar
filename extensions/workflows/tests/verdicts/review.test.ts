@@ -223,16 +223,22 @@ describe('parkQuestion', () => {
       'I ran 3 review rounds, as many as this workspace allows before a person decides, and 2 review findings are still open.',
     ],
   ])('says what stopped %o in one plain sentence, then the choice', (stop, left, situation) => {
-    const question = parkQuestion(stop, left).question;
-    expect(question).toBe(
+    const { question } = parkQuestion(stop, left);
+    expect(question.prompt).toBe(
       `${situation} Should I try one more round, ship it as it is, or stop? Reply on the card, or answer in EDGAR's web app.`,
     );
-    expect(question.length).toBeLessThanOrEqual(240);
+    expect(question.brief).toBe(
+      `${situation.slice(0, -1)}; should I try one more round, ship it as it is, or stop?`,
+    );
+    expect(question.brief.length).toBeLessThanOrEqual(240);
   });
 
   test('a review that could not read the change says so, and that one more round reviews it again', () => {
     const question = parkQuestion({ kind: 'unreviewed', reason: 'The shell failed' }, []);
-    expect(question.question).toBe(
+    expect(question.question.brief).toBe(
+      "I couldn't review my change, so nobody has checked it yet; should I try one more round, ship it as it is, or stop?",
+    );
+    expect(question.question.prompt).toBe(
       "I couldn't review my change, so nobody has checked it yet. The shell failed. Another round would review it again. Should I try one more round, ship it as it is, or stop? Reply on the card, or answer in EDGAR's web app.",
     );
     expect(question.options.map((option) => option.id)).toEqual(['one_more_round', 'ship', 'stop']);
