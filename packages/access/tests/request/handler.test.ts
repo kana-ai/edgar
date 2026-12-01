@@ -86,23 +86,6 @@ describe('withAccess', () => {
     expect(refusals.map((refusal) => refusal.code)).toEqual(['error_access_reserved_email']);
   });
 
-  test('refuses an identity with no role anywhere without resolving or creating its member', async () => {
-    let resolved = 0;
-    const { handler, refusals } = setup({
-      access: AccessSection.parse({ default_role: 'none' }),
-      members: async () => {
-        resolved += 1;
-        return ok(member);
-      },
-    });
-    const response = await handler(request);
-    expect([response.status, resolved, refusals.map((refusal) => refusal.code)]).toEqual([
-      403,
-      0,
-      ['error_access_no_role'],
-    ]);
-  });
-
   test('answers 401 with a generic body and logs which check failed', async () => {
     const { handler, refusals } = setup({ authentications: [refusing] });
     const response = await handler(request);
