@@ -3,6 +3,7 @@ import { Kbd } from '#ui/button/index';
 import {
   ArrowDown01Icon,
   ArrowUp01Icon,
+  GitBranchIcon,
   GithubIcon,
   Icon,
   Link01Icon,
@@ -178,7 +179,7 @@ const LINK = `${ITEM} no-underline hover-fine:hover:underline focus-visible:roun
 const pullNumber = (url: string) => /\/pull\/(\d+)(?:[/?#]|$)/.exec(url)?.[1];
 
 /**
- * The line under an open run: its ticket, who owns the ticket, the pull request it opened and its log on the left; on the right the shortcuts its state offers, each a key cap and its name, also a button.
+ * The line under an open run: its ticket, who owns the ticket, the pull request it opened, its branch and its log on the left; on the right the shortcuts its state offers, each a key cap and its name, also a button.
  * @param props The run, whether the person may act, how far the line starts in and the shortcuts' runner.
  * @returns The line.
  */
@@ -214,6 +215,12 @@ export const RunFooter = ({
           <Icon icon={GithubIcon} size={14} className="text-muted" />
           {pull === undefined ? 'Pull request' : `Pull request #${pull}`}
         </a>
+      )}
+      {run.branch === undefined ? null : (
+        <span className={`${ITEM} font-mono`}>
+          <Icon icon={GitBranchIcon} size={14} className="text-muted" />
+          {run.branch}
+        </span>
       )}
       <a href={`${runHref(run)}?tab=transcript`} className={LINK}>
         <Icon icon={TerminalIcon} size={14} className="text-muted" />

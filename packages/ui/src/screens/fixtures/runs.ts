@@ -274,6 +274,7 @@ export const RUN_ROWS: readonly RunRow[] = [
     ),
     ticketOwner: { name: 'Hana Sato', role: 'creator' },
     pullUrl: 'https://github.com/acme/platform/pull/409',
+    branch: 'plat-405-payments-sdk',
   },
   row(
     'R-2483',

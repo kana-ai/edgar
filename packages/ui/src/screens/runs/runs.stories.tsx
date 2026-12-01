@@ -160,6 +160,7 @@ export const TicketOwner: Story = {
       'href',
       'https://github.com/acme/platform/pull/409',
     );
+    await expect(canvas.getByText('plat-405-payments-sdk')).toBeVisible();
     await expect(canvas.getByRole('link', { name: 'Logs' })).toHaveAttribute(
       'href',
       '/runs/R-2484?tab=transcript',

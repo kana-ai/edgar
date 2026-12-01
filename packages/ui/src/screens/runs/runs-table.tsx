@@ -38,6 +38,8 @@ export type RunRow = {
     | undefined;
   /** The pull request the run opened. */
   readonly pullUrl?: string | undefined;
+  /** The git branch the run works on, once it made one. */
+  readonly branch?: string | undefined;
   /** What a waiting run waits on: an answer to its question, or an approval. */
   readonly needs?: 'question' | 'approval' | undefined;
 };
