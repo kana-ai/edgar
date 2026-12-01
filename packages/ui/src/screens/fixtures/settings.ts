@@ -350,11 +350,21 @@ export const SETTINGS: SettingsData = {
   ],
   workspaceKeys: WORKSPACE_KEYS,
   pause: {},
-  files: [
-    { name: 'edgar.toml', language: 'toml', saved: SETTINGS_TOML },
-    { name: 'edgar.config.ts', language: 'plain', saved: CONFIG_TS },
-  ],
-  filesWritten: 'Last written 10:14 by Ada Park, in Settings',
+  files: {
+    config: CONFIG_TS,
+    toml: SETTINGS_TOML,
+    variables: [
+      { name: 'ANTHROPIC_API_KEY', set: false },
+      { name: 'CLAUDE_CODE_OAUTH_TOKEN', set: true },
+      { name: 'EDGAR_APPLICATION_DATABASE_URL', set: true },
+      { name: 'EDGAR_DATABASE_URL', set: true },
+      { name: 'EDGAR_SECRET_KEY', set: true },
+      { name: 'GITHUB_TOKEN', set: true },
+      { name: 'LINEAR_API_KEY', set: true },
+      { name: 'OPENAI_API_KEY', set: false },
+      { name: 'SLACK_BOT_TOKEN', set: true },
+    ],
+  },
   audit: AUDIT,
 };
 
@@ -479,25 +489,10 @@ export const SETTINGS_PAUSED: SettingsData = {
   },
 };
 
-const BAD_TOML = SETTINGS_TOML.replace('monthly_usd = 3000', 'monthly_usd = "3k"');
-
-export const SETTINGS_FILE_PROBLEM: SettingsData = {
+/** A deployment whose root holds no edgar.config.ts. */
+export const SETTINGS_FILES_ABSENT: SettingsData = {
   ...SETTINGS,
-  files: SETTINGS.files.map((file) =>
-    file.name === 'edgar.toml'
-      ? {
-          ...file,
-          draft: BAD_TOML,
-          problem: {
-            line: 9,
-            from: 14,
-            to: 18,
-            message:
-              'limits.monthly_usd must be a number, like 3000. Same message as edgar doctor.',
-          },
-        }
-      : file,
-  ),
+  files: { ...SETTINGS.files, config: undefined },
 };
 
 const HOURS = 'Mon-Fri 08:30-17:30';
@@ -507,11 +502,10 @@ export const SETTINGS_SAVED: SettingsData = {
   lastChanged: 'edgar.toml · last changed by you, just now',
   justChanged: { key: 'workspace.working_hours', note: 'Changed by you just now' },
   general: { ...SETTINGS.general, workingHours: HOURS },
-  files: SETTINGS.files.map((file) =>
-    file.name === 'edgar.toml'
-      ? { ...file, saved: editConfig(SETTINGS_TOML, 'workspace.working_hours', HOURS).after }
-      : file,
-  ),
+  files: {
+    ...SETTINGS.files,
+    toml: editConfig(SETTINGS_TOML, 'workspace.working_hours', HOURS).after,
+  },
 };
 
 /** A setting edited in Settings: the diff and CLI twin come from the real file. */

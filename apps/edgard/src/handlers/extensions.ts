@@ -42,7 +42,7 @@ const capabilities = [
  * @param mount The mount.
  * @returns One name per variable its extension declares.
  */
-function variableNames(mount: ExtensionMount): string[] {
+export function variableNames(mount: ExtensionMount): string[] {
   return Object.keys(mount.definition.environment.shape).map(
     (name) => mount.environment?.[name] ?? name,
   );
