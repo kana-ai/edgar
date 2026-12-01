@@ -12,3 +12,4 @@ export * from './config-edit/index';
 export * from './settings/index';
 export * from './usage/index';
 export * from './agents/index';
+export * from './document/index';

@@ -132,13 +132,18 @@ export const ScreenAction = z.discriminatedUnion('kind', [
   }),
 ]);
 
-/** One cell of a table or one value of a rail: text, a link, a status or a time the viewer reads in their own zone. */
+/** One cell of a table or one value of a rail: text (with a muted second line and tags when it needs them), a link, a status or a time the viewer reads in their own zone. */
 export const ScreenCell = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('text'),
     text: Line,
     muted: z.boolean().optional(),
     mono: z.boolean().optional(),
+    detail: Line.optional(),
+    tags: z
+      .array(z.strictObject({ text: z.string().max(40), tone: ScreenTone }))
+      .max(3)
+      .optional(),
   }),
   z.strictObject({ kind: z.literal('link'), text: Line, href: Href }),
   z.strictObject({ kind: z.literal('status'), text: Line, tone: ScreenTone }),
@@ -154,11 +159,12 @@ const ScreenState = z.strictObject({
   action: ScreenAction.optional(),
 });
 
-/** A page of a list; the pager links to `page` and `size` in the screen's query. */
+/** A page of a list; the pager links to `page` and `size` in the screen's query, and names its rows by `noun`, such as `changes`. */
 const Pager = z.strictObject({
   page: z.int().min(1),
   size: z.union([z.literal(10), z.literal(20), z.literal(50)]),
   total: z.int().min(0),
+  noun: z.string().max(40).optional(),
 });
 
 /** A table: columns, rows that keep one height with an optional footer line under them, its pager and what shows when it has no rows. */

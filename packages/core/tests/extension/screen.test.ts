@@ -28,12 +28,18 @@ describe('a screen document', () => {
             {
               cells: [
                 { kind: 'link', text: 'prod/2026-11-19--14h41', href: '?release=1' },
+                {
+                  kind: 'text',
+                  text: 'Move every payments caller to idempotency keys',
+                  detail: 'The old payments SDK call is removed.',
+                  tags: [{ text: 'Breaking', tone: 'bad' }],
+                },
                 { kind: 'time', at: '2026-11-19T19:41:00Z' },
               ],
               footer: [{ kind: 'status', text: 'Live on prod', tone: 'ok' }],
             },
           ],
-          pager: { page: 1, size: 10, total: 41 },
+          pager: { page: 1, size: 10, total: 41, noun: 'releases' },
           empty: {
             kind: 'state',
             figure: 'drawer',
