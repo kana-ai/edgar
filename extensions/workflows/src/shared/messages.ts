@@ -160,12 +160,24 @@ export function code(text: string): string {
 }
 
 /**
- * Makes model text inert as markdown: escapes markup characters and puts mentions in code spans.
+ * Makes model text inert as markdown: keeps each code span the model wrote, where mentions, links and HTML do nothing, and outside them escapes markup characters and puts mentions in code spans.
  * @param text The text.
  * @returns The scrubbed, escaped text.
  */
 export function plain(text: string): string {
   return scrub(text)
+    .split(/(`[^`]+`)/)
+    .map((part, index) => (index % 2 === 1 ? part : inert(part)))
+    .join('');
+}
+
+/**
+ * Escapes markup characters, backticks included, and puts mentions in code spans.
+ * @param text Text outside any code span.
+ * @returns The escaped text.
+ */
+function inert(text: string): string {
+  return text
     .replace(/[\\`*_[\]<>#!|~]/g, (mark) => `\\${mark}`)
     .replace(/@[\w-]+/g, (mention) => `\`${mention}\``);
 }
