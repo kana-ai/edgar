@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { FactRef } from '@edgar/agents';
 import { Plan, type Json } from '../card/plan';
 import { reviewLimits } from '../verdicts/review';
+import { prose } from './messages';
 
 const json: z.ZodType<Json> = z.json();
 
@@ -21,7 +22,7 @@ export const commitId = z.string().regex(/^[0-9a-f]{40}$/);
 /** A check's verdict. */
 export const checkVerdict = z.enum(['passed', 'failed', 'pending', 'unavailable']);
 
-/** The card a feeder run carries, as the engine's poll builds it, with where and when it was seen, and what stays the same across its sightings, when it is a sighting.; `comments` are its newest comments, newest first, `links` its attachment and linked-card links, and `findings` the stable keys of the findings a scanner card holds, and `owner` the person the card belongs to in its tracker, each absent on a card with none and on a run stored before they existed. */
+/** The card a feeder run carries, as the engine's poll builds it, with where and when it was seen, and what stays the same across its sightings, when it is a sighting.; `comments` are its newest comments, newest first, `links` its attachment and linked-card links, and `findings` the stable keys of the findings a scanner card holds, `owner` the person the card belongs to in its tracker, and `request` what asked for the run, such as a pull request's head commit or the comment that mentioned Edgar, each absent on a card with none and on a run stored before they existed. */
 const CardItem = z.strictObject({
   upstreamId,
   key: z.string().min(1).max(100).exactOptional(),
@@ -45,6 +46,7 @@ const CardItem = z.strictObject({
   comments: z.array(z.string()).max(50).exactOptional(),
   links: z.array(z.string()).max(50).exactOptional(),
   findings: z.array(z.string().max(500)).max(100).exactOptional(),
+  request: z.string().min(1).max(200).exactOptional(),
 });
 
 /** A run that is one part of a change across repositories: the run that planned the change, triage's reason, this repository's plan, and the repositories of the other parts. */
@@ -229,11 +231,20 @@ export const Planned = Triaged.extend({
   frozen: z.strictObject({ input: json, configuration: json, digest: z.string() }),
 });
 
-/** One review finding: its id, the file and what is wrong. */
+/** The lines a finding is about, 1-based on the new side of the change, first to last. */
+const FindingLines = z
+  .strictObject({ start: z.int().min(1), end: z.int().min(1) })
+  .refine((lines) => lines.end >= lines.start, { message: 'end is before start' });
+
+/** One review finding: its id, the file and what is wrong; a reviewer that places it also gives the lines, how much it matters, why, and the exact text that replaces those lines, an empty one deleting them. A finding stored before these existed, and card.to-pr's, have none of them. */
 export const Finding = z.strictObject({
   id: z.string().min(1).max(100),
   path: z.string().min(1).max(500),
+  line: FindingLines.exactOptional(),
+  severity: z.enum(['blocker', 'major', 'suggestion']).exactOptional(),
   summary: z.string().min(1).max(1000),
+  why: prose(1000).exactOptional(),
+  suggestion: z.string().max(20_000).exactOptional(),
 });
 
 /** The bouncer's risk of the change as it will ship once the upheld findings are fixed, with its reason. */
@@ -242,7 +253,8 @@ export const BouncerRisk = z.strictObject({
   reason: z.string().min(1).max(1000),
 });
 
-const RoundFacts = z.strictObject({
+/** The recorded facts of one review round: the whole diff against the base after it, the tree's fingerprint, the findings upheld and dropped, why the reviewer could not read the change, if it could not, and the bouncer's risk, which a round stored before it lacks. */
+export const RoundFacts = z.strictObject({
   round: z.int().min(1),
   changedPaths: z.array(z.string()),
   diffLines: z.int().min(0),
@@ -276,7 +288,21 @@ const work = z
 /** No commit message, notes or reason yet. */
 export const noWork = { commitMessage: null, notes: null, proofSkipped: null } as const;
 
-/** After the run's checkout was made at its base commit, with the loops' history: the implementer's refusals and the review rounds, and what its last reply said for the commit and the pull request. */
+/** How many of a pull request's newest comments its review reads, and how much of each, in characters. */
+export const conversationLimits = { comments: 30, characters: 1000 };
+
+/** What a review of a person's pull request reads besides its diff, all untrusted: the forge's checks on its head that did not pass, with their verdicts, its newest comments, oldest first, and the names of Edgar's own checks it failed before any fix, which a fix may not add to. */
+export const PullContext = z.strictObject({
+  checks: z.array(z.strictObject({ name: z.string().max(200), verdict: checkVerdict })).max(50),
+  conversation: z
+    .array(z.string().max(conversationLimits.characters))
+    .max(conversationLimits.comments),
+  failing: z.array(z.string()).default([]),
+});
+/** What a review of a person's pull request reads besides its diff. */
+export type PullContext = z.infer<typeof PullContext>;
+
+/** After the run's checkout was made at its base commit, with the loops' history: the implementer's refusals and the review rounds, and what its last reply said for the commit and the pull request; `context` is what pr.review read of the pull request, which card.to-pr has none of. */
 export const Slotted = Planned.extend({
   slot: slotFacts,
   failures: z.array(Failure),
@@ -284,6 +310,7 @@ export const Slotted = Planned.extend({
   asked,
   instructions,
   work,
+  context: PullContext.exactOptional(),
 });
 
 /** After the implementer named the test it added, or none. */

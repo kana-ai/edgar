@@ -12,6 +12,7 @@ import { PauseSection } from './pause-section';
 import { PreferencesSection } from './preferences-section';
 import { ProfileSection } from './profile-section';
 import { RemindersSection } from './reminders-section';
+import { SignInSection } from './signin-section';
 import type { Editing } from './settings-rows';
 
 /** The open settings page, with the editing state every row reads. */
@@ -142,6 +143,8 @@ export const SettingsPageView = ({
           onResume={props.onResume}
         />
       );
+    case 'signin':
+      return <SignInSection data={data.signIn} editing={editing} />;
     case 'files':
       return (
         <FilesSection

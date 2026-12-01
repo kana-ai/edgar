@@ -12,11 +12,13 @@ import type { CardPorts } from '../shared/ports';
 import { Halt, Proved, Refused, Reviewable, Reviewed, RunInput, stop } from '../shared/state';
 import { fixSteps, roundSteps, verifyStep } from '../card/workflow';
 import { checksSeconds, idempotent } from '../shared/define';
+import { pullReviewPrompt } from '../shared/prompts';
 import {
   checkedOut,
   fixesFound,
   Opened,
   passed,
+  pullChecked,
   pushedFixes,
   replied,
   settled,
@@ -52,7 +54,7 @@ function openSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       output: z.union([Proved, Halt]),
       run: (context, state) => started(ports, context, state),
     }),
-    verifyStep(ports),
+    verifyStep(ports, pullChecked),
     defineLocalStep({
       name: 'passed',
       stage: 4,
@@ -118,7 +120,7 @@ export function pullReview(ports: CardPorts): Result<Workflow, Problem> {
     revisable: false,
     steps: [
       ...openSteps(ports),
-      ...roundSteps(ports),
+      ...roundSteps(ports, pullReviewPrompt),
       defineLocalStep({
         name: 'decided',
         stage: 5,
