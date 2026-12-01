@@ -132,23 +132,28 @@ const PhoneLines = ({
   );
 };
 
-const phoneColumns = (table: ScreenTable, context: ScreenContext): readonly Column<Row>[] => [
-  {
+const phoneColumns = (table: ScreenTable, context: ScreenContext): readonly Column<Row>[] => {
+  const main: Column<Row> = {
     id: 'main',
     header: table.columns[0]?.label,
     primary: true,
     cell: ({ row }) => <PhoneLines row={row} table={table} context={context} />,
-  },
-  {
-    id: 'status',
-    header: <span className="sr-only">Status</span>,
-    width: '104px',
-    align: 'end',
-    cell: ({ row }) => (
-      <Cells cells={row.cells.filter((cell) => cell.kind === 'status')} context={context} />
-    ),
-  },
-];
+  };
+  const statuses = table.rows.some((row) => row.cells.some((cell) => cell.kind === 'status'));
+  if (!statuses) return [main];
+  return [
+    main,
+    {
+      id: 'status',
+      header: <span className="sr-only">Status</span>,
+      width: '104px',
+      align: 'end',
+      cell: ({ row }) => (
+        <Cells cells={row.cells.filter((cell) => cell.kind === 'status')} context={context} />
+      ),
+    },
+  ];
+};
 
 /**
  * Keeps which rows show their footer line.
