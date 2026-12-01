@@ -45,7 +45,7 @@ export function scriptsFolder(slot: string): string {
 }
 
 /**
- * The variables that send package managers through the registry tunnel: HTTPS through it and the loopback model proxy around it. Go needs more than the tunnel allows, since the Go proxy serves its downloads from a storage host the tunnel refuses; so with a cache Edgar filled on the host, Go reads only that cache, verifies modules by go.sum, and uses the toolchain on PATH without switching. With no cache, Go asks the Go proxy and its checksum database only.
+ * The variables that send package managers through the registry tunnel: HTTPS through it and the loopback model proxy around it. Yarn 2 and later read only their own proxy variables, so those are set too. Go needs more than the tunnel allows, since the Go proxy serves its downloads from a storage host the tunnel refuses; so with a cache Edgar filled on the host, Go reads only that cache, verifies modules by go.sum, and uses the toolchain on PATH without switching. With no cache, Go asks the Go proxy and its checksum database only.
  * @param proxyUrl The registry tunnel's URL.
  * @param goModCache The Go module cache Edgar filled on the host, if any.
  * @returns The variables.
@@ -58,6 +58,8 @@ export function registryEnvironment(
   return {
     HTTPS_PROXY: proxyUrl,
     https_proxy: proxyUrl,
+    YARN_HTTPS_PROXY: proxyUrl,
+    YARN_HTTP_PROXY: proxyUrl,
     NO_PROXY: local,
     no_proxy: local,
     GOSUMDB: 'sum.golang.org',
