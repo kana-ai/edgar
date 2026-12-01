@@ -64,7 +64,6 @@ const panelOf = ({ errors, selectedId, onSelect, onOpenRun }: LoadedProps) => {
       status={<TriageChip triage={row.triage} />}
     >
       <PropertyList items={detail.properties} />
-      <WhatItSaid text={detail.text} />
       {runId === undefined ? null : (
         <div className="flex gap-2">
           <Button
@@ -76,6 +75,7 @@ const panelOf = ({ errors, selectedId, onSelect, onOpenRun }: LoadedProps) => {
           </Button>
         </div>
       )}
+      <WhatItSaid text={detail.text} time={detail.time} />
     </DetailPanel>
   );
 };
@@ -189,7 +189,7 @@ const LoadedErrors = (props: LoadedProps) => {
   useEffect(() => {
     if (!open) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onSelect(undefined);
+      if (event.key === 'Escape' && !event.defaultPrevented) onSelect(undefined);
     };
     document.addEventListener('keydown', onKeyDown);
     return () => {

@@ -17,6 +17,10 @@ export type TranscriptProps = {
   live?: boolean | undefined;
   /** Set while later pages of the log still load. */
   loading?: boolean | undefined;
+  /** Whether timestamps start shown; they do when left out. */
+  times?: boolean | undefined;
+  /** The log's name in its header; "Log" when left out. */
+  title?: string | undefined;
   /** The quiet words after the log's name, e.g. how secrets are kept. */
   note?: ReactNode;
   /** Saves the whole log as a file. */
@@ -87,19 +91,27 @@ const useOverflow = (log: Log): void => {
 
 /**
  * The dark pane in both themes: the log region, a quiet line while later pages load or when nothing shows, and Jump to newest once scrolled up.
- * @param props The log and whether later pages still load.
+ * @param props The log, its name for screen readers, and whether later pages still load.
  * @returns The pane.
  */
-const LogPane = ({ log, loading }: { log: Log; loading: boolean }) => {
+const LogPane = ({ log, label, loading }: { log: Log; label: string; loading: boolean }) => {
   useOverflow(log);
   const { pane, probe, wrap } = log;
   const live = log.follow.follow ? 'polite' : 'off';
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div
+        aria-hidden="true"
+        className="pointer-events-none invisible absolute start-0 top-0 size-0 overflow-hidden"
+      >
+        <span ref={probe} className="font-mono text-meta whitespace-pre">
+          {'0'.repeat(100)}
+        </span>
+      </div>
+      <div
         ref={pane}
         role="log"
-        aria-label="Run log"
+        aria-label={label}
         aria-live={live}
         onScroll={(event) => {
           log.follow.onScroll(event.currentTarget);
@@ -110,13 +122,6 @@ const LogPane = ({ log, loading }: { log: Log; loading: boolean }) => {
           wrap ? 'overflow-x-hidden overflow-y-auto' : 'overflow-auto',
         )}
       >
-        <span
-          ref={probe}
-          aria-hidden="true"
-          className="pointer-events-none invisible absolute start-0 top-0 whitespace-pre"
-        >
-          {'0'.repeat(100)}
-        </span>
         <Rows log={log} />
         {log.rows.length === 0 ? (
           <p className="m-0 px-3 py-1 font-sans text-muted">
@@ -145,7 +150,7 @@ const LogPane = ({ log, loading }: { log: Log; loading: boolean }) => {
 
 /**
  * The run's log, like a CI job log: a dark terminal in both themes with a header of tools, one fold per stage in run order, tool calls as nested folds, numbered lines that copy and anchor, search, timestamps, wrap, follow, download and full screen; only the rows in view are drawn.
- * @param props The turns, what is known of each stage, live and loading flags, the note, and the download and copy handlers.
+ * @param props The turns, what is known of each stage, live and loading flags, the title and note, and the download and copy handlers.
  * @returns The log.
  */
 export const Transcript = (props: TranscriptProps) => {
@@ -160,8 +165,13 @@ export const Transcript = (props: TranscriptProps) => {
         props.className,
       )}
     >
-      <LogHeader log={log} note={props.note} onDownload={props.onDownload} />
-      <LogPane log={log} loading={props.loading ?? false} />
+      <LogHeader
+        log={log}
+        title={props.title ?? 'Log'}
+        note={props.note}
+        onDownload={props.onDownload}
+      />
+      <LogPane log={log} label={props.title ?? 'Run log'} loading={props.loading ?? false} />
     </div>
   );
 };

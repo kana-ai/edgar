@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 import type { Meta, StoryObj } from '#storybook/index';
-import { ERRORS, storyNav } from '#ui/screens/fixtures/index';
+import { ERRORS, LONG_LOG, logScrollsAlone, storyNav } from '#ui/screens/fixtures/index';
 import { ErrorsScreen, type ErrorsScreenProps } from './errors-screen';
 import type { ErrorsData } from './types';
 
@@ -69,7 +69,7 @@ const panelOf = async (canvasElement: HTMLElement) => {
   return within(panel);
 };
 
-/** Each kind of error with how often and when it was seen and what EDGAR did; a row opens its panel, its long sample opens with Show more, Open run opens its run, and Escape closes it. */
+/** Each kind of error with how often and when it was seen and what EDGAR did; a row opens its panel, its sample reads as a searchable log where Escape only closes the search, Open run opens its run, and Escape closes the panel. */
 export const Errors: Story = {
   name: 'Errors and what EDGAR did',
   play: async ({ args, canvasElement }) => {
@@ -84,8 +84,11 @@ export const Errors: Story = {
     await expect(args.onSelect).toHaveBeenCalledWith('error-session');
     const panel = await panelOf(canvasElement);
     await expect(panel.getByText('1,204 times in 3 incidents')).toBeVisible();
-    await userEvent.click(panel.getByRole('button', { name: 'Show more' }));
-    await expect(panel.getByRole('button', { name: 'Show less' })).toBeVisible();
+    await userEvent.click(panel.getByRole('button', { name: 'Search' }));
+    await userEvent.type(panel.getByRole('searchbox', { name: 'Search the log' }), 'sessionOf');
+    await userEvent.keyboard('{Escape}');
+    await expect(panel.queryByRole('searchbox', { name: 'Search the log' })).toBeNull();
+    await expect(canvas.getByRole('complementary', { name: 'Error details' })).toBeVisible();
     await userEvent.click(panel.getByRole('button', { name: 'Open run' }));
     await expect(args.onOpenRun).toHaveBeenCalledWith('0193a4f2-5b7e-7c41-9a6d-2f8e1c3b4a50');
     await userEvent.keyboard('{Escape}');
@@ -124,7 +127,7 @@ export const WithoutRun: Story = {
     const panel = await panelOf(canvasElement);
     await expect(panel.getByText('Closed')).toBeVisible();
     await expect(panel.queryByRole('button', { name: 'Open run' })).toBeNull();
-    await expect(panel.queryByRole('button', { name: 'Show more' })).toBeNull();
+    await expect(panel.getByText('What it said')).toBeVisible();
   },
 };
 
@@ -197,5 +200,34 @@ export const Phone: Story = {
       const box = element.getBoundingClientRect();
       if (box.width > 0) await expect(Math.round(box.right)).toBeLessThanOrEqual(390);
     }
+  },
+};
+
+const longError = {
+  ...ERRORS,
+  details: {
+    ...ERRORS.details,
+    'error-session': {
+      sub: 'acme · google-cloud-logging · last seen 10:21',
+      properties: [{ label: 'Seen', value: '1,204 times in 3 incidents' }],
+      text: LONG_LOG,
+      time: '10:21',
+      runId: '0193a4f2-5b7e-7c41-9a6d-2f8e1c3b4a50',
+    },
+  },
+};
+
+/** On a phone an open error's long log scrolls on its own: the panel stays put and nothing scrolls sideways. */
+export const PhoneOpen: Story = {
+  name: 'Errors, phone, 390, a long log open',
+  parameters: PHONE,
+  globals: { viewport: { value: 'phone' } },
+  args: {
+    nav: storyNav({ collapsed: true }),
+    errors: loaded(longError),
+    selectedId: 'error-session',
+  },
+  play: async ({ canvasElement }) => {
+    await logScrollsAlone(canvasElement, 'Error details');
   },
 };

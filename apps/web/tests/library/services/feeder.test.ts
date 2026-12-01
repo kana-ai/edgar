@@ -90,11 +90,15 @@ describe('pausedOf', () => {
 });
 
 describe('feederOf', () => {
-  test('shows the week as tiles, each item with its run, and which page of how many items it is', () => {
+  test('shows the week as tiles, each item with its run and when it came in, and which page of how many items it is', () => {
     const items = {
       items: [
         item({ run: run('running') }),
-        item({ id: '0193a4f2-0000-7000-8000-000000000003', state: 'closed' }),
+        item({
+          id: '0193a4f2-0000-7000-8000-000000000003',
+          state: 'closed',
+          receivedAt: '2026-11-30T09:05:00.000Z',
+        }),
       ],
       count: 9,
     };
@@ -114,6 +118,12 @@ describe('feederOf', () => {
     expect(shown.details['0193a4f2-0000-7000-8000-000000000001']?.runId).toBe(
       '0193a4f2-1111-7000-8000-000000000002',
     );
+    expect(
+      Object.values(shown.details).map((detail) => [detail.properties[0]?.value, detail.time]),
+    ).toEqual([
+      ['14:21', '14:21'],
+      ['Yesterday, 09:05', '09:05'],
+    ]);
     expect(shown.page).toEqual({ index: 2, size: 20, total: 9 });
     expect(shown.meta).toBe('project `acme` · read 2m ago');
     expect(shown.paused).toBeUndefined();
