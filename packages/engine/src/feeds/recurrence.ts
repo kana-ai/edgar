@@ -30,18 +30,28 @@ export interface FixChecks {
   readonly held: Map<string, boolean>;
 }
 
-/** The run that fixed a card: its id, the card it comments on when its feed writes back somewhere, and the deploy it waited for. */
-interface FixedRun {
+/** A run that ended a card before: its id, and the card it comments on when its feed writes back somewhere. */
+interface EarlierRun {
   readonly id: RunId;
   readonly card: { readonly extension: string; readonly target: string } | undefined;
+}
+
+/** The run that fixed a card: an earlier run, and the deploy it waited for. */
+interface FixedRun extends EarlierRun {
   readonly watch: DeployWatch;
 }
 
-/** What a sighting of a fixed card means: the fixed card is told why no run starts, with the reason in short, or the build seen holds the fix, so the fix did not hold and recurrence `n` of the fixed run starts. */
+/** The run a new sighting is judged by: the run that fixed the card, with the next recurrence's number, or the run that declined it, with what it said. */
+type Earlier =
+  | { readonly kind: 'fixed'; readonly fixed: FixedRun; readonly n: number }
+  | { readonly kind: 'declined'; readonly declined: EarlierRun; readonly said: string };
+
+/** What a sighting of a card that ran before means: the card is told why no run starts, in the comment slot it is told in, with the reason in short, when the build seen lacks the fix or cannot be placed, or when Edgar declined the card before; or the build seen holds the fix, so the fix did not hold and recurrence `n` of the fixed run starts. */
 export type Sighting =
   | {
       readonly kind: 'told';
-      readonly fixed: FixedRun;
+      readonly earlier: EarlierRun;
+      readonly slot: string;
       readonly text: string;
       readonly reason: string;
     }
@@ -145,20 +155,26 @@ function familyOf(
 }
 
 /**
- * Reads the run that last fixed a card: the newest run of its family, when that run succeeded after waiting for its fix to deploy; the next recurrence's number comes with it, one past the highest the family used, so its trigger key stays unique.
+ * Reads the run a new sighting is judged by, the newest run of its family: the run that declined the card, or the run that fixed it, when that run succeeded after waiting for its fix to deploy; the next recurrence's number comes with a fix, one past the highest the family used, so its trigger key stays unique.
+ * shortcut: a decline holds for every later sighting until a person retries the declined run; give it an age limit if declined findings ever need work again on their own.
  * @param open The transaction.
  * @param family The card's trigger key, or the mount and fingerprint of its sightings.
  * @param project The project whose runs count, or undefined on a mount several projects share, where the project that ran the card keeps it.
- * @returns The fixed run and the next recurrence's number, or undefined when the card has no such run.
+ * @returns The declined or fixed run, or undefined when the card has no such run.
  */
-async function fixedRunOf(
+async function earlierOf(
   open: DatabaseTransaction,
   family: Family,
   project: ProjectId | undefined,
-): Promise<{ readonly fixed: FixedRun; readonly n: number } | undefined> {
+): Promise<Earlier | undefined> {
   const runs = await familyRuns(open, family, project);
   const latest = runs[0];
-  if (latest?.status !== 'succeeded') return undefined;
+  if (latest === undefined) return undefined;
+  const card = trackerCard(latest.settings, latest.ticket);
+  const id = runId.parse(latest.id);
+  if (latest.status === 'cancelled' && latest.code === 'error_flow_declined')
+    return { kind: 'declined', declined: { id, card }, said: latest.said ?? '' };
+  if (latest.status !== 'succeeded') return undefined;
   const waits = await open
     .selectFrom('steps')
     .select('input')
@@ -168,11 +184,7 @@ async function fixedRunOf(
     .execute();
   const watch = waits.map((wait) => DeployWatch.safeParse(wait.input)).find((read) => read.success);
   if (watch === undefined || !watch.success) return undefined;
-  const card = trackerCard(latest.settings, latest.ticket);
-  return {
-    fixed: { id: runId.parse(latest.id), card, watch: watch.data },
-    n: nextNumber(runs),
-  };
+  return { kind: 'fixed', fixed: { id, card, watch: watch.data }, n: nextNumber(runs) };
 }
 
 /**
@@ -255,6 +267,53 @@ function toldText(verdict: Verdict, seen: Seen, fix: string): string {
 }
 
 /**
+ * What a sighting of a card Edgar declined means: the card is asked once whether the decline still holds, and no run starts.
+ * @param declined The run that declined the card, and what it said.
+ * @param seen The sighting.
+ * @returns The told sighting.
+ */
+function declinedAgain(declined: Extract<Earlier, { kind: 'declined' }>, seen: Seen): Sighting {
+  const where = seen.environment === undefined ? '' : ` in ${seen.environment}`;
+  const text = [
+    `This was reported again${where} after Edgar closed it without a change, so no new run was started. Does that decision still hold?`,
+    declined.said,
+    'If it does not, retry the declined run.',
+  ];
+  return {
+    kind: 'told',
+    earlier: declined.declined,
+    slot: 'comment:declined-again',
+    text: text.filter((line) => line !== '').join(' '),
+    reason: 'Edgar declined the card before',
+  };
+}
+
+/**
+ * What a sighting of a fixed card means once its build is judged: a recurrence of the fixed run when the build holds the fix, else the card is told why no run starts, at most once a day.
+ * @param fixed The run that fixed the card, and the next recurrence's number.
+ * @param verdict Where the build seen stands against the fix.
+ * @param seen The sighting.
+ * @param day The comment slot of the day.
+ * @returns The sighting.
+ */
+function fixedAgain(
+  fixed: Extract<Earlier, { kind: 'fixed' }>,
+  verdict: Exclude<Verdict, { kind: 'undecided' }>,
+  seen: Seen,
+  day: string,
+): Sighting {
+  if (verdict.kind === 'holds') return { kind: 'recurred', fixed: fixed.fixed, n: fixed.n };
+  return {
+    kind: 'told',
+    earlier: fixed.fixed,
+    slot: day,
+    text: toldText(verdict, seen, fixed.fixed.watch.commit),
+    reason:
+      verdict.kind === 'unplaced' ? verdict.reason : 'the build seen does not hold the fix yet',
+  };
+}
+
+/**
  * The key a page's sightings are found by: an item's upstream id and version.
  * @param item The item.
  * @returns The key.
@@ -289,52 +348,42 @@ export async function sightingsOf(
     }),
   );
   const found = await transaction(database, async (open) => {
-    const fixes = new Map<string, Awaited<ReturnType<typeof fixedRunOf>>>();
+    const earlier = new Map<string, Earlier | undefined>();
     for (const [lookup, family] of families)
-      fixes.set(lookup, await fixedRunOf(open, family, feed.project));
-    return ok(fixes);
+      earlier.set(lookup, await earlierOf(open, family, feed.project));
+    return ok(earlier);
   });
   if (!found.ok) return found;
   const page: Asking = { ...asking, placements: new Map(), asked: 0 };
+  const day = `comment:recurrence:${new Date().toISOString().slice(0, 10)}`;
   const sightings = new Map<string, Sighting>();
   for (const { item, fields } of seen) {
-    const fix = found.value.get(familyOf(feed.extension, item, fields).lookup);
-    if (fix === undefined) continue;
-    const verdict = await judge(fields, fix.fixed.watch, page);
+    const earlier = found.value.get(familyOf(feed.extension, item, fields).lookup);
+    if (earlier === undefined) continue;
+    if (earlier.kind === 'declined') {
+      sightings.set(sightingKey(item), declinedAgain(earlier, fields));
+      continue;
+    }
+    const verdict = await judge(fields, earlier.fixed.watch, page);
     if (verdict.kind === 'undecided') return ok(undefined);
-    sightings.set(
-      sightingKey(item),
-      verdict.kind === 'holds'
-        ? { kind: 'recurred', fixed: fix.fixed, n: fix.n }
-        : {
-            kind: 'told',
-            fixed: fix.fixed,
-            text: toldText(verdict, fields, fix.fixed.watch.commit),
-            reason:
-              verdict.kind === 'unplaced'
-                ? verdict.reason
-                : 'the build seen does not hold the fix yet',
-          },
-    );
+    sightings.set(sightingKey(item), fixedAgain(earlier, verdict, fields, day));
   }
   return ok(sightings);
 }
 
 /**
- * Tells the fixed card why a sighting starts no run, at most once a day: the day's comment slot is owed only when nothing was owed there yet.
+ * Tells the card why a sighting starts no run, once per slot: a fixed card at most once a day, a declined card once; the slot is owed only when nothing was owed there yet.
  * @param open The page's transaction.
  * @param sighting The sighting that starts no run.
- * @param now The time, whose UTC day names the slot.
- * @returns Once the comment is owed, or nothing when the card writes back nowhere or was told today.
+ * @returns Once the comment is owed, or nothing when the card writes back nowhere or was told in that slot.
  */
 export async function tell(
   open: DatabaseTransaction,
   sighting: Extract<Sighting, { readonly kind: 'told' }>,
-  now: Date,
 ): Promise<void> {
-  const card = sighting.fixed.card;
+  const card = sighting.earlier.card;
   if (card === undefined) return;
-  const slot = `comment:recurrence:${now.toISOString().slice(0, 10)}`;
+  const slot = sighting.slot;
   const told = await open
     .selectFrom('owed_writes')
     .select('id')
@@ -343,5 +392,5 @@ export async function tell(
     .where('slot', '=', slot)
     .executeTakeFirst();
   if (told !== undefined) return;
-  await owe(open, { ...card, slot, desired: sighting.text, runId: sighting.fixed.id });
+  await owe(open, { ...card, slot, desired: sighting.text, runId: sighting.earlier.id });
 }

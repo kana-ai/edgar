@@ -80,6 +80,8 @@ export async function familyRuns(
     .select(['id', 'status', 'ticket', 'settings', 'trigger_key', 'created_at'])
     .select(sql<string | null>`input->'item'->>'title'`.as('title'))
     .select(sql<string | null>`input->'item'->>'body'`.as('body'))
+    .select(sql<string | null>`failure->>'code'`.as('code'))
+    .select(sql<string | null>`failure->>'message'`.as('said'))
     .where('id', 'in', (creator) => creator.selectFrom('family').select('family.id'))
     .orderBy('created_at', 'desc')
     .execute();
