@@ -16,6 +16,7 @@ import {
   failureText,
   secondsBetween,
   sourcePattern,
+  stoppedStep,
 } from './format';
 import type { RunFacts, StepBrief } from './record';
 
@@ -44,7 +45,7 @@ const StoredOwner = z.object({
 });
 
 /**
- * Builds one run list row; the ticket links to the page the feeder stored for it, when that is an https address, and is named by the card's short key when the run kept one. A run that kept neither, such as a retry or a revision, takes them from its card. Stages show one-based. `version` is the run's `event_count`, which every guarded write raises, so actions compare it. The total counts the stages that have steps, since steps are written as the run reaches them. A person wait needs a question; no table holds approvals yet, so none is ever needed. Spend and cap are null for a reader who may not see costs.
+ * Builds one run list row; the ticket links to the page the feeder stored for it, when that is an https address, and is named by the card's short key when the run kept one. A run that kept neither, such as a retry or a revision, takes them from its card. Stages show one-based; a failed or declined run shows the step and stage it stopped at, not the end a declined card jumps to. `version` is the run's `event_count`, which every guarded write raises, so actions compare it. The total counts the stages that have steps, since steps are written as the run reaches them. A person wait needs a question; no table holds approvals yet, so none is ever needed. Spend and cap are null for a reader who may not see costs.
  * @param facts The run and what it needs of its project, requester and steps.
  * @param now The time elapsed is counted to while the run is not finished.
  * @param costs Whether the reader may see costs.
@@ -52,7 +53,9 @@ const StoredOwner = z.object({
  */
 export function listItem(facts: RunFacts, now: Date, costs: boolean): RunListItem {
   const { run } = facts;
-  const current = currentStep(facts.steps);
+  const stopped =
+    run.status === 'failed' || declinedRun(run.status, failureCodeOf(run.failure).failureCode);
+  const current = stopped ? stoppedStep(facts.steps) : currentStep(facts.steps);
   const detail = run.park_reason ?? failureText(run.failure) ?? current?.name ?? '';
   const stored = StoredItem.safeParse(run.input);
   const own = StoredKey.safeParse(run.input);
