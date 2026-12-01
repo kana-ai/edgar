@@ -82,6 +82,10 @@ export type Role = 'admin' | 'operator' | 'viewer';
 /** Who you are in the workspace, as your sign-in and your grant say. */
 export type ProfileData = {
   readonly email: string;
+  /** The name you gave yourself; left out until you set one. */
+  readonly name?: string | undefined;
+  /** The workspace's name, for "Leave Acme Robotics"; left out when unknown. */
+  readonly workspace?: string | undefined;
   readonly role: Role;
   /** How the workspace signs people in, such as Google for a domain; left out when nothing signs them in. */
   readonly signIn?: { readonly method: string; readonly domain: string } | undefined;

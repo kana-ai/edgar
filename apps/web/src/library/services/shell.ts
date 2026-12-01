@@ -12,6 +12,8 @@ export type Shell = {
   readonly waitingCount: number;
   readonly accountName: string;
   readonly email: string;
+  /** The name the person gave themselves, or null until they set one. */
+  readonly name: string | null;
   readonly role: Role;
   readonly viewer: boolean;
   /** Whether the person is a workspace Admin, the only role that sees costs. */
@@ -51,13 +53,14 @@ const emailHeader = 'x-goog-authenticated-user-email';
 export async function shellOf(client: Client): Promise<Outcome<Shell>> {
   const account = await client.call('account', {});
   if (!account.ok) return account;
-  const { email, role, waitingOnYou } = account.value;
+  const { email, name, role, waitingOnYou } = account.value;
   return {
     ok: true,
     value: {
       waitingCount: waitingOnYou,
       accountName: email,
       email,
+      name,
       role,
       viewer: role === 'viewer',
       admin: role === 'admin',
@@ -86,23 +89,20 @@ export function signedInOf(incoming: Pick<Headers, 'get'>): string {
 
 /**
  * Builds the Profile page from the account and how the request was signed in.
- * @param shell The signed-in email and role.
+ * @param shell The signed-in email, name and role.
  * @param incoming The page request's headers.
  * shortcut: the domains IAP admits are in edgar.config.ts, which no route serves, so the domain is the one IAP vouched for this person; read the workspace's list when a sign-in route serves it.
  * @returns The email and role, with Google and the domain IAP signed the person in from.
  */
 export function profileOf(
-  shell: Pick<Shell, 'email' | 'role'>,
+  shell: Pick<Shell, 'email' | 'name' | 'role'>,
   incoming: Pick<Headers, 'get'>,
 ): ProfileData {
   const { email, role } = shell;
+  const own = shell.name === null ? { email, role } : { email, name: shell.name, role };
   const vouched = vouchedOf(incoming);
-  if (vouched === undefined) return { email, role };
-  return {
-    email,
-    role,
-    signIn: { method: 'Google', domain: vouched.slice(vouched.indexOf('@') + 1) },
-  };
+  if (vouched === undefined) return own;
+  return { ...own, signIn: { method: 'Google', domain: vouched.slice(vouched.indexOf('@') + 1) } };
 }
 
 /**

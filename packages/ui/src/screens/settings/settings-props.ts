@@ -11,7 +11,8 @@ export type SettingsDialog =
   | { readonly kind: 'remove'; readonly memberId: string }
   | { readonly kind: 'addKey' }
   | { readonly kind: 'removeKey'; readonly keyId: string }
-  | { readonly kind: 'pause' };
+  | { readonly kind: 'pause' }
+  | { readonly kind: 'leave' };
 
 /** The file changed on disk while a change was open here. */
 export type SettingsConflict = {
@@ -61,6 +62,10 @@ export type SettingsScreenProps = {
   onFileSave: (name: string) => void;
   onFileDiscard: (name: string) => void;
   onRetry: () => void;
+  /** Saves the name you give yourself; a refusal shows under the field. */
+  onName: (name: string) => Outcome;
+  /** Takes you out of the workspace once you confirm. */
+  onLeave: () => Outcome;
   /** Your display choices, shown on Preferences. */
   preferences: PreferencesData;
   /** Sets the appearance the account menu sets too. */

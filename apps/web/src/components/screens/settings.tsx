@@ -17,6 +17,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { applySettings } from '#web/library/actions/settings/apply';
 import { pauseNewWork, resumeNewWork } from '#web/library/actions/settings/pause';
+import { leaveWorkspace, nameAccount } from '#web/library/actions/settings/account';
 import { addKey, removeKey, testKey } from '#web/library/actions/settings/keys';
 import { previewSettings } from '#web/library/actions/settings/preview';
 import { readSaved } from '#web/library/actions/settings/saved';
@@ -123,6 +124,32 @@ function useConflict() {
     },
   };
   return { conflict: pending?.view, raise, handlers };
+}
+
+/**
+ * Saves your name and takes you out of the workspace through their actions, then refreshes Settings.
+ * @returns Profile's handlers; a refusal is shown in place.
+ */
+function useAccount(): Pick<SettingsScreenProps, 'onName' | 'onLeave'> {
+  const router = useRouter();
+  return {
+    onName: (name: string) =>
+      nameAccount(name).then((outcome) => {
+        if (outcome.ok) {
+          say('Your name is saved.', false);
+          router.refresh();
+        }
+        return confirmationOf(outcome);
+      }),
+    onLeave: () =>
+      leaveWorkspace().then((outcome) => {
+        if (outcome.ok) {
+          say('You left the workspace. Your model keys are removed.', false);
+          router.refresh();
+        }
+        return confirmationOf(outcome);
+      }),
+  };
 }
 
 /**
@@ -403,6 +430,7 @@ export function SettingsView(props: SettingsViewProps) {
   const grants = useGrants(props.saved);
   const pause = usePause();
   const keys = useKeys(props.chosen.zone);
+  const account = useAccount();
   const preferences = usePreferences(props.chosen);
   return (
     <SettingsScreen
@@ -413,6 +441,7 @@ export function SettingsView(props: SettingsViewProps) {
       {...files}
       {...grants}
       {...keys}
+      {...account}
       {...preferences}
       nav={nav}
       waitingCount={props.waitingCount}

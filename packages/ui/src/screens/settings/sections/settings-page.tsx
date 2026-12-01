@@ -32,7 +32,16 @@ export const SettingsPageView = ({
   };
   switch (props.page) {
     case 'profile':
-      return <ProfileSection profile={data.profile} editing={editing} />;
+      return (
+        <ProfileSection
+          profile={data.profile}
+          editing={editing}
+          onName={props.onName}
+          onLeave={() => {
+            setDialog({ kind: 'leave' });
+          }}
+        />
+      );
     case 'preferences':
       return (
         <PreferencesSection
