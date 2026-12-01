@@ -84,7 +84,8 @@ describe('sessionJudge', () => {
     ];
     for (const answer of answers) {
       const judge = sessionJudge(proxyOf([]), request, answer);
-      expect((await judge.judge('Is this call safe?', signal)).ok).toBe(false);
+      const judged = await judge.judge('Is this call safe?', signal);
+      expect(judged.ok ? undefined : judged.error.code).toBe('error_session_judge_failed');
     }
   });
 });

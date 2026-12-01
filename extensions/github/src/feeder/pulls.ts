@@ -14,7 +14,7 @@ import {
 } from '@edgar/core';
 import { z } from 'zod';
 import { badAnswer, type Call } from '../client/mapping';
-import { rest } from '../client/rest';
+import { parsedRest } from '../client/rest';
 import { credentialOf } from '../client/token';
 import { Pull } from '../forge/pulls';
 import {
@@ -127,14 +127,13 @@ async function ownHeads(
   const own = new Set<number>();
   for (const pull of pulls) {
     const path = `/repos/${repository}/commits/${pull.head.sha}`;
-    const answer = await rest(
+    const head = await parsedRest(
       { ...call, method: 'GET', fetch: context.fetch, token, path },
+      HeadCommit,
       signal,
     );
-    if (!answer.ok) return answer;
-    const head = HeadCommit.safeParse(answer.value.body);
-    if (!head.success) return err(badAnswer(call, head.error.issues));
-    if (head.data.author?.id === viewer) own.add(pull.number);
+    if (!head.ok) return head;
+    if (head.value.author?.id === viewer) own.add(pull.number);
   }
   return ok(own);
 }
@@ -260,10 +259,7 @@ async function listPulls(
   const call: Call = { operation: 'pulls.list', target: repository, read: true };
   const token = credentialOf(context);
   const path = `/repos/${repository}/pulls?${query.toString()}`;
-  const answer = await rest({ ...call, method: 'GET', fetch: context.fetch, token, path }, signal);
-  if (!answer.ok) return answer;
-  const page = Listed.safeParse(answer.value.body);
-  return page.success ? ok(page.data) : err(badAnswer(call, page.error.issues));
+  return parsedRest({ ...call, method: 'GET', fetch: context.fetch, token, path }, Listed, signal);
 }
 
 /**

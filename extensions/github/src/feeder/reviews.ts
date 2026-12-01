@@ -1,6 +1,7 @@
 import {
   err,
   ok,
+  runBranchPrefix,
   untrusted,
   upstreamId,
   type FeedComment,
@@ -10,12 +11,9 @@ import {
 } from '@edgar/core';
 import { z } from 'zod';
 import { badAnswer, type Call } from '../client/mapping';
-import { rest } from '../client/rest';
+import { parsedRest } from '../client/rest';
 import { credentialOf } from '../client/token';
 import type { GithubFeedContext } from './poll';
-
-/** The prefix of every branch EDGAR pushes, `edgar/<run id>`, which tells the pull requests it opened. */
-const branchPrefix = 'edgar/';
 
 /** The open pull requests asked for in one page, newest change first. */
 const pullPageSize = 30;
@@ -73,13 +71,11 @@ async function page<T>(
   signal: AbortSignal,
 ): Promise<Result<T, ProviderError>> {
   const token = credentialOf(context);
-  const answer = await rest(
+  return parsedRest(
     { ...call, method: 'GET', fetch: context.fetch, token, path, etag: null },
+    schema,
     signal,
   );
-  if (!answer.ok) return answer;
-  const parsed = schema.safeParse(answer.value.body);
-  return parsed.success ? ok(parsed.data) : err(badAnswer(call, parsed.error.issues));
 }
 
 /**
@@ -185,7 +181,7 @@ export async function readReviews(
   if (!pulls.ok) return pulls;
   const after = since === null ? 0 : Date.parse(since);
   const ours = pulls.value.filter(
-    (pull) => pull.head.ref.startsWith(branchPrefix) && Date.parse(pull.updated_at) >= after,
+    (pull) => pull.head.ref.startsWith(runBranchPrefix) && Date.parse(pull.updated_at) >= after,
   );
   const comments: FeedComment[] = [];
   for (const pull of ours) {
