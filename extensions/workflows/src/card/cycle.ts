@@ -3,6 +3,7 @@ import {
   ok,
   operationId,
   problem,
+  protectedPaths,
   type CallFailure,
   type CallKey,
   type CheckRun,
@@ -492,6 +493,18 @@ function watchOf(state: DraftedState): z.infer<typeof PullWatch> {
 }
 
 /**
+ * The project's notices whose paths the change touched in any review round.
+ * @param state The drafted state.
+ * @returns Each notice's text, in the project's order.
+ */
+function touchedNotices(state: DraftedState): readonly string[] {
+  const changed = [...new Set(state.rounds.flatMap((round) => round.changedPaths))];
+  return state.project.notices
+    .filter((notice) => protectedPaths(state.slot.path, notice.paths, changed).length > 0)
+    .map((notice) => notice.text);
+}
+
+/**
  * After the ready step: a pull request CI stopped tells the card why and ends the run; a ready one moves the card to review, queues the Slack notice and gives the merge wait its watch.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or notice joins.
@@ -518,7 +531,8 @@ export async function watched(
     title: pullTitle(state.plan),
   };
   await moved(ports, context, state, 'review');
-  await ports.notify(context, pullsReady(state.input, state.plan, pull), 'pulls_ready');
+  const notices = touchedNotices(state);
+  await ports.notify(context, pullsReady(state.input, state.plan, pull, notices), 'pulls_ready');
   return ok(watchOf(state));
 }
 
