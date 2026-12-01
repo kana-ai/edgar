@@ -936,6 +936,20 @@ describe('[stack] in a project file', () => {
     });
   });
 
+  test('keeps the path globs a screenshot is taken for, and refuses an empty list or a glob outside the checkout', () => {
+    const shot = (paths: string) =>
+      `${project}[stack]\n[stack.environment]\nWEB_PORT = "{port:3000}"\n[[stack.screenshots]]\nname = "home"\nport_variable = "WEB_PORT"\npaths = ${paths}\n`;
+    expect(parseTomlFile(path, shot('["web/**", "*.css"]'), ProjectFile)).toMatchObject({
+      ok: true,
+      value: { stack: { screenshots: [{ name: 'home', paths: ['web/**', '*.css'] }] } },
+    });
+    for (const paths of ['[]', '["../web/**"]'])
+      expect(parseTomlFile(path, shot(paths), ProjectFile)).toMatchObject({
+        ok: false,
+        error: [{ code: 'error_invalid_value' }],
+      });
+  });
+
   test('refuses a screenshot of a port the stack does not own, a name twice, a path off loopback, and more than 10', () => {
     const shot = (name: string, variable: string, page: string) =>
       `[[stack.screenshots]]\nname = "${name}"\nport_variable = "${variable}"\npath = "${page}"\n`;

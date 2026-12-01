@@ -126,6 +126,26 @@ describe('screenshotEvidence', () => {
     expect(world.signals.every((signal) => signal.aborted)).toBe(true);
   });
 
+  test('takes only the screenshots whose paths the change touched, and runs nothing when it touched none', async () => {
+    const { world, context } = worldOf();
+    const gated: StackSection = {
+      ...stack,
+      screenshots: [
+        { name: 'home', port_variable: 'WEB_PORT', path: '/', paths: ['src/**'] },
+        { name: 'docs', port_variable: 'WEB_PORT', path: '/docs', paths: ['docs/**'] },
+      ],
+    };
+    const touched = await screenshotEvidence(new Map([['web', gated]]), context).collect(request);
+    expect(touched.ok ? touched.value.files.map((file) => file.name) : []).toEqual(['home.png']);
+    world.calls.length = 0;
+    const untouched = await screenshotEvidence(new Map([['web', gated]]), context).collect({
+      ...request,
+      changedPaths: ['README.md'],
+    });
+    expect(untouched).toEqual(ok({ section: '', files: [] }));
+    expect(world.calls).toEqual([]);
+  });
+
   test('runs the helper through sudo as the stack user', async () => {
     const argvs: (readonly string[])[] = [];
     const { context } = worldOf();

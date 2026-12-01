@@ -1,5 +1,6 @@
 import {
   describeThrown,
+  protectedPaths,
   err,
   fromPromise,
   ok,
@@ -78,7 +79,21 @@ async function shotOf(
 }
 
 /**
- * Takes the screenshots of a run's stack once it is healthy, and shows them as a section that refers to each image as `evidence:<name>.png` and names each one it could not take with its code. A run that holds no lease, such as one an outside author started, or whose project takes no screenshots, shows nothing. Every helper call stops with the step that asked.
+ * Keeps the screenshots a change calls for: each with no `paths`, and each with a path glob the change touched.
+ * @param shots The project's screenshots.
+ * @param request The run asking, with its checkout and the paths it changed.
+ * @returns The screenshots to take, in order.
+ */
+function touchedShots(shots: readonly Screenshot[], request: EvidenceRequest): Screenshot[] {
+  return shots.filter(
+    (shot) =>
+      shot.paths === undefined ||
+      protectedPaths(request.checkout, shot.paths, request.changedPaths).length > 0,
+  );
+}
+
+/**
+ * Takes the screenshots of a run's stack once it is healthy, and shows them as a section that refers to each image as `evidence:<name>.png` and names each one it could not take with its code. A screenshot with `paths` is taken only when the change touched one of them. A run that holds no lease, such as one an outside author started, or whose change touched no screenshot's paths, shows nothing and runs nothing. Every helper call stops with the step that asked.
  * @param stacks The `[stack]` of each project, by name.
  * @param context The screenshots' context.
  * @param request The run asking.
@@ -93,7 +108,8 @@ async function screenshotsOf(
   if (!held.ok)
     return err(stackFailure(held.error, 'capture', held.error.retry, held.error.progress));
   const stack = held.value === undefined ? undefined : stacks.get(held.value.project);
-  if (held.value === undefined || stack === undefined || stack.screenshots.length === 0)
+  const shots = touchedShots(stack?.screenshots ?? [], request);
+  if (held.value === undefined || stack === undefined || shots.length === 0)
     return ok({ section: '', files: [] });
   const target = { project: held.value.project, slot: held.value.slot, run: request.runId };
   const variables = stackVariables(stack, target.slot);
@@ -105,7 +121,7 @@ async function screenshotsOf(
   const images: string[] = [];
   const missed: string[] = [];
   let first: ProviderError | undefined;
-  for (const shot of stack.screenshots) {
+  for (const shot of shots) {
     const taken = await shotOf(stopping, target, variables, shot);
     if (taken.ok) {
       files.push(taken.value);
