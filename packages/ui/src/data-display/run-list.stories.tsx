@@ -46,12 +46,12 @@ export const Playground: Story = {
 /** The top of Home: each row says what the person does, and its button opens the run for it. */
 export const WaitingOnYou: Story = {
   args: {
-    label: 'Waiting on you',
+    label: 'Waiting',
     items: RUNS.filter((run) => run.action !== undefined),
   },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByRole('list', { name: 'Waiting on you' })).toBeVisible();
+    await expect(canvas.getByRole('list', { name: 'Waiting' })).toBeVisible();
     await expect(canvas.getByText('Answer a question')).toBeVisible();
     await expect(canvas.getByText('PR #318 · 38 min')).toBeVisible();
     await userEvent.click(

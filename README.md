@@ -195,6 +195,37 @@ When a maintainer pushes a version tag, [CI](docs/operating/releasing.md) builds
 | Cut a release                                         | [Releasing](docs/operating/releasing.md)                                              |
 | See complete setups                                   | [Examples](examples/README.md)                                                        |
 
+## Built with
+
+EDGAR stands on the work of these projects and companies. Thank you.
+
+| Technology                                   | What EDGAR uses it for                                | Made by                                      |
+| -------------------------------------------- | ----------------------------------------------------- | -------------------------------------------- |
+| [Bun](https://bun.sh)                        | Runs every part of EDGAR, and installs and tests it.  | [@oven-sh](https://github.com/oven-sh)       |
+| [TypeScript](https://www.typescriptlang.org) | The language of EDGAR and of every extension.         | [@microsoft](https://github.com/microsoft)   |
+| [PostgreSQL](https://www.postgresql.org)     | Stores every run, step and setting.                   | [@postgres](https://github.com/postgres)     |
+| [ParadeDB](https://www.paradedb.com)         | The database image: Postgres with search and vectors. | [@paradedb](https://github.com/paradedb)     |
+| [Turborepo](https://turborepo.com)           | Runs the checks and tests of every package.           | [@vercel](https://github.com/vercel)         |
+| [Next.js](https://nextjs.org)                | The web console.                                      | [@vercel](https://github.com/vercel)         |
+| [Anthropic](https://www.anthropic.com)       | Models for agent sessions.                            | [@anthropics](https://github.com/anthropics) |
+| [OpenAI](https://openai.com)                 | Models for agent sessions.                            | [@openai](https://github.com/openai)         |
+
+EDGAR also connects to these services through its extensions:
+
+| Service                                   | Extension                                                           | Made by                                                        |
+| ----------------------------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------- |
+| [GitHub](https://github.com)              | `github`                                                            | [@github](https://github.com/github)                           |
+| [Linear](https://linear.app)              | `linear`                                                            | [@linear](https://github.com/linear)                           |
+| [Slack](https://slack.com)                | `slack`                                                             | [@slackapi](https://github.com/slackapi)                       |
+| [Twilio SendGrid](https://sendgrid.com)   | `email`                                                             | [@sendgrid](https://github.com/sendgrid)                       |
+| [Google Cloud](https://cloud.google.com)  | `google-cloud-logging`, `google-cloud-secret-manager`, `google-iap` | [@GoogleCloudPlatform](https://github.com/GoogleCloudPlatform) |
+| [Docker](https://www.docker.com)          | `docker`                                                            | [@docker](https://github.com/docker)                           |
+| [Aikido Security](https://www.aikido.dev) | `aikido`                                                            | [@AikidoSec](https://github.com/AikidoSec)                     |
+| [Vanta](https://www.vanta.com)            | `vanta`                                                             | [@VantaInc](https://github.com/VantaInc)                       |
+| [UptimeRobot](https://uptimerobot.com)    | `uptimerobot`                                                       | [@uptimerobot](https://github.com/uptimerobot)                 |
+
+Each of these keeps its own name, trademarks and licence. Listing them here does not mean they endorse EDGAR.
+
 ## Contributing and license
 
 Start with [AGENTS.md](AGENTS.md) and the [contribution guide](CONTRIBUTING.md). Everyone who takes part follows the [code of conduct](CODE_OF_CONDUCT.md). Report a security problem as the [security policy](SECURITY.md) says, never in a public issue.

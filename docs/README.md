@@ -28,7 +28,7 @@ Every page describes the code as it is today. Anything planned but not built say
 | -------------------------------------------------------------------- | -------------------------------------------------------- |
 | [GitHub](guides/github.md)                                           | Issues as work items, branches and draft pull requests.  |
 | [Linear](guides/linear.md)                                           | Linear issues as work items.                             |
-| [Slack](guides/slack.md)                                             | Notices for people, and their answers in threads.        |
+| [Slack](guides/slack.md)                                             | Notices, answers, questions and asks in chat.            |
 | [Email](guides/email.md)                                             | The same notices by email, through SendGrid.             |
 | [Claude Code](guides/claude-code.md)                                 | Agent sessions with the Claude Code command line.        |
 | [Claude Agent SDK](guides/claude-sdk.md)                             | Agent sessions in process with the Claude Agent SDK.     |
@@ -41,6 +41,7 @@ Every page describes the code as it is today. Anything planned but not built say
 | [Docker logs](guides/docker.md)                                      | Container logs to incidents.                             |
 | [Google Cloud Logging](guides/google-cloud-logging.md)               | Cloud log entries to incidents.                          |
 | [Google Cloud Secret Manager](guides/google-cloud-secret-manager.md) | The workspace's secrets, read from Secret Manager.       |
+| [Workflows](guides/workflows.md)                                     | The built-in workflows, their stages and agents.         |
 | [Writing an extension](guides/writing-an-extension.md)               | Your own feeder, tracker or tool, step by step.          |
 
 ## Reference

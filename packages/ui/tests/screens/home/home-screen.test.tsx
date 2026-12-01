@@ -4,7 +4,7 @@ import { HOME, storyNav } from '#ui/screens/fixtures/index';
 import { HomeScreen } from '#ui/screens/home/home-screen';
 
 describe('HomeScreen', () => {
-  test('the sidebar counts every run waiting on you, not the rows of the page or project shown', () => {
+  test('the sidebar counts every waiting run as waiting, not the rows of the page or project shown', () => {
     render(
       <HomeScreen
         nav={storyNav()}
@@ -28,6 +28,7 @@ describe('HomeScreen', () => {
       />,
     );
     expect(HOME.waiting.length).not.toBe(70);
-    expect(screen.getByRole('link', { name: /^Home/ }).textContent).toContain('70');
+    expect(screen.getByRole('link', { name: /^Home/ }).textContent).toContain('70 waiting');
+    expect(document.body.textContent).not.toContain('on you');
   });
 });

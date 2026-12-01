@@ -33,11 +33,12 @@ A definition that breaks a rule throws `BrokenDefinition` when the module loads.
 
 ## 2. Build each capability from the context
 
-Each slot is a function of the context: `mountId`, `options`, `environment`, `fetch`, `connect`, `state`, `log` and `secrets`. Use them; do not reach around them.
+Each slot is a function of the context: `mountId`, `options`, `environment`, `fetch`, `connect`, `state`, `log`, `failures` and `secrets`. Use them; do not reach around them.
 
 - `fetch` allows only https to `hosts`, and never follows a redirect. Any other URL throws `FetchRefused`.
 - `state` is a small key-value store for this mount only. A write names the version it replaces, so two workers never overwrite each other.
 - `log` takes plain values only, so it cannot print a secret.
+- `failures` holds EDGAR's own failed runs as log lines. `edgard` gives them only to an `edgar-self` mount; any other mount reads `error_extension_failures_unavailable`.
 - `secrets` is the workspace's one secret store. `read(name, signal)` answers a `Secret`; a missing one is a failure of kind `not_found`. With no store mounted, `ACME_TOKEN` is read from the variable `EDGAR_SECRET_ACME_TOKEN` only. See [Secrets](../concepts/extensions.md#secrets).
 
 ## 3. Return failures as values
@@ -102,8 +103,8 @@ Test each capability in process, with a fake `fetch` that returns the answers th
 
 ## Add an extension to this repository
 
-A new extension in `extensions/` follows the house rules in [AGENTS.md](../../AGENTS.md) and [CONTRIBUTING.md](../../CONTRIBUTING.md). To make it importable from a workspace, it must also be added to `packages/extensions/src/registry/builtin.ts`. Open an issue first to agree on it.
+A new extension in `extensions/` follows the house rules in [AGENTS.md](../../AGENTS.md) and [CONTRIBUTING.md](../../CONTRIBUTING.md). To make it importable from a workspace, it must also be added to `packages/extensions/src/registry/builtin.ts`. Open an issue first to agree on it. Its guide, `docs/guides/<name>.md`, holds every fact about it in the same sections as the other guides, such as [GitHub](github.md). Its `README.md` stays short: what it gives, a mount snippet and a link to the guide.
 
 ## What is not built yet
 
-`edgard` checks `tools`, `skills`, `screens` and `routes` when it loads a mount, but does not call them yet. See [Extensions](../concepts/extensions.md#what-a-capability-gets).
+`edgard` checks `tools` and `skills` when it loads a mount, but does not call them yet. See [Extensions](../concepts/extensions.md#capability-slots).

@@ -40,7 +40,7 @@ const LOOKS = {
   pending: { label: 'Queued', tone: 'muted', mark: Queue01Icon },
   claimed: { label: 'Starting', tone: 'run', mark: 'ring' },
   running: { label: 'Running', tone: 'run', mark: 'ring' },
-  waiting: { label: 'Waiting on you', tone: 'wait', mark: 'dot', chip: BubbleChatQuestionIcon },
+  waiting: { label: 'Waiting', tone: 'wait', mark: 'dot', chip: BubbleChatQuestionIcon },
   succeeded: { label: 'Done', tone: 'ok', mark: CheckmarkCircle02Icon, chip: Tick02Icon },
   failed: { label: 'Failed', tone: 'bad', mark: Alert02Icon },
   cancelled: { label: 'Stopped', tone: 'muted', mark: StopCircleIcon },

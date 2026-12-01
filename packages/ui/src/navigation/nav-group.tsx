@@ -12,7 +12,7 @@ export type NavItem = {
   readonly id: string;
   readonly label: string;
   readonly href: string;
-  /** A small count after the label: the number, read with `meaning` (e.g. "waiting on you"), or `shown` in full when set (e.g. "2 wait on you"). */
+  /** A small count after the label: the number, read with `meaning` (e.g. "waiting"), or `shown` in full when set (e.g. "2 waiting"). */
   readonly count?:
     | { readonly value: number; readonly meaning: string; readonly shown?: string | undefined }
     | undefined;

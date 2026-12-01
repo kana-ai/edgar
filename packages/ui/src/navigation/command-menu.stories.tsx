@@ -17,7 +17,7 @@ import { Kbd } from '#ui/button/index';
 
 const GROUPS: readonly CommandGroup[] = [
   {
-    label: 'Waiting on you',
+    label: 'Waiting',
     items: [
       {
         id: 'R-2492',
