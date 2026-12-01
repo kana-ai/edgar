@@ -96,11 +96,11 @@ export const errors = {
     description: 'The session launcher #{path} cannot be run: #{reason}',
     fix: 'Install it as the self-hosting guide shows: sudo install -m 755 -o root -g root packages/runtime/host/edgar-session-run #{path}.',
   },
-  error_slack_replies_off: {
+  error_chat_replies_off: {
     kind: 'invalid',
     description:
-      'Slack replies are off: SLACK_APP_TOKEN is not set, so Edgar cannot hear answers in Slack.',
-    fix: 'Create an app-level token with connections:write and set SLACK_APP_TOKEN to it (it starts with xapp-).',
+      'Chat replies are off: the #{mount} mount does not listen with the variables it has, so Edgar cannot hear answers in chat.',
+    fix: 'Set the variables the #{mount} mount needs to listen, as its extension guide says.',
   },
   error_stack_helper_missing: {
     kind: 'unavailable',

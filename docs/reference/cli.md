@@ -44,7 +44,7 @@ Checks a workspace (the current folder by default) and prints one line per check
 - that the folder `[checks] scripts` names is a real folder of the workspace, when it is set;
 - the agents in `agents/`, the skills in `skills/`, and the skills each project carries (`project skills`);
 - that each repository can be pushed through one code host: the mount it names, or the only one mounted;
-- `slack replies`, when `slack` is mounted: on when the mount has its app token, a warning (`error_slack_replies_off`) when it has none;
+- `chat replies`, when a mount offers a chat channel: on when the first channel that listens is found, as `edgard` picks it, and a warning (`error_chat_replies_off`) on the first chat mount when none listens, such as a Slack mount without its app token;
 - `dev stack helper`, when a project has a `[stack]`: that the stack helper runs and its settings file names every setting it needs;
 - `edgar.config.ts`: each extension's options, its variables and its capabilities;
 - `secrets`: which secret store the workspace uses, `environment` or the provider and the mount that gives it; two mounts with a store fail with `error_secret_providers_many`;
