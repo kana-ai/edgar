@@ -45,6 +45,14 @@ import {
   type MemoryDependencies,
 } from './memories';
 import { createAccountLeave } from './membership';
+import {
+  createAccountNotifications,
+  createAccountNotificationsTest,
+  createAccountNotificationsWhen,
+  createAccountSlackLink,
+  createAccountSlackUnlink,
+  type NotificationsDependencies,
+} from './notifications';
 import { createChatMessages } from './messages';
 import { createReleases } from './releases';
 import { createRunsGet, createRunsList } from './runs';
@@ -60,7 +68,7 @@ import { createRunsStep, createRunsTimeline } from './timeline';
 import { createRunsTranscript } from './transcript';
 import { createUsage, type UsageDependencies } from './usage';
 
-/** What the handlers need: the database, each email's workspace role from `[access]`, the runs folder the run files are read from, the release the action handlers journal, the workspace root and doctor the settings read, the mounted extensions, the agent registry, the key that seals members' provider credentials and the fetch that tests them, the workspace's model variables and their last tests, the memory store, the cap of one Chat answer, and the money caps of the UTC day and month. */
+/** What the handlers need: the database, each email's workspace role from `[access]`, the runs folder the run files are read from, the release the action handlers journal, the workspace root and doctor the settings read, the mounted extensions, the agent registry, the key that seals members' provider credentials and the fetch that tests them, the workspace's model variables and their last tests, the personal senders of the mounted notifiers, the memory store, the cap of one Chat answer, and the money caps of the UTC day and month. */
 export type HandlerDependencies = AccountDependencies &
   RunFiles &
   ActionDependencies &
@@ -70,6 +78,7 @@ export type HandlerDependencies = AccountDependencies &
   AgentsDependencies &
   CredentialsDependencies &
   WorkspaceKeysDependencies &
+  NotificationsDependencies &
   MemoryDependencies &
   ChatDependencies &
   UsageDependencies;
@@ -101,6 +110,30 @@ function keyHandlers(
 }
 
 /**
+ * Builds the handlers of the caller's own notifications: their choices, their Slack link and a test email.
+ * @param dependencies The database and the personal senders.
+ * @returns Those handlers, by route.
+ */
+function notificationHandlers(
+  dependencies: NotificationsDependencies,
+): Pick<
+  Handlers,
+  | 'accountNotifications'
+  | 'accountNotificationsWhen'
+  | 'accountSlackLink'
+  | 'accountSlackUnlink'
+  | 'accountNotificationsTest'
+> {
+  return {
+    accountNotifications: createAccountNotifications(dependencies),
+    accountNotificationsWhen: createAccountNotificationsWhen(dependencies),
+    accountSlackLink: createAccountSlackLink(dependencies),
+    accountSlackUnlink: createAccountSlackUnlink(dependencies),
+    accountNotificationsTest: createAccountNotificationsTest(dependencies),
+  };
+}
+
+/**
  * Builds the handlers edgard serves.
  * @param dependencies The database, the role lookup, the workspace and its mounts.
  * @returns The handlers, by route.
@@ -110,6 +143,7 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
     account: createAccount(dependencies),
     accountName: createAccountName(dependencies),
     accountLeave: createAccountLeave(dependencies),
+    ...notificationHandlers(dependencies),
     members: createMembers(dependencies),
     runsList: createRunsList(dependencies),
     runsGet: createRunsGet(dependencies),

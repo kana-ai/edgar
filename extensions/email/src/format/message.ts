@@ -30,6 +30,7 @@ const healthWords = {
   paused: 'Feed paused',
   budget: 'Run out of budget',
   daily: 'Daily summary',
+  test: 'Test email',
 } as const satisfies Record<HealthState, string>;
 
 /**
