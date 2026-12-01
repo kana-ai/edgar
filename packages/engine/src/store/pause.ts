@@ -3,6 +3,7 @@ import type { Database, DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
 import { enqueueHealth } from '../delivery/notify';
 import { errors } from '../error';
+import { recordAudit } from './audit';
 
 /** One pause of new work: who paused it, when and why, and who resumed it when, if anyone has. */
 export interface PauseRecord {
@@ -51,6 +52,12 @@ export async function pauseWork(
     state: 'paused',
     summary: `New work is paused: ${reason}. Runs under way carry on.`,
   });
+  await recordAudit(open, {
+    actor: member,
+    action: 'work.paused',
+    target: 'workspace',
+    detail: { reason },
+  });
   return ok(undefined);
 }
 
@@ -77,6 +84,12 @@ export async function resumeWork(
     dedupeKey: `health:resumed:${row.id}`,
     state: 'paused',
     summary: 'New work is resumed.',
+  });
+  await recordAudit(open, {
+    actor: member,
+    action: 'work.resumed',
+    target: 'workspace',
+    detail: {},
   });
   return ok(undefined);
 }
