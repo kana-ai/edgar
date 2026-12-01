@@ -1,4 +1,4 @@
-import { ok, problem, type CallFailure, type Result } from '@edgar/core';
+import { err, ok, problem, type CallFailure, type Result } from '@edgar/core';
 import type { StepContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
@@ -73,10 +73,14 @@ async function checkedOutcome(
 const stoppingProblems: ReadonlySet<string> = new Set([
   'error_check_command_missing',
   'error_slot_environment_failed',
+  'error_slot_environment_busy',
 ]);
 
+/** The check problem that makes verify wait and run again rather than refuse: a slot environment another run holds, such as the only stack slot of the project. */
+const busyProblem = 'error_slot_environment_busy';
+
 /**
- * Runs the project's checks; only all passed, or no checks at all, goes on with the change's diff for the reviewer, and a refusal from the base proof passes through.
+ * Runs the project's checks; only all passed, or no checks at all, goes on with the change's diff for the reviewer, a refusal from the base proof passes through, and a slot environment another run holds fails the step as temporary, so the run waits and verifies again.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The proved or refused state.
@@ -127,6 +131,8 @@ export async function verified(
   const stopped = outcome.checks.find(
     (check) => check.problem !== undefined && stoppingProblems.has(check.problem.code),
   )?.problem;
+  if (stopped?.code === busyProblem)
+    return err({ ...stopped, kind: 'unavailable', retry: 'temporary', progress: 'not_sent' });
   const found = stopped ?? problem(errors, 'error_verify_failed', { checks: named });
   return ok({ ...refused(slotted, found, outputs), verify: { verdict, checks } });
 }

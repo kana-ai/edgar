@@ -63,21 +63,37 @@ const Rail = ({
 );
 
 /**
- * A main column with a 264px rail of details beside it; on a phone the rail goes under the main column.
- * @param props The main column's blocks, the rail and the page's context.
+ * A main column with a 264px rail of details beside it; on a phone the rail goes under the main column. Filling the page on a wide screen, the heading stays put while the main blocks and the rail each scroll on their own.
+ * @param props The heading over the main column, its blocks, the rail, whether it fills the page and the page's context.
  * @returns The split.
  */
 export const SplitBlock = ({
+  heading,
   rail,
+  fill,
   context,
   children,
 }: {
+  heading: ReactNode;
   rail: readonly ScreenRailSection[];
+  fill: boolean;
   context: ScreenContext;
   children: ReactNode;
 }) => (
-  <div className="grid grid-cols-1 gap-x-10 gap-y-6 md:grid-cols-[minmax(0,1fr)_264px]">
-    <div className="flex min-w-0 flex-col gap-4">{children}</div>
-    <Rail sections={rail} context={context} />
+  <div
+    className={cn(
+      'grid grid-cols-1 gap-x-10 gap-y-6 md:grid-cols-[minmax(0,1fr)_264px]',
+      fill && 'md:h-full md:min-h-0 md:grid-rows-[minmax(0,1fr)]',
+    )}
+  >
+    <div className="flex min-w-0 flex-col gap-4 md:min-h-0">
+      {heading}
+      <div className={cn('flex min-w-0 flex-col gap-4', fill && 'md:min-h-0 md:overflow-y-auto')}>
+        {children}
+      </div>
+    </div>
+    <div className={cn('min-w-0', fill && 'md:min-h-0 md:overflow-y-auto')}>
+      <Rail sections={rail} context={context} />
+    </div>
   </div>
 );

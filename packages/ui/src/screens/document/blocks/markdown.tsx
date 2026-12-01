@@ -206,8 +206,11 @@ const Clamped = ({
   </ShowMore>
 );
 
+/** Keeps a block's top or its buttons in view while the text between them scrolls. */
+const STUCK = 'sticky z-10 bg-panel';
+
 /**
- * Texts in markdown: the caption, tabs when there is more than one text, the text clamped with Show more, then its buttons.
+ * Texts in markdown: the caption and the tabs when there is more than one text, stuck to the top; the text clamped with Show more; then its buttons, stuck to the bottom.
  * @param props The block and the page's context.
  * @returns The block.
  */
@@ -217,29 +220,42 @@ export const MarkdownBlock = ({
 }: {
   markdown: ScreenMarkdown;
   context: ScreenContext;
-}) => (
-  <div className="flex min-w-0 flex-col gap-3">
-    {markdown.caption === undefined ? null : (
+}) => {
+  const caption =
+    markdown.caption === undefined ? null : (
       <p className="m-0 text-meta text-muted">{markdown.caption}</p>
-    )}
-    {markdown.sets.length === 1 ? (
-      <Clamped text={markdown.sets[0]?.text ?? ''} clamp={markdown.clamp} context={context} />
-    ) : (
-      <Tabs defaultValue="0" className="gap-3">
-        <TabList label="Texts">
+    );
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      {markdown.sets.length === 1 ? (
+        <>
+          {caption === null ? null : <div className={cn(STUCK, 'top-0')}>{caption}</div>}
+          <Clamped text={markdown.sets[0]?.text ?? ''} clamp={markdown.clamp} context={context} />
+        </>
+      ) : (
+        <Tabs defaultValue="0" className="gap-3">
+          <div className={cn(STUCK, 'top-0 flex flex-col gap-3')}>
+            {caption}
+            <TabList label="Texts">
+              {markdown.sets.map((set, index) => (
+                <Tab key={set.label} value={String(index)}>
+                  {set.label}
+                </Tab>
+              ))}
+            </TabList>
+          </div>
           {markdown.sets.map((set, index) => (
-            <Tab key={set.label} value={String(index)}>
-              {set.label}
-            </Tab>
+            <TabPanel key={set.label} value={String(index)}>
+              <Clamped text={set.text} clamp={markdown.clamp} context={context} />
+            </TabPanel>
           ))}
-        </TabList>
-        {markdown.sets.map((set, index) => (
-          <TabPanel key={set.label} value={String(index)}>
-            <Clamped text={set.text} clamp={markdown.clamp} context={context} />
-          </TabPanel>
-        ))}
-      </Tabs>
-    )}
-    <ActionRow actions={markdown.actions} context={context} />
-  </div>
-);
+        </Tabs>
+      )}
+      {markdown.actions === undefined || markdown.actions.length === 0 ? null : (
+        <div className={cn(STUCK, 'bottom-0 py-2')}>
+          <ActionRow actions={markdown.actions} context={context} />
+        </div>
+      )}
+    </div>
+  );
+};
