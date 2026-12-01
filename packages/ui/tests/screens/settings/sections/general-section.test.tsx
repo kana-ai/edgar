@@ -25,27 +25,28 @@ describe('GeneralSection', () => {
     ]).toEqual(['EDGAR_HOST is set', null]);
   });
 
-  test('shows the name rule as a quiet hint, then the problem under the field in its place', () => {
-    const rule = 'Use lowercase letters, digits and dashes, starting with a letter or digit.';
+  test('shows the problem with a new name under the field, and never offers to edit the slug', () => {
+    const problem = 'Keep the name to 60 characters.';
     const writable: Editing = { ...editing, readOnly: false };
     const change = {
-      key: 'workspace.name',
-      value: 'ACME',
+      key: 'workspace.title',
+      value: 'x'.repeat(61),
       file: 'edgar.toml',
       where: 'General',
       diff: { lines: [], added: 0, removed: 0 },
-      command: 'edgar config set workspace.name ACME',
-      problem: rule,
+      command: 'edgar config set workspace.title x',
+      problem,
       state: { kind: 'editing' },
     } as const;
-    const data = { name: 'acme', nameRule: rule, lastCheck: '1 of 1 passed' };
+    const data = { name: 'acme', title: 'Acme Robotics', lastCheck: '1 of 1 passed' };
     const { rerender } = render(
       <GeneralSection data={data} editing={writable} onOpenFiles={() => undefined} />,
     );
-    const quiet = [
-      screen.getByText(rule).tagName,
+    const before = [
+      screen.getByDisplayValue('Acme Robotics').getAttribute('aria-label'),
+      screen.queryByRole('textbox', { name: 'Slug' }),
+      screen.getByText('acme').tagName,
       screen.queryByRole('alert'),
-      screen.getByRole('textbox', { name: 'Workspace name' }).getAttribute('aria-invalid'),
     ];
     rerender(
       <GeneralSection
@@ -55,11 +56,22 @@ describe('GeneralSection', () => {
       />,
     );
     expect([
-      ...quiet,
+      ...before,
       screen.getByRole('alert').textContent,
-      screen.getAllByText(rule).length,
-      screen.getByRole('textbox', { name: 'Workspace name' }).getAttribute('aria-invalid'),
-    ]).toEqual(['SPAN', null, null, rule, 1, 'true']);
+      screen.getByRole('textbox', { name: 'Name' }).getAttribute('aria-invalid'),
+    ]).toEqual(['Name', null, 'CODE', null, problem, 'true']);
+  });
+
+  test('says a deployment with no public address has none', () => {
+    render(
+      <GeneralSection
+        data={{ name: 'demo', publicAddress: null, lastCheck: '1 of 1 passed' }}
+        editing={editing}
+        onOpenFiles={() => undefined}
+      />,
+    );
+    expect(screen.getByText('Public address').textContent).toBe('Public address');
+    expect(screen.getByText('Not set').textContent).toBe('Not set');
   });
 
   test('hides the rows it has no source for, and marks a failed last check', () => {
@@ -71,12 +83,14 @@ describe('GeneralSection', () => {
       />,
     );
     expect([
-      screen.queryByText('Time zone'),
+      screen.queryByText('Default time zone'),
       screen.queryByText('Working hours'),
       screen.queryByText('Version'),
-      screen.getByText('Workspace name').textContent,
+      screen.queryByText('Public address'),
+      screen.queryByText('Sign-in'),
+      screen.getByText('Name').textContent,
       screen.getByText('9 of 10 passed, 1 skipped').textContent,
       screen.getByText('Failed').textContent,
-    ]).toEqual([null, null, null, 'Workspace name', 'Failed9 of 10 passed, 1 skipped', 'Failed']);
+    ]).toEqual([null, null, null, null, null, 'Name', 'Failed9 of 10 passed, 1 skipped', 'Failed']);
   });
 });

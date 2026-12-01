@@ -102,3 +102,18 @@ export function agoOf(instant: string, now: Date): string {
   if (seconds < 86_400) return `${Math.floor(seconds / 3600)}h ago`;
   return `${Math.floor(seconds / 86_400)}d ago`;
 }
+
+/**
+ * Names a zone with its offset from UTC at a moment, as General shows the default zone.
+ * @param zone The IANA zone.
+ * @param moment The moment, since the offset moves with daylight saving.
+ * @returns "Europe/Berlin · UTC+1", or "UTC" alone.
+ */
+export function zoneLabelOf(zone: string, moment: Date): string {
+  if (zone === 'UTC') return zone;
+  const offset = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'shortOffset' })
+    .formatToParts(moment)
+    .find((part) => part.type === 'timeZoneName')
+    ?.value.replace('GMT', 'UTC');
+  return offset === undefined ? zone : `${zone} · ${offset}`;
+}

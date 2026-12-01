@@ -1,6 +1,6 @@
 import { skillName } from '@edgar/core';
 import { z } from 'zod';
-import { MountId, ProjectName, VariableName, WorkspaceName } from './names';
+import { MountId, ProjectName, VariableName, WorkspaceName, WorkspaceTitle } from './names';
 
 /** A role in the workspace or in one project: a viewer reads, an operator also acts on runs, an admin also edits settings. */
 export const Role = z.enum(['viewer', 'operator', 'admin']);
@@ -199,6 +199,7 @@ const ModesSection = z.record(
 export const WorkspaceFile = z.strictObject({
   workspace: z.strictObject({
     name: WorkspaceName,
+    title: WorkspaceTitle.optional(),
     projects: z.array(ProjectName).default([]),
   }),
   database: z

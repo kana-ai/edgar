@@ -303,6 +303,25 @@ export const GeneralDark: Story = {
   },
 };
 
+/** General as the design board has it: the name people read, the slug, the address and zone, and this deployment. */
+export const GeneralBoard: Story = {
+  name: 'General, as the board',
+  args: { page: 'general' },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(
+      canvas.getByText('Settings for everyone in Acme Robotics.', { exact: false }),
+    ).toBeVisible();
+    await expect(canvas.getByRole('textbox', { name: 'Name' })).toHaveValue('Acme Robotics');
+    await expect(canvas.queryByRole('textbox', { name: 'Slug' })).toBeNull();
+    await expect(canvas.getByText('acme', { selector: 'code' })).toBeVisible();
+    await expect(canvas.getByText('https://edgar.acme.dev')).toBeVisible();
+    await expect(canvas.getByText('Default time zone')).toBeVisible();
+    await expect(canvas.getByText('2.14.0')).toBeVisible();
+    await expect(canvas.getByText('Google IAP, local CLI')).toBeVisible();
+  },
+};
+
 export const Editing: Story = {
   name: 'Editing, change shown first',
   args: { change: HOURS_CHANGE },
