@@ -71,6 +71,7 @@ const whereOf = {
   general: 'General',
   members: 'Members',
   models: 'Model access',
+  budgets: 'Budgets',
   keys: 'Model keys',
   pause: 'Pause new work',
   files: 'Files',
@@ -314,7 +315,7 @@ function useRowChange(
       const { diff, command } = edit;
       const effect = 'edgard uses it after a restart.';
       const state = { kind: 'editing' } as const;
-      const problem = settingProblemOf(key, value);
+      const problem = settingProblemOf(key, value, saved.content);
       const next = { key, value, file: 'edgar.toml', where, diff, command, effect, problem, state };
       setChange(edit.after === saved.content ? undefined : next);
     },
@@ -417,8 +418,8 @@ function withDraft(
 }
 
 /**
- * Settings wired to the address and the settings actions: Profile, Preferences and Model keys for everyone, and General, Members, Model access and Files for an admin, with one change at a time saved to edgar.toml and members' roles as its [access] grants.
- * shortcut: Budgets and Reminders have no route, so the kit does not list them; list them when their routes land.
+ * Settings wired to the address and the settings actions: Profile, Preferences and Model keys for everyone, and General, Members, Model access, Budgets, Pause new work and Files for an admin, with one change at a time saved to edgar.toml and members' roles as its [access] grants.
+ * shortcut: Reminders has no route, so the kit does not list it; list it when its route lands.
  * @param props Settings' data and the page.
  * @returns The Settings screen.
  */

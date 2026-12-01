@@ -154,6 +154,7 @@ export const TextSetting = ({
   invalid = false,
   prefix,
   suffix,
+  placeholder,
   className,
 }: {
   label: string;
@@ -164,6 +165,8 @@ export const TextSetting = ({
   prefix?: string | undefined;
   /** A unit after, e.g. "USD a day". */
   suffix?: string | undefined;
+  /** What an empty field means, e.g. "No limit". */
+  placeholder?: string | undefined;
   className?: string | undefined;
 }) => (
   <InputGroup
@@ -171,6 +174,7 @@ export const TextSetting = ({
     start={prefix}
     end={suffix}
     invalid={invalid}
+    placeholder={placeholder}
     value={value}
     onValueChange={(next: string) => {
       onChange(next);

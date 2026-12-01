@@ -36,6 +36,16 @@ export function spendCapsOf(limits: {
 }
 
 /**
+ * Reads the money cap a new run gets from `[limits] run_usd`, in micro-dollars; with none set a run gets the largest cap it can hold, so money never stops it.
+ * @param limits The parsed `[limits]` dollars, absent for none.
+ * @returns The cap.
+ */
+export function runBudgetOf(limits: { readonly run_usd?: number | undefined }): MicroUsd {
+  const usd = limits.run_usd;
+  return microUsd.parse(usd === undefined ? Number.MAX_SAFE_INTEGER : Math.round(usd * 1_000_000));
+}
+
+/**
  * The spend of the workspace in the current UTC day and month, as one row `s` of `day` and `month`.
  * shortcut: it sums the month's usage rows each time a capped claim has a new run to start; keep a running total once a month holds far more than a hundred thousand model requests.
  * @returns The subquery.

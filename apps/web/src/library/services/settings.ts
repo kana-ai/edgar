@@ -2,10 +2,10 @@ import { WorkspaceName, WorkspaceTitle } from '@edgar/configuration/names';
 import type { Client, Outcome, OutputOf, Refusal } from '@edgar/contracts';
 import type { CodeProblem } from '@edgar/ui/field';
 import type {
+  BudgetsData,
   ChangeState,
   DoctorCheck,
   Invite,
-  Limit,
   Member,
   ModelKey,
   PauseData,
@@ -18,7 +18,7 @@ import type {
   SettingsFile,
   WorkspaceKey,
 } from '@edgar/ui/screens';
-import { diffLines } from '@edgar/ui/screens';
+import { BUDGET_KEYS, budgetProblemOf, diffLines } from '@edgar/ui/screens';
 import { clockOf, dayOf, startedOf, zoneLabelOf } from '#web/library/rules/format';
 import { everyPage } from '#web/library/api/pages';
 import { refusalStateOf, remoteOf, sentenceOf, valueOf } from '#web/library/rules/outcome';
@@ -36,6 +36,7 @@ export type ShownPage =
   | 'general'
   | 'members'
   | 'models'
+  | 'budgets'
   | 'keys'
   | 'pause'
   | 'files';
@@ -51,6 +52,7 @@ export const adminPages = [
   'general',
   'members',
   'models',
+  'budgets',
   'pause',
   'files',
 ] as const satisfies ShownPages;
@@ -123,23 +125,40 @@ export async function adminOf(client: Client): Promise<string> {
   return admin === undefined ? 'an Admin' : nameOf(admin.email);
 }
 
+/** A quoted TOML string, its text captured. */
+const quoted = '"([^"]*)"';
+
+/** A plain TOML number of dollars, such as 150 or 12.5, captured. */
+const dollars = '(\\d+(?:\\.\\d+)?)\\s*(?:#.*)?$';
+
 /**
- * Reads one quoted string of a TOML table, line by line.
- * shortcut: inline tables, dotted keys and multi-line strings are not read; parse with a TOML library when edgar.toml uses them.
+ * Reads one value of a TOML table, line by line.
+ * shortcut: inline tables, dotted keys, multi-line strings and numbers written as 1_000 or 1e3 are not read; parse with a TOML library when edgar.toml uses them.
  * @param text The TOML text.
  * @param table The table, such as workspace.
  * @param key The key in it.
+ * @param shape The value's pattern, with the part to read captured.
  * @returns The value, or undefined when it is not written as a plain line.
  */
-function tomlString(text: string, table: string, key: string): string | undefined {
+function tomlValue(text: string, table: string, key: string, shape: string): string | undefined {
   let current = '';
   for (const line of text.split('\n')) {
     const header = /^\s*\[([^\]]+)\]\s*$/.exec(line);
     if (header !== null) current = header[1]?.trim() ?? '';
-    const entry = new RegExp(`^\\s*${key}\\s*=\\s*"([^"]*)"`).exec(line);
+    const entry = new RegExp(`^\\s*${key}\\s*=\\s*${shape}`).exec(line);
     if (current === table && entry !== null) return entry[1];
   }
   return undefined;
+}
+
+/**
+ * Reads a budget of `[limits]` in edgar.toml from its Settings key.
+ * @param text The TOML text.
+ * @param key The key, such as limits.daily_usd.
+ * @returns The dollars as written, or "" when none is set.
+ */
+function budgetIn(text: string, key: string): string {
+  return tomlValue(text, 'limits', key.slice('limits.'.length), dollars) ?? '';
 }
 
 /**
@@ -226,13 +245,22 @@ function checkSummary(checks: readonly { readonly status: string }[]): string {
 }
 
 /**
- * Builds a limit the kit needs for a page this build does not show.
- * @param key The edgar.toml key the kit names.
- * @param label The row label.
- * @returns A limit of nothing.
+ * Maps the budgets of edgar.toml and today's spend onto the Budgets page; the engine counts the day in UTC, so the page says its times use UTC.
+ * shortcut: the day is always UTC; show the workspace's zone once the engine counts the day in it.
+ * @param content edgar.toml as saved.
+ * @param usage The usage route's answer for today, when it loaded.
+ * @returns What the Budgets page shows.
  */
-function emptyLimit(key: string, label: string): Limit {
-  return { key, label, help: '', limitCents: 0, spentCents: 0, spentLabel: '', share: false };
+export function budgetsOf(content: string, usage: OutputOf<'usage'> | undefined): BudgetsData {
+  return {
+    zone: 'UTC',
+    daily: budgetIn(content, BUDGET_KEYS.daily),
+    monthly: budgetIn(content, BUDGET_KEYS.monthly),
+    perRun: budgetIn(content, BUDGET_KEYS.perRun),
+    ...(usage === undefined
+      ? {}
+      : { spentCents: usage.limits?.daily.spentCents ?? usage.totalCents }),
+  };
 }
 
 const checkStates = {
@@ -338,11 +366,13 @@ function sentenceOfRule(rule: string): string {
  * Checks a setting as typed with the rule the server checks on save, so Settings can say what is wrong before saving.
  * @param key The edgar.toml key, such as workspace.name.
  * @param value The value as typed.
+ * @param content edgar.toml as saved, which a run's budget is checked against.
  * @returns The rule the value breaks as a sentence, or undefined when it passes or the key has no rule.
  */
-export function settingProblemOf(key: string, value: string): string | undefined {
+export function settingProblemOf(key: string, value: string, content: string): string | undefined {
   const issue = settingRules.get(key)?.safeParse(value).error?.issues[0];
-  return issue === undefined ? undefined : sentenceOfRule(issue.message);
+  if (issue !== undefined) return sentenceOfRule(issue.message);
+  return budgetProblemOf(key, value, budgetIn(content, BUDGET_KEYS.daily));
 }
 
 /**
@@ -376,13 +406,14 @@ function filesOf(settings: OutputOf<'settings'>): readonly SettingsFile[] {
 }
 
 /**
- * Maps the settings route and the members onto the Settings screen; model keys are added apart, by keysOf.
- * shortcut: budgets and reminders have no route, so their data is empty and the kit does not list those pages; working hours and sign-in are in no route, so General hides them.
+ * Maps the settings route, the members and today's spend onto the Settings screen; model keys are added apart, by keysOf.
+ * shortcut: reminders have no route, so their data is empty and the kit does not list that page; working hours and sign-in are in no route, so General hides them.
  * @param settings The settings route's answer.
  * @param members Every member, when they loaded.
  * @param profile The signed-in person.
  * @param doctor Every check of the doctor, when they loaded.
  * @param workspaceZone The zone the web server is set to, EDGAR_TIME_ZONE, with its offset.
+ * @param usage Today's usage, when it loaded.
  * @returns What the Settings screen shows.
  */
 export function settingsOf(
@@ -391,12 +422,13 @@ export function settingsOf(
   profile: ProfileData,
   doctor: OutputOf<'doctor'> | undefined,
   workspaceZone: string,
+  usage?: OutputOf<'usage'>,
 ): SettingsData {
   const file = settings.files.find((entry) => entry.file === 'edgar.toml');
   const content = file?.content ?? '';
   const grants = grantsIn(content.split('\n'));
-  const workspace = tomlString(content, 'workspace', 'name') ?? '';
-  const title = tomlString(content, 'workspace', 'title');
+  const workspace = tomlValue(content, 'workspace', 'name', quoted) ?? '';
+  const title = tomlValue(content, 'workspace', 'title', quoted);
   const shown = title ?? workspace;
   return {
     profile: shown === '' ? profile : { ...profile, workspace: shown },
@@ -412,14 +444,7 @@ export function settingsOf(
       lastCheckWarned: settings.report.checks.some((check) => check.status === 'warn'),
       ...(doctor === undefined ? {} : { checks: checkRowsOf(doctor.checks) }),
     },
-    budgets: {
-      daily: emptyLimit('budgets.daily', 'Daily'),
-      monthly: emptyLimit('budgets.monthly', 'Monthly'),
-      perRun: emptyLimit('budgets.per_run', 'Per run'),
-      warnAt: '',
-      warnOptions: [],
-      parked: [],
-    },
+    budgets: budgetsOf(content, usage),
     reminders: {
       slackChannel: '',
       email: false,
@@ -621,7 +646,7 @@ function keysOnly(keys: readonly ModelKey[], profile: ProfileData): SettingsLoad
 }
 
 /**
- * Reads the settings, the first page of members, the first page of the doctor's checks, your model keys and the workspace's for the Settings screen; the settings route is for admins, so anyone else reads only their keys, or gets the refusal when those fail.
+ * Reads the settings, every member, every check of the doctor, your model keys and the workspace's, the pause and today's spend for the Settings screen; the settings route is for admins, so anyone else reads only their keys, or gets the refusal when those fail.
  * @param client The client for this request.
  * @param profile The signed-in person, with their workspace role.
  * @param now The moment the page is drawn.
@@ -643,12 +668,14 @@ export async function loadSettings(
       ? keysOnly(keysOf(own.value.credentials, email, now, zone), profile)
       : { kind: 'refused', refusal: own.error };
   }
-  const [settings, members, doctor, credentials, pause, workspaceKeys] = await Promise.all([
+  const today = now.toISOString().slice(0, 10);
+  const [settings, members, doctor, credentials, pause, usage, workspaceKeys] = await Promise.all([
     client.call('settings', {}),
     everyMember(client),
     everyCheck(client),
     client.call('credentialsList', {}),
     client.call('pause', {}),
+    client.call('usage', { from: today, to: today, by: 'day', limit: 1 }),
     client.call('workspaceKeys', {}),
   ]);
   const keys = credentials.ok ? keysOf(credentials.value.credentials, email, now, zone) : undefined;
@@ -673,6 +700,7 @@ export async function loadSettings(
                 profile,
                 valueOf(doctor),
                 zoneLabelOf(workspaceZone, now),
+                valueOf(usage),
               ),
               keys,
               workspaceKeys: workspaceKeys.ok

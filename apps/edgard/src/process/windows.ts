@@ -9,6 +9,7 @@ import {
   projectId,
   type CallFailure,
   type LogSource,
+  type MicroUsd,
   type Problem,
   type Result,
   type Tracker,
@@ -36,12 +37,13 @@ const openCards = 100;
 /** How many pages of open incidents a window reads at most. */
 const openPages = 5;
 
-/** What a pass of the window watch starts runs with: the window.investigate workflow, the release, the time, and the trackers that can file findings. */
+/** What a pass of the window watch starts runs with: the window.investigate workflow, the release, the time, the trackers that can file findings, and each run's money cap. */
 interface WindowPass {
   readonly workflow: Pick<Workflow, 'name' | 'fingerprint'>;
   readonly release: string;
   readonly now: Date;
   readonly filing: ReadonlySet<string>;
+  readonly budget: MicroUsd;
 }
 
 /**
@@ -276,9 +278,8 @@ export async function startProjectWindows(
         everyMinutes: entry.every_minutes,
       }));
   });
-  const { workflow, release, now } = pass;
-  const { budget, deadlineSeconds } = pollBounds;
-  const options = { workflow, release, now, budget, deadlineSeconds };
+  const { workflow, release, now, budget } = pass;
+  const options = { workflow, release, now, budget, deadlineSeconds: pollBounds.deadlineSeconds };
   const started = await startWindows(database, schedules, options);
   return started.ok ? ok({ checked: started.value }) : started;
 }
@@ -287,7 +288,7 @@ export async function startProjectWindows(
  * Starts the windows of every `[[investigate]]` entry each minute until the signal aborts, when this worker runs window.investigate; an entry on a tracker that cannot file findings never starts one.
  * @param database The worker's database.
  * @param projects The workspace's projects.
- * @param options The workflows this worker runs, the release, the stop signal and every tracker built.
+ * @param options The workflows this worker runs, the release, each run's money cap, the stop signal and every tracker built.
  * @param logger Where passes and failures are logged.
  * @returns Once the signal aborted, or at once on a worker that does not run window.investigate.
  */
@@ -297,6 +298,7 @@ export async function windowLoop(
   options: {
     readonly workflows: readonly Workflow[];
     readonly release: string;
+    readonly budget: MicroUsd;
     readonly signal: AbortSignal;
     readonly trackers: ReadonlyMap<string, Tracker>;
   },
@@ -304,9 +306,9 @@ export async function windowLoop(
 ): Promise<void> {
   const workflow = options.workflows.find((entry) => entry.name === 'window.investigate');
   if (workflow === undefined) return;
-  const { release, signal } = options;
+  const { release, budget, signal } = options;
   const filing = filingTrackers(options.trackers);
   const pass = () =>
-    startProjectWindows(database, projects, { workflow, release, filing, now: new Date() });
+    startProjectWindows(database, projects, { workflow, release, filing, budget, now: new Date() });
   await watchLoop('window', pass, signal, logger);
 }

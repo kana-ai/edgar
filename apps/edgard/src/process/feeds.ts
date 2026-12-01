@@ -2,7 +2,6 @@ import { forgeProblems, type Project } from '@edgar/configuration';
 import {
   err,
   fromPromise,
-  microUsd,
   ok,
   problem,
   projectId,
@@ -59,16 +58,12 @@ export interface Sources {
   readonly schedules: ReadonlyMap<string, Schedule>;
 }
 
-/** The bounds of each poll tick and of the runs it starts; runs have no money cap, so the budget is the largest a run can hold. */
+/** The bounds of each poll tick and of the runs it starts; a run's money cap comes from `[limits] run_usd`. */
 export const pollBounds = {
-  budget: microUsd.parse(Number.MAX_SAFE_INTEGER),
   deadlineSeconds: 86_400,
   timeoutSeconds: 30,
   maxPages: 5,
-} as const satisfies Pick<
-  PollOptions,
-  'budget' | 'deadlineSeconds' | 'timeoutSeconds' | 'maxPages'
->;
+} as const satisfies Pick<PollOptions, 'deadlineSeconds' | 'timeoutSeconds' | 'maxPages'>;
 
 /** How long the poll loop sleeps when no feed is due or a tick failed. */
 const idleMilliseconds = 5_000;

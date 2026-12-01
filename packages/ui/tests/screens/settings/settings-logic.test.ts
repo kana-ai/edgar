@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  BUDGET_KEYS,
+  budgetProblemOf,
   countRole,
   dollarsShown,
   dollarsWritten,
@@ -7,9 +9,9 @@ import {
   keyName,
   matchMembers,
   membersMeta,
-  meterOf,
   pageMeta,
   pauseNote,
+  spentShare,
 } from '#ui/screens/settings/settings-logic';
 import { SETTINGS } from '#ui/screens/fixtures/index';
 import type { Member, Role, SettingsData } from '#ui/screens/settings/types';
@@ -29,12 +31,35 @@ const MEMBERS = [
   member('lena', 'Lena Roy', 'operator'),
 ];
 
-describe('meterOf', () => {
-  test('turns amber at the warning share and red at the limit', () => {
-    expect(meterOf(4_120, 15_000, 0.8)).toEqual({ percent: 27, tone: 'ok' });
-    expect(meterOf(13_840, 15_000, 0.8)).toEqual({ percent: 92, tone: 'wait' });
-    expect(meterOf(15_000, 15_000, 0.8)).toEqual({ percent: 100, tone: 'bad' });
-    expect(meterOf(0, 0, 0.8).tone).toBe('bad');
+describe('budgetProblemOf', () => {
+  test('passes an amount above $0, and says nothing of a key that is not a budget', () => {
+    expect(budgetProblemOf(BUDGET_KEYS.daily, '250', '150')).toBeUndefined();
+    expect(budgetProblemOf(BUDGET_KEYS.perRun, '12.5', '150')).toBeUndefined();
+    expect(budgetProblemOf(BUDGET_KEYS.perRun, '150', '150')).toBeUndefined();
+    expect(budgetProblemOf(BUDGET_KEYS.perRun, '400', '')).toBeUndefined();
+    expect(budgetProblemOf('workspace.name', '', '150')).toBeUndefined();
+  });
+
+  test('refuses what is not an amount above $0 up to $1,000,000', () => {
+    const problem = 'Use an amount above $0 and up to $1,000,000, like 150.';
+    expect(
+      ['', '0', '3k', '-5', '1000001'].map((typed) =>
+        budgetProblemOf(BUDGET_KEYS.monthly, typed, '150'),
+      ),
+    ).toEqual([problem, problem, problem, problem, problem]);
+  });
+
+  test('refuses a run budget above the daily budget', () => {
+    expect(budgetProblemOf(BUDGET_KEYS.perRun, '400', '150')).toBe(
+      "A run's budget can't be more than the daily budget ($150). Lower it, or raise the daily budget first.",
+    );
+  });
+});
+
+describe('spentShare', () => {
+  test('shows the share of the daily budget, or that there is none', () => {
+    expect(spentShare(8_420, '150')).toBe('56% of $150');
+    expect(spentShare(8_420, '')).toBe('No daily budget');
   });
 });
 

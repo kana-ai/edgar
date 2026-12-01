@@ -1,4 +1,4 @@
-export { dollarsWritten } from './settings-logic';
+export { BUDGET_KEYS, budgetProblemOf, dollarsWritten } from './settings-logic';
 export type { SettingsConflict, SettingsDialog, SettingsScreenProps } from './settings-props';
 export { SettingsScreen } from './settings-screen';
 export type {
@@ -7,12 +7,10 @@ export type {
   Invite,
   KeyKind,
   KeyProvider,
-  Limit,
   Member,
   ModelKey,
   NewModelKey,
   NotificationsData,
-  ParkedRun,
   PauseData,
   PreferencesData,
   ProfileData,

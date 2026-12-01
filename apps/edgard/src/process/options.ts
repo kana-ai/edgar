@@ -4,7 +4,7 @@ import {
   type MountRouting,
   type Workspace,
 } from '@edgar/configuration';
-import { ok, type Problems, type Result } from '@edgar/core';
+import { ok, type MicroUsd, type Problems, type Result } from '@edgar/core';
 import type { Database, DatabaseURL } from '@edgar/database';
 import type {
   AgentPort,
@@ -62,7 +62,7 @@ export async function slotDaysOf(root: string): Promise<Result<number, Problems>
   return loaded.ok ? ok(loaded.value.file.retention.slot_days) : loaded;
 }
 
-/** What the engine of a worker runs on: its database, URL, release, slots, sources, `[access]`, agent port, workflows, triage cap, money caps, the routing of each shared feeder mount and the projects whose windows it starts. */
+/** What the engine of a worker runs on: its database, URL, release, slots, sources, `[access]`, agent port, workflows, triage cap, money caps, each new run's money cap, the routing of each shared feeder mount and the projects whose windows it starts. */
 export interface RunOptions {
   readonly database: Database;
   readonly projects: Workspace['projects'];
@@ -80,6 +80,7 @@ export interface RunOptions {
   readonly environments: RunEnvironments;
   readonly disk: DiskFloor;
   readonly spend: SpendCaps;
+  readonly runBudget: MicroUsd;
   readonly stacks: Stacks;
   readonly secrets: readonly string[];
 }
