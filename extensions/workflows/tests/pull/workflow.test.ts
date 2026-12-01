@@ -11,7 +11,7 @@ import {
 } from '@edgar/core';
 import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
-import { authorOnlyText, doneText, movedText } from '../../src/pull/answers';
+import { authorOnlyText, doneText, movedText, unlinkedText } from '../../src/pull/answers';
 import { Posted } from '../../src/pull/state';
 import { pullReview } from '../../src/pull/workflow';
 import type { TreeFacts } from '../../src/shared/ports';
@@ -613,8 +613,9 @@ describe('pullReview', () => {
       const driven = await drive(flow(state), state, team);
       expect(state.log).not.toContain('agent:discuss');
       expect(driven.failure).toBeUndefined();
-      const refused = state.owed.find((write) => write.slot === `comment:refused-1:${run}`);
-      expect(refused?.desired).toContain('F1, F2');
+      const again = state.owed.find((write) => write.slot === `comment:question:${run}:apply:2`);
+      expect(again?.desired).toStartWith('I could not tell which findings to apply.');
+      expect(again?.desired).toContain('F1, F2');
       expect(state.asked).toHaveLength(3);
       expect(state.commits[0]?.message.split('\n')[0]).toBe('Apply the review suggestions F1');
     },
@@ -635,7 +636,6 @@ describe('pullReview', () => {
     state.effects.fix = [fixTo('tree-2')];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.owed.map((write) => write.slot)).toContain(`comment:refused-1:${run}`);
     expect(state.commits).toHaveLength(1);
     expect(state.asked).toHaveLength(1);
   });
@@ -652,21 +652,26 @@ describe('pullReview', () => {
   });
 
   test.each([
-    ['another team member', { answer: 'apply_all', by: 'member-2' }],
-    ['the web app, which names nobody', { answer: 'apply_all' }],
-    ['a skip from another team member', { answer: 'skip', by: 'member-2' }],
-  ])('an approval from %s is refused and asked again', async (_name, answer) => {
-    const state = world();
-    reviewing(state, [onHunk]);
-    state.answers.push(answer);
-    const driven = await drive(flow(state), state, team);
-    expect(driven.waiting).toBe('apply');
-    const refused = state.owed.find((write) => write.slot === `comment:refused-1:${run}`);
-    expect(refused?.desired).toBe(authorOnlyText);
-    expect(state.toSource).toContain(`comment:refused-1:${run}`);
-    expect(state.asked).toHaveLength(2);
-    expect(state.log).not.toContain('agent:fix');
-  });
+    ['another team member', { answer: 'apply_all', by: 'member-2' }, authorOnlyText],
+    ['the web app, which names nobody', { answer: 'apply_all' }, unlinkedText],
+    ['a skip from another team member', { answer: 'skip', by: 'member-2' }, authorOnlyText],
+  ])(
+    'an approval from %s is refused in the one comment that asks again',
+    async (_name, answer, why) => {
+      const state = world();
+      reviewing(state, [onHunk]);
+      state.answers.push(answer);
+      const driven = await drive(flow(state), state, team);
+      expect(driven.waiting).toBe('apply');
+      const slot = `comment:question:${run}:apply:2`;
+      const again = state.owed.find((write) => write.slot === slot);
+      expect(again?.desired).toStartWith(`${why} When you are ready, reply`);
+      expect(state.toSource).toContain(slot);
+      expect(state.owed.filter((write) => write.slot.includes('refused'))).toEqual([]);
+      expect(state.asked).toHaveLength(2);
+      expect(state.log).not.toContain('agent:fix');
+    },
+  );
 
   test('a discussion from anyone on the team is answered on the pull request, escaped, and a revised suggestion goes into its note thread', async () => {
     const state = world();
@@ -902,8 +907,8 @@ describe('pullReview', () => {
     state.answers.push({ answer: 'apply', by: 'member-2', thread: '1' });
     const driven = await drive(flow(state), state, team);
     expect(driven.waiting).toBe('apply');
-    const refused = state.owed.find((write) => write.slot === `comment:refused-1:${run}`);
-    expect(refused?.desired).toBe(authorOnlyText);
+    const again = state.owed.find((write) => write.slot === `comment:question:${run}:apply:2`);
+    expect(again?.desired).toStartWith(authorOnlyText);
     expect(state.commits).toEqual([]);
   });
 
@@ -987,6 +992,22 @@ describe('pullReview', () => {
     );
     expect(state.commits.map((each) => each.expectedHead)).toEqual([head, made]);
     expect(state.commits[1]?.message.split('\n')[0]).toBe('Apply the review suggestions F2');
+  });
+
+  test('a web Apply from an unlinked account after a fix round is told so in the one comment that names what is still open', async () => {
+    const state = world();
+    reviewing(state, [onHunk, onLine(12)]);
+    state.answers.push(underNote('1'), { answer: 'apply_all' });
+    state.effects.fix = [ownPush(made)];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('apply');
+    expect(state.commits).toHaveLength(1);
+    expect(
+      state.owed.find((write) => write.slot === `comment:question:${run}:apply:3`)?.desired,
+    ).toBe(
+      `${unlinkedText} F2 is still open. Reply \`Apply F2\` to apply it, or \`Skip\` to leave it open.`,
+    );
+    expect(state.owed.filter((write) => write.slot.includes('refused'))).toEqual([]);
   });
 
   test('a second Apply of a finding already applied is told so, with its commit, and fixes nothing more', async () => {

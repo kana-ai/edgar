@@ -48,6 +48,19 @@ const againComment =
 /** What the run says to an approval from someone other than the pull request's author. */
 export const authorOnlyText = 'Only the author of this pull request can approve these changes.';
 
+/** What the run says to an approval from the web app or chat whose person's grant links no forge account, so it cannot be matched to the author. */
+export const unlinkedText =
+  "I can't tell this answer came from the author of this pull request, since the Edgar account that sent it is not linked to theirs here. If it is yours, reply here on the pull request, or ask an Edgar admin to link your account.";
+
+/**
+ * Why an approval from someone who may not be the author is refused: one that names a person is not the author's, and one that names nobody came from an account linked to none.
+ * @param by Who answered, if the answer says.
+ * @returns The text.
+ */
+function refusedText(by: string | undefined): string {
+  return by === undefined ? unlinkedText : authorOnlyText;
+}
+
 /**
  * What the run says to an `Apply` whose ids it cannot match, with the ids it can.
  * @param findings The posted findings.
@@ -328,7 +341,7 @@ export async function noted(
 }
 
 /**
- * Asks the question after a review: in full the first time, in one line after, and, once a fix round applied findings, as what was applied in which commit and which findings are still open, after the sentences given.
+ * Asks the question after a review: in full the first time, in one line after, and, once a fix round applied findings, as what was applied in which commit and which findings are still open; the sentences given, such as why the last answer was refused, come first.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param state The posted state.
@@ -344,7 +357,12 @@ async function asked(
   const { review } = state;
   const first = !state.asked.includes('apply');
   const done = review.done ?? [];
-  const said = done.length > 0 ? openText(review, lead ?? appliedText(done)) : undefined;
+  const said =
+    done.length > 0
+      ? openText(review, lead ?? appliedText(done))
+      : lead === undefined
+        ? undefined
+        : [...lead, againComment].join(' ');
   const question =
     'I posted my review. Which findings should I apply? Answer Apply all, Apply with the finding ids, or Skip.';
   const brief = briefOf(
@@ -396,7 +414,7 @@ async function followed(
 }
 
 /**
- * Goes on after the review, a discussion or a fix round: a review with no finding goes to the reply, a choice the author made is followed, and otherwise the question is asked.
+ * Goes on after the review, a discussion or a fix round: a review with no finding goes to the reply, a choice the author made is followed, and otherwise the question is asked, starting with why the last answer was refused, so a refusal and the question are one comment.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param state The posted state.
@@ -409,10 +427,11 @@ export async function offered(
 ): Promise<
   Result<Posted | Jump<'replied' | 'fix' | 'ended', Posted | z.infer<typeof Halt>>, CallFailure>
 > {
-  const { review } = state;
-  if (review.findings.length === 0) return ok(new Jump('replied', state));
-  if (review.chosen !== undefined) return ok(await followed(ports, context, state, review.chosen));
-  return ok(await asked(ports, context, state));
+  const { said, ...review } = state.review;
+  const next = { ...state, review };
+  if (review.findings.length === 0) return ok(new Jump('replied', next));
+  if (review.chosen !== undefined) return ok(await followed(ports, context, next, review.chosen));
+  return ok(await asked(ports, context, next, said === undefined ? undefined : [said]));
 }
 
 /**
@@ -558,7 +577,7 @@ async function exchanged(
 }
 
 /**
- * Follows a person's answer to the question after a review: Apply all, Apply with ids, or Skip counts only from the pull request's author, including a web answer whose person's grant links the author's forge account, so any other, and a web answer that names nobody, is told so; an Apply whose ids match no finding is told the ids that do. Either way the comments are read again before the question is asked again, so an answer the author wrote in the same moment, which the engine hands to no run once this one woke the wait, still counts. Words alone go to the reviewer, from anyone on the team. An `Apply` under a finding's note is kept as applied, so the next read joins it with the author's other answers. A refusal and a discussion each count toward the limit.
+ * Follows a person's answer to the question after a review: Apply all, Apply with ids, or Skip counts only from the pull request's author, including a web answer whose person's grant links the author's forge account, so any other is told so, and a web answer that names nobody is told its account is not linked; an Apply whose ids match no finding is told the ids that do. The reason goes at the start of the next question, so it is one comment. Either way the comments are read again before the question is asked again, so an answer the author wrote in the same moment, which the engine hands to no run once this one woke the wait, still counts. Words alone go to the reviewer, from anyone on the team. An `Apply` under a finding's note is kept as applied, so the next read joins it with the author's other answers. A refusal and a discussion each count toward the limit.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param answer The person's answer.
@@ -587,9 +606,8 @@ export async function chosen(
       const turns = [...review.turns, turn('person', choice.text)];
       return ok(new Jump('discuss', { ...counted, review: { ...review, turns } }));
     }
-    const said = author ? unclearText(review.findings) : authorOnlyText;
-    await comment(ports, context, state, `refused-${review.exchanges}`, said, 'source');
-    return ok(new Jump('noted', counted));
+    const said = author ? unclearText(review.findings) : refusedText(answer.by);
+    return ok(new Jump('noted', { ...counted, review: { ...review, said } }));
   }
   if (choice.kind === 'skip')
     return ok(new Jump('replied', { ...state, review: { ...state.review, chosen: [] } }));
