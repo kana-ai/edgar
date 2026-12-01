@@ -693,6 +693,40 @@ describe('pollFeed', () => {
     });
   });
 
+  test('cancels a run waiting on a person whose pull request is the closed item itself, as a review of it is', async () => {
+    const project = await oneFeed();
+    await pollFeed(database(), options(feeder([ok(page([card('c-1')], 'p-1'))]).feeder));
+    const run = await database()
+      .selectFrom('runs')
+      .select('id')
+      .where('project_id', '=', project)
+      .executeTakeFirstOrThrow();
+    await seedStep(database(), {
+      run_id: run.id,
+      name: 'checked-out',
+      kind: 'local',
+      status: 'succeeded',
+      started_at: new Date(),
+      finished_at: new Date(),
+      output: { pull: { url: 'https://tracker.example.com/c-1' } },
+    });
+    await placeRun(database(), runId.parse(run.id), 'waiting');
+    await due(project);
+    const closed = card('c-1', { state: 'closed', version: '2099-01-02T00:00:00.000Z' });
+    await pollFeed(database(), options(feeder([ok(page([closed], 'p-2'))]).feeder));
+    const after = await database()
+      .selectFrom('runs')
+      .select('status')
+      .where('id', '=', run.id)
+      .executeTakeFirstOrThrow();
+    const signals = await database()
+      .selectFrom('signals')
+      .select('name')
+      .where('run_id', '=', run.id)
+      .execute();
+    expect({ status: after.status, signals }).toEqual({ status: 'cancelled', signals: [] });
+  });
+
   test('starts no second run for an item after its feeder is renamed', async () => {
     const project = await oneFeed();
     await pollFeed(database(), options(feeder([ok(page([card('c-1')], 'p-1'))]).feeder));

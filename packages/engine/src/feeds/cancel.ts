@@ -38,11 +38,17 @@ function runsOfCard(
     .where('status', 'not in', ['succeeded', 'failed', 'cancelled']);
 }
 
-/** A run that opened a pull request, by its step output. */
-const openedPull = sql<boolean>`exists (select 1 from steps p where p.run_id = runs.id and p.output->'pull'->>'url' is not null)`;
+/**
+ * A run that opened a pull request other than the closed item, by its step output; a run whose pull request is the item itself, such as a review of it, does not count.
+ * @param item The closed item.
+ * @returns The condition.
+ */
+function openedPull(item: StoredItem) {
+  return sql<boolean>`exists (select 1 from steps p where p.run_id = runs.id and p.output->'pull'->>'url' is not null and p.output->'pull'->>'url' <> ${item.url})`;
+}
 
 /**
- * Cancels the unfinished runs of a card closed upstream. A run that opened a pull request is left alone, since its own merge may be what closed the card, and its merge and deploy waits end it; it keeps the card.closed signal instead, which wakes no wait, so the pull watch tells the pull request once while it stays open.
+ * Cancels the unfinished runs of a card closed upstream, also a run whose pull request is the closed item itself. A run that opened another pull request is left alone, since its own merge may be what closed the card, and its merge and deploy waits end it; it keeps the card.closed signal instead, which wakes no wait, so the pull watch tells the pull request once while it stays open.
  * @param open The page's transaction.
  * @param feed The polled feed.
  * @param item The closed item.
@@ -58,7 +64,7 @@ export async function cancelClosed(
   page: PageRoutes,
 ): Promise<void> {
   const runs = await runsOfCard(open, feed, item, page)
-    .where(sql<boolean>`not ${openedPull}`)
+    .where(sql<boolean>`not ${openedPull(item)}`)
     .orderBy('id')
     .execute();
   const by = { kind: 'feeder', id: feed.name } as const;
@@ -67,7 +73,7 @@ export async function cancelClosed(
     if (!cancelled.ok) throw new Error(`run ${run.id} of a closed card could not be cancelled`);
   }
   const waiting = await runsOfCard(open, feed, item, page)
-    .where(openedPull)
+    .where(openedPull(item))
     .orderBy('id')
     .execute();
   for (const run of waiting) {

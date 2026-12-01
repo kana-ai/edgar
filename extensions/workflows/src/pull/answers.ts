@@ -173,7 +173,7 @@ export async function noted(
 ): Promise<Result<Posted, CallFailure>> {
   const forge = forgeOf(ports, state.project.mount);
   if (!forge.ok) return forge;
-  const read = new Date().toISOString();
+  const read = ports.now().toISOString();
   const sent = await revisionsSent(forge.value, context, state, signal);
   if (!sent.ok) return sent;
   const missed = await missedChoice(forge.value, state, signal);
