@@ -269,7 +269,7 @@ export function startReplies(
     stopped: false,
     code: undefined,
   };
-  const answer = createQuestionsAnswer({ database, release });
+  const answer = createQuestionsAnswer({ database, release, access });
   const ask = createChatAsk({ database, release, chatAnswerUsd });
   const reply = async (thread: string, text: string): Promise<void> => {
     const sent = await channel?.reply(thread, text, signal);

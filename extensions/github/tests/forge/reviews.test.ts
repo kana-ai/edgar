@@ -218,6 +218,29 @@ describe('review', () => {
     );
   });
 
+  test("cuts the text of a review posted again with its notes in it to GitHub's limit, keeping whole notes, and says the rest is on the run page", async () => {
+    const notes = Array.from({ length: 70 }, (_, index) => ({
+      ...first,
+      body: `Finding F${index + 1}.`,
+      suggestion: 'x'.repeat(20_000),
+    }));
+    const { context, sent } = contextWith([
+      await fixture('forge/reviews/listed'),
+      await fixture('forge/reviews/outside'),
+      await fixture('forge/reviews/posted'),
+    ]);
+    const result = await review(context, requestOf(notes), signal);
+    expect(result.ok).toBe(true);
+    const text = Sent.parse(sent[2]?.body).body;
+    const ending = `F3.\n\n${'`'.repeat(3)}suggestion\n${'x'.repeat(20_000)}\n${'`'.repeat(3)}`;
+    const cut = `${ending}\n\nThe rest of this review is on the run page.\n\n${marker('run-1:review')}`;
+    expect([text.length <= 65_536, text.endsWith(cut), text.includes('Finding F4.')]).toEqual([
+      true,
+      true,
+      false,
+    ]);
+  });
+
   test('maps a 422 other than a note outside the diff to invalid, with no second post', async () => {
     const other = contextWith([
       await fixture('forge/reviews/listed'),

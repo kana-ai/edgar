@@ -537,6 +537,39 @@ describe('run outcomes', () => {
     ]);
   });
 
+  test('shows a run whose card asked only for a review as done with the pull request it handed on, and not the forge word of a run that ended on a merge', async () => {
+    const kappa = await seedProject(database, 'kappa');
+    const ran = async (minute: number, ticket: string, output: JsonValue) => {
+      const run = await seedRun(database, kappa, {
+        status: 'succeeded',
+        created_at: at(minute),
+        started_at: at(minute),
+        finished_at: at(minute),
+        ticket,
+      });
+      await seedStep(database, run, { name: 'ended', seq: 3, stage: 8, output });
+      return run;
+    };
+    const handed = await ran(40, 'OPS-11', {
+      handed: { link: 'https://github.com/acme/web/pull/9' },
+    });
+    const closed = await ran(39, 'OPS-12', {
+      number: 4,
+      state: 'merged',
+      url: 'https://github.com/acme/web/pull/4',
+    });
+    const page = await list(routes.runsList.input.parse({ project: 'kappa', limit: 10 }), admin);
+    if (!page.ok) throw new Error(`the list failed: ${page.error.code}`);
+    expect(
+      routes.runsList.output
+        .parse(page.value)
+        .runs.map((run) => [run.runId, run.state, run.outcome, run.pullUrl]),
+    ).toEqual([
+      [handed, 'succeeded', undefined, 'https://github.com/acme/web/pull/9'],
+      [closed, 'succeeded', undefined, undefined],
+    ]);
+  });
+
   test('names the branch a run works on from its latest step that stored one, and none before it made one', async () => {
     const tau = await seedProject(database, 'tau');
     const branched = await seedRun(database, tau, { created_at: at(30), ticket: 'OPS-9' });

@@ -362,8 +362,17 @@ export const Reviewable = Verified.extend({
   diff: z.strictObject({ text: z.string().max(diffLimit), cut: z.boolean() }),
 });
 
+/** The most findings a reviewer lists in one round. */
+export const reviewerFindingLimit = 50;
+
+/** The most problems a bouncer adds of its own in one round. */
+export const bouncerFindingLimit = 20;
+
+/** The most findings one round upholds: every finding the reviewer listed and every problem the bouncer added, so a review that posts them all can always store them. */
+export const upheldLimit = reviewerFindingLimit + bouncerFindingLimit;
+
 /** After the reviewer listed its findings. */
-export const Findings = Verified.extend({ findings: z.array(Finding).max(50) });
+export const Findings = Verified.extend({ findings: z.array(Finding).max(reviewerFindingLimit) });
 
 /** After the bouncer upheld the findings it reproduced and dropped the rest, with a reason each, and rated the risk of the change as it will ship; `unreviewed` is why the reviewer could not read the change, which no bouncer sees, drops or rates, and a round stored before the risk has none. */
 export const Bounced = Findings.extend({
@@ -475,7 +484,7 @@ export const Drafted = Committed.extend({
 /** A person's instruction for the next round, given beside an option or alone. */
 const instruction = z.string().trim().min(1).max(4000);
 
-/** Who answered: the forge or tracker account id of the comment that carried the answer, absent for an answer from the web app; a wait that does not ask who answered ignores it. */
+/** Who answered: the forge or tracker account id of the comment that carried the answer, or for an answer from the web app or chat the forge account id the person's grant links, absent when it links none; a wait that does not ask who answered ignores it. */
 const answeredBy = z.string().min(1).max(300).exactOptional();
 
 /**
@@ -589,6 +598,11 @@ export const Halt = z.strictObject({
     message: z.string(),
     fix: z.string(),
   }),
+});
+
+/** A card whose only ask was a review: Edgar asked for it and told the card, so the run ends done with the pull request's link. */
+export const Handed = z.strictObject({
+  handed: z.strictObject({ link: z.string().min(1).max(600) }),
 });
 
 /** A failure that ends the run: the problem a person reads, never retried. */

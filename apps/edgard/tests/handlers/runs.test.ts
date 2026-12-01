@@ -231,13 +231,22 @@ describe('pull request', () => {
     ]).toEqual([pullUrl, pullUrl]);
   });
 
-  test('reads the pull request address a draft step stored, over https only', () => {
+  test('reads the pull request address a draft step stored, or a run that only asked for a review handed on, over https only', () => {
     expect([
       pullUrlOf({ pull: { url: 'https://github.com/acme/web/pull/7', number: 7 } }),
+      pullUrlOf({ handed: { link: 'https://github.com/acme/web/pull/9' } }),
       pullUrlOf({ pull: { url: 'javascript:alert(1)' } }),
+      pullUrlOf({ handed: { link: 'javascript:alert(1)' } }),
       pullUrlOf({ branch: 'edgar/web-1' }),
       pullUrlOf(null),
-    ]).toEqual(['https://github.com/acme/web/pull/7', undefined, undefined, undefined]);
+    ]).toEqual([
+      'https://github.com/acme/web/pull/7',
+      'https://github.com/acme/web/pull/9',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
   });
 });
 

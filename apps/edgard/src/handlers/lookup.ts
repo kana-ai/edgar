@@ -113,7 +113,7 @@ interface PullFacts {
 const retryDepth = 20;
 
 /**
- * Reads, for each run, the latest draft step with an output of the run itself or, when it drafted none, of the nearest run it retries, in one query.
+ * Reads, for each run, the latest draft step with an output, or last step that handed a review on, of the run itself or, when it has none, of the nearest run it retries, in one query.
  * @param reader The typed database.
  * @param runIds The runs' ids.
  * @returns Each run's draft output, by run id.
@@ -129,7 +129,8 @@ async function draftsOf(reader: Database, runIds: readonly string[]) {
     )
     SELECT DISTINCT ON (chain.run_id) chain.run_id::text AS run_id, steps.output
     FROM chain JOIN steps ON steps.run_id = chain.ancestor
-    WHERE steps.name = 'draft' AND steps.output IS NOT NULL
+    WHERE (steps.name = 'draft' OR (steps.name = 'ended' AND steps.output -> 'handed' IS NOT NULL))
+      AND steps.output IS NOT NULL
     ORDER BY chain.run_id, chain.depth, steps.seq DESC`.execute(reader);
   return found.rows;
 }

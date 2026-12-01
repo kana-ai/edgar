@@ -2,7 +2,15 @@ import { ok, type CallFailure, type Result } from '@edgar/core';
 import { Jump, type StepContext } from '@edgar/engine';
 import { z } from 'zod';
 import type { CardPorts } from '../shared/ports';
-import { Bounced, BouncerRisk, Finding, Findings, Reviewable, Reviewed } from '../shared/state';
+import {
+  Bounced,
+  bouncerFindingLimit,
+  BouncerRisk,
+  Finding,
+  Findings,
+  Reviewable,
+  Reviewed,
+} from '../shared/state';
 import { changedLines, smallChangeLines } from '../verdicts/review';
 import { current } from './guards';
 import { carried, Reply, reread } from '../shared/reply';
@@ -70,7 +78,7 @@ function keptRisk(
 const Verdicts = z.strictObject({
   upheld: z.array(z.string()),
   dropped: z.array(z.strictObject({ id: z.string(), reason: z.string().min(1) })),
-  own: z.array(Finding).max(20).default([]),
+  own: z.array(Finding).max(bouncerFindingLimit).default([]),
   risk: BouncerRisk.shape.level,
   riskReason: BouncerRisk.shape.reason,
 });

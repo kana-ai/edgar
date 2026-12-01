@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { Secret, untrusted, upstreamId } from '@edgar/core';
-import { pullReviews, readReviews } from '../../src/feeder/reviews';
-import { answer, replay } from '../fixtures/replay';
+import { z } from 'zod';
+import { pullReviews, readReviews, reviewTexts } from '../../src/feeder/reviews';
+import { answer, captured, replay } from '../fixtures/replay';
 
 const signal = new AbortController().signal;
 
@@ -132,5 +133,68 @@ describe('readReviews', () => {
       'error_github_bad_answer',
       0,
     ]);
+  });
+});
+
+describe('reviewTexts', () => {
+  /** EDGAR's own account id. */
+  const edgar = 4000099;
+
+  /**
+   * Reads the review texts of some pull requests over a fake fetcher.
+   * @param answers The fetcher's answers.
+   * @param numbers The pull requests.
+   * @returns What the read returned, and the paths it asked for.
+   */
+  async function textsWith(answers: readonly Response[], numbers: readonly number[]) {
+    const fake = replay(answers);
+    const context = { environment: { GITHUB_TOKEN: new Secret('ghp_token') }, fetch: fake.fetch };
+    const result = await reviewTexts(context, repo, numbers, since, edgar, signal);
+    return { result, paths: fake.sent.map((each) => new URL(each.url).pathname) };
+  }
+
+  test("hands on the text of each review that comments or asks for changes since the sweep, by anyone but EDGAR's account, with one call per pull request", async () => {
+    const [base] = z
+      .array(z.looseObject({ user: z.looseObject({}) }))
+      .parse((await captured('forge/reviews/listed')).body);
+    if (base === undefined) throw new Error('the fixture holds one review');
+    const at = (id: number, fields: Record<string, unknown>) => ({
+      ...base,
+      id,
+      html_url: `https://github.com/${repo}/pull/3#pullrequestreview-${id}`,
+      submitted_at: '2026-11-20T10:01:00Z',
+      ...fields,
+    });
+    const { result, paths } = await textsWith(
+      [
+        answer(200, [
+          at(1, { body: 'Apply all' }),
+          at(2, { state: 'CHANGES_REQUESTED', body: 'Skip' }),
+          at(3, { state: 'APPROVED', body: 'Apply all' }),
+          at(4, { body: 'Apply all', user: { ...base.user, id: edgar } }),
+          at(5, { body: '  ' }),
+          at(6, { body: 'Apply all', submitted_at: '2026-11-20T09:00:00Z' }),
+        ]),
+        answer(200, []),
+      ],
+      [3, 4],
+    );
+    expect(paths).toEqual([`/repos/${repo}/pulls/3/reviews`, `/repos/${repo}/pulls/4/reviews`]);
+    expect(
+      result.ok &&
+        result.value.map((comment) => [
+          comment.commentId,
+          String(comment.on),
+          String(comment.body),
+        ]),
+    ).toEqual([
+      ['review:1', `${repo}#3`, 'Apply all'],
+      ['review:2', `${repo}#3`, 'Skip'],
+    ]);
+  });
+
+  test('passes a failed read of the reviews through', async () => {
+    const { result } = await textsWith([answer(502, null)], [3]);
+    expect(result).toMatchObject({ ok: false, error: { code: 'error_github_unavailable' } });
   });
 });

@@ -19,6 +19,12 @@ const pageSize = 100;
 /** The most pages read in one lookup. */
 const pageLimit = 10;
 
+/** The longest text GitHub takes for a review, in characters. */
+const reviewTextLimit = 65_536;
+
+/** The line that ends a review text cut to fit. */
+const cutLine = 'The rest of this review is on the run page.';
+
 /** A line comment of a pull request as its own list gives it, with its line range as posted, its review and the comment it replies to. */
 const Note = ReviewComment.extend({
   id: z.int().min(1),
@@ -103,6 +109,27 @@ function commentOf(note: ReviewNote) {
 }
 
 /**
+ * Joins a review's parts into text that fits in a given room: every part when they all fit, else the leading parts that fit whole, or the first part cut when not even it fits, then a line saying the rest is on the run page.
+ * @param parts The review's text, then each note's text.
+ * @param room The characters the text may take.
+ * @returns The text.
+ */
+function fitted(parts: readonly string[], room: number): string {
+  const whole = parts.join('\n\n');
+  if (whole.length <= room) return whole;
+  const space = room - cutLine.length - 2;
+  let kept = '';
+  for (const part of parts) {
+    const next = kept === '' ? part : `${kept}\n\n${part}`;
+    if (next.length > space) break;
+    kept = next;
+  }
+  const start =
+    kept === '' ? (parts[0] ?? '').slice(0, space).replace(/[\uD800-\uDBFF]$/, '') : kept;
+  return `${start}\n\n${cutLine}`;
+}
+
+/**
  * Pairs each requested note with the line comment GitHub placed for it, by path and the range it was posted on, each comment used once, since GitHub empties the current range of a note a later push made outdated; a note GitHub did not place is left out.
  * @param notes The requested notes.
  * @param placed The review's line comments.
@@ -125,7 +152,7 @@ function paired(notes: readonly ReviewNote[], placed: readonly Note[]): PostedRe
 }
 
 /**
- * Finds the review that carries a marker, or posts it with the marker at the end of its text; when GitHub refuses a note outside the diff, such as on a renamed or binary file, posts it again under the same marker with every note's text in the review's text and no note.
+ * Finds the review that carries a marker, or posts it with the marker at the end of its text; when GitHub refuses a note outside the diff, such as on a renamed or binary file, posts it again under the same marker with every note's text in the review's text and no note, cut to GitHub's limit with a line saying the rest is on the run page.
  * @param context The token and the fetcher.
  * @param request The review.
  * @param signal Cancels the calls.
@@ -174,7 +201,8 @@ async function postOnce(
   const sent = await post(request.body, request.notes);
   if (sent.ok) return ok({ review: sent.value, notes: request.notes });
   if (sent.error.code !== 'error_github_note_outside_diff') return sent;
-  const again = await post([request.body, ...request.notes.map(noteText)].join('\n\n'), []);
+  const room = reviewTextLimit - stamp.length - 2;
+  const again = await post(fitted([request.body, ...request.notes.map(noteText)], room), []);
   return again.ok ? ok({ review: again.value, notes: [] }) : again;
 }
 

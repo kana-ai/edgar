@@ -25,8 +25,11 @@ const StoredItem = z.object({ item: z.object({ url: WebLink }) });
 /** The part of a run's input that holds its card's short key, such as ENG-412, when the feeder gave one. */
 const StoredKey = z.object({ item: z.object({ key: z.string().min(1) }) });
 
-/** The part of a draft step's output that holds the pull request it opened. */
-const StoredPull = z.object({ pull: z.object({ url: WebLink }) });
+/** The part of a draft step's output that holds the pull request it opened, or of a last step's output that holds the pull request a card's run asked to review. */
+const StoredPull = z.union([
+  z.object({ pull: z.object({ url: WebLink }) }).transform((stored) => stored.pull.url),
+  z.object({ handed: z.object({ link: WebLink }) }).transform((stored) => stored.handed.link),
+]);
 
 /** The part of a run's input that names the person whose request its card is. */
 const StoredBehalf = z.object({
@@ -160,11 +163,11 @@ export function runDetail(
 }
 
 /**
- * Reads the pull request address a draft step stored.
+ * Reads the pull request address a draft step stored, or the last step of a run that only asked for a review.
  * @param output The step's stored output.
  * @returns The https address, or undefined when the output holds none.
  */
 export function pullUrlOf(output: JsonValue | null): string | undefined {
   const stored = StoredPull.safeParse(output);
-  return stored.success ? stored.data.pull.url : undefined;
+  return stored.success ? stored.data : undefined;
 }
