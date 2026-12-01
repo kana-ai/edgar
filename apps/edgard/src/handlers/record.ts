@@ -31,7 +31,7 @@ export const PullEndWord = z.enum(['merged', 'closed']);
 /** A parsed pull request end. */
 export type PullEnd = z.output<typeof PullEndWord>;
 
-/** What one run row is built from; `steps` are in their run order, `card` is the card another run of the ticket named, `origin` for a retry the source of its ticket's first run, `revision` which revision of its ticket the run is, `pullUrl` the pull request it opened, `pullEnd` what became of that pull request, and `replaced` whether a newer revision of its ticket started after it. */
+/** What one run row is built from; `steps` are in their run order, `card` is the card another run of the ticket named, `origin` for a retry the source of its ticket's first run, `revision` which revision of its ticket the run is, `pullUrl` the pull request it opened, `branch` the branch it works on once it made one, `pullEnd` what became of that pull request, and `replaced` whether a newer revision of its ticket started after it. */
 export interface RunFacts {
   readonly run: RunRecord;
   readonly project: string;
@@ -41,6 +41,7 @@ export interface RunFacts {
   readonly origin?: string;
   readonly revision?: number;
   readonly pullUrl?: string;
+  readonly branch?: string;
   readonly pullEnd?: PullEnd;
   readonly replaced?: boolean;
 }

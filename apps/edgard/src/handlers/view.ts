@@ -128,6 +128,7 @@ function endingOf(facts: RunFacts, current: StepBrief | undefined) {
         }
       : {}),
     ...(facts.pullUrl === undefined ? {} : { pullUrl: facts.pullUrl }),
+    ...(facts.branch === undefined ? {} : { branch: facts.branch.slice(0, 255) }),
   };
 }
 
