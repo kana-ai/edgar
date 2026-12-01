@@ -3,7 +3,7 @@ import type { ErrorDetail, ErrorRow, ErrorsData, Remote } from '@edgar/ui/screen
 import type { ErrorsAddress } from '#web/library/rules/address';
 import { clockOf, startedOf } from '#web/library/rules/format';
 import { refusalStateOf } from '#web/library/rules/outcome';
-import { triageOf, upstream } from './feeder';
+import { momentOf, triageOf, upstream } from './feeder';
 
 /** The Errors page, or `unavailable` when the server did not answer, or the refusal that denies it. */
 export type ErrorsLoad =
@@ -21,20 +21,6 @@ type Kind = OutputOf<'errors'>['errors'][number];
  */
 function dayOf(instant: string | null, now: Date, zone: string): string {
   return instant === null ? 'Not known' : startedOf(instant, now, zone);
-}
-
-/**
- * Says when something happened in the panel: the clock alone today, else the day and the clock.
- * @param instant An ISO time, or null when the sighting kept none.
- * @param now The moment the page is drawn.
- * @param zone The reader's IANA zone.
- * @returns "10:21", "Nov 28, 08:02", or "Not known".
- */
-function momentOf(instant: string | null, now: Date, zone: string): string {
-  if (instant === null) return 'Not known';
-  const day = startedOf(instant, now, zone);
-  const clock = clockOf(instant, zone);
-  return day === clock ? clock : `${day}, ${clock}`;
 }
 
 /**
@@ -87,6 +73,7 @@ function detailOf(kind: Kind, now: Date, zone: string): ErrorDetail {
         : [{ label: 'Run', value: `${kind.run.runId.slice(0, 8)} · ${triageOf(kind).label}` }]),
     ],
     text: kind.body,
+    time: kind.lastSeenAt === null ? '' : clockOf(kind.lastSeenAt, zone),
     ...(kind.run === null ? {} : { runId: kind.run.runId }),
   };
 }

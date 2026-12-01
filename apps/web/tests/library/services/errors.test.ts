@@ -68,6 +68,7 @@ describe('errorsOf', () => {
         { label: 'Run', value: '0193a4f2 · Pull request to review' },
       ],
       text: 'Log incident from Cloud Logging.',
+      time: '10:21',
       runId,
     });
     expect([page.page, page.filters, page.sources]).toEqual([

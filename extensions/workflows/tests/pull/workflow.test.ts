@@ -1,10 +1,12 @@
 import {
   callKey,
+  err,
   ok,
   untrusted,
   upstreamId,
   type FeedComment,
   type Forge,
+  type Problem,
   type PullRequest,
 } from '@edgar/core';
 import type { Workflow } from '@edgar/engine';
@@ -1023,6 +1025,27 @@ describe('pullReview', () => {
     state.verifyExit = { exitCode: 127, timedOut: false };
     const driven = await drive(flow(state), state, team);
     expect(driven.failure?.code).toBe('error_check_command_missing');
+    expect(state.log).not.toContain('agent:review');
+    expect(state.commits).toEqual([]);
+  });
+
+  test('a check environment the run cannot get stops the review with that problem, not as failing checks', async () => {
+    const state = world();
+    const unavailable: Problem = {
+      code: 'error_slot_environment_failed',
+      kind: 'unavailable',
+      message: 'Every stack slot of the project is leased to another run.',
+      fix: 'Free a stack slot.',
+    };
+    const forges = new Map([['github', guarded(state, same, [], [])]]);
+    const built = pullReview({
+      ...ports(state),
+      forges,
+      checks: () => async () => err(unavailable),
+    });
+    if (!built.ok) throw new Error(built.error.code);
+    const driven = await drive(built.value, state, team);
+    expect(driven.failure?.code).toBe('error_slot_environment_failed');
     expect(state.log).not.toContain('agent:review');
     expect(state.commits).toEqual([]);
   });

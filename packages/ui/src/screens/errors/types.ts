@@ -20,6 +20,8 @@ export type ErrorDetail = {
   readonly sub: string;
   readonly properties: readonly { readonly label: string; readonly value: string }[];
   readonly text: string;
+  /** The clock it came in at, beside each line when timestamps are on. */
+  readonly time: string;
   readonly runId?: string | undefined;
 };
 

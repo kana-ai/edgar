@@ -107,6 +107,8 @@ export interface GithubApp {
   readonly appId: string;
   readonly installationId: string;
   readonly privateKey: Secret;
+  /** The narrower permissions its installation tokens carry, such as `{ contents: 'read' }` for a caller that only reads; every permission the installation grants when left out. */
+  readonly permissions?: Readonly<Record<string, 'read' | 'write'>>;
 }
 
 /** An installation token and when it expires, in milliseconds since the epoch. */
@@ -163,7 +165,7 @@ export function signedJwt(app: GithubApp, now: number): Result<Secret, Problem> 
  * Sends one call signed as the App itself, with a fresh JWT; both such calls are safe to send twice, so a lost answer may be retried.
  * @param app The App.
  * @param fetch The fetcher.
- * @param request The method, the path, and the call's facts.
+ * @param request The method, the path, the body when it has one, and the call's facts.
  * @returns The answer's body, or the classified failure.
  */
 async function asApp(
@@ -172,6 +174,7 @@ async function asApp(
   request: {
     readonly method: 'GET' | 'POST';
     readonly path: string;
+    readonly body?: unknown;
     readonly call: Call;
     readonly now: number;
   },
@@ -185,6 +188,7 @@ async function asApp(
       token: fixedCredential(jwt.value),
       method: request.method,
       path: request.path,
+      ...(request.body === undefined ? {} : { body: request.body }),
       operation: call.operation,
       target: call.target,
       repeatable: true,
@@ -195,7 +199,7 @@ async function asApp(
 }
 
 /**
- * Trades the App's JWT for an installation token.
+ * Trades the App's JWT for an installation token, narrowed to the permissions the App asks for when it names any.
  * @param app The App.
  * @param fetch The fetcher.
  * @param now The time, in milliseconds since the epoch.
@@ -208,7 +212,8 @@ async function installationToken(
 ): Promise<Result<Issued, ProviderError>> {
   const call: Call = { operation: appTokenOperation, target: app.installationId, read: true };
   const path = `/app/installations/${app.installationId}/access_tokens`;
-  const answer = await asApp(app, fetch, { method: 'POST', path, call, now });
+  const body = app.permissions === undefined ? undefined : { permissions: app.permissions };
+  const answer = await asApp(app, fetch, { method: 'POST', path, body, call, now });
   if (!answer.ok) return answer;
   const parsed = IssuedAnswer.safeParse(answer.value);
   if (!parsed.success) return err(badAnswer(call, parsed.error.issues));
