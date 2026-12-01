@@ -35,6 +35,7 @@ export {
   type ToolDefinition,
   type WriteOrder,
   type Writing,
+  writePromptLimit,
 } from './extension/capabilities';
 export {
   ScreenAction,

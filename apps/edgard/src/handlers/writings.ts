@@ -10,6 +10,7 @@ import {
   type Result,
   type WriteOrder,
   type Writing,
+  writePromptLimit,
 } from '@edgar/core';
 import { read, transaction, type Database } from '@edgar/database';
 import { createRun, type Workflow } from '@edgar/engine';
@@ -82,6 +83,7 @@ const writerName = /^writer(-[a-z0-9]+)*$/;
 /**
  * Builds the start of a writing run: one document.write run per mount and key in the project the order names, requested by the caller and capped like a Chat answer.
  * The order's agent must be `writer` or a variant such as `writer-opus`, so an extension can only pick among the workspace's writers, each with its own model.
+ * A prompt over `writePromptLimit` is refused here, since document.write's first step would refuse it and fail the run.
  * @param dependencies The database, the release and the cap.
  * @returns The start.
  */
@@ -91,6 +93,11 @@ export function createWrite(dependencies: WritingDependencies): Write {
   return async (mountId, scope, order) => {
     if (order.agent !== undefined && !writerName.test(order.agent))
       return err(problem(errors, 'error_write_agent_invalid', { agent: order.agent.slice(0, 40) }));
+    const length = order.prompt.trim().length;
+    if (length > writePromptLimit)
+      return err(
+        problem(errors, 'error_write_prompt_too_long', { length, limit: writePromptLimit }),
+      );
     const project = await writableProject(database, scope, order.project);
     if (!project.ok) return project;
     const member = scope.principal.kind === 'member' ? scope.principal.member : null;

@@ -35,6 +35,9 @@ export interface RouteCaller {
   readonly role: Role;
 }
 
+/** The most characters a writing run's prompt may hold, once trimmed; EDGAR refuses a longer one before it starts the run. */
+export const writePromptLimit = 100_000;
+
 /** A run that writes one document: the project whose checkout it reads, a key that makes a repeat start return the same run, the title Runs shows, the prompt, and the writer agent: `writer`, or a variant such as `writer-opus` the workspace ships, each with its own model. */
 export interface WriteOrder {
   readonly project: string;
