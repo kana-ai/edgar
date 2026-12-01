@@ -10,8 +10,8 @@ import {
   type Result,
 } from '@edgar/core';
 import { z } from 'zod';
-import { badAnswer, notSent } from '../client/mapping';
-import { issueAddress, rest, type IssueAddress, type RestRequest } from '../client/rest';
+import { notSent } from '../client/mapping';
+import { issueAddress, parsedRest, type IssueAddress, type RestRequest } from '../client/rest';
 import { accountPath, credentialOf, type GithubVariables } from '../client/token';
 import { errors } from '../error';
 
@@ -84,19 +84,11 @@ export async function send<T>(
   signal: AbortSignal,
 ): Promise<Result<T, ProviderError>> {
   const token = credentialOf(context);
-  const answer = await rest(
+  return parsedRest(
     { ...request, fetch: context.fetch, token, target: write.target },
+    schema,
     signal,
   );
-  if (!answer.ok) return answer;
-  const parsed = schema.safeParse(answer.value.body);
-  if (parsed.success) return ok(parsed.data);
-  const call = {
-    operation: request.operation,
-    target: write.target,
-    read: request.method === 'GET',
-  };
-  return err(badAnswer(call, parsed.error.issues));
 }
 
 /**

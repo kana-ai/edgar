@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { err, ok } from '@edgar/core';
+import { err, ok, problem } from '@edgar/core';
 import type { Asker } from '../../src/admission/guard';
 import { reviewerAsker, reviewerVerdict, type Judge } from '../../src/admission/reviewer';
+import { errors } from '../../src/error';
 import { redactor } from '../../src/transcript/redact';
 
 const sentinel = 'sentinel-credential-7f3a9c';
@@ -21,7 +22,11 @@ function judging(answer: string | undefined): {
   return {
     judge: (prompt) => {
       prompts.push(prompt);
-      return Promise.resolve(answer === undefined ? err(new Error('down')) : ok(answer));
+      return Promise.resolve(
+        answer === undefined
+          ? err(problem(errors, 'error_upstream_unreachable', { host: 'api.example.com' }))
+          : ok(answer),
+      );
     },
     prompts,
   };

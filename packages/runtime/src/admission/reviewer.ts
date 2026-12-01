@@ -1,4 +1,4 @@
-import { fromThrowing, type Result } from '@edgar/core';
+import { fromThrowing, type Problem, type Result } from '@edgar/core';
 import { z } from 'zod';
 import type { Redact } from '../transcript/redact';
 import type { Asker } from './guard';
@@ -10,7 +10,7 @@ export type ReviewerVerdict =
   | { readonly kind: 'caution'; readonly reason: string };
 
 /** One read-only model call on a model other than the actor's. */
-export type Judge = (prompt: string, signal: AbortSignal) => Promise<Result<string, unknown>>;
+export type Judge = (prompt: string, signal: AbortSignal) => Promise<Result<string, Problem>>;
 
 /** How the reviewer is wired for one session. */
 export interface ReviewerOptions {
