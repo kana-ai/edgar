@@ -1,7 +1,7 @@
 import { ok, problem, type CallFailure, type Result } from '@edgar/core';
 import type { StepContext } from '@edgar/engine';
 import { z } from 'zod';
-import { errors } from '@edgar/agents';
+import { errors } from '../error';
 import type { CardPorts } from '../shared/ports';
 import { Proved, Refused, Reviewable, diffLimit } from '../shared/state';
 import {

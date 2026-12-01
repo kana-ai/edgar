@@ -1,6 +1,6 @@
 import { err, ok, problem, type Problem, type Result } from '@edgar/core';
 import { z } from 'zod';
-import { errors } from '@edgar/agents';
+import { errors } from '../error';
 import type { ProjectFacts } from '../shared/state';
 import { reviewLimits } from '../verdicts/review';
 import { cardWorkflow } from './catalog';

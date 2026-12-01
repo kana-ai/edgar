@@ -1,7 +1,7 @@
 import { err, ok, problem, type CallFailure, type Result } from '@edgar/core';
 import type { StepContext } from '@edgar/engine';
 import { z } from 'zod';
-import { errors } from '@edgar/agents';
+import { errors } from '../error';
 import { verifyFrozen } from './plan';
 import type { CardPorts } from '../shared/ports';
 import { Planned, stop, type ProjectFacts, type RunInput, type Stop } from '../shared/state';

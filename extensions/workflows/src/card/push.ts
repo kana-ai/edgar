@@ -13,7 +13,7 @@ import {
 } from '@edgar/core';
 import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import type { z } from 'zod';
-import { errors } from '@edgar/agents';
+import { errors } from '../error';
 import { pullText, pullTitle, type CardReference, type CiState } from './body';
 import { pullsLimitedText } from '../shared/messages';
 import { partsOf } from './parts';

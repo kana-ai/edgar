@@ -1,7 +1,7 @@
 import { ok, operationId, problem, type CallFailure, type Result } from '@edgar/core';
 import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
-import { errors } from '@edgar/agents';
+import { errors } from '../error';
 import { declinedText } from '../shared/messages';
 import { freeze } from './plan';
 import { partPlanned, planReply, startParts } from './parts';
