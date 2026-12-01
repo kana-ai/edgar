@@ -17,7 +17,7 @@ const LABELS = {
 } as const satisfies Record<ScreenFigure, string>;
 
 /**
- * A state in a page's or a section's place: its Hairline figure, 240px for a page and 160px for a section, its title, its line and its button.
+ * A state in a page's or a section's place: its Hairline figure, 240px for a page and 160px for a section, its title as the level under the page's own heading, its line and its button.
  * @param props The state, how large it draws and the page's context.
  * @returns The state.
  */
@@ -32,6 +32,7 @@ export const StateBlock = ({
 }) => (
   <StatePage
     size={size}
+    heading="h2"
     figure={<Figure name={state.figure} label={LABELS[state.figure]} />}
     title={state.title}
     action={
