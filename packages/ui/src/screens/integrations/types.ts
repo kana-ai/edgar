@@ -35,10 +35,8 @@ export type Health =
       readonly attention: boolean;
     };
 
-/** What sits at a row's end: the one fix, the feeder's switch, the row menu, or nothing. */
+/** What sits at a row's end: the one fix, or nothing. */
 export type RowEnd =
-  | { readonly kind: 'menu' }
-  | { readonly kind: 'switch'; readonly on: boolean }
   | { readonly kind: 'fix'; readonly id: string; readonly label: string; readonly primary: boolean }
   | { readonly kind: 'none' };
 
@@ -131,8 +129,6 @@ export type AddExtension = {
 
 export type IntegrationsData = {
   readonly extensions: readonly Extension[];
-  /** The header's right-hand line; text in backticks is code: "Same checks as `edgar doctor` · checked 2m ago". */
-  readonly meta: string;
   /** Check all is running. */
   readonly checking?: boolean | undefined;
   readonly details: Readonly<Record<string, ExtensionDetail>>;

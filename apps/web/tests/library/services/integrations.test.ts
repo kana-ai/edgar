@@ -123,7 +123,6 @@ describe('integrationsOf', () => {
         { ...mount, mountId: 'email', name: 'email', capabilities: ['notifier'] },
         { ...mount, mountId: 'vault', name: 'vault', capabilities: ['secrets'] },
       ],
-      count: 2,
     }).extensions;
     expect(rows.map((row) => [row.name, row.kind])).toEqual([
       ['email', 'channel'],
@@ -165,12 +164,6 @@ describe('integrationsOf', () => {
       /LINEAR_API_KEY|EDGAR_HOST|EDGAR_SOCKET/,
     );
     expect(data.details['work']?.checks).toEqual([{ name: 'LINEAR_API_KEY is set', state: 'ok' }]);
-  });
-
-  test('counts every extension in the header, not only the page shown', () => {
-    expect(integrationsOf({ ...extensions, count: 120 }).meta).toBe(
-      'Same checks as `edgar doctor` · 120 extensions',
-    );
   });
 });
 
@@ -239,7 +232,6 @@ describe('addCheckOf', () => {
 
   test('says mounted with the doctor lines of its mount once it is no longer offered', () => {
     const data = integrationsOf({
-      count: 1,
       mounts: [
         {
           mountId: 'code',

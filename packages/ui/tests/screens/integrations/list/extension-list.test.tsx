@@ -19,10 +19,8 @@ describe('ExtensionList', () => {
     render(
       <ExtensionList
         extensions={[row('google-iap', 'signIn'), row('github', 'repository')]}
-        canManage
         onOpen={() => undefined}
         onAction={() => undefined}
-        onFeeder={() => undefined}
       />,
     );
     expect(

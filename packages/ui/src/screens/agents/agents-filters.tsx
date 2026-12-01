@@ -1,64 +1,11 @@
-import { useState } from 'react';
-import { FilterChip, FilterRow, PickOne } from '#ui/picker/index';
+import { FilterRow, type PickChoice, PickFilter } from '#ui/picker/index';
 import { choicesOf } from './agents-logic';
 import type { AgentFilters, AgentRow } from './types';
-
-type Choice = { readonly value: string; readonly label: string };
 
 const ACTIVITY = [
   { value: 'active', label: 'Worked this week' },
   { value: 'idle', label: 'Idle this week' },
-] as const satisfies readonly Choice[];
-
-type AgentFilterProps = {
-  label: string;
-  placeholder: string;
-  value: string | undefined;
-  /** The words the pill shows for the value set; the value itself when left out. */
-  shown?: string | undefined;
-  choices: readonly Choice[];
-  onPick: (value: string) => void;
-  onClear: () => void;
-};
-
-/**
- * One filter's pill, as on Runs: its panel starts from the value set, and Apply sets the value picked.
- * @param props The filter's name, its value, its choices and its handlers.
- * @returns The pill.
- */
-const AgentFilter = ({
-  label,
-  placeholder,
-  value,
-  shown,
-  choices,
-  onPick,
-  onClear,
-}: AgentFilterProps) => {
-  const [draft, setDraft] = useState(value ?? '');
-  return (
-    <FilterChip
-      label={label}
-      value={shown ?? value}
-      applyDisabled={draft === '' || draft === value}
-      onOpenChange={(open) => {
-        if (open) setDraft(value ?? '');
-      }}
-      onApply={() => {
-        onPick(draft);
-      }}
-      onClear={onClear}
-    >
-      <PickOne
-        label={label}
-        value={draft}
-        options={choices}
-        onValueChange={setDraft}
-        placeholder={placeholder}
-      />
-    </FilterChip>
-  );
-};
+] as const satisfies readonly PickChoice[];
 
 const isActivity = (value: string): value is 'active' | 'idle' =>
   value === 'active' || value === 'idle';
@@ -95,7 +42,7 @@ export const AgentsFilterBar = ({
       end={summary}
       className="shrink-0 px-4 pt-1 pb-2"
     >
-      <AgentFilter
+      <PickFilter
         label="Runs on"
         placeholder="Choose a runtime"
         value={filters.runtime}
@@ -107,7 +54,7 @@ export const AgentsFilterBar = ({
           set({ ...filters, runtime: undefined });
         }}
       />
-      <AgentFilter
+      <PickFilter
         label="Model"
         placeholder="Choose a model"
         value={filters.model}
@@ -119,7 +66,7 @@ export const AgentsFilterBar = ({
           set({ ...filters, model: undefined });
         }}
       />
-      <AgentFilter
+      <PickFilter
         label="Activity"
         placeholder="Choose one"
         value={filters.activity}

@@ -3,6 +3,7 @@ import { Button } from '#ui/button/index';
 import { Add01Icon, ArrowDown01Icon, Cancel01Icon, Icon } from '#ui/icon/index';
 import { cn } from '#ui/styling/index';
 import { Popover } from '#ui/surfaces/index';
+import { PickOne } from './pick-one';
 
 /** A filter's pill and the panel that sets it. */
 export type FilterChipProps = {
@@ -142,3 +143,56 @@ export const FilterRow = ({ children, active, onClearAll, end, className }: Filt
     )}
   </div>
 );
+
+/** One choice a pick filter offers. */
+export type PickChoice = { readonly value: string; readonly label: string };
+
+export type PickFilterProps = {
+  label: string;
+  placeholder: string;
+  value: string | undefined;
+  /** The words the pill shows for the value set; the value itself when left out. */
+  shown?: string | undefined;
+  choices: readonly PickChoice[];
+  onPick: (value: string) => void;
+  onClear: () => void;
+};
+
+/**
+ * A filter that picks one value, as on Runs: its panel starts from the value set, and Apply sets the value picked.
+ * @param props The filter's name, its value, its choices and its handlers.
+ * @returns The pill.
+ */
+export const PickFilter = ({
+  label,
+  placeholder,
+  value,
+  shown,
+  choices,
+  onPick,
+  onClear,
+}: PickFilterProps) => {
+  const [draft, setDraft] = useState(value ?? '');
+  return (
+    <FilterChip
+      label={label}
+      value={shown ?? value}
+      applyDisabled={draft === '' || draft === value}
+      onOpenChange={(open) => {
+        if (open) setDraft(value ?? '');
+      }}
+      onApply={() => {
+        onPick(draft);
+      }}
+      onClear={onClear}
+    >
+      <PickOne
+        label={label}
+        value={draft}
+        options={choices}
+        onValueChange={setDraft}
+        placeholder={placeholder}
+      />
+    </FilterChip>
+  );
+};

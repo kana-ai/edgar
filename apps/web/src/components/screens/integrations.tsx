@@ -15,12 +15,11 @@ import { useShell } from '#web/components/shell/provider';
 import { say } from '#web/components/shell/toasts';
 import { addCheckOf, copiedCommand } from '#web/library/services/integrations';
 
-/** Integrations' data, whether the person may act, and the frame's facts. */
+/** Integrations' data and the frame's facts; only an Admin reaches this screen. */
 export type IntegrationsViewProps = {
   readonly integrations: Remote<IntegrationsData, 'unavailable'>;
   /** The built-in extensions still to add, each with its change to edgar.config.ts. */
   readonly choices: readonly AddChoice[];
-  readonly canManage: boolean;
   readonly waitingCount: number;
 };
 
@@ -104,7 +103,7 @@ function useAddition(
 }
 
 /**
- * Integrations wired to the router: a row opens its panel, a failing row's fix copies the command the doctor names, Check all runs the doctor again by drawing the page anew, and Add extension guides an admin through the change to edgar.config.ts, which EDGAR never writes.
+ * Integrations wired to the router: a row opens its panel and Escape closes it, a failing row's fix copies the command the doctor names, Check all runs the doctor again by drawing the page anew, and Add extension guides an Admin through the change to edgar.config.ts, which EDGAR never writes. Search and the filters narrow the rows in the page.
  * shortcut: reconnecting an extension has no route, so a fix only copies its command. Pausing a feed has routes, per project and mount, but no read route says whether a feed is paused, so a feeder row has no switch; pause the whole workspace in Settings meanwhile, and add the switch once a route sends each feed's state.
  * @param props Integrations' data.
  * @returns The Integrations screen.
@@ -126,13 +125,11 @@ export function IntegrationsView(props: IntegrationsViewProps) {
       nav={nav}
       waitingCount={props.waitingCount}
       accountName={accountName}
-      canManage={props.canManage}
       integrations={checked(props.integrations, checking)}
       setup={setup}
       selectedId={selectedId}
       addition={adding.addition}
       onSelect={setSelectedId}
-      onOpenFeeder={setSelectedId}
       onAction={(_id, action) => {
         const command = copiedCommand(action);
         if (command !== undefined) copyText(command, 'Copied', say);
