@@ -11,7 +11,10 @@ import {
   membersMeta,
   pageMeta,
   pauseNote,
+  quietLabel,
+  reminderOptions,
   spentShare,
+  waitLabel,
 } from '#ui/screens/settings/settings-logic';
 import { SETTINGS } from '#ui/screens/fixtures/index';
 import type { Member, Role, SettingsData } from '#ui/screens/settings/types';
@@ -124,5 +127,29 @@ describe('pauseNote', () => {
       'Paused by Ada Park at 14:20. 3 runs are waiting to start.',
       'Paused by Ada Park at 14:20. 1 run is waiting to start.',
     ]);
+  });
+});
+
+describe('reminders', () => {
+  test('words a wait and quiet hours the way people read them', () => {
+    expect([
+      waitLabel('1m'),
+      waitLabel('30m'),
+      waitLabel('1h'),
+      waitLabel('24h'),
+      waitLabel('2d'),
+    ]).toEqual(['1 minute', '30 minutes', '1 hour', '24 hours', '2d']);
+    expect([quietLabel('20:00-08:00'), quietLabel('off')]).toEqual(['20:00 to 08:00', 'None']);
+  });
+
+  test('offers the saved value when edgar.toml holds one the list does not', () => {
+    expect(reminderOptions(['1h', '4h'], '4h', waitLabel)).toEqual([
+      { value: '1h', label: '1 hour' },
+      { value: '4h', label: '4 hours' },
+    ]);
+    expect(reminderOptions(['1h', '4h'], '90m', waitLabel).at(-1)).toEqual({
+      value: '90m',
+      label: '90 minutes',
+    });
   });
 });

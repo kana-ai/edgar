@@ -155,6 +155,75 @@ export const LimitsSection = z
 /** `[limits]`, parsed. */
 export type LimitsSection = z.infer<typeof LimitsSection>;
 
+/** A wait as `[reminders]` writes it: a whole number of minutes or hours, such as 30m or 4h. */
+const waitPattern = /^([1-9]\d{0,3})([mh])$/;
+
+/** Quiet hours as `[reminders]` writes them: two 24-hour clock times, such as 20:00-08:00. */
+const quietPattern = /^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$/;
+
+/**
+ * Reads a wait of `[reminders]` in minutes.
+ * @param wait The wait as written, such as 30m or 4h.
+ * @returns The minutes, or undefined when it is not written that way.
+ */
+export function waitMinutes(wait: string): number | undefined {
+  const match = waitPattern.exec(wait);
+  if (match === null) return undefined;
+  return Number(match[1]) * (match[2] === 'h' ? 60 : 1);
+}
+
+/**
+ * Reads the quiet hours of `[reminders]` as minutes after midnight; the window runs past midnight when it ends before it starts.
+ * @param quiet The quiet hours as written, such as 20:00-08:00, or off.
+ * @returns Where the window starts and ends, or undefined for off, a malformed value or a window of no length.
+ */
+export function quietMinutes(
+  quiet: string,
+): { readonly from: number; readonly to: number } | undefined {
+  const match = quietPattern.exec(quiet);
+  if (match === null) return undefined;
+  const [from, to] = [
+    Number(match[1]) * 60 + Number(match[2]),
+    Number(match[3]) * 60 + Number(match[4]),
+  ];
+  return from === to ? undefined : { from, to };
+}
+
+/**
+ * A wait of `[reminders]` between two bounds, with its default.
+ * @param name The setting, for the message.
+ * @param bounds The shortest and longest wait, in minutes and as written.
+ * @param fallback The default, as written.
+ * @returns The schema.
+ */
+function wait(
+  name: string,
+  bounds: { readonly least: number; readonly most: number; readonly words: string },
+  fallback: string,
+) {
+  return z
+    .string(`set ${name} to a wait such as 30m or 4h`)
+    .refine((value) => {
+      const minutes = waitMinutes(value);
+      return minutes !== undefined && minutes >= bounds.least && minutes <= bounds.most;
+    }, `set ${name} to minutes or hours ${bounds.words}, such as 30m or 4h`)
+    .default(fallback);
+}
+
+/** `[reminders]`: whether EDGAR reminds the person a waiting run waits on, off unless set; how long a run waits before the first reminder and between the ones after it; and the quiet hours with no reminder, in the zone EDGAR_TIME_ZONE names, off unless set. */
+const RemindersSection = z.strictObject({
+  enabled: z.boolean('set enabled to true or false').default(false),
+  first_after: wait('first_after', { least: 5, most: 1440, words: 'from 5m to 24h' }, '1h'),
+  every: wait('every', { least: 15, most: 10_080, words: 'from 15m to 168h' }, '4h'),
+  quiet: z
+    .string('set quiet to off, or to two times such as 20:00-08:00')
+    .refine(
+      (value) => value === 'off' || quietMinutes(value) !== undefined,
+      'set quiet to off, or to two different 24-hour times such as 20:00-08:00',
+    )
+    .default('off'),
+});
+
 /** `[checks]` of the workspace file: `scripts`, a folder relative to the workspace root whose top-level files every project check and setup step finds first on its PATH, as read-only copies; unset by default. */
 const ChecksSection = z.strictObject({
   scripts: z
@@ -239,6 +308,7 @@ export const WorkspaceFile = z.strictObject({
     slot_days: DEFAULT_SLOT_DAYS,
   }),
   limits: LimitsSection.default(DEFAULT_LIMITS),
+  reminders: RemindersSection.optional(),
   agents: z
     .strictObject({ skills: z.array(skillName).max(32).default([]) })
     .default({ skills: [] }),

@@ -60,6 +60,12 @@ review_passes = 3
 large_diff_lines = 200
 min_free_disk_gb = 2
 
+[reminders]
+enabled = true
+first_after = "1h"
+every = "4h"
+quiet = "20:00-08:00"
+
 [agents]
 skills = ["standards"]
 
@@ -164,6 +170,19 @@ Limits on what a card run and a Chat answer do. Every key is optional, and an un
 | `daily_usd`          | above 0, to 1000000 | none    | The most the workspace may spend on models in a UTC day, in dollars, over every project, Chat answers included. Once the day's spend reaches it, no new run starts, a Chat answer's included: it waits, and starts on its own the next UTC day, or after a restart with the cap raised. Runs already going carry on, so the day can end a little over the cap. A worker looks once a minute, and the first look that finds a cap reached sends one `unhealthy` [health notice](../guides/email.md#health-notices) for that day, or that month for `monthly_usd`, saying what was spent and until when new runs wait. Absent, the day has no money cap. |
 | `monthly_usd`        | above 0, to 1000000 | none    | The same over a UTC calendar month. The Usage route reads both caps, what each window spent and whether new runs wait, as `limits`, for a reader who sees every project. The Usage page shows them beside the day and the month, draws the daily cap on its chart, and says when new runs wait.                                                                                                                                                                                                                                                                                                                                                        |
 | `run_usd`            | above 0, to 1000000 | none    | The money cap each new run gets, in dollars: what one run may spend on models before it stops and asks a person to raise its budget or stop. It is no more than `daily_usd` when both are set. A run keeps the cap it started with, and a retry keeps it too. Chat answers keep `chat_answer_usd`. Absent, a run has no money cap. Settings › Budgets shows and changes it with `daily_usd` and `monthly_usd`.                                                                                                                                                                                                                                         |
+
+### [reminders]
+
+Optional. Reminders for a run that waits on a person, such as a question or an approval. The first notice goes out when the run starts waiting; reminders are the ones after it. Without this table, or with `enabled = false`, nothing is reminded. Every key is optional, and an unknown key is refused. Edgar reads them when it starts, so a change applies after a restart. Settings › Reminders shows and changes them.
+
+| Key           | Type                                   | Default | Meaning                                                                                                                                                                                                                                                                               |
+| ------------- | -------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`     | `true` or `false`                      | `false` | Whether EDGAR reminds people at all.                                                                                                                                                                                                                                                  |
+| `first_after` | minutes or hours, from `5m` to `24h`   | `"1h"`  | How long a run waits on a person before the first reminder, written as `30m` or `2h`.                                                                                                                                                                                                 |
+| `every`       | minutes or hours, from `15m` to `168h` | `"4h"`  | How long between the reminders after the first, until someone answers or the run stops waiting.                                                                                                                                                                                       |
+| `quiet`       | `"off"`, or `"HH:MM-HH:MM"`            | `"off"` | The hours with no reminders, such as `"20:00-08:00"`, which runs past midnight. A reminder due in them waits for the end of the window, and only the latest one due is sent, not each one missed. The times are in the zone `EDGAR_TIME_ZONE` names for edgard, UTC when it is unset. |
+
+A worker looks once a minute. Each reminder is queued once, however many workers look, on the channels the person chose for a run that waits on them in Settings › Notifications. Only the person who started the run is reminded, since a run does not record who else may answer. A reminder reaches them as a Slack direct message or an email, the way every notice for one person does, and repeats the question the run waits on.
 
 ### [agents]
 

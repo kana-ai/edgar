@@ -6,6 +6,7 @@ import {
   adminOf,
   adminPages,
   budgetsOf,
+  remindersOf,
   changeStateOf,
   conflictOf,
   deniedOf,
@@ -161,6 +162,7 @@ describe('pages', () => {
         'members',
         'models',
         'budgets',
+        'reminders',
         'pause',
         'files',
       ],
@@ -402,6 +404,38 @@ describe('budgetsOf', () => {
 
   test('reads no budget from another table', () => {
     expect(budgetsOf('[workspace]\ndaily_usd = 9\n', undefined).daily).toBe('');
+  });
+});
+
+describe('remindersOf', () => {
+  const zone = 'Europe/Berlin · UTC+1';
+
+  test('reads [reminders] as written, with the zone quiet hours follow', () => {
+    const set = `${content}\n[reminders]\nenabled = true # on\nfirst_after = "30m"\nevery = "2h"\nquiet = "20:00-08:00"\n`;
+    expect(remindersOf(set, zone)).toEqual({
+      enabled: true,
+      firstAfter: '30m',
+      every: '2h',
+      quiet: '20:00-08:00',
+      zone,
+    });
+  });
+
+  test('shows the defaults edgard applies when a key or the table is not set', () => {
+    expect([
+      remindersOf(content, zone),
+      remindersOf(`${content}\n[reminders]\nevery = "8h"\n`, zone),
+    ]).toEqual([
+      { enabled: false, firstAfter: '1h', every: '4h', quiet: 'off', zone },
+      { enabled: false, firstAfter: '1h', every: '8h', quiet: 'off', zone },
+    ]);
+  });
+
+  test('reads no reminder setting from another table', () => {
+    expect(remindersOf('[workspace]\nenabled = true\nevery = "8h"\n', zone)).toMatchObject({
+      enabled: false,
+      every: '4h',
+    });
   });
 });
 

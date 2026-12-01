@@ -85,6 +85,7 @@ const whereOf = {
   members: 'Members',
   models: 'Model access',
   budgets: 'Budgets',
+  reminders: 'Reminders',
   keys: 'Model keys',
   pause: 'Pause new work',
   files: 'Files',
@@ -479,8 +480,7 @@ function withDraft(
 }
 
 /**
- * Settings wired to the address and the settings actions: Profile, Preferences, Notifications and Model keys for everyone, and General, Members, Model access, Budgets, Pause new work and Files for an admin, with one change at a time saved to edgar.toml and members' roles as its [access] grants.
- * shortcut: Reminders has no route, so the kit does not list it; list it when its route lands.
+ * Settings wired to the address and the settings actions: Profile, Preferences, Notifications and Model keys for everyone, and General, Members, Model access, Budgets, Reminders, Pause new work and Files for an admin, with one change at a time saved to edgar.toml and members' roles as its [access] grants.
  * @param props Settings' data and the page.
  * @returns The Settings screen.
  */

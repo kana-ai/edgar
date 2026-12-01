@@ -319,6 +319,7 @@ const routedPreset = parsePresetFile(
     '[[access.grants]]\nemail = "lead@example.com"\nrole = "admin"',
     '[[access.grants]]\nemail = "ada@example.com"\nrole = "operator"\nproject = "web"\ngithub_id = 583231',
     '[workers]\nslots = 8\n[limits]\nmax_attempts = 10\nprs_per_hour = 1000\nchat_answer_usd = 2.5',
+    '[reminders]\nenabled = true\nquiet = "20:00-08:00"',
     '[routing]\ndefault_project = "api"',
     '[checks]\nscripts = "bin"',
     '[workflows."card.to-pr"]\nreview_growth_ratio = 2',
@@ -341,7 +342,7 @@ const routedPreset = parsePresetFile(
   ].join('\n'),
 );
 
-describe('a preset with access, workers, limits, routing and checks', () => {
+describe('a preset with access, workers, limits, reminders, routing and checks', () => {
   test('writes them into edgar.toml files that load as one workspace with the same values', async () => {
     const root = await mkdtemp(join(tmpdir(), 'edgar-init-'));
     folders.push(root);
@@ -362,6 +363,7 @@ describe('a preset with access, workers, limits, routing and checks', () => {
           },
           workers: { processes: 'auto', slots: 8 },
           limits: { max_attempts: 10, prs_per_hour: 1000, prs_per_day: 40, chat_answer_usd: 2.5 },
+          reminders: { enabled: true, first_after: '1h', every: '4h', quiet: '20:00-08:00' },
           routing: { default_project: 'api' },
           checks: { scripts: 'bin' },
           workflows: { 'card.to-pr': { review_growth_ratio: 2 } },
