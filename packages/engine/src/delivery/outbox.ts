@@ -3,7 +3,7 @@ import { jsonb, type DatabaseTransaction, type JsonValue } from '@edgar/database
 import type { Redact } from '@edgar/runtime';
 import { sql } from 'kysely';
 import { z } from 'zod';
-import { failureJson } from '../store/guard';
+import { failureJson } from '../store/failure';
 import {
   deliveryLeaseEnd,
   finishSettle,

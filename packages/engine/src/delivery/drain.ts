@@ -20,7 +20,8 @@ import {
 import { sql, type RawBuilder } from 'kysely';
 import { backoffSeconds, deliveryRetryPolicy } from '../budget/budget';
 import { errors } from '../error';
-import { append, failureJson } from '../store/guard';
+import { failureJson } from '../store/failure';
+import { append } from '../store/guard';
 import { newLeaseToken, tokenHash } from '../store/leases';
 import type { EngineLog } from '../scheduler/holder';
 
