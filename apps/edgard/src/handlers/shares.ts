@@ -1,6 +1,8 @@
-import type { Scope } from '@edgar/access';
+import { authorize, type Scope } from '@edgar/access';
 import { err, ok, problem, type Environment, type Problem, type Result } from '@edgar/core';
 import { read, transaction, type Database } from '@edgar/database';
+import { recordAudit } from '@edgar/engine';
+import { createHash } from 'node:crypto';
 import { sql } from 'kysely';
 import { secretsOf } from '../cards/ports';
 import { errors } from '../error';
@@ -10,6 +12,24 @@ const shortestSecret = 8;
 
 /** The longest text a link shares. */
 const longestText = 400_000;
+
+/**
+ * Hashes a link's token: only the hash is stored, so a copy of the database opens no link.
+ * @param token The token in the link.
+ * @returns The SHA-256 of the token, in hex.
+ */
+function hashOf(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+/**
+ * Names the member a scope acts for, or null for the local socket.
+ * @param scope Who asks.
+ * @returns The member id, or null.
+ */
+function actorOf(scope: Scope) {
+  return scope.principal.kind === 'member' ? scope.principal.member : null;
+}
 
 /** A shared text as its public page shows it. */
 export interface SharedText {
@@ -69,23 +89,38 @@ export type Share = (
 ) => Promise<Result<{ readonly token: string; readonly url: string }, Problem>>;
 
 /**
- * Builds the share of a text: refused when it holds a workspace secret, else kept under a random token whose link anyone may open.
+ * Builds the share of a text: an Operator or Admin only, refused when the text holds a workspace secret, else kept under the hash of a random token whose link anyone may open, and written to the audit log.
  * @param dependencies The database, the public address and the secrets.
  * @returns The share.
  */
 export function createShare(dependencies: ShareDependencies): Share {
   const { database, secrets } = dependencies;
   return async (mountId, scope, text) => {
+    const allowed = authorize(scope, 'run.retry', undefined);
+    if (!allowed.ok) return allowed;
     if (text.length === 0 || text.length > longestText)
       return err(problem(errors, 'error_share_invalid', { length: text.length }));
     if (holdsSecret(text, secrets)) return err(problem(errors, 'error_share_secret'));
     const token = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('hex');
-    const member = scope.principal.kind === 'member' ? scope.principal.member : null;
+    const tokenHash = hashOf(token);
+    const actor = actorOf(scope);
     const kept = await transaction(database, async (open) => {
       await open
         .insertInto('shares')
-        .values({ token, mount_id: mountId, title: titleOf(text), text, created_by: member })
+        .values({
+          token_hash: tokenHash,
+          mount_id: mountId,
+          title: titleOf(text),
+          text,
+          created_by: actor,
+        })
         .execute();
+      await recordAudit(open, {
+        actor,
+        action: 'share.created',
+        target: mountId,
+        detail: { link: tokenHash.slice(0, 12) },
+      });
       return ok(undefined);
     });
     if (!kept.ok) return kept;
@@ -93,28 +128,45 @@ export function createShare(dependencies: ShareDependencies): Share {
   };
 }
 
-/** Stops a public link a mount made. */
-export type Unshare = (mountId: string, token: string) => Promise<Result<undefined, Problem>>;
+/** Stops a public link a mount made, for the person who asked. */
+export type Unshare = (
+  mountId: string,
+  scope: Scope,
+  token: string,
+) => Promise<Result<undefined, Problem>>;
 
 /**
- * Builds the stop of a public link: the mount's own token is marked stopped, once; a token of another mount, or none, is error_share_unknown.
+ * Builds the stop of a public link: the mount's own link is marked stopped and written to the audit log the first time; stopping it again changes nothing; a token of another mount, or none, is error_share_unknown.
  * @param dependencies The database.
  * @returns The stop.
  */
 export function createUnshare(dependencies: Pick<ShareDependencies, 'database'>): Unshare {
   const { database } = dependencies;
-  return async (mountId, token) =>
+  return async (mountId, scope, token) =>
     transaction(database, async (open) => {
-      const stopped = await open
-        .updateTable('shares')
-        .set({ revoked_at: sql<Date>`coalesce(revoked_at, now())` })
-        .where('token', '=', token)
+      const tokenHash = hashOf(token);
+      const link = await open
+        .selectFrom('shares')
+        .select('revoked_at')
+        .where('token_hash', '=', tokenHash)
         .where('mount_id', '=', mountId)
-        .returning('token')
+        .forUpdate()
         .executeTakeFirst();
-      return stopped === undefined
-        ? err(problem(errors, 'error_share_unknown', { mount: mountId }))
-        : ok(undefined);
+      if (link === undefined)
+        return err(problem(errors, 'error_share_unknown', { mount: mountId }));
+      if (link.revoked_at !== null) return ok(undefined);
+      await open
+        .updateTable('shares')
+        .set({ revoked_at: sql<Date>`now()` })
+        .where('token_hash', '=', tokenHash)
+        .execute();
+      await recordAudit(open, {
+        actor: actorOf(scope),
+        action: 'share.revoked',
+        target: mountId,
+        detail: { link: tokenHash.slice(0, 12) },
+      });
+      return ok(undefined);
     });
 }
 
@@ -122,26 +174,30 @@ export function createUnshare(dependencies: Pick<ShareDependencies, 'database'>)
 export type FindShare = (token: string) => Promise<Result<SharedText | undefined, Problem>>;
 
 /**
- * Builds the read behind a public page: a token not stopped, whose text holds no workspace secret now, since the secrets may have changed since it was shared.
- * @param dependencies The database and the secrets.
+ * Builds the read behind a public page: a link not stopped, of a mount the workspace still loads, whose text holds no workspace secret now, since the secrets may have changed since it was shared.
+ * @param dependencies The database, the secrets and the ids of the mounts loaded now.
  * @returns The read.
  */
 export function createFindShare(
-  dependencies: Pick<ShareDependencies, 'database' | 'secrets'>,
+  dependencies: Pick<ShareDependencies, 'database' | 'secrets'> & {
+    readonly mounts: ReadonlySet<string>;
+  },
 ): FindShare {
-  const { database, secrets } = dependencies;
+  const { database, secrets, mounts } = dependencies;
   return async (token) => {
     if (!/^[0-9a-f]{32}$/.test(token)) return ok(undefined);
     const row = await read(database, (reader) =>
       reader
         .selectFrom('shares')
-        .select(['title', 'text', 'created_at'])
-        .where('token', '=', token)
+        .select(['mount_id', 'title', 'text', 'created_at'])
+        .where('token_hash', '=', hashOf(token))
         .where('revoked_at', 'is', null)
         .executeTakeFirst(),
     );
     if (!row.ok) return row;
-    if (row.value === undefined || holdsSecret(row.value.text, secrets)) return ok(undefined);
-    return ok({ title: row.value.title, text: row.value.text, createdAt: row.value.created_at });
+    const found = row.value;
+    if (found === undefined || !mounts.has(found.mount_id) || holdsSecret(found.text, secrets))
+      return ok(undefined);
+    return ok({ title: found.title, text: found.text, createdAt: found.created_at });
   };
 }

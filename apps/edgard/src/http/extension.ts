@@ -172,7 +172,7 @@ async function requestOf(
     write: (order) => serving.write(mountId, scope, order),
     writing: (runId) => serving.writing(mountId, scope, runId),
     share: (text) => serving.share(mountId, scope, text),
-    unshare: (token) => serving.unshare(mountId, token),
+    unshare: (token) => serving.unshare(mountId, scope, token),
   });
 }
 

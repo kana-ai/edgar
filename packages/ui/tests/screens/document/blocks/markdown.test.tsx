@@ -34,7 +34,7 @@ describe('MarkdownText', () => {
       onCall: () => Promise.resolve({ ok: true }),
     };
     const text =
-      '[run](/runs/r1) [pr](https://github.com/o/r/pull/1) [away](//evil.example) [js](javascript:alert(1))';
+      '[run](/runs/r1) [pr](https://github.com/o/r/pull/1) [away](//evil.example) [slash](/\\evil.example) [js](javascript:alert(1))';
     const { container } = render(<MarkdownText text={text} context={context} />);
     const hrefs = [...container.querySelectorAll('a')].map((anchor) => anchor.getAttribute('href'));
     expect(hrefs).toEqual(['/runs/r1', 'https://github.com/o/r/pull/1']);

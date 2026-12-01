@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { refused, type Outcome } from '../outcome/envelope';
 import { Refusal, refusalStatus } from '../outcome/refusal';
 import { routes, type InputOf, type OutputOf, type RouteName } from '../routes/table';
-import { extensionRequestOf, requestOf, type PreparedRequest } from './request';
+import { extensionRequestOf, insideMount, requestOf, type PreparedRequest } from './request';
 
 /** Where edgard answers: an origin, with a bearer token through a proxy, or a unix socket on the same machine. */
 export interface ClientOptions {
@@ -187,10 +187,18 @@ export function createClient(options: ClientOptions): Client {
     call: (name, input, signal) => callRoute(options, name, input, signal),
     invoke: (name, input, signal) => callRoute(options, name, input, signal),
     extension: (method, mountId, path, input, signal) =>
-      callExtension(
-        options,
-        extensionRequestOf(options.origin, method, mountId, path, input),
-        signal,
-      ),
+      insideMount(mountId, path)
+        ? callExtension(
+            options,
+            extensionRequestOf(options.origin, method, mountId, path, input),
+            signal,
+          )
+        : Promise.resolve(
+            refused(
+              'invalid_input',
+              'This address leaves the extension it names.',
+              'Use the mount id and a path of its own routes.',
+            ),
+          ),
   };
 }

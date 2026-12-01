@@ -65,7 +65,7 @@ export const parseMarkdown = (text: string): readonly MarkdownPart[] => {
 };
 
 const INLINE =
-  /`([^`]+)`|\*\*([^*]+)\*\*|\*([^*\s][^*]*)\*|(?<![\w])_([^_]+)_(?![\w])|\[([^\]]+)\]\(((?:https:\/\/|\/(?!\/))[^)\s]*)\)/g;
+  /`([^`]+)`|\*\*([^*]+)\*\*|\*([^*\s][^*]*)\*|(?<![\w])_([^_]+)_(?![\w])|\[([^\]]+)\]\(((?:https:\/\/|\/(?![/\\]))[^)\s]*)\)/g;
 
 /**
  * Draws a line's marks: `code`, **bold** and *bold* in ink, _italic_, and links to the app or over https; anything else stays text.

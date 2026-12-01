@@ -430,7 +430,7 @@ export interface Shares {
   revoked_at: Timestamp | null;
   text: string;
   title: string | null;
-  token: string;
+  token_hash: string;
 }
 
 export interface Signals {

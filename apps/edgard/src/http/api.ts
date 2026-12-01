@@ -224,6 +224,7 @@ function publicOf(
   database: Database,
   runsRoot: string | undefined,
   secrets: readonly string[],
+  mounts: readonly ExtensionMount[],
 ): Endpoints['api'] {
   const images = publicImages({
     files: runsRoot === undefined ? {} : { runsRoot },
@@ -231,7 +232,11 @@ function publicOf(
     limiter: createLimiter({ limit: 600, windowMs: 60_000 }),
   });
   const shares = publicShares({
-    find: createFindShare({ database, secrets }),
+    find: createFindShare({
+      database,
+      secrets,
+      mounts: new Set(mounts.map((mount) => mount.mountId)),
+    }),
     limiter: createLimiter({ limit: 600, windowMs: 60_000 }),
   });
   return (request, address) =>
@@ -271,14 +276,15 @@ function handlerDependencies(api: Held, runsRoot: string | undefined): HandlerDe
 }
 
 /**
- * Builds the extension routes once with the API's host context, and their ports over the API's database: writing runs, shared texts and the caller's name, with the secret values no shared text may hold.
+ * Builds the extension routes once with the API's host context, and their ports over the API's database: writing runs, shared texts and the caller's name; and the public endpoint, which serves the shared texts and run images.
  * @param api What the API holds: the workspace, its variables, mounts and host context, the database, the log and the service configuration.
- * @returns The routes with their ports, and the secret values.
+ * @param runsRoot The runs folder, when the sessions are configured.
+ * @returns The routes with their ports, and the public endpoint.
  */
-function servingOf(api: Held): {
-  readonly serving: ExtensionServing;
-  readonly secrets: readonly string[];
-} {
+function servingOf(
+  api: Held,
+  runsRoot: string | undefined,
+): { readonly serving: ExtensionServing; readonly pub: Endpoints['api'] } {
   const { workspace, environment, mounts, database, logger } = api;
   const { release, publicAddress } = api.configuration;
   const host = { ...mountHost(environment, database, mounts, logger), ...api.context };
@@ -293,7 +299,7 @@ function servingOf(api: Held): {
     share: createShare({ database, publicAddress, secrets }),
     unshare: createUnshare({ database }),
   };
-  return { serving, secrets };
+  return { serving, pub: publicOf(database, runsRoot, secrets, mounts) };
 }
 
 /**
@@ -358,9 +364,9 @@ export async function startApi(
     log: logger,
     maxBodyBytes: 64 * 1024,
   };
-  const { serving, secrets } = servingOf(held);
+  const { serving, pub } = servingOf(held, runsRoot);
   return ok({
-    endpoints: { ...servedOf(options, serving), pub: publicOf(database, runsRoot, secrets) },
+    endpoints: { ...servedOf(options, serving), pub },
     local: servedOf({ ...options, local: true }, serving),
     stop: () => database.destroy(),
   });

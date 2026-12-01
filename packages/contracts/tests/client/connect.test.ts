@@ -160,6 +160,20 @@ describe('client.extension', () => {
     expect(bodies).toEqual(['{"model":"fable"}']);
   });
 
+  it.each([
+    ['kana', '/../../v1/runs'],
+    ['kana', '/notes/./x'],
+    ['Kana', '/releases'],
+    ['..', '/releases'],
+    ['kana', 'releases'],
+  ])('sends nothing for %s %s, an address that leaves its mount', async (mountId, path) => {
+    const seen: Headers[] = [];
+    const client = createClient({ origin: 'https://edgar.test', fetch: answering(200, {}, seen) });
+    const outcome = await client.extension('POST', mountId, path, {});
+    expect(outcome.ok ? 'sent' : outcome.error.code).toBe('invalid_input');
+    expect(seen).toHaveLength(0);
+  });
+
   it('passes a refusal on and breaks on a status outside the contract', async () => {
     const refusal: Refusal = {
       code: 'not_permitted',

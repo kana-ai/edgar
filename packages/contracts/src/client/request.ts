@@ -59,6 +59,20 @@ export function extensionRequestOf(
 }
 
 /**
+ * Tells whether an extension address stays inside its mount: a lowercase slug for the mount, and a path from `/` with no `.` or `..` part, which a URL would resolve to a core route.
+ * @param mountId The mount.
+ * @param path The route's path.
+ * @returns True when the address may be sent.
+ */
+export function insideMount(mountId: string, path: string): boolean {
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(mountId) || !path.startsWith('/')) return false;
+  return path
+    .split('/')
+    .slice(1)
+    .every((part) => part !== '.' && part !== '..');
+}
+
+/**
  * Puts a path and its input on an origin: the query of a GET, the JSON body of any other method; undefined values stay out.
  * @param origin Where edgard answers; a trailing slash is ignored.
  * @param method The method.

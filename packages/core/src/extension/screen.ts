@@ -1,10 +1,10 @@
 import { z } from 'zod';
 
-/** A link a screen may follow: its own query (`?…`), a page of the app (`/…`), or an outside page over https; never another scheme or a protocol-relative address. */
+/** A link a screen may follow: its own query (`?…`), a page of the app (`/…`), or an outside page over https; never another scheme, a protocol-relative address, or `/\` that a browser reads as one. */
 const Href = z
   .string()
   .max(2_000)
-  .regex(/^(\?|\/(?!\/)|https:\/\/)/, 'use ?query, /path or https://');
+  .regex(/^(\?|\/(?![/\\])|https:\/\/)/, 'use ?query, /path or https://');
 
 /** A short line of text, such as a label or a cell. */
 const Line = z.string().max(300);

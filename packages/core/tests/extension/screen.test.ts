@@ -52,12 +52,15 @@ describe('a screen document', () => {
     expect(parsed.success).toBe(true);
   });
 
-  test.each(['javascript:alert(1)', '//evil.example', 'http://plain.example', 'data:text/html,x'])(
-    'refuses a link to %s',
-    (href) => {
-      expect(ScreenAction.safeParse(linkTo(href)).success).toBe(false);
-    },
-  );
+  test.each([
+    'javascript:alert(1)',
+    '//evil.example',
+    '/\\evil.example',
+    'http://plain.example',
+    'data:text/html,x',
+  ])('refuses a link to %s', (href) => {
+    expect(ScreenAction.safeParse(linkTo(href)).success).toBe(false);
+  });
 
   test.each(['?page=2', '/runs/r1', 'https://github.com/o/r/pull/1'])(
     'allows a link to %s',
