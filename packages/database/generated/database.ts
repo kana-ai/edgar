@@ -178,6 +178,9 @@ export interface Feeds {
   extension: string;
   id: Generated<string>;
   name: string;
+  pause_reason: string | null;
+  paused_at: Timestamp | null;
+  paused_by: string | null;
   poll_seconds: number;
   project_id: string;
   settings: Json;

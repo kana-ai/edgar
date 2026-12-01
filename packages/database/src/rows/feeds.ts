@@ -14,6 +14,9 @@ export const feedRow = z.strictObject({
   poll_seconds: integer,
   created_at: timestamp,
   archived_at: timestamp.nullable(),
+  paused_by: z.uuid().nullable(),
+  paused_at: timestamp.nullable(),
+  pause_reason: z.string().nullable(),
 });
 
 /** A row of `cursors`. */

@@ -10,7 +10,7 @@ export const feedTrusts = ['team', 'outside'] as const;
 /** The states a stored version of a feed item can be in. */
 export const feedItemStates = ['open', 'closed', 'merged'] as const;
 
-/** The `feeds` table: one row per feeder of a project, archived when it leaves the configuration. */
+/** The `feeds` table: one row per feeder of a project, archived when it leaves the configuration, with who paused it, when and why while it is paused. */
 export interface FeedsTable {
   readonly id: Generated<string>;
   readonly project_id: string;
@@ -21,6 +21,9 @@ export interface FeedsTable {
   readonly poll_seconds: number;
   readonly created_at: Generated<Date>;
   readonly archived_at: Date | null;
+  readonly paused_by: string | null;
+  readonly paused_at: Date | null;
+  readonly pause_reason: string | null;
 }
 
 /** The `cursors` table: where each feed resumes, moved only by compare-and-swap on `version`. */
