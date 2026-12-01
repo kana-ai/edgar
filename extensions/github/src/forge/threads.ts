@@ -41,6 +41,11 @@ const submitDocument = `mutation($input: SubmitPullRequestReviewInput!) {
   submitPullRequestReview(input: $input) { pullRequestReview { id } }
 }`;
 
+/** Deletes a pending review, so replies it holds are never submitted after they went out on their own. */
+const deleteDocument = `mutation($input: DeletePullRequestReviewInput!) {
+  deletePullRequestReview(input: $input) { pullRequestReview { id } }
+}`;
+
 /** Marks a review thread resolved. */
 const resolveDocument = `mutation($input: ResolveReviewThreadInput!) {
   resolveReviewThread(input: $input) { thread { id isResolved } }
@@ -203,6 +208,26 @@ async function batched(
 }
 
 /**
+ * Deletes the pending review a refused batch left, read again since the batch may have opened it, so the replies it holds never reach the pull request a second time with the next round's review.
+ * shortcut: a failed delete is passed over, so the replies still go out on their own; the next round's batch then submits the leftover, which repeats them once.
+ * @param context The token and the fetcher.
+ * @param batch The repository, pull request and replies.
+ * @param signal Cancels the calls.
+ * @returns Once the pending review is deleted, or none was left.
+ */
+async function discarded(
+  context: GithubForgeContext,
+  batch: NoteReplies,
+  signal: AbortSignal,
+): Promise<void> {
+  const again = await planOf(context, batch, signal);
+  const pending = again.ok ? again.value?.pending : undefined;
+  if (pending === undefined) return;
+  const input = { pullRequestReviewId: pending };
+  await mutate(context, batch.repository, { document: deleteDocument, input }, z.unknown(), signal);
+}
+
+/**
  * Posts each owed reply on its own in its note's thread, as replies went before GitHub took them as one review; a note GitHub no longer has gets none.
  * @param context The token and the fetcher.
  * @param batch The repository and pull request.
@@ -225,7 +250,7 @@ async function oneByOne(
 }
 
 /**
- * Replies in the threads of several review notes as one review, so the pull request's timeline shows one event, each reply once per its operation id, then resolves each of those threads; a lost answer's pending review is submitted on the next call. When GitHub refuses the review, each owed reply is posted on its own instead, so none is lost.
+ * Replies in the threads of several review notes as one review, so the pull request's timeline shows one event, each reply once per its operation id, then resolves each of those threads; a lost answer's pending review is submitted on the next call. When GitHub refuses the review, the pending review it may have left is deleted and each owed reply is posted on its own instead, so none is lost or repeated.
  * @param context The token and the fetcher.
  * @param batch The repository, pull request and replies.
  * @param signal Cancels the calls.
@@ -250,6 +275,7 @@ export async function replyNotes(
     const refused =
       !sent.ok && sent.error.progress === 'refused' && sent.error.retry !== 'temporary';
     if (!sent.ok && !refused) return sent;
+    if (refused) await discarded(context, batch, signal);
     const alone = refused ? await oneByOne(context, batch, owed, signal) : ok(undefined);
     if (!alone.ok) return alone;
   }

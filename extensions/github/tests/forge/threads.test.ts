@@ -160,6 +160,7 @@ describe('replyNotes', () => {
     const { context, sent } = contextWith([
       await fixture('forge/reviews/threads'),
       await fixture('forge/reviews/forbidden'),
+      await fixture('forge/reviews/threads'),
       await fixture('forge/reviews/comments'),
       await fixture('forge/reviews/reply'),
       await fixture('forge/reviews/resolved'),
@@ -169,10 +170,37 @@ describe('replyNotes', () => {
     expect(calls(sent)).toEqual([
       'repository',
       'addPullRequestReview',
+      'repository',
       'GET /repos/acme/app/pulls/7/comments',
       'POST /repos/acme/app/pulls/7/comments/90000001/replies',
       'resolveReviewThread',
     ]);
+  });
+
+  test('deletes the pending review a batch refused partway left, before each reply goes out on its own', async () => {
+    const { context, sent } = contextWith([
+      await fixture('forge/reviews/threads'),
+      await fixture('forge/reviews/opened'),
+      await fixture('forge/reviews/forbidden'),
+      await threadsWith((pull) => ({ ...pull, reviews: { nodes: [{ id: 'PRR_left' }] } })),
+      await fixture('forge/reviews/deleted'),
+      await fixture('forge/reviews/comments'),
+      await fixture('forge/reviews/reply'),
+      await fixture('forge/reviews/resolved'),
+    ]);
+    const one = { ...batch, replies: batch.replies.slice(0, 1) };
+    expect(await replyNotes(context, one, signal)).toEqual({ ok: true, value: undefined });
+    expect(calls(sent)).toEqual([
+      'repository',
+      'addPullRequestReview',
+      'addPullRequestReviewThreadReply',
+      'repository',
+      'deletePullRequestReview',
+      'GET /repos/acme/app/pulls/7/comments',
+      'POST /repos/acme/app/pulls/7/comments/90000001/replies',
+      'resolveReviewThread',
+    ]);
+    expect(inputAt(sent, 4)).toEqual({ pullRequestReviewId: 'PRR_left' });
   });
 
   test('gives a note GitHub no longer has no reply', async () => {
