@@ -3,8 +3,18 @@ import { ok, type RunId } from '@edgar/core';
 import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { endedText, tellEnded } from '../../src/delivery/endings';
+import { cancelRun } from '../../src/store/cancel';
 import { owe } from '../../src/delivery/owe';
-import { endedNotice, runningRun, seedCardThread, seedStep, toldOf } from '../seed';
+import {
+  endedNotice,
+  release,
+  runningRun,
+  seedCardThread,
+  seedProject,
+  seedRun,
+  seedStep,
+  toldOf,
+} from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
 
@@ -227,6 +237,40 @@ describe('tellEnded', () => {
     });
   });
 
+  test('tells the person who started a failed run the cause the card hears, not only that it stopped', async () => {
+    const fence = await stoppedAt('triage', {
+      message: 'The card could not be read',
+      retry: 'permanent',
+    });
+    const starter = await database()
+      .insertInto('members')
+      .values({ identity: 'gil', email: 'gil@example.com', display_name: 'Gil' })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    await database()
+      .updateTable('runs')
+      .set({ requested_by: starter.id })
+      .where('id', '=', fence.runId)
+      .execute();
+    await transaction(database(), async (open) => {
+      await tellEnded(open, fence.runId, 'failed');
+      return ok(undefined);
+    });
+    const told = await database()
+      .selectFrom('outbox')
+      .select('payload')
+      .where('run_id', '=', fence.runId)
+      .where('dedupe_key', '=', `${fence.runId}:requester-ended`)
+      .execute();
+    const payload = {
+      kind: 'ended',
+      card: { id: 'ENG-412', title: 'Test run' },
+      text: 'I stopped at the Triage step. The card could not be read. A person needs to look at it before it is retried.',
+      link: 'Open run',
+    };
+    expect(told.map((row) => row.payload)).toEqual([payload, payload]);
+  });
+
   test('says to retry a failed run only when its failure may pass on its own', async () => {
     const fence = await stoppedAt('open_pull', {
       message: 'GitHub did not answer.',
@@ -299,3 +343,31 @@ async function commentOf(run: RunId): Promise<unknown> {
     .executeTakeFirstOrThrow();
   return row.desired;
 }
+
+describe('tellCancelled', () => {
+  test('tells the card who cancelled a run from the web app and what they said, once, and the starter why', async () => {
+    const run = await seedRun(database(), await seedProject(database()));
+    await seedCardThread(database(), run);
+    const member = await database()
+      .insertInto('members')
+      .values({ identity: 'flo', email: 'flo@example.com', display_name: 'Flo' })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    const cancel = () =>
+      transaction(database(), (open) =>
+        cancelRun(
+          open,
+          run,
+          { kind: 'member', id: member.id },
+          release,
+          'duplicate of another card',
+        ),
+      );
+    expect((await cancel()).ok).toBe(true);
+    expect((await cancel()).ok).toBe(true);
+    expect(await commentOf(run)).toBe(
+      'I stopped: Flo cancelled this run. They said: "duplicate of another card"',
+    );
+    expect((await toldOf(database(), run)).comments).toEqual([1]);
+  });
+});

@@ -12,3 +12,9 @@ run = "npm ci"
 [[checks]]
 name = "unit-tests"
 run = "npm test"
+
+[[feeders]]
+mount = "github-alerts"
+name = "dependabot"
+workflow = "card.to-pr"
+trust = "team"

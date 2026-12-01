@@ -1,4 +1,5 @@
 import {
+  answerWhere,
   endedSaid,
   type HealthState,
   type Notice,
@@ -8,6 +9,10 @@ import {
   type QuestionUpdate,
 } from '@edgar/core';
 import { rendered, webLink, type Mail, type MailLink } from './html';
+
+/** What a question mail says in place of where to answer, since a reply to a mail is not read. */
+export const mailAnswer =
+  'A reply to this mail is not read. Answer on the card, the pull request, chat or the run page; I use the first answer.';
 
 /** What a mail says before its links: its subject and its paragraphs. */
 interface Content {
@@ -90,7 +95,11 @@ function contentOf(notice: Notice): Content {
     case 'ask':
       return {
         subject: `Question: ${cardName(notice.card)}`,
-        paragraphs: [cardName(notice.card), notice.question],
+        paragraphs: [
+          cardName(notice.card),
+          notice.question.replaceAll(answerWhere, '').trim(),
+          mailAnswer,
+        ],
       };
     case 'declined':
       return {

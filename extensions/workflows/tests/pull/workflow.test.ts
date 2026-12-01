@@ -415,7 +415,7 @@ describe('pullReview', () => {
       [
         `Reviewed ${head.slice(0, 7)}: 1 blocker, 2 major, 1 suggestion.`,
         '- **F1 · major** `src/button.ts:11` Double submit on Enter.\n- **F2 · suggestion** `src/button.ts:40-42` Double submit on Enter.\n- **F3 · blocker** `src/form.ts` Drops the data.\n- **F4 · major** `src/menu.ts:11` Double submit on Enter.',
-        'These checks did not pass: `build` (pending).',
+        'These checks had not finished when I reviewed: `build`.',
         'Tell me in a reply to my question below which of these I should apply.',
       ].join('\n\n'),
     );
@@ -453,7 +453,7 @@ describe('pullReview', () => {
     expect(clean.reviews.map(({ verdict, body, notes }) => [verdict, body, notes])).toEqual([
       [
         'comment',
-        `Reviewed ${head.slice(0, 7)}: nothing to change.\n\nThese checks did not pass: \`build\` (pending).`,
+        `Reviewed ${head.slice(0, 7)}: nothing to change.\n\nThese checks had not finished when I reviewed: \`build\`.`,
         [],
       ],
     ]);
@@ -481,7 +481,7 @@ describe('pullReview', () => {
     state.verifyExit = { exitCode: 1, timedOut: false };
     await drive(flow(state), state, team);
     expect(state.reviews[0]?.body).toBe(
-      `Reviewed ${head.slice(0, 7)}: nothing to change.\n\nThese checks did not pass: \`unit\` (failed), \`build\` (pending).`,
+      `Reviewed ${head.slice(0, 7)}: nothing to change.\n\nThese checks did not pass: \`unit\` (failed).\n\nThese checks had not finished when I reviewed: \`build\`.`,
     );
   });
 
@@ -530,7 +530,11 @@ describe('pullReview', () => {
 
   test.each([
     ['Apply and ids on the next line', byAuthor('apply', 'f2\nKeep the old name.'), 'F2'],
-    ['Apply with ids on its own line', byAuthor(undefined, 'Apply F2, F1'), 'F2 F1'],
+    [
+      'Apply with ids on its own line, in the order of the findings',
+      byAuthor(undefined, 'Apply F2, F1'),
+      'F1 F2',
+    ],
     ['Apply after a mention', byAuthor(undefined, '@edgar Apply F2.'), 'F2'],
     ['Apply with a colon', byAuthor(undefined, 'Apply: F2'), 'F2'],
   ])('%s applies only the findings named', async (_name, answer, ids) => {
@@ -751,15 +755,15 @@ describe('pullReview', () => {
     expect(state.commits[0]?.message.split('\n')[0]).toBe('Apply the review suggestions F2');
   });
 
-  test('an Apply in one thread that wakes the run joins the Applies the author wrote in the other threads meanwhile', async () => {
+  test('an Apply in one thread that wakes the run joins the Applies the author wrote in the other threads meanwhile, in the order of the findings', async () => {
     const state = world();
     reviewing(state, [onHunk, onLine(12), onLine(13)]);
     conversations.set(state, [
       { ...later('member-1', 'Apply'), commentId: 'c10', replyTo: '2' },
-      { ...later('member-1', '@edgar apply!'), commentId: 'c11', replyTo: '3' },
-      { ...later('member-2', 'Apply'), commentId: 'c12', replyTo: '3' },
+      { ...later('member-1', '@edgar apply!'), commentId: 'c11', replyTo: '1' },
+      { ...later('member-2', 'Apply'), commentId: 'c12', replyTo: '1' },
     ]);
-    state.answers.push({ answer: 'apply', by: 'member-1', thread: '1' });
+    state.answers.push({ text: 'Apply', by: 'member-1', thread: '3' });
     state.effects.fix = [fixTo('tree-2')];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();

@@ -7,3 +7,8 @@ url = "https://github.com/acme/api"
 [[checks]]
 name = "unit-tests"
 run = "bun test"
+
+[[feeders]]
+mount = "docker"
+workflow = "card.to-pr"
+trust = "team"

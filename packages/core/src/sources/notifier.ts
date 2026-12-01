@@ -70,8 +70,8 @@ export const endedSaid = {
   timed_out: 'I stopped: the run ran out of time.',
 } as const satisfies Record<Extract<QuestionUpdate, { readonly kind: 'ended' }>['outcome'], string>;
 
-/** The sentence a question ends with to say where to answer; a notifier that knows the run's page may link it there. */
-export const answerWhere = "Reply on the card, or answer in EDGAR's web app.";
+/** The sentence a question ends with to say how it is answered: a person may answer wherever the question was asked, on the card, the pull request, chat or the web app, and the first answer counts; it names no one place, and a channel whose replies are not read, such as mail, says its own line instead. */
+export const answerWhere = 'Answer wherever I asked this; I use the first answer.';
 
 /** A state of EDGAR's own health that people hear about: a worker started or stopped, a feed is unhealthy or paused, a run spent its whole budget, the daily summary, a test a person sent themselves from Settings, or a model key of a person's own that a provider refused or limited. */
 export type HealthState =

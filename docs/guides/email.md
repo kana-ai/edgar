@@ -9,7 +9,7 @@ The `email` extension sends EDGAR's notices by email, through SendGrid, and fill
 - Each mail has a short subject, the card, and the summary, question or reason. It has a line "On behalf of" with the person's name when a person asked for the card, and the pull request links. It links the run's page when `edgard` has `EDGAR_WEB_URL` set. See [Environment variables](../reference/environment.md#edgard).
 - It sends plain text and html, with every value escaped in the html.
 - With Slack mounted too, each notice goes to both, each with its own retries, so one failing never sends the other twice.
-- It only sends. Answers by email are not heard: answer with `edgar answer`, the web console or Slack.
+- It only sends. Answers by email are not heard, and a question mail says so in its last line: answer on the card or the pull request, in chat such as Slack, with `edgar answer`, or in the web console. The first answer counts.
 
 ### Health notices
 
@@ -156,4 +156,4 @@ Every code is in [Error codes](../reference/errors.md#email-extension).
 | Some notices never mail        | Add their kind to `on`.                                                             |
 | No health mail                 | Add `health`, or the states you want, to `on`.                                      |
 | Email gets no question updates | Updates go only to the first notifier mount, in mount order.                        |
-| A reply to a mail does nothing | Answers by email are not heard. Answer in the web console, Slack or `edgar answer`. |
+| A reply to a mail does nothing | Answers by email are not heard. Answer on the card or the pull request, in chat, with `edgar answer`, or in the web console. |

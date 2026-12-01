@@ -158,6 +158,19 @@ async function answersSince(
 }
 
 /**
+ * Lists finding ids in the order the review posted the findings, so the commit and the summary name F1 before F2 whatever order the author answered in.
+ * @param findings The posted findings.
+ * @param ids The ids to list.
+ * @returns The ids among the findings, in their order.
+ */
+function inFindingOrder(
+  findings: Posted['review']['findings'],
+  ids: ReadonlySet<string>,
+): string[] {
+  return findings.map((finding) => finding.id).filter((id) => ids.has(id));
+}
+
+/**
  * Joins the author's answers into one choice: every finding an `Apply` under its note applied, the one that woke the run among them, together with the newest Apply all, Apply with ids or Skip in the conversation; a Skip counts only when no note was applied.
  * @param review The review, with the findings a reply under their notes applied.
  * @param choices The author's choices read since the last read, oldest first.
@@ -174,7 +187,7 @@ function joined(review: Posted['review'], choices: readonly Choice[]): Missed {
   const applied = [...threads, ...(last?.kind === 'apply' ? [last] : [])];
   if (woke.length === 0 && applied.length === 0) return last?.kind === 'skip' ? { chosen: [] } : {};
   const ids = new Set([...woke, ...applied.flatMap((choice) => choice.ids)]);
-  const chosen = [...ids];
+  const chosen = inFindingOrder(review.findings, ids);
   const said = [...(woke.length === 0 ? [] : [review.text]), ...applied.map((each) => each.text)];
   const text = [...new Set(said.filter((each) => each !== undefined))].join('\n\n').slice(0, 4000);
   return text === '' ? { chosen } : { chosen, text };
@@ -437,7 +450,8 @@ export async function chosen(
   if (choice.kind === 'skip')
     return ok(new Jump('replied', { ...state, review: { ...state.review, chosen: [] } }));
   const text = choice.text === undefined ? {} : { text: choice.text };
-  const ids = choice.threaded === true ? { applied: [...choice.ids] } : { chosen: [...choice.ids] };
+  const listed = inFindingOrder(state.review.findings, new Set(choice.ids));
+  const ids = choice.threaded === true ? { applied: listed } : { chosen: listed };
   return ok(new Jump('noted', { ...state, review: { ...state.review, ...ids, ...text } }));
 }
 
