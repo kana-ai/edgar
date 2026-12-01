@@ -4,7 +4,7 @@ export {
   type ConfirmationOutcome,
   type ConfirmationTone,
 } from './confirmation-dialog';
-export { DetailPanel, type DetailPanelProps } from './detail-panel';
+export { DetailPanel, type DetailPanelProps, SIDE_PANEL } from './detail-panel';
 export {
   Dialog,
   type DialogDescriptionProps,
