@@ -154,15 +154,12 @@ export const pageMeta = (
     case 'preferences':
     case 'notifications':
     case 'models':
+    case 'files':
       return '';
     case 'members':
       return membersMeta(data.members, data.invites);
     case 'keys':
       return data.keys === undefined ? '' : plural(data.keys.length, 'key', 'keys');
-    case 'files':
-      return data.files.some((file) => file.problem !== undefined)
-        ? 'edgar.toml · 1 problem'
-        : data.lastChanged;
     case 'audit':
       return data.audit === undefined ? '' : changesOf(data.audit.count);
     case 'general':

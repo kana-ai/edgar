@@ -1,8 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { FilesSection } from '#ui/screens/settings/sections/files-section';
 import type { Editing } from '#ui/screens/settings/sections/settings-rows';
-import type { SettingsFile } from '#ui/screens/settings/types';
 
 const editing: Editing = {
   readOnly: false,
@@ -11,66 +10,41 @@ const editing: Editing = {
   justChanged: undefined,
   onEdit: () => undefined,
 };
-const note = 'edgar.config.ts is code, so it is changed on the server, then edgard restarts.';
-const toml: SettingsFile = {
-  name: 'edgar.toml',
-  language: 'toml',
-  saved: '[workspace]\nname = "acme"\n',
-};
+const toml = '[workspace]\nname = "acme"\n';
 
 describe('FilesSection', () => {
-  test('shows edgar.config.ts read-only with its note, and no Save or Discard', () => {
-    const code: SettingsFile = {
-      name: 'edgar.config.ts',
-      language: 'plain',
-      saved: 'export default {};',
-      note,
-    };
-    render(
-      <FilesSection
-        files={[code, toml]}
-        written="sha256 aaaaaaaaaaaa"
-        editing={editing}
-        onChange={() => undefined}
-        onSave={() => undefined}
-        onDiscard={() => undefined}
-      />,
-    );
-    const editor = screen.getByRole('textbox', { name: 'edgar.config.ts' });
+  test('shows edgar.toml read-only on View, and no Save or Discard', () => {
+    render(<FilesSection files={{ config: 'export default {};', toml }} editing={editing} />);
+    fireEvent.click(screen.getByRole('button', { name: 'View, edgar.toml' }));
+    const editor = screen.getByRole('textbox', { name: 'edgar.toml' });
     expect([
-      screen.getAllByRole('tab').map((tab) => tab.textContent),
       editor.hasAttribute('readonly'),
-      screen.getByText(note).textContent,
-      screen.queryByRole('button', { name: /Save/ }),
-      screen.queryByRole('button', { name: 'Discard' }),
-      screen.queryByText('sha256 aaaaaaaaaaaa'),
-    ]).toEqual([['edgar.config.ts', 'edgar.toml'], true, note, null, null, null]);
+      screen.getByRole('button', { name: 'Hide, edgar.toml' }).getAttribute('aria-expanded'),
+      screen.queryByRole('textbox', { name: 'edgar.config.ts' }),
+      screen.queryByRole('button', { name: /Save|Discard/ }),
+    ]).toEqual([true, 'true', null, null]);
   });
 
-  test('says plainly that an absent edgar.config.ts is not there, with no editor', () => {
-    const absent = 'edgar.config.ts is not in the workspace root.';
-    const code: SettingsFile = {
-      name: 'edgar.config.ts',
-      language: 'plain',
-      saved: '',
-      absent: true,
-      note: absent,
-    };
-    render(
-      <FilesSection
-        files={[code, toml]}
-        written=""
-        editing={editing}
-        onChange={() => undefined}
-        onSave={() => undefined}
-        onDiscard={() => undefined}
-      />,
-    );
+  test('lists .env by name with set or not set on View names', () => {
+    const variables = [
+      { name: 'EDGAR_DATABASE_URL', set: true },
+      { name: 'OPENAI_API_KEY', set: false },
+    ];
+    render(<FilesSection files={{ toml, variables }} editing={editing} />);
+    fireEvent.click(screen.getByRole('button', { name: 'View names, .env' }));
+    const items = screen.getByRole('list', { name: '.env names' }).querySelectorAll('li');
+    expect([...items].map((item) => item.textContent)).toEqual([
+      'EDGAR_DATABASE_URLSet',
+      'OPENAI_API_KEYNot set',
+    ]);
+  });
+
+  test('says plainly that an absent edgar.config.ts is not in this deployment, with no button', () => {
+    render(<FilesSection files={{ toml, variables: [] }} editing={editing} />);
     expect([
-      screen.getByRole('heading', { name: 'No edgar.config.ts' }).tagName,
-      screen.getByText(absent).textContent,
-      screen.queryByRole('textbox'),
-      screen.getByRole('img').getAttribute('aria-label'),
-    ]).toEqual(['H3', absent, null, 'An empty filing drawer']);
+      screen.getByText('Not in this deployment').textContent,
+      screen.queryByRole('button', { name: 'View, edgar.config.ts' }),
+      screen.getAllByRole('button').map((button) => button.getAttribute('aria-label')),
+    ]).toEqual(['Not in this deployment', null, ['View, edgar.toml', 'View names, .env']]);
   });
 });
