@@ -57,7 +57,6 @@ const tagRow = ([tag, first, fleets, changes, commit]: (typeof TAGS)[number], in
     ],
     href: releaseHref(tag),
     footer: [
-      link('Open release', releaseHref(tag)),
       text(commit, { mono: true }),
       text(`${changes} pull requests`),
       ...(before === undefined ? [] : [link(`Compare with ${before}`, releaseHref(before))]),
@@ -352,7 +351,6 @@ const NOTES_LIST: ScreenDocument = {
         ],
         href: `?view=notes&draft=${index + 1}`,
         footer: [
-          link('Open notes', `?view=notes&draft=${index + 1}`),
           link('Open the run', '/runs/R-2482'),
           text('Paid by the workspace key'),
           text('Public link'),
@@ -845,6 +843,25 @@ export const Range: Story = {
 };
 
 export const NotesList: Story = { args: { document: NOTES_LIST, query: 'tab=notes' } };
+
+export const NotesRowOpensLine: Story = {
+  name: 'Notes, a click on a row opens its line; Open and Enter open the notes',
+  args: { document: NOTES_LIST, query: 'tab=notes' },
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement);
+    const [title] = [...canvasElement.querySelectorAll<HTMLButtonElement>('[data-row-target]')];
+    if (title === undefined) throw new Error('a row expected');
+    await userEvent.click(title);
+    await expect(args.onNavigate).not.toHaveBeenCalled();
+    await expect(canvas.getByRole('link', { name: 'Open the run' })).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Open' }));
+    await expect(args.onNavigate).toHaveBeenLastCalledWith(expect.stringContaining('draft=1'));
+    title.focus();
+    await userEvent.keyboard('{Enter}');
+    await expect(args.onNavigate).toHaveBeenCalledTimes(2);
+    await expect(canvas.getByRole('link', { name: 'Open the run' })).toBeVisible();
+  },
+};
 
 export const WriteNotes: Story = {
   args: { document: NOTES_LIST, query: 'tab=notes' },
