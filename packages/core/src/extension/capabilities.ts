@@ -35,19 +35,27 @@ export interface RouteCaller {
   readonly role: Role;
 }
 
-/** A run that writes one document: the project whose checkout it reads, a key that makes a repeat start return the same run, the title Runs shows, the prompt and the model, the agent's own when left out. */
+/** A run that writes one document: the project whose checkout it reads, a key that makes a repeat start return the same run, the title Runs shows, the prompt, and the writer agent: `writer`, or a variant such as `writer-opus` the workspace ships, each with its own model. */
 export interface WriteOrder {
   readonly project: string;
   readonly key: string;
   readonly title: string;
   readonly prompt: string;
-  readonly model?: string | undefined;
+  readonly agent?: string | undefined;
 }
 
 /** Where a writing run stands: its state as Runs names it, its cost in cents when the caller may see costs, the text once written, why it failed, and when it started and finished. */
 export interface Writing {
   readonly runId: string;
-  readonly state: 'pending' | 'claimed' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled' | 'parked';
+  readonly state:
+    | 'pending'
+    | 'claimed'
+    | 'running'
+    | 'waiting'
+    | 'succeeded'
+    | 'failed'
+    | 'cancelled'
+    | 'parked';
   readonly costCents: number | null;
   readonly text: string | null;
   readonly failure: string | null;
@@ -61,7 +69,9 @@ export interface RouteRequest {
   /** Calls one of EDGAR's routes by name, such as `releasesList` or `runsCancel`, as the caller; its output is unknown here and parsed by the extension. */
   call(route: string, input: Readonly<Record<string, unknown>>): Promise<Result<unknown, Problem>>;
   /** Starts a run that writes a document, or finds the one its key already started. */
-  write(order: WriteOrder): Promise<Result<{ readonly runId: string; readonly started: boolean }, Problem>>;
+  write(
+    order: WriteOrder,
+  ): Promise<Result<{ readonly runId: string; readonly started: boolean }, Problem>>;
   /** Reads a writing run this mount started. */
   writing(runId: string): Promise<Result<Writing, Problem>>;
   /** Publishes a text at a public link; refused when the text holds one of the workspace's secrets. */

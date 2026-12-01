@@ -206,9 +206,7 @@ const ScreenTabs = z.strictObject({
 /** A search box and filter menus over a list; each sets its name in the screen's query, and `clear` drops them all. */
 const ScreenToolbar = z.strictObject({
   kind: z.literal('toolbar'),
-  search: z
-    .strictObject({ name: z.string().max(64), value: Line, placeholder: Line })
-    .optional(),
+  search: z.strictObject({ name: z.string().max(64), value: Line, placeholder: Line }).optional(),
   filters: z
     .array(
       z.strictObject({

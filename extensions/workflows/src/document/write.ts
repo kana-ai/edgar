@@ -6,7 +6,7 @@ import { forgeOf } from '../card/push';
 import { agentStep, checksSeconds, idempotent } from '../shared/define';
 import type { CardPorts } from '../shared/ports';
 import { Reply } from '../shared/reply';
-import { stop } from '../shared/state';
+import { StageSettings, stop } from '../shared/state';
 import { DocumentInput, Heard, Ready, Written, writePrompt } from './brief';
 
 /** The agent document.write runs; it names an AGENT.md the workspace provides. */
@@ -57,7 +57,11 @@ export function documentWrite(ports: DocumentPorts): Result<Workflow, Problem> {
         output: Heard,
         run: async (context, input) => {
           const project = await ports.project(context);
-          return project.ok ? ok({ input, project: project.value }) : project;
+          if (!project.ok) return project;
+          if (input.agent === undefined) return ok({ input, project: project.value });
+          const { stages } = project.value;
+          const write = { ...StageSettings.parse({}), ...stages['write'], agent: input.agent };
+          return ok({ input, project: { ...project.value, stages: { ...stages, write } } });
         },
       }),
       idempotent(

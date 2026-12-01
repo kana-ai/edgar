@@ -3,15 +3,7 @@ import { PlayListIcon } from '@edgar/ui/icon';
 import { commandGroupsOf } from '#web/components/shell/commands';
 import { runId } from '#tests/fixtures/runs';
 
-const pages = [
-  '/',
-  '/runs',
-  '/chat',
-  '/agents',
-  '/integrations',
-  '/usage',
-  '/settings',
-];
+const pages = ['/', '/runs', '/chat', '/agents', '/integrations', '/usage', '/settings'];
 
 describe('commandGroupsOf', () => {
   test('leaves Agents, Integrations and Usage out for a person who may not see costs', () => {

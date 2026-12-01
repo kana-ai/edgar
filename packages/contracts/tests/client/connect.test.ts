@@ -130,6 +130,7 @@ describe('client', () => {
             waitingOnYou: 0,
             running: 0,
             projects: [],
+            screens: [],
           },
         },
         seen,
@@ -146,7 +147,7 @@ describe('client.extension', () => {
     const bodies: string[] = [];
     const fake = Object.assign(
       async (url: string | URL | Request, init?: RequestInit) => {
-        urls.push(String(url));
+        urls.push(url instanceof Request ? url.url : url.toString());
         bodies.push(typeof init?.body === 'string' ? init.body : '');
         return Response.json({ ok: true, value: { started: true } });
       },

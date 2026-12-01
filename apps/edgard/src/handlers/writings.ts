@@ -76,9 +76,12 @@ export type Write = (
   order: WriteOrder,
 ) => Promise<Result<{ readonly runId: string; readonly started: boolean }, Problem>>;
 
+/** A writer agent's name: `writer`, or a variant such as `writer-opus`. */
+const writerName = /^writer(-[a-z0-9]+)*$/;
+
 /**
  * Builds the start of a writing run: one document.write run per mount and key in the project the order names, requested by the caller and capped like a Chat answer.
- * shortcut: the order's model is not used, since a run cannot carry a model yet; the writer's AGENT.md, or the project's `[stages] write` agent, picks it.
+ * The order's agent must be `writer` or a variant such as `writer-opus`, so an extension can only pick among the workspace's writers, each with its own model.
  * @param dependencies The database, the release and the cap.
  * @returns The start.
  */
@@ -86,6 +89,8 @@ export function createWrite(dependencies: WritingDependencies): Write {
   const { database, release } = dependencies;
   const budget = answerBudget(dependencies.chatAnswerUsd);
   return async (mountId, scope, order) => {
+    if (order.agent !== undefined && !writerName.test(order.agent))
+      return err(problem(errors, 'error_write_agent_invalid', { agent: order.agent.slice(0, 40) }));
     const project = await writableProject(database, scope, order.project);
     if (!project.ok) return project;
     const member = scope.principal.kind === 'member' ? scope.principal.member : null;
@@ -101,7 +106,10 @@ export function createWrite(dependencies: WritingDependencies): Write {
         budget,
         deadline: new Date(Date.now() + writeSeconds * 1000),
         settings: { mode: 'feeder_team', mount: mountId },
-        input: { prompt: order.prompt },
+        input: {
+          prompt: order.prompt,
+          ...(order.agent === undefined ? {} : { agent: order.agent }),
+        },
         actor: { kind: 'member', id: scope.key },
       });
       return ok({ runId: created.runId, started: created.created });

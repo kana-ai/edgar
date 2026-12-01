@@ -1,8 +1,15 @@
 import { z } from 'zod';
 import { ProjectFacts, reask, slotFacts } from '../shared/state';
 
-/** The input a document.write run starts with: what the mount that started it asks the writer to write, which is that extension's own instruction, never a person's or a card's text. */
-export const DocumentInput = z.strictObject({ prompt: z.string().trim().min(1).max(100_000) });
+/** The input a document.write run starts with: what the mount that started it asks the writer to write, which is that extension's own instruction, never a person's or a card's text, and the writer agent to ask, `writer` or a variant such as `writer-opus` that the workspace ships, when not the stage's own. */
+export const DocumentInput = z.strictObject({
+  prompt: z.string().trim().min(1).max(100_000),
+  agent: z
+    .string()
+    .regex(/^writer(-[a-z0-9]+)*$/)
+    .max(40)
+    .exactOptional(),
+});
 /** The input a document.write run starts with. */
 export type DocumentInput = z.infer<typeof DocumentInput>;
 

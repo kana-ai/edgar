@@ -506,6 +506,11 @@ export const errors = {
     description: 'EDGAR could not answer the call to #{route} an extension made.',
     fix: 'Find the error id in the service log, fix what it names, then try again.',
   },
+  error_write_agent_invalid: {
+    kind: 'invalid',
+    description: 'A writing run can only ask a writer agent, and #{agent} is not one.',
+    fix: 'Name `writer` or a variant such as `writer-opus` that the workspace ships in agents/.',
+  },
   error_write_denied: {
     kind: 'denied',
     description:

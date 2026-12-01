@@ -83,6 +83,18 @@ describe('the writing ports', () => {
     expect(!unknown.ok && unknown.error.code).toBe('error_project_not_found');
   });
 
+  test('keep the writer variant an order names, and refuse a name that is not a writer', async () => {
+    const started = await write('releases', ada, { ...order, key: 'opus', agent: 'writer-opus' });
+    const row = await database
+      .selectFrom('runs')
+      .select('input')
+      .where('id', '=', started.ok ? started.value.runId : '')
+      .executeTakeFirstOrThrow();
+    expect(row.input).toEqual({ prompt: 'Write them.', agent: 'writer-opus' });
+    const other = await write('releases', ada, { ...order, key: 'shell', agent: 'deployer' });
+    expect(!other.ok && other.error.code).toBe('error_write_agent_invalid');
+  });
+
   test('let the local principal start one, requested by nobody', async () => {
     const started = await write('releases', localScope(), { ...order, key: 'local' });
     const row = await database

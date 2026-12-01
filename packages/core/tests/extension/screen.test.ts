@@ -34,7 +34,12 @@ describe('a screen document', () => {
             },
           ],
           pager: { page: 1, size: 10, total: 41 },
-          empty: { kind: 'state', figure: 'drawer', title: 'No releases yet', text: 'Tags show here.' },
+          empty: {
+            kind: 'state',
+            figure: 'drawer',
+            title: 'No releases yet',
+            text: 'Tags show here.',
+          },
         },
       ],
     });
@@ -48,9 +53,12 @@ describe('a screen document', () => {
     },
   );
 
-  test.each(['?page=2', '/runs/r1', 'https://github.com/o/r/pull/1'])('allows a link to %s', (href) => {
-    expect(ScreenAction.safeParse(linkTo(href)).success).toBe(true);
-  });
+  test.each(['?page=2', '/runs/r1', 'https://github.com/o/r/pull/1'])(
+    'allows a link to %s',
+    (href) => {
+      expect(ScreenAction.safeParse(linkTo(href)).success).toBe(true);
+    },
+  );
 
   test('refuses a page size outside 10, 20 and 50', () => {
     const parsed = ScreenDocument.safeParse({

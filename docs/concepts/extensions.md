@@ -105,14 +105,14 @@ A button follows a link (`?query`, `/path` or `https://`, nothing else), copies 
 
 `edgard` serves a mount's routes under `/v1/x/<mountId>/`, with the same sign-in, rate limits and body rules as its own routes. A route's `role` is the least workspace role that may call it. Its input and output are parsed against its schemas, and a mismatch answers `error_route_input_invalid` or `error_route_output_invalid`. Besides its input and the capability context, `handle` gets the request, which acts with the caller's own rights:
 
-| Field     | Meaning                                                                                                                                        |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `caller`  | Who calls: their member id, name and workspace role.                                                                                           |
-| `call`    | Calls one of EDGAR's routes by name, such as `releases` or `runsCancel`, as the caller. The extension parses what it answers.                  |
-| `write`   | Starts a `document.write` run that writes one text in a project with the workspace's `writer` agent, or finds the one its key already started. |
-| `writing` | Reads a writing run the mount started: its state, its cost for an Admin, the text once written and why it failed.                              |
-| `share`   | Publishes a text at `<EDGAR_PUBLIC_URL>/pub/x/<token>`, which anyone can read. A text that holds one of the workspace's secrets is refused.    |
-| `unshare` | Stops a public link the mount made; its page then answers not found.                                                                           |
+| Field     | Meaning                                                                                                                                                                                                               |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `caller`  | Who calls: their member id, name and workspace role.                                                                                                                                                                  |
+| `call`    | Calls one of EDGAR's routes by name, such as `releases` or `runsCancel`, as the caller. The extension parses what it answers.                                                                                         |
+| `write`   | Starts a `document.write` run that writes one text in a project with the workspace's `writer` agent, or a variant it names such as `writer-opus` (each with its own model), or finds the one its key already started. |
+| `writing` | Reads a writing run the mount started: its state, its cost for an Admin, the text once written and why it failed.                                                                                                     |
+| `share`   | Publishes a text at `<EDGAR_PUBLIC_URL>/pub/x/<token>`, which anyone can read. A text that holds one of the workspace's secrets is refused.                                                                           |
+| `unshare` | Stops a public link the mount made; its page then answers not found.                                                                                                                                                  |
 
 A writing run shows on Runs and counts in Usage like any run, and Stop stops it.
 

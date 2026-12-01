@@ -44,6 +44,16 @@ describe('documentWrite', () => {
     expect(writePrompt(ready)).toContain('octo/example');
   });
 
+  test('runs the writer variant the order names in place of the stage agent', async () => {
+    const state = world();
+    const workflow = flow(state);
+    const driven = await drive(workflow, state, { ...order, agent: 'writer-opus' });
+    expect(driven.failure).toBeUndefined();
+    const write = workflow.steps.find((step) => step.name === 'write');
+    const ready = write?.input.parse(state.stored.get('write'));
+    expect(write?.kind === 'agent' && write.task(ready).agent).toBe('writer-opus');
+  });
+
   test('stops when the default branch has no head', async () => {
     const state = world();
     state.heads.delete('main');
