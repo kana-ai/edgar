@@ -304,6 +304,15 @@ export function declinedText(step: 'triage' | 'plan', reason: string): string {
 }
 
 /**
+ * The comment a card gets when it asked only for a review of a pull request, and Edgar asked for that review on it.
+ * @param link The pull request's link.
+ * @returns The comment.
+ */
+export function reviewAskedText(link: string): string {
+  return `I asked for a review of ${link}. The review and any questions about it will be on the pull request, and only its author can approve the changes it suggests.`;
+}
+
+/**
  * The comment a card gets when the plan turned out wrong a second time.
  * @param reason The implementer's last reason.
  * @returns The comment.

@@ -217,6 +217,12 @@ export interface Forge {
     labels: readonly string[],
     signal: AbortSignal,
   ) => Promise<Result<void, ProviderError>>;
+  /** Asks the forge's own review of a pull request to review it, the way a person would ask; asking again is success. Optional, since not every forge reviews pull requests on request. */
+  readonly requestReview?: (
+    repository: RepositoryName,
+    pull: number,
+    signal: AbortSignal,
+  ) => Promise<Result<void, ProviderError>>;
   /** Sets a pull request's body once per operation id: a body that already carries the operation's marker is success with no write. Optional, since not every forge edits pull requests. */
   readonly editBody?: (edit: BodyEdit, signal: AbortSignal) => Promise<Result<void, ProviderError>>;
   /** Posts a review with notes on line ranges once per operation id: a review that already carries the operation's marker is returned with no write. It comments or asks for changes, never approves. Optional, since not every forge reviews pull requests. */
