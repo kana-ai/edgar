@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { parseTomlFile } from '../../src/workspace/toml';
-import { type LimitsSection, ProjectFile, WorkspaceFile } from '../../src/schema/files';
+import {
+  type LimitsSection,
+  ProjectFile,
+  quietMinutes,
+  waitMinutes,
+  WorkspaceFile,
+} from '../../src/schema/files';
 
 const project = '[project]\nname = "qa"\n[[repositories]]\nurl = "https://example.com/qa"\n';
 
@@ -455,6 +461,71 @@ describe('[limits] in a workspace file', () => {
     const parsed = parseTomlFile('edgar.toml', `${workspace}[limits]\n${line}\n`, WorkspaceFile);
     expect(parsed).toMatchObject({ ok: false, error: [{ code }] });
     expect(JSON.stringify(parsed)).toContain('limits');
+  });
+});
+
+describe('[reminders] in a workspace file', () => {
+  const workspace = '[workspace]\nname = "team"\n';
+
+  test('leave reminders unset when the section is absent, and off with every default when it is empty', () => {
+    const absent = parseTomlFile('edgar.toml', workspace, WorkspaceFile);
+    const empty = parseTomlFile('edgar.toml', `${workspace}[reminders]\n`, WorkspaceFile);
+    expect([absent.ok && absent.value.reminders, empty.ok && empty.value.reminders]).toEqual([
+      undefined,
+      { enabled: false, first_after: '1h', every: '4h', quiet: 'off' },
+    ]);
+  });
+
+  test('keep the waits and quiet hours as written', () => {
+    const text = `${workspace}[reminders]\nenabled = true\nfirst_after = "30m"\nevery = "168h"\nquiet = "20:00-08:00"\n`;
+    const parsed = parseTomlFile('edgar.toml', text, WorkspaceFile);
+    expect(parsed.ok && parsed.value.reminders).toEqual({
+      enabled: true,
+      first_after: '30m',
+      every: '168h',
+      quiet: '20:00-08:00',
+    });
+  });
+
+  test('read waits in minutes and quiet hours as minutes after midnight', () => {
+    expect([waitMinutes('30m'), waitMinutes('4h'), waitMinutes('4 h'), waitMinutes('0m')]).toEqual([
+      30,
+      240,
+      undefined,
+      undefined,
+    ]);
+    expect([
+      quietMinutes('20:00-08:00'),
+      quietMinutes('09:30-17:00'),
+      quietMinutes('08:00-08:00'),
+      quietMinutes('off'),
+    ]).toEqual([{ from: 1200, to: 480 }, { from: 570, to: 1020 }, undefined, undefined]);
+  });
+
+  test.each([
+    ['enabled as a word', 'enabled = "yes"'],
+    ['a first reminder in days', 'first_after = "1d"'],
+    ['a first reminder under 5 minutes', 'first_after = "4m"'],
+    ['a first reminder over a day', 'first_after = "25h"'],
+    ['an interval under 15 minutes', 'every = "10m"'],
+    ['an interval over a week', 'every = "169h"'],
+    ['an interval as a number', 'every = 60'],
+    ['quiet hours with no end', 'quiet = "20:00"'],
+    ['quiet hours past 23:59', 'quiet = "20:00-24:00"'],
+    ['quiet hours of no length', 'quiet = "08:00-08:00"'],
+  ])('refuse %s with a fix', (_case, line) => {
+    const parsed = parseTomlFile('edgar.toml', `${workspace}[reminders]\n${line}\n`, WorkspaceFile);
+    expect(parsed).toMatchObject({ ok: false, error: [{ code: 'error_invalid_value' }] });
+    expect(JSON.stringify(parsed)).toContain('reminders');
+  });
+
+  test('refuse an unknown key', () => {
+    const parsed = parseTomlFile(
+      'edgar.toml',
+      `${workspace}[reminders]\nemail = true\n`,
+      WorkspaceFile,
+    );
+    expect(parsed).toMatchObject({ ok: false, error: [{ code: 'error_unknown_key' }] });
   });
 });
 

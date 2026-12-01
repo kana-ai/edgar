@@ -171,6 +171,32 @@ describe('tellEnded', () => {
     });
   });
 
+  test("names a retry from a later stage by the first run's card key, though its own input is that stage's state", async () => {
+    const first = await runningRun(database());
+    await database()
+      .updateTable('runs')
+      .set({ input: jsonb({ item: { key: 'ENG-412' } }) })
+      .where('id', '=', first.runId)
+      .execute();
+    const retry = await runningRun(database());
+    await database()
+      .updateTable('runs')
+      .set({
+        retry_of: first.runId,
+        retry_from_stage: 2,
+        input: jsonb({ input: { item: { key: 'ENG-412' } }, plan: 'unused' }),
+      })
+      .where('id', '=', retry.runId)
+      .execute();
+    await transaction(database(), async (open) => {
+      await tellEnded(open, retry.runId, 'deadline');
+      return ok(undefined);
+    });
+    expect(await toldOf(database(), retry.runId)).toMatchObject({
+      notices: [{ kind: 'ended', card: { id: 'ENG-412' }, link: 'Open run ENG-412' }],
+    });
+  });
+
   test('names the step a failed run stopped at, its cause, and its run page by the card and step, and never says to retry a failure that will not pass', async () => {
     const fence = await stoppedAt('triage', {
       message: 'The program claude could not be checked',

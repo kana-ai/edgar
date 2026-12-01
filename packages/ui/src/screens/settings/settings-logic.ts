@@ -1,4 +1,5 @@
 import type { Remote } from '#ui/screens/frame/index';
+import type { SelectOption } from '#ui/field/index';
 import type {
   Invite,
   KeyProvider,
@@ -77,6 +78,46 @@ export const spentShare = (spentCents: number, daily: string): string =>
   DOLLARS.test(daily) && Number(daily) > 0
     ? `${Math.round(spentCents / Number(daily))}% of $${dollarsShown(daily)}`
     : 'No daily budget';
+
+/** The edgar.toml key each reminder setting writes. */
+export const REMINDER_KEYS = {
+  enabled: 'reminders.enabled',
+  firstAfter: 'reminders.first_after',
+  every: 'reminders.every',
+  quiet: 'reminders.quiet',
+} as const;
+
+/** The waits offered before the first reminder, as edgar.toml writes them. */
+export const FIRST_AFTER_TIMES = ['15m', '30m', '1h', '2h', '4h', '8h'] as const;
+
+/** The waits offered between the reminders after it. */
+export const EVERY_TIMES = ['1h', '2h', '4h', '8h', '24h'] as const;
+
+/** The quiet hours offered, "off" for none. */
+export const QUIET_HOURS = ['off', '18:00-09:00', '20:00-08:00', '22:00-07:00'] as const;
+
+/** A wait as people read it: "30m" → "30 minutes", "1h" → "1 hour"; anything else as written. */
+export const waitLabel = (value: string): string => {
+  const match = /^(\d+)([mh])$/.exec(value);
+  if (match === null) return value;
+  const minutes = match[2] === 'm';
+  return plural(Number(match[1]), minutes ? 'minute' : 'hour', minutes ? 'minutes' : 'hours');
+};
+
+/** Quiet hours as people read them: "20:00-08:00" → "20:00 to 08:00", "off" → "None". */
+export const quietLabel = (value: string): string =>
+  value === 'off' ? 'None' : value.replace('-', ' to ');
+
+/** The options of a reminder setting, with the saved value added when edgar.toml holds one the list does not offer. */
+export const reminderOptions = (
+  values: readonly string[],
+  saved: string,
+  label: (value: string) => string,
+): readonly SelectOption[] =>
+  (values.includes(saved) ? values : [...values, saved]).map((value) => ({
+    value,
+    label: label(value),
+  }));
 
 /** How people write each provider's name. */
 export const PROVIDER_NAMES = {
