@@ -4,7 +4,7 @@ import { Refused } from '#web/components/shell/states';
 import { requestChosen, requestClient } from '#web/library/api/client';
 import { firstOf } from '#web/library/rules/address';
 import { refusalStateOf, sentenceOf } from '#web/library/rules/outcome';
-import { loadSettings, pageOf } from '#web/library/services/settings';
+import { adminOf, deniedOf, loadSettings, pageOf } from '#web/library/services/settings';
 import { profileOf, shellOf } from '#web/library/services/shell';
 
 /**
@@ -46,11 +46,14 @@ export default async function Page(props: {
       />
     );
   }
+  const asked = firstOf(query['page']);
+  const denied = deniedOf(asked, settings.pages);
   return (
     <SettingsView
       settings={settings.settings}
       saved={settings.saved}
-      page={pageOf(firstOf(query['page']), settings.pages)}
+      page={denied ?? pageOf(asked, settings.pages)}
+      denied={denied === undefined ? undefined : { page: denied, admin: await adminOf(client) }}
       pages={settings.pages}
       chosen={chosen}
       waitingCount={waitingCount}

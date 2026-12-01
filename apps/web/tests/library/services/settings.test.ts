@@ -3,9 +3,11 @@ import type { SaveMark, SaveStep } from '@edgar/ui/screens';
 import { describe, expect, test } from 'bun:test';
 import { accepted, refused, routedClient } from '#tests/fixtures/runs';
 import {
+  adminOf,
   adminPages,
   changeStateOf,
   conflictOf,
+  deniedOf,
   firstChangedLine,
   keysOf,
   loadSettings,
@@ -98,6 +100,48 @@ describe('pageOf', () => {
       pageOf('members', memberPages),
       pageOf(undefined, memberPages),
     ]).toEqual(['members', 'keys', 'profile', 'profile', 'profile', 'profile']);
+  });
+});
+
+describe('deniedOf', () => {
+  test('names a workspace page the person may not open, and nothing for their own pages, an admin, or an unknown page', () => {
+    expect([
+      deniedOf('members', memberPages),
+      deniedOf('general', memberPages),
+      deniedOf('keys', memberPages),
+      deniedOf('members', adminPages),
+      deniedOf('budgets', memberPages),
+      deniedOf(undefined, memberPages),
+    ]).toEqual(['members', 'general', undefined, undefined, undefined, undefined]);
+  });
+});
+
+describe('adminOf', () => {
+  const member = (email: string, role: 'viewer' | 'operator' | 'admin') => ({
+    email,
+    role,
+    lastSeenAt: null,
+  });
+
+  test('names the first admin by their email', async () => {
+    const { client, asked } = routedClient(() =>
+      accepted({
+        members: [member('sam@example.com', 'operator'), member('ada.park@example.com', 'admin')],
+        count: 2,
+        nextCursor: null,
+      }),
+    );
+    expect(await adminOf(client)).toBe('ada.park');
+    expect(asked).toEqual(['/v1/members?limit=200']);
+  });
+
+  test('says an Admin when none is listed or the members are refused', async () => {
+    const none = routedClient(() =>
+      accepted({ members: [member('sam@example.com', 'operator')], count: 1, nextCursor: null }),
+    );
+    expect([await adminOf(none.client), await adminOf(routedClient(() => refused).client)]).toEqual(
+      ['an Admin', 'an Admin'],
+    );
   });
 });
 

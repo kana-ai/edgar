@@ -819,6 +819,58 @@ export const Profile: Story = {
   },
 };
 
+export const Denied: Story = {
+  name: 'Denied, an Operator opens Members',
+  args: {
+    page: 'members',
+    pages: OWN_PAGES,
+    denied: { page: 'members', admin: 'Ada Park' },
+    accountName: 'Sam Ortiz',
+    nav: storyNav({ accountDetail: 'Operator' }),
+    settings: loaded(SETTINGS_OPERATOR),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    const nav = within(canvas.getByRole('navigation', { name: 'Settings' }));
+    await expect(nav.queryByText(/^Workspace/)).toBeNull();
+    await expect(nav.queryByRole('button', { current: 'page' })).toBeNull();
+    await expect(canvas.getByRole('img', { name: 'A closed padlock' })).toBeVisible();
+    await expect(canvas.getByText('Only Admins see Members')).toBeVisible();
+    await expect(
+      canvas.getByText(
+        'Ask Ada Park to change a member’s role or to invite someone. Your own settings are on the left.',
+      ),
+    ).toBeVisible();
+    await expect(canvas.queryByText(/members?$/)).toBeNull();
+    await userEvent.click(canvas.getByRole('button', { name: 'Go to your profile' }));
+    await expect(args.onPage).toHaveBeenCalledWith('profile');
+    await expect(canvas.getByRole('heading', { level: 2, name: 'Profile' })).toBeVisible();
+    await expect(canvas.queryByText('Only Admins see Members')).toBeNull();
+  },
+};
+
+export const DeniedGeneral: Story = {
+  name: 'Denied, a Viewer opens General, with no Admin to name',
+  globals: { colorScheme: 'dark' },
+  args: {
+    page: 'general',
+    pages: OWN_PAGES,
+    denied: { page: 'general', admin: 'an Admin' },
+    accountName: 'Theo Grant',
+    nav: storyNav({ accountDetail: 'Viewer' }),
+    settings: loaded(SETTINGS_OPERATOR),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText('Only Admins see General')).toBeVisible();
+    await expect(
+      canvas.getByText(
+        'Ask an Admin to change a workspace setting. Your own settings are on the left.',
+      ),
+    ).toBeVisible();
+  },
+};
+
 export const ProfileAdmin: Story = {
   name: 'Profile, an Admin sees the Workspace pages too',
   args: { page: 'profile' },

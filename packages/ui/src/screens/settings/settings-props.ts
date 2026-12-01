@@ -29,6 +29,8 @@ export type SettingsScreenProps = {
   readOnly?: boolean | undefined;
   settings: Remote<SettingsData, 'unavailable'>;
   page: SettingsPage;
+  /** A workspace page this person asked for but only an Admin opens, and the Admin to ask: "Ada Park", or "an Admin". */
+  denied?: { readonly page: SettingsPage; readonly admin: string } | undefined;
   /** The pages to list, in the nav's order; every page when left out. */
   pages?: readonly SettingsPage[] | undefined;
   onPage: (page: SettingsPage) => void;
