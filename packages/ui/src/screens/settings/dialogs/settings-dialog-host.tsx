@@ -2,7 +2,7 @@ import type { SettingsDialog, SettingsScreenProps } from '#ui/screens/settings/s
 import type { SettingsData } from '#ui/screens/settings/types';
 import { ConfirmationDialog } from '#ui/surfaces/index';
 import { AddKeyDialog, RemoveKeyDialog } from './key-dialogs';
-import { InviteDialog, PauseDialog, RemoveDialog } from './settings-dialogs';
+import { InviteDialog, RemoveDialog } from './settings-dialogs';
 
 /** The one open dialog, found from its kind in the loaded settings. */
 export const SettingsDialogs = ({
@@ -52,12 +52,6 @@ export const SettingsDialogs = ({
       {dialog?.kind === 'addKey' ? (
         <AddKeyDialog open onOpenChange={close} onAdd={props.onAddKey} />
       ) : null}
-      <PauseDialog
-        open={dialog?.kind === 'pause'}
-        onOpenChange={close}
-        running={data.pause.running}
-        onPause={props.onPause}
-      />
     </>
   );
 };

@@ -417,39 +417,42 @@ export function settingsOf(
     },
     members: membersOf(members?.members ?? [], profile.email, grants),
     invites: invitesOf(members, grants),
-    pause: { running: 0, lately: [] },
+    pause: {},
     files: filesOf(settings),
     filesWritten: file === undefined ? '' : `sha256 ${file.sha256.slice(0, 12)}`,
   };
 }
 
 /**
- * Maps the pause route onto the Pause page: the open pause with who, when, why and how many new runs wait, the runs that carry on, and the last pauses.
+ * Maps the pause route onto the Pause page: who paused, when, why and how many new runs wait.
  * @param pause The pause route's answer.
+ * @param now The moment the page is drawn.
  * @param zone The zone clocks are shown in.
  * @returns What the Pause page shows.
  */
-export function pauseOf(pause: OutputOf<'pause'>, zone: string): PauseData {
-  const when = (instant: string) => `${dayOf(new Date(instant), zone)} ${clockOf(instant, zone)}`;
+export function pauseOf(pause: OutputOf<'pause'>, now: Date, zone: string): PauseData {
+  if (pause.paused === null) return {};
+  const { by, at, reason } = pause.paused;
+  const day = dayOf(new Date(at), zone);
+  const clock = clockOf(at, zone);
   return {
-    ...(pause.paused === null
-      ? {}
-      : {
-          paused: {
-            by: pause.paused.by,
-            at: when(pause.paused.at),
-            reason: pause.paused.reason,
-            waiting: pause.waiting,
-          },
-        }),
-    running: pause.running,
-    lately: pause.lately.map((entry) => ({
-      title: `Paused by ${entry.by}`,
-      note:
-        entry.resumedBy === null ? entry.reason : `${entry.reason} · resumed by ${entry.resumedBy}`,
-      when: when(entry.at),
-    })),
+    paused: {
+      by,
+      at: day === dayOf(now, zone) ? clock : `${day} ${clock}`,
+      reason,
+      waiting: pause.waiting,
+    },
   };
+}
+
+/**
+ * Picks the reason a pause sends: the typed one, or a plain stand-in, since the server needs one.
+ * shortcut: the pause route refuses an empty reason, so an untyped one is sent as "No reason given"; send none once the route takes an optional reason.
+ * @param typed The reason as typed, trimmed.
+ * @returns The reason to send.
+ */
+export function pauseReasonOf(typed: string): string {
+  return typed === '' ? 'No reason given' : typed;
 }
 
 /**
@@ -616,7 +619,7 @@ export async function loadSettings(
             value: {
               ...settingsOf(settings.value, valueOf(members), profile, valueOf(doctor)),
               keys,
-              ...(pause.ok ? { pause: pauseOf(pause.value, zone) } : {}),
+              ...(pause.ok ? { pause: pauseOf(pause.value, now, zone) } : {}),
             },
           }
         : settings,

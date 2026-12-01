@@ -202,8 +202,8 @@ const meta = {
     onTestKey: fn(async (): Promise<void> => undefined),
     onAddKey: fn(done),
     onRemoveKey: fn(done),
-    onPause: fn(done),
-    onResume: fn<SettingsScreenProps['onResume']>(),
+    onPause: fn(async (): Promise<void> => undefined),
+    onResume: fn(async (): Promise<void> => undefined),
     onFileChange: fn<SettingsScreenProps['onFileChange']>(),
     onFileSave: fn<SettingsScreenProps['onFileSave']>(),
     onFileDiscard: fn<SettingsScreenProps['onFileDiscard']>(),
@@ -670,17 +670,34 @@ export const KeysFailed: Story = {
   },
 };
 
+/** The key caption's line: the row's help, then its key. */
+const pauseHelp = (canvasElement: HTMLElement) =>
+  within(canvasElement).getByText('pause.enabled').parentElement?.textContent;
+
+const notOnBoard = (canvasElement: HTMLElement) =>
+  ['Intake', 'Also from', 'Lately'].map((text) => within(canvasElement).queryByText(text));
+
 export const Pause: Story = {
-  name: 'Pause new work, confirm',
-  args: { page: 'pause', initialDialog: { kind: 'pause' } },
+  name: 'Pause new work',
+  args: { page: 'pause', onPause: fn(() => new Promise<void>(() => undefined)) },
   play: async ({ args, canvasElement }) => {
-    const dialog = await dialogOf(canvasElement);
-    await userEvent.type(
-      dialog.getByRole('textbox', { name: 'Why (optional)' }),
-      'Moving the database tonight',
+    const canvas = within(canvasElement);
+    await expect(
+      canvas.getByText('Runs already going keep going. New runs wait until you resume.'),
+    ).toBeVisible();
+    await expect(pauseHelp(canvasElement)).toBe(
+      'Switch it on to hold new runs until you switch it off. · pause.enabled',
     );
-    await userEvent.click(dialog.getByRole('button', { name: 'Pause new work' }));
-    await expect(args.onPause).toHaveBeenCalledWith('Moving the database tonight');
+    await expect(canvas.getByText('Shown to members on Home and Runs.')).toBeVisible();
+    await expect(canvas.getByText('(optional)')).toBeVisible();
+    await expect(notOnBoard(canvasElement)).toEqual([null, null, null]);
+    await userEvent.type(canvas.getByRole('textbox', { name: 'Reason' }), ' Moving the database ');
+    const toggle = canvas.getByRole('switch', { name: 'Pause new work' });
+    await expect(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
+    await expect(args.onPause).toHaveBeenCalledWith('Moving the database');
+    await expect(toggle).toHaveAttribute('aria-busy', 'true');
+    await expect(args.onResume).not.toHaveBeenCalled();
   },
 };
 
@@ -691,8 +708,20 @@ export const Paused: Story = {
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(canvas.getByRole('button', { name: /Pause new work.*paused/ })).toBeVisible();
-    await userEvent.click(canvas.getByRole('button', { name: 'Resume' }));
+    await expect(pauseHelp(canvasElement)).toBe(
+      'Paused by Ada Park at 14:20. 3 runs are waiting to start. · pause.enabled',
+    );
+    const reason = canvas.getByRole('textbox', { name: 'Reason' });
+    await expect(reason).toHaveValue('Moving the database tonight');
+    await expect(reason).toHaveAttribute('readonly');
+    await expect(reason).toBeEnabled();
+    await expect(canvas.queryByRole('heading', { level: 3 })).toBeNull();
+    await expect(notOnBoard(canvasElement)).toEqual([null, null, null]);
+    const toggle = canvas.getByRole('switch', { name: 'Pause new work' });
+    await expect(toggle).toBeChecked();
+    await userEvent.click(toggle);
     await expect(args.onResume).toHaveBeenCalledTimes(1);
+    await expect(args.onPause).not.toHaveBeenCalled();
   },
 };
 

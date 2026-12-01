@@ -182,10 +182,7 @@ export const SETTINGS: SettingsData = {
       hint: '9xQe',
     },
   ],
-  pause: {
-    running: 4,
-    lately: [{ title: 'Resumed by Sam Ortiz', note: 'Paused for 40 minutes', when: 'Mon 11:10' }],
-  },
+  pause: {},
   files: [
     { name: 'edgar.toml', language: 'toml', saved: SETTINGS_TOML },
     { name: 'edgar.config.ts', language: 'plain', saved: CONFIG_TS },
@@ -358,12 +355,7 @@ export const SETTINGS_CHECKS: SettingsData = {
 export const SETTINGS_PAUSED: SettingsData = {
   ...SETTINGS,
   pause: {
-    running: 4,
-    paused: { by: 'Ada Park', at: '09:30', reason: 'Moving the database tonight', waiting: 3 },
-    lately: [
-      { title: 'Paused by Ada Park', note: '“Moving the database tonight”', when: 'Today 09:30' },
-      { title: 'Resumed by Sam Ortiz', note: 'Paused for 40 minutes', when: 'Mon 11:10' },
-    ],
+    paused: { by: 'Ada Park', at: '14:20', reason: 'Moving the database tonight', waiting: 3 },
   },
 };
 

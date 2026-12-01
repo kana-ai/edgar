@@ -11,7 +11,6 @@ export type SettingsDialog =
   | { readonly kind: 'remove'; readonly memberId: string }
   | { readonly kind: 'addKey' }
   | { readonly kind: 'removeKey'; readonly keyId: string }
-  | { readonly kind: 'pause' }
   | { readonly kind: 'leave' };
 
 /** The file changed on disk while a change was open here. */
@@ -56,8 +55,10 @@ export type SettingsScreenProps = {
   /** Stores a key once the server's check passes; the dialog drops the value after each try. */
   onAddKey: (key: NewModelKey) => Outcome;
   onRemoveKey: (keyId: string) => Outcome;
-  onPause: (reason: string) => Outcome;
-  onResume: () => void;
+  /** Pauses new work with the typed reason; settles when the request is done. */
+  onPause: (reason: string) => Promise<void>;
+  /** Resumes new work; settles when the request is done. */
+  onResume: () => Promise<void>;
   onFileChange: (name: string, text: string) => void;
   onFileSave: (name: string) => void;
   onFileDiscard: (name: string) => void;
