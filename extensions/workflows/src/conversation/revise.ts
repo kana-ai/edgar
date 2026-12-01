@@ -47,6 +47,7 @@ import {
   slotFacts,
   stop,
 } from '../shared/state';
+import { busyWait } from '../card/checks';
 import { teamOnly } from '../card/guards';
 import { carried, reread, type Reply } from '../shared/reply';
 import { fencedComment, replyTo, ThreadInput, type ThreadPorts } from './thread';
@@ -311,11 +312,11 @@ async function heard(
 }
 
 /**
- * Runs the project's checks on the reviser's edits, as card.to-pr's verify does.
+ * Runs the project's checks on the reviser's edits, as card.to-pr's verify does, and waits like it when another run holds their slot environment.
  * @param ports The ports.
  * @param state The revised state.
  * @param signal Stops the checks.
- * @returns The state with the outcome.
+ * @returns The state with the outcome, or the wait for the slot environment.
  */
 async function checked(
   ports: RevisePorts,
@@ -323,6 +324,8 @@ async function checked(
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Revised>, CallFailure>> {
   const outcome = await runChecks(state.project.checks, ports.checks(state.slot), signal);
+  const wait = busyWait(outcome.checks);
+  if (wait !== undefined) return err(wait);
   const checks = outcome.checks.map(({ name, verdict }) => ({ name, verdict }));
   return ok({ ...state, verify: { verdict: outcome.verdict, checks } });
 }

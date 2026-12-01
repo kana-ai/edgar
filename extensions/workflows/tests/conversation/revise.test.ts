@@ -1,4 +1,4 @@
-import { callKey, ok, type NoticePull } from '@edgar/core';
+import { callKey, err, ok, type NoticePull, type Problem } from '@edgar/core';
 import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { cardRevise, reviseAgents } from '../../src/conversation/revise';
@@ -264,6 +264,23 @@ describe('cardRevise', () => {
     expect(state.replied.get('reply:c-1')?.text).toStartWith(
       'I made the change but did not push it, because these checks did not pass: unit.',
     );
+  });
+
+  test('checks whose slot environment another run holds wait at check, with nothing pushed and no reply yet', async () => {
+    const state = await revisable();
+    const busy: Problem = {
+      code: 'error_slot_environment_busy',
+      kind: 'unavailable',
+      message: 'Every stack slot is leased to another run.',
+      fix: 'Nothing to do.',
+    };
+    const built = cardRevise({ ...threadPorts(state), checks: () => async () => err(busy) });
+    if (!built.ok) throw new Error(built.error.code);
+    const driven = await drive(built.value, state, comment);
+    expect(driven.failure).toEqual({ ...busy, retry: 'temporary', progress: 'not_sent' });
+    expect(driven.reached.at(-1)).toBe('check');
+    expect(state.log).not.toContain('forge:commit');
+    expect(state.replied.size).toBe(0);
   });
 
   test('a question parks on a person through the question path, and the answer runs the reviser again with it', async () => {
