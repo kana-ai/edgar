@@ -125,7 +125,9 @@ export function readClaudeMessage(value: unknown, shellTool: string): LineRead {
     ended: {
       outcome: 'failed',
       failure: claudeCodeFailure(
-        [data.api_error_type, data.result ?? data.subtype].filter(Boolean).join(': '),
+        [data.api_error_type, data.result ?? data.subtype, ...(data.errors ?? [])]
+          .filter(Boolean)
+          .join(': '),
       ),
     },
   };
