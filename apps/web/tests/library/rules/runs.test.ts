@@ -46,6 +46,12 @@ function pageOf(
 describe('listItemOf', () => {
   const at = (more: Parameters<typeof listItem>[0]) => listItemOf(listItem(more), now, zone);
 
+  test('a merged run waiting for its deploy reads as merged, not as a wait on a person', () => {
+    expect(
+      at({ state: 'waiting', outcome: 'deploying', createdAt: '2026-11-28T09:00:00Z' }),
+    ).toMatchObject({ what: 'Merged · waiting for the deploy', whatState: 'succeeded' });
+  });
+
   test('a question asks for an answer, with how long it has waited', () => {
     expect(
       at({ state: 'waiting', needs: 'question', waitingSince: '2026-11-28T09:56:00Z' }),
@@ -266,6 +272,7 @@ describe('statusOf', () => {
   test('says what a run came to when the server knows more than its state, else shows the state', () => {
     expect([
       statusOf({ state: 'waiting', outcome: 'review' }),
+      statusOf({ state: 'waiting', outcome: 'deploying' }),
       statusOf({ state: 'succeeded', outcome: 'merged' }),
       statusOf({ state: 'waiting', outcome: 'closed' }),
       statusOf({ state: 'cancelled', outcome: 'declined' }),
@@ -273,6 +280,7 @@ describe('statusOf', () => {
       statusOf({ state: 'failed' }),
     ]).toEqual([
       { state: 'waiting', label: 'Ready for review' },
+      { state: 'succeeded', label: 'Merged · waiting for the deploy' },
       { state: 'succeeded', label: 'Merged' },
       { state: 'cancelled', label: 'Closed unmerged' },
       { state: 'declined', label: 'Declined' },

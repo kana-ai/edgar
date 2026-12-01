@@ -280,11 +280,13 @@ function flightOf(item: RunListItem, now: Date): RowWords {
 export function listItemOf(item: RunListItem, now: Date, zone: string): ListRow {
   const ticket = ticketOf(item);
   const words =
-    item.state === 'waiting' || item.state === 'parked'
-      ? waitingOf(item, now)
-      : item.state === 'pending' || item.state === 'claimed' || item.state === 'running'
-        ? flightOf(item, now)
-        : finishedOf(item, zone);
+    item.outcome === 'deploying'
+      ? finishedOf(item, zone)
+      : item.state === 'waiting' || item.state === 'parked'
+        ? waitingOf(item, now)
+        : item.state === 'pending' || item.state === 'claimed' || item.state === 'running'
+          ? flightOf(item, now)
+          : finishedOf(item, zone);
   return {
     key: item.runId,
     state: item.state,
@@ -385,6 +387,7 @@ export function starterOf(who: string): string {
 /** The chip each run outcome shows: its words, and the state that colors it. */
 const outcomeLooks = {
   review: { state: 'waiting', label: 'Ready for review' },
+  deploying: { state: 'succeeded', label: 'Merged · waiting for the deploy' },
   merged: { state: 'succeeded', label: 'Merged' },
   closed: { state: 'cancelled', label: 'Closed unmerged' },
   declined: { state: 'declined', label: 'Declined' },
