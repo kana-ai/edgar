@@ -4,7 +4,7 @@ The `email` extension sends EDGAR's notices by email, through SendGrid. It gives
 
 - a **notifier** that sends pull requests ready for review, reviews done, questions and cards only a person can resolve, one mail per notice to a fixed list of addresses, and, when you turn them on, notices about EDGAR's own health.
 
-It only sends. Answers by email are not heard: answer with `edgar answer`, the web console or Slack.
+It only sends. Answers by email are not heard, and a question mail says so in its last line: answer on the card or the pull request, in chat such as Slack, with `edgar answer`, or in the web console. The first answer counts.
 
 ## The smallest example
 
