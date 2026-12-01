@@ -530,7 +530,11 @@ describe('pullReview', () => {
 
   test.each([
     ['Apply and ids on the next line', byAuthor('apply', 'f2\nKeep the old name.'), 'F2'],
-    ['Apply with ids on its own line', byAuthor(undefined, 'Apply F2, F1'), 'F2 F1'],
+    [
+      'Apply with ids on its own line, in the order of the findings',
+      byAuthor(undefined, 'Apply F2, F1'),
+      'F1 F2',
+    ],
     ['Apply after a mention', byAuthor(undefined, '@edgar Apply F2.'), 'F2'],
     ['Apply with a colon', byAuthor(undefined, 'Apply: F2'), 'F2'],
   ])('%s applies only the findings named', async (_name, answer, ids) => {
@@ -751,15 +755,15 @@ describe('pullReview', () => {
     expect(state.commits[0]?.message.split('\n')[0]).toBe('Apply the review suggestions F2');
   });
 
-  test('an Apply in one thread that wakes the run joins the Applies the author wrote in the other threads meanwhile', async () => {
+  test('an Apply in one thread that wakes the run joins the Applies the author wrote in the other threads meanwhile, in the order of the findings', async () => {
     const state = world();
     reviewing(state, [onHunk, onLine(12), onLine(13)]);
     conversations.set(state, [
       { ...later('member-1', 'Apply'), commentId: 'c10', replyTo: '2' },
-      { ...later('member-1', '@edgar apply!'), commentId: 'c11', replyTo: '3' },
-      { ...later('member-2', 'Apply'), commentId: 'c12', replyTo: '3' },
+      { ...later('member-1', '@edgar apply!'), commentId: 'c11', replyTo: '1' },
+      { ...later('member-2', 'Apply'), commentId: 'c12', replyTo: '1' },
     ]);
-    state.answers.push({ answer: 'apply', by: 'member-1', thread: '1' });
+    state.answers.push({ text: 'Apply', by: 'member-1', thread: '3' });
     state.effects.fix = [fixTo('tree-2')];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
