@@ -9,7 +9,7 @@ export const SESSIONS: RunSummary = {
   ticket: 'PLAT-418',
   title: 'Move sessions to the new store',
   goal: 'Move user sessions from the cache to the new database store, with no forced sign-outs.',
-  status: { state: 'waiting', label: 'Waiting on you', stage: '3/6' },
+  status: { state: 'waiting', label: 'Waiting', stage: '3/6' },
   startedBy: 'Ada Park, from Linear',
   started: 'Today, 09:12',
   cost: '$3.12 so far',
@@ -47,7 +47,7 @@ export const PAYMENTS: RunSummary = {
   ticket: 'PLAT-405',
   title: 'Upgrade the payments SDK',
   goal: 'Move the payments client to the new major version and drop the old retry wrapper.',
-  status: { state: 'waiting', label: 'Waiting on you', stage: '6/6' },
+  status: { state: 'waiting', label: 'Waiting', stage: '6/6' },
   startedBy: 'Linear, label added by Sam Ortiz',
   started: 'Today, 08:40',
   cost: '$6.40 so far',
@@ -61,7 +61,7 @@ export const PAYMENTS: RunSummary = {
 
 export const PAYMENTS_VIEWER: RunSummary = {
   ...PAYMENTS,
-  status: { ...PAYMENTS.status, label: 'Waiting on an operator' },
+  status: { ...PAYMENTS.status, label: 'Waiting' },
 };
 
 export const PAYMENTS_APPROVAL: HomeNeed = {

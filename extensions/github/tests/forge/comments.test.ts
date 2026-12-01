@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { Secret, untrusted, upstreamId } from '@edgar/core';
-import { comments } from '../../src/forge/comments';
+import { marker, operationId, Secret, untrusted, upstreamId } from '@edgar/core';
+import { comments, requestReview, reviewRequestMarker } from '../../src/forge/comments';
 import { answer, replay } from '../fixtures/replay';
 
 const signal = new AbortController().signal;
@@ -107,5 +107,59 @@ describe('comments', () => {
   test('gives back the failure of the conversation read', async () => {
     const { read } = await readWith([answer(503, { message: 'unavailable' })]);
     expect(read.ok).toBe(false);
+  });
+});
+
+describe('requestReview', () => {
+  const operation = operationId('run-1:review-request', 0);
+
+  /**
+   * Asks for a review of pull request 9 over a fake fetcher.
+   * @param answers The fetcher's answers, in order.
+   * @returns What the request returned, and what the fetcher received.
+   */
+  async function askWith(answers: readonly Response[]) {
+    const fake = replay(answers);
+    const context = { environment: { GITHUB_TOKEN: new Secret('ghp_test') }, fetch: fake.fetch };
+    const asked = await requestReview(context, repo, 9, operation, signal);
+    return { asked, sent: fake.sent };
+  }
+
+  test('adds the review label, then posts one comment with the review-request marker and the operation marker', async () => {
+    const before = Date.now();
+    const { asked, sent } = await askWith([
+      answer(200, [{ id: 1, name: 'edgar-review' }]),
+      answer(200, []),
+      answer(201, { id: 78 }),
+    ]);
+    expect(asked).toEqual({ ok: true, value: undefined });
+    expect(sent[0]?.body).toEqual({ labels: ['edgar-review'] });
+    const listed = new URL(sent[1]?.url ?? '');
+    expect(listed.pathname).toBe(`/repos/${repo}/issues/9/comments`);
+    expect(listed.searchParams.get('per_page')).toBe('100');
+    const since = Date.parse(listed.searchParams.get('since') ?? '');
+    const day = 24 * 60 * 60 * 1000;
+    expect(since - (before - day)).toBeGreaterThanOrEqual(0);
+    expect(since - (before - day)).toBeLessThan(60_000);
+    expect(sent[2]?.init.method).toBe('POST');
+    expect(new URL(sent[2]?.url ?? '').pathname).toBe(`/repos/${repo}/issues/9/comments`);
+    expect(sent[2]?.body).toEqual({
+      body: `A review of this pull request was asked for from a card; it will be posted here.\n\n${reviewRequestMarker}\n${marker(operation)}`,
+    });
+  });
+
+  test("posts nothing when a comment already carries the operation's marker", async () => {
+    const prior = {
+      id: 78,
+      html_url: `https://github.com/${repo}/pull/9#issuecomment-78`,
+      issue_url: `https://api.github.com/repos/${repo}/issues/9`,
+      body: `Asked.\n\n${reviewRequestMarker}\n${marker(operation)}`,
+      user: { id: 4000099 },
+      created_at: '2026-11-29T16:40:00Z',
+      updated_at: '2026-11-29T16:40:00Z',
+    };
+    const { asked, sent } = await askWith([answer(200, []), answer(200, [prior])]);
+    expect(asked).toEqual({ ok: true, value: undefined });
+    expect(sent.map((each) => each.init.method)).toEqual(['POST', 'GET']);
   });
 });
