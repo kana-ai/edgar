@@ -6,6 +6,8 @@ import { GeneralSection } from './general-section';
 import { KeysSection } from './keys-section';
 import { MembersSection } from './members/members-section';
 import { PauseSection } from './pause-section';
+import { PreferencesSection } from './preferences-section';
+import { ProfileSection } from './profile-section';
 import { RemindersSection } from './reminders-section';
 import type { Editing } from './settings-rows';
 
@@ -29,6 +31,18 @@ export const SettingsPageView = ({
     onEdit: props.onEdit,
   };
   switch (props.page) {
+    case 'profile':
+      return <ProfileSection profile={data.profile} editing={editing} />;
+    case 'preferences':
+      return (
+        <PreferencesSection
+          data={props.preferences}
+          editing={editing}
+          onTheme={props.onTheme}
+          onTimeZone={props.onTimeZone}
+          onStartPage={props.onStartPage}
+        />
+      );
     case 'general':
       return (
         <GeneralSection

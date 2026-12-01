@@ -1,5 +1,10 @@
 import { type ConfigChange, type ConflictSide, editConfig } from '#ui/screens/config-edit/index';
-import type { BudgetsData, SettingsConflict, SettingsData } from '#ui/screens/settings/index';
+import type {
+  BudgetsData,
+  PreferencesData,
+  SettingsConflict,
+  SettingsData,
+} from '#ui/screens/settings/index';
 
 /** edgar.toml as the deployment has it. */
 export const SETTINGS_TOML = [
@@ -78,6 +83,11 @@ const BUDGETS: BudgetsData = {
 };
 
 export const SETTINGS: SettingsData = {
+  profile: {
+    email: 'ada@acme.dev',
+    role: 'admin',
+    signIn: { method: 'Google', domain: 'acme.dev' },
+  },
   lastChanged: 'edgar.toml · last changed by Sam Ortiz, 2h ago',
   general: {
     name: 'Acme',
@@ -505,4 +515,32 @@ export const SETTINGS_CONFLICT: SettingsConflict = {
     'Someone used the CLI at 10:12 and changed the same line you did. Pick one; the other is dropped. Either way the check runs before anything is written.',
   theirs: side('#eng-alerts', 'Written 10:12 by edgar config set'),
   yours: side('#agents-ops', 'Changed here at 10:09'),
+};
+
+/** Sam's own settings: an Operator signed in with Google. */
+export const SETTINGS_OPERATOR: SettingsData = {
+  ...SETTINGS,
+  profile: {
+    email: 'sam.ortiz@acme.dev',
+    role: 'operator',
+    signIn: { method: 'Google', domain: 'acme.dev' },
+  },
+};
+
+/** The display choices as a browser that never changed them has them. */
+export const PREFERENCES: PreferencesData = {
+  theme: 'system',
+  timeZone: 'workspace',
+  timeZones: [
+    { value: 'workspace', label: 'Workspace default · Europe/Berlin' },
+    { value: 'America/New_York', label: 'America/New_York' },
+    { value: 'Asia/Tokyo', label: 'Asia/Tokyo' },
+    { value: 'Europe/London', label: 'Europe/London' },
+  ],
+  startPage: 'home',
+  startPages: [
+    { value: 'home', label: 'Home' },
+    { value: 'runs', label: 'Runs' },
+    { value: 'chat', label: 'Chat' },
+  ],
 };

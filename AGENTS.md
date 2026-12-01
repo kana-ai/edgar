@@ -18,15 +18,17 @@ EDGAR turns work items from your tools (issues, cards, incidents) into reviewed 
 
 `skills/` holds skills for coding agents. Load the one that fits the task:
 
-| Skill                                                    | Load it to                                                                                                              |
-| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| [`edgar`](skills/edgar/SKILL.md)                         | Find which skill and which files a task needs. Start here.                                                              |
-| [`edgar-engineering`](skills/edgar-engineering/SKILL.md) | Write or review code by the house rules.                                                                                |
-| [`edgar-extensions`](skills/edgar-extensions/SKILL.md)   | Write or change an extension.                                                                                           |
-| [`edgar-safety`](skills/edgar-safety/SKILL.md)           | Change anything that writes data or acts outside EDGAR: migrations, outside writes, retries, prompts with outside text. |
-| [`edgar-security`](skills/edgar-security/SKILL.md)       | Review or change anything that touches trust: routes, sign-in, sessions, secrets, dependencies.                         |
-| [`edgar-debug-run`](skills/edgar-debug-run/SKILL.md)     | Find out why a run failed or waits, or why `edgard` will not start.                                                     |
-| [`edgar-quickstart`](skills/edgar-quickstart/SKILL.md)   | Set up EDGAR from this repository for the first time.                                                                   |
+| Skill                                                                    | Load it to                                                                                                              |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| [`edgar`](skills/edgar/SKILL.md)                                         | Find which skill and which files a task needs. Start here.                                                              |
+| [`edgar-architecture`](skills/edgar-architecture/SKILL.md)               | Decide where a change goes: the layers, where a rule lives, the process model and the boundaries.                       |
+| [`edgar-engineering`](skills/edgar-engineering/SKILL.md)                 | Write or review code by the house rules.                                                                                |
+| [`edgar-extensions`](skills/edgar-extensions/SKILL.md)                   | Look up an extension's anatomy and every slot's contract.                                                               |
+| [`edgar-extension-authoring`](skills/edgar-extension-authoring/SKILL.md) | Build a new extension or a new slot, step by step, with its tests.                                                      |
+| [`edgar-safety`](skills/edgar-safety/SKILL.md)                           | Change anything that writes data or acts outside EDGAR: migrations, outside writes, retries, prompts with outside text. |
+| [`edgar-security`](skills/edgar-security/SKILL.md)                       | Review or change anything that touches trust: routes, sign-in, sessions, secrets, dependencies.                         |
+| [`edgar-debug-run`](skills/edgar-debug-run/SKILL.md)                     | Find out why a run failed or waits, or why `edgard` will not start.                                                     |
+| [`edgar-quickstart`](skills/edgar-quickstart/SKILL.md)                   | Set up EDGAR from this repository for the first time.                                                                   |
 
 ## Packages
 

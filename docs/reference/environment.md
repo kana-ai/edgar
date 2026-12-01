@@ -122,10 +122,10 @@ The `docker` extension reads no variables.
 
 From `apps/web/src/library/api/configuration.ts`.
 
-| Variable           | Default  | Meaning                                                                        |
-| ------------------ | -------- | ------------------------------------------------------------------------------ |
-| `EDGAR_API_ORIGIN` | required | The http or https origin `edgard` answers on, such as `http://127.0.0.1:4100`. |
-| `EDGAR_TIME_ZONE`  | `UTC`    | The IANA time zone clocks are shown in, such as `Europe/Paris`.                |
+| Variable           | Default  | Meaning                                                                                                                   |
+| ------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `EDGAR_API_ORIGIN` | required | The http or https origin `edgard` answers on, such as `http://127.0.0.1:4100`.                                            |
+| `EDGAR_TIME_ZONE`  | `UTC`    | The IANA time zone clocks are shown in, such as `Europe/Paris`, unless a person picks their own in Settings, Preferences. |
 
 ## Inside an agent session
 

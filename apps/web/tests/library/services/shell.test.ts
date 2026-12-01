@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createClient } from '@edgar/contracts';
-import { accountOf, findRuns, shellOf, signedInOf } from '#web/library/services/shell';
+import { accountOf, findRuns, profileOf, shellOf, signedInOf } from '#web/library/services/shell';
 import { detail, listItem, runId, runPage } from '#tests/fixtures/runs';
 
 /**
@@ -61,6 +61,26 @@ describe('signedInOf', () => {
 
   test('says nobody is signed in without it', () => {
     expect(signedInOf(new Headers())).toBe('Not signed in');
+  });
+});
+
+describe('profileOf', () => {
+  test('names Google and the email domain when IAP signed the person in', () => {
+    const incoming = new Headers({
+      'x-goog-authenticated-user-email': 'accounts.google.com:sam@acme.dev',
+    });
+    expect(profileOf({ email: 'sam@acme.dev', role: 'operator' }, incoming)).toEqual({
+      email: 'sam@acme.dev',
+      role: 'operator',
+      signIn: { method: 'Google', domain: 'acme.dev' },
+    });
+  });
+
+  test('leaves the sign-in out when nothing signed the person in', () => {
+    expect(profileOf({ email: 'ada@example.com', role: 'admin' }, new Headers())).toEqual({
+      email: 'ada@example.com',
+      role: 'admin',
+    });
   });
 });
 

@@ -14,13 +14,21 @@ import {
 } from '@edgar/ui/screens';
 import type { ConfirmationOutcome } from '@edgar/ui/surfaces';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { applySettings } from '#web/library/actions/settings/apply';
 import { pauseNewWork, resumeNewWork } from '#web/library/actions/settings/pause';
 import { addKey, removeKey, testKey } from '#web/library/actions/settings/keys';
 import { previewSettings } from '#web/library/actions/settings/preview';
 import { readSaved } from '#web/library/actions/settings/saved';
 import { confirmationOf, sentenceOf } from '#web/library/rules/outcome';
+import {
+  preferenceCookieOf,
+  startCookie,
+  startOptions,
+  zoneCookie,
+  zoneOptionsOf,
+  type Chosen,
+} from '#web/library/rules/preferences';
 import {
   changeStateOf,
   conflictOf,
@@ -45,14 +53,16 @@ export type SettingsViewProps = {
   readonly waitingCount: number;
   /** The pages this person may open. */
   readonly pages: ShownPages;
-  /** The zone clocks are shown in. */
-  readonly zone: string;
+  /** What this browser chose in Preferences, with the zone clocks are shown in. */
+  readonly chosen: Chosen;
 };
 
 /** edgar.toml being edited as text, and the first problem its check found. */
 type Draft = { readonly text: string; readonly problem: CodeProblem | undefined };
 
 const whereOf = {
+  profile: 'Profile',
+  preferences: 'Preferences',
   general: 'General',
   members: 'Members',
   keys: 'Model keys',
@@ -212,6 +222,34 @@ function useKeys(zone: string) {
 }
 
 /**
+ * Holds this browser's preferences: the appearance is the account menu's own, and the time zone and start page are kept in cookies; a new zone reloads the page so its times follow.
+ * @param chosen What the cookies held when the page was drawn.
+ * @returns The Preferences page's data and handlers.
+ */
+function usePreferences(
+  chosen: Chosen,
+): Pick<SettingsScreenProps, 'preferences' | 'onTheme' | 'onTimeZone' | 'onStartPage'> {
+  const router = useRouter();
+  const { theme, onTheme } = useShell();
+  const [timeZone, setTimeZone] = useState(chosen.zoneChoice);
+  const [startPage, setStartPage] = useState<string>(chosen.startPage);
+  const timeZones = useMemo(() => zoneOptionsOf(chosen.workspaceZone), [chosen.workspaceZone]);
+  return {
+    preferences: { theme, timeZone, timeZones, startPage, startPages: startOptions },
+    onTheme,
+    onTimeZone: (zone: string) => {
+      document.cookie = preferenceCookieOf(zoneCookie, zone);
+      setTimeZone(zone);
+      router.refresh();
+    },
+    onStartPage: (page: string) => {
+      document.cookie = preferenceCookieOf(startCookie, page);
+      setStartPage(page);
+    },
+  };
+}
+
+/**
  * Holds one setting changed on a page, and saves it through the apply action as a whole new edgar.toml.
  * @param saved The saved file.
  * @param where The page the change came from.
@@ -338,7 +376,7 @@ function withDraft(
 }
 
 /**
- * Settings wired to the address and the settings actions: General, Members and Files for an admin, with one change at a time saved to edgar.toml and members' roles as its [access] grants, and Model keys for everyone.
+ * Settings wired to the address and the settings actions: Profile, Preferences and Model keys for everyone, and General, Members and Files for an admin, with one change at a time saved to edgar.toml and members' roles as its [access] grants.
  * shortcut: Budgets, Reminders and Pause have no route, so the kit does not list them; list them when their routes land.
  * @param props Settings' data and the page.
  * @returns The Settings screen.
@@ -362,7 +400,8 @@ export function SettingsView(props: SettingsViewProps) {
   const files = useFileDraft(props.saved, stale.raise);
   const grants = useGrants(props.saved);
   const pause = usePause();
-  const keys = useKeys(props.zone);
+  const keys = useKeys(props.chosen.zone);
+  const preferences = usePreferences(props.chosen);
   return (
     <SettingsScreen
       {...stale.handlers}
@@ -372,6 +411,7 @@ export function SettingsView(props: SettingsViewProps) {
       {...files}
       {...grants}
       {...keys}
+      {...preferences}
       nav={nav}
       waitingCount={props.waitingCount}
       accountName={accountName}

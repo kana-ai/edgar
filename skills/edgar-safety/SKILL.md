@@ -5,6 +5,8 @@ description: 'Load before a change that writes data or acts outside EDGAR: migra
 
 # EDGAR data and operational safety
 
+Reading order: 1. `edgar` → 2. `edgar-architecture` → 3. `edgar-engineering` → 4. `edgar-extensions` → 5. `edgar-extension-authoring` → **6. `edgar-safety`** → 7. `edgar-security` → 8. `edgar-debug-run`. Readers who only run EDGAR start at `edgar-quickstart`.
+
 Safety is about effects that outlive a step: rows, writes to other systems, prompts, and people's time. The question for each effect is always the same: how many times can it happen, can it be undone, and what happens if the process dies in the middle?
 
 Judge in this order: correctness, then security, then data safety, then performance, then simplicity. Trust boundaries and secrets are in `edgar-security`. Code rules, tests and query speed are in `edgar-engineering`.
@@ -120,6 +122,16 @@ Other guarantees to keep:
 - **Only a signed-in person answers, approves or accepts a memory.** The local principal is refused (`humanOnly` in `packages/access/src/scope/authorize.ts`), because agents run on the same machine.
 - **When unsure, park and ask.** A run that needs a person is `parked` or waits on a person (`packages/engine/src/store/returns.ts`). A park is not a failure.
 
+## Lessons from real defects
+
+Each cost a fix once. Each is a rule now, with its reason.
+
+- **A failed deploy must not change live configuration.** A deploy that wrote the new environment in place and then failed left the old release running on values meant for the new one. Write new configuration to a side file, and move it into place at the switch, after the new release's checks pass.
+- **Stop an old mechanism only after the new one is proven running.** When a new mechanism replaces an old one (a schedule capability in place of a host timer, a new store in place of a file), remove the old one only after the new release reports every worker started. Keep what a rollback needs, so the old release still finds a working path.
+- **What a pass remembers must outlive retention.** Retention deletes finished runs. A pass that keys "where I stopped" by a run id loses its place once that run is deleted, and acts on the same rows again. Key it by a value that survives, such as the time of the newest row it acted on.
+- **A card's outcome is its newest retry's.** A person's retry is a new run linked by `runs.retry_of`, not from the card's feed item. Anything that reads "what came of this card" follows the retry chain to its newest run (`familyRuns` in `packages/engine/src/feeds/family.ts` and the feeder pause both do).
+- **Anything that stops work on its own is opt-in, with a default chosen from real history.** Before a rule pauses a feeder or cancels runs by default, count how often it would have fired on real runs. A streak rule that looked safe would have paused live feeders several times a day.
+
 ## Good versus bad
 
 A write that may have reached the server:
@@ -175,3 +187,5 @@ For each effect of the change, one line:
 ```
 
 Then the findings, each as one sentence with `file:line`, the harm and the fix, most serious first. End with the questions you parked for a person, each with its options and your recommendation.
+
+Next: `edgar-security`.

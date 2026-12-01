@@ -1,8 +1,7 @@
 import { RunView } from '#web/components/screens/run';
 import { Refused } from '#web/components/shell/states';
-import { requestClient } from '#web/library/api/client';
-import { zoneOf } from '#web/library/api/configuration';
 import type { RunTab } from '@edgar/ui/screens';
+import { requestClient, requestZone } from '#web/library/api/client';
 import { firstOf } from '#web/library/rules/address';
 import { refusalStateOf, sentenceOf } from '#web/library/rules/outcome';
 import {
@@ -31,7 +30,7 @@ const runTabs = [
  */
 async function turnsAfter(runId: string, cursor: string): Promise<TurnsPage> {
   'use server';
-  return loadTurns(await requestClient(), runId, cursor, zoneOf(process.env));
+  return loadTurns(await requestClient(), runId, cursor, await requestZone());
 }
 
 /**
@@ -64,7 +63,7 @@ export default async function Page(props: {
   const tab = runTabs.find((name) => name === firstOf(query['tab']));
   const [shell, run] = await Promise.all([
     shellOf(client),
-    loadRun(client, params.runId, history, step, new Date(), zoneOf(process.env)),
+    loadRun(client, params.runId, history, step, new Date(), await requestZone()),
   ]);
   if (!shell.ok) {
     return (

@@ -1,7 +1,6 @@
 import { ReleasesView } from '#web/components/screens/releases';
 import { Refused } from '#web/components/shell/states';
-import { requestClient } from '#web/library/api/client';
-import { zoneOf } from '#web/library/api/configuration';
+import { requestClient, requestZone } from '#web/library/api/client';
 import { releasesAddressOf } from '#web/library/rules/address';
 import { refusalStateOf, sentenceOf } from '#web/library/rules/outcome';
 import { loadReleases } from '#web/library/services/releases';
@@ -18,7 +17,7 @@ export default async function Page(props: {
   const [client, query] = await Promise.all([requestClient(), props.searchParams]);
   const [shell, releases] = await Promise.all([
     shellOf(client),
-    loadReleases(client, releasesAddressOf(query), new Date(), zoneOf(process.env)),
+    loadReleases(client, releasesAddressOf(query), new Date(), await requestZone()),
   ]);
   if (!shell.ok) {
     return (

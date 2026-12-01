@@ -5,6 +5,8 @@ description: 'Load before you write or review TypeScript in the EDGAR repository
 
 # EDGAR engineering
 
+Reading order: 1. `edgar` → 2. `edgar-architecture` → **3. `edgar-engineering`** → 4. `edgar-extensions` → 5. `edgar-extension-authoring` → 6. `edgar-safety` → 7. `edgar-security` → 8. `edgar-debug-run`. Readers who only run EDGAR start at `edgar-quickstart`.
+
 How code is written, tested and checked in this repository. Judge in this order: correctness, then security, then data safety, then performance, then simplicity. Trust and secrets are in `edgar-security`. Migrations, outward writes and prompts are in `edgar-safety`. Extension anatomy is in `edgar-extensions`.
 
 ## When to use
@@ -122,6 +124,18 @@ Run these for each package you touched and for its direct dependents. Do not run
 
 A new package needs a `package.json` (`"private": true`, a name `@edgar/<name>` or `@edgar/extension-<name>`, `catalog:` versions, scripts `check` and `test`), a `tsconfig.json` that extends `@edgar/typescript-config/base.json`, and `bun install` at the root to link it.
 
+## Lessons from real defects
+
+Each cost a fix once. Each is a rule now, with its reason.
+
+- **Run each check bare and read its exit code.** A check piped into `tail` reports `tail`'s exit code, so a format failure once passed as green. Run `bunx oxfmt --check .` alone and look at `$?`, or record each command's exit code by name and fail when any is not 0.
+- **Run the command CI runs, where CI runs it.** Flags matter: `oxlint` without `--type-check` and `bun test` without `--randomize` pass code that CI refuses. Run the gate in a Linux container on the same image as CI, not only on your own machine.
+- **Update a branch that is behind before you merge it, when main changed the same package.** Two pull requests that were each green on their own once turned main red together: one changed a test of a pull request body, the other changed that body's layout. When main gained a change in a package your branch touches, update the branch and wait for CI on the new head.
+- **When you widen a value, follow it through every schema.** A value accepted in one place (a short commit id) and refused by an output schema further on breaks the route for good once such a value is stored. Grep the value's name and its pattern across `packages/contracts`, `packages/configuration`, the database row parsers and the console.
+- **A new reading of a state lives in one shared function.** The server and the console each worked out "declined" on their own and disagreed. Put such a rule in `packages/contracts` and call it from both (`edgar-architecture`, "Where a rule lives").
+- **Trust a captured answer over a documented one.** A schema written from a vendor's documentation refused the vendor's real answer, because the vendor left out a field it holds empty. Capture real answers into `tests/fixtures/` with fake values, and parse vendor answers with `z.object`, not `z.strictObject`.
+- **Assert the whole object when you claim something is absent.** "No secret in the failure" is proved by asserting the whole error, `cause` included, not by checking one field.
+
 ## Good versus bad
 
 A failure:
@@ -198,3 +212,5 @@ for (const id of ids)
 For a change: the files changed, the tests added (count and names), and each check with its exact command and pass or fail. Then any design choice you made and why, and anything left undone.
 
 For a review: one finding per line, most serious first, as `[blocker|major|minor] path:line: what is wrong, why it matters, the smallest fix`. Name every site of the same root cause in one finding.
+
+Next: `edgar-extensions`.

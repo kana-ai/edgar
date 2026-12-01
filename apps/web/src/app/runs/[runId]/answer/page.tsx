@@ -1,8 +1,7 @@
 import { redirect } from 'next/navigation';
 import { AnswerView } from '#web/components/screens/answer';
 import { Refused } from '#web/components/shell/states';
-import { requestClient } from '#web/library/api/client';
-import { zoneOf } from '#web/library/api/configuration';
+import { requestClient, requestZone } from '#web/library/api/client';
 import { refusalStateOf, sentenceOf } from '#web/library/rules/outcome';
 import { loadAnswer } from '#web/library/services/answer';
 import { shellOf } from '#web/library/services/shell';
@@ -18,7 +17,7 @@ export default async function Page(props: {
   const [client, params] = await Promise.all([requestClient(), props.params]);
   const [shell, answer] = await Promise.all([
     shellOf(client),
-    loadAnswer(client, params.runId, new Date(), zoneOf(process.env)),
+    loadAnswer(client, params.runId, new Date(), await requestZone()),
   ]);
   if (!shell.ok) {
     return (
