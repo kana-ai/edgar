@@ -121,8 +121,12 @@ export const Extensions = z.strictObject({
 
 const ConfigurationFile = z.enum(['edgar.toml', 'edgar.config.ts']);
 
-/** The configuration files with their hashes, and the last doctor report. */
+/** The configuration files with their hashes, the last doctor report, and this deployment: the release it runs and the public address its links start with, when it has one. */
 export const Settings = z.strictObject({
+  deployment: z.strictObject({
+    release: z.string().max(120),
+    publicAddress: z.url().max(2048).optional(),
+  }),
   files: z
     .array(
       z.strictObject({
