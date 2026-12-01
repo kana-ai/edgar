@@ -111,9 +111,10 @@ export interface ExtensionCapabilities<
   readonly notifier?: (
     context: CapabilityContext<z.output<Options>, z.output<Variables>>,
   ) => Notifier;
+  /** Builds the chat channel the mount listens on, or nothing when its settings leave listening off, such as a missing token. */
   readonly channel?: (
     context: CapabilityContext<z.output<Options>, z.output<Variables>>,
-  ) => Channel;
+  ) => Channel | undefined;
   readonly logs?: (context: CapabilityContext<z.output<Options>, z.output<Variables>>) => LogSource;
   readonly releases?: (
     context: CapabilityContext<z.output<Options>, z.output<Variables>>,
@@ -173,7 +174,7 @@ export interface ExtensionMount<Name extends string = string> {
   readonly tracker: MountCapability<Tracker>;
   readonly forge: MountCapability<Forge>;
   readonly notifier: MountCapability<Notifier>;
-  readonly channel: MountCapability<Channel>;
+  readonly channel: MountCapability<Channel | undefined>;
   readonly logs: MountCapability<LogSource>;
   readonly releases: MountCapability<Releases>;
   readonly evidence: MountCapability<EvidenceProvider>;

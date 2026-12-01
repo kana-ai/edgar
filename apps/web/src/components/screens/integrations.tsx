@@ -105,7 +105,7 @@ function useAddition(
 
 /**
  * Integrations wired to the router: a row opens its panel, a failing row's fix copies the command the doctor names, Check all runs the doctor again by drawing the page anew, and Add extension guides an admin through the change to edgar.config.ts, which EDGAR never writes.
- * shortcut: reconnecting and pausing an extension have no route, so a fix only copies its command and a feeder row has no switch; pause the whole workspace in Settings meanwhile.
+ * shortcut: reconnecting an extension has no route, so a fix only copies its command. Pausing a feed has routes, per project and mount, but no read route says whether a feed is paused, so a feeder row has no switch; pause the whole workspace in Settings meanwhile, and add the switch once a route sends each feed's state.
  * @param props Integrations' data.
  * @returns The Integrations screen.
  */

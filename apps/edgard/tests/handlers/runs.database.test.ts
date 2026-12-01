@@ -2,6 +2,7 @@ import { routes } from '@edgar/contracts';
 import { jsonb, type JsonValue } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
+import { sql } from 'kysely';
 import { createRunsGet, createRunsList } from '../../src/handlers/runs';
 import { contextOf, seedProject, seedRun, seedStep, unreachableDatabase } from './seed';
 
@@ -338,6 +339,21 @@ describe('runsList', () => {
   test('names every visible project, so a filter can offer them', async () => {
     const page = await list(routes.runsList.input.parse({ project: 'beta' }), viewer);
     expect(page).toMatchObject({ ok: true, value: { runs: [], projects: ['alpha'] } });
+  });
+
+  test('offers only live projects, so a project no longer in the workspace leaves the menus', async () => {
+    const gone = await seedProject(database, 'gone');
+    await database
+      .updateTable('projects')
+      .set({ archived_at: sql<Date>`now()` })
+      .where('id', '=', gone)
+      .execute();
+    const page = await list(routes.runsList.input.parse({}), admin);
+    const offered = page.ok ? page.value.projects : [];
+    expect({ alpha: offered.includes('alpha'), gone: offered.includes('gone') }).toEqual({
+      alpha: true,
+      gone: false,
+    });
   });
 
   test('names the requester and the question a person wait needs', async () => {

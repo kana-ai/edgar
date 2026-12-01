@@ -8,8 +8,8 @@ import {
   type SilenceReason,
 } from '@edgar/core';
 import { z } from 'zod';
-import { badAnswer, dismissOperation, notSent, type Call } from '../client/mapping';
-import { rest } from '../client/rest';
+import { dismissOperation, notSent, type Call } from '../client/mapping';
+import { parsedRest, rest } from '../client/rest';
 import { credentialOf } from '../client/token';
 import { errors } from '../error';
 import type { GithubFeedContext } from './poll';
@@ -80,12 +80,10 @@ export async function dismissAlert(
     );
   const request = { ...call, fetch: context.fetch, token: credentialOf(context) };
   const path = `/repos/${target.repo}/dependabot/alerts/${target.number}`;
-  const read = await rest({ ...request, method: 'GET', path }, signal);
-  if (!read.ok) return read;
-  const alert = Alert.safeParse(read.value.body);
-  if (!alert.success) return err(badAnswer(call, alert.error.issues));
-  if (alert.data.state !== 'open') return ok(undefined);
-  if (Date.parse(alert.data.updated_at) > Date.parse(silence.decidedAt))
+  const alert = await parsedRest({ ...request, method: 'GET', path }, Alert, signal);
+  if (!alert.ok) return alert;
+  if (alert.value.state !== 'open') return ok(undefined);
+  if (Date.parse(alert.value.updated_at) > Date.parse(silence.decidedAt))
     return err(
       notSent(problem(errors, 'error_github_alert_changed', { alert: target.number }), call),
     );

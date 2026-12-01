@@ -45,6 +45,7 @@ export {
   GitPullRequestIcon,
   HashtagIcon,
   HeadsetIcon,
+  HistoryIcon,
   Home01Icon,
   Image01Icon,
   InformationCircleIcon,

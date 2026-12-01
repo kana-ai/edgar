@@ -36,6 +36,8 @@ export type ModelAlias = Brand<string, 'ModelAlias'>;
 
 /** Parses a run id. */
 export const runId = branded(z.uuid(), 'RunId');
+/** The prefix of the branch a run pushes, `edgar/<run id>`, which tells the pull requests EDGAR opened. */
+export const runBranchPrefix = 'edgar/';
 /** Parses a step id. */
 export const stepId = branded(z.uuid(), 'StepId');
 /** Parses a project id. */

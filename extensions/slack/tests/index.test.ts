@@ -28,6 +28,19 @@ describe('slack extension', () => {
     expect(JSON.stringify(parsed.data)).toBe('{"SLACK_BOT_TOKEN":"[secret]"}');
   });
 
+  test('listens on a channel only with its app token, an empty one counting as unset', () => {
+    const mount = slack({ questions: 'C0123456789' });
+    const build = (environment: Record<string, string>) =>
+      mount.channel?.({ environment, fetch: async () => new Response(null) });
+    expect(build({ SLACK_BOT_TOKEN: 'xoxb-1' })).toEqual({ ok: true, value: undefined });
+    expect(build({ SLACK_BOT_TOKEN: 'xoxb-1', SLACK_APP_TOKEN: '' })).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    const heard = build({ SLACK_BOT_TOKEN: 'xoxb-1', SLACK_APP_TOKEN: 'xapp-1' });
+    expect(heard?.ok === true && heard.value !== undefined).toBe(true);
+  });
+
   test('mounts a notifier', () => {
     const mount = slack({ requests: 'C0123456789' });
     const built = mount.notifier?.({

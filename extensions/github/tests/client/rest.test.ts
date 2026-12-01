@@ -1,6 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import { FetchRefused, Secret } from '@edgar/core';
-import { apiVersion, githubApi, issueAddress, maximumBytes, rest } from '../../src/client/rest';
+import { z } from 'zod';
+import {
+  apiVersion,
+  githubApi,
+  issueAddress,
+  maximumBytes,
+  parsedRest,
+  rest,
+} from '../../src/client/rest';
 import { fixedCredential } from '../../src/client/token';
 import { answer, fixture, replay } from '../fixtures/replay';
 
@@ -154,6 +162,53 @@ describe('rest', () => {
   test('maps a success body that is not JSON to a bad answer', async () => {
     const { result } = await call([new Response('<html>', { status: 200 })]);
     expect(result).toMatchObject({ ok: false, error: { code: 'error_github_bad_answer' } });
+  });
+});
+
+describe('parsedRest', () => {
+  const Answer = z.object({ id: z.int() });
+
+  /**
+   * Sends one GET through a fake fetcher and parses the answer.
+   * @param answers The fetcher's answers.
+   * @returns The parsed result.
+   */
+  function parse(answers: readonly (Response | Error)[]) {
+    return parsedRest(
+      {
+        fetch: replay(answers).fetch,
+        token: fixedCredential(new Secret('ghp_token')),
+        method: 'GET',
+        path: '/repos/octocat/Hello-World/issues/1',
+        operation: 'issues.get',
+        target: 'octocat/Hello-World',
+      },
+      Answer,
+      new AbortController().signal,
+    );
+  }
+
+  test('returns the body parsed by the schema', async () => {
+    expect(await parse([answer(200, { id: 7 })])).toEqual({ ok: true, value: { id: 7 } });
+  });
+
+  test('maps a body of the wrong shape to a bad answer of a read, keeping its operation and target', async () => {
+    expect(await parse([answer(200, { id: 'seven' })])).toMatchObject({
+      ok: false,
+      error: {
+        code: 'error_github_bad_answer',
+        progress: 'bad_answer',
+        operation: 'issues.get',
+        target: 'octocat/Hello-World',
+      },
+    });
+  });
+
+  test('passes a failed call through unchanged', async () => {
+    expect(await parse([answer(404, { message: 'Not Found' })])).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_not_found' },
+    });
   });
 });
 

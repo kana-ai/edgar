@@ -4,6 +4,7 @@ import {
   fromPromise,
   microUsd,
   ok,
+  problem,
   sessionId,
   type Problem,
   type Result,
@@ -11,6 +12,7 @@ import {
 import type { AgentRequest } from '@edgar/engine';
 import { redactor, reviewerAsker, type Judge } from '@edgar/runtime';
 import { z } from 'zod';
+import { errors } from '../error';
 import type { ReviewerFactory } from './opening';
 import type { ModelProxy } from './proxy';
 
@@ -115,7 +117,10 @@ export function sessionJudge(proxy: JudgeProxy, request: AgentRequest, send: Sen
   return {
     judge: async (prompt, signal) => {
       const registered = await held();
-      return registered.ok ? ask(proxy, send, registered.value, { prompt, signal }) : registered;
+      if (!registered.ok) return registered;
+      const answer = await ask(proxy, send, registered.value, { prompt, signal });
+      if (answer.ok) return answer;
+      return err(problem(errors, 'error_session_judge_failed', { reason: answer.error }));
     },
     dispose: async () => {
       const registered = await token;

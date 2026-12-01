@@ -4,4 +4,4 @@ export { Crumb, type CrumbProps, PageHeader, type PageHeaderProps } from './page
 export type { Remote, Result } from './remote';
 export { ScreenFrame, type ScreenFrameProps } from './screen-frame';
 export { Skeleton } from './skeleton';
-export { useWidth } from './width';
+export { type Fit, useFit, useWidth } from './width';

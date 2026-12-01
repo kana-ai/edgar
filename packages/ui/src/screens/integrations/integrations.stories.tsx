@@ -122,6 +122,25 @@ export const Light: Story = {
   },
 };
 
+/** On a phone each row keeps its name, status and fix, and the time of the last signal gives way. */
+export const Phone: Story = {
+  name: 'Phone, 375',
+  args: { nav: storyNav({ collapsed: true }) },
+  decorators: [
+    (Story) => (
+      <div style={{ width: 375, height: 812 }}>
+        <Story />
+      </div>
+    ),
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const name = canvas.getByRole('button', { name: 'Linear' });
+    await waitFor(() => expect(name.getBoundingClientRect().width).toBeGreaterThan(80));
+    await expect(canvas.getByText('Webhook 3m ago')).not.toBeVisible();
+  },
+};
+
 export const AllHealthyDark: Story = {
   name: 'All healthy, dark',
   globals: { colorScheme: 'dark' },

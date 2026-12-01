@@ -213,6 +213,30 @@ async function sendOnce(
 }
 
 /**
+ * Sends a REST call to GitHub and parses the answer's body.
+ * @param request The call.
+ * @param schema The answer's schema.
+ * @param signal Cancels the call.
+ * @returns The parsed body, or the classified failure; a body of the wrong shape is a bad answer.
+ */
+export async function parsedRest<T>(
+  request: RestRequest,
+  schema: z.ZodType<T>,
+  signal: AbortSignal,
+): Promise<Result<T, ProviderError>> {
+  const answer = await rest(request, signal);
+  if (!answer.ok) return answer;
+  const parsed = schema.safeParse(answer.value.body);
+  if (parsed.success) return ok(parsed.data);
+  const call: Call = {
+    operation: request.operation,
+    target: request.target,
+    read: request.method === 'GET',
+  };
+  return err(badAnswer(call, parsed.error.issues));
+}
+
+/**
  * Sends one GraphQL document to GitHub through the REST call, so it shares its timeout, size cap and refusal of redirects.
  * @param request The document, its variables and the call's facts.
  * @param signal Cancels the call.
