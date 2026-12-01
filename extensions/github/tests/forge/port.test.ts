@@ -18,4 +18,11 @@ describe('githubForge', () => {
       value: '6dcb09b5b57875f334f61aebed695e2e4193db5e',
     });
   });
+
+  test('names the workflow and code-owner files GitHub reads as its own configuration', () => {
+    const context = { environment: { GITHUB_TOKEN: 'ghp_token' }, fetch: replay([]).fetch };
+    const forge = github().forge?.(context);
+    if (forge === undefined || !forge.ok) throw new Error('expected a forge');
+    expect(forge.value.configuration).toEqual(['.github/**', 'CODEOWNERS', '**/CODEOWNERS']);
+  });
 });

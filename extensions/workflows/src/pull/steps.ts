@@ -60,16 +60,13 @@ function numberIn(upstreamId: string, repository: RepositoryName): Result<number
   return ok(Number(number));
 }
 
-/** The paths a review always protects on top of the project's own: the forge's workflows and Edgar's own configuration, which a fixer never changes in a person's pull request. */
+/** The paths a review always protects on top of the project's own and the forge's configuration: Edgar's own configuration, which a fixer never changes in a person's pull request. */
 const reviewProtected = [
-  '.github/**',
   '.edgar/**',
   'edgar.toml',
   '**/edgar.toml',
   'edgar.config.ts',
   '**/edgar.config.ts',
-  'CODEOWNERS',
-  '**/CODEOWNERS',
 ];
 
 /**
@@ -235,13 +232,14 @@ export async function checkedOut(
   if (!team.ok) return team;
   const read = await ports.project(context);
   if (!read.ok) return read;
-  const guarded = new Set([...read.value.protected, ...reviewProtected]);
+  const forge = forgeOf(ports, read.value.mount);
+  if (!forge.ok) return forge;
+  const owned = forge.value.configuration ?? [];
+  const guarded = new Set([...read.value.protected, ...reviewProtected, ...owned]);
   const project = { ...read.value, protected: [...guarded] };
-  const { mount, repository, defaultBranch } = project;
+  const { repository, defaultBranch } = project;
   const number = numberIn(input.item.upstreamId, repository);
   if (!number.ok) return number;
-  const forge = forgeOf(ports, mount);
-  if (!forge.ok) return forge;
   const pull = await forge.value.pull(repository, number.value, signal);
   if (!pull.ok) return pull;
   const own = ownPull(pull.value, project, input.item.authorId);

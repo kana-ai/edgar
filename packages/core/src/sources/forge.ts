@@ -130,6 +130,8 @@ export interface CheckRun {
 
 /** Pushes, opens draft pull requests and reads checks; Edgar never merges; a person always does. */
 export interface Forge {
+  /** The paths the forge itself reads as its own configuration, such as its workflow and code-owner files, which a review never changes in a person's pull request; optional, since a forge may read none. */
+  readonly configuration?: readonly string[];
   /** The commit a branch points at, or undefined when there is no such branch; how a lost answer is looked up. */
   readonly head: (
     repository: RepositoryName,

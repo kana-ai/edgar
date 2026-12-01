@@ -866,6 +866,21 @@ describe('pullReview', () => {
     },
   );
 
+  test('protects only what the project and Edgar name when the forge names no configuration of its own', async () => {
+    const path = '.github/workflows/ci.yml';
+    const changed = ['src/button.ts', path];
+    const state = world();
+    state.tree = { ...state.tree, recorded: changed, changed };
+    state.replies.bounce = upheld;
+    state.answers.push(byAuthor('apply_all'));
+    state.effects.fix = [fixTo('tree-2')];
+    const { configuration: _configuration, ...plain } = guarded(state, same, [], every);
+    const built = pullReview({ ...ports(state), forges: new Map([['github', plain]]) });
+    if (!built.ok) throw new Error(built.error.code);
+    expect((await drive(built.value, state, team)).failure).toBeUndefined();
+    expect(state.commits.map(({ branch }) => branch)).toEqual(['move-button']);
+  });
+
   test('refuses to check out a pull request when the forge cannot tell whether its head branch is protected', async () => {
     const state = world();
     const driven = await drive(flow(state, same, [], ['branchProtected']), state, team);
