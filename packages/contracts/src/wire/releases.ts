@@ -24,13 +24,13 @@ export const ReleaseNote = z.strictObject({
   migration: z.string().max(2000).nullable(),
 });
 
-/** A page of a project's releases, newest first: each commit seen running in an environment, when it was first deployed, and its notes with breaking changes first; `nextCursor` is null on the last page. */
+/** A page of a project's releases, newest first: each commit seen running in an environment, a full sha or the short id its deployer recorded, when it was first deployed, and its notes with breaking changes first; `nextCursor` is null on the last page. */
 export const Releases = z.strictObject({
   releases: z
     .array(
       z.strictObject({
         environment: z.string().max(40),
-        commit: z.string().regex(/^[0-9a-f]{40}$/),
+        commit: z.string().regex(/^[0-9a-f]{7,40}$/),
         deployedAt: Instant,
         notes: z.array(ReleaseNote).max(1000),
       }),

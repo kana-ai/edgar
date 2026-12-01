@@ -36,6 +36,7 @@ import {
   CHAT_TOOLS,
   CHAT_VIEWER,
   CHAT_WORKSPACE,
+  CHAT_WORKSPACE_WITHOUT_COSTS,
   FOOTER_ANSWERED,
   FOOTER_FINISHED,
   FOOTER_LIMIT,
@@ -157,6 +158,7 @@ export const Light: Story = {
   args: { actions: actions() },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
+    await expect(canvas.getByText(/This thread, est\./)).toBeVisible();
     await expect(canvas.getAllByText('$16.77', { selector: 'b' })).toHaveLength(2);
     await userEvent.click(canvas.getByRole('button', { name: /Read 3 runs and the usage ledger/ }));
     await expect(canvas.getByText('runs/R-2483')).toBeVisible();
@@ -168,6 +170,20 @@ export const Light: Story = {
     await expect(args.actions.onSend).toHaveBeenCalledWith('What did PLAT-409 cost?');
     await expect(field).toHaveValue('');
     await userEvent.click(document.body);
+  },
+};
+
+export const WithoutCosts: Story = {
+  name: 'Without costs, as a person who is no Admin sees them',
+  args: { thread: thread(CHAT_WORKSPACE_WITHOUT_COSTS), canAct: true, actions: actions() },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText('Is anything waiting on me?')).toBeVisible();
+    await expect(canvas.queryByText(/This thread/)).toBeNull();
+    const replies = canvas
+      .getAllByRole('article')
+      .filter((reply) => reply.getAttribute('aria-label') === 'EDGAR');
+    await expect(replies.length).toBeGreaterThan(0);
   },
 };
 

@@ -93,7 +93,7 @@ export function agentsOf(list: OutputOf<'agentsList'>, now: Date, zone: string):
       runsOn: `${agent.runtime} · ${agent.model}`,
       runsThisWeek: agent.week.sessions,
       success: successOf(agent.week),
-      costCents: agent.week.costCents,
+      costCents: agent.week.costCents ?? undefined,
       lastRun: agent.week.lastAt === null ? '—' : startedOf(agent.week.lastAt, now, zone),
     })),
   };
@@ -114,10 +114,28 @@ function roundOf(session: Session, now: Date, zone: string): Round {
     ticket: runNameOf(session),
     href: `/runs/${encodeURIComponent(session.runId)}`,
     title: session.title,
-    costCents: session.costCents,
+    costCents: session.costCents ?? undefined,
     approximate: outcome === null,
     detail: `${startedOf(session.openedAt, now, zone)} · ${outcome === null ? 'working' : outcomeWords[outcome]}`,
   };
+}
+
+/**
+ * Builds the estimated cost of an agent's week, in all and per session.
+ * @param week The agent's last seven days.
+ * @returns The two metrics, or none for a person who may not see costs.
+ */
+function weekCostOf(week: OutputOf<'agentsGet'>['week']) {
+  const cents = week.costCents;
+  if (cents === null) return [];
+  return [
+    { label: 'Est. cost, last 7 days', value: formatCents(cents) },
+    {
+      label: 'Per session',
+      value: week.sessions === 0 ? '—' : formatCents(Math.round(cents / week.sessions)),
+      suffix: 'average',
+    },
+  ];
 }
 
 /**
@@ -146,12 +164,7 @@ export function agentPageOf(detail: OutputOf<'agentsGet'>, now: Date, zone: stri
     metrics: [
       { label: 'Sessions, last 7 days', value: String(week.sessions) },
       { label: 'Completed', value: successOf(week), suffix: `· of ${week.finished} ended` },
-      { label: 'Cost, last 7 days', value: formatCents(week.costCents) },
-      {
-        label: 'Per session',
-        value: week.sessions === 0 ? '—' : formatCents(Math.round(week.costCents / week.sessions)),
-        suffix: 'average',
-      },
+      ...weekCostOf(week),
     ],
     instructions: detail.instructions,
     skills: detail.skills.map((skill) => ({

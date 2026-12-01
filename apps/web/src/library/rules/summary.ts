@@ -275,7 +275,7 @@ export function summaryOf(
     },
     startedBy: starterOf(detail.who),
     started: startedOf(detail.createdAt, now, zone),
-    cost: formatCents(detail.costCents),
+    cost: detail.costCents === null ? undefined : formatCents(detail.costCents),
     stages,
     happened: happenedOf(detail, timeline, now),
   };

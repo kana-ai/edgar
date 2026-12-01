@@ -78,6 +78,36 @@ const runPage = {
   projects: ['acme', 'web'],
 };
 
+describe('agent costs hidden from a person who is no Admin', () => {
+  test('the list, the page and each round show no cost when edgard sent none', () => {
+    const hidden = { ...summary, week: { ...week, costCents: null } };
+    const session = {
+      sessionId: '0195f0a0-0000-7000-8000-0000000000d1',
+      runId: '0195f0a0-0000-7000-8000-0000000000a1',
+      ticket: 'WEB-1',
+      source: 'linear',
+      title: 'Fix the login page',
+      runState: 'running',
+      model: 'gpt-5',
+      outcome: null,
+      costCents: null,
+      openedAt: '2026-01-02T09:30:00Z',
+    } satisfies OutputOf<'agentsGet'>['sessions'][number];
+    const page = agentPageOf(
+      { ...hidden, skills: [], instructions: '', sessions: [session], nextCursor: null },
+      now,
+      'UTC',
+    );
+    expect([
+      agentsOf({ agents: [hidden], nextCursor: null }, now, 'UTC').agents.map(
+        (agent) => agent.costCents,
+      ),
+      page.metrics.map((metric) => metric.label),
+      page.kind === 'standing' ? page.rounds.map((round) => round.costCents) : [],
+    ]).toEqual([[undefined], ['Sessions, last 7 days', 'Completed'], [undefined]]);
+  });
+});
+
 describe('loadAgents', () => {
   test('reads every page of agents, and the projects the run list names', async () => {
     const { client, asked } = routedClient((path) => {
@@ -301,7 +331,7 @@ describe('agentPageOf', () => {
       metrics: [
         { label: 'Sessions, last 7 days', value: '4' },
         { label: 'Completed', value: '67%', suffix: '· of 3 ended' },
-        { label: 'Cost, last 7 days', value: '$10.00' },
+        { label: 'Est. cost, last 7 days', value: '$10.00' },
         { label: 'Per session', value: '$2.50', suffix: 'average' },
       ],
       instructions: '# Reviewer\n\nRead the change.',

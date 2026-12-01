@@ -119,17 +119,27 @@ function stageAt(
 }
 
 /**
- * Builds the metrics row: cost against the budget, time, stage, changes and checks.
+ * Builds the estimated cost metric, against the budget when the run has one.
+ * @param detail The run.
+ * @returns The metric, or none for a person who may not see costs.
+ */
+function costOf(detail: OutputOf<'runsGet'>): readonly RunMetric[] {
+  if (detail.costCents === null) return [];
+  const value = formatCents(detail.costCents);
+  return detail.budgetCents === null
+    ? [{ label: 'Est. cost', value }]
+    : [{ label: 'Est. cost', value, suffix: `of ${formatCents(detail.budgetCents)}` }];
+}
+
+/**
+ * Builds the metrics row: estimated cost against the budget, time, stage, changes and checks.
  * @param parts What the page is built from.
- * @returns The metrics; changes and checks only when there are some.
+ * @returns The metrics; the cost only for a person who may see costs, changes and checks only when there are some.
  */
 function metricsOf(parts: RunParts): readonly RunMetric[] {
   const { detail, checks } = parts;
-  const cost = formatCents(detail.costCents);
   const metrics: RunMetric[] = [
-    detail.budgetCents === null
-      ? { label: 'Cost', value: cost }
-      : { label: 'Cost', value: cost, suffix: `of ${formatCents(detail.budgetCents)}` },
+    ...costOf(detail),
     { label: 'Time', value: formatDuration(detail.elapsedSeconds) },
     { label: 'Stage', value: `${stageAt(detail, parts.timeline)} of ${detail.stage.total}` },
   ];
@@ -484,7 +494,7 @@ export function requestsOf(
       time: clockOf(request.at, zone),
       model: request.model,
       tokens: request.tokens,
-      costMicroUsd: request.costMicroUsd,
+      costMicroUsd: request.costMicroUsd ?? undefined,
       complete: request.complete,
       paidBy: request.paidBy,
     })),

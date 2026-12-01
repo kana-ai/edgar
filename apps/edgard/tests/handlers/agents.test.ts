@@ -9,6 +9,7 @@ import {
   createAgentsGet,
   createAgentsList,
   quietWeek,
+  sessionsSeen,
   type AgentsDependencies,
 } from '../../src/handlers/agents';
 import { contextOf, unreachableDatabase } from './seed';
@@ -73,7 +74,7 @@ const week = {
 describe('agentSummaryOf', () => {
   test('describes an agent by its front matter, file and definition hash, with its week', () => {
     expect(
-      routes.agentsList.output.shape.agents.element.parse(agentSummaryOf(reviewer, week)),
+      routes.agentsList.output.shape.agents.element.parse(agentSummaryOf(reviewer, week, true)),
     ).toEqual({
       name: 'reviewer',
       description: 'Reviews each change.',
@@ -85,6 +86,30 @@ describe('agentSummaryOf', () => {
       definitionSha256: reviewer.definitionSha256,
       week,
     });
+  });
+});
+
+describe('agent costs', () => {
+  const session = {
+    sessionId: '0195f0a0-0000-7000-8000-0000000000e1',
+    runId: '0195f0a0-0000-7000-8000-0000000000a1',
+    ticket: 'WEB-1',
+    source: 'linear',
+    title: 'Fix the login page',
+    runState: 'succeeded',
+    model: 'gpt-5',
+    outcome: 'completed',
+    costCents: 41,
+    openedAt: '2026-01-02T10:00:00.000Z',
+  } as const;
+
+  test("shows a reader who may not see costs no week's cost and no session cost, and an Admin both", () => {
+    expect([
+      agentSummaryOf(reviewer, week, false).week.costCents,
+      sessionsSeen([session], false).map((seen) => seen.costCents),
+      agentSummaryOf(reviewer, week, true).week.costCents,
+      sessionsSeen([session], true).map((seen) => seen.costCents),
+    ]).toEqual([null, [null], 41, [41]]);
   });
 });
 

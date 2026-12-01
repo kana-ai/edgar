@@ -278,8 +278,8 @@ const WS_ANSWER: readonly ChatMessage[] = [
 
 const workspace = (
   messages: readonly ChatMessage[],
-  spend = 'This thread today **$0.38**',
-): ChatThread => ({
+  spend = 'This thread, est. **$0.38**',
+): Extract<ChatThread, { kind: 'workspace' }> => ({
   kind: 'workspace',
   spend,
   messages,
@@ -291,7 +291,15 @@ const workspace = (
 });
 
 export const CHAT_WORKSPACE = workspace(WS_ANSWER);
-export const CHAT_FIRST_VISIT = workspace([], 'This thread today **$0**');
+export const CHAT_FIRST_VISIT: ChatThread = { ...workspace([]), spend: undefined };
+
+/** The workspace thread as a person who is no Admin sees it: no spend, and no cost beside an answer. */
+export const CHAT_WORKSPACE_WITHOUT_COSTS: ChatThread = {
+  ...workspace(
+    WS_ANSWER.map((message) => (message.kind === 'agent' ? { ...message, meta: '' } : message)),
+  ),
+  spend: undefined,
+};
 
 /** A thread that spans two days: yesterday's question under its day, then today's. */
 export const CHAT_DAYS = workspace([

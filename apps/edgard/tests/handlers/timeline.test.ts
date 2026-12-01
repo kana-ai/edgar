@@ -173,7 +173,9 @@ describe('stepDetail', () => {
       { input_tokens: 100, output_tokens: 10, cost_micro_usd: 15_000 },
       { input_tokens: 50, output_tokens: 5, cost_micro_usd: 6_000 },
     ];
-    const detail = routes.runsStep.output.parse(stepDetail(stepRecord(), 'claude-code', usage, []));
+    const detail = routes.runsStep.output.parse(
+      stepDetail(stepRecord(), 'claude-code', usage, [], true),
+    );
     expect(detail).toEqual({
       stepId: '0195f0a0-0000-7000-8000-0000000000c1',
       name: 'plan',
@@ -201,27 +203,27 @@ describe('stepDetail', () => {
         outputs: [{ check: 'unit', tail: 'FAIL tests/a.test.ts\nexpected 1, got 2' }],
       },
     });
-    const detail = routes.runsStep.output.parse(stepDetail(refused, null, [], []));
+    const detail = routes.runsStep.output.parse(stepDetail(refused, null, [], [], true));
     expect(detail.outputs).toEqual([
       { check: 'unit', tail: 'FAIL tests/a.test.ts\nexpected 1, got 2' },
     ]);
     const plain = stepRecord({ output: { refusal: { code: 'x', message: 'y' }, outputs: [] } });
-    expect(stepDetail(plain, null, [], [])).not.toHaveProperty('outputs');
+    expect(stepDetail(plain, null, [], [], true)).not.toHaveProperty('outputs');
   });
 
   test('carries what the step produced, read from its output', () => {
     const answer = { decision: 'work', reason: 'The timeout is missing.', facts: [] };
     const step = stepRecord({ name: 'triage', output: { text: JSON.stringify(answer) } });
-    const detail = routes.runsStep.output.parse(stepDetail(step, null, [], []));
+    const detail = routes.runsStep.output.parse(stepDetail(step, null, [], [], true));
     expect(detail.summary).toEqual({
       lines: ['Decided to work on it.', 'The timeout is missing.'],
     });
-    expect(stepDetail(stepRecord(), null, [], [])).not.toHaveProperty('summary');
+    expect(stepDetail(stepRecord(), null, [], [], true)).not.toHaveProperty('summary');
   });
 
   test('shows an unknown outcome as waiting, with no tokens and no time taken', () => {
     const step = stepRecord({ status: 'unknown', finished_at: null });
-    expect(stepDetail(step, null, [], [])).toMatchObject({
+    expect(stepDetail(step, null, [], [], true)).toMatchObject({
       state: 'waiting',
       tokens: null,
       tookSeconds: null,
@@ -245,6 +247,20 @@ describe('payerOf', () => {
     payer_email: null,
   };
 
+  test('shows a reader who may not see costs no step cost and no request cost, and an Admin both', () => {
+    const listed = [requestOf(row, ada)];
+    const hidden = routes.runsStep.output.parse(
+      stepDetail(stepRecord(), null, [row], listed, false),
+    );
+    const shown = routes.runsStep.output.parse(stepDetail(stepRecord(), null, [row], listed, true));
+    expect([
+      hidden.costCents,
+      hidden.requests?.map((request) => request.costMicroUsd),
+      shown.costCents,
+      shown.requests?.map((request) => request.costMicroUsd),
+    ]).toEqual([null, [null], 0, [1_000]]);
+  });
+
   test("no stored key is the workspace key; the requester's key is their own; anyone else's is lent", () => {
     expect(payerOf(row, ada)).toEqual({ kind: 'workspace' });
     const paid = { ...row, payer_id: ada, payer_email: 'ada@example.com' };
@@ -253,7 +269,7 @@ describe('payerOf', () => {
   });
 
   test('maps a row to the wire and passes the route schema', () => {
-    const detail = stepDetail(stepRecord(), 'claude-code', [row], [requestOf(row, ada)]);
+    const detail = stepDetail(stepRecord(), 'claude-code', [row], [requestOf(row, ada)], true);
     expect(routes.runsStep.output.parse(detail).requests).toEqual([
       {
         at: '2026-01-01T10:01:00.000Z',

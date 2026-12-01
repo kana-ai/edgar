@@ -60,7 +60,7 @@ const Payer = z.strictObject({
   owner: z.email().max(320).optional(),
 });
 
-/** One model request a step made through EDGAR's proxy; `complete` is false when the answer was cut short. */
+/** One model request a step made through EDGAR's proxy; `costMicroUsd` is its cost estimated at API list prices, null unless the reader is an Admin, and `complete` is false when the answer was cut short. */
 const ModelRequest = z.strictObject({
   at: Instant,
   model: z.string().max(64),
@@ -70,7 +70,7 @@ const ModelRequest = z.strictObject({
     cacheRead: z.number().int().min(0),
     cacheWrite: z.number().int().min(0),
   }),
-  costMicroUsd: z.number().int().min(0),
+  costMicroUsd: z.number().int().min(0).nullable(),
   complete: z.boolean(),
   paidBy: Payer,
 });
@@ -94,7 +94,7 @@ const Summary = z.strictObject({
     .optional(),
 });
 
-/** One step's properties for the detail panel; `requests` holds its latest 200 model requests, newest last, `outputs` the end of each failed check's output of a verify step that refused, and `summary` what the step produced, when its output reads as one. */
+/** One step's properties for the detail panel; `requests` holds its latest 200 model requests, newest last, `costCents` its cost estimated at API list prices, null unless the reader is an Admin, `outputs` the end of each failed check's output of a verify step that refused, and `summary` what the step produced, when its output reads as one. */
 export const StepDetail = z.strictObject({
   stepId: Identifier,
   name: z.string().max(200),
@@ -107,7 +107,7 @@ export const StepDetail = z.strictObject({
   tokens: z
     .strictObject({ input: z.number().int().min(0), output: z.number().int().min(0) })
     .nullable(),
-  costCents: z.number().int().min(0),
+  costCents: z.number().int().min(0).nullable(),
   requests: z.array(ModelRequest).max(200).optional(),
   outputs: z.array(CheckOutput).max(20).optional(),
   summary: Summary.optional(),

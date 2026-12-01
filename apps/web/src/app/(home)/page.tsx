@@ -36,6 +36,12 @@ export default async function Page(props: {
       />
     );
   }
-  const home = await loadHome(client, homeAddressOf(query), new Date(), chosen.zone);
+  const home = await loadHome(
+    client,
+    homeAddressOf(query),
+    new Date(),
+    chosen.zone,
+    shell.value.admin,
+  );
   return <HomeView {...home} viewer={shell.value.viewer} waitingCount={shell.value.waitingCount} />;
 }

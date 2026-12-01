@@ -10,8 +10,8 @@ export type HomeHeaderProps = {
   onFilterChange: (filter: HomeFilter) => void;
   /** Open runs you started; left out when there are none. */
   mineCount?: number | undefined;
-  /** Today's spend, and the daily limit when one is set. */
-  spend: { readonly today: string; readonly limit?: string | undefined };
+  /** Today's estimated spend, and the daily limit when one is set; left out for a person who may not see costs. */
+  spend?: { readonly today: string; readonly limit?: string | undefined } | undefined;
   /** The project shown; every project when left out. */
   project?: string | undefined;
   /** The projects the person can see, offered by the project menu. */
@@ -71,10 +71,12 @@ export const HomeHeader = ({
 }: HomeHeaderProps) => (
   <PageHeader
     end={
-      <span className="text-meta whitespace-nowrap text-muted">
-        Today <b className="font-medium text-ink">{spend.today}</b>
-        {spend.limit === undefined ? null : ` of ${spend.limit}`}
-      </span>
+      spend === undefined ? undefined : (
+        <span className="text-meta whitespace-nowrap text-muted">
+          Today, est. <b className="font-medium text-ink">{spend.today}</b>
+          {spend.limit === undefined ? null : ` of ${spend.limit}`}
+        </span>
+      )
     }
   >
     <h1 className="m-0 me-2 text-body font-medium text-ink">Home</h1>

@@ -38,7 +38,7 @@ export const ROUND_1: StepDetail = {
     { label: 'Started', value: '+11m 30s' },
     { label: 'Took', value: '3m 30s' },
     { label: 'Tokens', value: '41,200 in · 3,180 out' },
-    { label: 'Cost', value: '$0.62' },
+    { label: 'Est. cost', value: '$0.62' },
   ],
   blocks: [
     {
@@ -69,7 +69,7 @@ export const PLAN_STEP: StepDetail = {
   properties: [
     { label: 'Ran on', value: 'Claude, read-only' },
     { label: 'Took', value: '2m 10s' },
-    { label: 'Cost', value: '$0.12' },
+    { label: 'Est. cost', value: '$0.12' },
   ],
   blocks: [
     {

@@ -4,7 +4,7 @@ import { parseRow, read, type Database } from '@edgar/database';
 import { z } from 'zod';
 import type { Handler } from '../http/pipeline';
 import { encodeCursor, type Position } from './cursor';
-import type { Visible } from './projects';
+import { seesCosts, type Visible } from './projects';
 import { cents, failureText } from './format';
 import type { ChatDependencies } from './chat';
 import { afterOf, ownThread } from './threads';
@@ -203,16 +203,18 @@ function tookOf(row: MessageRow): number | null {
 }
 
 /**
- * Builds one message from its row: the answer and failure show only while the member still sees the message's project.
+ * Builds one message from its row: the answer and failure show only while the member still sees the message's project, and the cost only to a member who may see costs.
  * @param row The row.
  * @param visible The projects the member sees.
  * @param tools The tool calls of each answered run.
+ * @param costs Whether the member may see costs.
  * @returns The message, or the corrupt answer step.
  */
 function messageItem(
   row: MessageRow,
   visible: Visible,
   tools: ReadonlyMap<string, readonly ToolCall[]>,
+  costs: boolean,
 ): Result<MessageItem, Problem> {
   const seen = visible.has(row.project_id);
   const said =
@@ -238,7 +240,7 @@ function messageItem(
             tools: [...((row.run_id === null ? undefined : tools.get(row.run_id)) ?? [])],
           },
     failure: seen ? (failureText(row.failure)?.slice(0, 2000) ?? null) : null,
-    costCents: cents(row.spent_micro_usd ?? 0),
+    costCents: costs ? cents(row.spent_micro_usd ?? 0) : null,
   });
 }
 
@@ -270,8 +272,9 @@ export function createChatMessages(
     const tools = await toolCalls(database, answered);
     if (!tools.ok) return tools;
     const items: MessageItem[] = [];
+    const costs = seesCosts(context.scope);
     for (const row of shown) {
-      const item = messageItem(row, thread.value.visible, tools.value);
+      const item = messageItem(row, thread.value.visible, tools.value, costs);
       if (!item.ok) return item;
       items.unshift(item.value);
     }
