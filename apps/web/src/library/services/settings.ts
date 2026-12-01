@@ -8,6 +8,7 @@ import type {
   Invite,
   Member,
   ModelKey,
+  NotificationsData,
   PauseData,
   ProfileData,
   Remote,
@@ -33,6 +34,7 @@ type CheckRow = OutputOf<'doctor'>['checks'][number];
 export type ShownPage =
   | 'profile'
   | 'preferences'
+  | 'notifications'
   | 'general'
   | 'members'
   | 'models'
@@ -48,6 +50,7 @@ export type ShownPages = readonly [ShownPage, ...ShownPage[]];
 export const adminPages = [
   'profile',
   'preferences',
+  'notifications',
   'keys',
   'general',
   'members',
@@ -57,8 +60,13 @@ export const adminPages = [
   'files',
 ] as const satisfies ShownPages;
 
-/** Anyone else's pages: their own profile, preferences and model keys, since the settings route is for admins. */
-export const memberPages = ['profile', 'preferences', 'keys'] as const satisfies ShownPages;
+/** Anyone else's pages: their own profile, preferences, notifications and model keys, since the settings route is for admins. */
+export const memberPages = [
+  'profile',
+  'preferences',
+  'notifications',
+  'keys',
+] as const satisfies ShownPages;
 
 /** One stored credential as the credentials route answers it. */
 type CredentialRow = OutputOf<'credentialsList'>['credentials'][number];
@@ -625,18 +633,27 @@ export function testNoteOf(
 }
 
 /**
- * Builds Settings for someone the settings route refuses: only their profile, preferences and model keys.
+ * Builds Settings for someone the settings route refuses: only their profile, preferences, notifications and model keys.
  * @param keys Their keys.
  * @param profile The signed-in person.
+ * @param notifications Their notifications route's answer.
  * @returns The screen's data with their own pages.
  */
-function keysOnly(keys: readonly ModelKey[], profile: ProfileData): SettingsLoad {
+function keysOnly(
+  keys: readonly ModelKey[],
+  profile: ProfileData,
+  notifications: Outcome<NotificationsData>,
+): SettingsLoad {
   const nothing: OutputOf<'settings'> = {
     deployment: { release: '' },
     files: [],
     report: { ok: true, checks: [] },
   };
-  const value = { ...settingsOf(nothing, undefined, profile, undefined, ''), keys };
+  const value = {
+    ...settingsOf(nothing, undefined, profile, undefined, ''),
+    keys,
+    notifications: valueOf(notifications),
+  };
   return {
     kind: 'loaded',
     settings: { state: 'loaded', result: { ok: true, value } },
@@ -663,26 +680,31 @@ export async function loadSettings(
 ): Promise<SettingsLoad> {
   const { email } = profile;
   if (profile.role !== 'admin') {
-    const own = await client.call('credentialsList', {});
+    const [own, notifications] = await Promise.all([
+      client.call('credentialsList', {}),
+      client.call('accountNotifications', {}),
+    ]);
     return own.ok
-      ? keysOnly(keysOf(own.value.credentials, email, now, zone), profile)
+      ? keysOnly(keysOf(own.value.credentials, email, now, zone), profile, notifications)
       : { kind: 'refused', refusal: own.error };
   }
   const today = now.toISOString().slice(0, 10);
-  const [settings, members, doctor, credentials, pause, usage, workspaceKeys] = await Promise.all([
-    client.call('settings', {}),
-    everyMember(client),
-    everyCheck(client),
-    client.call('credentialsList', {}),
-    client.call('pause', {}),
-    client.call('usage', { from: today, to: today, by: 'day', limit: 1 }),
-    client.call('workspaceKeys', {}),
-  ]);
+  const [settings, members, doctor, credentials, pause, usage, workspaceKeys, notifications] =
+    await Promise.all([
+      client.call('settings', {}),
+      everyMember(client),
+      everyCheck(client),
+      client.call('credentialsList', {}),
+      client.call('pause', {}),
+      client.call('usage', { from: today, to: today, by: 'day', limit: 1 }),
+      client.call('workspaceKeys', {}),
+      client.call('accountNotifications', {}),
+    ]);
   const keys = credentials.ok ? keysOf(credentials.value.credentials, email, now, zone) : undefined;
   if (!settings.ok && refusalStateOf(settings.error) === 'denied') {
     return keys === undefined
       ? { kind: 'refused', refusal: settings.error }
-      : keysOnly(keys, profile);
+      : keysOnly(keys, profile, notifications);
   }
   const file = settings.ok
     ? settings.value.files.find((entry) => entry.file === 'edgar.toml')
@@ -703,6 +725,7 @@ export async function loadSettings(
                 valueOf(usage),
               ),
               keys,
+              notifications: valueOf(notifications),
               workspaceKeys: workspaceKeys.ok
                 ? workspaceKeysOf(workspaceKeys.value.keys, now, zone)
                 : undefined,

@@ -134,6 +134,7 @@ export {
   type NoticeDelivery,
   type NoticePerson,
   type NoticeRecipient,
+  type PersonalAccount,
   type PersonalSender,
   type NoticePull,
   type HealthState,

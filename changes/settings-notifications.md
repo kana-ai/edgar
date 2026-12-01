@@ -1,0 +1,5 @@
+### Added
+
+- Settings has a Notifications page for everyone, under Your account. It shows where EDGAR tells you things: Slack direct messages from the EDGAR app, with Link and Unlink, and email to the address you signed in with, with Send a test. Below it, each event has a Slack and an Email switch: a run waits for your answer, a run you started finishes, a run you started fails or stops, a model key of yours is refused or limited, and your daily summary. An event you never changed keeps its default.
+- Link asks Slack for the account that uses your sign-in address. When none does, the page says "No Slack account uses" that address. Send a test mails you at once, with the subject `EDGAR: Test email`.
+- The same is in the command line, for you only: `edgar account notifications`, `edgar account notifications when --event <event> --channel slack|email --on true|false`, `edgar account notifications slack link` and `slack unlink`, and `edgar account notifications test`. Their routes are under `/v1/account/notifications`.

@@ -2,7 +2,7 @@ import { routes, type RouteName } from '../routes/table';
 
 /** A request ready to send: method, full URL, and the JSON body of a write. */
 export interface PreparedRequest {
-  readonly method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  readonly method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   readonly url: string;
   readonly body: string | undefined;
 }

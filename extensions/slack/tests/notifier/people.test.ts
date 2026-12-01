@@ -1,9 +1,51 @@
 import { describe, expect, test } from 'bun:test';
 import { ok, Secret } from '@edgar/core';
-import { accounts, mentions, type Accounts } from '../../src/notifier/people';
-import { fixture, replay } from '../fixtures/replay';
+import { accounts, lookup, mentions, type Accounts } from '../../src/notifier/people';
+import { answer, fixture, replay } from '../fixtures/replay';
 
 const signal = new AbortController().signal;
+
+/**
+ * Builds a lookup's access over a fake fetcher.
+ * @param fetch The fake fetcher.
+ * @returns The token and the fetcher.
+ */
+function accessOf(fetch: Parameters<typeof accounts>[0]['fetch']) {
+  return { environment: { SLACK_BOT_TOKEN: new Secret('xoxb-1') }, fetch };
+}
+
+describe('lookup', () => {
+  test('finds a person by address, with the handle they show', async () => {
+    const fake = replay([await fixture('lookup')]);
+    const found = await lookup(accessOf(fake.fetch), ' Ada@Example.com ', signal);
+    expect(found).toEqual(ok({ user: 'U0ADA00001', handle: 'ada' }));
+    expect(fake.sent[0]?.url).toContain('email=ada%40example.com');
+  });
+
+  test('falls back on the user name when the person shows no handle', async () => {
+    const user = { id: 'U0ADA00001', name: 'ada.l', profile: { display_name: '' } };
+    const fake = replay([answer(200, { ok: true, user })]);
+    const found = await lookup(accessOf(fake.fetch), 'ada@example.com', signal);
+    expect(found).toEqual(ok({ user: 'U0ADA00001', handle: 'ada.l' }));
+  });
+
+  test('finds nobody when Slack knows no such address', async () => {
+    const fake = replay([await fixture('nobody')]);
+    expect(await lookup(accessOf(fake.fetch), 'ada@example.com', signal)).toEqual(ok(undefined));
+  });
+
+  test("returns Slack's failure and a bad answer as failures", async () => {
+    const fake = replay([await fixture('errors/ratelimited'), answer(200, { ok: true, user: {} })]);
+    const failed = [
+      await lookup(accessOf(fake.fetch), 'ada@example.com', signal),
+      await lookup(accessOf(fake.fetch), 'ada@example.com', signal),
+    ];
+    expect(failed).toMatchObject([
+      { ok: false, error: { code: 'error_slack_rate_limited' } },
+      { ok: false, error: { code: 'error_slack_bad_answer' } },
+    ]);
+  });
+});
 
 describe('accounts.mention', () => {
   test('looks a person up once and keeps the answer for the mount', async () => {

@@ -63,8 +63,15 @@ export type QuestionUpdate =
 /** The sentence a question ends with to say where to answer; a notifier that knows the run's page may link it there. */
 export const answerWhere = "Reply on the card, or answer in EDGAR's web app.";
 
-/** A state of EDGAR's own health that people hear about: a worker started or stopped, a feed is unhealthy or paused, a run spent its whole budget, or the daily summary. */
-export type HealthState = 'started' | 'stopped' | 'unhealthy' | 'paused' | 'budget' | 'daily';
+/** A state of EDGAR's own health that people hear about: a worker started or stopped, a feed is unhealthy or paused, a run spent its whole budget, the daily summary, or a test a person sent themselves from Settings. */
+export type HealthState =
+  | 'started'
+  | 'stopped'
+  | 'unhealthy'
+  | 'paused'
+  | 'budget'
+  | 'daily'
+  | 'test';
 
 /** Every health state, in the order the guide lists them. */
 export const healthStates = [
@@ -74,6 +81,7 @@ export const healthStates = [
   'paused',
   'budget',
   'daily',
+  'test',
 ] as const satisfies readonly HealthState[];
 
 /** What a notice may add about its run: the run's page in the web console, and its open pull requests in order; a notice stored before this existed has none. */
@@ -176,7 +184,13 @@ export interface NoticeRecipient {
   readonly email: string;
 }
 
-/** Sends a notice to one person on the channel it serves; `find` says whether a send whose answer was lost went out, when the channel can tell. */
+/** A person's account on a channel, as a lookup by their sign-in address finds it: the user id notices go to, and the handle people know them by. */
+export interface PersonalAccount {
+  readonly user: string;
+  readonly handle: string;
+}
+
+/** Sends a notice to one person on the channel it serves; `find` says whether a send whose answer was lost went out, when the channel can tell; `lookup` finds a person's account on the channel by their sign-in address, when the channel can. */
 export interface PersonalSender {
   readonly channel: NotifyChannel;
   readonly send: (
@@ -188,6 +202,10 @@ export interface PersonalSender {
     delivery: NoticeDelivery,
     signal: AbortSignal,
   ) => Promise<Result<boolean, ProviderError>>;
+  readonly lookup?: (
+    email: string,
+    signal: AbortSignal,
+  ) => Promise<Result<PersonalAccount | undefined, ProviderError>>;
 }
 
 /** Posts notices where people read them, and reads back a post whose answer was lost; the thread a post returns is where its updates go; `personal` sends a notice to one person, on a notifier that can. */

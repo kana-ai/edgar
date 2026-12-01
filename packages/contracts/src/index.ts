@@ -56,6 +56,13 @@ export {
   Memory,
   MemoryChange,
 } from './wire/memory';
+export {
+  Notifications,
+  NotifyChannel,
+  NotifyChoice,
+  NotifyEvent,
+  NotifyTestSent,
+} from './wire/notifications';
 export { ReleaseNote, Releases, ReleasesQuery } from './wire/releases';
 export {
   AnswerInput,
@@ -92,6 +99,7 @@ export {
   Account,
   DoctorCheck,
   DoctorPage,
+  AuditLog,
   DoctorReport,
   ExtensionScreen,
   Extensions,
