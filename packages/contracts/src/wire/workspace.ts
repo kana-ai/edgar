@@ -156,7 +156,7 @@ export const Extensions = z.strictObject({
 
 const ConfigurationFile = z.enum(['edgar.toml', 'edgar.config.ts']);
 
-/** The configuration files with their hashes, the last doctor report, and this deployment: the release it runs and the public address its links start with, when it has one. */
+/** The configuration files with their hashes, the variables the configuration declares by name with whether each is set, never a value, the last doctor report, and this deployment: the release it runs and the public address its links start with, when it has one. */
 export const Settings = z.strictObject({
   deployment: z.strictObject({
     release: z.string().max(120),
@@ -171,6 +171,7 @@ export const Settings = z.strictObject({
       }),
     )
     .max(2),
+  variables: z.array(z.strictObject({ name: z.string().max(120), set: z.boolean() })).max(500),
   report: DoctorReport,
 });
 

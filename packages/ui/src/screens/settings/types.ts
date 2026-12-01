@@ -1,4 +1,4 @@
-import type { CodeLanguage, CodeProblem, SelectOption } from '#ui/field/index';
+import type { SelectOption } from '#ui/field/index';
 import type { Theme } from '#ui/navigation/index';
 import type { DoctorCheck } from '#ui/screens/integrations/types';
 
@@ -178,18 +178,15 @@ export type PauseData = {
     | undefined;
 };
 
-export type SettingsFile = {
-  readonly name: string;
-  readonly language: CodeLanguage;
-  readonly saved: string;
-  /** The text being edited, when it differs from the file. */
-  readonly draft?: string | undefined;
-  /** The first problem the check found in the draft. */
-  readonly problem?: CodeProblem | undefined;
-  /** Why Settings shows the file but never changes it, in one plain line; a file with a note is read-only. */
-  readonly note?: string | undefined;
-  /** The file is not on the server: only its note shows. */
-  readonly absent?: boolean | undefined;
+/** A variable the configuration declares, by name, and whether the deployment set it; never its value. */
+export type SettingsVariable = { readonly name: string; readonly set: boolean };
+
+/** The files this deployment reads at start, to read only; a file the deployment does not hold is left out. */
+export type FilesData = {
+  readonly config?: string | undefined;
+  readonly toml?: string | undefined;
+  /** The variables .env can set, by name. */
+  readonly variables?: readonly SettingsVariable[] | undefined;
 };
 
 export type SettingsData = {
@@ -210,7 +207,5 @@ export type SettingsData = {
   readonly pause: PauseData;
   /** Your notification choices; left out when they did not load. */
   readonly notifications?: NotificationsData | undefined;
-  readonly files: readonly SettingsFile[];
-  /** "Last written 10:14 by Ada Park, in Settings". */
-  readonly filesWritten: string;
+  readonly files: FilesData;
 };

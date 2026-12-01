@@ -17,7 +17,7 @@ export type {
   RemindersData,
   Role,
   SettingsData,
-  SettingsFile,
+  FilesData,
   SettingsPage,
   WorkspaceKey,
 } from './types';

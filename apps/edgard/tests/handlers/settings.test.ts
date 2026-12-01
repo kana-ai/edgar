@@ -38,6 +38,7 @@ const wireReport: OutputOf<'settings'>['report'] = {
     { name: 'environment', status: 'skip', detail: 'EDGAR_SOCKET not set' },
   ],
 };
+const none = { variables: [], environment: {} };
 const admin = await contextOf('ada@example.com', { default_role: 'admin' });
 
 afterAll(async () => {
@@ -68,15 +69,42 @@ function hashOf(text: string): string {
 describe('settings', () => {
   test('answers edgar.toml with its hash and the doctor report, a skipped check as skipped', async () => {
     const root = await workspaceWith(saved);
-    const answer = await createSettings({ root, runDoctor: async () => report, release: '2.14.0' })(
-      {},
-      admin,
-    );
+    const answer = await createSettings({
+      root,
+      runDoctor: async () => report,
+      release: '2.14.0',
+      ...none,
+    })({}, admin);
     expect(answer.ok ? routes.settings.output.parse(answer.value) : answer).toEqual({
       deployment: { release: '2.14.0' },
       files: [{ file: 'edgar.toml', sha256: hashOf(saved), content: saved }],
+      variables: [],
       report: wireReport,
     });
+  });
+
+  test('names each declared variable once, sorted, with whether it is set, and never its value', async () => {
+    const root = await workspaceWith(saved);
+    const sentinel = 'sentinel-value-5f3a9c';
+    const answer = await createSettings({
+      root,
+      runDoctor: async () => report,
+      release: '2.14.0',
+      variables: ['EDGAR_DATABASE_URL', 'ANTHROPIC_API_KEY', 'EDGAR_DATABASE_URL', 'SLACK_TOKEN'],
+      environment: { EDGAR_DATABASE_URL: sentinel, SLACK_TOKEN: '', OTHER: sentinel },
+    })({}, admin);
+    const parsed = answer.ok ? routes.settings.output.parse(answer.value) : answer;
+    expect([
+      JSON.stringify(parsed).includes(sentinel),
+      'variables' in parsed && parsed.variables,
+    ]).toEqual([
+      false,
+      [
+        { name: 'ANTHROPIC_API_KEY', set: false },
+        { name: 'EDGAR_DATABASE_URL', set: true },
+        { name: 'SLACK_TOKEN', set: false },
+      ],
+    ]);
   });
 
   test('answers the release and the public address this deployment runs with', async () => {
@@ -86,6 +114,7 @@ describe('settings', () => {
       runDoctor: async () => report,
       release: '2.14.0',
       publicAddress: 'https://edgar.example.com',
+      ...none,
     })({}, admin);
     expect(answer.ok ? routes.settings.output.parse(answer.value).deployment : answer).toEqual({
       release: '2.14.0',
@@ -97,10 +126,12 @@ describe('settings', () => {
     const root = await workspaceWith(saved);
     await writeFile(join(root, 'edgar.config.ts'), code);
     await writeFile(join(root, '.env'), 'EXAMPLE_TOKEN=canary-0c1d\n', { mode: 0o600 });
-    const answer = await createSettings({ root, runDoctor: async () => report, release: '2.14.0' })(
-      {},
-      admin,
-    );
+    const answer = await createSettings({
+      root,
+      runDoctor: async () => report,
+      release: '2.14.0',
+      ...none,
+    })({}, admin);
     expect(answer.ok ? routes.settings.output.parse(answer.value).files : answer).toEqual([
       { file: 'edgar.toml', sha256: hashOf(saved), content: saved },
       { file: 'edgar.config.ts', sha256: hashOf(code), content: code },
@@ -111,10 +142,12 @@ describe('settings', () => {
     const [root, outside] = [await workspaceWith(saved), await workspaceWith(code)];
     await writeFile(join(outside, 'edgar.config.ts'), code);
     await symlink(join(outside, 'edgar.config.ts'), join(root, 'edgar.config.ts'));
-    const answer = await createSettings({ root, runDoctor: async () => report, release: '2.14.0' })(
-      {},
-      admin,
-    );
+    const answer = await createSettings({
+      root,
+      runDoctor: async () => report,
+      release: '2.14.0',
+      ...none,
+    })({}, admin);
     expect(answer.ok ? answer.value.files.map((file) => file.file) : answer).toEqual([
       'edgar.toml',
     ]);
@@ -293,7 +326,7 @@ describe('settingsChange', () => {
     const root = await workspaceWith(saved);
     const viewer = await contextOf('vic@example.com', { default_role: 'viewer' });
     const handlers = {
-      settings: createSettings({ root, runDoctor: async () => report, release: '2.14.0' }),
+      settings: createSettings({ root, runDoctor: async () => report, release: '2.14.0', ...none }),
       settingsPreview: createSettingsPreview({ root }),
       settingsChange: createSettingsChange({ root, runDoctor: async () => report }),
     };
@@ -407,7 +440,7 @@ describe('secrets', () => {
       });
     const input = { file: 'edgar.toml', baseSha256: hashOf(saved), content: renamed } as const;
     const answers = [
-      await createSettings({ root, runDoctor: doctor, release: '2.14.0' })({}, admin),
+      await createSettings({ root, runDoctor: doctor, release: '2.14.0', ...none })({}, admin),
       await createSettingsPreview({ root })(input, admin),
       await createDoctor({ runDoctor: doctor })({ limit: 50 }, admin),
       await createExtensions({ mounts: [mount], runDoctor: doctor })({ limit: 50 }, admin),

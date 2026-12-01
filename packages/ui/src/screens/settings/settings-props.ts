@@ -69,9 +69,6 @@ export type SettingsScreenProps = {
   onPause: (reason: string) => Promise<void>;
   /** Resumes new work; settles when the request is done. */
   onResume: () => Promise<void>;
-  onFileChange: (name: string, text: string) => void;
-  onFileSave: (name: string) => void;
-  onFileDiscard: (name: string) => void;
   onRetry: () => void;
   /** Saves the name you give yourself; a refusal shows under the field. */
   onName: (name: string) => Outcome;

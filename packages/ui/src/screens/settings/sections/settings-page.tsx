@@ -141,16 +141,7 @@ export const SettingsPageView = ({
         />
       );
     case 'files':
-      return (
-        <FilesSection
-          files={data.files}
-          written={data.filesWritten}
-          editing={editing}
-          onChange={props.onFileChange}
-          onSave={props.onFileSave}
-          onDiscard={props.onFileDiscard}
-        />
-      );
+      return <FilesSection files={data.files} editing={editing} />;
     default:
       props.page satisfies never;
       throw new Error('unreachable');

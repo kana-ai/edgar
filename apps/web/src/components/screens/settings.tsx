@@ -1,7 +1,6 @@
 'use client';
 
 import type { Outcome, OutputOf } from '@edgar/contracts';
-import type { CodeProblem } from '@edgar/ui/field';
 import {
   editConfig,
   SettingsScreen,
@@ -15,7 +14,7 @@ import {
 } from '@edgar/ui/screens';
 import type { ConfirmationOutcome } from '@edgar/ui/surfaces';
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { applySettings } from '#web/library/actions/settings/apply';
 import { pauseNewWork, resumeNewWork } from '#web/library/actions/settings/pause';
 import { leaveWorkspace, nameAccount } from '#web/library/actions/settings/account';
@@ -32,7 +31,6 @@ import {
   testEmail,
   unlinkSlack,
 } from '#web/library/actions/settings/notifications';
-import { previewSettings } from '#web/library/actions/settings/preview';
 import { readSaved } from '#web/library/actions/settings/saved';
 import { confirmationOf, sentenceOf } from '#web/library/rules/outcome';
 import {
@@ -48,7 +46,6 @@ import {
   conflictOf,
   pageOf,
   pauseReasonOf,
-  problemOf,
   settingProblemOf,
   testNoteOf,
   withGrant,
@@ -73,9 +70,6 @@ export type SettingsViewProps = {
   /** What this browser chose in Preferences, with the zone clocks are shown in. */
   readonly chosen: Chosen;
 };
-
-/** edgar.toml being edited as text, and the first problem its check found. */
-type Draft = { readonly text: string; readonly problem: CodeProblem | undefined };
 
 const whereOf = {
   profile: 'Profile',
@@ -411,75 +405,6 @@ function useRowChange(
 }
 
 /**
- * Holds edgar.toml edited as text, checks it through the preview action once typing pauses, and saves it through the apply action.
- * @param saved The saved file.
- * @param raise Opens the conflict dialog when edgar.toml changed first.
- * @returns The draft and the Files page's handlers.
- */
-function useFileDraft(saved: SavedSettings | undefined, raise: Raise) {
-  const router = useRouter();
-  const [draft, setDraft] = useState<Draft | undefined>(undefined);
-  const text = draft?.text;
-  useEffect(() => {
-    if (text === undefined || saved === undefined) return undefined;
-    const timer = setTimeout(() => {
-      previewSettings(saved.sha256, text).then((outcome) => {
-        const problem = problemOf(saved.content, text, outcome);
-        setDraft((current) => (current?.text === text ? { text, problem } : current));
-      }, reportError);
-    }, 400);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [text, saved]);
-  return {
-    draft,
-    onFileChange: (_name: string, next: string) => {
-      setDraft(next === saved?.content ? undefined : { text: next, problem: undefined });
-    },
-    onFileSave: () => {
-      if (draft === undefined || saved === undefined) return;
-      applySettings(saved.sha256, draft.text).then((outcome) => {
-        if (!outcome.ok && outcome.error.code === 'stale') {
-          raise(saved, draft.text, () => {
-            setDraft(undefined);
-          });
-          return;
-        }
-        if (!outcome.ok) {
-          say(sentenceOf(outcome.error), true);
-          return;
-        }
-        say('edgar.toml is written. edgard uses it after a restart.', false);
-        setDraft(undefined);
-        router.refresh();
-      }, reportError);
-    },
-    onFileDiscard: () => {
-      setDraft(undefined);
-    },
-  };
-}
-
-/**
- * Puts the draft into the file the Files page shows.
- * @param settings Settings' data.
- * @param draft The draft, when there is one.
- * @returns The data with the draft and its problem on edgar.toml.
- */
-function withDraft(
-  settings: Remote<SettingsData, 'unavailable'>,
-  draft: Draft | undefined,
-): Remote<SettingsData, 'unavailable'> {
-  if (draft === undefined || settings.state === 'loading' || !settings.result.ok) return settings;
-  const data = settings.result.value;
-  const files = data.files.map((entry) =>
-    entry.name === 'edgar.toml' ? { ...entry, draft: draft.text, problem: draft.problem } : entry,
-  );
-  return { state: 'loaded', result: { ok: true, value: { ...data, files } } };
-}
-
-/**
  * Settings wired to the address and the settings actions: Profile, Preferences, Notifications and Model keys for everyone, and General, Members, Model access, Budgets, Reminders, Pause new work and Files for an admin, with one change at a time saved to edgar.toml and members' roles as its [access] grants.
  * @param props Settings' data and the page.
  * @returns The Settings screen.
@@ -500,7 +425,6 @@ export function SettingsView(props: SettingsViewProps) {
     },
     stale.raise,
   );
-  const files = useFileDraft(props.saved, stale.raise);
   const grants = useGrants(props.saved);
   const pause = usePause();
   const keys = useKeys(props.chosen.zone);
@@ -514,7 +438,6 @@ export function SettingsView(props: SettingsViewProps) {
       conflict={stale.conflict}
       {...pause}
       {...row}
-      {...files}
       {...grants}
       {...keys}
       {...workspaceKeys}
@@ -524,7 +447,7 @@ export function SettingsView(props: SettingsViewProps) {
       nav={nav}
       waitingCount={props.waitingCount}
       accountName={accountName}
-      settings={withDraft(props.settings, files.draft)}
+      settings={props.settings}
       page={props.page}
       denied={props.denied}
       pages={props.pages}
