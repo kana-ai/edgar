@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 import type { Meta, StoryObj } from '#storybook/index';
-import { ERRORS, storyNav } from '#ui/screens/fixtures/index';
+import { ERRORS, LONG_LOG, logScrollsAlone, storyNav } from '#ui/screens/fixtures/index';
 import { ErrorsScreen, type ErrorsScreenProps } from './errors-screen';
 import type { ErrorsData } from './types';
 
@@ -200,5 +200,34 @@ export const Phone: Story = {
       const box = element.getBoundingClientRect();
       if (box.width > 0) await expect(Math.round(box.right)).toBeLessThanOrEqual(390);
     }
+  },
+};
+
+const longError = {
+  ...ERRORS,
+  details: {
+    ...ERRORS.details,
+    'error-session': {
+      sub: 'acme · google-cloud-logging · last seen 10:21',
+      properties: [{ label: 'Seen', value: '1,204 times in 3 incidents' }],
+      text: LONG_LOG,
+      time: '10:21',
+      runId: '0193a4f2-5b7e-7c41-9a6d-2f8e1c3b4a50',
+    },
+  },
+};
+
+/** On a phone an open error's long log scrolls on its own: the panel stays put and nothing scrolls sideways. */
+export const PhoneOpen: Story = {
+  name: 'Errors, phone, 390, a long log open',
+  parameters: PHONE,
+  globals: { viewport: { value: 'phone' } },
+  args: {
+    nav: storyNav({ collapsed: true }),
+    errors: loaded(longError),
+    selectedId: 'error-session',
+  },
+  play: async ({ canvasElement }) => {
+    await logScrollsAlone(canvasElement, 'Error details');
   },
 };

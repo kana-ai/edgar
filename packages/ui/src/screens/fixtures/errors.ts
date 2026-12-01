@@ -23,6 +23,12 @@ const LONG_SAMPLE = [
   '    at sessionOf (sessions/store.ts:88:21)',
 ].join('\n');
 
+/** A log sample taller than a phone screen, its first line wider than one. */
+export const LONG_LOG = [
+  'Traceback (most recent call last): File "/srv/app/service/setup.py", line 232, in administrate_job_with_a_name_that_runs_past_the_screen',
+  ...Array.from({ length: 80 }, (_, i) => `  at step ${i + 1} (worker/jobs.ts:${i + 10}:5)`),
+].join('\n');
+
 /** One page of kinds of error two log feeders brought in, the first with a run and a long sample. */
 export const ERRORS: ErrorsData = {
   rows: [

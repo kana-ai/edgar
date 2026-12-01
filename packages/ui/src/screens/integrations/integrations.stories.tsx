@@ -20,6 +20,8 @@ import {
   storyNav,
   UPTIME_FEEDER,
   UPTIME_FEEDER_PAUSED,
+  LONG_LOG,
+  logScrollsAlone,
 } from '#ui/screens/fixtures/index';
 import { FeederScreen, type FeederScreenProps } from './feeder/feeder-screen';
 import { IntegrationsScreen, type IntegrationsScreenProps } from './integrations-screen';
@@ -536,6 +538,61 @@ const phoneFeeder = {
   nav: storyNav({ collapsed: true }),
   feeder: shownFeeder(UPTIME_FEEDER),
 };
+const longItem = {
+  ...phoneFeeder,
+  selectedItemId: 'item-api',
+  feeder: shownFeeder({
+    ...UPTIME_FEEDER,
+    details: {
+      'item-api': {
+        sub: 'acme · incidents · came in 10:21',
+        properties: [{ label: 'Came in', value: '10:21' }],
+        text: LONG_LOG,
+        time: '10:21',
+        runId: '0193a4f2-5b7e-7c41-9a6d-2f8e1c3b4a50',
+      },
+    },
+  }),
+};
+/** On a phone an open item's long log scrolls on its own: the panel stays put and nothing scrolls sideways. */
+export const FeederPhoneLog: Story = {
+  name: 'Feeder, phone, 390, a long log open',
+  parameters: PHONE,
+  globals: { viewport: { value: 'phone' } },
+  render: () => <FeederStateful {...longItem} />,
+  play: async ({ canvasElement }) => {
+    await logScrollsAlone(canvasElement, 'Item details');
+  },
+};
+
+const failingSilent = {
+  ...feederProps(),
+  selectedItemId: 'item-cdn',
+  feeder: shownFeeder({
+    ...UPTIME_FEEDER,
+    meta: 'project `acme` · read 2 hours ago · last 3 reads failed (`timeout`)',
+    details: {
+      'item-cdn': {
+        sub: 'acme · incidents · came in Nov 28',
+        properties: [{ label: 'Came in', value: 'Nov 28, 08:12' }],
+        text: '',
+        time: '08:12',
+      },
+    },
+  }),
+};
+/** A feeder whose reads fail says so, and an item that said nothing opens with no log. */
+export const FeederFailingSilent: Story = {
+  name: 'Feeder failing to read, an item that said nothing',
+  render: () => <FeederStateful {...failingSilent} />,
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText(/last 3 reads failed/)).toBeVisible();
+    const panel = await panelOf(canvasElement, 'Item details');
+    await expect(panel.getByText('Nov 28, 08:12')).toBeVisible();
+    await expect(panel.queryByRole('log')).toBeNull();
+  },
+};
+
 /** On a phone the header keeps the switch without its words, the table keeps each item and what came of it, and nothing runs past the screen. */
 export const FeederPhone: Story = {
   name: 'Feeder, phone, 390',

@@ -3,6 +3,7 @@ export * from './run-pages';
 export * from './releases';
 export * from './runs';
 export * from './steps';
+export { logScrollsAlone } from './checks';
 export { go, storyNav } from './story-nav';
 export * from './summaries';
 export * from './timelines';

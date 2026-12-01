@@ -91,10 +91,10 @@ const useOverflow = (log: Log): void => {
 
 /**
  * The dark pane in both themes: the log region, a quiet line while later pages load or when nothing shows, and Jump to newest once scrolled up.
- * @param props The log and whether later pages still load.
+ * @param props The log, its name for screen readers, and whether later pages still load.
  * @returns The pane.
  */
-const LogPane = ({ log, loading }: { log: Log; loading: boolean }) => {
+const LogPane = ({ log, label, loading }: { log: Log; label: string; loading: boolean }) => {
   useOverflow(log);
   const { pane, probe, wrap } = log;
   const live = log.follow.follow ? 'polite' : 'off';
@@ -103,7 +103,7 @@ const LogPane = ({ log, loading }: { log: Log; loading: boolean }) => {
       <div
         ref={pane}
         role="log"
-        aria-label="Run log"
+        aria-label={label}
         aria-live={live}
         onScroll={(event) => {
           log.follow.onScroll(event.currentTarget);
@@ -170,7 +170,7 @@ export const Transcript = (props: TranscriptProps) => {
         note={props.note}
         onDownload={props.onDownload}
       />
-      <LogPane log={log} loading={props.loading ?? false} />
+      <LogPane log={log} label={props.title ?? 'Run log'} loading={props.loading ?? false} />
     </div>
   );
 };
