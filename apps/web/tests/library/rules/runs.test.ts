@@ -218,6 +218,14 @@ describe('rowOf', () => {
     ]).toEqual([owner, undefined]);
   });
 
+  test('carries the version Stop and Retry are bound to, and what a waiting run needs', () => {
+    expect(rowOf(listItem({ version: 7, needs: 'question' }), now, zone)).toMatchObject({
+      version: 7,
+      needs: 'question',
+    });
+    expect(rowOf(listItem({ needs: null }), now, zone).needs).toBeUndefined();
+  });
+
   test('every run shows when it started, never a dash', () => {
     expect(rowOf(listItem(), now, zone).started).toBe('10:40');
     expect(rowOf(listItem({ state: 'pending', startedAt: null }), now, zone).started).toBe('10:40');

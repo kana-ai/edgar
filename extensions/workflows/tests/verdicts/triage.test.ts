@@ -1,6 +1,6 @@
 import { operationId, upstreamId } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
-import { defaultStreak, judge, parseTriage, seenWrite } from '../../src/verdicts/triage';
+import { parseTriage, seenWrite } from '../../src/verdicts/triage';
 
 const commit = { kind: 'commit', repository: 'octo/example', sha: 'a'.repeat(40) } as const;
 
@@ -60,28 +60,6 @@ describe('parseTriage', () => {
       expect(verdict.issues).toEqual([{ path: 'decision', code: 'invalid_value' }]);
     },
   );
-});
-
-describe('judge', () => {
-  test('stops after the default number of cards in a row that changed nothing', () => {
-    const nothing = Array.from({ length: defaultStreak }, () => 'nothing' as const);
-    expect(judge(nothing)).toEqual({ stop: true, streak: 5 });
-    expect(judge(['changed', ...nothing.slice(1)])).toEqual({ stop: false, streak: 4 });
-  });
-
-  test('a card that changed something resets the streak', () => {
-    expect(judge(['nothing', 'nothing', 'nothing', 'nothing', 'nothing', 'changed'])).toEqual({
-      stop: false,
-      streak: 0,
-    });
-    expect(judge([])).toEqual({ stop: false, streak: 0 });
-  });
-
-  test('the limit is configurable, and a limit below one is a bug', () => {
-    expect(judge(['changed', 'nothing', 'nothing'], 2)).toEqual({ stop: true, streak: 2 });
-    expect(() => judge([], 0)).toThrow(RangeError);
-    expect(() => judge([], 1.5)).toThrow(RangeError);
-  });
 });
 
 describe('seenWrite', () => {

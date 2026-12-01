@@ -94,6 +94,7 @@ export const Table = <Row,>({
           return (
             <Fragment key={key}>
               <tr
+                data-row={key}
                 aria-current={selected || undefined}
                 data-ruled={ruled || undefined}
                 className={cn(
@@ -132,7 +133,7 @@ export const Table = <Row,>({
                 ))}
               </tr>
               {open && detail !== undefined ? (
-                <tr className="h-8">
+                <tr data-row={key} className="h-8">
                   <td
                     colSpan={columns.length}
                     className="rounded-b-control bg-wash ps-2.5 pe-2.5 text-meta text-muted"

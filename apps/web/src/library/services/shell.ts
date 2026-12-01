@@ -15,13 +15,12 @@ export type Shell = {
   readonly viewer: boolean;
 };
 
-/** Who the sidebar's account button and menu name: the account, its workspace role when edgard read it, where Sign out goes when IAP signed the person in, and the running counts of Runs and each project. */
+/** Who the sidebar's account button and menu name: the account, its workspace role when edgard read it, where Sign out goes when IAP signed the person in, and the running count of Runs. */
 export type Account = {
   readonly name: string;
   readonly detail?: string | undefined;
   readonly signOut?: string | undefined;
   readonly running?: number | undefined;
-  readonly projects?: readonly { readonly name: string; readonly running: number }[] | undefined;
 };
 
 /** The address that clears IAP's sign-in cookie for this app, so the next page asks the person to sign in again. */
@@ -86,7 +85,6 @@ export async function accountOf(client: Client, incoming: Pick<Headers, 'get'>):
     name: account.value.email,
     detail: roleWords[account.value.role],
     running: account.value.running,
-    projects: account.value.projects,
     ...signOut,
   };
 }

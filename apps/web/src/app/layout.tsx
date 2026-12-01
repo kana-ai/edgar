@@ -7,12 +7,7 @@ import type { Outcome } from '@edgar/contracts';
 import type { Metadata } from 'next';
 import { cookies, headers } from 'next/headers';
 import type { ReactNode } from 'react';
-import {
-  collapsedOf,
-  projectsCookie,
-  projectsOpenOf,
-  sidebarCookie,
-} from '#web/components/shell/fold';
+import { collapsedOf, sidebarCookie } from '#web/components/shell/fold';
 import { Live } from '#web/components/shell/live';
 import { ShellProvider } from '#web/components/shell/provider';
 import { systemScript, themeCookie, themeOf } from '#web/components/shell/theme';
@@ -56,9 +51,7 @@ export default async function Layout({ children }: { readonly children: ReactNod
           accountDetail={account.detail}
           signOut={account.signOut}
           running={account.running}
-          projects={account.projects}
           collapsed={collapsedOf(jar.get(sidebarCookie)?.value)}
-          projectsOpen={projectsOpenOf(jar.get(projectsCookie)?.value)}
           theme={theme}
           searchRuns={searchRuns}
         >

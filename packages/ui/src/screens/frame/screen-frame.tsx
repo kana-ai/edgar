@@ -2,7 +2,7 @@ import type { MouseEvent, ReactNode } from 'react';
 import { type NavGroup, Sidebar } from '#ui/navigation/index';
 import { AppShell, type FrameNotice } from '#ui/shell/index';
 import { FrameDrawer } from './drawer';
-import { HREF, navGroups, projectGroups, type ScreenNav } from './nav';
+import { HREF, navGroups, type ScreenNav } from './nav';
 
 export type ScreenFrameProps = {
   /** The selected sidebar item: a ScreenId, or the id of an extension's screen. */
@@ -74,12 +74,6 @@ const FrameSidebar = ({
         className="flex-1"
         groups={[
           ...navGroups({ waiting: waitingCount, attention: attentionCount, running: nav.running }),
-          ...projectGroups(
-            nav.projects ?? [],
-            nav.onProjects === undefined
-              ? undefined
-              : { open: nav.projectsOpen ?? true, onToggle: nav.onProjects },
-          ),
           ...extensions,
         ]}
         current={current}
