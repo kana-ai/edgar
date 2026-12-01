@@ -365,6 +365,14 @@ describe('pullReviewPrompt', () => {
     expect(prompt).not.toContain('the card');
   });
 
+  test('asks for suggested code on every finding whose fix fits in its own lines, not only on some', () => {
+    const prompt = pullReviewPrompt(reviewable());
+    expect(prompt).toContain(
+      'give one for every finding whose fix can be written in its own lines: widen "line" to every line the fix replaces',
+    );
+    expect(prompt).not.toContain('Give "suggestion" only when');
+  });
+
   test('says nothing of checks or comments when every check passed and no one commented', () => {
     const fenced = blocks(pullReviewPrompt(reviewable())).map((block) => block.from);
     expect(fenced).not.toContain('the checks');
