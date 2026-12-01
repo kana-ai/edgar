@@ -159,10 +159,17 @@ function membersOf(database: Database): ReplyDependencies['memberOf'] {
   };
 }
 
-/** Whether a worker's Slack listener is stopped now, and the code it stopped with; hearReplies is its one writer, and the engine's check reads it. */
+/** Whether a worker's chat listener is stopped now, which service it hears, and the code it stopped with; hearReplies is its one writer, and the engine's check reads it. */
 export interface ReplyState {
+  readonly service: string;
   stopped: boolean;
   code: string | undefined;
+}
+
+/** What a listener notice names: the release and the chat service. */
+interface Spoken {
+  readonly release: string;
+  readonly service: string;
 }
 
 /** What keeps the listener going: where it logs, its state, how an outage and its end are reported, and how it waits before it listens again. */
@@ -181,13 +188,13 @@ const restartMilliseconds = 5000;
 const restartCapMilliseconds = 10 * 60 * 1000;
 
 /**
- * Says how a stopped Slack listener stands, for the engine's check.
+ * Says how a stopped chat listener stands, for the engine's check.
  * @param state The listener's state.
  * @returns The warning while it is stopped, or undefined.
  */
 export function repliesWarning(state: ReplyState): string | undefined {
   if (!state.stopped) return undefined;
-  return `Slack replies stopped (${state.code ?? 'no code'}); listening again on its own`;
+  return `${state.service} replies stopped (${state.code ?? 'no code'}); listening again on its own`;
 }
 
 /**
@@ -257,7 +264,11 @@ export function startReplies(
 ): { readonly heard: Promise<void>; readonly state: ReplyState } {
   const { channel } = sources;
   const { database, release, access, chatAnswerUsd, logger } = options;
-  const state: ReplyState = { stopped: false, code: undefined };
+  const state: ReplyState = {
+    service: channel?.service ?? 'Chat',
+    stopped: false,
+    code: undefined,
+  };
   const answer = createQuestionsAnswer({ database, release });
   const ask = createChatAsk({ database, release, chatAnswerUsd });
   const reply = async (thread: string, text: string): Promise<void> => {
@@ -279,8 +290,9 @@ export function startReplies(
     );
     if (!slept.ok) return;
   };
-  const unwell = (code: string | undefined) => reportStop(database, release, code, logger);
-  const well = () => reportHeard(database, release, logger);
+  const said = { release, service: state.service };
+  const unwell = (code: string | undefined) => reportStop(database, said, code, logger);
+  const well = () => reportHeard(database, said, logger);
   return {
     heard: hearReplies(channel, handler, signal, { logger, state, unwell, well, pause }),
     state,
@@ -288,7 +300,7 @@ export function startReplies(
 }
 
 /**
- * Queues one health notice about the worker's Slack listener, under its own dedupe key; a failure to queue it is only logged.
+ * Queues one health notice about the worker's chat listener, under its own dedupe key; a failure to queue it is only logged.
  * @param database The worker's database.
  * @param release The release, which the dedupe key names.
  * @param summary The sentences people read.
@@ -309,36 +321,34 @@ async function queueHealth(
 }
 
 /**
- * Queues one health notice that the worker stopped hearing Slack, so a person learns of it by email even while Slack is down; each outage calls it once, under its own dedupe key, and a failure to queue it is only logged.
+ * Queues one health notice that the worker stopped hearing the chat service, so a person learns of it by email even while the chat is down; each outage calls it once, under its own dedupe key, and a failure to queue it is only logged.
  * @param database The worker's database.
- * @param release The release, which the notice names.
+ * @param said The release and the chat service, which the notice names.
  * @param code The code the listener stopped with, if any.
  * @param logger Where a failure is logged.
  * @returns Once queued or logged.
  */
 export async function reportStop(
   database: Database,
-  release: string,
+  said: Spoken,
   code: string | undefined,
   logger: Logger,
 ): Promise<void> {
-  const summary = `A worker of EDGAR ${release} stopped hearing Slack${code === undefined ? '' : ` (${code})`}, so answers and asks in Slack wait. It listens again on its own, waiting up to 10 minutes between tries.`;
+  const { release, service } = said;
+  const summary = `A worker of EDGAR ${release} stopped hearing ${service}${code === undefined ? '' : ` (${code})`}, so answers and asks in ${service} wait. It listens again on its own, waiting up to 10 minutes between tries.`;
   await queueHealth(database, release, summary, logger);
 }
 
 /**
- * Queues one health notice that a worker hears Slack again after it stopped, so whoever learned of the outage learns of its end; a failure to queue it is only logged.
+ * Queues one health notice that a worker hears the chat service again after it stopped, so whoever learned of the outage learns of its end; a failure to queue it is only logged.
  * @param database The worker's database.
- * @param release The release, which the notice names.
+ * @param said The release and the chat service, which the notice names.
  * @param logger Where a failure is logged.
  * @returns Once queued or logged.
  */
-export async function reportHeard(
-  database: Database,
-  release: string,
-  logger: Logger,
-): Promise<void> {
-  const summary = `A worker of EDGAR ${release} hears Slack again, so answers and asks in Slack go through.`;
+export async function reportHeard(database: Database, said: Spoken, logger: Logger): Promise<void> {
+  const { release, service } = said;
+  const summary = `A worker of EDGAR ${release} hears ${service} again, so answers and asks in ${service} go through.`;
   await queueHealth(database, release, summary, logger);
 }
 
