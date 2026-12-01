@@ -4,7 +4,8 @@ import { Add01Icon, Icon } from '#ui/icon/index';
 import { Tab, TabList, Tabs } from '#ui/navigation/index';
 import { PageHeader, type Remote, ScreenFrame, type ScreenNav } from '#ui/screens/frame/index';
 import type { ConfirmationOutcome } from '#ui/surfaces/index';
-import { matchAgents } from './agents-logic';
+import { AgentsFilterBar } from './agents-filters';
+import { agentsSummary, filterAgents, matchAgents } from './agents-logic';
 import { AgentsSearch } from './agents-search';
 import { AgentsFailed, AgentsNoMatch, AgentsNone, AgentsSkeleton } from './agents-states';
 import { AgentsTable } from './agents-table';
@@ -12,7 +13,14 @@ import { MemoryList } from './memory/memory-list';
 import { MemoryPanel } from './memory/memory-panel';
 import { MemoryIntro, MemoryNoMatch, MemoryRefused } from './memory/memory-states';
 import { ProposeDialog } from './memory/propose-dialog';
-import type { Access, AgentsData, AgentsTab, MemoryDraft, MemoryResults } from './types';
+import type {
+  Access,
+  AgentFilters,
+  AgentsData,
+  AgentsTab,
+  MemoryDraft,
+  MemoryResults,
+} from './types';
 
 const isTab = (value: string): value is AgentsTab => value === 'agents' || value === 'memory';
 
@@ -30,6 +38,8 @@ export type AgentsScreenProps = {
   /** The last memory search: undefined before one, loading while it runs, the server's sentence when refused. */
   memory: Remote<MemoryResults, string> | undefined;
   onSearchMemory: (query: string) => void;
+  /** Forgets the last memory search, so the tab starts over. */
+  onClearMemory: () => void;
   /** The projects a memory can be proposed in; with none, or for a viewer, Propose stays hidden. */
   projects: readonly string[];
   onProposeMemory: (draft: MemoryDraft) => ConfirmationOutcome | Promise<ConfirmationOutcome>;
@@ -40,21 +50,39 @@ export type AgentsScreenProps = {
 
 const AgentsBody = (props: AgentsScreenProps): ReactNode => {
   const { agents } = props;
+  const [filters, setFilters] = useState<AgentFilters>({});
   if (agents.state === 'loading') return <AgentsSkeleton />;
   if (!agents.result.ok) return <AgentsFailed onRetry={props.onRetry} />;
-  if (agents.result.value.agents.length === 0) return <AgentsNone onOpenRuns={props.onOpenRuns} />;
-  const shown = matchAgents(agents.result.value.agents, props.query);
-  if (shown.length === 0) {
-    return (
-      <AgentsNoMatch
-        query={props.query.trim()}
-        onClear={() => {
-          props.onQueryChange('');
-        }}
+  const all = agents.result.value.agents;
+  if (all.length === 0) return <AgentsNone onOpenRuns={props.onOpenRuns} />;
+  const shown = filterAgents(matchAgents(all, props.query), filters);
+  return (
+    <>
+      <AgentsFilterBar
+        agents={all}
+        filters={filters}
+        onFiltersChange={setFilters}
+        summary={agentsSummary(all)}
       />
-    );
-  }
-  return <AgentsTable agents={shown} onOpen={props.onOpenAgent} />;
+      {shown.length === 0 ? (
+        <AgentsNoMatch
+          query={props.query.trim()}
+          filtered={Object.values(filters).some((value) => value !== undefined)}
+          onClear={() => {
+            props.onQueryChange('');
+            setFilters({});
+          }}
+        />
+      ) : (
+        <AgentsTable
+          key={`${props.query}|${filters.runtime}|${filters.model}|${filters.activity}`}
+          agents={shown}
+          busiest={Math.max(0, ...all.map((agent) => agent.week.sessions))}
+          onOpen={props.onOpenAgent}
+        />
+      )}
+    </>
+  );
 };
 
 const search = (props: AgentsScreenProps) => {
@@ -87,6 +115,7 @@ const MemoryBody = ({
         query={results.query}
         onClear={() => {
           props.onQueryChange('');
+          props.onClearMemory();
         }}
       />
     );
@@ -106,7 +135,7 @@ const HeaderEnd = (props: AgentsScreenProps & { onPropose: () => void }) => (
     />
     {props.tab === 'memory' && props.access !== 'viewer' && props.projects.length > 0 ? (
       <Button startIcon={<Icon icon={Add01Icon} size={14} />} onClick={props.onPropose}>
-        Propose a memory
+        <span className="max-md:sr-only">Propose a memory</span>
       </Button>
     ) : null}
   </>
@@ -121,6 +150,21 @@ export const AgentsScreen = (props: AgentsScreenProps) => {
   const entries = memory?.state === 'loaded' && memory.result.ok ? memory.result.value.entries : [];
   const selected = tab === 'memory' ? entries.find((entry) => entry.id === selectedId) : undefined;
   const count = data?.agents.filter((agent) => agent.group !== 'retired').length;
+  const tabs = (
+    <Tabs
+      value={tab}
+      onValueChange={(next) => {
+        if (isTab(next)) props.onTabChange(next);
+      }}
+    >
+      <TabList label="Agents and memory">
+        <Tab value="agents" count={count}>
+          All agents
+        </Tab>
+        <Tab value="memory">Project memory</Tab>
+      </TabList>
+    </Tabs>
+  );
   return (
     <ScreenFrame
       current="agents"
@@ -149,20 +193,9 @@ export const AgentsScreen = (props: AgentsScreenProps) => {
         }
       >
         <h1 className="m-0 me-2 text-body font-medium text-ink">Agents</h1>
-        <Tabs
-          value={tab}
-          onValueChange={(next) => {
-            if (isTab(next)) props.onTabChange(next);
-          }}
-        >
-          <TabList label="Agents and memory">
-            <Tab value="agents" count={count}>
-              All agents
-            </Tab>
-            <Tab value="memory">Project memory</Tab>
-          </TabList>
-        </Tabs>
+        <div className="max-md:hidden">{tabs}</div>
       </PageHeader>
+      <div className="shrink-0 px-3 pb-1 md:hidden">{tabs}</div>
       {tab === 'agents' ? (
         <AgentsBody {...props} />
       ) : (

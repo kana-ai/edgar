@@ -26,7 +26,7 @@ export type Account = {
   readonly detail?: string | undefined;
   readonly signOut?: string | undefined;
   readonly running?: number | undefined;
-  /** Whether the person may see costs, and so Usage: only a workspace Admin. */
+  /** Whether the person may see costs, and so Usage and Agents: only a workspace Admin. */
   readonly costs: boolean;
 };
 
