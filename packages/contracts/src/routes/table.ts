@@ -19,6 +19,7 @@ import {
 } from '../wire/credentials';
 import { Cursor, Identifier } from '../wire/fields';
 import { AcceptInput, CaptureInput, Memories, MemoriesQuery, MemoryChange } from '../wire/memory';
+import { Notifications, NotifyChoice, NotifyTestSent } from '../wire/notifications';
 import { Releases, ReleasesQuery } from '../wire/releases';
 import { Events, EventsQuery } from '../wire/events';
 import {
@@ -102,6 +103,56 @@ export const routes = {
     refusals: [...readRefusals, 'conflict', 'config_invalid'],
     mcp: false,
     cli: { command: ['account', 'leave'] },
+  },
+  accountNotifications: {
+    method: 'GET',
+    path: '/v1/account/notifications',
+    role: 'viewer',
+    input: nothing,
+    output: Notifications,
+    refusals: readRefusals,
+    mcp: false,
+    cli: { command: ['account', 'notifications'] },
+  },
+  accountNotificationsWhen: {
+    method: 'PUT',
+    path: '/v1/account/notifications/when',
+    role: 'viewer',
+    input: NotifyChoice,
+    output: Notifications,
+    refusals: readRefusals,
+    mcp: false,
+    cli: { command: ['account', 'notifications', 'when'] },
+  },
+  accountSlackLink: {
+    method: 'POST',
+    path: '/v1/account/notifications/slack',
+    role: 'viewer',
+    input: nothing,
+    output: Notifications,
+    refusals: findRefusals,
+    mcp: false,
+    cli: { command: ['account', 'notifications', 'slack', 'link'] },
+  },
+  accountSlackUnlink: {
+    method: 'DELETE',
+    path: '/v1/account/notifications/slack',
+    role: 'viewer',
+    input: nothing,
+    output: Notifications,
+    refusals: readRefusals,
+    mcp: false,
+    cli: { command: ['account', 'notifications', 'slack', 'unlink'] },
+  },
+  accountNotificationsTest: {
+    method: 'POST',
+    path: '/v1/account/notifications/test',
+    role: 'viewer',
+    input: nothing,
+    output: NotifyTestSent,
+    refusals: readRefusals,
+    mcp: false,
+    cli: { command: ['account', 'notifications', 'test'] },
   },
   runsList: {
     method: 'GET',

@@ -13,7 +13,7 @@ import { changeAsks, closesAsks, openAskOf } from '../channel/asks';
 import { errors } from '../error';
 import { direct } from './direct';
 import { find } from './find';
-import { accounts } from './people';
+import { accounts, lookup } from './people';
 import { post, type SlackContext } from './post';
 
 /** What the notifier needs beyond posting: the mount's state, where it remembers open asks. */
@@ -77,7 +77,7 @@ async function recorded(
 /**
  * Builds the Slack notifier of one mount; who is who is looked up once and kept for as long as the mount lives.
  * @param context The bot token, the host's fetcher, the mount's channels and, for asks, its state.
- * @returns The notifier; a posted or found ask is remembered so its answers and reminders find it, and an update that says its run stopped waiting closes it; a person's notice goes to them as a direct message.
+ * @returns The notifier; a posted or found ask is remembered so its answers and reminders find it, and an update that says its run stopped waiting closes it; a person's notice goes to them as a direct message, and a person is found by their sign-in address to link their account.
  */
 export function slackNotifier(context: NotifierContext): Notifier {
   const people = accounts(context);
@@ -85,6 +85,7 @@ export function slackNotifier(context: NotifierContext): Notifier {
     personal: {
       channel: 'slack',
       send: (delivery, to, signal) => direct(context, people, delivery, to, signal),
+      lookup: (email, signal) => lookup(context, email, signal),
     },
     post: async (delivery, signal) => {
       const posted = await post(context, people, delivery, signal);
