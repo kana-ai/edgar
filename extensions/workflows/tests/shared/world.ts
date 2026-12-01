@@ -134,7 +134,11 @@ export interface World {
   readonly labeled: { readonly number: number; readonly labels: readonly string[] }[];
   label: Result<void, ProviderError>;
   pullRead: Result<PullRequest, ProviderError>;
-  readonly reviewsAsked: { readonly repository: string; readonly number: number }[];
+  readonly reviewsAsked: {
+    readonly repository: string;
+    readonly number: number;
+    readonly operation: string;
+  }[];
   reviewAsked: Result<void, ProviderError>;
   readonly prompts: string[];
   parent: unknown;
@@ -397,9 +401,9 @@ function forge(state: World): Forge {
       state.labeled.push({ number, labels });
       return state.label;
     },
-    requestReview: async (repository, number) => {
+    requestReview: async (repository, number, operation) => {
       state.log.push('forge:requestReview');
-      state.reviewsAsked.push({ repository, number });
+      state.reviewsAsked.push({ repository, number, operation });
       return state.reviewAsked;
     },
     review: async (request) => {
