@@ -1,15 +1,25 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { memberId, notifyDefaults, ok, type MemberId } from '@edgar/core';
+import {
+  memberId,
+  notifyDefaults,
+  ok,
+  type MemberId,
+  type NoticeRecipient,
+  type NotifyChannel,
+  type PersonalSender,
+} from '@edgar/core';
 import { transaction } from '@edgar/database';
 import { freshDatabase, runStatement } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import {
   choicesOf,
+  deliverPersonal,
   enqueuePersonal,
   personalSubscriber,
   personOf,
 } from '../../src/delivery/personal';
 import type { QueuedNotice } from '../../src/delivery/notify';
+import type { OutboxMessage } from '../../src/delivery/outbox';
 
 const fresh = await freshDatabase();
 
@@ -119,5 +129,97 @@ describe('personal notices', () => {
         constraint: 'member_notifications_event_check',
       },
     });
+  });
+});
+
+/**
+ * Builds a sender on one channel that records who it sent to, and says a send went out once it did.
+ * @param channel The channel it serves.
+ * @returns The sender and the people it sent to.
+ */
+function recording(channel: NotifyChannel) {
+  const sent: NoticeRecipient[] = [];
+  const sender: PersonalSender = {
+    channel,
+    send: async (_delivery, to) => {
+      sent.push(to);
+      return ok(undefined);
+    },
+    find: async () => ok(sent.length > 0),
+  };
+  return { sender, sent };
+}
+
+/**
+ * Builds a claimed row of a person's notice.
+ * @param member The person.
+ * @param channel The channel.
+ * @param attempts The attempt it is on.
+ * @returns The row.
+ */
+function rowFor(member: MemberId, channel: NotifyChannel, attempts = 1): OutboxMessage {
+  return {
+    id: '019ac8a0-0000-7000-8000-000000000001',
+    subscriber: personalSubscriber(member, channel),
+    runId: null,
+    dedupeKey: 'daily:1',
+    payload: { kind: 'health', state: 'daily', summary: 'Two runs finished.' },
+    attempts,
+    maxAttempts: 10,
+    lease: { epoch: 1, tokenHash: Buffer.from('hash') },
+  };
+}
+
+describe('delivering a personal notice', () => {
+  test('sends an email to the address the person signed in with, and not again on a retry that finds it', async () => {
+    const ada = await personNamed('ada-mail');
+    const email = recording('email');
+    const signal = new AbortController().signal;
+    expect(
+      await deliverPersonal(fresh.database, [email.sender], rowFor(ada, 'email'), signal),
+    ).toEqual({ ok: true, value: undefined });
+    expect(
+      await deliverPersonal(fresh.database, [email.sender], rowFor(ada, 'email', 2), signal),
+    ).toEqual({ ok: true, value: undefined });
+    expect(email.sent).toEqual([{ email: 'ada-mail@example.com', slackUser: undefined }]);
+  });
+
+  test('skips Slack for a person who linked no account, and sends to the one they linked', async () => {
+    const bo = await personNamed('bo-slack');
+    const slack = recording('slack');
+    const signal = new AbortController().signal;
+    expect(
+      await deliverPersonal(fresh.database, [slack.sender], rowFor(bo, 'slack'), signal),
+    ).toEqual({
+      ok: true,
+      value: 'skipped',
+    });
+    await fresh.database
+      .updateTable('members')
+      .set({ slack_user: 'U0BO000001', slack_handle: 'bo' })
+      .where('id', '=', bo)
+      .execute();
+    await deliverPersonal(fresh.database, [slack.sender], rowFor(bo, 'slack'), signal);
+    expect(slack.sent).toEqual([{ email: 'bo-slack@example.com', slackUser: 'U0BO000001' }]);
+  });
+
+  test('skips a person who left, and a channel no notifier serves', async () => {
+    const gone = await personNamed('gone-two', true);
+    const ada = await personNamed('ada-none');
+    const email = recording('email');
+    const signal = new AbortController().signal;
+    expect(
+      await deliverPersonal(fresh.database, [email.sender], rowFor(gone, 'email'), signal),
+    ).toEqual({
+      ok: true,
+      value: 'skipped',
+    });
+    expect(
+      await deliverPersonal(fresh.database, [email.sender], rowFor(ada, 'slack'), signal),
+    ).toEqual({
+      ok: true,
+      value: 'skipped',
+    });
+    expect(email.sent).toEqual([]);
   });
 });
