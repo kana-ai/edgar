@@ -14,6 +14,7 @@ import {
   UserIcon,
   Wallet01Icon,
 } from '#ui/icon/index';
+import { Select } from '#ui/field/select';
 import { cn } from '#ui/styling/index';
 import type { SettingsPage } from './types';
 
@@ -69,7 +70,7 @@ export const SettingsNav = ({ page, pages, onPage, members, paused }: SettingsNa
     links.filter(([id]) => pages === undefined || pages.includes(id));
   const workspace = shown(WORKSPACE);
   return (
-    <nav aria-label="Settings" className="flex flex-col gap-px ps-3 pe-2 pt-1 pb-4">
+    <nav aria-label="Settings" className="flex flex-col gap-px ps-3 pe-2 pt-1 pb-4 max-md:hidden">
       <p className={HEADING}>Your account</p>
       {shown(ACCOUNT).map((link) => (
         <PageLink key={link[0]} link={link} page={page} onPage={onPage} />
@@ -98,6 +99,37 @@ export const SettingsNav = ({ page, pages, onPage, members, paused }: SettingsNa
         </>
       )}
     </nav>
+  );
+};
+
+/**
+ * The settings sections as one select, for a phone, where the section list beside the page has no room: "Workspace · Members".
+ * @param props The page on screen, the pages to list and what a choice opens.
+ * @returns The select, shown only below the tablet width.
+ */
+export const SettingsPicker = ({
+  page,
+  pages,
+  onPage,
+}: Pick<SettingsNavProps, 'page' | 'pages' | 'onPage'>) => {
+  const options = [
+    ...ACCOUNT.map(([id, label]) => ({ id, label: `Your account · ${label}` })),
+    ...WORKSPACE.map(([id, label]) => ({ id, label: `Workspace · ${label}` })),
+  ]
+    .filter(({ id }) => pages === undefined || pages.includes(id))
+    .map(({ id, label }) => ({ value: id, label }));
+  return (
+    <div className="px-4 pt-1 md:hidden">
+      <Select
+        label="Settings section"
+        value={options.some((option) => option.value === page) ? page : ''}
+        options={options}
+        onValueChange={(next) => {
+          const chosen = [...ACCOUNT, ...WORKSPACE].find(([id]) => id === next);
+          if (chosen !== undefined) onPage(chosen[0]);
+        }}
+      />
+    </div>
   );
 };
 
