@@ -8,7 +8,7 @@ import { checkEnvironment } from './environment';
 import { checkExtensions, type LoadConfiguration } from './extensions';
 import { checkHost, type HostProbes } from './host';
 import { checkPrices, type ReadPricedModels } from './prices';
-import { checkForges, checkProjects } from './projects';
+import { checkForges, checkProjects, stacked } from './projects';
 import { checkReplies } from './replies';
 import { checkScripts, checkWorkspace, type LoadWorkspace } from './workspace';
 
@@ -63,7 +63,12 @@ export async function runDoctor(
     ...variables,
     ...access,
     ...checkReplies(extensions.extensions, environment),
-    ...(await checkHost(extensions.mounts, environment, dependencies.probes)),
+    ...(await checkHost(
+      extensions.mounts,
+      environment,
+      stacked(workspace.workspace),
+      dependencies.probes,
+    )),
     ...database,
     ...(await checkPrices(
       workspace.workspace,

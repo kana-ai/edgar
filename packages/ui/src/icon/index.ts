@@ -71,8 +71,10 @@ export {
   Rocket01Icon,
   Route01Icon,
   Search01Icon,
+  Search02Icon,
   Settings01Icon,
   Share08Icon,
+  Shield01Icon,
   SidebarLeftIcon,
   SidebarRightIcon,
   SlackIcon,
@@ -100,5 +102,6 @@ export {
   Wallet01Icon,
   WifiDisconnected01Icon,
   WorkHistoryIcon,
+  Wrench01Icon,
   ZapIcon,
 } from '@hugeicons/core-free-icons';

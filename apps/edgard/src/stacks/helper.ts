@@ -8,13 +8,11 @@ import {
   type Result,
   type Retry,
 } from '@edgar/core';
+import { stackHelper } from '@edgar/runtime';
 import { outputTail } from '../cards/checks';
 import type { RunVariables } from '../cards/environments';
 import { errors } from '../error';
 import type { HostEffects } from '../sessions/host';
-
-/** The root-owned helper that runs a run's dev stack with docker compose; edgard reaches it through sudo and names only a verb, a project, a slot and a run, never a path or a flag. */
-export const stackHelper = '/usr/local/sbin/edgar-stack-run';
 
 /** The dedicated user the helper runs as through sudo, never root, whose rootless Docker daemon runs the stacks. */
 export const stackUser = 'edgar-stack';

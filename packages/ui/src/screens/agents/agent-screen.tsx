@@ -88,7 +88,7 @@ export const AgentScreen = (props: AgentScreenProps) => {
         />
       </PageHeader>
       {editing === undefined ? (
-        <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto ps-6 pe-6 pt-3 pb-10">
+        <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto ps-6 pe-6 pt-3 pb-10 max-md:ps-4 max-md:pe-4">
           {props.access === 'viewer' ? (
             <StateLine tone="info">
               You can read instructions and skills. Admins change them, here or in the files, and
