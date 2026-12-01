@@ -49,6 +49,7 @@ const WHERE = {
   notifications: 'Notifications',
   general: 'General',
   members: 'Members',
+  signin: 'Sign-in',
   models: 'Model access',
   budgets: 'Budgets',
   keys: 'Model keys',
@@ -498,6 +499,48 @@ export const Reminders: Story = {
   },
 };
 
+export const SignIn: Story = {
+  name: 'Sign-in, methods and who can join',
+  args: { page: 'signin' },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('heading', { name: 'Sign-in' })).toBeVisible();
+    await expect(canvas.getByText('Google IAP')).toBeVisible();
+    await expect(canvas.getByText('Local CLI')).toBeVisible();
+    await expect(canvas.getAllByText('Working')).toHaveLength(2);
+    await expect(
+      canvas.getByRole('switch', { name: 'Join without an invitation' }),
+    ).not.toBeChecked();
+    await expect(canvas.queryByRole('combobox', { name: 'Role for people who join' })).toBeNull();
+    await expect(
+      canvas.getByRole('combobox', { name: 'Invitations expire after' }),
+    ).toHaveTextContent('7 days');
+  },
+};
+
+export const SignInOpenJoin: Story = {
+  name: 'Sign-in, let people join without an invitation',
+  globals: { colorScheme: 'dark' },
+  args: { page: 'signin' },
+  play: async ({ args, canvasElement }) => {
+    await userEvent.click(
+      within(canvasElement).getByRole('switch', { name: 'Join without an invitation' }),
+    );
+    await expect(args.onEdit).toHaveBeenLastCalledWith('access.default_role', 'viewer');
+  },
+};
+
+export const SignInPhone: Story = {
+  name: 'Sign-in, on a phone',
+  args: { page: 'signin' },
+  parameters: PHONE,
+  globals: { viewport: { value: 'phone' } },
+  play: async ({ canvasElement }) => {
+    const days = within(canvasElement).getByRole('combobox', { name: 'Invitations expire after' });
+    await expect(days.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+  },
+};
+
 export const RemindersSave: Story = {
   name: 'Reminders, save a new interval',
   globals: { colorScheme: 'dark' },
@@ -856,7 +899,11 @@ export const ModelAccessDark: Story = {
   play: async ({ canvasElement }) => {
     const pages = navPages(canvasElement);
     const members = pages.findIndex((page) => page?.startsWith('Members') === true);
-    await expect(pages.slice(members + 1, members + 3)).toEqual(['Model access', 'Budgets']);
+    await expect(pages.slice(members + 1, members + 4)).toEqual([
+      'Sign-in',
+      'Model access',
+      'Budgets',
+    ]);
     const nav = within(within(canvasElement).getByRole('navigation', { name: 'Settings' }));
     await expect(nav.getByRole('button', { name: 'Model access' })).toHaveAttribute(
       'aria-current',

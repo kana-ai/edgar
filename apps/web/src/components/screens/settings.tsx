@@ -87,6 +87,7 @@ const whereOf = {
   notifications: 'Notifications',
   general: 'General',
   members: 'Members',
+  signin: 'Sign-in',
   models: 'Model access',
   budgets: 'Budgets',
   reminders: 'Reminders',
