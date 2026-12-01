@@ -1,4 +1,4 @@
-import type { OutputOf, RunState } from '@edgar/contracts';
+import { declinedRun, type OutputOf, type RunState } from '@edgar/contracts';
 import { formatCents, type ShownState } from '@edgar/ui/data-display';
 import type { Happened, RunSummary, StageProgress } from '@edgar/ui/screens';
 import { agoOf, startedOf } from './format';
@@ -17,12 +17,12 @@ const stateLabel = {
 } as const satisfies Record<RunState, string>;
 
 /**
- * Reads the state a run is shown in: its engine state, or `declined` when it ended because Edgar declined its card.
+ * Reads the state a run is shown in: its engine state, or `declined` when it ended because Edgar declined its card or only answered it.
  * @param detail The run.
  * @returns The state its chip and mark show.
  */
 export function shownStateOf(detail: OutputOf<'runsGet'>): ShownState {
-  return detail.failureCode === 'error_flow_declined' ? 'declined' : detail.state;
+  return declinedRun(detail.state, detail.failureCode) ? 'declined' : detail.state;
 }
 
 /** The workflow whose steps the page names in plain words. */

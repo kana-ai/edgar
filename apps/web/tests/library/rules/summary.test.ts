@@ -82,18 +82,24 @@ describe('summaryOf', () => {
     });
   });
 
-  test('a run Edgar declined reads Declined, and a stopped run Stopped', () => {
+  test('a run Edgar declined or only answered reads Declined, a stopped run Stopped, and a run a guard refused Failed', () => {
     const declined = detail({
       state: 'cancelled',
       failure: 'Edgar declined the card at triage: it repeats OCT-11.',
       failureCode: 'error_flow_declined',
     });
+    const answered = detail({ state: 'cancelled', failureCode: 'error_flow_read_only' });
     const stopped = detail({ state: 'cancelled', failureCode: 'error_run_cancelled' });
+    const refused = detail({ state: 'failed', failureCode: 'error_flow_read_only' });
     expect(
-      [declined, stopped].map((run) => summaryOf(run, timeline('done'), now, 'UTC').status),
+      [declined, answered, stopped, refused].map(
+        (run) => summaryOf(run, timeline('done'), now, 'UTC').status,
+      ),
     ).toMatchObject([
       { state: 'declined', label: 'Declined' },
+      { state: 'declined', label: 'Declined' },
       { state: 'cancelled', label: 'Stopped' },
+      { state: 'failed', label: 'Failed' },
     ]);
   });
 
