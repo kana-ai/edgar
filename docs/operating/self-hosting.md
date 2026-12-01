@@ -165,7 +165,11 @@ Skip this section unless a project has [`[stack]`](../reference/configuration.md
      dockerd-rootless-setuptool.sh install --skip-iptables
    ```
 
-   The daemon listens on `/run/user/<uid>/docker.sock`, owned by the stack user. The helper sets `DOCKER_HOST` to that socket itself and never reads it from anywhere else. A port a stack publishes on `127.0.0.1` is opened on the host's loopback by rootlesskit, so checks and sessions reach it there. The stack user must be able to read the workspace's project folders and the runs' checkouts, for example as a member of the service user's group.
+   The daemon listens on `/run/user/<uid>/docker.sock`, owned by the stack user. The helper sets `DOCKER_HOST` to that socket itself and never reads it from anywhere else. A port a stack publishes on `127.0.0.1` is opened on the host's loopback by rootlesskit, so checks and sessions reach it there. The stack user must be able to read the workspace's project folders and the runs' checkouts. Membership of the service user's group is enough for the project folders, which only the helper reads on the host. It is not enough for the checkouts: a stack's containers mount the run's checkout, and rootless Docker keeps only the stack user's own uid inside a container and drops its groups, so the app would see its own files as permission denied and never turn healthy. Give the stack user itself a default ACL entry on `SLOT_ROOT`, so each new run's checkout is readable to it:
+
+   ```bash
+   sudo setfacl -d -m u:edgar-stack:rX /var/lib/edgar/slots
+   ```
 
 2. **Install the stack helper** next to the launcher. The sudo rule installed above already allows it, as `edgar-stack` only:
 
