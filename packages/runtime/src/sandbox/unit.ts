@@ -54,6 +54,15 @@ export interface UnitLimits {
 /** The root-owned launcher that builds a session unit; edgard reaches it through sudo and passes checked values, never unit properties. */
 export const launcher = '/usr/local/sbin/edgar-session-run';
 
+/** The root-owned helper that runs a run's dev stack with docker compose; edgard reaches it through sudo and names only a verb, a project, a slot and a run, never a path or a flag. */
+export const stackHelper = '/usr/local/sbin/edgar-stack-run';
+
+/** The settings file the session launcher and the stack helper read, which the host's setup writes. */
+export const sessionSettings = '/etc/edgar-sessions.conf';
+
+/** The settings the stack helper refuses every verb without. */
+export const stackSettings = ['STACK_USER', 'STACK_POOL_SIZE', 'WORKSPACE_ROOT'] as const;
+
 /** The PATH agent sessions see when EDGAR_SESSION_PATH is unset. */
 export const defaultSessionPath = '/usr/local/bin:/usr/bin:/bin';
 
