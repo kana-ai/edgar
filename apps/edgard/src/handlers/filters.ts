@@ -1,7 +1,7 @@
 import type { OutputOf } from '@edgar/contracts';
 import { ok, type Result } from '@edgar/core';
 import { read, type Database, type DatabaseFailure, type Tables } from '@edgar/database';
-import { pullSignal } from '@edgar/engine';
+import { deploySignal, pullSignal } from '@edgar/engine';
 import { sql, type Expression, type ExpressionBuilder, type SqlBool } from 'kysely';
 import type { Handler } from '../http/pipeline';
 import type { Position } from './cursor';
@@ -28,6 +28,18 @@ export function waitsOnPerson(where: RunsWhere): Expression<SqlBool> {
   ]);
 }
 
+/**
+ * Builds the condition of a run whose pull request merged and that only waits for its fix to deploy; it is done with its work, so lists show it with the finished runs.
+ * @param where The where-builder.
+ * @returns The condition.
+ */
+export function waitsOnDeploy(where: RunsWhere): Expression<SqlBool> {
+  return where.and([
+    where('status', '=', 'waiting'),
+    where('wait_signal', 'is not distinct from', deploySignal),
+  ]);
+}
+
 /** What one run list query filters by, already checked: its input, the visible projects asked for, the place after the page before, and the member it keeps runs of. */
 interface ListFilter {
   readonly input: Parameters<Handler<'runsList'>>[0];
@@ -40,7 +52,7 @@ interface ListFilter {
  * Builds the condition of one Home group.
  * @param where The where-builder.
  * @param phase The group.
- * @returns A wait on a person or on the merge of the run's pull request; claimed, running or any other wait; pending; or succeeded, failed or cancelled.
+ * @returns A wait on a person or on the merge of the run's pull request; claimed, running or any other wait but the deploy; pending; or succeeded, failed or cancelled, or merged and waiting for the deploy.
  */
 export function phaseOf(
   where: RunsWhere,
@@ -52,12 +64,19 @@ export function phaseOf(
     case 'running':
       return where.or([
         where('status', 'in', ['claimed', 'running']),
-        where.and([where('status', '=', 'waiting'), where.not(waitsOnPerson(where))]),
+        where.and([
+          where('status', '=', 'waiting'),
+          where.not(waitsOnPerson(where)),
+          where.not(waitsOnDeploy(where)),
+        ]),
       ]);
     case 'queued':
       return where('status', '=', 'pending');
     case 'finished':
-      return where('status', 'in', ['succeeded', 'failed', 'cancelled']);
+      return where.or([
+        where('status', 'in', ['succeeded', 'failed', 'cancelled']),
+        waitsOnDeploy(where),
+      ]);
     default:
       phase satisfies never;
       throw new Error('unreachable');

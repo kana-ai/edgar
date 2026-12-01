@@ -7,7 +7,7 @@ import {
   type RunOutcome,
 } from '@edgar/contracts';
 import type { JsonValue } from '@edgar/database';
-import { pullSignal } from '@edgar/engine';
+import { deploySignal, pullSignal } from '@edgar/engine';
 import { z } from 'zod';
 import {
   cents,
@@ -88,12 +88,13 @@ export function listItem(facts: RunFacts, now: Date, costs: boolean): RunListIte
 }
 
 /**
- * Says what a run came to beyond its state: what became of its pull request, a card Edgar declined or only answered for an outside author, a pull request that waits on a person, or a newer revision that took over once the run ended.
+ * Says what a run came to beyond its state: a merged run that waits for its deploy, what became of its pull request, a card Edgar declined or only answered for an outside author, a pull request that waits on a person, or a newer revision that took over once the run ended.
  * @param facts The run, its pull request's end and whether a newer revision started.
  * @returns The outcome, or undefined when the state says it all.
  */
 export function outcomeOf(facts: RunFacts): RunOutcome | undefined {
   const { run } = facts;
+  if (run.status === 'waiting' && run.wait_signal === deploySignal) return 'deploying';
   if (facts.pullEnd !== undefined) return facts.pullEnd;
   if (declinedRun(run.status, failureCodeOf(run.failure).failureCode)) return 'declined';
   if (run.status === 'waiting' && run.wait_signal === pullSignal) return 'review';
