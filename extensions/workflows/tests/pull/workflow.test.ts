@@ -494,7 +494,7 @@ describe('pullReview', () => {
     expect(state.reviews).toHaveLength(1);
   });
 
-  test('asks the author once in full, with how to answer, and after that in one line', async () => {
+  test('asks the author once in full, with how to answer, and after that in one line, offering only Apply all and Skip as buttons', async () => {
     const state = world();
     reviewing(state, [onHunk, offHunk]);
     state.answers.push(byAuthor(undefined, 'Why does Enter matter?'));
@@ -513,11 +513,7 @@ describe('pullReview', () => {
       ].join('\n'),
       'When you are ready, reply `Apply all`, `Apply` and the finding ids, or `Skip`.',
     ]);
-    expect(state.asked[0]?.options.map((option) => option.label)).toEqual([
-      'Apply all',
-      'Apply',
-      'Skip',
-    ]);
+    expect(state.asked[0]?.options.map((option) => option.label)).toEqual(['Apply all', 'Skip']);
     expect(state.asked[0]?.recommendation).toBeUndefined();
   });
 
