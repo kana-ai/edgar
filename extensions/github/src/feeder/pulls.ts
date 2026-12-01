@@ -5,6 +5,7 @@ import {
   savedPosition,
   untrusted,
   upstreamId,
+  type FeedComment,
   type FeedItem,
   type FeedPosition,
   type Feeder,
@@ -22,6 +23,7 @@ import {
   overlapMilliseconds,
   readComments,
   repositoryPattern,
+  toComment,
   viewerReader,
   type Comment,
   type GithubFeedContext,
@@ -166,40 +168,57 @@ function asksForReview(comment: Comment, viewer: Viewer): boolean {
 }
 
 /**
- * Reads one page of a repository's comments since its mention sweep stands, and keeps the newest mention asking EDGAR for a review on each pull request; a first sweep starts at the overlap before now, so a new mount acts on no old mention.
- * @param context The token and the fetcher.
+ * Reads one page of a repository's comments since its sweep stands: with mentions on, it keeps the newest mention asking EDGAR for a review on each pull request, and it hands on every other comment on a pull request, so a person's reply reaches the review that waits on it; a first sweep starts at the overlap before now, so a new mount acts on no old comment.
+ * @param context The token, the fetcher and the mount's options.
  * @param repository The repository.
- * @param saved The repository's mentions, if a sweep kept them.
- * @param viewer The token's account.
+ * @param saved The repository's sweep, if one was kept.
+ * @param viewer The token's account, when the poll read it.
  * @param signal Cancels the call.
- * @returns The repository's mentions next and whether the sweep is done, or the classified failure.
+ * @returns The repository's sweep next, the comments on pull requests, and whether the sweep is done, or the classified failure.
  */
-async function readMentions(
+async function sweepComments(
   context: GithubFeedContext,
   repository: string,
   saved: Mentions | undefined,
-  viewer: Viewer,
+  viewer: Viewer | undefined,
   signal: AbortSignal,
-): Promise<Result<{ readonly mentions: Mentions; readonly done: boolean }, ProviderError>> {
+): Promise<
+  Result<
+    {
+      readonly mentions: Mentions;
+      readonly comments: readonly FeedComment[];
+      readonly done: boolean;
+    },
+    ProviderError
+  >
+> {
   const since = saved?.since ?? new Date(Date.now() - overlapMilliseconds).toISOString();
   const read = await readComments(context, repository, since, signal);
   if (!read.ok) return read;
-  const found = read.value.comments.flatMap((comment) => {
+  const mentioning = (comment: Comment) =>
+    viewer !== undefined &&
+    context.options.review_mentions === true &&
+    asksForReview(comment, viewer);
+  const onPulls = read.value.comments.flatMap((comment) => {
     const number = pullNumberOf(comment);
-    return number !== undefined && asksForReview(comment, viewer)
-      ? [{ number, comment: comment.id }]
-      : [];
+    return number === undefined ? [] : [{ number, comment }];
   });
+  const found = onPulls.flatMap(({ number, comment }) =>
+    mentioning(comment) ? [{ number, comment: comment.id }] : [],
+  );
+  const comments = onPulls.flatMap(({ comment }) =>
+    mentioning(comment) ? [] : (toComment(repository, comment) ?? []),
+  );
   const asked = found.reduce<readonly Asked[]>(
     (kept, each) => [...kept.filter((old) => old.number !== each.number), each],
     saved?.asked ?? [],
   );
-  const mentioned = {
+  const mentions = {
     repository,
     since: read.value.since ?? since,
     asked: asked.slice(-maximumMentions),
   };
-  return ok({ mentions: mentioned, done: read.value.done });
+  return ok({ mentions, comments, done: read.value.done });
 }
 
 /**
@@ -322,7 +341,7 @@ async function itemsOf(
 }
 
 /**
- * Reads the newest changed pull requests of one repository, visiting the repositories in turn, and offers those handed to EDGAR; with mentions on, it also reads one page of the repository's comments since its mention sweep, and stays on the repository until that sweep is done.
+ * Reads the newest changed pull requests of one repository, visiting the repositories in turn, and offers those handed to EDGAR; it also reads one page of the repository's comments since its sweep, for mentions and for replies on pull requests, and stays on the repository until that sweep is done.
  * shortcut: reads the 30 pull requests changed last in each repository; raise `reviewPageSize` if more change between two visits.
  * @param context The options, the token and the fetcher.
  * @param viewerOf Reads the token's account, once per feeder.
@@ -347,26 +366,29 @@ async function pollPulls(
   const viewer = readsViewer(context, repository, pulls.value) ? await viewerOf(signal) : undefined;
   if (viewer !== undefined && !viewer.ok) return viewer;
   const saved = at.mentions.find((each) => each.repository === repository);
-  const swept =
-    viewer === undefined || context.options.review_mentions !== true
-      ? ok(undefined)
-      : await readMentions(context, repository, saved, viewer.value, signal);
+  const swept = await sweepComments(context, repository, saved, viewer?.value, signal);
   if (!swept.ok) return swept;
-  const kept = swept.value?.mentions;
-  const asked = kept?.asked ?? [];
-  const items = await itemsOf(context, repository, pulls.value, asked, viewer?.value.id, signal);
+  const { mentions: kept, comments, done } = swept.value;
+  const items = await itemsOf(
+    context,
+    repository,
+    pulls.value,
+    kept.asked,
+    viewer?.value.id,
+    signal,
+  );
   if (!items.ok) return items;
-  const done = swept.value?.done ?? true;
   const complete = done && turn + 1 === repositories.length;
   const mentions = repositories.flatMap((name) =>
-    name === repository
-      ? kept === undefined
-        ? []
-        : [kept]
-      : at.mentions.filter((each) => each.repository === name),
+    name === repository ? [kept] : at.mentions.filter((each) => each.repository === name),
   );
   const next = { turn: complete ? 0 : turn + (done ? 1 : 0), mentions };
-  return ok({ items: items.value, next: feedPosition.parse(JSON.stringify(next)), complete });
+  return ok({
+    items: items.value,
+    ...(comments.length === 0 ? {} : { comments }),
+    next: feedPosition.parse(JSON.stringify(next)),
+    complete,
+  });
 }
 
 /**
