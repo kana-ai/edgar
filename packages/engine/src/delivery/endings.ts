@@ -4,6 +4,7 @@ import { sql } from 'kysely';
 import { z } from 'zod';
 import { enqueueHealth, enqueueNotice, followThread, postedQuestion, type RunPage } from './notify';
 import { owe } from './owe';
+import { cancelledOf } from './cancelled';
 import { tellRequesterEnded } from './requester';
 import { trackerCard } from '../feeds/mirror';
 
@@ -354,17 +355,19 @@ export async function tellEnded(
   const url = page(run);
   await tellCard(open, run, url === undefined ? text : `${text}\n\n[${said.link}](${url})`);
   await tellPeople(open, run, said, stopped);
-  await tellRequesterEnded(open, run, 'failed');
+  await tellRequesterEnded(open, run, 'failed', { text });
   if (ending === 'budget') await tellBudget(open, run);
 }
 
 /**
- * Tells a cancelled run's latest thread, once, that it was cancelled, in the transaction that cancels it, and the person who started it, unless they cancelled it; a run that never posted a thread is told nothing there, and its card is told by whoever cancelled it.
+ * Tells a cancelled run's card, once, why it was cancelled when a step declined it or a member cancelled it, its latest thread that it was cancelled, and the person who started it why, unless they cancelled it; a run that never posted a thread is told nothing there, and a card closed or taken elsewhere is told nothing more.
  * @param open The transaction that cancels the run.
  * @param run The run.
  * @returns Once the update is queued or skipped.
  */
 export async function tellCancelled(open: DatabaseTransaction, run: RunId): Promise<void> {
+  const why = await cancelledOf(open, run);
+  if (why.card !== undefined) await tellCard(open, run, why.card);
   await followThread(open, run, `${run}:ended`, { kind: 'ended', outcome: 'cancelled' });
-  await tellRequesterEnded(open, run, 'cancelled');
+  await tellRequesterEnded(open, run, 'cancelled', { text: why.told, by: why.by });
 }
