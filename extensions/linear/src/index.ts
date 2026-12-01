@@ -11,6 +11,7 @@ export { linearTracker } from './issues/write';
 /** Linear: cards as work, comments and status written back. */
 export const linear = defineExtension({
   name: 'linear',
+  title: 'Linear',
   version: '0.1.0',
   options: z
     .strictObject({

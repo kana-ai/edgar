@@ -9,6 +9,7 @@ import { decodeCursor, encodeCursor } from './cursor';
 import { liveProjects, seesCosts, visibleProjects, type Visible } from './projects';
 import { askedQuestions } from './questions';
 import { conditionsOf, type Counted, countsOf, noCounts } from './filters';
+import { named, type NamingDependencies, type Titles } from './format';
 import { factsOf } from './lookup';
 import { findRun, type RunDependencies, type RunRecord } from './record';
 import { listItem, runDetail } from './view';
@@ -30,11 +31,13 @@ function parseRuns(rows: readonly { readonly id: string }[]): Result<RunRecord[]
 
 /**
  * Builds the run list: newest first by creation time then id, filtered by state, Home group, starter (`me` or a member's email), project, ticket, the card's owner by name, repository and creation time, in visible projects only; a starter by email only narrows runs the caller can already see. A run a Chat message started answers in Chat and is never listed. A run records its repository only in a forge ticket such as `owner/name#12`, so the repository filter matches those tickets. The cursor is the creation time and id of the last run of the page before (see `encodeCursor`), and `offset` skips runs after it; one more row than the limit is read to know whether a next page exists. The page counts every run it matches, and what each tab matches without the state and group asked for. The local principal started no run, so `startedBy: 'me'` lists none for it.
- * @param dependencies The database.
+ * @param dependencies The database and the titles of the mounted extensions.
  * @returns The handler.
  */
-export function createRunsList(dependencies: RunDependencies): Handler<'runsList'> {
-  const { database } = dependencies;
+export function createRunsList(
+  dependencies: RunDependencies & NamingDependencies,
+): Handler<'runsList'> {
+  const { database, titles } = dependencies;
   return async (input, context) => {
     const after = input.cursor === undefined ? ok(undefined) : decodeCursor(input.cursor);
     if (!after.ok) return after;
@@ -74,7 +77,7 @@ export function createRunsList(dependencies: RunDependencies): Handler<'runsList
     ]);
     if (!rows.ok) return rows;
     if (!counted.ok) return counted;
-    const page = { limit: input.limit, costs: seesCosts(context.scope), projects: offered };
+    const page = { limit: input.limit, costs: seesCosts(context.scope), projects: offered, titles };
     return pageOf(database, rows.value, page, visible.value, counted.value);
   };
 }
@@ -83,7 +86,7 @@ export function createRunsList(dependencies: RunDependencies): Handler<'runsList
  * Turns the rows of one list query into a page and its next cursor.
  * @param database The typed database.
  * @param rows The rows, one more than the limit when a next page exists.
- * @param page The page size, whether the reader may see costs, and the projects a filter may offer.
+ * @param page The page size, whether the reader may see costs, the projects a filter may offer and the extensions' titles.
  * @param visible The visible projects.
  * @param counted What the query and each tab match.
  * @returns The page, or the problem.
@@ -91,7 +94,12 @@ export function createRunsList(dependencies: RunDependencies): Handler<'runsList
 async function pageOf(
   database: Database,
   rows: readonly { readonly id: string }[],
-  page: { readonly limit: number; readonly costs: boolean; readonly projects: string[] },
+  page: {
+    readonly limit: number;
+    readonly costs: boolean;
+    readonly projects: string[];
+    readonly titles: Titles;
+  },
   visible: Visible,
   counted: Counted,
 ): Promise<Result<OutputOf<'runsList'>, Problem>> {
@@ -105,7 +113,7 @@ async function pageOf(
   const last = shown.at(-1);
   const more = runs.value.length > limit && last !== undefined;
   return ok({
-    runs: facts.value.map((fact) => listItem(fact, now, page.costs)),
+    runs: facts.value.map((fact) => named(listItem(fact, now, page.costs), page.titles)),
     nextCursor: more ? encodeCursor({ createdAt: last.created_at, id: last.id }) : null,
     ...counted,
     projects: page.projects,
@@ -196,11 +204,13 @@ async function waitProblemOf(
 
 /**
  * Builds the handler that reads one run with its header facts, its open question and every question it asked.
- * @param dependencies The database.
+ * @param dependencies The database and the titles of the mounted extensions.
  * @returns The handler.
  */
-export function createRunsGet(dependencies: RunDependencies): Handler<'runsGet'> {
-  const { database } = dependencies;
+export function createRunsGet(
+  dependencies: RunDependencies & NamingDependencies,
+): Handler<'runsGet'> {
+  const { database, titles } = dependencies;
   return async (input, context) => {
     const found = await findRun(database, context.scope, input.runId);
     if (!found.ok) return found;
@@ -215,7 +225,10 @@ export function createRunsGet(dependencies: RunDependencies): Handler<'runsGet'>
     if (!waiting.ok) return waiting;
     const asked = await askedQuestions(database, found.value.run.id);
     if (!asked.ok) return asked;
-    const detail = runDetail(fact, new Date(), seesCosts(context.scope), question.value);
+    const detail = named(
+      runDetail(fact, new Date(), seesCosts(context.scope), question.value),
+      titles,
+    );
     return ok({
       ...detail,
       ...(waiting.value === undefined ? {} : { waitProblem: waiting.value }),

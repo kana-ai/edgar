@@ -210,7 +210,7 @@ function runsOf(
         title: run.title,
         project: run.project,
         started: whenOf(run.createdAt, clock.now, clock.zone),
-        startedBy: starterOf(run.who),
+        startedBy: starterOf(run),
         status: statusOf(run),
         tokens: `${tokensIn} / ${tokensOut}`,
         cents: entry.cents,

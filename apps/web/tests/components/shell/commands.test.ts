@@ -60,7 +60,13 @@ describe('commandGroupsOf', () => {
   test('names a run with no card by its source and a revision by its number, never by its id', () => {
     const groups = commandGroupsOf(
       [
-        { runId, ticket: '', source: 'google-cloud-logging', title: 'Errors in checkout' },
+        {
+          runId,
+          ticket: '',
+          source: 'google-cloud-logging',
+          sourceName: 'Cloud Logging',
+          title: 'Errors in checkout',
+        },
         {
           runId,
           ticket: 'OCT-12',

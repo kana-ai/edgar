@@ -67,6 +67,7 @@ import {
   type DeploymentFacts,
   type SettingsDependencies,
 } from './settings';
+import { titlesOf } from './format';
 import { createChatThreads } from './threads';
 import { createRunsStep, createRunsTimeline } from './timeline';
 import { createRunsTranscript } from './transcript';
@@ -194,6 +195,22 @@ function runTabHandlers(
 }
 
 /**
+ * Builds the handlers that name what started a run by the title its extension declares.
+ * @param dependencies The database, the registry and the mounts.
+ * @returns Those handlers, by route.
+ */
+function namedHandlers(
+  dependencies: HandlerDependencies,
+): Pick<Handlers, 'runsList' | 'runsGet' | 'agentsGet'> {
+  const naming = { ...dependencies, titles: titlesOf(dependencies.mounts) };
+  return {
+    runsList: createRunsList(naming),
+    runsGet: createRunsGet(naming),
+    agentsGet: createAgentsGet(naming),
+  };
+}
+
+/**
  * Builds the handlers edgard serves.
  * @param dependencies The database, `[access]`, the workspace and its mounts.
  * @returns The handlers, by route.
@@ -205,8 +222,7 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
     accountName: createAccountName(dependencies),
     ...memberHandlers(dependencies),
     ...notificationHandlers(dependencies),
-    runsList: createRunsList(dependencies),
-    runsGet: createRunsGet(dependencies),
+    ...namedHandlers(dependencies),
     ...runTabHandlers(dependencies),
     usage: createUsage(dependencies),
     releases: createReleases(dependencies),
@@ -235,7 +251,6 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
     doctor: createDoctor(dependencies),
     extensions: createExtensions(dependencies),
     agentsList: createAgentsList(dependencies),
-    agentsGet: createAgentsGet(dependencies),
     memoriesSearch: createMemoriesSearch(dependencies),
     memoriesCapture: createMemoriesCapture(dependencies),
     memoriesAccept: createMemoriesAccept(dependencies),

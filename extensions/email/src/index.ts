@@ -23,6 +23,7 @@ const topics = [...kinds, ...healthStates] as const;
  */
 export const email = defineExtension({
   name: 'email',
+  title: 'Email',
   version: '0.1.0',
   options: z.strictObject({
     to: z.array(z.email()).min(1).max(20),

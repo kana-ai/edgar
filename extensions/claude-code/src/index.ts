@@ -32,6 +32,7 @@ export const claudeVariables = z
 /** Claude Code: agent sessions signed in with a subscription token or an API key. */
 export const claudeCode = defineExtension({
   name: 'claude-code',
+  title: 'Claude Code',
   version: '0.1.0',
   options: z.strictObject({}).default({}),
   environment: claudeVariables,
