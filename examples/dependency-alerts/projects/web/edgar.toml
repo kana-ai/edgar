@@ -4,6 +4,7 @@ description = "The web app, with its npm dependencies."
 
 [[repositories]]
 url = "https://github.com/acme/web"
+forge = "github"
 
 [[checks]]
 name = "install"

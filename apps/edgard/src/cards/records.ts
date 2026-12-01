@@ -2,6 +2,7 @@ import { gatesFor } from '@edgar/agents';
 import {
   cardWorkflow,
   knobsOf,
+  type AnswerPorts,
   type CardPorts,
   type ProjectFacts,
   type RevisePorts,
@@ -186,6 +187,37 @@ export function filedOf(database: Database): CardPorts['filed'] {
  */
 export function parentOf(database: Database): RevisePorts['parent'] {
   return (context, run) => inputOf(database, context, run, 'opened');
+}
+
+/**
+ * Builds the port that reads the newest state stored with a review by the newest run of a workflow on an item, in the asking run's own project: the input of that run's latest step that holds one.
+ * @param database The worker's database.
+ * @returns The port; no such run or step reads as undefined.
+ */
+export function reviewedOf(database: Database): AnswerPorts['reviewed'] {
+  return async (context, workflow, item) => {
+    const row = await reading(database, context, (open) =>
+      open
+        .selectFrom('steps')
+        .innerJoin('runs', 'runs.id', 'steps.run_id')
+        .select('steps.input')
+        .where('runs.workflow', '=', workflow)
+        .where('runs.ticket', '=', item)
+        .where('runs.project_id', '=', (inner) =>
+          inner
+            .selectFrom('runs as own')
+            .select('own.project_id')
+            .where('own.id', '=', context.runId),
+        )
+        .where(sql<boolean>`steps.input -> 'review' is not null`)
+        .orderBy('runs.created_at', 'desc')
+        .orderBy('steps.iteration', 'desc')
+        .orderBy('steps.seq', 'desc')
+        .limit(1)
+        .executeTakeFirst(),
+    );
+    return row.ok ? ok(row.value?.input ?? undefined) : row;
+  };
 }
 
 /**

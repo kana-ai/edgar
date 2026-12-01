@@ -36,7 +36,9 @@ const applyComment = [
   '',
   "Or reply `Apply` under a finding's note to apply only that one.",
   '',
-  'Ask me anything about a finding in a reply, and I will answer here. Only the author of this pull request can approve changes. The "Commit suggestion" button on a note works too.',
+  'Ask me anything about a finding in a reply, and I will answer here. Only the author of this pull request can approve changes.',
+  '',
+  'If you commit a suggestion yourself with its "Commit suggestion" button, the branch moves, and this review applies nothing more.',
 ].join('\n');
 
 /** The question's comment each later time, after an answer or a reply. */
@@ -46,9 +48,18 @@ const againComment =
 /** What the run says to an approval from someone other than the pull request's author. */
 export const authorOnlyText = 'Only the author of this pull request can approve these changes.';
 
-/** What the run says to an `Apply` whose ids it cannot match. */
-const unclearText =
-  'I could not tell which findings to apply. Reply `Apply` and ids from my review, such as `Apply F1 F3`.';
+/**
+ * What the run says to an `Apply` whose ids it cannot match, with the ids it can.
+ * @param findings The posted findings.
+ * @returns The text.
+ */
+function unclearText(findings: Posted['review']['findings']): string {
+  const ids = findings.map((finding) => finding.id).join(', ');
+  return `I could not tell which findings to apply. Reply \`Apply\` and ids from my review: ${ids}.`;
+}
+
+/** Words after `Apply all` that take findings out of it, such as `Apply all but F2`. */
+const narrowing = new Set(['but', 'except', 'not', 'without']);
 
 /** What the run says when the discussion reached its limit. */
 const cappedText = `We have gone back and forth ${exchangeLimit} times, so I am stopping here and pushing nothing. Ask me for a new review when you are ready.`;
@@ -308,13 +319,13 @@ type Choice =
   | { readonly kind: 'discuss'; readonly text: string };
 
 /**
- * Reads finding ids from a line, each matched to a posted finding whatever its case.
- * @param line The line, such as "F1 F3" or "f1, f3".
+ * Reads finding ids from a line, each matched to a posted finding whatever its case, with `and` read as a separator.
+ * @param line The line, such as "F1 F3", "f1, f3" or "f1 and f3", as `answerWords` folds it.
  * @param ids The posted findings' ids.
  * @returns The matched ids, or nothing when a word names no finding.
  */
 function idsIn(line: string, ids: readonly string[]): readonly string[] | undefined {
-  const words = line.split(/[\s,]+/).filter((word) => word !== '');
+  const words = line.split(/[\s,]+/).filter((word) => word !== '' && word !== 'and');
   const matched = words.map((word) => ids.find((id) => id.toLowerCase() === word.toLowerCase()));
   const found = matched.filter((id) => id !== undefined);
   return words.length === 0 || found.length < words.length ? undefined : [...new Set(found)];
@@ -332,31 +343,57 @@ function firstLine(text: string): { readonly head: string; readonly rest?: strin
 }
 
 /**
- * Reads a reply under a finding's note: an `Apply` on its first line applies that finding, with the lines after it as the author's words, and anything else is a discussion about it.
- * @param answer The answer.
- * @param id The finding's id.
+ * Reads the first line of a reply that starts with `Apply`: `Apply all` with any words after it but one that takes findings out, such as `Apply all, thanks`, applies every finding; `Apply` and ids, with `and` or `&` between them, applies those; any other `Apply` is unclear.
+ * @param words The first line, as `answerWords` folds it.
+ * @param ids The posted findings' ids.
+ * @param rest The lines after it.
  * @returns The choice.
  */
-function threadChoice(answer: z.infer<typeof ApplyAnswer>, id: string): Choice {
-  const { head, rest } = firstLine(answer.text ?? '');
-  if (answer.answer === 'discuss' && answerWords(head) === 'apply')
-    return {
-      kind: 'apply',
-      ids: [id],
-      threaded: true,
-      ...(rest === undefined ? {} : { text: rest }),
-    };
-  const text = answer.text === undefined ? {} : { text: answer.text };
-  if (answer.answer === 'apply') return { kind: 'apply', ids: [id], threaded: true, ...text };
-  const said = answer.answer === 'discuss' ? [] : [applyLabels[answer.answer]];
-  return {
-    kind: 'discuss',
-    text: `About ${id}: ${[...said, answer.text ?? ''].join('\n').trim()}`,
-  };
+function applyChoice(words: string, ids: readonly string[], rest: string | undefined): Choice {
+  const text = rest === undefined ? {} : { text: rest };
+  const all = answerWords(applyLabels.apply_all);
+  if (words === all || words.startsWith(`${all} `)) {
+    const after = words.slice(all.length).split(' ');
+    const narrowed = after.some((word) => narrowing.has(word) || idsIn(word, ids) !== undefined);
+    return narrowed ? { kind: 'unclear' } : { kind: 'apply', ids, ...text };
+  }
+  const named = idsIn(words.slice('apply'.length), ids);
+  return named === undefined ? { kind: 'unclear' } : { kind: 'apply', ids: named, ...text };
 }
 
 /**
- * Reads what an answer asks for: every finding, the findings an `Apply` names on its next line, or on its own line as `Apply F1 F3`, none, or a discussion; @handles and marks are read past, as the engine reads an answer, so `@edgar Apply: F1.` names F1; an `Apply` that names no posted finding is unclear. A reply under a finding's note is read as about that finding alone; one under any other note is read as a comment.
+ * Reads what an answer in the conversation asks for: every finding, the findings an `Apply` names on its next line, or on its own line as `Apply F1 F3`, none, or a discussion; @handles and marks are read past, as the engine reads an answer, so `@edgar Apply: F1.` names F1; an `Apply` that names no posted finding is unclear.
+ * @param answer The answer.
+ * @param findings The posted findings.
+ * @returns The choice.
+ */
+function conversationChoice(
+  answer: z.infer<typeof ApplyAnswer>,
+  findings: Posted['review']['findings'],
+): Choice {
+  const ids = findings.map((finding) => finding.id);
+  const { head, rest } = firstLine(answer.text ?? '');
+  const picked = answer.answer;
+  switch (picked) {
+    case 'apply_all':
+      return { kind: 'apply', ids, ...(answer.text === undefined ? {} : { text: answer.text }) };
+    case 'skip':
+      return { kind: 'skip' };
+    case 'apply':
+      return applyChoice(`apply ${answerWords(head)}`, ids, rest);
+    case 'discuss': {
+      const words = answerWords(head);
+      if (words.split(' ')[0] !== 'apply') return { kind: 'discuss', text: answer.text ?? '' };
+      return applyChoice(words, ids, rest);
+    }
+    default:
+      picked satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
+/**
+ * Reads what an answer asks for. A reply under a finding's note whose first line is a bare `Apply` applies that finding alone, with the lines after it as the author's words; one that reads as an answer in the conversation, such as `Apply all`, `Skip` or `Apply F2 F3`, is read as that answer; anything else is a discussion about the finding. A reply under any other note is read as a comment.
  * @param answer The answer.
  * @param findings The posted findings, with their notes.
  * @returns The choice.
@@ -366,32 +403,20 @@ function choiceOf(
   findings: Posted['review']['findings'],
 ): Choice {
   const noted = findings.find((each) => answer.thread !== undefined && each.note === answer.thread);
-  if (noted !== undefined) return threadChoice(answer, noted.id);
-  const ids = findings.map((finding) => finding.id);
-  const picked = answer.answer;
-  switch (picked) {
-    case 'apply_all':
-      return { kind: 'apply', ids, ...(answer.text === undefined ? {} : { text: answer.text }) };
-    case 'skip':
-      return { kind: 'skip' };
-    case 'apply': {
-      const { head, rest } = firstLine(answer.text ?? '');
-      const named = idsIn(answerWords(head), ids);
-      if (named === undefined) return { kind: 'unclear' };
-      return { kind: 'apply', ids: named, ...(rest === undefined ? {} : { text: rest }) };
-    }
-    case 'discuss': {
-      const text = answer.text ?? '';
-      const { head, rest } = firstLine(text);
-      const [word, ...after] = answerWords(head).split(' ');
-      const named = word === 'apply' ? idsIn(after.join(' '), ids) : undefined;
-      if (named === undefined) return { kind: 'discuss', text };
-      return { kind: 'apply', ids: named, ...(rest === undefined ? {} : { text: rest }) };
-    }
-    default:
-      picked satisfies never;
-      throw new Error('unreachable');
+  const { head, rest } = firstLine(answer.text ?? '');
+  const bare = answer.answer === 'discuss' && answerWords(head) === 'apply';
+  if (noted !== undefined && (answer.answer === 'apply' || bare)) {
+    const said = bare ? rest : answer.text;
+    return {
+      kind: 'apply',
+      ids: [noted.id],
+      threaded: true,
+      ...(said === undefined ? {} : { text: said }),
+    };
   }
+  const choice = conversationChoice(answer, findings);
+  if (noted === undefined || choice.kind !== 'discuss') return choice;
+  return { kind: 'discuss', text: `About ${noted.id}: ${choice.text}` };
 }
 
 /**
@@ -414,11 +439,11 @@ async function exchanged(
 }
 
 /**
- * Follows a person's answer to the question after a review: Apply all, Apply with ids, or Skip counts only from the pull request's author, so any other, and a web answer, which names nobody, is told so and asked again; an Apply whose ids match no finding is asked again too; words alone go to the reviewer, from anyone on the team. An `Apply` under a finding's note is kept as applied, so the next read joins it with the author's other answers. A refusal and a discussion each count toward the limit.
+ * Follows a person's answer to the question after a review: Apply all, Apply with ids, or Skip counts only from the pull request's author, so any other, and a web answer, which names nobody, is told so; an Apply whose ids match no finding is told the ids that do. Either way the comments are read again before the question is asked again, so an answer the author wrote in the same moment, which the engine hands to no run once this one woke the wait, still counts. Words alone go to the reviewer, from anyone on the team. An `Apply` under a finding's note is kept as applied, so the next read joins it with the author's other answers. A refusal and a discussion each count toward the limit.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param answer The person's answer.
- * @returns The jump to the reviewer, the fix's head check, the question, the reply or the end, or the failure.
+ * @returns The jump to the reviewer, the read of the comments before the fix or the question, the reply or the end, or the failure.
  */
 export async function chosen(
   ports: CardPorts,
@@ -426,7 +451,7 @@ export async function chosen(
   answer: z.infer<typeof ApplyAnswer>,
 ): Promise<
   Result<
-    Jump<'discuss' | 'noted' | 'offered' | 'replied' | 'ended', Posted | z.infer<typeof Halt>>,
+    Jump<'discuss' | 'noted' | 'replied' | 'ended', Posted | z.infer<typeof Halt>>,
     CallFailure
   >
 > {
@@ -443,9 +468,9 @@ export async function chosen(
       const turns = [...review.turns, turn('person', choice.text)];
       return ok(new Jump('discuss', { ...counted, review: { ...review, turns } }));
     }
-    const said = author ? unclearText : authorOnlyText;
+    const said = author ? unclearText(review.findings) : authorOnlyText;
     await comment(ports, context, state, `refused-${review.exchanges}`, said, 'source');
-    return ok(new Jump('offered', counted));
+    return ok(new Jump('noted', counted));
   }
   if (choice.kind === 'skip')
     return ok(new Jump('replied', { ...state, review: { ...state.review, chosen: [] } }));

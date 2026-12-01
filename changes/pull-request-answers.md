@@ -1,0 +1,3 @@
+### Fixed
+
+- A question asked of EDGAR on a pull request is answered from the pull request's own head commit, not the default branch, and with the findings of EDGAR's review of it: each finding's id, severity, place, summary and why, and whether the author applied it. A question asked in a review note's thread is answered in that thread instead of the pull request's conversation. An answer longer than asked no longer stops the run: it is posted, and past 3,000 characters it is cut at its last whole sentence with a line saying so. A run that stops because an agent's reply could not be read now says so in plain words and how to retry. See [GitHub](docs/guides/github.md#review-peoples-pull-requests).

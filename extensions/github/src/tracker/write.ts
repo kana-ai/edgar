@@ -5,6 +5,7 @@ import {
   problem,
   type OwedWrite,
   type ProviderError,
+  type RepositoryName,
   type Result,
   type Tracker,
 } from '@edgar/core';
@@ -12,6 +13,7 @@ import { z } from 'zod';
 import { notSent } from '../client/mapping';
 import { issueAddress, type IssueAddress } from '../client/rest';
 import { errors } from '../error';
+import { replyNote } from '../forge/reviews';
 import { findGroup, setGroup } from './group';
 import {
   Issue,
@@ -37,6 +39,12 @@ const DesiredState = z.enum(['open', 'closed']);
 /** A GitHub comment id, the only kind a reply's quote line links to. */
 const commentNumber = /^[1-9][0-9]{0,19}$/;
 
+/** A reply in a line comment's thread, as the pulls feeder names it: `reply:` and the comment's id. */
+const threadReplyId = /^reply:([1-9][0-9]{0,19})$/;
+
+/** A line comment of a pull request, with the first comment of its thread when it is a reply. */
+const LineComment = z.object({ id: z.int().min(1), in_reply_to_id: z.int().min(1).optional() });
+
 /**
  * Opens a reply with a quote line linking the comment it answers, since GitHub issue comments have no threads; a parent that is not a GitHub comment id gets no line.
  * shortcut: the line links the comment and names nobody, since the write carries only the parent's id; quote its author when OwedWrite carries one.
@@ -48,6 +56,34 @@ function replyText(write: OwedWrite, address: IssueAddress): string {
   if (write.parentId === undefined || !commentNumber.test(write.parentId)) return write.desired;
   const link = `https://github.com/${address.repo}/issues/${address.number}#issuecomment-${write.parentId}`;
   return `> Replying to ${link}\n\n${write.desired}`;
+}
+
+/**
+ * Replies in the thread of the line comment a reply was written in, once per operation: GitHub threads only under a thread's first comment, so the asked comment is read for it first.
+ * @param context The token and the fetcher.
+ * @param write The owed write.
+ * @param address The pull request, by its issue address.
+ * @param asked The id of the line comment the question was written in.
+ * @param signal Cancels the calls.
+ * @returns The reply's id, or the failure.
+ */
+async function threadComment(
+  context: GithubTrackerContext,
+  write: OwedWrite,
+  address: IssueAddress,
+  asked: string,
+  signal: AbortSignal,
+): Promise<Written> {
+  const [owner = '', name = ''] = address.repo.split('/');
+  const repository: RepositoryName = `${owner}/${name}`;
+  const path = `/repos/${repository}/pulls/comments/${asked}`;
+  const read = { path, operation: 'pulls.comments.get' };
+  const found = await send(context, write, { method: 'GET', ...read }, LineComment, signal);
+  if (!found.ok) return found;
+  const note = String(found.value.in_reply_to_id ?? found.value.id);
+  const reply = { repository, pull: address.number, note, body: write.desired };
+  const sent = await replyNote(context, { ...reply, operationId: write.operationId }, signal);
+  return sent.ok ? ok({ remoteId: sent.value.id }) : sent;
 }
 
 /**
@@ -64,6 +100,8 @@ async function comment(
   address: IssueAddress,
   signal: AbortSignal,
 ): Promise<Written> {
+  const asked = threadReplyId.exec(write.parentId ?? '')?.[1];
+  if (asked !== undefined) return threadComment(context, write, address, asked, signal);
   const body = { body: `${replyText(write, address)}\n\n${marker(write.operationId)}` };
   const path = `${address.path}/comments`;
   const created = await send(

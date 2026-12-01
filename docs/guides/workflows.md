@@ -15,7 +15,7 @@ A worker that runs agent sessions registers six workflows from this package. Eac
 
 ### Agents each workflow runs
 
-Each agent is an `agents/<name>/AGENT.md` in the workspace. `edgar init` writes them all. A project's [`[stages]`](../reference/configuration.md#stages) can give a step another agent.
+Each agent is an `agents/<name>/AGENT.md` in the workspace. `edgar init` writes all of them except `writer`, which `document.write` needs. A project's [`[stages]`](../reference/configuration.md#stages) can give a step another agent.
 
 | Workflow             | Agents                                                                                              |
 | -------------------- | --------------------------------------------------------------------------------------------------- |
@@ -40,7 +40,7 @@ The `analyst` runs only when the project sets `analyze = true` under [`[project]
 
 - A worker with agent sessions. Set the six session variables of `edgard`, as [Environment](../reference/environment.md#edgard) says. A worker without them loads none of these workflows. It says so at start: a `feeders not polled` warning names each feeder it skips, and an `investigate entries not run` warning names each `[[investigate]]` entry.
 - A mounted coding-agent runtime, such as [Claude Code](claude-code.md), [Claude Agent SDK](claude-sdk.md) or [Codex](codex.md).
-- An `agents/<name>/AGENT.md` in the workspace for each agent these workflows run. `edgar init` writes them all. See [Agents and skills](../reference/configuration.md#agentsnameagentmd).
+- An `agents/<name>/AGENT.md` in the workspace for each agent these workflows run. `edgar init` writes all of them except `writer`, which `document.write` needs. See [Agents and skills](../reference/configuration.md#agentsnameagentmd).
 - A mounted forge, such as [GitHub](github.md), for `card.to-pr`, `card.revise` and `pr.review`.
 - For `window.investigate`, a mount with a `logs` slot and a tracker that can file cards and list them by label, such as [Linear](linear.md).
 
@@ -120,7 +120,7 @@ None. Each workflow reaches the outside only through the mounts it uses: the for
 | `error_plan_rejected`              | The plan turned out wrong twice.                                                                   | Say more about the change on the card, then start a new run.                                   |
 | `error_flow_read_only`             | The card's author is outside the team.                                                             | A team member opens the card again.                                                            |
 | `error_window_source_unknown`      | No log source is mounted under the entry's `source`.                                               | Mount it, or fix `source` in `[[investigate]]`.                                                |
-| `error_flow_answer_invalid`        | An agent's answer does not match its shape.                                                        | The agent replies with one JSON object of the shape.                                           |
+| `error_flow_answer_invalid`        | An agent's reply could not be read twice in a row.                                                 | Retry the run from its page.                                                                   |
 | `error_flow_state_invalid`         | A step's stored state does not match its shape.                                                    | Report the run; the workflow changed under it.                                                 |
 | `error_base_unproven`              | A bug's new test does not fail on the base commit.                                                 | Write a test that fails before the fix.                                                        |
 | `error_base_test_missing`          | A bug card has no test that shows the bug.                                                         | Add such a test and name its command.                                                          |

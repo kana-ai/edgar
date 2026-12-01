@@ -32,14 +32,14 @@ Layout and names:
 - One-word file names that never repeat their folder's name, such as `client/mapping.ts`, never `client/client-mapping.ts`.
 - Full words: `configuration`, `environment`, `database`, never `cfg`, `env` or `db`.
 - A package imports another only through its declared entries (oxlint `no-restricted-imports` refuses `@edgar/<name>/src`). No import cycles (`import/no-cycle`).
-- A function stays within 50 lines. oxlint enforces 52 with `max-lines-per-function` in every `src` folder.
+- A function stays within 50 lines. oxlint enforces 52 with `max-lines-per-function` in the `src` folders `.oxlintrc.json` lists: `apps/cli`, `apps/edgard`, every extension, and every package except `contracts` and `ui`.
 
 Types:
 
 - No `as` except `as const`, no `!` non-null assertion, no `any`. oxlint denies `no-unsafe-*`, `no-unsafe-type-assertion`, `no-non-null-assertion` and `no-explicit-any`.
 - Never turn a check off: no `@ts-*` comment, no lint-disable comment, and no `|| true` on a command.
 - Prefer `readonly` fields, `readonly T[]` and `const`. A table is `satisfies Record<Union, T>`, as `leastRole` in `packages/access/src/scope/authorize.ts` is.
-- The compiler settings live in `tools/typescript-config/base.json`: `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitReturns`, `noImplicitOverride`, `noUnusedLocals`, `erasableSyntaxOnly`, `verbatimModuleSyntax`. So no enums, no namespaces and no parameter properties.
+- The compiler settings live in `tools/typescript-config/base.json`: `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitReturns`, `noFallthroughCasesInSwitch`, `noImplicitOverride`, `noUnusedLocals`, `erasableSyntaxOnly`, `verbatimModuleSyntax`. So no enums, no namespaces and no parameter properties.
 
 Comments:
 
@@ -90,7 +90,7 @@ Each outside service is wrapped once, behind one mapping table (`extensions/gith
 
 Database tests:
 
-- A database test file ends in `.database.test.ts`. `bunfig.toml` in `packages/database`, `packages/engine` and `apps/edgard` keeps them out of `bun test`.
+- A database test file ends in `.database.test.ts`. The `bunfig.toml` of each package that has them keeps them out of `bun test`.
 - Run them with `bun run test:database` in that package, with `EDGAR_DATABASE_OWNER_URL` set to the owner URL of a test server, such as the compose database on `127.0.0.1:54329`.
 - Each file opens its own database with `const fresh = await freshDatabase();` and drops it with `afterAll(fresh.drop);` (`packages/database/src/harness/fresh.ts`).
 - Test grants by running a statement as the application role with `runStatement(database, statement, 'application')`.
@@ -114,13 +114,13 @@ Database tests:
 
 Run these for each package you touched and for its direct dependents. Do not run the full repository gate unless you were asked to.
 
-| Check          | Command                                                         | Where                                                 |
-| -------------- | --------------------------------------------------------------- | ----------------------------------------------------- |
-| Unit tests     | `bun test --randomize`                                          | the package folder                                    |
-| Database tests | `bun run test:database` with `EDGAR_DATABASE_OWNER_URL`         | `packages/database`, `packages/engine`, `apps/edgard` |
-| Types          | `bunx tsrs --noEmit -p tsconfig.json`                           | the package folder                                    |
-| Lint           | `bunx oxlint --type-aware --type-check --deny-warnings <paths>` | the repository root                                   |
-| Format         | `bunx oxfmt --check <paths>`, then `bunx oxfmt <paths>` to fix  | the repository root                                   |
+| Check          | Command                                                         | Where                                                                                                                                   |
+| -------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Unit tests     | `bun test --randomize`                                          | the package folder                                                                                                                      |
+| Database tests | `bun run test:database` with `EDGAR_DATABASE_OWNER_URL`         | `apps/edgard`, `packages/access`, `packages/agents`, `packages/database`, `packages/engine`, `packages/runtime`, `extensions/workflows` |
+| Types          | `bunx tsrs --noEmit -p tsconfig.json`                           | the package folder                                                                                                                      |
+| Lint           | `bunx oxlint --type-aware --type-check --deny-warnings <paths>` | the repository root                                                                                                                     |
+| Format         | `bunx oxfmt --check <paths>`, then `bunx oxfmt <paths>` to fix  | the repository root                                                                                                                     |
 
 A new package needs a `package.json` (`"private": true`, a name `@edgar/<name>` or `@edgar/extension-<name>`, `catalog:` versions, scripts `check` and `test`), a `tsconfig.json` that extends `@edgar/typescript-config/base.json`, and `bun install` at the root to link it.
 

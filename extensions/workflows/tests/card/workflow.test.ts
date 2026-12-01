@@ -779,7 +779,7 @@ describe('cardToPr', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.reached.slice(5)).toEqual(['plan', 'planned', 'plan', 'planned']);
     expect(driven.failure?.code).toBe('error_flow_answer_invalid');
-    expect(driven.failure?.message).toContain('title');
+    expect(JSON.stringify(driven.failure)).toContain('title');
     expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
     expect(state.log).not.toContain(`slot:${base}`);
   });
@@ -1926,6 +1926,28 @@ describe('implementer retry', () => {
     expect(parked.waiting).toBe('blocked');
     const failed = { code: 'error_slot_environment_failed' };
     expect(state.stored.get('blocked')).toMatchObject({ failures: [failed, failed] });
+  });
+
+  test('a run whose slot environment is busy, as when another run holds the only stack slot, waits and verifies again rather than failing', async () => {
+    const state = world();
+    const busy: Problem = {
+      code: 'error_slot_environment_busy',
+      kind: 'unavailable',
+      message: 'Every stack slot is leased to another run.',
+      fix: 'Wait for a slot.',
+    };
+    const built = cardToPr({ ...ports(state), checks: () => async () => err(busy) });
+    if (!built.ok) throw new Error(built.error.code);
+    const driven = await drive(built.value, state, team);
+    expect(driven.failure).toMatchObject({
+      code: 'error_slot_environment_busy',
+      kind: 'unavailable',
+      retry: 'temporary',
+      progress: 'not_sent',
+    });
+    expect(driven.reached.at(-1)).toBe('verify');
+    expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(1);
+    expect(state.asked).toEqual([]);
   });
 
   test("a check whose command is missing keeps each check's verdict, exit code and seconds in verify's output", async () => {

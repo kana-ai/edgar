@@ -1,4 +1,4 @@
-import { ok, problem, type CallFailure, type Result } from '@edgar/core';
+import { err, ok, problem, type CallFailure, type Problem, type Result } from '@edgar/core';
 import type { StepContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
@@ -8,6 +8,7 @@ import {
   againstBase,
   dueChecks,
   runChecks,
+  type CheckOutcome,
   type ProjectCheck,
   type VerifyOutcome,
 } from '../verdicts/verify';
@@ -73,10 +74,25 @@ async function checkedOutcome(
 const stoppingProblems: ReadonlySet<string> = new Set([
   'error_check_command_missing',
   'error_slot_environment_failed',
+  'error_slot_environment_busy',
 ]);
 
+/** The check problem that makes verify wait and run again rather than refuse: a slot environment another run holds, such as the only stack slot of the project. */
+const busyProblem = 'error_slot_environment_busy';
+
 /**
- * Runs the project's checks; only all passed, or no checks at all, goes on with the change's diff for the reviewer, and a refusal from the base proof passes through.
+ * The wait of a step whose checks could not start because another run holds their slot environment; failing the step as temporary makes the run wait and check again.
+ * @param checks The checks' outcomes.
+ * @returns The temporary failure, or undefined when no check waited.
+ */
+export function busyWait(checks: readonly CheckOutcome[]): (Problem & CallFailure) | undefined {
+  const busy = checks.find((check) => check.problem?.code === busyProblem)?.problem;
+  if (busy === undefined) return undefined;
+  return { ...busy, kind: 'unavailable', retry: 'temporary', progress: 'not_sent' };
+}
+
+/**
+ * Runs the project's checks; only all passed, or no checks at all, goes on with the change's diff for the reviewer, a refusal from the base proof passes through, and a slot environment another run holds fails the step as temporary, so the run waits and verifies again.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The proved or refused state.
@@ -95,6 +111,8 @@ export async function verified(
   const checked = await checkedOutcome(ports, state, signal);
   if (!checked.ok) return checked;
   const outcome = checked.value;
+  const wait = busyWait(outcome.checks);
+  if (wait !== undefined) return err(wait);
   const checks = outcome.checks.map(
     ({ name, verdict, exitCode, failsOnBase, advisory, seconds }) => ({
       name,

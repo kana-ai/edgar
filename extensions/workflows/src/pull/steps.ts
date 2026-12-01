@@ -48,7 +48,10 @@ const pullId = /^(.+)#([1-9][0-9]{0,9})$/;
  * @param repository The project's repository.
  * @returns The number, or the stop.
  */
-function numberIn(upstreamId: string, repository: RepositoryName): Result<number, CallFailure> {
+export function numberIn(
+  upstreamId: string,
+  repository: RepositoryName,
+): Result<number, CallFailure> {
   const [, named, number] = pullId.exec(upstreamId) ?? [];
   if (named === undefined || number === undefined)
     return err(stop(problem(errors, 'error_flow_state_invalid', { step: 'slot' })));

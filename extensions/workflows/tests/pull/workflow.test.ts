@@ -520,7 +520,9 @@ describe('pullReview', () => {
         '',
         "Or reply `Apply` under a finding's note to apply only that one.",
         '',
-        'Ask me anything about a finding in a reply, and I will answer here. Only the author of this pull request can approve changes. The "Commit suggestion" button on a note works too.',
+        'Ask me anything about a finding in a reply, and I will answer here. Only the author of this pull request can approve changes.',
+        '',
+        'If you commit a suggestion yourself with its "Commit suggestion" button, the branch moves, and this review applies nothing more.',
       ].join('\n'),
       'When you are ready, reply `Apply all`, `Apply` and the finding ids, or `Skip`.',
     ]);
@@ -550,16 +552,63 @@ describe('pullReview', () => {
     expect(prompt.includes('F1 src/button.ts:11 ')).toBe(ids.includes('F1'));
   });
 
-  test('an Apply whose ids match no finding is answered and asked again', async () => {
+  test.each([
+    ['Apply with ids joined by and', 'Apply F1 and F3', 'F1 F3'],
+    ['Apply with ids joined by &', 'Apply F3 & F1', 'F1 F3'],
+    ['Apply all with words after it', 'Apply all, thanks', 'F1 F2 F3'],
+    ['Apply all with please', 'apply all please', 'F1 F2 F3'],
+  ])('%s, as a comment carries it, applies with no discussion', async (_name, text, ids) => {
+    const state = world();
+    reviewing(state, [onHunk, onLine(12), onLine(13)]);
+    state.answers.push({ answer: 'discuss', text, by: 'member-1' });
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(flow(state), state, team);
+    expect(state.log).not.toContain('agent:discuss');
+    expect(driven.failure).toBeUndefined();
+    expect(state.commits[0]?.message.split('\n')[0]).toBe(`Apply the review suggestions ${ids}`);
+  });
+
+  test.each([
+    ['an id the review does not have', 'Apply F9'],
+    ['Apply all that takes a finding out', 'Apply all but F2'],
+  ])(
+    'an Apply with %s is told the ids it can name and asked again, with no discussion',
+    async (_name, text) => {
+      const state = world();
+      reviewing(state, [onHunk, onLine(12)]);
+      state.answers.push(
+        { answer: 'discuss', text, by: 'member-1' },
+        { answer: 'discuss', text: 'Apply F1', by: 'member-1' },
+      );
+      state.effects.fix = [fixTo('tree-2')];
+      const driven = await drive(flow(state), state, team);
+      expect(state.log).not.toContain('agent:discuss');
+      expect(driven.failure).toBeUndefined();
+      const refused = state.owed.find((write) => write.slot === `comment:refused-1:${run}`);
+      expect(refused?.desired).toContain('F1, F2');
+      expect(state.asked).toHaveLength(2);
+      expect(state.commits[0]?.message.split('\n')[0]).toBe('Apply the review suggestions F1');
+    },
+  );
+
+  test.each([
+    ['a refused approval from another team member', { answer: 'apply_all', by: 'member-2' }],
+    ['an unclear Apply from the author', { answer: 'discuss', text: 'Apply F9', by: 'member-1' }],
+  ])("the author's Apply written in the same moment as %s still counts", async (_name, answer) => {
     const state = world();
     reviewing(state, [onHunk]);
-    state.answers.push(byAuthor('apply', 'F9'), byAuthor('apply', 'F1'));
+    state.answers.push(answer);
+    state.effects.apply = [
+      (each) => {
+        conversations.set(each, [later('member-1', 'Apply all')]);
+      },
+    ];
     state.effects.fix = [fixTo('tree-2')];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(state.owed.map((write) => write.slot)).toContain(`comment:refused-1:${run}`);
-    expect(state.asked).toHaveLength(2);
     expect(state.commits).toHaveLength(1);
+    expect(state.asked).toHaveLength(1);
   });
 
   test('Skip from the author applies nothing and says so', async () => {
@@ -753,6 +802,40 @@ describe('pullReview', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(state.commits[0]?.message.split('\n')[0]).toBe('Apply the review suggestions F2');
+  });
+
+  test.each([
+    ['Apply all', { answer: 'apply_all', by: 'member-1', thread: '1' }, 'F1 F2 F3'],
+    [
+      'Apply all with words after it',
+      { answer: 'discuss', text: 'Apply all, thanks', by: 'member-1', thread: '1' },
+      'F1 F2 F3',
+    ],
+    [
+      'Apply and ids',
+      { answer: 'discuss', text: 'Apply F2 F3', by: 'member-1', thread: '1' },
+      'F2 F3',
+    ],
+  ])("%s under F1's note reads as it does in the conversation", async (_name, answer, ids) => {
+    const state = world();
+    reviewing(state, [onHunk, onLine(12), onLine(13)]);
+    state.answers.push(answer);
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(flow(state), state, team);
+    expect(state.log).not.toContain('agent:discuss');
+    expect(driven.failure).toBeUndefined();
+    expect(state.commits[0]?.message.split('\n')[0]).toBe(`Apply the review suggestions ${ids}`);
+  });
+
+  test("Skip under a finding's note applies nothing", async () => {
+    const state = world();
+    reviewing(state, [onHunk]);
+    state.answers.push({ answer: 'skip', by: 'member-1', thread: '1' });
+    const driven = await drive(flow(state), state, team);
+    expect(state.log).not.toContain('agent:discuss');
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).not.toContain('agent:fix');
+    expect(state.commits).toEqual([]);
   });
 
   test('an Apply in one thread that wakes the run joins the Applies the author wrote in the other threads meanwhile, in the order of the findings', async () => {

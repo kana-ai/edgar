@@ -22,7 +22,7 @@ export type TableProps<Row> = {
   selectedKey?: string | undefined;
   /** Makes each row open by click, Enter or Space, through a button in its primary cell. */
   onSelect?: ((key: string) => void) | undefined;
-  /** A line under each row whose key is open; the row and its line share one wash fill, and the dashed rule after them drops. */
+  /** A line under each row whose key is open; the row and its line share one wash fill, with a gap after them in place of the dashed rule. */
   detail?: { readonly of: (row: Row) => ReactNode; readonly open: ReadonlySet<string> } | undefined;
   /** Keeps the header row in view while the rows scroll under it, for a table inside its own scroll area. */
   stickyHeader?: boolean | undefined;
@@ -137,12 +137,15 @@ export const Table = <Row,>({
                 ))}
               </tr>
               {open && detail !== undefined ? (
-                <tr data-row={key} className="h-8">
+                <tr data-row={key}>
+                  {/* The fill sits on a box inside the cell, so the cell's bottom padding is a gap before the next row. */}
                   <td
                     colSpan={columns.length}
-                    className="rounded-b-control bg-wash ps-2.5 pe-2.5 text-meta text-muted"
+                    className={cn('p-0', i < rows.length - 1 && 'pb-1.5')}
                   >
-                    {detail.of(row)}
+                    <div className="flex min-h-8 flex-col justify-center rounded-b-control bg-wash ps-2.5 pe-2.5 text-meta text-muted">
+                      {detail.of(row)}
+                    </div>
                   </td>
                 </tr>
               ) : null}
