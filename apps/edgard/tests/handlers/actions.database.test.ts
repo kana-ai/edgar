@@ -1,7 +1,9 @@
+import { AccessSection } from '@edgar/configuration';
 import { routes } from '@edgar/contracts';
-import { jsonb } from '@edgar/database';
+import { jsonb, type JsonValue } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
+import { z } from 'zod';
 import {
   createRunsCancel,
   createRunsDelete,
@@ -19,8 +21,12 @@ afterAll(async () => {
 });
 
 const dependencies = { database, release: 'test-release' };
+const mounts = [
+  { mountId: 'forge', definition: { name: 'github' } },
+  { mountId: 'board', definition: { name: 'linear' } },
+];
 const cancel = createRunsCancel(dependencies);
-const retry = createRunsRetry(dependencies);
+const retry = createRunsRetry({ ...dependencies, mounts, access: AccessSection.parse({}) });
 const sendBack = createRunsReturn(dependencies);
 const remove = createRunsDelete(dependencies);
 const alpha = await seedProject(database, 'alpha');
@@ -475,5 +481,158 @@ describe('writesResend', () => {
     expect((await writeOf(own)).status).toBe('failed');
     expect((await writeOf(hidden)).status).toBe('failed');
     expect((await writeOf(loose)).status).toBe('failed');
+  });
+});
+
+/**
+ * The row of a feed of alpha.
+ * @param extension The mount it reads.
+ * @param name The feed's name.
+ * @param settings The feed's settings.
+ * @returns The row.
+ */
+function feedOf(extension: string, name: string, settings: JsonValue) {
+  return { project_id: alpha, extension, name, settings: jsonb(settings), poll_seconds: 60 };
+}
+
+await database
+  .insertInto('feeds')
+  .values([
+    feedOf('forge', 'pulls', { workflow: 'pr.review', tracker: 'none' }),
+    feedOf('board', 'cards', { workflow: 'card.to-pr', tracker: 'board' }),
+    feedOf('forge', 'alerts', { workflow: 'card.to-pr', tracker: 'none', trust: 'team' }),
+  ])
+  .execute();
+
+describe('runsRetry trust', () => {
+  const developer = { email: 'dev@example.com', role: 'operator', project: 'alpha' } as const;
+  const linked = [{ ...developer, github_id: 583231 }];
+  const pull = { trust: 'outside', item: { authorId: '583231', upstreamId: 'acme/app#7' } };
+  const pulls = { mode: 'feeder_outside', feed: 'pulls', tracker: 'none' };
+  const cards = { mode: 'feeder_team', feed: 'cards', tracker: 'board' };
+
+  /**
+   * Builds the retry handler under the grants as they stand at the retry.
+   * @param grants The grants in `[access]`.
+   * @returns The handler.
+   */
+  function retryUnder(grants: z.input<typeof AccessSection>['grants']) {
+    const access = AccessSection.parse({ default_role: 'none', grants });
+    return createRunsRetry({ ...dependencies, mounts, access });
+  }
+
+  /**
+   * Seeds a failed run of alpha with its settings and input.
+   * @param settings The run's settings.
+   * @param input The run's input.
+   * @returns The run id.
+   */
+  async function failedWith(settings: JsonValue, input: JsonValue): Promise<string> {
+    return seedRun(database, alpha, {
+      ...failedRun,
+      settings,
+      input,
+    });
+  }
+
+  /**
+   * Retries a run and reads the settings and input of the run the retry started.
+   * @param handler The retry handler.
+   * @param run The run.
+   * @returns The new run's mode and trust.
+   */
+  async function retried(handler: ReturnType<typeof createRunsRetry>, run: string) {
+    const started = await handler(
+      routes.runsRetry.input.parse({ runId: run, expectedVersion: 0 }),
+      operator,
+    );
+    const row = await database
+      .selectFrom('runs')
+      .select(['settings', 'input'])
+      .where('id', '=', started.ok ? started.value.runId : run)
+      .executeTakeFirstOrThrow();
+    const settings = z.object({ mode: z.string() }).parse(row.settings);
+    const input = z.object({ trust: z.string().optional() }).parse(row.input);
+    return { started: started.ok, mode: settings.mode, trust: input.trust };
+  }
+
+  test('starts a retry of a read-only pull request as a team run once the github_id of its author is in their grant', async () => {
+    const kept = await failedWith({ ...pulls, intake: { author: { id: '583231' } } }, pull);
+    const before = await failedWith(pulls, pull);
+    const now = retryUnder(linked);
+    const team = { started: true, mode: 'feeder_team', trust: 'team' };
+    expect([await retried(now, kept), await retried(now, before)]).toEqual([team, team]);
+  });
+
+  test('starts a retry of a team card read-only once the grant of its author is removed', async () => {
+    const author = { id: 'u-1', email: 'Dev@Example.com' };
+    const card = { trust: 'team', item: { authorId: 'u-1' } };
+    const kept = await failedWith({ ...cards, intake: { author } }, card);
+    const before = await failedWith(cards, card);
+    const removed = retryUnder([]);
+    expect(await retried(removed, kept)).toEqual({
+      started: true,
+      mode: 'feeder_outside',
+      trust: 'outside',
+    });
+    expect(await retried(removed, before)).toEqual({
+      started: true,
+      mode: 'feeder_team',
+      trust: 'team',
+    });
+  });
+
+  test('decides a card assigned to Edgar and an alert of a team feed as intake does', async () => {
+    const assigned = await failedWith(
+      { ...cards, intake: { author: { id: 'u-2' }, assigned: true } },
+      { trust: 'team', item: { authorId: 'u-2' } },
+    );
+    const alert = await failedWith(
+      { ...pulls, feed: 'alerts', intake: { author: { id: 'dependabot:acme/app' } } },
+      { trust: 'outside', item: { authorId: 'dependabot:acme/app' } },
+    );
+    const team = { started: true, mode: 'feeder_team', trust: 'team' };
+    const none = retryUnder([]);
+    expect([await retried(none, assigned), await retried(none, alert)]).toEqual([team, team]);
+  });
+
+  test('retries a run with no item as it was, whatever the grants', async () => {
+    const chat = await failedWith({ mode: 'feeder_team', thread: 't-1' }, { question: 'why' });
+    const started = await retryUnder([])(
+      routes.runsRetry.input.parse({ runId: chat, expectedVersion: 0 }),
+      operator,
+    );
+    const row = await database
+      .selectFrom('runs')
+      .select(['settings', 'input'])
+      .where('id', '=', started.ok ? started.value.runId : chat)
+      .executeTakeFirstOrThrow();
+    expect([started.ok, row.settings, row.input]).toEqual([
+      true,
+      { mode: 'feeder_team', thread: 't-1' },
+      { question: 'why' },
+    ]);
+  });
+
+  test('refuses a retry from a later stage once the trust changed, and starts one from the start', async () => {
+    const run = await parkedRun();
+    await database
+      .updateTable('runs')
+      .set({
+        status: 'cancelled',
+        park_reason: null,
+        finished_at: new Date(),
+        settings: jsonb({ ...pulls, intake: { author: { id: '583231' } } }),
+        input: jsonb(pull),
+      })
+      .where('id', '=', run)
+      .execute();
+    const now = retryUnder(linked);
+    const later = await now(
+      routes.runsRetry.input.parse({ runId: run, expectedVersion: 0, fromStage: 2 }),
+      operator,
+    );
+    expect(later.ok ? 'ok' : later.error.code).toBe('error_run_trust_changed');
+    expect(await retried(now, run)).toEqual({ started: true, mode: 'feeder_team', trust: 'team' });
   });
 });

@@ -241,8 +241,26 @@ describe('pollFeed', () => {
     expect(source.asked).toEqual([null]);
     expect(stored.cursor).toMatchObject({ position: 'p-1', version: 2, failures: 0 });
     expect(stored.runs.map((run) => [run.trigger_key, run.settings, run.title])).toEqual([
-      ['cards:c-1', { mode: 'feeder_team', feed: 'cards', tracker: 'none' }, 'Card c-1'],
-      ['cards:c-2', { mode: 'feeder_outside', feed: 'cards', tracker: 'none' }, 'Card c-2'],
+      [
+        'cards:c-1',
+        {
+          mode: 'feeder_team',
+          feed: 'cards',
+          tracker: 'none',
+          intake: { author: { id: 'author-team', email: 'team@example.com' } },
+        },
+        'Card c-1',
+      ],
+      [
+        'cards:c-2',
+        {
+          mode: 'feeder_outside',
+          feed: 'cards',
+          tracker: 'none',
+          intake: { author: { id: 'stranger', email: 'x@example.com' } },
+        },
+        'Card c-2',
+      ],
     ]);
     expect(stored.runs[0]?.input).toMatchObject({
       trust: 'team',
@@ -264,7 +282,13 @@ describe('pollFeed', () => {
     await pollFeed(database(), options(source.feeder));
     const stored = await storedFor(project);
     expect(stored.runs.map((run) => run.settings)).toEqual([
-      { mode: 'feeder_team', feed: 'cards', tracker: 'none', source: 'prod-error' },
+      {
+        mode: 'feeder_team',
+        feed: 'cards',
+        tracker: 'none',
+        source: 'prod-error',
+        intake: { author: { id: 'finding:logs-1' } },
+      },
     ]);
   });
 
@@ -284,9 +308,24 @@ describe('pollFeed', () => {
     expect(runs.map((run) => [run.trigger_key, run.settings])).toEqual([
       [
         'cards:f-1',
-        { mode: 'feeder_team', feed: 'cards', tracker: 'board', card: id, source: 'cards' },
+        {
+          mode: 'feeder_team',
+          feed: 'cards',
+          tracker: 'board',
+          card: id,
+          source: 'cards',
+          intake: { author: { id: 'finding:aikido-1' } },
+        },
       ],
-      ['cards:c-2', { mode: 'feeder_team', feed: 'cards', tracker: 'board' }],
+      [
+        'cards:c-2',
+        {
+          mode: 'feeder_team',
+          feed: 'cards',
+          tracker: 'board',
+          intake: { author: { id: 'author-team', email: 'team@example.com' } },
+        },
+      ],
     ]);
     const filed = await database()
       .selectFrom('owed_writes')
@@ -946,7 +985,7 @@ describe('pollFeed on a mount several projects share', () => {
     expect(tallies[1]).toEqual(ok(undefined));
     expect(items).toEqual([{ upstream_id: 'c-1', trust: 'team' }]);
     expect(runs.map((run) => [run.trigger_key, run.settings])).toEqual([
-      ['cards:c-1', { mode: 'feeder_team', feed: 'cards', tracker: 'board' }],
+      ['cards:c-1', { mode: 'feeder_team', feed: 'cards', tracker: 'board', intake: { author } }],
     ]);
   });
 
