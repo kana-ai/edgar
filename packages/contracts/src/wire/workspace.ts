@@ -62,6 +62,25 @@ export const MemberRoleInput = z.strictObject({
   role: z.enum(['viewer', 'operator', 'admin']),
 });
 
+/** An invitation waiting for someone to sign in with its email: the role it gives, who sent it (null for the server's command line), and whether it expired. */
+export const Invitation = z.strictObject({
+  email: z.email().max(320),
+  role: z.enum(['viewer', 'operator', 'admin']),
+  invitedBy: z.email().max(320).nullable(),
+  createdAt: Instant,
+  expiresAt: Instant,
+  state: z.enum(['pending', 'expired']),
+});
+
+/** A page of the invitations not yet accepted or revoked, oldest first. */
+export const Invitations = z.strictObject({
+  invitations: z.array(Invitation).max(200),
+  ...PageTail,
+});
+
+/** An invitation an Admin revoked. */
+export const InvitationRevoked = z.strictObject({ revoked: z.literal(true) });
+
 /** A member an Admin took out of the workspace, and how many of their model keys were retired. */
 export const MemberRemoved = z.strictObject({
   removed: z.literal(true),

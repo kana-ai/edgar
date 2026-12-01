@@ -11,6 +11,7 @@ import type {
   NotificationsData,
   PauseData,
   ProfileData,
+  RemindersData,
   Remote,
   Role,
   SaveMark,
@@ -19,7 +20,7 @@ import type {
   SettingsFile,
   WorkspaceKey,
 } from '@edgar/ui/screens';
-import { BUDGET_KEYS, budgetProblemOf, diffLines } from '@edgar/ui/screens';
+import { BUDGET_KEYS, budgetProblemOf, diffLines, REMINDER_KEYS } from '@edgar/ui/screens';
 import { clockOf, dayOf, startedOf, zoneLabelOf } from '#web/library/rules/format';
 import { everyPage } from '#web/library/api/pages';
 import { refusalStateOf, remoteOf, sentenceOf, valueOf } from '#web/library/rules/outcome';
@@ -39,6 +40,7 @@ export type ShownPage =
   | 'members'
   | 'models'
   | 'budgets'
+  | 'reminders'
   | 'keys'
   | 'pause'
   | 'files';
@@ -56,6 +58,7 @@ export const adminPages = [
   'members',
   'models',
   'budgets',
+  'reminders',
   'pause',
   'files',
 ] as const satisfies ShownPages;
@@ -271,6 +274,33 @@ export function budgetsOf(content: string, usage: OutputOf<'usage'> | undefined)
   };
 }
 
+/**
+ * Reads one setting of `[reminders]` in edgar.toml from its Settings key.
+ * @param text The TOML text.
+ * @param key The key, such as reminders.every.
+ * @param shape The value's pattern, with the part to read captured.
+ * @returns The value as written, or undefined when it is not set.
+ */
+function reminderIn(text: string, key: string, shape: string): string | undefined {
+  return tomlValue(text, 'reminders', key.slice('reminders.'.length), shape);
+}
+
+/**
+ * Maps `[reminders]` of edgar.toml onto the Reminders page, with the defaults edgard applies to a key that is not set: off, a first reminder after 1h, then every 4h, and no quiet hours.
+ * @param content edgar.toml as saved.
+ * @param zone The workspace's zone with its offset, which quiet hours follow.
+ * @returns What the Reminders page shows.
+ */
+export function remindersOf(content: string, zone: string): RemindersData {
+  return {
+    enabled: reminderIn(content, REMINDER_KEYS.enabled, '(true|false)\\s*(?:#.*)?$') === 'true',
+    firstAfter: reminderIn(content, REMINDER_KEYS.firstAfter, quoted) ?? '1h',
+    every: reminderIn(content, REMINDER_KEYS.every, quoted) ?? '4h',
+    quiet: reminderIn(content, REMINDER_KEYS.quiet, quoted) ?? 'off',
+    zone,
+  };
+}
+
 const checkStates = {
   pass: 'ok',
   skip: 'skip',
@@ -402,7 +432,7 @@ function filesOf(settings: OutputOf<'settings'>): readonly SettingsFile[] {
 
 /**
  * Maps the settings route, the members and today's spend onto the Settings screen; model keys are added apart, by keysOf.
- * shortcut: reminders have no route, so their data is empty and the kit does not list that page; working hours and sign-in are in no route, so General hides them.
+ * shortcut: working hours and sign-in are in no route, so General hides them.
  * @param settings The settings route's answer.
  * @param members Every member, when they loaded.
  * @param profile The signed-in person.
@@ -440,14 +470,7 @@ export function settingsOf(
       ...(doctor === undefined ? {} : { checks: checkRowsOf(doctor.checks) }),
     },
     budgets: budgetsOf(content, usage),
-    reminders: {
-      slackChannel: '',
-      email: false,
-      after: '',
-      afterOptions: [],
-      outsideHours: '',
-      example: '',
-    },
+    reminders: remindersOf(content, workspaceZone),
     members: membersOf(members?.members ?? [], profile.email),
     invites: invitesOf(members, grants),
     pause: {},
@@ -503,6 +526,54 @@ async function everyMember(client: Client): Promise<Outcome<OutputOf<'members'>>
     ok: true,
     value: { ...first, members: pages.value.flatMap((page) => page.members), nextCursor: null },
   };
+}
+
+/**
+ * Reads every invitation still waiting, a page after another.
+ * @param client The client for this request.
+ * @returns Every invitation as one answer, or the refusal.
+ */
+async function everyInvitation(client: Client): Promise<Outcome<OutputOf<'invitations'>>> {
+  const pages = await everyPage(async (cursor) =>
+    client.call('invitations', { limit: 200, ...(cursor === undefined ? {} : { cursor }) }),
+  );
+  if (!pages.ok) return pages;
+  const [first] = pages.value;
+  return {
+    ok: true,
+    value: {
+      ...first,
+      invitations: pages.value.flatMap((page) => page.invitations),
+      nextCursor: null,
+    },
+  };
+}
+
+/**
+ * Lists the invitations an Admin sent ahead of the edgar.toml grants of people who have not signed in, each email once.
+ * @param invitations The waiting invitations, when they loaded.
+ * @param granted The invites edgar.toml grants make.
+ * @param now The moment the page is drawn.
+ * @returns The invites.
+ */
+export function invitationsOf(
+  invitations: OutputOf<'invitations'> | undefined,
+  granted: readonly Invite[],
+  now: Date,
+): readonly Invite[] {
+  const rows = invitations?.invitations ?? [];
+  const sent = new Set(rows.map((row) => row.email));
+  return [
+    ...rows.map((row) => {
+      const days = Math.ceil((Date.parse(row.expiresAt) - now.getTime()) / 86_400_000);
+      const left =
+        row.state === 'expired' || days <= 0
+          ? 'Expired'
+          : `${days} ${days === 1 ? 'day' : 'days'} left`;
+      return { email: row.email, role: row.role, left, addedBy: row.invitedBy ?? 'Command line' };
+    }),
+    ...granted.filter((invite) => !sent.has(invite.email)),
+  ];
 }
 
 /**
@@ -650,7 +721,7 @@ function keysOnly(
 }
 
 /**
- * Reads the settings, every member, every check of the doctor, your model keys and the workspace's, the pause and today's spend for the Settings screen; the settings route is for admins, so anyone else reads only their keys, or gets the refusal when those fail.
+ * Reads the settings, every member and waiting invitation, every check of the doctor, your model keys and the workspace's, the pause and today's spend for the Settings screen; the settings route is for admins, so anyone else reads only their keys, or gets the refusal when those fail.
  * @param client The client for this request.
  * @param profile The signed-in person, with their workspace role.
  * @param now The moment the page is drawn.
@@ -676,17 +747,27 @@ export async function loadSettings(
       : { kind: 'refused', refusal: own.error };
   }
   const today = now.toISOString().slice(0, 10);
-  const [settings, members, doctor, credentials, pause, usage, workspaceKeys, notifications] =
-    await Promise.all([
-      client.call('settings', {}),
-      everyMember(client),
-      everyCheck(client),
-      client.call('credentialsList', {}),
-      client.call('pause', {}),
-      client.call('usage', { from: today, to: today, by: 'day', limit: 1 }),
-      client.call('workspaceKeys', {}),
-      client.call('accountNotifications', {}),
-    ]);
+  const [
+    settings,
+    members,
+    invitations,
+    doctor,
+    credentials,
+    pause,
+    usage,
+    workspaceKeys,
+    notifications,
+  ] = await Promise.all([
+    client.call('settings', {}),
+    everyMember(client),
+    everyInvitation(client),
+    everyCheck(client),
+    client.call('credentialsList', {}),
+    client.call('pause', {}),
+    client.call('usage', { from: today, to: today, by: 'day', limit: 1 }),
+    client.call('workspaceKeys', {}),
+    client.call('accountNotifications', {}),
+  ]);
   const keys = credentials.ok ? keysOf(credentials.value.credentials, email, now, zone) : undefined;
   if (!settings.ok && refusalStateOf(settings.error) === 'denied') {
     return keys === undefined
@@ -696,6 +777,17 @@ export async function loadSettings(
   const file = settings.ok
     ? settings.value.files.find((entry) => entry.file === 'edgar.toml')
     : undefined;
+  const base = (read: OutputOf<'settings'>) => {
+    const data = settingsOf(
+      read,
+      valueOf(members),
+      profile,
+      valueOf(doctor),
+      zoneLabelOf(workspaceZone, now),
+      valueOf(usage),
+    );
+    return { ...data, invites: invitationsOf(valueOf(invitations), data.invites, now) };
+  };
   return {
     kind: 'loaded',
     settings: remoteOf(
@@ -703,14 +795,7 @@ export async function loadSettings(
         ? {
             ok: true,
             value: {
-              ...settingsOf(
-                settings.value,
-                valueOf(members),
-                profile,
-                valueOf(doctor),
-                zoneLabelOf(workspaceZone, now),
-                valueOf(usage),
-              ),
+              ...base(settings.value),
               keys,
               notifications: valueOf(notifications),
               workspaceKeys: workspaceKeys.ok

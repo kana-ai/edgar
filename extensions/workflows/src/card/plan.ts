@@ -2,6 +2,7 @@ import { err, ok, problem, type Problem, type Problems, type Result } from '@edg
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { errors } from '@edgar/agents';
+import { prose } from '../shared/messages';
 
 const repositoryPath = z
   .string()
@@ -19,7 +20,7 @@ const changeTypes = ['bug-fix', 'improvement', 'security-fix', 'performance-fix'
 export const PlanPart = z.strictObject({
   project: z.string().min(1).max(100),
   paths: z.array(repositoryPath).min(1).max(200),
-  summary: z.string().min(1).max(4000),
+  summary: prose(4000),
 });
 /** One more part of a change, in another project's repository. */
 export type PlanPart = z.infer<typeof PlanPart>;
@@ -29,19 +30,19 @@ export const Plan = z.strictObject({
   title: z.string().min(1).max(200),
   type: z.enum(changeTypes),
   paths: z.array(repositoryPath).min(1).max(200),
-  tests: z.array(z.string().min(1).max(300)).max(50),
+  tests: z.array(prose(300)).max(50),
   risk: z.enum(['low', 'medium', 'high']),
-  riskReason: z.string().min(1).max(500),
-  summary: z.string().min(1).max(4000),
+  riskReason: prose(500),
+  summary: prose(4000),
   breaking: z.boolean().exactOptional(),
-  migration: z.string().min(1).max(2000).exactOptional(),
+  migration: prose(2000).exactOptional(),
   parts: z.array(PlanPart).min(1).max(3).exactOptional(),
 });
 /** The saved plan. */
 export type Plan = z.infer<typeof Plan>;
 
 /** What a planner answers instead of a plan when the card should get no code change: the reason people read. */
-export const PlanDecline = z.strictObject({ decline: z.string().min(1).max(1000) });
+export const PlanDecline = z.strictObject({ decline: prose(1000) });
 
 /** A value JSON holds as it is. */
 export type Json =

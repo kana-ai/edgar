@@ -2,7 +2,7 @@ import { err, ok, problem, type CallFailure, type Problem, type Result } from '@
 import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '@edgar/agents';
-import { planRejectedText } from '../shared/messages';
+import { planRejectedText, prose } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import {
   Implemented,
@@ -17,7 +17,7 @@ import {
 } from '../shared/state';
 import { current, teamOnly } from './guards';
 import { halted } from './tracker';
-import { carried, prose, Reply, reread } from '../shared/reply';
+import { carried, Reply, reread } from '../shared/reply';
 
 /**
  * Makes the run's checkout at the base: the run input's when given, else the default branch's head now; a replanned run keeps the checkout and questions it had.
@@ -68,12 +68,12 @@ export async function slotted(
 /** What the implementer answers: the test it added, what of the plan it left undone, a commit message and notes for the pull request, or why the plan is wrong. */
 const ImplementAnswer = z.union([
   Implemented.pick({ test: true }).extend({
-    notDone: z.array(z.string().min(1).max(300)).max(20).default([]),
+    notDone: z.array(prose(300)).max(20).default([]),
     commitMessage: prose(72).optional(),
     notes: prose(2000).optional(),
     proofSkipped: prose(300).optional(),
   }),
-  z.strictObject({ replan: z.string().min(1).max(1000) }),
+  z.strictObject({ replan: prose(1000) }),
 ]);
 
 /**

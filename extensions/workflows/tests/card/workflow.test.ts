@@ -745,7 +745,7 @@ describe('cardToPr', () => {
     expect(plans[0]).not.toContain('Your last reply');
     expect(plans[1]).toContain('Your last reply did not match the format asked for above.');
     expect(plans[1]).toContain('- title: at most 200 characters; yours had 201');
-    expect(plans[1]).toContain('- summary: at most 4000 characters; yours had 4001');
+    expect(plans[1]).not.toContain('- summary:');
     expect(plans[1]).toContain('Reply again with the whole answer');
     expect(state.stored.get('slot')).not.toHaveProperty('reask');
   });
@@ -754,12 +754,12 @@ describe('cardToPr', () => {
     const state = world();
     state.replies.plan = JSON.stringify({
       ...JSON.parse(state.replies.plan ?? ''),
-      summary: 's'.repeat(4001),
+      title: 't'.repeat(201),
     });
     const driven = await drive(flow(state), state, team);
     expect(driven.reached.slice(5)).toEqual(['plan', 'planned', 'plan', 'planned']);
     expect(driven.failure?.code).toBe('error_flow_answer_invalid');
-    expect(driven.failure?.message).toContain('summary');
+    expect(driven.failure?.message).toContain('title');
     expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
     expect(state.log).not.toContain(`slot:${base}`);
   });
@@ -771,6 +771,17 @@ describe('cardToPr', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(state.drafts[0]?.body).toContain(summary);
+  });
+
+  test('a plan summary past 4000 characters is cut at a word, and the run goes on', async () => {
+    const state = world();
+    const summary = `${'word '.repeat(800)}qqzzqq`;
+    state.replies.plan = JSON.stringify({ ...JSON.parse(state.replies.plan ?? ''), summary });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(1);
+    expect(state.drafts[0]?.body).toContain('word word');
+    expect(state.drafts[0]?.body).not.toContain('qqzzqq');
   });
 
   test("a run parked on triage's question before triage stopped asking still goes to the planner with the person's answer", async () => {
