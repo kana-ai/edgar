@@ -1855,21 +1855,44 @@ describe('implementer retry', () => {
     expect(state.drafts[0]?.body).toContain('fails the same way on the base commit');
   });
 
-  test('a check that fails differently on the base commit still sends the failure back', async () => {
+  test('a check that fails on the change and on the base commit ends the run with the environment code, never the try-again question', async () => {
     const state = world();
-    state.verifyExit = { exitCode: 1, timedOut: false, output: 'new failure' };
-    state.baseline = { exitCode: 1, timedOut: false, output: 'old failure' };
-    state.effects.implement = [
-      () => undefined,
-      (next) => {
-        next.verifyExit = { exitCode: 0, timedOut: false };
-      },
-    ];
-    await drive(flow(state), state, team);
-    expect(state.stored.get('branch')).toMatchObject({
-      failures: [{ code: 'error_verify_failed' }],
+    state.verifyExit = {
+      exitCode: 1,
+      timedOut: false,
+      output: 'ok 1 - renders\nnot ok 2 - submits\nError: connection refused at port 4101',
+    };
+    state.baseline = {
+      exitCode: 1,
+      timedOut: false,
+      output: 'ok 1 - renders\nnot ok 2 - submits\nError: connection refused at port 4102',
+    };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toMatchObject({
+      code: 'error_checks_environment',
+      kind: 'unavailable',
+      retry: 'temporary',
     });
-    expect(state.drafts[0]?.body).not.toContain('fails the same way on the base commit');
+    expect(driven.failure?.message).toContain(
+      'unit failed on the base commit with `Error: connection refused at port 4102`',
+    );
+    expect(driven.reached.at(-1)).toBe('checked');
+    expect(state.asked).toEqual([]);
+    expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(1);
+    expect(state.log.filter((entry) => entry === 'base:check')).toHaveLength(1);
+  });
+
+  test('a check that fails only on the change goes back to the implementer as today, and runs on the base commit once in the run', async () => {
+    const state = world();
+    state.verifyExit = { exitCode: 1, timedOut: false };
+    const parked = await drive(flow(state), state, team);
+    expect(parked.waiting).toBe('blocked');
+    expect(state.stored.get('blocked')).toMatchObject({
+      failures: [{ code: 'error_verify_failed' }, { code: 'error_verify_failed' }],
+      basePassed: ['unit'],
+    });
+    expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(2);
+    expect(state.log.filter((entry) => entry === 'base:check')).toHaveLength(1);
   });
 
   test('failing checks send the failure back to the implementer, and the next attempt passes', async () => {

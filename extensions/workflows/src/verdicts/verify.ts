@@ -25,7 +25,7 @@ export type RunCheck = (
   signal: AbortSignal,
 ) => Promise<Result<CheckExit, Problem>>;
 
-/** One check's verdict, its exit code, the end of its output when it failed, how long it ran, the port's problem when it could not run, and whether it fails the same way on the base commit. */
+/** One check's verdict, its exit code, the end of its output when it failed, how long it ran, the port's problem when it could not run, and how its run on the base commit ended: the same failure, a pass, or another failure with the end of its output there. */
 export interface CheckOutcome {
   readonly name: string;
   readonly verdict: CheckVerdict;
@@ -34,6 +34,8 @@ export interface CheckOutcome {
   readonly output?: string;
   readonly seconds?: number | undefined;
   readonly failsOnBase?: true | undefined;
+  readonly passesOnBase?: true | undefined;
+  readonly baseOutput?: string | undefined;
   readonly advisory?: true | undefined;
 }
 
@@ -231,13 +233,13 @@ function worstOf(outcomes: readonly CheckOutcome[]): CheckVerdict {
 }
 
 /**
- * Runs one failed check on the base commit and marks it when it fails there with the same exit code and output.
- * shortcut: the redacted end of each output is compared whole, with the checkout's folder written as `.` by the port; a check whose output holds times or random values never matches and stays a failure, and a new failure above the kept end of a long output goes unseen.
+ * Runs one failed check on the base commit and marks how it ended there: the same exit code and output, a pass, or another failing exit, with the end of its output there; a run on the base that could not finish leaves the check as it was.
+ * shortcut: the redacted end of each output is compared whole, with the checkout's folder written as `.` by the port; a check whose output holds times or random values fails there another way, and a new failure above the kept end of a long output goes unseen.
  * @param outcome The check's outcome on the change.
  * @param check The check.
  * @param runOnBase Runs a check on the base commit.
  * @param signal Aborts the run.
- * @returns The outcome, marked when the failure was already there.
+ * @returns The outcome, marked with how the check ended on the base commit.
  */
 async function againstBaseOne(
   outcome: CheckOutcome,
@@ -253,19 +255,20 @@ async function againstBaseOne(
   )
     return outcome;
   const exit = await runOnBase(check, signal);
-  const same =
-    exit.ok &&
-    !exit.value.timedOut &&
-    exit.value.exitCode === outcome.exitCode &&
-    (exit.value.output ?? '') === (outcome.output ?? '');
-  return same ? { ...outcome, failsOnBase: true } : outcome;
+  if (!exit.ok || exit.value.timedOut || exit.value.exitCode === null) return outcome;
+  const { exitCode, output = '' } = exit.value;
+  if (exitCode === 0) return { ...outcome, passesOnBase: true };
+  if (exitCode === outcome.exitCode && output === (outcome.output ?? ''))
+    return { ...outcome, failsOnBase: true };
+  return { ...outcome, baseOutput: output };
 }
 
 /**
- * Re-runs each failed check on the base commit, so a check that was already failing there the same way no longer counts against the change.
+ * Re-runs each failed check on the base commit once, so a check that was already failing there the same way no longer counts against the change, and one that fails there another way shows the check environment is broken; a check that passed on the base earlier in the run is not run there again.
  * @param outcome The checks' outcome on the change.
  * @param checks The project's checks.
  * @param runOnBase Runs a check on the base commit as it is.
+ * @param passed The checks that passed on the base commit earlier in the run.
  * @param signal Aborts the runs.
  * @returns The outcome with those checks marked and the verdict read again.
  */
@@ -273,12 +276,51 @@ export async function againstBase(
   outcome: VerifyOutcome,
   checks: readonly ProjectCheck[],
   runOnBase: RunCheck,
+  passed: ReadonlySet<string>,
   signal: AbortSignal,
 ): Promise<VerifyOutcome> {
   const marked: CheckOutcome[] = [];
   for (const each of outcome.checks) {
-    const check = checks.find((candidate) => candidate.name === each.name);
+    const check = passed.has(each.name)
+      ? undefined
+      : checks.find((candidate) => candidate.name === each.name);
     marked.push(await againstBaseOne(each, check, runOnBase, signal));
   }
   return { verdict: worstOf(marked), checks: marked };
+}
+
+/** How many lines of a check's output on the base commit the environment problem quotes. */
+const quotedLines = 3;
+
+/**
+ * Quotes the first lines of an output that say an error or a failure, or its first lines when none do, as one line of code.
+ * @param output The end of the check's output on the base commit.
+ * @returns The quote.
+ */
+function firstLines(output: string): string {
+  const lines = output
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+  const failing = lines.filter((line) => /error|fail/i.test(line));
+  const quoted = (failing.length > 0 ? failing : lines).slice(0, quotedLines).join(' / ');
+  return quoted === '' ? 'no output' : `\`${quoted.replaceAll('`', "'").slice(0, 300)}\``;
+}
+
+/**
+ * Names a verify whose every blocking failure also fails on the base commit, though not with the same output, so the environment the checks run in is broken rather than the change.
+ * @param checks The checks' outcomes after their runs on the base commit.
+ * @returns `error_checks_environment` with the checks and the first failing lines on the base, or undefined when a failure is the change's own.
+ */
+export function brokenEnvironment(checks: readonly CheckOutcome[]): Problem | undefined {
+  const blocking = checks.filter(
+    (check) => check.verdict !== 'passed' && check.failsOnBase !== true && check.advisory !== true,
+  );
+  const first = blocking[0];
+  if (first?.baseOutput === undefined || blocking.some((check) => check.baseOutput === undefined))
+    return undefined;
+  return problem(errors, 'error_checks_environment', {
+    checks: blocking.map((check) => check.name).join(', '),
+    lines: firstLines(first.baseOutput),
+  });
 }

@@ -1,0 +1,3 @@
+### Fixed
+
+- A check that fails after EDGAR's change and fails on the base commit too, with another output, no longer counts against the change. Such a failure means the environment the checks run in is broken, so `card.to-pr` ends the run at once with `error_checks_environment`, a temporary failure, and never asks whether to try one more round. The card names the checks, quotes their first failing lines on the base commit, and suggests a retry from the run's page once the environment is fixed. A check that passes on the base commit is not run there again in the same run. `pr.review` still reviews a pull request whose checks fail this way, and ends with the same code when the checks fail this way only after its fix.

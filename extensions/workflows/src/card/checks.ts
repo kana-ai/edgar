@@ -6,6 +6,7 @@ import type { CardPorts } from '../shared/ports';
 import { Proved, Refused, Reviewable, diffLimit } from '../shared/state';
 import {
   againstBase,
+  brokenEnvironment,
   dueChecks,
   runChecks,
   type CheckOutcome,
@@ -47,7 +48,7 @@ async function applying(
 }
 
 /**
- * Runs the checks that apply to the change, then each failed one on the base commit; a project whose checks all skip this change passes with none run.
+ * Runs the checks that apply to the change, then each failed one on the base commit, unless it passed there earlier in the run; a project whose checks all skip this change passes with none run.
  * @param ports The ports.
  * @param state The proved state.
  * @param signal Stops the checks.
@@ -63,11 +64,26 @@ async function checkedOutcome(
   if (due.value.length === 0 && state.project.checks.length > 0)
     return ok({ verdict: 'passed', checks: [] });
   const ran = await runChecks(due.value, ports.checks(state.slot), signal);
-  return ok(
-    ran.verdict === 'failed'
-      ? await againstBase(ran, state.project.checks, ports.baseline(state.slot), signal)
-      : ran,
-  );
+  if (ran.verdict !== 'failed') return ok(ran);
+  const passed = new Set(state.basePassed);
+  const baseline = ports.baseline(state.slot);
+  return ok(await againstBase(ran, state.project.checks, baseline, passed, signal));
+}
+
+/**
+ * Adds the checks that passed on the base commit in this verify to those the run already knows passed there, so no later verify of the run runs them there again.
+ * @param state The proved state.
+ * @param outcome The checks' outcome.
+ * @returns The state, with the names when any passed there.
+ */
+function rememberBase(
+  state: z.infer<typeof Proved>,
+  outcome: VerifyOutcome,
+): z.infer<typeof Proved> {
+  const passed = outcome.checks.filter((check) => check.passesOnBase === true);
+  if (passed.length === 0) return state;
+  const names = new Set([...(state.basePassed ?? []), ...passed.map((check) => check.name)]);
+  return { ...state, basePassed: [...names] };
 }
 
 /** The check problems a refused verify is named by in place of `error_verify_failed`, since no change to the code fixes them: a command the checkout lacks, and a run's slot environment the worker could not get. */
@@ -92,7 +108,7 @@ export function busyWait(checks: readonly CheckOutcome[]): (Problem & CallFailur
 }
 
 /**
- * Runs the project's checks; only all passed, or no checks at all, goes on with the change's diff for the reviewer, a refusal from the base proof passes through, and a slot environment another run holds fails the step as temporary, so the run waits and verifies again.
+ * Runs the project's checks, and each failed one once more on the base commit; only all passed, or no checks at all, goes on with the change's diff for the reviewer, a refusal from the base proof passes through, and a slot environment another run holds fails the step as temporary, so the run waits and verifies again.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The proved or refused state.
@@ -113,6 +129,23 @@ export async function verified(
   const outcome = checked.value;
   const wait = busyWait(outcome.checks);
   if (wait !== undefined) return err(wait);
+  return judged(ports, rememberBase(state, outcome), outcome, signal);
+}
+
+/**
+ * Reads the checks' outcome: all passed, or no checks at all, goes on with the change's diff for the reviewer; otherwise the change is refused, by a check that could not start, by checks that fail without the change too, or by the failed checks.
+ * @param ports The ports.
+ * @param state The proved state.
+ * @param outcome The checks' outcome.
+ * @param signal Stops the read of the tree.
+ * @returns The state with the outcome and the diff, or the refusal.
+ */
+async function judged(
+  ports: CardPorts,
+  state: z.infer<typeof Proved>,
+  outcome: VerifyOutcome,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Reviewable> | z.infer<typeof Refused>, CallFailure>> {
   const checks = outcome.checks.map(
     ({ name, verdict, exitCode, failsOnBase, advisory, seconds }) => ({
       name,
@@ -145,6 +178,9 @@ export async function verified(
   const stopped = outcome.checks.find(
     (check) => check.problem !== undefined && stoppingProblems.has(check.problem.code),
   )?.problem;
-  const found = stopped ?? problem(errors, 'error_verify_failed', { checks: named });
+  const found =
+    stopped ??
+    brokenEnvironment(outcome.checks) ??
+    problem(errors, 'error_verify_failed', { checks: named });
   return ok({ ...refused(slotted, found, outputs), verify: { verdict, checks } });
 }
