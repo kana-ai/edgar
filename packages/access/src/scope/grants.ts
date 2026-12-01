@@ -28,3 +28,12 @@ export function rolesOf(access: AccessSection, email: string): Roles {
   );
   return { workspace, projects };
 }
+
+/**
+ * Tells whether roles give any standing at all.
+ * @param roles The roles of one email.
+ * @returns False when there is no workspace role and no project grant.
+ */
+export function holdsAnyRole(roles: Roles): boolean {
+  return roles.workspace !== 'none' || [...roles.projects.values()].some((role) => role !== 'none');
+}

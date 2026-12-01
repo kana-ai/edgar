@@ -1,7 +1,7 @@
 import type { ProjectName, Role } from '@edgar/configuration';
 import { err, ok, problem, type MemberId, type Problem, type Result } from '@edgar/core';
 import { errors } from '../error';
-import type { Roles, Standing } from './grants';
+import { holdsAnyRole, type Roles, type Standing } from './grants';
 
 /** What a member may ask Edgar to do. */
 export type Action =
@@ -96,10 +96,7 @@ export class Scope {
    * @returns False when they have no workspace role and no project grant.
    */
   hasAnyRole(): boolean {
-    return (
-      this.#roles.workspace !== 'none' ||
-      [...this.#roles.projects.values()].some((role) => role !== 'none')
-    );
+    return holdsAnyRole(this.#roles);
   }
 }
 
