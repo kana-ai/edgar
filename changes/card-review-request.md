@@ -1,0 +1,3 @@
+### Added
+
+- A card can ask EDGAR to review a pull request. When a card assigned to EDGAR asks only for a review of one open pull request in a repository of the workspace, triage answers `review` with that pull request. EDGAR adds the `edgar-review` label to the pull request, tells the card that the review and its questions are on the pull request, and ends the run without changing code. A pull request outside the workspace's repositories, one that is closed, or a forge that cannot be asked for a review goes to a person with the reason. A card that asks for a review but links no pull request goes to a person, who is asked for the link. See [review people's pull requests](docs/guides/github.md#review-peoples-pull-requests).

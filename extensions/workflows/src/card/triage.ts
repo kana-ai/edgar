@@ -2,7 +2,14 @@ import { ok, problem, type CallFailure, type Result } from '@edgar/core';
 import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
-import { declinedNotice, declinedText, stoppedText } from '../shared/messages';
+import {
+  declinedNotice,
+  declinedText,
+  pullLink,
+  reviewAskedText,
+  sentence,
+  stoppedText,
+} from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { forgeOf } from './push';
 import {
@@ -15,12 +22,66 @@ import {
 } from '../shared/state';
 import { halted, moved } from './tracker';
 import { carried, replyJson, Reply, reread } from '../shared/reply';
-import { factName, parseTriage, TriageAnswer } from '../verdicts/triage';
+import { factName, parseTriage, TriageAnswer, type TriageVerdict } from '../verdicts/triage';
 
-/** A triage reply, with each commit a decline cites that Edgar could not confirm on the project's default branch; a reply stored before the check read as none. */
+/** A triage reply, with each commit a decline cites that Edgar could not confirm on the project's default branch, a reply stored before the check read as none, and, for a review, the link of the pull request Edgar asked to review or why it could not ask. */
 export const Confirmed = Reply.extend({
   unconfirmed: z.array(z.string().min(1).max(300)).max(20).default([]),
+  review: z
+    .union([
+      z.strictObject({ link: z.string().min(1).max(600) }),
+      z.strictObject({ refused: z.string().min(1).max(300) }),
+    ])
+    .optional(),
 });
+
+/**
+ * Whether a repository is the project's own or one of the workspace's other projects' repositories.
+ * @param project The run's project.
+ * @param repository The repository.
+ * @returns Whether the workspace holds it.
+ */
+function inWorkspace(project: ProjectFacts, repository: string): boolean {
+  const held = [project.repository, ...project.neighbours.map((entry) => entry.repository)];
+  return held.some((entry) => entry.toLowerCase() === repository.toLowerCase());
+}
+
+/**
+ * Asks the forge to review the pull request a "review" decision names, once it is in a repository of the workspace and still open; anything that stops the request is kept as the reason a person takes over, and a temporary forge failure is returned, so the step is tried again.
+ * shortcut: another project's repository is asked through the run project's forge mount, since the project facts carry no mount for it; add the mount to the neighbours when a workspace mixes forges.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param text Triage's reply.
+ * @param pull The pull request the decision names.
+ * @param signal Stops the forge calls.
+ * @returns The reply with the pull request's link or why it could not be asked, or a temporary failure.
+ */
+async function requested(
+  ports: CardPorts,
+  context: StepContext,
+  text: string,
+  pull: NonNullable<TriageVerdict['pull']>,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Confirmed>, CallFailure>> {
+  const refused = (why: string) => ok({ text, unconfirmed: [], review: { refused: why } });
+  const stored = await carried(ports, context, 'triage', Seen);
+  if (!stored.ok) return stored;
+  const { project } = stored.value;
+  if (!inWorkspace(project, pull.repository))
+    return refused('the pull request is not in a repository of this workspace');
+  const forge = forgeOf(ports, project.mount);
+  if (!forge.ok) return forge;
+  const request = forge.value.requestReview;
+  if (request === undefined) return refused("this project's forge cannot be asked for a review");
+  const read = await forge.value.pull(pull.repository, pull.number, signal);
+  if (!read.ok && read.error.retry === 'temporary') return read;
+  if (!read.ok) return refused('the pull request could not be read');
+  if (read.value.state !== 'open') return refused('the pull request is no longer open');
+  const asked = await request(pull.repository, pull.number, signal);
+  if (!asked.ok && asked.error.retry === 'temporary') return asked;
+  if (!asked.ok) return refused('the forge refused the request for a review');
+  return ok({ text, unconfirmed: [], review: { link: pullLink(pull.repository, read.value) } });
+}
 
 /**
  * Says how many facts a decline cited that could not be read.
@@ -34,12 +95,12 @@ function unreadableFacts(count: number): string {
 }
 
 /**
- * Checks the facts a "nothing" decline rests on before the run ends on it: each commit it cites must be in the project's repository and on its default branch, read through the forge, and any other fact it cites cannot be checked here, so it is listed, as is a fact that could not be read. A decline that cites no fact, and every other decision, passes as it is. A temporary forge failure is returned, so the step is tried again; anything else that cannot be confirmed is listed.
+ * Asks for the review a "review" decision names, and checks the facts a "nothing" decline rests on before the run ends on it: each commit it cites must be in the project's repository and on its default branch, read through the forge, and any other fact it cites cannot be checked here, so it is listed, as is a fact that could not be read. A decline that cites no fact, and every other decision, passes as it is. A temporary forge failure is returned, so the step is tried again; anything else that cannot be confirmed is listed.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply Triage's reply.
  * @param signal Stops the forge calls.
- * @returns The reply with the commits that could not be confirmed, or a temporary failure.
+ * @returns The reply with the commits that could not be confirmed or the review's outcome, or a temporary failure.
  */
 export async function confirmed(
   ports: CardPorts,
@@ -49,6 +110,8 @@ export async function confirmed(
 ): Promise<Result<z.infer<typeof Confirmed>, CallFailure>> {
   const json = replyJson(reply.text);
   const verdict = parseTriage(json.ok ? json.value : undefined);
+  if (verdict.decision === 'review' && verdict.pull !== undefined)
+    return requested(ports, context, reply.text, verdict.pull, signal);
   if (verdict.decision !== 'nothing') return ok({ text: reply.text, unconfirmed: [] });
   const commits = verdict.facts.flatMap((fact) => (fact.kind === 'commit' ? [fact] : []));
   const unconfirmed = verdict.facts.flatMap((fact) =>
@@ -93,7 +156,57 @@ export function afterTriage(project: ProjectFacts): 'analyze' | 'plan' {
 }
 
 /**
- * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run, unless a commit it cites could not be confirmed on the default branch, when the card is worked instead; "person" also tells a person where questions go. No person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "person".
+ * Ends the run on a decline: the reason goes on the card, and for "person" also where questions go.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the comment and notice join.
+ * @param seen The seen state.
+ * @param decision Nothing to change, or a person must act.
+ * @param reason Why.
+ * @returns The jump that ends the run.
+ */
+async function declined(
+  ports: CardPorts,
+  context: LocalContext,
+  seen: z.infer<typeof Seen>,
+  decision: 'nothing' | 'person',
+  reason: string,
+): Promise<Jump<'ended', z.infer<typeof Halt>>> {
+  const found = problem(errors, 'error_flow_declined', { step: 'triage', reason });
+  if (decision === 'person')
+    await ports.notify(context, declinedNotice(seen.input, reason), 'declined');
+  return halted(ports, context, seen, declinedText('triage', reason), found);
+}
+
+/**
+ * Ends the run on a review Edgar asked for: the card hears where the review goes, and the card moves nowhere. A review it could not ask for goes to a person with why.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the comment joins.
+ * @param seen The seen state.
+ * @param reason Triage's reason.
+ * @param review The pull request's link, or why Edgar could not ask; none when the check never ran.
+ * @returns The jump that ends the run.
+ */
+async function handedToReview(
+  ports: CardPorts,
+  context: LocalContext,
+  seen: z.infer<typeof Seen>,
+  reason: string,
+  review: z.infer<typeof Confirmed>['review'],
+): Promise<Jump<'ended', z.infer<typeof Halt>>> {
+  if (review === undefined || 'refused' in review) {
+    const why = review === undefined ? 'the request was never made' : review.refused;
+    const told = `${sentence(reason)} Edgar could not ask for that review: ${why}`;
+    return declined(ports, context, seen, 'person', told);
+  }
+  const found = problem(errors, 'error_flow_declined', {
+    step: 'triage',
+    reason: `the card asks only for a review, which Edgar asked for on ${review.link}`,
+  });
+  return halted(ports, context, seen, reviewAskedText(review.link), found);
+}
+
+/**
+ * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run, unless a commit it cites could not be confirmed on the default branch, when the card is worked instead; "person" also tells a person where questions go; "review" tells the card the review it asked for is on the pull request and ends the run, or goes to a person when Edgar could not ask for it. No person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "person".
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or question joins.
  * @param reply Triage's reply.
@@ -130,13 +243,10 @@ export async function triaged(
       return ok(new Jump(afterTriage(seen.project), { ...seen, reason: why, replan: null, facts }));
     }
     case 'nothing':
-    case 'person': {
-      const found = problem(errors, 'error_flow_declined', { step: 'triage', reason });
-      const text = declinedText('triage', reason);
-      if (decision === 'person')
-        await ports.notify(context, declinedNotice(seen.input, reason), 'declined');
-      return ok(await halted(ports, context, seen, text, found));
-    }
+    case 'person':
+      return ok(await declined(ports, context, seen, acted, reason));
+    case 'review':
+      return ok(await handedToReview(ports, context, seen, reason, reply.review));
     default:
       acted satisfies never;
       throw new Error('unreachable');

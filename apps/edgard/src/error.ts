@@ -374,6 +374,11 @@ export const errors = {
     description: 'No agent #{agent} is defined in the workspace.',
     fix: 'List the agents with edgar agents, or add agents/#{agent}/AGENT.md.',
   },
+  error_feeder_not_found: {
+    kind: 'not_found',
+    description: 'No project you can see has a feeder on the #{mount} mount.',
+    fix: 'Check the mount id on Integrations, or ask an admin for a role in the project.',
+  },
   error_project_not_found: {
     kind: 'not_found',
     description: 'No project #{project} is visible to you.',

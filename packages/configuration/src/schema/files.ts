@@ -534,6 +534,11 @@ const StackScreenshot = z.strictObject({
       'use a path that starts with / and holds only letters, digits and ._~/%?=&+-',
     )
     .default('/'),
+  paths: z
+    .array(protectedGlob)
+    .min(1, 'name at least one path glob, such as web/**, or leave paths out')
+    .max(20, 'name at most 20 path globs')
+    .optional(),
 });
 
 /**

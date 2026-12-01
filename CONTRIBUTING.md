@@ -190,7 +190,7 @@ Turn on vigilant mode in your GitHub settings, so a commit that claims to be you
 
 ## Open a pull request
 
-1. Branch from `main`. Do not name the branch `edgar/...`: EDGAR uses that prefix for its own branches.
+1. Branch from `main`. Without write access to this repository, fork it and branch in your fork. Do not name the branch `edgar/...`: EDGAR uses that prefix for its own branches.
 2. Make the change with its tests, docs and [changelog entry](#changelog-entries). Keep it to one problem.
 3. Run `bun run check` and `bun run test`.
 4. Open the pull request and fill in the template: what changed, why, how you checked it.

@@ -98,7 +98,7 @@ export type NotifyEvent = 'waiting' | 'finished' | 'failed' | 'keyRefused' | 'da
 
 /** Where EDGAR tells you things, and which events go to each place. */
 export type NotificationsData = {
-  /** Your chat account, once linked: the handle direct messages go to, "sam.ortiz". */
+  /** Your chat account, once linked: the name the chat service shows for you, "Sam Ortiz". */
   readonly chat: { readonly linked: true; readonly handle: string } | { readonly linked: false };
   /** The chat service the chat extension names, "Slack"; null when no chat extension is mounted. */
   readonly chatService: string | null;

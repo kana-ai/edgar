@@ -66,6 +66,34 @@ describe('parseTriage', () => {
     expect(parseTriage(answer)).toEqual({ ...answer, unreadable: 0, issues: [] });
   });
 
+  test('a review with its pull request keeps the pull request', () => {
+    const verdict = parseTriage({
+      decision: 'review',
+      reason: 'Review it.',
+      facts: [],
+      pull: { repository: 'octo/example', number: 7 },
+    });
+    expect(verdict).toEqual({
+      decision: 'review',
+      reason: 'Review it.',
+      facts: [],
+      pull: { repository: 'octo/example', number: 7 },
+      unreadable: 0,
+      issues: [],
+    });
+  });
+
+  test.each([
+    ['no pull request', {}],
+    ['a pull request with no number', { pull: { repository: 'octo/example' } }],
+    ['a pull request in a malformed repository', { pull: { repository: 'example', number: 7 } }],
+  ])('a review with %s is malformed, so a person', (_name, extra) => {
+    const verdict = parseTriage({ decision: 'review', reason: 'Review it.', facts: [], ...extra });
+    expect(verdict.decision).toBe('person');
+    expect(verdict.pull).toBeUndefined();
+    expect(verdict.issues.some((issue) => issue.path.startsWith('pull'))).toBe(true);
+  });
+
   test.each(['decline', 'ask'])(
     '%p is not a decision: it is unreadable, so a person',
     (decision) => {
