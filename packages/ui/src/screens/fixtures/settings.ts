@@ -1,6 +1,7 @@
 import { type ConfigChange, type ConflictSide, editConfig } from '#ui/screens/config-edit/index';
 import type {
   BudgetsData,
+  NotificationsData,
   PreferencesData,
   SettingsConflict,
   SettingsData,
@@ -541,4 +542,17 @@ export const PREFERENCES: PreferencesData = {
     { value: 'runs', label: 'Runs' },
     { value: 'chat', label: 'Chat' },
   ],
+};
+
+/** Sam's notification choices with Slack linked, as the board draws them. */
+export const NOTIFICATIONS: NotificationsData = {
+  slack: { linked: true, handle: 'sam.ortiz' },
+  email: 'sam.ortiz@acme.dev',
+  when: {
+    waiting: { slack: true, email: false },
+    finished: { slack: true, email: false },
+    failed: { slack: true, email: true },
+    keyRefused: { slack: false, email: true },
+    dailySummary: { slack: false, email: true },
+  },
 };

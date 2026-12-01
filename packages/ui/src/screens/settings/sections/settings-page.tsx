@@ -5,6 +5,7 @@ import { FilesSection } from './files-section';
 import { GeneralSection } from './general-section';
 import { KeysSection } from './keys-section';
 import { MembersSection } from './members/members-section';
+import { NotificationsSection } from './notifications-section';
 import { PauseSection } from './pause-section';
 import { PreferencesSection } from './preferences-section';
 import { ProfileSection } from './profile-section';
@@ -52,6 +53,28 @@ export const SettingsPageView = ({
           onStartPage={props.onStartPage}
         />
       );
+    case 'notifications': {
+      const { onNotify, onSlackLink, onSlackUnlink, onEmailTest } = props;
+      if (
+        onNotify === undefined ||
+        onSlackLink === undefined ||
+        onSlackUnlink === undefined ||
+        onEmailTest === undefined
+      ) {
+        throw new Error('Notifications is listed without its actions');
+      }
+      return (
+        <NotificationsSection
+          data={data.notifications}
+          editing={editing}
+          onNotify={onNotify}
+          onSlackLink={onSlackLink}
+          onSlackUnlink={onSlackUnlink}
+          onEmailTest={onEmailTest}
+          onRetry={props.onRetry}
+        />
+      );
+    }
     case 'general':
       return (
         <GeneralSection

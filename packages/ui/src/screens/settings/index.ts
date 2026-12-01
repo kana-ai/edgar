@@ -11,6 +11,7 @@ export type {
   Member,
   ModelKey,
   NewModelKey,
+  NotificationsData,
   ParkedRun,
   PauseData,
   PreferencesData,

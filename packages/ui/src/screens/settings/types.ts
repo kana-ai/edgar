@@ -5,6 +5,7 @@ import type { DoctorCheck } from '#ui/screens/integrations/types';
 export type SettingsPage =
   | 'profile'
   | 'preferences'
+  | 'notifications'
   | 'general'
   | 'members'
   | 'budgets'
@@ -100,6 +101,21 @@ export type PreferencesData = {
   readonly startPages: readonly SelectOption[];
 };
 
+/** Where EDGAR can tell you something. */
+export type NotifyChannel = 'slack' | 'email';
+
+/** What EDGAR can tell you about. */
+export type NotifyEvent = 'waiting' | 'finished' | 'failed' | 'keyRefused' | 'dailySummary';
+
+/** Where EDGAR tells you things, and which events go to each place. */
+export type NotificationsData = {
+  /** Your Slack account, once linked: the handle direct messages go to, "sam.ortiz". */
+  readonly slack: { readonly linked: true; readonly handle: string } | { readonly linked: false };
+  /** The address from your sign-in. */
+  readonly email: string;
+  readonly when: Readonly<Record<NotifyEvent, Readonly<Record<NotifyChannel, boolean>>>>;
+};
+
 export type Member = {
   readonly id: string;
   readonly name: string;
@@ -187,6 +203,8 @@ export type SettingsData = {
   /** Model keys; left out when they did not load. */
   readonly keys?: readonly ModelKey[] | undefined;
   readonly pause: PauseData;
+  /** Your notification choices; left out when they did not load. */
+  readonly notifications?: NotificationsData | undefined;
   readonly files: readonly SettingsFile[];
   /** "Last written 10:14 by Ada Park, in Settings". */
   readonly filesWritten: string;

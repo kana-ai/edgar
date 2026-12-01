@@ -4,6 +4,7 @@ import {
   Icon,
   type IconSvgElement,
   Key01Icon,
+  Mail01Icon,
   Notification01Icon,
   PaintBoardIcon,
   PauseCircleIcon,
@@ -21,6 +22,7 @@ type Link = readonly [SettingsPage, string, IconSvgElement];
 const ACCOUNT = [
   ['profile', 'Profile', UserIcon],
   ['preferences', 'Preferences', PaintBoardIcon],
+  ['notifications', 'Notifications', Mail01Icon],
   ['keys', 'Model keys', Key01Icon],
 ] as const satisfies readonly Link[];
 

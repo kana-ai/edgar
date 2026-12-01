@@ -88,6 +88,7 @@ export const pageMeta = (
   switch (page) {
     case 'profile':
     case 'preferences':
+    case 'notifications':
       return '';
     case 'members':
       return membersMeta(data.members, data.invites);

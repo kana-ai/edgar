@@ -10,6 +10,7 @@ import {
   HOURS_EFFECT,
   HOURS_SAVED,
   HOURS_SAVING,
+  NOTIFICATIONS,
   PER_RUN_REFUSED,
   PREFERENCES,
   SETTINGS,
@@ -43,6 +44,7 @@ const loaded = (value: SettingsData): SettingsScreenProps['settings'] => ({
 const WHERE = {
   profile: 'Profile',
   preferences: 'Preferences',
+  notifications: 'Notifications',
   general: 'General',
   members: 'Members',
   budgets: 'Budgets',
@@ -112,6 +114,24 @@ const Stateful = ({ toast, ...args }: StoryProps) => {
         onStartPage={(startPage) => {
           setPreferences({ ...preferences, startPage });
           args.onStartPage(startPage);
+        }}
+        onNotify={(event, channel, on) => {
+          if (settings.state === 'loaded' && settings.result.ok) {
+            const data = settings.result.value;
+            const choices = data.notifications;
+            if (choices !== undefined) {
+              setSettings(
+                loaded({
+                  ...data,
+                  notifications: {
+                    ...choices,
+                    when: { ...choices.when, [event]: { ...choices.when[event], [channel]: on } },
+                  },
+                }),
+              );
+            }
+          }
+          args.onNotify?.(event, channel, on);
         }}
         onPage={(next) => {
           setPage(next);
@@ -214,6 +234,10 @@ const meta = {
     onTheme: fn<SettingsScreenProps['onTheme']>(),
     onTimeZone: fn<SettingsScreenProps['onTimeZone']>(),
     onStartPage: fn<SettingsScreenProps['onStartPage']>(),
+    onNotify: fn<NonNullable<SettingsScreenProps['onNotify']>>(),
+    onSlackLink: fn<NonNullable<SettingsScreenProps['onSlackLink']>>(),
+    onSlackUnlink: fn<NonNullable<SettingsScreenProps['onSlackUnlink']>>(),
+    onEmailTest: fn(async (): Promise<void> => undefined),
   },
 } satisfies Meta<typeof Stateful>;
 
@@ -963,9 +987,9 @@ export const ProfileAdmin: Story = {
     await expect(
       nav
         .getAllByRole('button')
-        .slice(0, 4)
+        .slice(0, 5)
         .map((button) => button.textContent),
-    ).toEqual(['Profile', 'Preferences', 'Model keys', 'General']);
+    ).toEqual(['Profile', 'Preferences', 'Notifications', 'Model keys', 'General']);
     await expect(nav.getByText('Admin', { exact: true })).toBeVisible();
     await expect(canvas.getByText('ada@acme.dev')).toBeVisible();
     await expect(canvas.getByText(/Admins also change settings/)).toBeVisible();
@@ -1040,5 +1064,149 @@ export const PreferencesDark: Story = {
       'Europe/London',
     );
     await expect(canvas.getByRole('combobox', { name: 'Start page' })).toHaveTextContent('Chat');
+  },
+};
+
+/** Sam's own pages with Notifications listed. */
+const NOTIFY_PAGES = [
+  'profile',
+  'preferences',
+  'notifications',
+  'keys',
+] as const satisfies readonly SettingsPage[];
+
+const SAM_NOTIFYING: SettingsData = { ...SETTINGS_OPERATOR, notifications: NOTIFICATIONS };
+
+export const Notifications: Story = {
+  name: 'Notifications, Slack linked',
+  args: {
+    page: 'notifications',
+    pages: NOTIFY_PAGES,
+    accountName: 'Sam Ortiz',
+    nav: storyNav({ accountDetail: 'Operator' }),
+    settings: loaded(SAM_NOTIFYING),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    const nav = within(canvas.getByRole('navigation', { name: 'Settings' }));
+    await expect(nav.getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Profile',
+      'Preferences',
+      'Notifications',
+      'Model keys',
+    ]);
+    await expect(nav.getByRole('button', { name: 'Notifications' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    await expect(canvas.getByRole('heading', { level: 2, name: 'Notifications' })).toBeVisible();
+    await expect(
+      canvas.getByText(
+        'What EDGAR tells you, and where. Workspace reminders for waiting runs follow the same choices.',
+      ),
+    ).toBeVisible();
+    await expect(canvas.getByRole('heading', { name: 'Where' })).toBeVisible();
+    await expect(
+      canvas.getByText('Direct messages from the EDGAR app, as @sam.ortiz'),
+    ).toBeVisible();
+    await expect(heightOf(canvas.getByText('Linked'))).toBe(20);
+    await expect(canvas.getByText('sam.ortiz@acme.dev, from your sign-in')).toBeVisible();
+    await expect(canvas.getByRole('heading', { name: 'When' })).toBeVisible();
+    await expect(
+      canvas.getByText('Only runs you started or were asked about. Teammates’ runs stay quiet.'),
+    ).toBeVisible();
+    const table = within(canvas.getByRole('table', { name: 'When EDGAR tells you' }));
+    await expect(table.getAllByRole('columnheader').map((th) => th.textContent)).toEqual([
+      'Event',
+      'Slack',
+      'Email',
+    ]);
+    await expect(
+      table
+        .getAllByRole('row')
+        .slice(1)
+        .map((row) => row.firstChild?.textContent),
+    ).toEqual([
+      'A run waits for your answer',
+      'A run you started finishes',
+      'A run you started fails or stops',
+      'A model key of yours is refused or limited',
+      'Daily summary at 09:00',
+    ]);
+    await expect(
+      table.getAllByRole('switch').map((toggle) => toggle.getAttribute('aria-checked')),
+    ).toEqual(['true', 'false', 'true', 'false', 'true', 'true', 'false', 'true', 'false', 'true']);
+    const waitingByEmail = table.getByRole('switch', {
+      name: 'Email: A run waits for your answer',
+    });
+    await userEvent.click(waitingByEmail);
+    await expect(args.onNotify).toHaveBeenCalledWith('waiting', 'email', true);
+    await expect(waitingByEmail).toHaveAttribute('aria-checked', 'true');
+    await userEvent.click(table.getByRole('switch', { name: 'Slack: Daily summary at 09:00' }));
+    await expect(args.onNotify).toHaveBeenLastCalledWith('dailySummary', 'slack', true);
+    await userEvent.click(canvas.getByRole('button', { name: 'Unlink' }));
+    await expect(args.onSlackUnlink).toHaveBeenCalledTimes(1);
+    await userEvent.click(canvas.getByRole('button', { name: 'Send a test' }));
+    await expect(args.onEmailTest).toHaveBeenCalledTimes(1);
+    await expect(canvas.queryByRole('button', { name: 'Link' })).toBeNull();
+  },
+};
+
+export const NotificationsUnlinked: Story = {
+  name: 'Notifications, Slack not linked',
+  args: {
+    page: 'notifications',
+    pages: NOTIFY_PAGES,
+    accountName: 'Sam Ortiz',
+    settings: loaded({
+      ...SAM_NOTIFYING,
+      notifications: { ...NOTIFICATIONS, slack: { linked: false } },
+    }),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.queryByText('Linked')).toBeNull();
+    await expect(canvas.queryByRole('button', { name: 'Unlink' })).toBeNull();
+    await expect(
+      canvas.getByText('Direct messages from the EDGAR app, once you link your Slack account'),
+    ).toBeVisible();
+    await expect(
+      canvas.getAllByRole('switch').map((toggle) => toggle.getAttribute('aria-disabled')),
+    ).toEqual(['true', null, 'true', null, 'true', null, 'true', null, 'true', null]);
+    await userEvent.click(canvas.getByRole('button', { name: 'Link' }));
+    await expect(args.onSlackLink).toHaveBeenCalledTimes(1);
+  },
+};
+
+export const NotificationsDark: Story = {
+  name: 'Notifications, dark',
+  globals: { colorScheme: 'dark' },
+  args: {
+    page: 'notifications',
+    pages: NOTIFY_PAGES,
+    accountName: 'Sam Ortiz',
+    settings: loaded(SAM_NOTIFYING),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('heading', { level: 2, name: 'Notifications' })).toBeVisible();
+    await expect(canvas.getByText('Linked')).toBeVisible();
+  },
+};
+
+export const NotificationsFailed: Story = {
+  name: 'Notifications, load failed',
+  args: {
+    page: 'notifications',
+    pages: NOTIFY_PAGES,
+    accountName: 'Sam Ortiz',
+    settings: loaded(SETTINGS_OPERATOR),
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('heading', { name: 'Notifications didn’t load' })).toBeVisible();
+    await expect(canvas.queryByRole('switch')).toBeNull();
+    await userEvent.click(canvas.getByRole('button', { name: 'Retry' }));
+    await expect(args.onRetry).toHaveBeenCalledTimes(1);
   },
 };
