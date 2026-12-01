@@ -27,7 +27,7 @@ type Shell = {
   readonly signOut?: string | undefined;
   /** Runs running that the person can see. */
   readonly running?: number | undefined;
-  /** Whether the person may see costs, and so Usage: only a workspace Admin. */
+  /** Whether the person may see costs, and so Usage and Agents: only a workspace Admin. */
   readonly costs: boolean;
   readonly collapsed: boolean;
   readonly theme: Theme;
@@ -120,7 +120,7 @@ export function ShellProvider(props: {
   readonly accountDetail?: string | undefined;
   readonly signOut?: string | undefined;
   readonly running?: number | undefined;
-  /** Whether the person may see costs, and so Usage: only a workspace Admin. */
+  /** Whether the person may see costs, and so Usage and Agents: only a workspace Admin. */
   readonly costs: boolean;
   readonly collapsed: boolean;
   readonly theme: Theme;

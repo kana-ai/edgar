@@ -19,10 +19,13 @@ export const AgentsSkeleton = ({ label = 'Loading agents' }: { label?: string | 
       <div key={head} className="mb-2">
         <Skeleton width={head} className="my-3" />
         {rows.map((width) => (
-          <div key={width} className="flex h-8.5 items-center gap-6">
-            <Skeleton width={width} />
-            <Skeleton width={width + 150} className="flex-1" />
-            <Skeleton width={36} />
+          <div key={width} className="flex h-13 items-center gap-6">
+            <Skeleton width={24} />
+            <div className="flex flex-1 flex-col gap-1.5">
+              <Skeleton width={width} />
+              <Skeleton width={width + 150} />
+            </div>
+            <Skeleton width={96} />
             <Skeleton width={44} />
           </div>
         ))}
@@ -42,14 +45,33 @@ export const AgentsFailed = ({ onRetry }: { onRetry: () => void }) => (
   </StatePage>
 );
 
-export const AgentsNoMatch = ({ query, onClear }: { query: string; onClear: () => void }) => (
+/**
+ * Nothing left after the search and the filters: what narrowed it, and one way back to every agent.
+ * @param props The words searched, empty when only filters narrowed the list, whether a filter is set, and the handler that clears both.
+ * @returns The filtered empty state.
+ */
+export const AgentsNoMatch = ({
+  query,
+  filtered,
+  onClear,
+}: {
+  query: string;
+  filtered: boolean;
+  onClear: () => void;
+}) => (
   <StatePage
     className="pt-25"
     figure={<Figure name="sieve" label="A sieve with nothing caught in it" />}
-    title={`No agent matches “${query}”`}
-    action={<Button onClick={onClear}>Clear search</Button>}
+    title={query === '' ? 'No agent matches these filters' : `No agent matches “${query}”`}
+    action={
+      <Button onClick={onClear}>
+        {query === '' || filtered ? 'Show every agent' : 'Clear search'}
+      </Button>
+    }
   >
-    Search covers each agent’s name and role.
+    {query === ''
+      ? 'Clear the filters to see every agent.'
+      : 'Search covers each agent’s name and role.'}
   </StatePage>
 );
 
@@ -65,7 +87,7 @@ export const AgentsNone = ({ onOpenRuns }: { onOpenRuns: () => void }) => (
     title="No agents yet"
     action={<Button onClick={onOpenRuns}>Open Runs</Button>}
   >
-    Standing agents come from .edgar/agents in a repository. A run makes temporary ones for its
-    task.
+    Standing agents come from {'agents/<name>/AGENT.md'} in a repository. A run makes temporary ones
+    for its task.
   </StatePage>
 );

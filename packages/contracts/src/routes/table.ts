@@ -623,7 +623,7 @@ export const routes = {
   agentsList: {
     method: 'GET',
     path: '/v1/agents',
-    role: 'viewer',
+    role: 'admin',
     input: AgentsQuery,
     output: Agents,
     refusals: readRefusals,
@@ -633,7 +633,7 @@ export const routes = {
   agentsGet: {
     method: 'GET',
     path: '/v1/agent',
-    role: 'viewer',
+    role: 'admin',
     input: AgentQuery,
     output: AgentDetail,
     refusals: findRefusals,
