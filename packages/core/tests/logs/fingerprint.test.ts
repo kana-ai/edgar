@@ -24,6 +24,9 @@ describe('template', () => {
   test.each([
     ['2026-11-28T05:00:00.123456789Z failed', '<time> failed'],
     ['user 42 not found', 'user <number> not found'],
+    ['balance -12 is low', 'balance <number> is low'],
+    ['Message (-748481946): failed', 'Message (<hex>): failed'],
+    ['pages 1-5 and retry-after 30', 'pages <number>-<number> and retry-after <number>'],
     ['request 3f2b1c9e-8a7d-4e6f-9b0a-1c2d3e4f5a6b failed', 'request <uuid> failed'],
     ['peer 10.0.12.7:5432 refused', 'peer <ip> refused'],
     ['commit 9f86d081884c7d65 missing', 'commit <hex> missing'],
@@ -60,6 +63,10 @@ describe('headline', () => {
 describe('fingerprint', () => {
   test.each([
     ['user 42 not found', 'user 7 not found'],
+    [
+      "Message (1280532002): Error in generic exec call 'run': Service ID not found: acme.source",
+      "Message (-748481946): Error in generic exec call 'run': Service ID not found: acme.source",
+    ],
     [
       'request 3f2b1c9e-8a7d-4e6f-9b0a-1c2d3e4f5a6b failed after 120 ms',
       'request 0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d failed after 3 ms',
