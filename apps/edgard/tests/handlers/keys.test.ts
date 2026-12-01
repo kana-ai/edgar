@@ -1,5 +1,8 @@
-import { memberId, ok } from '@edgar/core';
+import { err, memberId, ok, problem } from '@edgar/core';
+import type { AuditEntry } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
+import type { AuditKeeping } from '../../src/handlers/audit';
+import { errors } from '../../src/error';
 import {
   createWorkspaceKeys,
   createWorkspaceKeysTest,
@@ -16,20 +19,29 @@ const apiKey = 'sk-sentinel-key-Qz9w';
  * Builds the handlers' dependencies over a fake provider that answers each call with the next status.
  * @param modelVariables The model variables.
  * @param statuses The statuses the provider answers, in order.
- * @returns The dependencies and the values the provider was sent.
+ * @returns The dependencies, the values the provider was sent, and the entries kept in the audit log.
  */
 function fakeOf(
   modelVariables: Readonly<Record<string, string>>,
   statuses: readonly number[] = [200],
-): { readonly dependencies: WorkspaceKeysDependencies; readonly sent: string[] } {
+): {
+  readonly dependencies: WorkspaceKeysDependencies & AuditKeeping;
+  readonly sent: string[];
+  readonly logged: AuditEntry[];
+} {
   const sent: string[] = [];
+  const logged: AuditEntry[] = [];
   const keyChecks: KeyChecks = new Map();
   const upstream = async (_url: string, init: RequestInit) => {
     sent.push(new Headers(init.headers).get('authorization') ?? '');
     const status = statuses[sent.length - 1] ?? 200;
     return new Response('{}', { status, headers: { 'retry-after': '60' } });
   };
-  return { dependencies: { modelVariables, upstream, keyChecks }, sent };
+  const keepAudit = async (entries: readonly AuditEntry[]) => {
+    logged.push(...entries);
+    return ok(undefined);
+  };
+  return { dependencies: { modelVariables, upstream, keyChecks, keepAudit }, sent, logged };
 }
 
 /**
@@ -51,7 +63,7 @@ async function listed(dependencies: WorkspaceKeysDependencies) {
  * @returns The handler's answer.
  */
 async function tested(
-  dependencies: WorkspaceKeysDependencies,
+  dependencies: WorkspaceKeysDependencies & AuditKeeping,
   keyId: 'CLAUDE_CODE_OAUTH_TOKEN' | 'CLAUDE_CODE_OAUTH_TOKENS' | 'OPENAI_API_KEY',
 ) {
   const context = await contextOf('ada@example.com', { default_role: 'admin' });
@@ -106,6 +118,33 @@ describe('createWorkspaceKeysTest', () => {
       2,
       'broken',
     ]);
+  });
+
+  test('keeps what a test found in the audit log by the variable, never the value', async () => {
+    const { dependencies, logged } = fakeOf({ OPENAI_API_KEY: apiKey }, [401]);
+    await tested(dependencies, 'OPENAI_API_KEY');
+    expect(logged).toEqual([
+      {
+        actor: memberId.parse('0195f0a0-0000-7000-8000-000000000001'),
+        action: 'key.tested',
+        target: 'OPENAI_API_KEY',
+        detail: { result: 'refused' },
+      },
+    ]);
+    expect(JSON.stringify(logged)).not.toContain('Qz9w');
+  });
+
+  test('answers the failure when the audit log does not keep the test', async () => {
+    const { dependencies } = fakeOf({ OPENAI_API_KEY: apiKey });
+    const answer = await tested(
+      {
+        ...dependencies,
+        keepAudit: async () =>
+          err(problem(errors, 'error_settings_unwritable', { reason: 'database down' })),
+      },
+      'OPENAI_API_KEY',
+    );
+    expect(answer.ok ? 'ok' : answer.error.code).toBe('error_settings_unwritable');
   });
 
   test('refuses a key the environment does not set, and calls no provider', async () => {

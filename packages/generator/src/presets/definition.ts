@@ -21,6 +21,7 @@ export interface PresetProject {
   readonly feeders?: ProjectFile['feeders'];
   readonly setup?: ProjectFile['setup'];
   readonly checks?: ProjectFile['checks'];
+  readonly notices?: ProjectFile['notices'];
   readonly routing?: ProjectFile['routing'];
   readonly investigate?: ProjectFile['investigate'];
   readonly releases?: NonNullable<ProjectFile['releases']>;

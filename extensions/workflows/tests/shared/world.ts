@@ -163,6 +163,7 @@ export function world(): World {
       signOff: false,
       labels: [],
       protected: [],
+      notices: [],
       bugLabels: ['bug'],
       approvals: [],
       private: false,
