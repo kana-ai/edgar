@@ -1,6 +1,6 @@
 import { err, ok, problem, type CallFailure, type Problem, type Result } from '@edgar/core';
 import { defineLocalStep, defineWorkflow, type StepContext, type Workflow } from '@edgar/engine';
-import { errors } from '@edgar/agents';
+import { errors } from '../error';
 import type { z } from 'zod';
 import { forgeOf } from '../card/push';
 import { agentStep, checksSeconds, idempotent } from '../shared/define';
