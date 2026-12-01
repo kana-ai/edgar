@@ -122,7 +122,7 @@ function tagOf(
 ): Row['tag'] {
   if (step.status === 'unknown') return { text: 'Checking outcome', tone: 'wait' };
   if (step.status === 'waiting' && run.waiting_on === 'person')
-    return { text: 'Waiting on you', tone: 'wait' };
+    return { text: 'Waiting', tone: 'wait' };
   if (current && run.status === 'parked') return { text: 'Parked', tone: 'bad' };
   if (step.status !== 'succeeded') return undefined;
   return step.name === 'opened' && told !== undefined ? toldNotes[told] : noteOf(step);

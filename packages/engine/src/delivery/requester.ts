@@ -1,4 +1,4 @@
-import { memberId, type NotifyEvent, type RunId } from '@edgar/core';
+import { memberId, type Notice, type NotifyEvent, type RunId } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { z } from 'zod';
 import type { QueuedNotice } from './notify';
@@ -11,15 +11,24 @@ const RunKey = z.object({
 
 /** What the person who started a run hears when it ends, by the state it ended in. */
 const endedText = {
-  succeeded: { event: 'finished', text: 'It finished. Its page shows what it did.' },
+  succeeded: {
+    event: 'finished',
+    outcome: 'finished',
+    text: 'It finished. Its page shows what it did.',
+  },
   failed: {
     event: 'failed',
+    outcome: 'stopped',
     text: 'It stopped without finishing. Its page says where, and it can be retried from there.',
   },
-  cancelled: { event: 'failed', text: 'It was cancelled.' },
+  cancelled: { event: 'failed', outcome: 'cancelled', text: 'It was cancelled.' },
 } as const satisfies Record<
   'succeeded' | 'failed' | 'cancelled',
-  { readonly event: NotifyEvent; readonly text: string }
+  {
+    readonly event: NotifyEvent;
+    readonly outcome: Extract<Notice, { readonly kind: 'ended' }>['outcome'];
+    readonly text: string;
+  }
 >;
 
 /**
@@ -81,10 +90,10 @@ export async function tellRequesterEnded(
     title: row?.title.trim() ?? '',
     source: undefined,
   };
-  const { event, text } = endedText[to];
+  const { event, outcome, text } = endedText[to];
   await tellRequester(open, run, {
     event,
-    notice: { kind: 'ended', card, text: why?.text ?? text, link: 'Open run' },
+    notice: { kind: 'ended', outcome, card, text: why?.text ?? text, link: 'Open run' },
     dedupeKey: `${run}:requester-ended`,
     by: why?.by,
   });

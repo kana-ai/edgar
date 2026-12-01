@@ -283,7 +283,7 @@ export const ViewerReadOnly: Story = {
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByRole('link', { name: /Home\s*2 wait on you/ })).toBeVisible();
+    await expect(canvas.getByRole('link', { name: /Home\s*2 waiting/ })).toBeVisible();
     const panel = canvas.getByRole('complementary', { name: 'Run details' });
     await expect(within(panel).queryByRole('button', { name: /Approve/ })).toBeNull();
     await expect(within(panel).getByText(/Only operators can approve/)).toBeVisible();

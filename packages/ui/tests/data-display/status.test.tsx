@@ -14,7 +14,7 @@ const CASES = [
   ['pending', 'Queued'],
   ['claimed', 'Starting'],
   ['running', 'Running'],
-  ['waiting', 'Waiting on you'],
+  ['waiting', 'Waiting'],
   ['succeeded', 'Done'],
   ['failed', 'Failed'],
   ['cancelled', 'Stopped'],

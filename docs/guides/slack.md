@@ -1,79 +1,40 @@
 # Slack
 
-The `slack` extension lets EDGAR talk with people in Slack. It gives two capabilities:
-
-- a **notifier** that posts pull requests ready for review, reviews done, questions, approvals and how a run ended;
-- a **channel** that hears answers (a button, a reply in the thread, or a direct message) and asks (a mention or a direct message), which EDGAR answers in the thread or files as work.
-
-It listens with Socket Mode, so EDGAR needs no public URL. An event Slack sends again, such as after a reconnect, is handled once: EDGAR remembers the last 1,000 events it heard.
-
-## The smallest example
-
-```ts
-import { defineConfig } from '@edgar/core';
-import { slack } from '@edgar/extension-slack';
-
-export default defineConfig({
-  extensions: [
-    slack({ requests: 'C0123456789', questions: 'C0123456789', domains: ['example.com'] }),
-  ],
-});
-```
-
-```text
-SLACK_BOT_TOKEN=xoxb-...
-SLACK_APP_TOKEN=xapp-...
-```
-
-## Set up the Slack app
-
-1. On Slack's app page, choose **Create New App**, then **From an app manifest**. Paste `extensions/slack/slack-app.json` from this repository.
-2. Install the app to your Slack workspace. Copy the **Bot User OAuth Token** (it starts with `xoxb-`) into `SLACK_BOT_TOKEN`.
-3. Under **Basic Information**, create an **App-Level Token** with the `connections:write` scope. Copy it (it starts with `xapp-`) into `SLACK_APP_TOKEN`.
-4. Invite the bot to each channel it posts in.
-5. Put the channel ids (the `C...` part of a channel link) in the options.
-
-## Options
-
-| Option          | Default | Meaning                                                                                        |
-| --------------- | ------- | ---------------------------------------------------------------------------------------------- |
-| `requests`      | none    | Channel id for pull requests ready for review and reviews done.                                |
-| `questions`     | none    | Channel id for questions and approvals.                                                        |
-| `domains`       | `[]`    | Email domains of your team. Everyone else is outside the team. With none, everyone is outside. |
-| `reminderHours` | `8`     | Hours an open question waits before a reminder, 1 to 168.                                      |
-
-A channel id starts with `C` or `G`. A notice for a channel you left unset fails with `error_slack_channel_unset`.
-
-## Environment
-
-| Variable          | Required | Meaning                                                                                                           |
-| ----------------- | -------- | ----------------------------------------------------------------------------------------------------------------- |
-| `SLACK_BOT_TOKEN` | yes      | The bot token. It starts with `xoxb-`.                                                                            |
-| `SLACK_APP_TOKEN` | no       | The app-level token. It starts with `xapp-`. Without it, EDGAR posts but does not hear answers or send reminders. |
-
-The extension may reach `slack.com` and any single name under it, such as `wss-primary.slack.com`.
+The `slack` extension lets EDGAR talk with people in Slack, and fills two slots: a notifier and a channel.
 
 ## What it does
 
-- A question a run waits on is posted, then repeated in its thread with one button per answer, at most five, with the recommended answer marked. Any other answer goes in the thread.
-- An approval has **Approve** and **Deny** buttons, tied to one version of what is approved.
-- Tagging the people who can act on a question is not yet built: a run does not record who may answer.
-- When Slack cannot look a person up for now, such as on a rate limit or an outage, the message waits and is tried again later, so it tags them once Slack answers. Only a person Slack has no account for, or a lookup Slack refuses for good, is named instead of tagged.
-- The message that a pull request is ready for review names the card's key, linked to the card, then the kind of change and its summary, which is never a link, such as `ENG-412 - Bug-fix: Stop the crash`. For a finding a scanner or a log wrote, the summary ends with the mount it came from in plain words, such as `(scanner)`. When the feed files a card on its tracker for the finding, the key is that card's key; until the card is filed, it is the finding's own key, if it has one.
-- A question, a card only a person can resolve, and a run that ended on its own share one shape, as in earlier versions: the card's key linked to the card, its title and where it came from, then `Requires a human:` and one sentence that ends in a question mark, never cut. The full text, with any log, the recommended answer and where to answer, stays on the card and the run's page. No message adds a last line of pull requests or a run link.
-- A pull request ready for review starts with "On behalf of @person" when a person asked for the card: whoever assigned it to EDGAR, or asked EDGAR in a comment to take it, else its author; for a GitHub issue, the person who opened it; for a card EDGAR filed from Slack, the colleague who asked. It tags them when Slack knows their address, and names them otherwise. The comment EDGAR leaves on the card when it opens the pull request names them too, without a tag.
-- When EDGAR ends a run because it failed, ran out of time, waited too long or was parked, it says so once: in that run's latest thread when the run posted before, or else in one new message in the `questions` channel with the card's key and title and one sentence asking a person what to do, such as "My run ran out of time; should someone retry it with a fresh deadline?". The card comment names the step it stopped at and why, and links its run's page by the card's key and that step, such as "Open run ENG-412 · Triage"; Slack names neither.
-- When a run is cancelled, from its page, by its card being closed, or by EDGAR itself, its latest thread says "No longer needed. Now cancelled." once. A run that never posted is told nothing in Slack.
-- When a member answers a question, from Slack, the web app or a comment on the card, the run's latest thread says "Answered by <name>. Picking it back up." once, naming the person, never their address. An answer from someone who is not a member names nobody.
-- When the run then asks another question, it goes into the same thread as "Requires a human again (@person): <question>", tagging whoever answered there last, or naming them when Slack does not know their address, as earlier versions did. A run whose thread no member answered yet posts its next question on its own.
-- A person who assigns a card to themselves while its run waits on a question takes the card: the run's latest thread says "This has been taken by <name>." once, and EDGAR cancels the run without a second line that it was cancelled. A card assigned to EDGAR or to nobody keeps its run waiting. Only a Linear feeder with `assigned: 'me'` notices this today ([Linear](linear.md#what-it-does)).
-- A person who links their Slack account in Settings › Notifications, or with `edgar account notifications chat link`, gets their own notices as direct messages from the EDGAR app. EDGAR finds their account with `users.lookupByEmail` on the address they signed in with, which needs `users:read.email`, sends them one direct message to confirm the link, and keeps only the account's user id and handle, once Slack took that message.
-- Text from someone outside `domains` is passed on as untrusted, and never starts a code change.
-- When Slack drops the connection, EDGAR connects again, waiting longer after each failure, from one second up to five minutes.
-- If listening stops anyway, for example because Slack refuses the app token, EDGAR listens again on its own, waiting 5 seconds and then twice as long after each stop in a row, up to 10 minutes. Each outage sends one `unhealthy` health notice, which email delivers ([Email](email.md)), and the worker's health check warns while it lasts, without failing.
-- Each event Slack sends is logged by its type and event type, such as `app_mention`, and each event EDGAR handles by its kind and outcome. The text is never logged.
+- **Notifier.** It posts pull requests ready for review, reviews done, questions, approvals, cards only a person can resolve, and how a run ended. It also sends a person their own notices as direct messages.
+- **Channel.** It hears answers (a button, a reply in the thread, or a direct message) and asks (a mention or a direct message). EDGAR answers an ask in the thread, or files it as work.
 
-## Ask EDGAR for work
+It listens with Socket Mode, so EDGAR needs no public URL. The channel runs only when `SLACK_APP_TOKEN` is set.
+
+### Messages EDGAR posts
+
+- A question a run waits on is posted, then repeated in its thread with one button per answer, at most five, with the recommended answer marked. Any other answer goes in the thread.
+- An approval has **Approve** and **Deny** buttons, tied to one version of what is approved. EDGAR hears a press on them, but refuses it: recording approvals is not yet built.
+- The message that a pull request is ready for review names the card's key, linked to the card, then the kind of change and its summary, which is never a link, such as `ENG-412 - Bug-fix: Stop the crash`. For a finding a scanner or a log wrote, the summary ends with the mount it came from in plain words, such as `(scanner)`. When the feed files a card on its tracker for the finding, the key is that card's key. Until the card is filed, it is the finding's own key, if it has one.
+- A pull request ready for review starts with "On behalf of @person" when a person asked for the card. That is whoever assigned it to EDGAR, or asked EDGAR in a comment to take it, else its author. For a GitHub issue it is the person who opened it, and for a card EDGAR filed from Slack, the colleague who asked. It tags them when Slack knows their address, and names them otherwise. The comment EDGAR leaves on the card when it opens the pull request names them too, without a tag.
+- A question, a card only a person can resolve, and a run that ended on its own share one shape: the card's key linked to the card, its title and where it came from, then `Requires a human:` and one sentence that ends in a question mark, never cut. The full text, with any log, the recommended answer and where to answer, stays on the card and the run's page. No message adds a last line of pull requests or a run link.
+- Every post carries a hidden operation id, so a lost answer is read back instead of posted twice.
+
+### What a run's thread hears
+
+- When EDGAR ends a run because it failed, ran out of time, waited too long or was parked, it says so once. It writes in that run's latest thread when the run posted before. Else it posts one new message in the `questions` channel, with the card's key and title and one sentence asking a person what to do, such as "My run ran out of time; should someone retry it with a fresh deadline?". The card comment names the step it stopped at and why, and links its run's page, such as "Open run ENG-412 · Triage". Slack names neither.
+- When a run is cancelled, from its page, by its card being closed, or by EDGAR itself, its latest thread says "No longer needed. Now cancelled." once. A run that never posted is told nothing in Slack.
+- When a member answers a question, from Slack, the web app or a comment on the card, the run's latest thread says "Answered by <name>. Picking it back up." once. It names the person, never their address. An answer from someone who is not a member names nobody.
+- When the run then asks another question, it goes into the same thread as "Requires a human again (@person): <question>". It tags whoever answered there last, or names them when Slack does not know their address. A run whose thread no member answered yet posts its next question on its own.
+- A person who assigns a card to themselves while its run waits on a question takes the card. The run's latest thread says "This has been taken by <name>." once, and EDGAR cancels the run without a second line. A card assigned to EDGAR or to nobody keeps its run waiting. Only a Linear feeder with `assigned: 'me'` notices this today. See [Linear](linear.md#taking-cards-the-way-a-single-queue-does).
+
+### Answers and reminders
+
+- EDGAR keeps each open question in the mount's own state, in its database. A reply typed in a question's thread is heard as its answer, as a button press is.
+- When nobody answered for `reminderHours`, EDGAR reminds people under the question. It reminds again each time that long passes, until the question is answered, or its thread says it was answered by a member, taken or ended. EDGAR checks for due reminders every 10 minutes.
+- When Slack cannot look a person up for now, such as on a rate limit or an outage, the message waits and is tried again later, so it tags them once Slack answers. Only a person Slack has no account for, or a lookup Slack refuses for good, is named instead of tagged.
+- Tagging the people who can act on a run's question is not yet built: a run does not record who may answer.
+- Text from someone outside `domains` is passed on as untrusted, and never starts a code change.
+
+### Ask EDGAR for work
 
 Mention EDGAR in a channel it is in, or send it a direct message, with a question or with what you want done:
 
@@ -82,27 +43,141 @@ Mention EDGAR in a channel it is in, or send it a direct message, with a questio
 @EDGAR In the playground, the health check should also report the uptime in seconds.
 ```
 
-EDGAR answers "On it." in the thread, then asks your message in its web app's Chat as you, in your Chat thread. A question is answered in the Slack thread from what EDGAR's records hold, as Chat answers it. When `edgard` has `EDGAR_WEB_URL` set, the answer ends with "Continue in EDGAR:" and a link to that Chat thread, where the question and its answer also show ([Environment variables](../reference/environment.md#edgard)). Reading your message is part of that answer, so its cost counts toward the answer's run, which `[limits] chat_answer_usd` caps when the workspace sets it.
+- EDGAR answers "On it." in the thread, then asks your message in its web app's Chat as you, in your Chat thread.
+- A question is answered in the Slack thread from what EDGAR's records hold, as Chat answers it. When `edgard` has `EDGAR_WEB_URL` set, the answer ends with "Continue in EDGAR:" and a link to that Chat thread. See [Environment variables](../reference/environment.md#edgard).
+- Reading your message is part of that answer, so its cost counts toward the answer's run. `[limits] chat_answer_usd` caps it when the workspace sets it.
+- When your message asks for work rather than a question, EDGAR files a card with your words, assigned to itself. It uses the first tracker it reads cards from that can file cards: today Linear, in the first team of its `teams` option. Then it answers "Filed ENG-12 and assigned it to myself - follow it there:" with the card's link. With no tracker that files cards, EDGAR says so instead.
+- The card says who asked, and the pull request's message names them. That tracker's feeder takes the card on its next poll and starts its run, as for any card assigned to EDGAR.
+- The message keys its answer and its card, so a message Slack delivers twice is answered once and files one card.
+- The answer is posted from EDGAR's outbox in the same step that stores it. A worker that restarts still posts it, and a post Slack refuses is tried again later. A filing the tracker cannot take for now, such as on a dropped connection, is tried again the same way and files the same card. Only a filing that is given up answers "I could not file that as a card".
+- Every reply is posted as plain text, so words in EDGAR's records can never make it mention someone, notify a channel or show a link under other words.
+- A mention inside a thread works the same way, in any thread, and EDGAR answers in that thread. Each mention is its own ask, so two asks in one thread get two answers. A mention under an open question is its answer instead.
+- Only a colleague may ask: someone whose Slack address is at one of `domains`. Anyone else gets "Sorry - I only answer colleagues in this workspace." and nothing is asked. A colleague must also be an operator or admin of EDGAR, and must have signed in to the web app once. Otherwise EDGAR says so in the thread.
 
-When your message asks for work rather than a question, EDGAR files a card with your words, assigned to itself, in the first team of the first tracker it reads cards from that can file cards (today Linear, in the first team of its `teams` option), and then answers "Filed ENG-12 and assigned it to myself - follow it there:" with the card's link. The card says who asked, and the pull request's message names them. That tracker's feeder takes the card on its next poll and starts its run, as for any card assigned to EDGAR. With no tracker that files cards, EDGAR says so instead.
+### Direct messages for one person
 
-The message keys its answer and its card, so a message Slack delivers twice is answered once and files one card. The answer is posted from EDGAR's outbox in the same step that stores it, so a worker that restarts still posts it, and a post Slack refuses is tried again later. A filing the tracker cannot take for now, such as a dropped connection, is tried again the same way and files the same card; only a filing that is given up answers "I could not file that as a card". Every reply is posted as plain text, so words in EDGAR's records can never make it mention someone, notify a channel or show a link under other words. EDGAR reads the first 4,000 characters of a message.
+A person who links their Slack account in Settings › Notifications, or with `edgar account notifications chat link`, gets their own notices as direct messages from the EDGAR app. That includes notices about EDGAR's own health, such as a daily summary, which are never posted in a channel. EDGAR finds their account with `users.lookupByEmail` on the address they signed in with. It sends them one direct message to confirm the link, and keeps only the account's user id and handle, once Slack took that message.
 
-A mention inside a thread works the same way, in any thread, and EDGAR answers in that thread. Each mention is its own ask, so two asks in one thread get two answers. EDGAR reads only the mention's words, not the thread's earlier messages, so write the whole ask in the mention. A mention under an open question is its answer instead.
+## Before you start
 
-Only a colleague may ask: someone whose Slack address is at one of `domains`. Anyone else gets "Sorry - I only answer colleagues in this workspace." and nothing is asked. A colleague must also be an operator or admin of EDGAR, and must have signed in to the web app once; otherwise EDGAR says so in the thread.
+- A Slack workspace where you may install apps.
+- The app manifest in this repository, `extensions/slack/slack-app.json`. It asks for these bot scopes: `app_mentions:read`, `channels:history`, `chat:write`, `groups:history`, `im:history`, `im:read`, `im:write`, `metadata.message:read`, `users:read` and `users:read.email`. It turns on Socket Mode and interactivity.
+- An app-level token with the `connections:write` scope, for listening.
+- Slack's own steps to create an app are on its [app settings page](https://api.slack.com/apps).
 
-Not done yet: saying in the thread that an answer failed (the failure shows in Chat), reading a thread's earlier messages with a mention in it, and editing an answered question in place.
+## Set it up
 
-EDGAR keeps each open question in the mount's own state, in its database, so a reply typed in a question's thread is heard as its answer, as a button answer is, and people are reminded after `reminderHours`.
+1. On Slack's [app settings page](https://api.slack.com/apps), choose **Create New App**, then **From an app manifest**. Paste `extensions/slack/slack-app.json` from this repository.
+2. Install the app to your Slack workspace. Copy the **Bot User OAuth Token** (it starts with `xoxb-`) into `SLACK_BOT_TOKEN`.
+3. Under **Basic Information**, create an **App-Level Token** with the `connections:write` scope. Copy it (it starts with `xapp-`) into `SLACK_APP_TOKEN`.
+4. Invite the bot to each channel it posts in, such as with `/invite @Edgar`.
+5. Put the channel ids (the `C...` part of a channel link) in the options, and mount it in `edgar.config.ts`:
 
-## When something fails
+   ```ts
+   import { defineConfig } from '@edgar/core';
+   import { slack } from '@edgar/extension-slack';
 
-| You see                       | What to do                                                                             |
-| ----------------------------- | -------------------------------------------------------------------------------------- |
-| `error_slack_channel_unset`   | Set the `requests` or `questions` option the message names.                            |
-| `error_slack_app_token_unset` | Set `SLACK_APP_TOKEN` so EDGAR can hear answers.                                       |
-| `error_slack_not_found`       | Invite the bot to the channel, and check the channel id.                               |
-| `error_slack_unauthenticated` | The bot token is wrong or the app was uninstalled. Reinstall and copy the token again. |
+   export default defineConfig({
+     extensions: [
+       slack({ requests: 'C0123456789', questions: 'C0123456789', domains: ['example.com'] }),
+     ],
+   });
+   ```
 
-Every code is in [Error codes](../reference/errors.md#slack-extension). `extensions/slack/README.md` has more detail.
+6. Set the tokens in the workspace `.env`:
+
+   ```text
+   SLACK_BOT_TOKEN=xoxb-...
+   SLACK_APP_TOKEN=xapp-...
+   ```
+
+7. Run `edgar doctor <workspace>`.
+
+Every mount with a notifier posts every notice. Only the first one, in mount order, posts a question's updates into its thread. No project file lines are needed.
+
+## Options
+
+| Option          | Type            | Default | Allowed values         | What it does                                              |
+| --------------- | --------------- | ------- | ---------------------- | --------------------------------------------------------- |
+| `requests`      | string          | none    | a channel id           | Where pull requests ready for review and reviews done go. |
+| `questions`     | string          | none    | a channel id           | Where questions, approvals and other asks go.             |
+| `domains`       | list of strings | `[]`    | up to 50 email domains | The email domains of your team.                           |
+| `reminderHours` | integer         | `8`     | 1 to 168               | Hours an open question waits before a reminder.           |
+
+- A channel id starts with `C` or `G`. A notice for a channel you left unset fails with `error_slack_channel_unset`.
+- The `questions` channel gets questions, approvals, cards only a person can resolve, and the messages about runs that ended without a thread.
+- Everyone whose email domain is not in `domains` is outside the team. With none, everyone is outside.
+
+## Environment variables
+
+| Variable          | Required | What it is                                           |
+| ----------------- | -------- | ---------------------------------------------------- |
+| `SLACK_BOT_TOKEN` | yes      | The bot token. It starts with `xoxb-`. Secret.       |
+| `SLACK_APP_TOKEN` | no       | The app-level token. It starts with `xapp-`. Secret. |
+
+Without `SLACK_APP_TOKEN`, EDGAR posts but does not hear answers or asks, and sends no reminders.
+
+`SLACK_APP_TOKEN` must belong to a Slack app that no other EDGAR install connects with. Socket Mode splits events across every connection of one app, so another install would hear some of the answers.
+
+A mount can rename each variable with its second argument, as in [Extensions](../concepts/extensions.md#mounting).
+
+## Hosts it reaches
+
+| Host          | Why                                                          |
+| ------------- | ------------------------------------------------------------ |
+| `slack.com`   | The Web API: posts, lookups and reads.                       |
+| `*.slack.com` | Any single name under it, such as the Socket Mode websocket. |
+
+Calls go over https and wss only, and the extension never follows a redirect.
+
+## What it writes back
+
+- Posts in the `requests` and `questions` channels, and replies in their threads.
+- Reminders under open questions.
+- Direct messages to a person who linked their Slack account, and to a person who asked EDGAR in a direct message.
+
+## Limits
+
+- An event Slack sends again, such as after a reconnect, is handled once: EDGAR remembers the last 1,000 events it heard.
+- A question shows at most five answer buttons.
+- When Slack drops the connection, EDGAR connects again, waiting longer after each failure, from one second up to five minutes.
+- If listening stops anyway, for example because Slack refuses the app token, EDGAR listens again on its own. It waits 5 seconds, then twice as long after each stop in a row, up to 10 minutes. Each outage sends one `unhealthy` health notice, which [Email](email.md) delivers, and the worker's health check warns while it lasts, without failing.
+- Each event Slack sends is logged by its type and event type, such as `app_mention`, and each event EDGAR handles by its kind and outcome. The text is never logged.
+- Not yet built: deciding an approval from Slack, saying in the thread that an answer failed (the failure shows in Chat), reading a thread's earlier messages with a mention in it, and editing an answered question in place. EDGAR reads only the mention's own words, so write the whole ask in the mention.
+
+## Errors
+
+| Code                              | When                                                      | Fix                                                               |
+| --------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------- |
+| `error_slack_unauthenticated`     | Slack refused the bot token.                              | Reinstall the app and copy the token again.                       |
+| `error_slack_denied`              | Slack does not let the bot run the call.                  | Invite the bot, and check the channel and the app's scopes.       |
+| `error_slack_not_found`           | Slack found no such channel or message.                   | Use the channel id, not its name, and check it exists.            |
+| `error_slack_invalid`             | Slack refused a message as invalid.                       | Report it with the logged cause.                                  |
+| `error_slack_rate_limited`        | Slack limits the app until a time it names.               | Wait. EDGAR tries again on its own.                               |
+| `error_slack_unavailable`         | Slack did not answer.                                     | Wait. EDGAR tries again.                                          |
+| `error_slack_redirected`          | Slack answered with a redirect.                           | Check that no proxy redirects calls to Slack.                     |
+| `error_slack_fetch_refused`       | EDGAR refused a URL that is not a declared host.          | Report it. This is a bug in the extension.                        |
+| `error_slack_bad_answer`          | Slack's answer could not be read.                         | Report it with the logged cause.                                  |
+| `error_slack_unexpected`          | Slack answered with a code EDGAR does not classify.       | Report it with the logged cause.                                  |
+| `error_slack_thread_invalid`      | An update names a thread no Slack post returned.          | Report it.                                                        |
+| `error_slack_channel_unset`       | The notice's channel option is not set.                   | Set `requests` or `questions`, as the message names.              |
+| `error_slack_nobody_to_ask`       | Slack knows nobody to ask a question again in its thread. | Nothing: put the question to the channel as a new one.            |
+| `error_slack_ask_unrecorded`      | A post went out, but its open ask was not recorded.       | Nothing: EDGAR finds the post and records it then.                |
+| `error_slack_reminders_unchecked` | EDGAR could not check the open asks for reminders.        | Report it if it lasts. EDGAR tries again at the next check.       |
+| `error_slack_app_token_unset`     | `SLACK_APP_TOKEN` is not set, so EDGAR cannot listen.     | Set an app-level token with `connections:write`.                  |
+| `error_slack_readback_incomplete` | Too many messages arrived to read a post back.            | Look in the channel by hand, and settle the notice in the outbox. |
+
+Every code is in [Error codes](../reference/errors.md#slack-extension).
+
+## Troubleshooting
+
+| You see                                               | What to do                                                                          |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Nothing is posted                                     | Invite the bot to the channel, and check the channel ids are set.                   |
+| Buttons work but replies in a thread are not heard    | Set `SLACK_APP_TOKEN`.                                                              |
+| Only some answers are heard                           | Another EDGAR install connects with the same app. Give each install its own app.    |
+| "Sorry - I only answer colleagues in this workspace." | Add the person's email domain to `domains`.                                         |
+| A colleague's ask is refused                          | They must be an operator or admin of EDGAR, and have signed in to the web app once. |
+| An ask for work is not filed                          | Mount a tracker that files cards, such as Linear with `teams` set.                  |
+| A person is named, not tagged                         | Slack has no account for their address, or refused the lookup.                      |
+| Approve and Deny do nothing                           | Deciding approvals is not yet built.                                                |
