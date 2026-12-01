@@ -104,7 +104,7 @@ The TypeScript settings in `tools/typescript-config/base.json` turn on `strict` 
 3. Declare every host it reaches in `hosts`, and every variable in `environment`, with tokens as `secret`.
 4. Test its mapping table with real answers from the service, with tokens removed.
 5. To let workspaces import it, add it to `packages/extensions/src/registry/builtin.ts`. If it has required options, add it to the starter preset's opt-in list in `packages/generator/src/presets/starter.ts`, and run the `packages/generator` tests after any registry change. **Why:** otherwise every workspace `edgar init` makes fails to load.
-6. Add a guide in `docs/guides/`, a row in [docs/concepts/extensions.md](docs/concepts/extensions.md#extensions-that-ship-with-edgar), and link it from [docs/README.md](docs/README.md).
+6. Add a guide, `docs/guides/<name>.md`, with the sections in [The guide shape](#the-guide-shape). It holds every fact: setup, options, variables, hosts, limits, errors. Keep `README.md` short: what it gives, a mount snippet and a link to the guide. Add a row in [docs/concepts/extensions.md](docs/concepts/extensions.md#extensions-that-ship-with-edgar), and link the guide from [docs/README.md](docs/README.md).
 
 ## Add or update a dependency
 
@@ -140,13 +140,45 @@ You may use AI tools to write code, tests or docs. You are the author: you must 
 
 A maintainer may close a pull request that looks generated and unchecked, without a detailed review.
 
+## Write docs
+
+Docs are for someone who has never seen EDGAR. Write so they can follow each page without help.
+
+### Where a fact lives
+
+Each fact has one home. Other pages link to it instead of copying it, because copies drift apart.
+
+| Page                                     | What it holds                                                                               |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `README.md`                              | What EDGAR is, how it works in one table, a quick start, and links. Nothing it can link to. |
+| `docs/get-started/`                      | The steps of a first run, with what you should see at each one.                             |
+| `docs/concepts/`                         | How a part works and why: runs, workflows, extensions, sessions, security.                  |
+| `docs/guides/<name>.md`                  | Everything about one extension, in the guide shape below.                                   |
+| `docs/reference/`                        | Every command, key, variable and error code, complete and exact.                            |
+| `docs/operating/`                        | Running EDGAR on a server: self-hosting, upgrades, releases.                                |
+| `extensions/<name>/README.md`            | The npm page: what the extension gives, a minimal mount, and a link to its guide.           |
+| `apps/*`, `packages/*`, `tools/*` README | For contributors: what the package holds, its exports, what it depends on, how to test it.  |
+
+### The guide shape
+
+Every extension guide has these sections, in this order: What it does, Before you start, Set it up, Options, Environment variables, Hosts it reaches, What it writes back, Limits, Errors, Troubleshooting. Leave out What it writes back only for an extension that only reads. The Errors section lists every code in the extension's `src/error.ts`.
+
+### Style
+
+- Plain, short English: one idea per sentence, common words, full words such as `repository` and `configuration`.
+- Describe the code as it is today. Write "not yet built" for anything planned, and remove it when it ships.
+- Keep table cells short. Move a long explanation out of the cell into a sentence below the table.
+- Show what the reader should see: a command's output, or the line of `edgar doctor` that passes.
+- Use `example.com`, `acme` and made-up ids. Never a real company, person, host, address or log.
+- Describe what EDGAR guarantees and what an operator sets. Report a weakness as [SECURITY.md](SECURITY.md) says, never in the docs.
+- Run `bun run format` before you commit. Every relative link and anchor must resolve.
+
 ## Docs and skills change with the code
 
-- A change to behavior updates its page in `docs/`, the package's `README.md` if it has one, and any skill in `skills/` that describes it, in the same pull request.
+- A change to behavior updates its page in `docs/`, the package's `README.md`, and any skill in `skills/` that describes it, in the same pull request.
 - A new or changed error code must show in [docs/reference/errors.md](docs/reference/errors.md).
 - Run each command you document and paste its real output.
-- Write plain, short English: one idea per sentence, common words, present tense.
-- Something planned but not built is written as "not yet built".
+- Follow [Write docs](#write-docs).
 
 ### Changelog entries
 
