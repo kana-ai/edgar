@@ -26,6 +26,11 @@ import {
   type CredentialsDependencies,
 } from './credentials';
 import { createDoctor } from './doctor';
+import {
+  createWorkspaceKeys,
+  createWorkspaceKeysTest,
+  type WorkspaceKeysDependencies,
+} from './keys';
 import { createHealth } from './health';
 import { createCardsRun, createFeedsPause, createFeedsResume } from './feeds';
 import { createClaims, createClaimsHold, createClaimsRelease } from './claims';
@@ -55,7 +60,7 @@ import { createRunsStep, createRunsTimeline } from './timeline';
 import { createRunsTranscript } from './transcript';
 import { createUsage, type UsageDependencies } from './usage';
 
-/** What the handlers need: the database, each email's workspace role from `[access]`, the runs folder the run files are read from, the release the action handlers journal, the workspace root and doctor the settings read, the mounted extensions, the agent registry, the key that seals members' provider credentials and the fetch that tests them, the memory store, the cap of one Chat answer, and the money caps of the UTC day and month. */
+/** What the handlers need: the database, each email's workspace role from `[access]`, the runs folder the run files are read from, the release the action handlers journal, the workspace root and doctor the settings read, the mounted extensions, the agent registry, the key that seals members' provider credentials and the fetch that tests them, the workspace's model variables and their last tests, the memory store, the cap of one Chat answer, and the money caps of the UTC day and month. */
 export type HandlerDependencies = AccountDependencies &
   RunFiles &
   ActionDependencies &
@@ -64,9 +69,36 @@ export type HandlerDependencies = AccountDependencies &
   ExtensionsDependencies &
   AgentsDependencies &
   CredentialsDependencies &
+  WorkspaceKeysDependencies &
   MemoryDependencies &
   ChatDependencies &
   UsageDependencies;
+
+/**
+ * Builds the handlers of model keys: members' own credentials and the workspace's keys.
+ * @param dependencies The database, the sealing key, the fetch, the model variables and their last tests.
+ * @returns Those handlers, by route.
+ */
+function keyHandlers(
+  dependencies: CredentialsDependencies & WorkspaceKeysDependencies,
+): Pick<
+  Handlers,
+  | 'credentialsList'
+  | 'credentialsAdd'
+  | 'credentialsRemove'
+  | 'credentialsTest'
+  | 'workspaceKeys'
+  | 'workspaceKeysTest'
+> {
+  return {
+    credentialsList: createCredentialsList(dependencies),
+    credentialsAdd: createCredentialsAdd(dependencies),
+    credentialsRemove: createCredentialsRemove(dependencies),
+    credentialsTest: createCredentialsTest(dependencies),
+    workspaceKeys: createWorkspaceKeys(dependencies),
+    workspaceKeysTest: createWorkspaceKeysTest(dependencies),
+  };
+}
 
 /**
  * Builds the handlers edgard serves.
@@ -116,10 +148,7 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
     memoriesSearch: createMemoriesSearch(dependencies),
     memoriesCapture: createMemoriesCapture(dependencies),
     memoriesAccept: createMemoriesAccept(dependencies),
-    credentialsList: createCredentialsList(dependencies),
-    credentialsAdd: createCredentialsAdd(dependencies),
-    credentialsRemove: createCredentialsRemove(dependencies),
-    credentialsTest: createCredentialsTest(dependencies),
+    ...keyHandlers(dependencies),
     chatThreads: createChatThreads(dependencies),
     chatMessages: createChatMessages(dependencies),
     chatSend: createChatSend(dependencies),

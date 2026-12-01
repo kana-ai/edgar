@@ -442,4 +442,9 @@ export const errors = {
     description: 'The session launcher refused to start check #{check}.',
     fix: 'Read the launcher message in the service log and fix the host setup.',
   },
+  error_workspace_key_unset: {
+    kind: 'not_found',
+    description: '#{variable} is not set in the workspace environment, so there is no key to test.',
+    fix: 'Set #{variable} in .env, then restart edgard.',
+  },
 } as const satisfies ErrorCatalog;

@@ -22,6 +22,8 @@ export interface MembersTable {
   readonly email: string;
   readonly display_name: string;
   readonly name: string | null;
+  readonly slack_user: string | null;
+  readonly slack_handle: string | null;
   readonly role: MemberRole | null;
   readonly created_at: Generated<Date>;
   readonly archived_at: Date | null;
@@ -32,6 +34,15 @@ export interface MemberGrantsTable {
   readonly member_id: string;
   readonly project: string;
   readonly role: MemberRole;
+}
+
+/** The `member_notifications` table: each event and channel a person turned on or off, overriding the default. */
+export interface MemberNotificationsTable {
+  readonly member_id: string;
+  readonly event: string;
+  readonly channel: string;
+  readonly enabled: boolean;
+  readonly updated_at: Generated<Date>;
 }
 
 /** The `config_generations` table: one row per configuration that loaded. */
@@ -93,7 +104,7 @@ export interface SchedulesTable {
   readonly updated_at: Generated<Date>;
 }
 
-/** The tables of migration 0003, the pauses of 0026, the mounts' state of 0034, the claim holds of 0038, the schedules of 0041 and the member grants of 0048. */
+/** The tables of migration 0003, the pauses of 0026, the mounts' state of 0034, the claim holds of 0038, the schedules of 0041, the people's notification choices of 0046 and the member grants of 0048. */
 export interface WorkspaceTables {
   readonly projects: ProjectsTable;
   readonly members: MembersTable;
@@ -104,4 +115,5 @@ export interface WorkspaceTables {
   readonly extension_state: ExtensionStateTable;
   readonly claim_holds: ClaimHoldsTable;
   readonly schedules: SchedulesTable;
+  readonly member_notifications: MemberNotificationsTable;
 }

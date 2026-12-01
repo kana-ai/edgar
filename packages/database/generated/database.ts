@@ -191,6 +191,14 @@ export interface MemberGrants {
   role: string;
 }
 
+export interface MemberNotifications {
+  channel: string;
+  enabled: boolean;
+  event: string;
+  member_id: string;
+  updated_at: Generated<Timestamp>;
+}
+
 export interface Members {
   archived_at: Timestamp | null;
   created_at: Generated<Timestamp>;
@@ -200,6 +208,8 @@ export interface Members {
   identity: string;
   name: string | null;
   role: string | null;
+  slack_handle: string | null;
+  slack_user: string | null;
 }
 
 export interface Memories {
@@ -492,6 +502,7 @@ export interface DB {
   feeds: Feeds;
   leases: Leases;
   member_grants: MemberGrants;
+  member_notifications: MemberNotifications;
   members: Members;
   memories: Memories;
   memory_scopes: MemoryScopes;

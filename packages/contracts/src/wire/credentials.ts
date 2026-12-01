@@ -39,3 +39,33 @@ export const Credential = z.strictObject({
 export const Credentials = z.strictObject({
   credentials: z.array(Credential).max(1000),
 });
+
+/** The variables the workspace's model keys are read from, as `edgard` reads them from .env. */
+export const WorkspaceVariable = z.enum([
+  'CLAUDE_CODE_OAUTH_TOKEN',
+  'CLAUDE_CODE_OAUTH_TOKENS',
+  'ANTHROPIC_API_KEY',
+  'OPENAI_API_KEY',
+]);
+
+/** One of the workspace's model keys, named by the variable it is read from. */
+export const WorkspaceKeyRef = z.strictObject({ keyId: WorkspaceVariable });
+
+/** A workspace model key: whether .env sets it and what its last test found, never its value or any part of it. */
+export const WorkspaceKey = z.strictObject({
+  variable: WorkspaceVariable,
+  label: z.string().min(1).max(64),
+  provider: Provider,
+  kind: Kind,
+  set: z.boolean(),
+  check: z
+    .strictObject({
+      state: z.enum(['active', 'limited', 'broken']),
+      limitedUntil: Instant.nullable(),
+      checkedAt: Instant,
+    })
+    .nullable(),
+});
+
+/** Every workspace model key, set or not. */
+export const WorkspaceKeys = z.strictObject({ keys: z.array(WorkspaceKey).max(16) });
