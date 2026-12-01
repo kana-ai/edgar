@@ -69,3 +69,16 @@ export async function migrateDown(
 ): Promise<Result<readonly string[], MigrationFailure>> {
   return settle(await migratorOf(database).migrateDown());
 }
+
+/**
+ * Moves the database to one migration: up to it, or down until it is the last applied.
+ * @param database The migration connection.
+ * @param name The migration to stop at.
+ * @returns The names applied or reverted, or the failure.
+ */
+export async function migrateTo(
+  database: Kysely<unknown>,
+  name: string,
+): Promise<Result<readonly string[], MigrationFailure>> {
+  return settle(await migratorOf(database).migrateTo(name));
+}

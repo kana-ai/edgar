@@ -1,7 +1,9 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { sql, type Kysely } from 'kysely';
 import { freshDatabase } from '../../src/harness';
-import { migrateDown, migrateToLatest, openMigrationDatabase } from '../../src/migrate/run';
+import { migrateTo, migrateToLatest, openMigrationDatabase } from '../../src/migrate/run';
+
+const before = '0050_member_last_seen';
 
 const fresh = await freshDatabase();
 const owner = openMigrationDatabase(fresh.url);
@@ -32,7 +34,7 @@ async function snapshot(database: Kysely<unknown>, member: string, prefix: 'chat
 
 describe('0051_chat_notices', () => {
   test("keeps a person's link, choices and queued notices across the move to chat and back", async () => {
-    expect((await migrateDown(owner)).ok).toBe(true);
+    expect((await migrateTo(owner, before)).ok).toBe(true);
     const seeded = await sql<{ id: string }>`
       INSERT INTO members (identity, email, display_name, slack_user, slack_handle)
       VALUES ('ada-subject', 'ada@example.com', 'Ada', 'U0ADA00001', 'ada') RETURNING id`.execute(
@@ -50,7 +52,7 @@ describe('0051_chat_notices', () => {
         ('slack', 'd-channel', '{}', 3, 'pending')`.execute(owner);
     expect((await migrateToLatest(owner)).ok).toBe(true);
     const moved = await snapshot(owner, ada, 'chat');
-    expect((await migrateDown(owner)).ok).toBe(true);
+    expect((await migrateTo(owner, before)).ok).toBe(true);
     const restored = await snapshot(owner, ada, 'slack');
     expect((await migrateToLatest(owner)).ok).toBe(true);
     expect(moved).toEqual({

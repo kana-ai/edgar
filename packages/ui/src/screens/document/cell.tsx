@@ -46,7 +46,7 @@ const TONES = {
 const ToneChip = ({ text, tone }: { text: string; tone: ScreenTone }) => (
   <span
     className={cn(
-      'inline-block h-[18px] max-w-full truncate rounded-chip px-[5px] align-middle text-[11px] leading-[18px] font-medium',
+      'inline-block h-[18px] max-w-full shrink-0 truncate rounded-chip px-[5px] align-middle text-[11px] leading-[18px] font-medium',
       TONES[tone],
     )}
   >
