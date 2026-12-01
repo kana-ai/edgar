@@ -21,7 +21,12 @@ import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
 import { approvalQuestion, questionComment, recommended } from '../../src/shared/messages';
 import { Drafted, Seen, Triaged } from '../../src/shared/state';
-import { cardAgents, deployWaitSeconds, mergeWaitSeconds } from '../../src/card/catalog';
+import {
+  cardAgents,
+  deployWaitSeconds,
+  evidenceSeconds,
+  mergeWaitSeconds,
+} from '../../src/card/catalog';
 import { cardToPr } from '../../src/card/workflow';
 import { checksSeconds } from '../../src/shared/define';
 import type { TreeFacts } from '../../src/shared/ports';
@@ -1226,7 +1231,7 @@ describe('who may push', () => {
     ]);
   });
 
-  test('the steps that ready a checkout or run project checks get hours, and every other remote step a short call', () => {
+  test('the steps that ready a checkout or run project checks get hours, the evidence step minutes for a stack and a browser, and every other remote step a short call', () => {
     const remote = flow(world()).steps.flatMap((step) =>
       step.kind === 'remote' && step.delivery === 'idempotent' && step.runSeconds !== undefined
         ? [[step.name, step.runSeconds]]
@@ -1236,10 +1241,11 @@ describe('who may push', () => {
       ['slot', checksSeconds],
       ['base', checksSeconds],
       ['verify', checksSeconds],
+      ['evidence', evidenceSeconds],
       ['ci-verify', checksSeconds],
       ['catch-up-merge', checksSeconds],
     ]);
-    expect(checksSeconds).toBe(4 * 3600);
+    expect([checksSeconds, evidenceSeconds]).toEqual([4 * 3600, 25 * 60]);
   });
 
   test('every remote step declares its delivery, and agents get only a prompt, never the forge', async () => {

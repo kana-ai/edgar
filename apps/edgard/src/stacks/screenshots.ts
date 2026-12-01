@@ -78,11 +78,11 @@ async function shotOf(
 }
 
 /**
- * Takes the screenshots of a run's stack once it is healthy, and shows them as a section that refers to each image as `evidence:<name>.png`. A run that holds no lease, such as one an outside author started, or whose project takes no screenshots, shows nothing.
+ * Takes the screenshots of a run's stack once it is healthy, and shows them as a section that refers to each image as `evidence:<name>.png` and names each one it could not take with its code. A run that holds no lease, such as one an outside author started, or whose project takes no screenshots, shows nothing. Every helper call stops with the step that asked.
  * @param stacks The `[stack]` of each project, by name.
  * @param context The screenshots' context.
  * @param request The run asking.
- * @returns The evidence, or the first failure.
+ * @returns The evidence, or the failure when the stack is not healthy or no screenshot was taken.
  */
 async function screenshotsOf(
   stacks: ReadonlyMap<string, StackSection>,
@@ -97,22 +97,31 @@ async function screenshotsOf(
     return ok({ section: '', files: [] });
   const target = { project: held.value.project, slot: held.value.slot, run: request.runId };
   const variables = stackVariables(stack, target.slot);
-  const health = await callHelper(context, 'health', target, variables);
+  const stopping = { ...context, stop: request.signal };
+  const health = await callHelper(stopping, 'health', target, variables);
   if (!health.ok) return health;
   if (health.value.code !== 0) return err(helperFailed('health', target, health.value));
   const files: RunEvidence['files'] = [];
+  const images: string[] = [];
+  const missed: string[] = [];
+  let first: ProviderError | undefined;
   for (const shot of stack.screenshots) {
-    const taken = await shotOf(context, target, variables, shot);
-    if (!taken.ok) return taken;
-    files.push(taken.value);
+    const taken = await shotOf(stopping, target, variables, shot);
+    if (taken.ok) {
+      files.push(taken.value);
+      images.push(`![${shot.name}](evidence:${taken.value.name})`);
+      continue;
+    }
+    first ??= taken.error;
+    missed.push(`- ${shot.name} was not taken (\`${taken.error.code}\`).`);
   }
-  const images = stack.screenshots.map((shot) => `![${shot.name}](evidence:${shot.name}.png)`);
-  return ok({ section: ['### Screenshots', '', ...images].join('\n'), files });
+  if (first !== undefined && files.length === 0) return err(first);
+  const notes = missed.length === 0 ? [] : ['', ...missed];
+  return ok({ section: ['### Screenshots', '', ...images, ...notes].join('\n'), files });
 }
 
 /**
  * Builds the evidence provider that takes the screenshots each project's `[stack]` lists.
- * shortcut: one failed screenshot drops them all and leaves its code in the body; keep the others if a stack often fails one page.
  * @param stacks The `[stack]` of each project, by name.
  * @param context The screenshots' context.
  * @returns The provider.

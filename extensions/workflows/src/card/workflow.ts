@@ -8,7 +8,7 @@ import {
   type Workflow,
 } from '@edgar/engine';
 import { z } from 'zod';
-import { cardAgents, cardAnswers, cardWorkflow } from './catalog';
+import { cardAgents, cardAnswers, cardWorkflow, evidenceSeconds } from './catalog';
 import { collected } from './collect';
 import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shared/define';
 import { catchUpSteps, ciSteps, draftSteps, endSteps, mergeSteps, repairSteps } from './delivery';
@@ -424,6 +424,7 @@ function vetSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       { input: Vetted, output: Vetted },
       (state) => state.slot.path,
       (context, state, signal) => collected(ports, context, state, signal),
+      evidenceSeconds,
     ),
   ];
 }
