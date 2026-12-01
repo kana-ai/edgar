@@ -838,17 +838,22 @@ const other = defineExtension({
 });
 
 describe('the channel of a worker', () => {
-  test('takes the channel of the first mount that offers one, and only with SLACK_APP_TOKEN set', () => {
-    const offered = [...mounts, chat({}, { id: 'chat' }), other({}, { id: 'other' })];
-    const withToken = (token: string | undefined): MountContext => ({
-      ...context,
-      environment: { ...context.environment, SLACK_APP_TOKEN: token },
+  test('takes the channel of the first mount that offers one, passing over a mount that offers none', () => {
+    const silent = defineExtension({
+      name: 'silent',
+      version: '1.0.0',
+      options: z.strictObject({}).default({}),
+      environment: z.object({}),
+      channel: () => undefined,
     });
-    const channels = [withToken('xapp-1'), withToken(''), withToken(undefined)].map((built) => {
-      const sources = sourcesOf(offered, built, []);
-      return sources.ok ? sources.value.channel : later;
-    });
-    expect(channels).toEqual([heard, undefined, undefined]);
-    expect(channels[0]).toBe(heard);
+    const offered = [
+      silent({}, { id: 'silent' }),
+      chat({}, { id: 'chat' }),
+      other({}, { id: 'other' }),
+    ];
+    const sources = sourcesOf(offered, context, []);
+    expect(sources.ok && sources.value.channel).toBe(heard);
+    const none = sourcesOf([silent({}, { id: 'silent' })], context, []);
+    expect(none.ok && none.value.channel).toBeUndefined();
   });
 });
