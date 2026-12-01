@@ -147,6 +147,27 @@ describe('feeders in a project file', () => {
     });
   });
 
+  test('keep how many cards in a row that changed nothing pause a feeder, and leave it out when unset', () => {
+    const plain = `${project}[[feeders]]\nmount = "logs"\nworkflow = "card.to-pr"\n`;
+    const parsed = parseTomlFile('projects/qa/edgar.toml', plain, ProjectFile);
+    expect(parsed.ok && parsed.value.feeders[0]?.pause_after_nothing).toBeUndefined();
+    expect(
+      parseTomlFile('projects/qa/edgar.toml', `${plain}pause_after_nothing = 5\n`, ProjectFile),
+    ).toMatchObject({ ok: true, value: { feeders: [{ pause_after_nothing: 5 }] } });
+  });
+
+  test.each([
+    ['0 cards', '0'],
+    ['more than 50 cards', '51'],
+    ['part of a card', '2.5'],
+  ])('refuse a pause after %s', (_case, cards) => {
+    const text = `${project}[[feeders]]\nmount = "logs"\nworkflow = "card.to-pr"\npause_after_nothing = ${cards}\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_invalid_value' }],
+    });
+  });
+
   test.each([
     ['0 days', '0'],
     ['more than a year', '366'],

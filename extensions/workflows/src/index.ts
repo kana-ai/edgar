@@ -69,12 +69,9 @@ export {
   type RoundFacts,
 } from './verdicts/review';
 export {
-  defaultStreak,
-  judge,
   parseTriage,
   seenWrite,
   TriageAnswer,
-  type CardOutcome,
   type TriageIssue,
   type TriageVerdict,
 } from './verdicts/triage';

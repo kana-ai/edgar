@@ -41,12 +41,6 @@ export function factName(fact: FactRef): string {
   }
 }
 
-/** Whether a card's run changed anything, as the shared judge reads it. */
-export type CardOutcome = 'changed' | 'nothing';
-
-/** How many cards in a row that changed nothing stop the feeders, unless configured. */
-export const defaultStreak = 5;
-
 /**
  * Parses a model's triage answer; a malformed answer, such as an unknown decision, is "person", so a person decides rather than Edgar changing code on a reading it could not check, with its issue paths recorded and named in the reason.
  * @param value The answer, already decoded from JSON.
@@ -66,23 +60,6 @@ export function parseTriage(value: unknown): TriageVerdict {
     facts: [],
     issues,
   };
-}
-
-/**
- * The shared judge: stops all feeders after a run of cards in a row that changed nothing.
- * @param outcomes The recorded outcomes of the last cards, oldest first.
- * @param limit How many cards in a row stop it; anything but a positive whole number is a bug and throws.
- * @returns Whether to stop, and the current streak of cards that changed nothing.
- */
-export function judge(
-  outcomes: readonly CardOutcome[],
-  limit: number = defaultStreak,
-): { readonly stop: boolean; readonly streak: number } {
-  if (!Number.isInteger(limit) || limit < 1)
-    throw new RangeError('limit must be a positive whole number');
-  const last = outcomes.findLastIndex((outcome) => outcome === 'changed');
-  const streak = outcomes.length - 1 - last;
-  return { stop: streak >= limit, streak };
 }
 
 /**
