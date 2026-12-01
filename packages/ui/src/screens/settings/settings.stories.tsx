@@ -19,7 +19,7 @@ import {
   SETTINGS_FILE_PROBLEM,
   SETTINGS_KEY_BROKEN,
   SETTINGS_KEY_LIMITED,
-  SETTINGS_KEYS_ADMIN,
+  SETTINGS_KEYS_MIXED,
   SETTINGS_KEYS_EMPTY,
   SETTINGS_KEYS_FAILED,
   SETTINGS_NEAR_LIMIT,
@@ -493,14 +493,21 @@ export const Keys: Story = {
   args: { page: 'keys' },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByText('Subscription', { exact: true })).toBeVisible();
+    await expect(canvas.getByRole('heading', { name: 'Your keys' })).toBeVisible();
+    await expect(
+      canvas.getByText(
+        'Keys you add pay for the model calls in your runs. Only you see them here, Admins included.',
+      ),
+    ).toBeVisible();
+    await expect(canvas.getByText('Subscription · pays only for runs you start')).toBeVisible();
     await expect(canvas.getByText('Works · checked 10:02')).toBeVisible();
+    await expect(canvas.getByText('1–2 of 2 keys')).toBeVisible();
     await userEvent.click(canvas.getByRole('button', { name: 'Test: OpenAI API key' }));
     await expect(args.onTestKey).toHaveBeenCalledWith('cred_openai');
-    await userEvent.click(canvas.getByRole('button', { name: 'Remove: Anthropic subscription' }));
+    await userEvent.click(canvas.getByRole('button', { name: 'Remove: Claude subscription' }));
     const dialog = await dialogOf(canvasElement);
     await expect(
-      dialog.getByRole('heading', { name: 'Remove the Anthropic subscription?' }),
+      dialog.getByRole('heading', { name: 'Remove the Claude subscription?' }),
     ).toBeVisible();
     await userEvent.click(dialog.getByRole('button', { name: 'Remove key' }));
     await expect(args.onRemoveKey).toHaveBeenCalledWith('cred_anthropic');
@@ -516,6 +523,8 @@ export const KeysEmpty: Story = {
     const canvas = within(canvasElement);
     await expect(canvas.getByRole('heading', { name: 'No model keys yet' })).toBeVisible();
     await expect(canvas.getByRole('img', { name: 'A padlock with no key in it' })).toBeVisible();
+    await expect(canvas.getByText(/Your runs use the workspace’s keys/)).toBeVisible();
+    await expect(canvas.getAllByRole('button', { name: 'Add a model key' })).toHaveLength(1);
     await userEvent.click(canvas.getByRole('button', { name: 'Add a model key' }));
     const dialog = await dialogOf(canvasElement);
     await expect(dialog.getByRole('heading', { name: 'Add a model key' })).toBeVisible();
@@ -537,8 +546,12 @@ export const KeyBroken: Story = {
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(canvas.getByText('Refused')).toBeVisible();
-    await expect(canvas.getByText(/OpenAI refused this key at its last check/)).toBeVisible();
-    const again = canvas.getByRole('button', { name: 'Test again: OpenAI API key' });
+    await expect(
+      canvas.getByText(
+        'OpenAI refused this key. Runs skip it. Add a new key, then remove this one.',
+      ),
+    ).toBeVisible();
+    const again = canvas.getByRole('button', { name: 'Test: OpenAI API key' });
     await userEvent.click(again);
     await expect(args.onTestKey).toHaveBeenCalledWith('cred_openai');
   },
@@ -597,19 +610,26 @@ export const AddKeyRefused: Story = {
 };
 
 export const KeysAdmin: Story = {
-  name: 'Model keys, an Admin sees every member’s',
-  args: { page: 'keys', settings: loaded(SETTINGS_KEYS_ADMIN) },
+  name: 'Model keys, an Admin sees only their own, in every state',
+  args: { page: 'keys', settings: loaded(SETTINGS_KEYS_MIXED) },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const nav = within(canvas.getByRole('navigation', { name: 'Settings' }));
     await expect(nav.getByText('Your account')).toBeVisible();
     await expect(nav.getByText(/^Workspace/)).toBeVisible();
     await expect(nav.getByText('Admin', { exact: true })).toBeVisible();
-    await expect(canvas.getByText('API key · sam@acme.dev')).toBeVisible();
-    await expect(canvas.queryByRole('button', { name: 'Test: Anthropic API key' })).toBeNull();
-    await expect(
-      canvas.getByRole('button', { name: 'Test: Anthropic subscription' }),
-    ).toBeVisible();
+    for (const [name, state] of [
+      ['Claude subscription', 'Works · checked 10:02'],
+      ['OpenAI API key', 'Limited until 15:00'],
+      ['Anthropic API key', 'Refused'],
+      ['OpenAI API key', 'Works · checked Nov 28'],
+    ] as const) {
+      await expect(canvas.getAllByText(name).length).toBeGreaterThan(0);
+      await expect(canvas.getByText(state)).toBeVisible();
+    }
+    await expect(canvas.getAllByRole('button', { name: /^Test: / })).toHaveLength(4);
+    await expect(canvas.getAllByRole('button', { name: /^Remove: / })).toHaveLength(4);
+    await expect(canvas.getByText('1–4 of 4 keys')).toBeVisible();
   },
 };
 

@@ -455,9 +455,9 @@ async function everyCheck(client: Client): Promise<Outcome<OutputOf<'doctor'>>> 
 }
 
 /**
- * Maps the stored credentials onto Model keys, never their values; a retired one is left out.
+ * Maps your own stored credentials onto Model keys, never their values. A key is personal, so an Admin's list holds only their own too; a retired one is left out.
  * @param rows The credentials route's rows.
- * @param email The signed-in email, to mark your own keys.
+ * @param email The signed-in email, whose keys are kept.
  * @param now The moment the page is drawn.
  * @param zone The zone clocks are shown in.
  * @returns The keys.
@@ -469,15 +469,13 @@ export function keysOf(
   zone: string,
 ): readonly ModelKey[] {
   return rows.flatMap((row) =>
-    row.state === 'retired'
+    row.state === 'retired' || row.owner.toLowerCase() !== email.toLowerCase()
       ? []
       : [
           {
             id: row.credentialId,
             provider: row.provider,
             kind: row.kind,
-            owner: row.owner,
-            mine: row.owner.toLowerCase() === email.toLowerCase(),
             state: row.state,
             ...(row.limitedUntil === null
               ? {}

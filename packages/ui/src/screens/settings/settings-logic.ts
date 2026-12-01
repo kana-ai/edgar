@@ -60,9 +60,17 @@ export const PROVIDER_NAMES = {
   openai: 'OpenAI',
 } as const satisfies Record<KeyProvider, string>;
 
-/** "Anthropic API key", "Anthropic subscription". */
+/** The product a subscription belongs to, by provider. */
+const SUBSCRIPTION_NAMES = {
+  anthropic: 'Claude',
+  openai: 'ChatGPT',
+} as const satisfies Record<KeyProvider, string>;
+
+/** "Anthropic API key", "Claude subscription". */
 export const keyName = (modelKey: Pick<ModelKey, 'provider' | 'kind'>): string =>
-  `${PROVIDER_NAMES[modelKey.provider]} ${modelKey.kind === 'api_key' ? 'API key' : 'subscription'}`;
+  modelKey.kind === 'api_key'
+    ? `${PROVIDER_NAMES[modelKey.provider]} API key`
+    : `${SUBSCRIPTION_NAMES[modelKey.provider]} subscription`;
 
 /** The header note for a page: what it shows, or when the settings last changed. */
 export const pageMeta = (

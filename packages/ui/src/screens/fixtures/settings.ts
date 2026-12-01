@@ -170,8 +170,6 @@ export const SETTINGS: SettingsData = {
       id: 'cred_anthropic',
       provider: 'anthropic',
       kind: 'subscription',
-      owner: 'ada@acme.dev',
-      mine: true,
       state: 'active',
       checked: '10:02',
     },
@@ -179,8 +177,6 @@ export const SETTINGS: SettingsData = {
       id: 'cred_openai',
       provider: 'openai',
       kind: 'api_key',
-      owner: 'ada@acme.dev',
-      mine: true,
       state: 'active',
       checked: 'Yesterday',
     },
@@ -267,18 +263,37 @@ export const SETTINGS_KEY_BROKEN: SettingsData = {
 };
 
 /** An Admin sees every member's keys, and can test or remove only their own. */
-export const SETTINGS_KEYS_ADMIN: SettingsData = {
+/** Four keys of one person in every state, as the canvas draws them: working, limited, refused, and one more working. */
+export const SETTINGS_KEYS_MIXED: SettingsData = {
   ...SETTINGS,
   keys: [
-    ...KEYS,
     {
-      id: 'cred_sam',
+      id: 'cred_claude',
+      provider: 'anthropic',
+      kind: 'subscription',
+      state: 'active',
+      checked: '10:02',
+    },
+    {
+      id: 'cred_openai',
+      provider: 'openai',
+      kind: 'api_key',
+      state: 'limited',
+      limitedUntil: '15:00',
+    },
+    {
+      id: 'cred_anthropic',
       provider: 'anthropic',
       kind: 'api_key',
-      owner: 'sam@acme.dev',
-      mine: false,
+      state: 'broken',
+      checked: 'Nov 29',
+    },
+    {
+      id: 'cred_openai_2',
+      provider: 'openai',
+      kind: 'api_key',
       state: 'active',
-      checked: 'Tue',
+      checked: 'Nov 28',
     },
   ],
 };

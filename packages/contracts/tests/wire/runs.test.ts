@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { AnswerInput, RunDetail, RunListItem, RunsQuery } from '../../src/wire/runs';
+import { AnswerInput, declinedRun, RunDetail, RunListItem, RunsQuery } from '../../src/wire/runs';
 
 const item = {
   runId: '0b6f2f63-0f50-4a3c-9a43-4f1d27f6d1a1',
@@ -102,5 +102,17 @@ describe('run wire types', () => {
   it('reads an offset from a query string and refuses a negative one', () => {
     expect(RunsQuery.parse({ offset: '100' }).offset).toBe(100);
     expect(RunsQuery.safeParse({ offset: '-1' }).success).toBe(false);
+  });
+});
+
+describe('declinedRun', () => {
+  it('reads a run as declined only when it was cancelled because Edgar declined or only answered its card', () => {
+    expect([
+      declinedRun('cancelled', 'error_flow_declined'),
+      declinedRun('cancelled', 'error_flow_read_only'),
+      declinedRun('failed', 'error_flow_read_only'),
+      declinedRun('cancelled', 'error_run_cancelled'),
+      declinedRun('cancelled', undefined),
+    ]).toEqual([true, true, false, false, false]);
   });
 });

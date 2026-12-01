@@ -127,10 +127,6 @@ export type ModelKey = {
   readonly id: string;
   readonly provider: KeyProvider;
   readonly kind: KeyKind;
-  /** The owner's email, shown on someone else's key. */
-  readonly owner: string;
-  /** Only its owner can test or remove a key. */
-  readonly mine: boolean;
   readonly state: 'active' | 'limited' | 'broken';
   /** When a limited key works again: "16:00", "Tue". */
   readonly limitedUntil?: string | undefined;
