@@ -657,7 +657,7 @@ export const PREFERENCES: PreferencesData = {
 
 /** Sam's notification choices with Slack, the mounted chat service, linked, as the board draws them. */
 export const NOTIFICATIONS: NotificationsData = {
-  chat: { linked: true, handle: 'sam.ortiz' },
+  chat: { linked: true, handle: 'Sam Ortiz' },
   chatService: 'Slack',
   email: 'sam.ortiz@acme.dev',
   when: {
