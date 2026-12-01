@@ -35,6 +35,7 @@ import {
 import type {
   AskedQuestion,
   CardPorts,
+  FiledCard,
   PartPull,
   PullPace,
   RunLimits,
@@ -139,6 +140,7 @@ export interface World {
   others: OtherCard[];
   readonly started: { readonly project: string; readonly input: RunInput }[];
   partPulls: PartPull[];
+  filed: FiledCard | undefined;
   readonly evidence: Map<string, EvidenceProvider>;
   keep: Result<Readonly<Record<string, string>>, Problem>;
   publicAddress: string | null;
@@ -268,6 +270,7 @@ export function world(): World {
     others: [],
     started: [],
     partPulls: [],
+    filed: undefined,
     evidence: new Map(),
     keep: ok({}),
     publicAddress: null,
@@ -415,6 +418,7 @@ export function ports(state: World): CardPorts {
       state.started.push(part);
       return ok(undefined);
     },
+    filed: async () => ok(state.filed),
     parts: async () => ok(state.partPulls),
     pace: async () => {
       state.log.push('pace');

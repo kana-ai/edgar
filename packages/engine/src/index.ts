@@ -183,7 +183,7 @@ export { failureLog } from './feeds/failures';
 export { pollFeed } from './feeds/poll';
 export { type PollOptions, type PollTally } from './feeds/types';
 export { type RunItem } from './feeds/items';
-export { trackerCard } from './feeds/mirror';
+export { filedCard, trackerCard } from './feeds/mirror';
 export {
   cardOutcome,
   requestCard,

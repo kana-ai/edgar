@@ -69,6 +69,12 @@ export interface PullPace {
   readonly deadline: Date;
 }
 
+/** The card filed on the tracker for a run's machine-written item: its short key and its link. */
+export interface FiledCard {
+  readonly key: string;
+  readonly url: string;
+}
+
 /** The pull request another part of the same change opened: its repository and address. */
 export interface PartPull {
   readonly repository: RepositoryName;
@@ -98,6 +104,8 @@ export interface CardPorts {
     context: LocalContext,
     part: { readonly project: string; readonly input: RunInput },
   ) => Promise<Result<undefined, CallFailure>>;
+  /** Reads the card filed on the tracker for the run's machine-written item, such as a scanner finding, which its pull request names in place of the item; none before it is filed and for a run of a person's card. */
+  readonly filed: (context: StepContext) => Promise<Result<FiledCard | undefined, CallFailure>>;
   /** Lists the pull requests the other runs of this run's change opened so far, for a change across repositories. */
   readonly parts: (context: StepContext) => Promise<Result<readonly PartPull[], CallFailure>>;
   /** Counts the pull requests opened lately, in the step's own transaction. */
